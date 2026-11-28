@@ -81,7 +81,7 @@ const props = defineProps<{
   store: VaultStore;
   client: Pick<InviteClient, 'markJoined'>;
 }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void; (e: 'saved', vaultId: string): void }>();
 
 const inviter = computed(() => displayLabel(props.invite.inviter.label));
 const vaultName = computed(() => displayLabel(props.invite.vault.name));
@@ -125,6 +125,8 @@ async function confirm(): Promise<void> {
   try {
     const { record } = await saveJoinedVault(props.store, join.walletId, built, props.invite.vault.name, Math.floor(Date.now() / 1000));
     saved.value = record.vaultId;
+    // The vault list behind this dialog shows it now, not only when the page is come back to.
+    emit('saved', record.vaultId);
     const view = await props.client.markJoined(props.invite.ref, record.vaultId).catch(() => null);
     if (view) emit('changed', view);
   } catch (error) {

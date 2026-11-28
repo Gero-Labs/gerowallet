@@ -81,6 +81,7 @@
       :client="client"
       @close="closeVerify()"
       @changed="inv.replaceInvite($event)"
+      @saved="emit('vault-saved', $event)"
     />
   </div>
 </template>
@@ -119,6 +120,8 @@ const props = defineProps<{
   unlockAccountKey: (password: string) => Promise<MultisigAccountPublicKey>;
   store: VaultStore;
 }>();
+/** `vault-saved`: a joined vault was just stored here, for the page's vault list to read again. */
+const emit = defineEmits<{ (e: 'vault-saved', vaultId: string): void }>();
 
 const { t } = useTranslation();
 const route = useRoute();

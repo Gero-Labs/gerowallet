@@ -22,6 +22,7 @@
       :auth="inviteAuth"
       :unlock-account-key="unlockAccountKey"
       :store="vaultStore"
+      @vault-saved="reload({ quiet: true })"
     />
 
     <div v-if="state === 'loading'" class="g-skeleton gerovault-page__skeleton" role="status" :aria-label="$t('common.loading')"></div>
