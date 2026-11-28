@@ -3110,6 +3110,7 @@ const vaultInvites = createVaultInviteBackground({
     };
   },
   publishDevice: () => { void notifyReassert('settings'); },
+  ensureDevice: async () => (await notifyActions.ensureVaultDevice()) === 'ready',
   log: (message) => debugLog('🔐', message),
 });
 for (const method of VAULT_INVITE_MESSAGES) app.addToOptions(method, vaultInviteHandler(method, vaultInvites));
@@ -3461,6 +3462,33 @@ app.addToOptions(MessageTypes.NOTIFY_DISABLE_WALLET, async (request, sendRespons
     if (refuseSettingsWhileLocked(request, sendResponse)) return;
     await notifyActions.disableWallet(Number(request.data?.walletId));
     sendResponse(crossDeviceReply(request.id, { success: true, state: await getNotifyState() }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+// GeroVault invitations, apart from browser alerts: the device's invite key on gero-sync, and the
+// logged wallet in its directory (the link carries a wallet proof, signed under the same auth).
+app.addToOptions(MessageTypes.NOTIFY_ENSURE_VAULT_DEVICE, async (request, sendResponse) => {
+  try {
+    await booted();
+    const result = await notifyActions.ensureVaultDevice();
+    sendResponse(crossDeviceReply(request.id, { success: true, result, state: await getNotifyState() }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+app.addToOptions(MessageTypes.NOTIFY_SET_VAULT_FINDABLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    const password = typeof request.data?.password === 'string' ? request.data.password : undefined;
+    const pkBytes = request.data?.privateKeyBytes;
+    const privateKeyBytes = Array.isArray(pkBytes) ? Uint8Array.from(pkBytes) : undefined;
+    const auth = password !== undefined || privateKeyBytes ? { password, privateKeyBytes } : undefined;
+    const result = await notifyActions.setVaultFindable(request.data?.on === true, auth);
+    sendResponse(crossDeviceReply(request.id, { success: true, result, state: await getNotifyState() }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }

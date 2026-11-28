@@ -32,6 +32,8 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   REFUSED: 'gerovault.invite.problem.REFUSED',
   NETWORK: 'gerovault.invite.problem.NETWORK',
   SERVER: 'gerovault.invite.problem.SERVER',
+  DEVICE_NOT_READY: 'gerovault.invite.problem.DEVICE_NOT_READY',
+  OWNER_UNREACHABLE: 'gerovault.invite.problem.OWNER_UNREACHABLE',
   UNAVAILABLE: 'gerovault.create.own.problem.unavailable',
   CANCELLED: 'gerovault.create.own.problem.cancelled',
 };

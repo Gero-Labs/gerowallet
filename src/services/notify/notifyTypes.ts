@@ -83,6 +83,8 @@ export interface DeviceView {
   servedCategories: Record<string, string[]>;
   reassertAfterMs: number;
   serverTime: number;
+  /** The GeroVault invite key the server holds for this device (hex), null for none; absent from a server that does not say. */
+  inviteKey?: string | null;
 }
 
 export interface SyncedPrefs {

@@ -69,7 +69,10 @@ export function ensureDeviceInviteKey(records: InviteRecords, deps: DeviceInvite
 /**
  * The invite public key `PUT /device` carries (hex), or null: the key this device has, made first
  * when vault invitations are available here and it has none. With invitations unavailable nothing
- * is made, and a key from before is still published (its invitations stay readable). Never throws.
+ * is made, and a key from before is still published (its invitations stay readable).
+ *
+ * Throws when the private store cannot be read: null tells gero-sync "this device has no key" and
+ * erases the one it holds, so a read that failed must stop the PUT instead (it runs again later).
  */
 export async function publishableInviteKey(records: InviteRecords, deps: DeviceInviteKeyDeps & { available(): Promise<boolean> }): Promise<string | null> {
   try {
@@ -80,6 +83,6 @@ export async function publishableInviteKey(records: InviteRecords, deps: DeviceI
     return key ? bytesToHex(key.publicKey) : null;
   } catch (error) {
     deps.log?.(`vault invite key: ${String(error)}`);
-    return null;
+    throw error;
   }
 }

@@ -25,6 +25,9 @@
       @vault-saved="reload({ quiet: true })"
     />
 
+    <!-- Vault invitations work with alerts off: this device's readiness and the wallet's directory entry. -->
+    <VaultInvitationsSettings v-if="state !== 'noWallet'" card />
+
     <div v-if="state === 'loading'" class="g-skeleton gerovault-page__skeleton" role="status" :aria-label="$t('common.loading')"></div>
     <section v-else-if="state === 'unavailable'" class="glass-panel" data-test="overview-unavailable">
       <ErrorState :message="$t('gerovault.detail.storeUnavailable')" retryable @retry="reload()" />
@@ -74,6 +77,7 @@ import { useGerovaultWallet } from '@/modules/gerovault/detail/context';
 import { useVaultList } from '@/modules/gerovault/detail/useVaults';
 import VaultListCard from '@/modules/gerovault/detail/components/VaultListCard.vue';
 import RecoveryImportDialog from '@/modules/gerovault/recovery/RecoveryImportDialog.vue';
+import VaultInvitationsSettings from '@/modules/gerovault/invites/VaultInvitationsSettings.vue';
 import VaultInvitationsPanel from '@/modules/gerovault/invites/VaultInvitationsPanel.vue';
 import { inviteClient, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';

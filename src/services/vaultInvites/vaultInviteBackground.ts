@@ -76,6 +76,8 @@ export interface VaultInviteBackgroundDeps {
   readonly keys: () => Promise<VaultKeyDeps>;
   /** Publish a new device invite key (`PUT /device`). */
   readonly publishDevice: () => void;
+  /** gero-sync holds this device's invite key (browser alerts on or off); see `InviteServiceDeps.ensureDevice`. */
+  readonly ensureDevice?: () => Promise<boolean>;
   readonly log: (message: string) => void;
 }
 
@@ -130,6 +132,7 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
       random: n => globalThis.crypto.getRandomValues(new Uint8Array(n)),
       now: () => Date.now(),
       onDeviceKeyCreated: deps.publishDevice,
+      ...(deps.ensureDevice ? { ensureDevice: deps.ensureDevice } : {}),
       log: deps.log,
     });
   }

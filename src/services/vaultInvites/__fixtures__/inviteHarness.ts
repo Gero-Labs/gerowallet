@@ -72,7 +72,7 @@ export interface Device {
 
 let seed = 0;
 
-export function makeDevice(sync: FakeSync, now: () => number, name: string, walletIds: number[], opts: { wrap?: (t: InviteTransport) => InviteTransport; contacts?: string[] } = {}): Device {
+export function makeDevice(sync: FakeSync, now: () => number, name: string, walletIds: number[], opts: { wrap?: (t: InviteTransport) => InviteTransport; contacts?: string[]; ensureDevice?: () => Promise<boolean> } = {}): Device {
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
   const wallets: Record<number, Wallet> = Object.fromEntries(walletIds.map(id => [id, wallet(id)]));
@@ -113,6 +113,7 @@ export function makeDevice(sync: FakeSync, now: () => number, name: string, wall
     resolveHandle: async () => null,
     random,
     now,
+    ...(opts.ensureDevice ? { ensureDevice: opts.ensureDevice } : {}),
     onDeviceKeyCreated: () => {
       d.published++;
       void records.deviceKey().then(k => sync.device(name, { inviteKey: k?.publicKey }));

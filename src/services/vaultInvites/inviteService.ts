@@ -91,7 +91,11 @@ export type InviteErrorCode =
   | 'BROKEN_SERVER'
   | 'REFUSED'
   | 'NETWORK'
-  | 'SERVER';
+  | 'SERVER'
+  /** gero-sync does not hold this device's invite key, so no cosigner's answer could reach it. */
+  | 'DEVICE_NOT_READY'
+  /** gero-sync refused the answer: the inviter's device has no invite key there (yet). */
+  | 'OWNER_UNREACHABLE';
 
 export class InviteServiceError extends Error {
   constructor(
@@ -198,6 +202,12 @@ export interface InviteServiceDeps {
   now(): number;
   /** The device invite key was created: publish it (`PUT /device`). */
   onDeviceKeyCreated?(): void;
+  /**
+   * gero-sync holds this device's current invite key (`ensureVaultDevice`), whether browser alerts
+   * are on or off. Asked before a setup goes out: answers are sealed to that key, and gero-sync
+   * refuses every one sealed to a key it does not hold. Absent: not checked (tests, older wiring).
+   */
+  ensureDevice?(): Promise<boolean>;
   log?(message: string): void;
 }
 
@@ -210,6 +220,8 @@ const HEX16 = /^[0-9a-f]{32}$/;
 const HEX28 = /^[0-9a-f]{56}$/;
 const REF = /^(?:[0-9a-f]{32}|l[0-9a-f]{64})$/;
 const DELETE_AFTER_MS = 30 * DAY_S * 1000;
+/** How long a device found ready to receive answers is not asked about again. */
+const DEVICE_READY_TTL_MS = 2 * 60 * 1000;
 
 function bytes(hex: string): Uint8Array {
   const b = hexToBytes(hex);
@@ -518,7 +530,16 @@ export function createInviteService(deps: InviteServiceDeps) {
     return s;
   }
 
+  // A device found ready stays so for a while: one check, not one per invitation sent.
+  let deviceReadyUntil = 0;
+  async function requireDeviceReady(): Promise<void> {
+    if (!deps.ensureDevice || nowMs() < deviceReadyUntil) return;
+    if (!(await deps.ensureDevice())) return fail('DEVICE_NOT_READY');
+    deviceReadyUntil = nowMs() + DEVICE_READY_TTL_MS;
+  }
+
   async function register(s: StoredSetup): Promise<StoredSetup> {
+    await requireDeviceReady();
     if (s.registered) return s;
     try {
       await api.createSetup({ setupId: s.setupId, network: wireNetwork(s.network), expiresAt: s.expiresAt });
@@ -1248,6 +1269,11 @@ export function createInviteService(deps: InviteServiceDeps) {
   }
 
   async function serverEnded(r: StoredReceived, error: unknown): Promise<never> {
+    // 422 invalid_field "wraps": the answer is sealed to the key the invitation named, and gero-sync
+    // holds another one (or none) for the inviter's device. Nothing was filed; the invitation stays open.
+    if (error instanceof InviteApiError && error.code === 'invalid_field' && error.details?.['field'] === 'wraps') {
+      return fail('OWNER_UNREACHABLE');
+    }
     if (error instanceof InviteApiError && ['already_answered', 'expired', 'revoked'].includes(error.code)) {
       const state: ReceivedState = error.code === 'already_answered' ? 'answeredElsewhere' : error.code === 'expired' ? 'expired' : 'revoked';
       await records.putReceived({ ...r, state, endedAt: nowMs() });

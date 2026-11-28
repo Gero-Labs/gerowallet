@@ -188,6 +188,12 @@
         </template>
       </template>
 
+      <!-- GeroVault invitations: their own switch, independent of alerts and of push working here. -->
+      <template v-if="vaultInvitationsShown">
+        <div class="notify-divider" role="separator"></div>
+        <VaultInvitationsSettings class="py-2" />
+      </template>
+
       <!-- Announcements from Gero: for every wallet and chain, whether or not push works here. -->
       <div class="notify-divider" role="separator"></div>
       <AnnouncementSettings />
@@ -243,9 +249,13 @@ import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import AnnouncementSettings from '@/shared/components/announcements/AnnouncementSettings.vue';
+import VaultInvitationsSettings from '@/modules/gerovault/invites/VaultInvitationsSettings.vue';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { alertTypesFor } from '@/services/notify/notifyCatalogue';
+import { alertsOn } from '@/services/notify/notifyLinks';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { walletStore } from '@/stores/walletStore';
+import { Blockchain } from '@/models/types';
 
 const { t } = useTranslation();
 /** True while the dialog is open on this tab: the pane stays mounted across closes, so this is the refresh trigger. */
@@ -257,6 +267,8 @@ const device = computed(() => state.value?.device ?? null);
 const config = computed(() => state.value?.config ?? null);
 const logged = computed(() => state.value?.logged ?? null);
 const link = computed(() => store.loggedLink());
+/** Vault invitations have their own section (on with GeroVault, for a Cardano wallet), alerts on or off. */
+const vaultInvitationsShown = computed(() => featureFlagsStore.isVaultsEnabled() && walletStore.loggedWallet?.chain === Blockchain.CARDANO);
 
 // ---- B9: where push cannot work at all ----
 const isBeta = import.meta.env['VITE_IS_BETA'] === 'true';
@@ -340,7 +352,7 @@ const statusHint = computed(() => {
 const walletError = ref('');
 const registeredCount = computed(() => Object.values(state.value?.wallets ?? {}).filter((w) => w.registeredAt !== null).length);
 const walletOn = computed({
-  get: () => !!link.value && link.value.registeredAt !== null,
+  get: () => alertsOn(link.value),
   set: (on: boolean) => { void (on ? turnWalletOn() : turnWalletOff()); },
 });
 /** Turning ON turns the browser switch on with it; turning OFF (unlinking) is always allowed, since links survive a browser-off (§4.2). */
@@ -453,7 +465,7 @@ const others = computed(() => (state.value?.installed ?? [])
   .filter((w) => w.id !== logged.value?.walletId)
   .map((w) => {
     const l = state.value?.wallets[String(w.id)];
-    const on = !!l && l.registeredAt !== null;
+    const on = alertsOn(l);
     const needsProof = !!l?.needsProof;
     const status = on ? (needsProof ? t('notify.wallet.reconfirm') : t('notify.status.active')) : w.eligible ? t('notify.others.open') : t('notify.others.ineligible');
     return { id: w.id, name: w.name, status, needsProof };

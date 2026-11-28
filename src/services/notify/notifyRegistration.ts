@@ -24,6 +24,7 @@ import { bytesToHex } from './notifyAuth';
 import { isEligibleWallet } from './notifyEligibility';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { NotifyDeferred, NotifyError, type NotifyClient } from './notifyClient';
+import { alertsOn } from './notifyLinks';
 import type { NotifyStore, NotifyWalletState } from './notifyStore';
 import { NOTIFY_PROTOCOL, type DeviceBody, type DeviceView, type NotifyConfig, type WalletLinkBody, type WalletPrefsWrite, type WalletProof, type WatchListingsBody, type WatchOrdersBody, type WebPushTarget } from './notifyTypes';
 
@@ -103,6 +104,9 @@ export type ReassertTrigger = 'start' | 'alarm' | 'retry' | 'login' | 'pushsubsc
 export type ReassertResult = 'opted_out' | 'registered' | 'reasserted' | 'recovered' | 'needs_attention' | 'unavailable' | 'deferred' | 'error' | 'skipped';
 export type BrowserEnableResult = 'ok' | 'unavailable' | 'subscribe_failed' | 'endpoint_not_allowed' | 'needs_attention' | 'deferred' | 'error';
 export type WalletEnableResult = 'ok' | 'no_wallet' | 'ineligible' | 'needs_auth' | 'proof_failed' | 'proof_invalid' | 'limit' | 'deferred' | 'error';
+/** Vault invitations on this device (`ensureVaultDevice`): 'unavailable' where there is no invite key to publish. */
+export type VaultDeviceResult = 'ready' | 'unavailable' | 'deferred' | 'error';
+export type VaultFindableResult = WalletEnableResult | 'device_not_ready';
 
 /** A submitted swap to register: the wallet, the payment key hash it was placed with, and the transaction hash(es). */
 export interface WatchOrdersInput {
@@ -140,6 +144,13 @@ export interface NotifyRegistration {
   reassert(trigger: ReassertTrigger): Promise<ReassertResult>;
   /** Re-send the logged wallet's link after its credential range grew. */
   credentialsChanged(): Promise<void>;
+  /** Make sure gero-sync holds this device's vault invite key, browser alerts on or off. */
+  ensureVaultDevice(): Promise<VaultDeviceResult>;
+  /**
+   * Let cosigners invite the logged wallet by address (gero-sync's directory lists the devices linked to
+   * it), or stop. Apart from alerts: a link made for this alone is muted here, and stays when alerts go off.
+   */
+  setVaultFindable(on: boolean, auth?: { password?: string; privateKeyBytes?: Uint8Array }): Promise<VaultFindableResult | 'off'>;
 }
 
 // ---- pure helpers (exported for tests) ----
@@ -206,7 +217,9 @@ export function createNotifyRegistration(deps: NotifyRegistrationDeps): NotifyRe
 
   async function deviceBody(target: WebPushTarget | null): Promise<DeviceBody> {
     const identity = await deps.identity();
-    const inviteKey = await deps.inviteKey?.().catch(() => null) ?? null;
+    // A key that could not be read throws, and no PUT goes out: a body without `inviteKey` would
+    // erase the key gero-sync holds, and every answer to this device's vault invitations with it.
+    const inviteKey = await deps.inviteKey?.() ?? null;
     return {
       protocol: NOTIFY_PROTOCOL,
       relayPubKey: identity.pubKeyHex,
@@ -329,6 +342,49 @@ export function createNotifyRegistration(deps: NotifyRegistrationDeps): NotifyRe
     }
   }
 
+  /** The push target this device has now, or null (browser alerts off, or no subscription yet). */
+  async function currentTarget(): Promise<WebPushTarget | null> {
+    const device = await store.getDevice();
+    if (!device.browserEnabled || !device.vapidKid) return null;
+    const sub = await deps.pushManager()?.getSubscription().catch(() => null);
+    return sub ? targetOf(sub, device.vapidKid) : null;
+  }
+
+  /**
+   * Vault invitations on this device, whatever the browser switch says: gero-sync must hold this
+   * device's current invite key, or it refuses every answer to the device's vault invitations (the
+   * key is what an answer is sealed to). Registers the device when the server does not know it, and
+   * re-sends the key when the server holds none or another one. Keeps the push target as it is.
+   */
+  async function ensureVaultDevice(): Promise<VaultDeviceResult> {
+    try {
+      const local = await deps.inviteKey?.() ?? null;
+      if (!local) return 'unavailable';
+      if ((await store.getDevice()).protocolUnsupported) return 'unavailable';
+      let view: DeviceView | null = null;
+      try {
+        view = await client.getDevice();
+      } catch (e) {
+        if (!(e instanceof NotifyError && e.code === 'device_unknown')) throw e;
+      }
+      if (!view || view.inviteKey !== local) {
+        view = await putDevice(await currentTarget());
+        if (view.inviteKey !== undefined && view.inviteKey !== local) {
+          log('vault invitations: gero-sync did not take the invite key');
+          await store.updateDevice({ vaultDevice: 'failed' });
+          return 'error';
+        }
+      }
+      await store.updateDevice({ vaultDevice: 'ready' });
+      return 'ready';
+    } catch (e) {
+      if (e instanceof NotifyDeferred) return 'deferred';
+      log(`vault invitations: device not ready (${e instanceof NotifyError ? e.code : String(e)})`);
+      await store.updateDevice({ vaultDevice: 'failed' }).catch(() => undefined);
+      return 'error';
+    }
+  }
+
   async function registeredWallets(): Promise<Array<[string, NotifyWalletState]>> {
     return Object.entries(await store.getWallets()).filter(([, w]) => w.registeredAt !== null);
   }
@@ -438,9 +494,11 @@ export function createNotifyRegistration(deps: NotifyRegistrationDeps): NotifyRe
     const retry = await store.getRetry();
     if (retry && trigger !== 'retry' && now() < retry.dueAt) return 'skipped'; // an alarm is already set
     if (trigger === 'retry') await store.setRetry(null);
-    // Step 0 (F7): opted out. No subscribe, no webpush PUT. Only the queue.
+    // Step 0 (F7): opted out. No subscribe, no webpush PUT. Only the queue, and the vault invite
+    // key of a device that uses vault invitations: they work with browser alerts off.
     if (!device.browserEnabled) {
       await flushPendingDeletes();
+      if (device.vaultDevice) await ensureVaultDevice();
       return 'opted_out';
     }
     // Step 1: GET /device first.
@@ -490,7 +548,9 @@ export function createNotifyRegistration(deps: NotifyRegistrationDeps): NotifyRe
       const target = targetOf(sub, device.vapidKid ?? (config.vapidKid as string));
       const body = await deviceBody(target);
       const fingerprint = targetFingerprint(target, body.appVersion, body.locale ?? '', body.osPermission, body.announcementsOff, body.inviteKey);
-      if (fingerprint !== device.lastPutFingerprint || device.lastPutAt === null || now() - device.lastPutAt >= view.reassertAfterMs) {
+      // The server's own word on the invite key wins over what this device remembers sending.
+      const inviteKeyStale = view.inviteKey !== undefined && view.inviteKey !== (body.inviteKey ?? null);
+      if (inviteKeyStale || fingerprint !== device.lastPutFingerprint || device.lastPutAt === null || now() - device.lastPutAt >= view.reassertAfterMs) {
         try { sent = await putDevice(target); } catch (e) { if (e instanceof NotifyDeferred) return 'deferred'; throw e; }
       }
     }
@@ -563,12 +623,36 @@ export function createNotifyRegistration(deps: NotifyRegistrationDeps): NotifyRe
       if (!existing) await store.setWallet(logged.id, state);
       const creds = capPaymentCredentials(logged.derivePaymentCredentials());
       const r = await putWalletLink(logged.id, state, proof, creds);
-      return r === 'ok' ? 'ok' : r;
+      if (r !== 'ok') return r;
+      // A link kept only for vault invitations is muted here: alerts on unmutes it.
+      const linked = await store.getWallet(logged.id);
+      if (linked && linked.alerts === false) {
+        try {
+          const prefs = await client.putPrefs(linked.walletTag, { device: { muted: false } });
+          await store.setWallet(logged.id, { ...linked, alerts: true, prefs });
+        } catch (e) {
+          if (e instanceof NotifyDeferred) return 'deferred';
+          log(`notify unmute failed: ${String(e)}`);
+          return 'error';
+        }
+      }
+      return 'ok';
     },
 
     async disableWallet(walletId) {
       const w = await store.getWallet(walletId);
       if (!w) return;
+      // Cosigners can invite this wallet by address: its link stays, muted here, so alerts stop and
+      // invitations keep reaching it. When the mute cannot be set, alerts off wins: the link goes.
+      if (w.findable && w.registeredAt !== null) {
+        try {
+          const prefs = await client.putPrefs(w.walletTag, { device: { muted: true } });
+          await store.setWallet(walletId, { ...w, alerts: false, prefs });
+          return;
+        } catch (e) {
+          log(`notify mute for vault invitations failed, removing the link: ${String(e)}`);
+        }
+      }
       await store.enqueueDelete({ kind: 'wallet', walletTag: w.walletTag, enqueuedAt: now() });
       await store.removeWallet(walletId);
       await flushPendingDeletes();
@@ -674,6 +758,68 @@ export function createNotifyRegistration(deps: NotifyRegistrationDeps): NotifyRe
       const identity = await deps.identity();
       const proof = await deps.loadProof(identity.deviceId, w.stakeAddress);
       if (proof) await putWalletLink(logged.id, w, proof, creds);
+    },
+
+    ensureVaultDevice,
+
+    async setVaultFindable(on, auth) {
+      const logged = deps.logged();
+      if (!logged) return 'no_wallet';
+      if (!on) {
+        const w = await store.getWallet(logged.id);
+        if (!w) return 'off';
+        // The wallet's alerts keep its link (and so its directory entry) until they go off too.
+        if (alertsOn(w)) {
+          await store.setWallet(logged.id, { ...w, findable: false });
+          return 'off';
+        }
+        await store.enqueueDelete({ kind: 'wallet', walletTag: w.walletTag, enqueuedAt: now() });
+        await store.removeWallet(logged.id);
+        await flushPendingDeletes();
+        return 'off';
+      }
+      if (!isEligibleWallet(logged)) return 'ineligible';
+      const device = await ensureVaultDevice();
+      if (device === 'deferred') return 'deferred';
+      if (device !== 'ready') return 'device_not_ready';
+      const existing = await store.getWallet(logged.id);
+      if (existing && existing.registeredAt !== null && !existing.needsProof) {
+        await store.setWallet(logged.id, { ...existing, findable: true });
+        return 'ok';
+      }
+      const stakeAddress = logged.stakeAddress as string;
+      const identity = await deps.identity();
+      let proof = await deps.loadProof(identity.deviceId, stakeAddress);
+      if (!proof) {
+        if (!auth) return 'needs_auth';
+        if (!(await deps.produceProof(auth))) return 'proof_failed';
+        proof = await deps.loadProof(identity.deviceId, stakeAddress);
+        if (!proof) return 'proof_failed';
+      }
+      const state: NotifyWalletState = {
+        ...(existing ?? {
+          walletTag: hex16(), eventKey: hex16(), network: wireNetworkOf(logged.network), stakeAddress,
+          paymentCreds: [], credsHash: '', registeredAt: null, prefs: null, servedCategories: [], needsProof: false, alerts: false,
+        }),
+        findable: true,
+      };
+      await store.setWallet(logged.id, state);
+      const r = await putWalletLink(logged.id, state, proof, capPaymentCredentials(logged.derivePaymentCredentials()));
+      if (r !== 'ok') return r;
+      if (state.alerts !== false) return 'ok';
+      // A link for invitations alone never alerts: muted here before anything can be pushed to it.
+      const linked = (await store.getWallet(logged.id)) as NotifyWalletState;
+      try {
+        const prefs = await client.putPrefs(linked.walletTag, { device: { muted: true } });
+        await store.setWallet(logged.id, { ...linked, prefs });
+        return 'ok';
+      } catch (e) {
+        log(`notify mute for vault invitations failed, removing the link: ${String(e)}`);
+        await store.enqueueDelete({ kind: 'wallet', walletTag: linked.walletTag, enqueuedAt: now() });
+        await store.removeWallet(logged.id);
+        await flushPendingDeletes();
+        return e instanceof NotifyDeferred ? 'deferred' : 'error';
+      }
     },
   };
 }

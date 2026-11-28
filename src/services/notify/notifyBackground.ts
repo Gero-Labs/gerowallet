@@ -29,6 +29,7 @@ import { registrationInviteKey } from '@/services/vaultInvites/vaultInviteBackgr
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import type { InviteTransport } from '@/services/vaultInvites/inviteApi';
 import { createNotifyClient, DEFAULT_NOTIFY_API_URL } from './notifyClient';
+import { alertsOn } from './notifyLinks';
 import { createNotifyStore, type NotifyDeviceState, type NotifyWalletState } from './notifyStore';
 import {
   createNotifyRegistration, DEVICE_CAPS, VAULT_INVITES_CAP, isEligibleWallet, NOTIFY_REASSERT_ALARM, NOTIFY_RETRY_ALARM, toBcp47, wireNetworkOf,
@@ -72,7 +73,8 @@ const announcementsOn = async (): Promise<boolean> => (await readFeatureFlagMirr
  * This device's GeroVault invite public key, made on the first registration or re-assertion where
  * vault invitations are available (`deviceInviteKey.ts`), not only when Create vault is opened.
  * PUT /device carries it with the `vault_invites` cap; without one the device is never a directory
- * entry, and an invitation to its wallet reaches only decoys. Never throws.
+ * entry, and an invitation to its wallet reaches only decoys. Throws when the key cannot be read,
+ * so no PUT goes out that would erase the key gero-sync holds.
  */
 const vaultInviteKey = (): Promise<string | null> => registrationInviteKey(log);
 
@@ -394,7 +396,7 @@ export async function notifyIntroWanted(): Promise<boolean> {
     intro: await notifyStore.getIntro(),
     pushSupported: state.pushSupported,
     config: state.config,
-    wallets: state.installed.map((w) => ({ eligible: w.eligible, network: wireNetworkOf(w.network), registered: state.wallets[String(w.id)]?.registeredAt != null })),
+    wallets: state.installed.map((w) => ({ eligible: w.eligible, network: wireNetworkOf(w.network), registered: alertsOn(state.wallets[String(w.id)]) })),
   });
 }
 
@@ -414,4 +416,7 @@ export const notifyActions = {
   inboxClear: () => notifyStore.clearInbox(),
   watchOrders: (input: WatchOrdersInput) => notifyRegistration.watchOrders(input),
   watchListings: (input: WatchListingsInput) => notifyRegistration.watchListings(input),
+  /** GeroVault invitations on this device, apart from browser alerts (`ensureVaultDevice`). */
+  ensureVaultDevice: () => notifyRegistration.ensureVaultDevice(),
+  setVaultFindable: (on: boolean, auth?: { password?: string; privateKeyBytes?: Uint8Array }) => notifyRegistration.setVaultFindable(on, auth),
 };
