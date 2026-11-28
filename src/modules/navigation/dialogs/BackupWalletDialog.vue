@@ -2,8 +2,7 @@
   <BaseDialog
     :title="t('settings.recoveryPhrase')"
     :subtitle="backup ? t('settings.seedPhraseMasterKey') : t('settings.walletBackupRequired')"
-    style="opacity: 0.9"
-    content-class="rounded-xxl dialogStyle darken"
+    solid
     :is-open="props.isOpen"
     @close="approval.invalidate(); $emit('close')"
     scrollable
