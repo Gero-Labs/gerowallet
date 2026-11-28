@@ -1,41 +1,39 @@
 <template>
   <BaseDialog :is-open="isOpen" size="md" :min-height="0" :persistent="busy" :title="$t('gerovault.invite.review.title')" @close="emit('close')">
     <template #meta>
-      <span v-if="invite.state === 'open'" class="gvc-chip gvc-chip--wait t-caption">{{ rel(timeLeft(invite.expiresAt, now)) }}</span>
+      <span v-if="invite.state === 'open'" class="gvc-chip gvc-chip--wait t-caption">{{ $t('gerovault.invite.review.expires', { when: rel(timeLeft(invite.expiresAt, now)) }) }}</span>
     </template>
     <div class="invite-review" data-test="invite-review">
-      <div class="invite-review__bar">
-        <h2 class="t-title invite-review__headline">{{ $t('gerovault.invite.review.headline', { name: inviter, vault: vaultName }) }}</h2>
-        <DetailsToggle v-model="detailsOn" :peeking="peeking" />
-      </div>
-
-      <!-- Who is asking. Labels and handles are the inviter's own words: never a check. -->
-      <div class="invite-review__who glass-tier">
-        <span class="invite-review__avatar t-label" aria-hidden="true">{{ initial }}</span>
-        <div class="invite-review__col">
-          <span class="t-body">{{ inviter }}</span>
-          <span class="t-caption gvc-muted">
-            {{ invite.known ? $t('gerovault.invite.review.known') : $t('gerovault.invite.review.unknown') }}<template v-if="invite.inviter.handle"> · {{ $t('gerovault.invite.review.handle', { handle: invite.inviter.handle }) }}</template>
-          </span>
+      <!-- What this is: who asks, which vault, on what terms. One focus, the vault's name. -->
+      <header class="invite-review__hero">
+        <div class="invite-review__who">
+          <span class="invite-review__avatar t-label" aria-hidden="true">{{ initial }}</span>
+          <div class="invite-review__col">
+            <span class="t-body-sm">{{ $t('gerovault.invite.review.invitedBy', { name: inviter }) }}</span>
+            <!-- Labels and handles are the inviter's own words: never a check. -->
+            <span class="t-caption" :class="invite.known ? 'gvc-muted' : 'invite-review__stranger'">
+              <v-icon v-if="!invite.known" size="x-small" aria-hidden="true">mdi-account-question-outline</v-icon>
+              {{ invite.known ? $t('gerovault.invite.review.known') : $t('gerovault.invite.review.unknown') }}<template v-if="invite.inviter.handle"> · {{ $t('gerovault.invite.review.handle', { handle: invite.inviter.handle }) }}</template>
+            </span>
+          </div>
         </div>
-      </div>
-
-      <dl class="gvc-facts t-body-sm">
-        <dt>{{ $t('gerovault.invite.review.approvals') }}</dt>
-        <dd>{{ $t('gerovault.invite.review.mOfN', { threshold: invite.vault.threshold, owners: invite.vault.owners }) }}</dd>
-        <dt>{{ $t('gerovault.invite.review.network') }}</dt>
-        <dd>{{ invite.network }}</dd>
-        <dt>{{ $t('gerovault.invite.review.cosigners') }}</dt>
-        <dd>{{ people }}</dd>
-      </dl>
-      <GNote v-if="invite.vault.threshold === invite.vault.owners" icon="mdi-alert-outline" role="status">{{ $t('gerovault.create.template.allOwnersWarning') }}</GNote>
+        <h2 class="t-title invite-review__vault">{{ vaultName }}</h2>
+        <p class="t-body-sm gvc-muted invite-review__terms">
+          {{ $t('gerovault.invite.review.summary', { threshold: invite.vault.threshold, owners: invite.vault.owners, network: invite.network }) }}
+          <span aria-hidden="true">·</span>
+          {{ $t('gerovault.invite.review.with', { names: people }) }}
+        </p>
+      </header>
 
       <!-- Joined: one step left, the number on a call. -->
       <template v-if="invite.state === 'accepted' && invite.join">
-        <GNote icon="mdi-check-circle-outline" role="status" data-test="invite-joined">
-          <strong>{{ $t('gerovault.invite.review.joinedTitle', { vault: vaultName }) }}</strong>
-          {{ $t('gerovault.invite.review.joinedText', { name: inviter }) }}
-        </GNote>
+        <div class="invite-review__done glass-tier" role="status" data-test="invite-joined">
+          <v-icon size="small" aria-hidden="true">mdi-check-circle-outline</v-icon>
+          <span class="t-body-sm">
+            <strong>{{ $t('gerovault.invite.review.joinedTitle', { vault: vaultName }) }}</strong>
+            {{ $t('gerovault.invite.review.joinedText', { name: inviter }) }}
+          </span>
+        </div>
         <div class="invite-review__actions">
           <GButton tier="secondary" data-test="invite-later" @click="emit('close')">{{ $t('gerovault.invite.review.later') }}</GButton>
           <GButton tier="primary" data-test="invite-verify" @click="emit('verify', invite)">{{ $t('gerovault.invite.review.verifyWith', { name: inviter }) }}</GButton>
@@ -48,29 +46,28 @@
       </GNote>
 
       <template v-else>
-        <!-- The cost first (UX rule 1). -->
-        <ul class="invite-review__cost glass-tier">
-          <li><strong>{{ $t('gerovault.invite.review.costFunds') }}</strong> {{ $t('gerovault.invite.review.costFundsText') }}</li>
-          <li><strong>{{ $t('gerovault.invite.review.costTime') }}</strong> {{ $t('gerovault.invite.review.costTimeText', { name: inviter }) }}</li>
-          <li><strong>{{ $t('gerovault.invite.review.costLater') }}</strong> {{ $t('gerovault.invite.review.costLaterText', { threshold: invite.vault.threshold }) }}</li>
-        </ul>
-
-        <dl v-if="detailsVisible" class="gvc-facts t-caption" data-test="invite-review-details">
-          <dt>{{ $t('gerovault.invite.review.answering') }}</dt>
-          <dd>{{ answering ? answering.name + (answering.addressed ? ` ${$t('gerovault.invite.review.addressedHere')}` : '') : '' }}</dd>
-          <template v-if="preview">
-            <dt>{{ $t('gerovault.create.own.index') }}</dt>
-            <dd class="g-mono">{{ preview.index }}</dd>
-            <dt>{{ $t('gerovault.create.own.paymentPath') }}</dt>
-            <dd class="g-mono">{{ preview.payment }}</dd>
-            <dt>{{ $t('gerovault.create.own.stakePath') }}</dt>
-            <dd class="g-mono">{{ preview.stake }}</dd>
-          </template>
-          <dt>{{ $t('gerovault.invite.review.sent') }}</dt>
-          <dd>{{ $t('gerovault.invite.review.sentText') }}</dd>
-          <dt>{{ $t('gerovault.invite.review.inviterKey') }}</dt>
-          <dd class="g-mono">{{ invite.inviter.payment }}</dd>
-        </dl>
+        <!-- What joining costs and means, before anything else is asked (UX rule 1). -->
+        <section class="invite-review__means" :aria-label="$t('gerovault.invite.review.meansTitle')">
+          <h3 class="t-label invite-review__means-title">{{ $t('gerovault.invite.review.meansTitle') }}</h3>
+          <ul class="invite-review__cost">
+            <li>
+              <v-icon size="small" aria-hidden="true">mdi-wallet-outline</v-icon>
+              <span><strong>{{ $t('gerovault.invite.review.costFunds') }}</strong> {{ $t('gerovault.invite.review.costFundsText') }}</span>
+            </li>
+            <li>
+              <v-icon size="small" aria-hidden="true">mdi-phone-outline</v-icon>
+              <span><strong>{{ $t('gerovault.invite.review.costTime') }}</strong> {{ $t('gerovault.invite.review.costTimeText', { name: inviter }) }}</span>
+            </li>
+            <li>
+              <v-icon size="small" aria-hidden="true">mdi-account-multiple-check-outline</v-icon>
+              <span><strong>{{ $t('gerovault.invite.review.costLater') }}</strong> {{ invite.vault.threshold === invite.vault.owners ? $t('gerovault.invite.review.costLaterAllText') : $t('gerovault.invite.review.costLaterText', { threshold: invite.vault.threshold, owners: invite.vault.owners }) }}</span>
+            </li>
+            <li v-if="invite.vault.threshold === invite.vault.owners" class="invite-review__risk" data-test="invite-all-owners">
+              <v-icon size="small" aria-hidden="true">mdi-alert-outline</v-icon>
+              <span>{{ $t('gerovault.invite.review.lockout') }}</span>
+            </li>
+          </ul>
+        </section>
 
         <!-- Never a dead end: no wallet here for this network, or another wallet answers. -->
         <GNote v-if="!answering && invite.wallets.length === 0" icon="mdi-wallet-plus-outline" role="status" data-test="invite-no-wallet">
@@ -80,10 +77,11 @@
           {{ $t('gerovault.invite.review.switchWallet', { names: invite.wallets.map(w => w.name).join(', ') }) }}
         </GNote>
         <template v-else>
-          <template v-if="!answering.backedUp">
-            <GNote icon="mdi-shield-alert-outline" role="status" data-test="invite-backup-gate">{{ $t('gerovault.invite.review.backupFirst') }}</GNote>
-            <GButton class="invite-review__backup" compact tier="secondary" data-test="invite-backup-now" @click="backupOpen = true">{{ $t('gerovault.invite.review.backupNow') }}</GButton>
-          </template>
+          <div v-if="!answering.backedUp" class="invite-review__backup glass-tier" role="status" data-test="invite-backup-gate">
+            <v-icon size="small" aria-hidden="true">mdi-shield-alert-outline</v-icon>
+            <span class="t-body-sm invite-review__backup-text">{{ $t('gerovault.invite.review.backupFirst') }}</span>
+            <GButton compact tier="secondary" data-test="invite-backup-now" @click="backupOpen = true">{{ $t('gerovault.invite.review.backupNow') }}</GButton>
+          </div>
           <v-text-field
             v-if="keySource === 'password'"
             v-model="password"
@@ -101,6 +99,25 @@
 
         <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="invite-review-problem">{{ $t(inviteProblemKey(problem)) }}</GNote>
 
+        <div class="invite-review__details-bar">
+          <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+        </div>
+        <dl v-if="detailsVisible" class="gvc-facts t-caption" data-test="invite-review-details">
+          <dt>{{ $t('gerovault.invite.review.answering') }}</dt>
+          <dd>{{ answering ? answering.name + (answering.addressed ? ` ${$t('gerovault.invite.review.addressedHere')}` : '') : '' }}</dd>
+          <template v-if="preview">
+            <dt>{{ $t('gerovault.create.own.index') }}</dt>
+            <dd class="g-mono">{{ preview.index }}</dd>
+            <dt>{{ $t('gerovault.create.own.paymentPath') }}</dt>
+            <dd class="g-mono">{{ preview.payment }}</dd>
+            <dt>{{ $t('gerovault.create.own.stakePath') }}</dt>
+            <dd class="g-mono">{{ preview.stake }}</dd>
+          </template>
+          <dt>{{ $t('gerovault.invite.review.sent') }}</dt>
+          <dd>{{ $t('gerovault.invite.review.sentText') }}</dd>
+          <dt>{{ $t('gerovault.invite.review.inviterKey') }}</dt>
+          <dd class="g-mono">{{ invite.inviter.payment }}</dd>
+        </dl>
         <div class="invite-review__actions">
           <span class="invite-review__secondary">
             <GButton tier="tertiary" :disabled="busy" data-test="invite-decline" @click="decline()">{{ $t('gerovault.invite.review.decline') }}</GButton>
@@ -161,7 +178,8 @@ const rel = (time: RelativeTime) => t(time.key, { n: time.n });
 const inviter = computed(() => displayLabel(props.invite.inviter.label));
 const vaultName = computed(() => displayLabel(props.invite.vault.name));
 const initial = computed(() => [...props.invite.inviter.label][0]?.toUpperCase() ?? '?');
-const people = computed(() => [props.invite.inviter.label, ...props.invite.participants.map(p => p.label)].map(displayLabel).concat(t('gerovault.invite.review.you')).join(', '));
+/** The other owners, by their own labels; the line says "you and …". */
+const people = computed(() => [props.invite.inviter.label, ...props.invite.participants.map(p => p.label)].map(displayLabel).join(', '));
 const answering = computed(() => props.invite.wallets.find(w => w.walletId === props.loggedWalletId) ?? null);
 
 const password = ref('');
@@ -237,24 +255,19 @@ async function afterBackup(): Promise<void> {
 .invite-review {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-3);
+  gap: var(--g-s-4);
   padding-top: var(--g-s-2);
 }
-.invite-review__bar {
+/* One focus: the vault's name, with who asks above it and the terms under it. */
+.invite-review__hero {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--g-s-3);
-}
-.invite-review__headline {
-  margin: 0;
+  flex-direction: column;
+  gap: var(--g-s-2);
 }
 .invite-review__who {
   display: flex;
   align-items: center;
   gap: var(--g-s-3);
-  padding: var(--g-s-3);
-  border-radius: var(--g-r-card);
 }
 .invite-review__avatar {
   display: inline-flex;
@@ -272,21 +285,90 @@ async function afterBackup(): Promise<void> {
   flex-direction: column;
   min-width: 0;
 }
-.invite-review__cost {
+.invite-review__stranger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--g-s-1);
+  color: var(--g-warning);
+}
+.invite-review__vault {
+  margin: var(--g-s-2) 0 0;
+  overflow-wrap: anywhere;
+}
+.invite-review__terms {
+  margin: 0;
+}
+.invite-review__means {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
+}
+.invite-review__means-title {
   margin: 0;
-  padding: var(--g-s-3) var(--g-s-4);
-  border-radius: var(--g-r-card);
+  color: var(--g-text-3);
+}
+.invite-review__cost {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  margin: 0;
+  padding: 0;
   list-style: none;
   color: var(--g-text-2);
+}
+.invite-review__cost li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--g-s-3);
+}
+.invite-review__cost .v-icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--g-text-3);
 }
 .invite-review__cost strong {
   color: var(--g-text-1);
 }
+.invite-review__risk,
+.invite-review__risk .v-icon {
+  color: var(--g-warning);
+}
 .invite-review__backup {
-  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+  padding: var(--g-s-3);
+  border-radius: var(--g-r-card);
+}
+.invite-review__backup > .v-icon {
+  flex: 0 0 auto;
+  color: var(--g-warning);
+}
+.invite-review__backup-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--g-text-1);
+}
+.invite-review__done {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--g-s-3);
+  padding: var(--g-s-3);
+  border-radius: var(--g-r-card);
+  color: var(--g-text-2);
+}
+.invite-review__done > .v-icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--g-success);
+}
+.invite-review__done strong {
+  color: var(--g-text-1);
+}
+.invite-review__details-bar {
+  display: flex;
+  justify-content: flex-end;
 }
 .invite-review__actions {
   display: flex;
