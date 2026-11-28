@@ -9,7 +9,7 @@
         <ol class="verify-together__groups">
           <li v-for="g in mine" :key="g.n" class="verify-together__group">
             <span class="t-caption gvc-faint">{{ g.n }}</span>
-            <span class="t-heading g-mono" :aria-label="$t('gerovault.invite.verify.groupLabel', { n: g.n, digits: g.spoken })">{{ g.digits }}</span>
+            <span class="t-heading g-num" :aria-label="$t('gerovault.invite.verify.groupLabel', { n: g.n, digits: g.spoken })">{{ g.digits }}</span>
           </li>
         </ol>
       </section>
@@ -28,7 +28,7 @@
               @click="toggle(g.i)"
             >
               <span class="t-caption gvc-faint">{{ g.n }}</span>
-              <span class="t-heading g-mono">{{ g.digits }}</span>
+              <span class="t-heading g-num">{{ g.digits }}</span>
               <span class="t-caption verify-together__mark">
                 <v-icon v-if="ticked[g.i]" size="12" aria-hidden="true">mdi-check</v-icon>
                 {{ ticked[g.i] ? $t('gerovault.invite.verify.matches') : $t('gerovault.invite.verify.tapIfMatches') }}
