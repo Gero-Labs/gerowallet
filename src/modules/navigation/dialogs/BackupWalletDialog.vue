@@ -382,8 +382,13 @@ const backupWalletStep1 = (): Promise<void> => approval.run(async () => {
 const backupWalletStep2 = (): Promise<void> => approval.run(async () => {
   const current = approval.capture();
   if ((await vmProxy.$refs['form'].validate()).valid && current()) {
-    // Set backup status using walletStore setBackup function
-    WalletStore.setBackup(true);
+    // Close only once the flag is stored: whoever opened this dialog reads it again on close.
+    try {
+      await WalletStore.setBackup(true);
+    } catch {
+      vmProxy.$snackbar?.setError(t('walletLibrary.saveFailed'));
+      return;
+    }
     emit('close')
     resetDialog()
     nextTick(() => {

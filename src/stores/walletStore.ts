@@ -691,11 +691,12 @@ export default {
     broadcastFromBackground({ contacts });
   },
 
-  setBackup(value: boolean) {
+  /** Resolves once the `backup` row is written, so a reader of the wallet DB (the worker) sees it. */
+  async setBackup(value: boolean): Promise<void> {
     if (walletStore.config && walletStore.loggedWallet) {
       walletStore.config.backup = value;
       broadcastFromBackground({ config: walletStore.config });
-      setWalletConfiguration(walletStore.loggedWallet.id, 'backup', value);
+      await setWalletConfiguration(walletStore.loggedWallet.id, 'backup', value);
     }
   },
 
