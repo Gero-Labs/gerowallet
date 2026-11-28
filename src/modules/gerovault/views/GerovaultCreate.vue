@@ -101,7 +101,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -122,6 +122,7 @@ import { UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/mes
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { useCreateVault } from '@/modules/gerovault/create/useCreateVault';
+import type { CreateEntryState } from '@/modules/gerovault/create/createEntry';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
@@ -194,6 +195,17 @@ const inviteProps = computed(() => (eligibility.ok
 /** Someone was invited or joined: the setup waits in Vaults, and this screen can close. */
 const setupStarted = computed(() => !!flow?.setup.value?.slots.some(s => s.status !== 'empty'));
 const qrOpen = ref(false);
+
+/** For `GerovaultCreatePage`, which decides whether entering the route again rebuilds this page. */
+const emit = defineEmits<{ (e: 'entry', state: CreateEntryState): void }>();
+watch(
+  () => ({
+    setupId: setupStarted.value ? flow?.setup.value?.setupId : resumeSetupId,
+    saved: !!flow?.saved.value,
+  }),
+  state => emit('entry', state),
+  { immediate: true },
+);
 
 /** TOO_MANY_PENDING: cancel one of this device's open setups, then try again. */
 async function cancelPending(setupId: string): Promise<void> {

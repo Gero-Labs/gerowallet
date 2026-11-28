@@ -54,7 +54,7 @@ const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
 const GerovaultOverview = lazyPage(() => import('@/modules/gerovault/views/GerovaultOverview.vue'));
-const GerovaultCreate = lazyPage(() => import('@/modules/gerovault/views/GerovaultCreate.vue'));
+const GerovaultCreate = lazyPage(() => import('@/modules/gerovault/views/GerovaultCreatePage.vue'));
 const GerovaultVault = lazyPage(() => import('@/modules/gerovault/views/GerovaultVault.vue'));
 const GerovaultTabPanel = lazyPage(() => import('@/modules/gerovault/views/GerovaultTabPanel.vue'));
 const GerovaultSpend = lazyPage(() => import('@/modules/gerovault/views/GerovaultSpend.vue'));
