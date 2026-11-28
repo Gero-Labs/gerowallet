@@ -1,5 +1,6 @@
 <template>
-  <BaseDialog :is-open="isOpen" size="md" :min-height="0" :persistent="busy" :title="$t('gerovault.invite.review.title')" @close="emit('close')">
+  <!-- Hidden while the backup runs: two glass sheets stacked show through each other. -->
+  <BaseDialog :is-open="isOpen && !backupOpen" size="md" :min-height="0" :persistent="busy" :title="$t('gerovault.invite.review.title')" @close="emit('close')">
     <template #meta>
       <span v-if="invite.state === 'open'" class="gvc-chip gvc-chip--wait t-caption">{{ $t('gerovault.invite.review.expires', { when: rel(timeLeft(invite.expiresAt, now)) }) }}</span>
     </template>
@@ -129,8 +130,8 @@
         </div>
       </template>
     </div>
-    <BackupWalletDialog v-if="backupOpen" :is-open="backupOpen" @close="afterBackup()" />
   </BaseDialog>
+  <BackupWalletDialog v-if="isOpen && backupOpen" :is-open="backupOpen" @close="afterBackup()" />
 </template>
 
 <script setup lang="ts">

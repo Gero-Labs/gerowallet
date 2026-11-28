@@ -106,6 +106,16 @@ describe('InviteReviewDialog', () => {
     expect(document.querySelector('[data-test="backup-dialog"]')).not.toBeNull();
   });
 
+  it('steps aside while the backup is open, so the two sheets do not show through each other', async () => {
+    mountReview(invite({ wallets: [{ walletId: 7, name: 'Main wallet', addressed: true, backedUp: false }] }));
+    await flushPromises();
+    expect(document.querySelector('.v-overlay--active [data-test="invite-review"]')).not.toBeNull();
+    (document.querySelector('[data-test="invite-backup-now"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(document.querySelector('[data-test="backup-dialog"]')).not.toBeNull();
+    expect(document.querySelector('.v-overlay--active [data-test="invite-review"]')).toBeNull();
+  });
+
   it('offers a switch or a new wallet instead of a dead end', async () => {
     mountReview(invite({ wallets: [] }));
     await flushPromises();
