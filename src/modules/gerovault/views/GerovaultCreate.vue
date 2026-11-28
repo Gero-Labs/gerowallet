@@ -1,5 +1,5 @@
 <template>
-  <div class="gerovault-create">
+  <div ref="root" class="gerovault-create" :style="{ minHeight: fillHeight }">
     <header class="gerovault-create__header">
       <div class="gerovault-create__title">
         <GButton tier="tertiary" compact :to="{ name: GEROVAULT_OVERVIEW_ROUTE }">
@@ -59,7 +59,8 @@
       <GNote v-if="flow.saveProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
         {{ $t(saveProblemKey(flow.saveProblem.value), { code: flow.saveProblem.value }) }}
       </GNote>
-      <footer class="gerovault-create__footer">
+      <!-- Pinned to the foot of the window on every step: content changing above never moves Back or Continue. -->
+      <footer class="gerovault-create__footer glass-chrome">
         <GButton v-if="flow.step.value !== 'template'" :disabled="flow.saved.value !== null || flow.building.value" data-test="create-back" @click="flow.back()">
           {{ $t('common.back') }}
         </GButton>
@@ -102,6 +103,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useFillScroller } from '@/shared/composables/useFillScroller';
 import { useRoute } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -135,6 +137,10 @@ import type { Contact } from '@/models/types';
 import '@/modules/gerovault/create/createCard.css';
 
 defineOptions({ name: 'GerovaultCreate' });
+
+/** The page reaches the bottom of the window, so its footer (Back, Continue) is always there. */
+const root = ref<HTMLElement | null>(null);
+const fillHeight = useFillScroller(root);
 
 /**
  * Create a phase 1 vault (standard template) on preprod: name and threshold, this wallet's keys
@@ -237,6 +243,7 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
+  box-sizing: border-box;
   padding: var(--g-s-4);
 }
 .gerovault-create__header {
@@ -287,10 +294,16 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
   gap: var(--g-s-2);
 }
 .gerovault-create__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--g-z-sticky);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
+  margin-top: auto;
+  padding: var(--g-s-3) var(--g-s-4);
+  border-radius: var(--g-r-card);
 }
 @media (max-width: 960px) {
   .gerovault-create__layout {

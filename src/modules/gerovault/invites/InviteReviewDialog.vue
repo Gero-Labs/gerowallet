@@ -1,8 +1,9 @@
 <template>
   <!-- Hidden while the backup runs: two glass sheets stacked show through each other. -->
   <BaseDialog :is-open="isOpen && !backupOpen" size="md" :min-height="0" :persistent="busy" :title="$t('gerovault.invite.review.title')" @close="emit('close')">
+    <!-- Every state has its chip, so the header (and the dialog) keeps one height from open to joined. -->
     <template #meta>
-      <span v-if="invite.state === 'open'" class="gvc-chip gvc-chip--wait t-caption">{{ $t('gerovault.invite.review.expires', { when: rel(timeLeft(invite.expiresAt, now)) }) }}</span>
+      <span class="gvc-chip t-caption" :class="stateChip.tone" data-test="invite-state-chip">{{ stateChip.text }}</span>
     </template>
     <div class="invite-review" data-test="invite-review">
       <!-- What this is: who asks, which vault, on what terms. One focus, the vault's name. -->
@@ -100,6 +101,8 @@
 
         <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="invite-review-problem">{{ $t(inviteProblemKey(problem)) }}</GNote>
 
+        <!-- The foot: Details and the answer, pinned to the bottom whatever appears above. -->
+        <div class="invite-review__foot">
         <div class="invite-review__details-bar">
           <DetailsToggle v-model="detailsOn" :peeking="peeking" />
         </div>
@@ -127,6 +130,7 @@
           <GButton tier="primary" :disabled="!canJoin" :loading="busy" data-test="invite-join" @click="join()">
             {{ keySource === 'passkey' ? $t('gerovault.invite.review.joinPassKey') : $t('gerovault.invite.review.join') }}
           </GButton>
+        </div>
         </div>
       </template>
     </div>
@@ -189,6 +193,16 @@ const problem = ref<string | null>(null);
 const backupOpen = ref(false);
 
 const canJoin = computed(() => !busy.value && !!answering.value?.backedUp && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
+
+/** The header chip: time left while open, else the invitation's state. */
+const stateChip = computed(() => {
+  const state = props.invite.state;
+  if (state === 'open') return { text: t('gerovault.invite.review.expires', { when: rel(timeLeft(props.invite.expiresAt, now.value)) }), tone: 'gvc-chip--wait' };
+  if (state === 'accepted' || state === 'completed' || state === 'answeredElsewhere') return { text: t('gerovault.invite.status.accepted'), tone: 'gvc-chip--ok' };
+  if (state === 'expired') return { text: t('gerovault.invite.status.expired'), tone: '' };
+  if (state === 'revoked' || state === 'cancelled') return { text: t('gerovault.invite.status.revoked'), tone: '' };
+  return { text: t('gerovault.invite.status.declined'), tone: '' };
+});
 
 const endedText = computed(() => {
   const i = props.invite;
@@ -257,7 +271,18 @@ async function afterBackup(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
+  /* Open with a backup to do is the tallest state: the others take its height, so nothing jumps. */
+  min-height: 600px;
   padding-top: var(--g-s-2);
+}
+.invite-review__foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  margin-top: auto;
+}
+.invite-review > .invite-review__actions {
+  margin-top: auto; /* the joined state's answer, at the same foot */
 }
 /* One focus: the vault's name, with who asks above it and the terms under it. */
 .invite-review__hero {

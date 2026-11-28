@@ -541,6 +541,7 @@ const back = (): void => {
   gap: var(--g-s-4);
   width: 100%;
   max-width: 556px; /* step 1's phrase card */
+  min-height: 500px; /* and its height: the dialog keeps one size across the two steps */
   margin: 0 auto;
   padding: var(--g-s-3) 0;
   text-align: left;

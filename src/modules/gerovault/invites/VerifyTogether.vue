@@ -1,7 +1,7 @@
 <template>
   <div class="verify-together" :data-test="`verify-together-${role}`">
     <template v-if="phase === 'reading'">
-      <p class="t-body-sm gvc-muted">{{ $t('gerovault.invite.verify.howTo', { name: peerName }) }}</p>
+      <p v-if="intro" class="t-body-sm gvc-muted">{{ $t('gerovault.invite.verify.howTo', { name: peerName }) }}</p>
       <GNote icon="mdi-alert-outline" role="status">{{ $t('gerovault.invite.verify.notRecoveryWords') }}</GNote>
 
       <section class="verify-together__part" :aria-labelledby="ids.mine">
@@ -82,7 +82,9 @@ const props = withDefaults(defineProps<{
   busy?: boolean;
   /** Offer "Cancel setup" in the stop state (the initiator only). */
   canCancel?: boolean;
-}>(), { busy: false, canCancel: false });
+  /** The "take turns reading" line; off where the host already shows the steps (VerifySteps). */
+  intro?: boolean;
+}>(), { busy: false, canCancel: false, intro: true });
 
 const emit = defineEmits<{ (e: 'confirm'): void; (e: 'cancelSetup'): void; (e: 'mismatch'): void }>();
 
@@ -125,6 +127,7 @@ const ids = reactive({ mine: `${base}-mine`, theirs: `${base}-theirs` });
 <style scoped>
 .verify-together {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--g-s-3);
 }
@@ -179,6 +182,7 @@ const ids = reactive({ mine: `${base}-mine`, theirs: `${base}-theirs` });
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--g-s-2);
+  margin-top: auto; /* at the foot of the room the host gives it, so it does not move between states */
 }
 @media (max-width: 520px) {
   .verify-together__groups {

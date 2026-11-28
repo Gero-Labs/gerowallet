@@ -1,33 +1,36 @@
 <template>
   <BaseDialog :is-open="isOpen" size="md" :min-height="0" :persistent="busy" :title="$t('gerovault.invite.verify.title', { name: inviter, vault: vaultName })" @close="emit('close')">
+    <!-- One size for every state (unlock, read in turns, done), and the main action always at the foot. -->
     <div class="joined-verify" data-test="joined-verify">
       <GNote v-if="unbuildable === 'MORE_OWNERS'" icon="mdi-information-outline" role="status" data-test="joined-verify-more-owners">
         {{ $t('gerovault.invite.verify.moreOwners', { name: inviter }) }}
       </GNote>
 
-      <template v-else-if="saved">
-        <GNote icon="mdi-check-circle-outline" role="status" data-test="joined-verify-done">
-          <strong>{{ $t('gerovault.invite.verify.doneTitle', { name: inviter }) }}</strong>
-          {{ $t('gerovault.invite.verify.doneText') }}
-        </GNote>
-        <div class="joined-verify__actions">
-          <GButton tier="primary" :to="{ name: GEROVAULT_VAULT_ROUTE, params: { vaultId: saved } }" data-test="joined-verify-open">{{ $t('gerovault.create.openVault') }}</GButton>
-        </div>
-      </template>
-
-      <!-- This side reads groups 5 to 8 and ticks 1 to 4. -->
-      <VerifyTogether
-        v-else-if="groups"
-        :groups="groups"
-        role="cosigner"
-        :peer="invite.inviter.label"
-        :busy="busy"
-        @confirm="confirm()"
-      />
-
       <template v-else>
-        <p class="t-body-sm gvc-muted">{{ $t('gerovault.invite.verify.unlock') }}</p>
-        <div class="joined-verify__unlock">
+        <p class="t-body-sm gvc-muted">{{ $t('gerovault.invite.verify.intro', { name: inviter, vault: vaultName }) }}</p>
+        <VerifySteps v-if="!saved" role="cosigner" :peer="invite.inviter.label" />
+
+        <div v-if="saved" class="joined-verify__done glass-tier" role="status" data-test="joined-verify-done">
+          <v-icon size="small" aria-hidden="true">mdi-check-circle-outline</v-icon>
+          <span class="t-body-sm">
+            <strong>{{ $t('gerovault.invite.verify.doneTitle', { name: inviter }) }}</strong>
+            {{ $t('gerovault.invite.verify.doneText') }}
+          </span>
+        </div>
+
+        <!-- This side reads groups 5 to 8 and ticks 1 to 4. -->
+        <VerifyTogether
+          v-else-if="groups"
+          :groups="groups"
+          role="cosigner"
+          :peer="invite.inviter.label"
+          :busy="busy"
+          :intro="false"
+          @confirm="confirm()"
+        />
+
+        <div v-else class="joined-verify__unlock">
+          <p class="t-body-sm gvc-muted">{{ $t('gerovault.invite.verify.unlock') }}</p>
           <v-text-field
             v-if="keySource === 'password'"
             v-model="password"
@@ -41,12 +44,17 @@
             data-test="joined-verify-password"
             @keyup.enter="open()"
           />
-          <GButton tier="secondary" :loading="busy" :disabled="keySource === 'password' && !password" data-test="joined-verify-unlock" @click="open()">
+        </div>
+
+        <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="joined-verify-problem">{{ $t(problem) }}</GNote>
+
+        <div v-if="saved || !groups" class="joined-verify__actions">
+          <GButton v-if="saved" tier="primary" :to="{ name: GEROVAULT_VAULT_ROUTE, params: { vaultId: saved } }" data-test="joined-verify-open">{{ $t('gerovault.create.openVault') }}</GButton>
+          <GButton v-else tier="primary" :loading="busy" :disabled="keySource === 'password' && !password" data-test="joined-verify-unlock" @click="open()">
             {{ $t('gerovault.invite.verify.showNumber') }}
           </GButton>
         </div>
       </template>
-      <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="joined-verify-problem">{{ $t(problem) }}</GNote>
     </div>
   </BaseDialog>
 </template>
@@ -64,6 +72,7 @@ import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow
 import { UNLOCK_PROBLEM_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import type { InviteClient, ReceivedView } from './inviteClient';
 import { buildJoinedVault, joinedVaultProblem, saveJoinedVault, type JoinedVault } from './joinedVault';
+import VerifySteps from './VerifySteps.vue';
 import VerifyTogether from './VerifyTogether.vue';
 
 /**
@@ -142,6 +151,8 @@ async function confirm(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
+  /* The read-in-turns state is the tallest: every state takes its height, so nothing jumps. */
+  min-height: 600px;
   padding-top: var(--g-s-2);
 }
 .joined-verify p {
@@ -149,15 +160,28 @@ async function confirm(): Promise<void> {
 }
 .joined-verify__unlock {
   display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: var(--g-s-3);
+  flex-direction: column;
+  gap: var(--g-s-2);
 }
-.joined-verify__unlock :deep(.v-input) {
-  flex: 1 1 220px;
+.joined-verify__done {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--g-s-3);
+  padding: var(--g-s-3);
+  border-radius: var(--g-r-card);
+  color: var(--g-text-2);
+}
+.joined-verify__done > .v-icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--g-success);
+}
+.joined-verify__done strong {
+  color: var(--g-text-1);
 }
 .joined-verify__actions {
   display: flex;
   justify-content: flex-end;
+  margin-top: auto;
 }
 </style>

@@ -67,11 +67,7 @@
 
         <!-- On a call: three steps, and the number they will read in turns. -->
         <div v-show="method === 'call'" :id="`${ids.number}-call-panel`" role="tabpanel" :aria-labelledby="`${ids.number}-call`" class="verify-step__pane">
-          <ol class="verify-step__steps t-body-sm">
-            <li><span class="verify-step__step-n t-caption" aria-hidden="true">1</span>{{ $t('gerovault.create.verify.step1') }}</li>
-            <li><span class="verify-step__step-n t-caption" aria-hidden="true">2</span>{{ $t('gerovault.create.verify.step2') }}</li>
-            <li><span class="verify-step__step-n t-caption" aria-hidden="true">3</span>{{ $t('gerovault.create.verify.step3') }}</li>
-          </ol>
+          <VerifySteps role="initiator" />
           <div v-show="!confirming" class="verify-step__number">
             <span class="t-label gvc-faint">{{ $t('gerovault.create.verify.number') }}</span>
             <ol class="verify-step__groups" :aria-label="$t('gerovault.create.verify.groupsLabel')" data-test="create-verify-number">
@@ -132,6 +128,7 @@
             :groups="view.groups"
             role="initiator"
             :peer="row.rawLabel"
+            :intro="false"
             :can-cancel="flow.setup.value?.state === 'open'"
             @confirm="confirmNumber(row.credential)"
             @cancel-setup="cancelSetup()"
@@ -193,6 +190,7 @@ import QrScanDialog from './QrScanDialog.vue';
 import RegistrationDialog from './RegistrationDialog.vue';
 import VerificationQr from './VerificationQr.vue';
 import VerifyTogether from '@/modules/gerovault/invites/VerifyTogether.vue';
+import VerifySteps from '@/modules/gerovault/invites/VerifySteps.vue';
 import { useRouter } from 'vue-router';
 import type { CreateVaultFlow } from './useCreateVault';
 
@@ -349,31 +347,6 @@ const ids = reactive({ vault: `${base}-vault`, number: `${base}-number`, holders
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
-}
-.verify-step__steps {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--g-text-1);
-}
-.verify-step__steps li {
-  display: flex;
-  align-items: baseline;
-  gap: var(--g-s-3);
-}
-.verify-step__step-n {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--g-accent);
-  border-radius: var(--g-r-pill);
-  color: var(--g-text-1);
 }
 .verify-step__number {
   display: flex;
