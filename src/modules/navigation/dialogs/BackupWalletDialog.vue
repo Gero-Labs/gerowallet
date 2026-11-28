@@ -539,6 +539,9 @@ const back = (): void => {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
+  width: 100%;
+  max-width: 556px; /* step 1's phrase card */
+  margin: 0 auto;
   padding: var(--g-s-3) 0;
   text-align: left;
 }
@@ -548,11 +551,22 @@ const back = (): void => {
 }
 .backup-confirm__slots {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  /* The same columns as the phrase on step 1 (v-col cols=12 sm=4 md=3): 4, 3 below md, 1 below sm. */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--g-s-2) var(--g-s-3);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+@media (max-width: 959.98px) {
+  .backup-confirm__slots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 599.98px) {
+  .backup-confirm__slots {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .backup-confirm__slot {
   display: flex;
