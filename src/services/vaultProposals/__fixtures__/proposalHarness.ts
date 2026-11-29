@@ -107,7 +107,9 @@ export async function makeDevice(rooms: FakeRooms, now: () => number, room: Test
         },
         manifestVerified: async () => options.verified !== false,
         signBundle: async input => {
-          if (input.password !== RIGHT) throw Object.assign(new Error('wrong password'), { code: 'wrong-password' });
+          // The spending password, or a PassKey wallet's root key bytes (96 of them), as the real flow takes.
+          const keyBytes = Array.isArray(input.privateKeyBytes) && input.privateKeyBytes.length === 96;
+          if (input.password !== RIGHT && !keyBytes) throw Object.assign(new Error('wrong password'), { code: 'wrong-password' });
           d.signs++;
           return witnessBy(room, owner, input.bundle, now());
         },

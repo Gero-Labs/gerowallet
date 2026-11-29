@@ -142,7 +142,8 @@ export interface ProposalServiceDeps {
   /** This device's own check of the stored manifest (the funding gate). False on any doubt. */
   manifestVerified(walletId: number, vaultId: string): Promise<boolean>;
   /** This wallet's own witness file for a bundle, made behind its spending password (`signVaultBundleFlow`). */
-  signBundle(input: { walletId: number; vaultId: string; bundle: UnsignedTxBundle; password: string }): Promise<VaultWitnessFile>;
+  /** `privateKeyBytes` is a PassKey wallet's root key, opened in the page; the flow checks and wipes it. */
+  signBundle(input: { walletId: number; vaultId: string; bundle: UnsignedTxBundle; password?: unknown; privateKeyBytes?: unknown }): Promise<VaultWitnessFile>;
   random(bytes: number): Uint8Array;
   now(): number;
   /** Runs `work` after `ms` (the worker's timer): how an upload gero-sync rate-limited goes on. Absent: the next pull resumes it. */
@@ -235,7 +236,7 @@ export interface ProposalService {
   get(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
   propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
   /** `txId` is the transaction the user reviewed: it must be the one this device holds for the proposal. */
-  sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown }): Promise<ProposalDetail>;
+  sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail>;
   addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
   reject(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; reason?: unknown }): Promise<ProposalDetail>;
   cancel(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
@@ -953,7 +954,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     return answer(t, p);
   }
 
-  async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown }): Promise<ProposalDetail> {
+  async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
     const p = await loaded(t, input.proposalId);
     const freeze = usable(p);
@@ -964,10 +965,17 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     notExpired(p);
     const self = t.context.self.credential;
     if (p.witnesses.some(w => w.credential === self)) return detailOf(p);
-    if (typeof input.password !== 'string' || !input.password) return fail('INVALID_INPUT', { field: 'password' });
+    // A spending password, or a PassKey wallet's root key bytes: one of them, and the flow says which it needs.
+    if ((typeof input.password !== 'string' || !input.password) && input.privateKeyBytes === undefined) return fail('INVALID_INPUT', { field: 'password' });
     const bundle = await storedBundle(p);
-    // The wallet's own signing flow checks the password, the vault, the sheet and the key again.
-    const file = await deps.signBundle({ walletId: t.walletId, vaultId: t.room.vaultId, bundle, password: input.password });
+    // The wallet's own signing flow checks the credential, the vault, the sheet and the key again.
+    const file = await deps.signBundle({
+      walletId: t.walletId,
+      vaultId: t.room.vaultId,
+      bundle,
+      ...(input.password !== undefined ? { password: input.password } : {}),
+      ...(input.privateKeyBytes !== undefined ? { privateKeyBytes: input.privateKeyBytes } : {}),
+    });
     const read = await readProposalWitness(signingFileText(file), bundle, t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
     if (read.file.signerKeyHash !== self) return fail('WITNESS_INVALID', { reason: 'key_not_signer' });
     p.witnesses.push({ credential: self, file: read.text, via: 'own', at: now() });
@@ -1146,7 +1154,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     sync: input => serial(() => listing(input, true)),
     get: input => serial(async () => detailOf(await loaded(await need(input), input.proposalId))),
     propose: input => serial(() => propose(input)),
-    sign: input => serial(() => sign(input)),
+    // A PassKey wallet's root key bytes never outlive the request, whichever way it ends.
+    sign: input => serial(() => sign(input)).finally(() => {
+      const bytes = (input as { privateKeyBytes?: unknown } | null)?.privateKeyBytes;
+      if (Array.isArray(bytes) || bytes instanceof Uint8Array) bytes.fill(0);
+    }),
     addWitness: input => serial(() => addWitness(input)),
     reject: input => serial(() => reject(input)),
     cancel: input => serial(() => cancel(input)),

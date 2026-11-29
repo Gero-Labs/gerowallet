@@ -1,8 +1,10 @@
 <template>
-  <!-- The complete address, monospaced, in groups of five characters. Never shortened. -->
+  <!-- The complete address, monospaced, as one string the way wallets show it: its prefix (through
+       the `1`) and its last characters bold, the rest plain, wrapping anywhere. Never shortened. -->
   <div class="chunked-address">
-    <span class="g-mono t-body-sm chunked-address__text" :aria-label="address">
-      <span v-for="(chunk, i) in chunks" :key="i" class="chunked-address__chunk" aria-hidden="true">{{ chunk }}</span>
+    <span class="g-mono t-body-sm chunked-address__text" :aria-label="address" data-test="chunked-address">
+      <template v-if="parts"><b>{{ parts.head }}</b>{{ parts.middle }}<b>{{ parts.tail }}</b></template>
+      <template v-else>{{ address }}</template>
     </span>
     <CopyButton :value="address" x-small />
   </div>
@@ -14,7 +16,15 @@ import CopyButton from '@/shared/components/CopyButton.vue';
 
 const props = defineProps<{ address: string }>();
 
-const chunks = computed(() => props.address.match(/.{1,5}/g) ?? []);
+/** The bold characters at the end of an address. */
+const TAIL = 6;
+
+/** For display only: the bech32 prefix through its `1`, the middle, the last characters. Null for anything else. */
+const parts = computed(() => {
+  const at = props.address.lastIndexOf('1');
+  if (at <= 0 || props.address.length - (at + 1) <= TAIL) return null;
+  return { head: props.address.slice(0, at + 1), middle: props.address.slice(at + 1, -TAIL), tail: props.address.slice(-TAIL) };
+});
 </script>
 
 <style scoped>
@@ -25,15 +35,9 @@ const chunks = computed(() => props.address.match(/.{1,5}/g) ?? []);
   min-width: 0;
 }
 .chunked-address__text {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--g-s-2);
-  row-gap: var(--g-s-1);
   min-width: 0;
   color: var(--g-text-1);
+  overflow-wrap: anywhere;
   user-select: all;
-}
-.chunked-address__chunk {
-  white-space: nowrap;
 }
 </style>

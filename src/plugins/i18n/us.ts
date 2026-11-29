@@ -3398,6 +3398,8 @@ export default {
   'gerovault.spend.sign.hardwareNotYet': 'Signing for a vault with a hardware wallet is not available yet.',
   'gerovault.spend.sign.passkeyNotYet': 'Signing for a vault with a PassKey wallet is not available yet.',
   'gerovault.spend.sign.unsupported': 'This wallet cannot sign for a vault.',
+  'gerovault.spend.sign.passkeyButton': 'Sign with PassKey',
+  'gerovault.spend.sign.passkeyPasswordToo': 'This wallet also has a spending password. Enter it, then confirm with your PassKey again.',
   'gerovault.spend.share.title': 'Send it to the other owners',
   'gerovault.spend.share.text': 'Save the transaction file and send it to the other owners. Each one opens it under Signatures, checks it, signs and sends you back a signature file.',
   'gerovault.spend.share.saveBundle': 'Save transaction file',

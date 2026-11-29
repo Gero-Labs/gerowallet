@@ -28,6 +28,7 @@ import GerovaultSpend from '@/modules/gerovault/views/GerovaultSpend.vue';
 import { FakeRooms } from '@/services/vaultProposals/__fixtures__/fakeRooms';
 import { RIGHT, TIP, TIP_MS, makeDevice, witnessBy, type HarnessDevice } from '@/services/vaultProposals/__fixtures__/proposalHarness';
 import { testRoom, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
+import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import ProposalsInbox from './ProposalsInbox.vue';
 import { GEROVAULT_PROPOSAL_CLIENT, createProposalClient } from './proposalClient';
 
@@ -40,14 +41,19 @@ vi.mock('@/db/vaultStore', () => ({
 }));
 
 // The Spend screen's own signature (GEROVAULT_SIGN_VAULT_BUNDLE): signed here with the test owner's vault key.
-const signer = vi.hoisted(() => ({ sign: undefined as undefined | ((bundle: unknown, password: string) => unknown) }));
+const signer = vi.hoisted(() => ({
+  sign: undefined as undefined | ((bundle: unknown, password: string) => unknown),
+  requests: [] as { password?: string; privateKeyBytes?: number[] }[],
+}));
 vi.mock('@/modules/gerovault/spend/signClient', async (original) => {
   const { VaultSpendError } = await import('@/modules/gerovault/spend/errors');
   return {
     ...(await original<typeof import('@/modules/gerovault/spend/signClient')>()),
-    requestVaultWitnessFile: async (input: { bundle: unknown; password: string }) => {
-      if (input.password !== 'right' || !signer.sign) throw new VaultSpendError('WRONG_PASSWORD', 'wrong');
-      return signer.sign(input.bundle, input.password);
+    requestVaultWitnessFile: async (input: { bundle: unknown; password?: string; privateKeyBytes?: number[] }) => {
+      signer.requests.push({ password: input.password, privateKeyBytes: input.privateKeyBytes ? [...input.privateKeyBytes] : undefined });
+      const keyBytes = Array.isArray(input.privateKeyBytes) && input.privateKeyBytes.length === 96;
+      if ((input.password !== 'right' && !keyBytes) || !signer.sign) throw new VaultSpendError('WRONG_PASSWORD', 'wrong');
+      return signer.sign(input.bundle, input.password ?? '');
     },
   };
 });
@@ -78,6 +84,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(TIP_MS + 60_000);
   files.saved.length = 0;
+  signer.requests.length = 0;
   rooms = new FakeRooms(() => Date.now());
   devices = await Promise.all(room.people.map((_, i) => makeDevice(rooms, () => Date.now(), room, i, room.devices[i])));
   base = (await spendContextOf(devices[0].records.get(room.id) as VaultRecord)).baseAddress;
@@ -387,6 +394,76 @@ describe('GeroVault proposals, two owners on two devices', () => {
     page.wrapper.unmount();
     const inbox = await inboxAs(0);
     expect(inbox.get('[data-test="proposal-sending"]').text()).toContain('gerovault.proposals.row.notSent');
+  });
+
+  it('gives a PassKey wallet the PassKey button instead of the password field, on Spend and on a proposal', async () => {
+    const passKeyWallet = (who: number) => {
+      walletStore.loggedWallet = { id: devices[who].walletId, network: 'Preprod', type: 'Normal', encryptionMethod: 'prf', prfEncryptedPrivateKey: 'sealed-by-prf', webAuthnCredentialId: 'credential' };
+    };
+    // Adam's wallet is a PassKey wallet: he builds, confirms with his PassKey, and sends to the co-owners.
+    const { wrapper, router } = await openAs(0, `/vaults/${room.id}/spend`);
+    passKeyWallet(0);
+    await wrapper.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await wrapper.get('[data-test="recipient-ada"] input').setValue('25');
+    await wrapper.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    const panel = wrapper.get('[data-test="sign-panel"]');
+    expect(panel.find('[data-test="sign-not-yet"]').exists()).toBe(false);
+    expect(panel.find('input[type="password"]').exists()).toBe(false);
+    expect(panel.find('[data-test="sign-button"]').exists()).toBe(false);
+    const button = panel.getComponent(PassKeyAuthButton);
+    expect(button.text()).toContain('gerovault.spend.sign.passkeyButton');
+    // The PassKey ceremony (not run here) hands over the root key bytes.
+    const rootKey = Uint8Array.from({ length: 96 }, (_, i) => i + 1);
+    button.vm.$emit('success', rootKey);
+    await settle();
+    expect(wrapper.find('[data-test="sign-done"]').exists()).toBe(true);
+    expect(signer.requests).toHaveLength(1);
+    expect(signer.requests[0].password).toBeUndefined();
+    expect(signer.requests[0].privateKeyBytes).toHaveLength(96);
+    // The page's copy is wiped once the request answered.
+    expect(rootKey.every(b => b === 0)).toBe(true);
+    await wrapper.get('[data-test="send-to-cosigners"]').trigger('click');
+    await settle();
+    const proposalId = String(router.currentRoute.value.params['proposalId'] ?? '');
+    wrapper.unmount();
+
+    // Dana's wallet is a PassKey wallet too: the proposal page asks for her PassKey, and the worker signs.
+    const dana = await openAs(1, `/vaults/${room.id}/proposal/${proposalId}`);
+    passKeyWallet(1);
+    await settle();
+    const sign = dana.wrapper.get('[data-test="proposal-sign"]');
+    expect(sign.find('input[type="password"]').exists()).toBe(false);
+    const danaKey = Uint8Array.from({ length: 96 }, () => 9);
+    sign.getComponent(PassKeyAuthButton).vm.$emit('success', danaKey);
+    await settle();
+    expect(dana.wrapper.get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(devices[1].signs).toBe(1);
+    expect(danaKey.every(b => b === 0)).toBe(true);
+  });
+
+  it('asks a PassKey wallet for its spending password as well once the background says it has one', async () => {
+    const adam = await proposeFromSpend('');
+    adam.wrapper.unmount();
+    const d = devices[1];
+    const real = d.service.sign.bind(d.service);
+    let asked = 0;
+    d.service.sign = async input => {
+      if (!(input as { password?: unknown }).password && ++asked) throw Object.assign(new Error('needs password'), { code: 'wrong-password', detail: 'password-required' });
+      return real(input);
+    };
+    const dana = await openAs(1, `/vaults/${room.id}/proposal/${adam.proposalId}`);
+    walletStore.loggedWallet = { id: d.walletId, network: 'Preprod', type: 'Normal', encryptionMethod: 'prf', prfEncryptedPrivateKey: 'sealed-by-prf', webAuthnCredentialId: 'credential' };
+    await settle();
+    dana.wrapper.get('[data-test="proposal-sign"]').getComponent(PassKeyAuthButton).vm.$emit('success', Uint8Array.from({ length: 96 }, () => 9));
+    await settle();
+    expect(asked).toBe(1);
+    expect(dana.wrapper.get('[data-test="sign-error"]').text()).toContain('This wallet also has a spending password');
+    // Now the panel has the password field next to the PassKey button.
+    await dana.wrapper.get('[data-test="sign-passkey-password"] input').setValue('right');
+    dana.wrapper.get('[data-test="proposal-sign"]').getComponent(PassKeyAuthButton).vm.$emit('success', Uint8Array.from({ length: 96 }, () => 9));
+    await settle();
+    expect(dana.wrapper.get('[data-test="signers-progress"]').text()).toContain('"collected":2');
   });
 
   it('says a proposal is not on this device', async () => {

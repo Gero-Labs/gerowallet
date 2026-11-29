@@ -3655,6 +3655,8 @@ export default {
   'gerovault.spend.sign.hardwareNotYet': 'Das Signieren für einen Tresor mit einer Hardware-Wallet ist noch nicht verfügbar.',
   'gerovault.spend.sign.passkeyNotYet': 'Das Signieren für einen Tresor mit einer PassKey-Wallet ist noch nicht verfügbar.',
   'gerovault.spend.sign.unsupported': 'Diese Wallet kann nicht für einen Tresor signieren.',
+  'gerovault.spend.sign.passkeyButton': 'Mit PassKey signieren',
+  'gerovault.spend.sign.passkeyPasswordToo': 'Diese Wallet hat zusätzlich ein Ausgabepasswort. Geben Sie es ein und bestätigen Sie dann erneut mit Ihrem PassKey.',
   'gerovault.spend.share.title': 'An die anderen Eigentümer senden',
   'gerovault.spend.share.text': 'Speichern Sie die Transaktionsdatei und senden Sie sie an die anderen Eigentümer. Jeder öffnet sie unter Signaturen, prüft sie, signiert und sendet Ihnen eine Signaturdatei zurück.',
   'gerovault.spend.share.saveBundle': 'Transaktionsdatei speichern',

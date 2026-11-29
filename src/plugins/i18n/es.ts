@@ -3334,6 +3334,8 @@ export default {
   'gerovault.spend.sign.hardwareNotYet': 'Firmar por una bóveda con una billetera de hardware aún no está disponible.',
   'gerovault.spend.sign.passkeyNotYet': 'Firmar por una bóveda con una billetera PassKey aún no está disponible.',
   'gerovault.spend.sign.unsupported': 'Esta billetera no puede firmar por una bóveda.',
+  'gerovault.spend.sign.passkeyButton': 'Firmar con PassKey',
+  'gerovault.spend.sign.passkeyPasswordToo': 'Esta billetera también tiene una contraseña de gasto. Escríbela y confirma de nuevo con tu PassKey.',
   'gerovault.spend.share.title': 'Envíala a los demás propietarios',
   'gerovault.spend.share.text': 'Guarda el archivo de la transacción y envíalo a los demás propietarios. Cada uno lo abre en Firmas, lo revisa, firma y te devuelve un archivo de firma.',
   'gerovault.spend.share.saveBundle': 'Guardar archivo de transacción',

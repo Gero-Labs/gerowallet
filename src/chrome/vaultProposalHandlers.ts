@@ -5,7 +5,8 @@
  *
  * Every answer is `{ success: true, result }` or `{ success: false, error, details? }` (`error:
  * 'throttled'` with `retryAfterMs` during a spending-password back-off), and `sendResponse` runs
- * exactly once on every path. `request.data` is never logged: it may hold the spending password.
+ * exactly once on every path. `request.data` is never logged: it may hold the spending password or
+ * a PassKey wallet's root key bytes, which are passed on and never kept.
  * The service checks every argument again; a page sends only what the user chose.
  */
 import { SENDER, TARGET } from '@/chrome/config';
@@ -26,7 +27,7 @@ export const VAULT_PROPOSAL_ROUTES: Readonly<Record<VaultProposalMessage, (servi
   GEROVAULT_PROPOSAL_SYNC: (s, d) => s.sync({ walletId: d['walletId'], vaultId: d['vaultId'] }),
   GEROVAULT_PROPOSAL_GET: (s, d) => s.get({ walletId: d['walletId'], vaultId: d['vaultId'], proposalId: d['proposalId'] }),
   GEROVAULT_PROPOSAL_PROPOSE: (s, d) => s.propose({ walletId: d['walletId'], vaultId: d['vaultId'], bundle: d['bundle'], memo: d['memo'], witnessFile: d['witnessFile'] }),
-  GEROVAULT_PROPOSAL_SIGN: (s, d) => s.sign({ walletId: d['walletId'], vaultId: d['vaultId'], proposalId: d['proposalId'], txId: d['txId'], password: d['password'] }),
+  GEROVAULT_PROPOSAL_SIGN: (s, d) => s.sign({ walletId: d['walletId'], vaultId: d['vaultId'], proposalId: d['proposalId'], txId: d['txId'], password: d['password'], privateKeyBytes: d['privateKeyBytes'] }),
   GEROVAULT_PROPOSAL_ADD_WITNESS: (s, d) => s.addWitness({ walletId: d['walletId'], vaultId: d['vaultId'], proposalId: d['proposalId'], witnessFile: d['witnessFile'] }),
   GEROVAULT_PROPOSAL_REJECT: (s, d) => s.reject({ walletId: d['walletId'], vaultId: d['vaultId'], proposalId: d['proposalId'], reason: d['reason'] }),
   GEROVAULT_PROPOSAL_CANCEL: (s, d) => s.cancel({ walletId: d['walletId'], vaultId: d['vaultId'], proposalId: d['proposalId'] }),

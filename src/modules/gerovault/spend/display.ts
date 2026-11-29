@@ -3,7 +3,8 @@
  * Pure, so the views stay thin and the mapping is tested.
  */
 import { formatLovelaceAsAda } from '@/shared/utils/format';
-import { backupPathOpensAtMs, displayLabel, type VaultNetwork } from '@/shared/gerovault';
+import { backupPathOpensAtMs, decodeManifest, displayLabel, type VaultNetwork } from '@/shared/gerovault';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
 import type { TokenAmount } from '@/shared/gerovault/decode';
 import { VaultSpendError, type VaultSpendErrorCode } from './errors';
 import type { SpendRefusalCode, SpendWarningCode } from './review';
@@ -28,6 +29,26 @@ export function tokenName(token: Pick<TokenAmount, 'assetNameHex'>): string {
 export function slotTimeMs(network: VaultNetwork, slot: number): number | undefined {
   // The recovery package's slot clock: the time of an absolute slot on the vault's network.
   return backupPathOpensAtMs(network, slot);
+}
+
+/**
+ * How this wallet named itself in the vault: the label of its own device binding in the stored
+ * manifest (what it typed when it joined), as the other owners see it. Undefined when the record
+ * holds no manifest, or none of this wallet's devices is in it. A claim like any other label: show
+ * it only through `displayLabel`.
+ */
+export function ownLabelOf(record: Pick<VaultRecord, 'manifest' | 'participants'> | null | undefined): string | undefined {
+  const self = record?.participants.find(p => p.self);
+  if (!record?.manifest || !self) return undefined;
+  try {
+    const decoded = decodeManifest(record.manifest.cbor);
+    if (decoded.ok === false) return undefined;
+    const entry = [...decoded.manifest.roles.owners, ...decoded.manifest.roles.backupHolders].find(e => e.credential === self.credential);
+    const label = entry?.devices[0]?.label;
+    return typeof label === 'string' && label.length > 0 ? label : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A participant's name as stored (through `displayLabel`), or the numbered fallback key's value. */
@@ -138,6 +159,12 @@ const UNAVAILABLE_KEYS: Readonly<Record<VaultSpendUnavailable, string>> = {
   invalid: 'gerovault.spend.state.invalid',
   no_reader: 'gerovault.spend.unavailable',
 };
+
+/** The background asks a PassKey wallet for its spending password as well (`signBundleFlow.ts`, `password-required`). */
+export function needsPasswordToo(error: unknown): boolean {
+  const e = error as { code?: unknown; detail?: unknown } | null;
+  return (e?.code === 'WRONG_PASSWORD' || e?.code === 'wrong-password') && e?.detail === 'password-required';
+}
 
 /** The text key of why a vault cannot be spent from here. `noReader` names the screen's own "not available yet". */
 export function unavailableKey(reason: VaultSpendUnavailable, noReader = 'gerovault.spend.unavailable'): string {

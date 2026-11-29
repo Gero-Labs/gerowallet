@@ -52,7 +52,7 @@
           :payment-script-hash="ready.context.paymentScriptHash"
           :details="detailsVisible"
         />
-        <SpendSignersCard :progress="progress" :details="detailsVisible" />
+        <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
       </template>
 
       <section v-if="detail.rejects.length > 0" class="glass-panel gerovault-proposal__panel" data-test="proposal-rejects">
@@ -73,6 +73,7 @@
           :disabled="review?.status !== 'ready' || busy !== null"
           :busy="busy === 'sign'"
           :error="signError"
+          :password-too="passwordToo"
           @sign="sign"
         />
         <GNote v-if="row.ownSigned && room && room.canPost === false" icon="mdi-information-outline" data-test="proposal-other-owner">
@@ -159,7 +160,7 @@ import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bundleFileName, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
-import { participantName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { needsPasswordToo, ownLabelOf, participantName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { readTextFile, saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
@@ -316,13 +317,15 @@ const explorerNetwork = computed(() => {
   return network.charAt(0).toUpperCase() + network.slice(1);
 });
 
+const selfLabel = computed(() => ownLabelOf(ready.value?.record));
+
 function ownerName(credential: string): string {
   const context = ready.value?.context;
   const participant = context ? participantByCredential(context, credential) : undefined;
   const index = context ? context.owners.indexOf(credential) : -1;
   const fallback = t('gerovault.spend.signers.owner', { n: index + 1 });
   if (!participant) return fallback;
-  const name = participantName(participant, fallback);
+  const name = participantName(participant.self && participant.label === undefined && selfLabel.value !== undefined ? { label: selfLabel.value } : participant, fallback);
   return participant.self ? t('gerovault.spend.signers.you', { name }) : name;
 }
 const proposerName = computed(() => (detail.value?.proposer ? ownerName(detail.value.proposer) : ''));
@@ -362,6 +365,8 @@ const banner = computed<Banner | null>(() => {
 // Actions --------------------------------------------------------------------------------------
 const busy = ref<null | 'sign' | 'submit' | 'decision' | 'files'>(null);
 const signError = ref<string | null>(null);
+/** A PassKey wallet that also set a spending password: the background said so, and the panel then asks for it. */
+const passwordToo = ref(false);
 const actionError = ref<string | null>(null);
 const actionDetail = ref<string | null>(null);
 const feedback = ref('');
@@ -388,20 +393,31 @@ function clearMessages(): void {
   feedback.value = '';
 }
 
-async function sign(password: string): Promise<void> {
-  const current = ready.value;
-  const id = walletId.value;
-  if (!current || id === null || busy.value || review.value?.status !== 'ready' || !review.value.txId) return;
-  busy.value = 'sign';
-  clearMessages();
+/** `rootKeyBytes`: a PassKey wallet's root key, opened by its PassKey in this page. Wiped here whatever happens. */
+async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> {
+  const keyBytes = rootKeyBytes ? Array.from(rootKeyBytes) : undefined;
+  rootKeyBytes?.fill(0);
   try {
-    // Signed in the background worker, where the root key is; it posts the signature to the room.
-    // The request names the transaction this sheet showed; the worker signs only its own copy of that one.
-    detail.value = await client.sign(id, current.context.vaultId, proposalId.value, review.value.txId, password);
-  } catch (error) {
-    signError.value = describe(error);
+    const current = ready.value;
+    const id = walletId.value;
+    if (!current || id === null || busy.value || review.value?.status !== 'ready' || !review.value.txId) return;
+    busy.value = 'sign';
+    clearMessages();
+    try {
+      // Signed in the background worker, which posts the signature to the room. The request names
+      // the transaction this sheet showed; the worker signs only its own copy of that one.
+      detail.value = await client.sign(id, current.context.vaultId, proposalId.value, review.value.txId, {
+        ...(password ? { password } : {}),
+        ...(keyBytes ? { privateKeyBytes: keyBytes } : {}),
+      });
+    } catch (error) {
+      passwordToo.value = passwordToo.value || needsPasswordToo(error);
+      signError.value = needsPasswordToo(error) ? t('gerovault.spend.sign.passkeyPasswordToo') : describe(error);
+    } finally {
+      busy.value = null;
+    }
   } finally {
-    busy.value = null;
+    keyBytes?.fill(0);
   }
 }
 

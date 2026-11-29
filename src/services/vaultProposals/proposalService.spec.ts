@@ -738,6 +738,23 @@ describe('bounds', () => {
     expect(dana.signs).toBe(0);
   });
 
+  it('hands a PassKey wallet\'s root key bytes to the signing flow and wipes them, however the request ends', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const bytes = Array.from({ length: 96 }, (_, i) => i + 1);
+    const signed = await dana.service.sign({ ...ids(dana, two), proposalId, txId: spend2.bundle.txId, privateKeyBytes: bytes });
+    expect(signed.signed).toHaveLength(2);
+    expect(dana.signs).toBe(1);
+    expect(bytes.every(b => b === 0)).toBe(true);
+    // Refused before the flow is reached (another transaction than the one reviewed): wiped all the same.
+    const refusedBytes = Array.from({ length: 96 }, () => 7);
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, txId: 'ab'.repeat(32), privateKeyBytes: refusedBytes }))).toBe('INVALID_INPUT');
+    expect(refusedBytes.every(b => b === 0)).toBe(true);
+    // Nothing of the key is kept with the proposal.
+    expect(JSON.stringify([...dana.kv.map.values()])).not.toContain('[1,2,3,4,5,6,7,8');
+  });
+
   it('keeps no more nonces than a proposal can have frames, and takes nothing beyond', async () => {
     const [adam, dana] = await devices(two);
     const { proposalId } = await proposeBy(adam, two, spend2);

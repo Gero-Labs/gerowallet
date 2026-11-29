@@ -38,7 +38,7 @@ export interface VaultProposalBackgroundDeps {
   };
   /** The funding gate of the invitation service: this device's own check of the stored manifest. */
   readonly manifestVerified: (walletId: number, vaultId: string) => Promise<boolean>;
-  readonly signBundle: (input: { walletId: number; vaultId: string; bundle: UnsignedTxBundle; password: string }) => Promise<VaultWitnessFile>;
+  readonly signBundle: (input: { walletId: number; vaultId: string; bundle: UnsignedTxBundle; password?: unknown; privateKeyBytes?: unknown }) => Promise<VaultWitnessFile>;
   readonly log: (message: string) => void;
 }
 

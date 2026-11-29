@@ -45,15 +45,20 @@ import type { SigningProgress } from '../witnesses';
 import type { VaultSpendParticipant } from '../vaultSpendContext';
 import { participantName } from '../display';
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   progress: SigningProgress;
   /** The Details layer is on: show each owner's key hash. */
   details?: boolean;
-}>(), { details: false });
+  /** How this wallet named itself in the vault (`ownLabelOf`), when the record gives no label for it. */
+  selfLabel?: string;
+}>(), { details: false, selfLabel: undefined });
 
 const { t } = useTranslation();
 const headingId = useId();
-const name = (participant: VaultSpendParticipant, i: number) => participantName(participant, t('gerovault.spend.signers.owner', { n: i + 1 }));
+const name = (participant: VaultSpendParticipant, i: number) => participantName(
+  participant.self && participant.label === undefined && props.selfLabel !== undefined ? { label: props.selfLabel } : participant,
+  t('gerovault.spend.signers.owner', { n: i + 1 }),
+);
 </script>
 
 <style scoped>

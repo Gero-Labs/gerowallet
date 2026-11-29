@@ -110,7 +110,7 @@
           :payment-script-hash="ready.context.paymentScriptHash"
           :details="detailsVisible"
         />
-        <SpendSignersCard :progress="progress" :details="detailsVisible" />
+        <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
 
         <section class="glass-panel gerovault-spend__panel">
           <VaultSignPanel
@@ -119,6 +119,7 @@
             :disabled="review.status !== 'ready'"
             :busy="signing"
             :error="signError"
+            :password-too="passwordToo"
             @sign="sign"
           />
           <div class="gerovault-spend__actions">
@@ -182,7 +183,7 @@ import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient'
 import { proposalErrorText } from '@/modules/gerovault/proposals/proposalModel';
 import { buildVaultSpend, parseAdaAmount, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
 import { bundleFileName, createUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
-import { errorText, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
@@ -305,6 +306,9 @@ const progress = computed(() => (session.value && ready.value ? signingProgress(
 const ownSigned = computed(() => !!progress.value?.owners.some(o => o.participant.self && o.signed));
 const signing = ref(false);
 const signError = ref<string | null>(null);
+/** A PassKey wallet that also set a spending password: the background said so, and the panel then asks for it. */
+const passwordToo = ref(false);
+const selfLabel = computed(() => ownLabelOf(ready.value?.record));
 
 async function refreshReview(): Promise<void> {
   const current = ready.value;
@@ -343,23 +347,37 @@ async function build(): Promise<void> {
   }
 }
 
-async function sign(password: string): Promise<void> {
-  const key = sessionKey.value;
-  const current = ready.value;
-  const active = session.value;
-  if (!key || !current || !active || signing.value || review.value?.status !== 'ready') return;
-  signing.value = true;
-  signError.value = null;
+/** `rootKeyBytes`: a PassKey wallet's root key, opened by its PassKey in this page. Wiped here whatever happens. */
+async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> {
+  const keyBytes = rootKeyBytes ? Array.from(rootKeyBytes) : undefined;
+  rootKeyBytes?.fill(0);
   try {
-    if (walletId.value === null) throw new VaultSpendError('UNSUPPORTED_WALLET', 'No wallet');
-    // Signed in the background worker, where the root key is; only the witness file comes back.
-    const file = await requestVaultWitnessFile({ walletId: walletId.value, vaultId: current.context.vaultId, bundle: active.bundle, password });
-    const verified = await verifyWitnessFile(file, active.bundle, current.context);
-    updateSpendSession(key, { collection: addSignature(active.collection, verified).collection });
-  } catch (error) {
-    signError.value = describe(error);
+    const key = sessionKey.value;
+    const current = ready.value;
+    const active = session.value;
+    if (!key || !current || !active || signing.value || review.value?.status !== 'ready') return;
+    signing.value = true;
+    signError.value = null;
+    try {
+      if (walletId.value === null) throw new VaultSpendError('UNSUPPORTED_WALLET', 'No wallet');
+      // Signed in the background worker; only the witness file comes back.
+      const file = await requestVaultWitnessFile({
+        walletId: walletId.value,
+        vaultId: current.context.vaultId,
+        bundle: active.bundle,
+        ...(password ? { password } : {}),
+        ...(keyBytes ? { privateKeyBytes: keyBytes } : {}),
+      });
+      const verified = await verifyWitnessFile(file, active.bundle, current.context);
+      updateSpendSession(key, { collection: addSignature(active.collection, verified).collection });
+    } catch (error) {
+      passwordToo.value = passwordToo.value || needsPasswordToo(error);
+      signError.value = needsPasswordToo(error) ? t('gerovault.spend.sign.passkeyPasswordToo') : describe(error);
+    } finally {
+      signing.value = false;
+    }
   } finally {
-    signing.value = false;
+    keyBytes?.fill(0);
   }
 }
 

@@ -1,6 +1,7 @@
 <template>
-  <!-- Signing this wallet's part. Software wallets type the spending password; every other kind
-       of wallet is told plainly that it cannot sign for a vault here yet. -->
+  <!-- Signing this wallet's part. A recovery-phrase wallet types the spending password; a PassKey
+       wallet confirms with its PassKey (and its spending password too, when it set one); every
+       other kind of wallet is told plainly that it cannot sign for a vault here yet. -->
   <section class="vault-sign" data-test="sign-panel">
     <p v-if="signed" class="t-body vault-sign__done" role="status" data-test="sign-done">
       <v-icon size="16" aria-hidden="true">mdi-check-circle</v-icon>{{ $t('gerovault.spend.sign.signed') }}
@@ -9,12 +10,33 @@
     <GNote v-else-if="support === 'hardware'" icon="mdi-usb-flash-drive-outline" role="status" data-test="sign-not-yet">
       {{ $t('gerovault.spend.sign.hardwareNotYet') }}
     </GNote>
-    <GNote v-else-if="support === 'passkey'" icon="mdi-fingerprint" role="status" data-test="sign-not-yet">
-      {{ $t('gerovault.spend.sign.passkeyNotYet') }}
-    </GNote>
     <GNote v-else-if="support === 'none'" icon="mdi-lock-outline" role="status" data-test="sign-not-yet">
       {{ $t('gerovault.spend.sign.unsupported') }}
     </GNote>
+
+    <!-- PassKey (PRF) wallet: the WebAuthn ceremony runs here in the page, as for an ordinary send;
+         the root key bytes go to the background for this one signature and are wiped by the caller. -->
+    <div v-else-if="support === 'passkey'" class="vault-sign__form" data-test="sign-passkey">
+      <v-text-field
+        v-if="passwordToo"
+        v-model="password"
+        type="password"
+        autocomplete="current-password"
+        :label="$t('wallet.spendingPassword')"
+        density="compact"
+        variant="outlined"
+        hide-details="auto"
+        :disabled="disabled || busy"
+        data-test="sign-passkey-password"
+      />
+      <PassKeyAuthButton
+        :disabled="disabled || busy || (passwordToo && !password)"
+        :text="$t('gerovault.spend.sign.passkeyButton')"
+        data-test="sign-passkey-button"
+        @success="passKeySigned"
+        @error="passKeyFailed()"
+      />
+    </div>
 
     <form v-else class="vault-sign__form" @submit.prevent="submit">
       <PassKeyPasswordField
@@ -31,7 +53,7 @@
       </GButton>
     </form>
 
-    <GNote v-if="error" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="sign-error">{{ error }}</GNote>
+    <GNote v-if="error || passKeyError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="sign-error">{{ error || passKeyError }}</GNote>
   </section>
 </template>
 
@@ -39,7 +61,9 @@
 import { ref } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
+import { useTranslation } from '@/shared/composables/useTranslation';
 import type { VaultSignerSupport } from '../signer';
 
 const props = withDefaults(defineProps<{
@@ -51,11 +75,19 @@ const props = withDefaults(defineProps<{
   busy?: boolean;
   /** The last attempt's error, as text. */
   error?: string | null;
-}>(), { signed: false, disabled: false, busy: false, error: null });
+  /** A PassKey wallet that also set a spending password: the background checks both. */
+  passwordToo?: boolean;
+}>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false });
 
-const emit = defineEmits<{ (e: 'sign', password: string): void }>();
+/**
+ * `sign(password)` for a recovery-phrase wallet; `sign(password, rootKeyBytes)` for a PassKey
+ * wallet (`password` empty unless it set one). The receiver owns the bytes and wipes them.
+ */
+const emit = defineEmits<{ (e: 'sign', password: string, rootKeyBytes?: Uint8Array): void }>();
 
+const { t } = useTranslation();
 const password = ref('');
+const passKeyError = ref<string | null>(null);
 
 function submit(): void {
   if (props.disabled || props.busy || !password.value) return;
@@ -63,6 +95,21 @@ function submit(): void {
   const typed = password.value;
   password.value = '';
   emit('sign', typed);
+}
+
+function passKeySigned(rootKeyBytes: Uint8Array): void {
+  passKeyError.value = null;
+  if (props.disabled || props.busy || (props.passwordToo && !password.value)) {
+    rootKeyBytes.fill(0);
+    return;
+  }
+  const typed = password.value;
+  password.value = '';
+  emit('sign', typed, rootKeyBytes);
+}
+
+function passKeyFailed(): void {
+  passKeyError.value = t('security.passKeyAuthFailed');
 }
 </script>
 
