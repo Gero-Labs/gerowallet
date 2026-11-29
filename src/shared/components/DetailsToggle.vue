@@ -7,7 +7,7 @@
       :class="{ 'details-toggle__key--held': peeking }"
       :title="$t('detailsLayer.peekHint')"
       aria-hidden="true"
-    >Alt</kbd>
+    >{{ isMac ? $t('detailsLayer.keyOption') : $t('detailsLayer.keyAlt') }}</kbd>
     <button
       type="button"
       role="switch"
@@ -26,6 +26,9 @@
 
 <script setup lang="ts">
 import { useId } from 'vue';
+
+/** The key is labelled Option on a Mac keyboard. */
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /**
  * The Details layer switch with its Alt hint. Bind it to `useDetailsLayer(screen)`:

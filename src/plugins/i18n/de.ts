@@ -3985,6 +3985,8 @@ export default {
   'gerovault.invite.verify.youRead': 'Sie lesen vor',
   // end gerovault.spend
   'detailsLayer.peekHint': 'Halten Sie Alt (auf dem Mac die Wahltaste), um Details kurz einzublenden',
+  'detailsLayer.keyAlt': 'Alt',
+  'detailsLayer.keyOption': '⌥ Wahltaste',
 
   // Strike v2 Vaults
   'vaults.title': 'Tresore',

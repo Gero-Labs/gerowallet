@@ -176,6 +176,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute, useRouter } from 'vue-router';
 import type { Cardano } from '@cardano-sdk/core';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -217,7 +218,8 @@ const route = useRoute();
 const router = useRouter();
 const proposals = useProposalClient();
 const { t } = useTranslation();
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
+// Keeps its last value once the user leaves this kept-alive page (useRouteVaultId).
+const vaultId = useRouteVaultId();
 const { load, wallet, walletId, currentSlot, protocolParameters } = useVaultSpend(vaultId);
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 

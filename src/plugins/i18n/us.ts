@@ -3728,6 +3728,8 @@ export default {
   'gerovault.invite.verify.youRead': 'You read aloud',
   // end gerovault.spend
   'detailsLayer.peekHint': 'Hold Alt (Option on a Mac) to show details for a moment',
+  'detailsLayer.keyAlt': 'Alt',
+  'detailsLayer.keyOption': '⌥ Option',
 
   // Strike v2 Vaults
   'vaults.title': 'Vaults',

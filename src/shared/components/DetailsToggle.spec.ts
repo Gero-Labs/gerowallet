@@ -25,7 +25,8 @@ describe('DetailsToggle', () => {
     expect(document.getElementById(button.attributes('aria-describedby')!)?.textContent).toBe('detailsLayer.peekHint');
     // The visible key hint is decoration; the description says it to a screen reader.
     const kbd = wrapper.get('kbd');
-    expect(kbd.text()).toBe('Alt');
+    // The key's name is translated, Option on a Mac (user-approved 30 Nov 2026).
+    expect(['detailsLayer.keyAlt', 'detailsLayer.keyOption']).toContain(kbd.text());
     expect(kbd.attributes('aria-hidden')).toBe('true');
   });
 

@@ -132,6 +132,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -174,7 +175,8 @@ const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
 
 const route = useRoute();
 
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
+// Keeps its last value once the user leaves this kept-alive page (useRouteVaultId).
+const vaultId = useRouteVaultId();
 const activeTab = computed(() => gerovaultTabOf(typeof route.name === 'string' ? route.name : null));
 
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.vault');

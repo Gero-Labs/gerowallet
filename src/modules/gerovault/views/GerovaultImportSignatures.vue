@@ -128,7 +128,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -164,9 +164,9 @@ import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.
 
 defineOptions({ name: 'GerovaultImportSignatures' });
 
-const route = useRoute();
 const { t } = useTranslation();
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
+// Keeps its last value once the user leaves this kept-alive page (useRouteVaultId).
+const vaultId = useRouteVaultId();
 const { load, wallet, walletId, currentSlot } = useVaultSpend(vaultId);
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 

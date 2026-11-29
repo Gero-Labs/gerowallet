@@ -3664,6 +3664,8 @@ export default {
   'gerovault.invite.verify.youRead': 'Tú lees en voz alta',
   // end gerovault.spend
   'detailsLayer.peekHint': 'Mantén presionada Alt (Option en Mac) para ver los detalles por un momento',
+  'detailsLayer.keyAlt': 'Alt',
+  'detailsLayer.keyOption': '⌥ Opción',
 
   'vaults.title': 'Bóvedas',
   'vaults.browse': 'Explorar bóvedas',
