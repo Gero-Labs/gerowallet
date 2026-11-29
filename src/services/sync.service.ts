@@ -8,6 +8,7 @@ import type { Cardano } from '@cardano-sdk/core';
 import { AxiosResponse } from 'axios';
 import { parseHttpError } from '@/shared/utils/parser';
 import { WalletBg } from '@/chrome/walletBg';
+import type { LegacyTxRecord, TransactionConfirmation } from '@/chrome/serialization';
 import { debugLog } from '@/utils/debug';
 import { notifyHooks } from '@/services/notify/notifyHooks';
 import blockchainApi from '@/api/blockchain-api';
@@ -44,7 +45,7 @@ export const SOLANA_LAST_SYNC_MIN_INTERVAL_MS = 30_000;
 export class SyncService {
   private walletBg: WalletBg | null = null;
   private api: Api;
-  // Track when each thin confirmation is due. The global throttle limits scans on frequent tip pushes.
+  // Track when each unresolved confirmation is due. Frequent tip pushes share the global throttle.
   private cborHealAttempted = new Map<string, { block: string; retryAt: number; delay: number }>();
   private lastCborHealAt = 0;
   private rewardsRefreshInFlight: Promise<void> | null = null;
@@ -284,17 +285,26 @@ export class SyncService {
 
     const db = await this.walletBg.getDb();
 
-    // Delete transactions that are above the rollback point
+    // A later duplicate can be withdrawn while its original confirmation survives.
     const txTable = db.table('transactions');
-    const allTxs = await txTable.toArray();
-    const invalidTxs = allTxs.filter((tx: { absolute_slot?: number }) => tx.absolute_slot && tx.absolute_slot > rollbackToSlot);
-
-    if (invalidTxs.length > 0) {
-      await txTable.bulkDelete(invalidTxs.map(tx => tx.id));
-      // A reconnect can replay the same block after the wallet rolled it back.
-      for (const tx of invalidTxs) this.cborHealAttempted.delete(tx.tx_hash || tx.id);
-      debugLog(`Deleted ${invalidTxs.length} invalidated transactions`);
-    }
+    await db.transaction('rw', txTable, async () => {
+      const removed = [];
+      const surviving = [];
+      for (const tx of await txTable.toArray()) {
+        if (tx.absolute_slot > rollbackToSlot) {
+          removed.push(tx.id);
+        } else if (tx.otherConfirmations?.some((point: TransactionConfirmation) => point.absolute_slot > rollbackToSlot)) {
+          tx.otherConfirmations = tx.otherConfirmations.filter((point: TransactionConfirmation) => point.absolute_slot <= rollbackToSlot);
+          if (!tx.otherConfirmations.length) delete tx.otherConfirmations;
+          surviving.push(tx);
+        } else {
+          continue;
+        }
+        this.cborHealAttempted.delete(tx.tx_hash || tx.id);
+      }
+      if (removed.length) await txTable.bulkDelete(removed);
+      if (surviving.length) await txTable.bulkPut(surviving);
+    });
 
     // Reset sync checkpoint to before the rollback point
     // gero-sync will push new fork blocks via normal SYNC flow
@@ -880,7 +890,7 @@ export class SyncService {
   }
 
   /**
-   * Re-fetch CBOR for confirmed transactions that were stored without it.
+   * Recover missing signed bytes and reconcile confirmations seen in more than one block.
    *
    * A wallet synced seconds after a block (gero-sync tip push) can race the
    * backend's async transaction_cbor writer, which typically runs 30s-10min
@@ -888,7 +898,7 @@ export class SyncService {
    * is stored "thin" - no `body`, so isCardanoTx() is false and tx-type
    * detection (Internal / DEX venue chips), metadata and the detail view all
    * degrade. Fetch one bounded batch per pass. Try new rows first and back
-   * off on omitted bytes while the same inclusion remains on chain.
+   * off on omitted bytes while the observed confirmations remain unchanged.
    */
   async healMissingTxCbor(): Promise<void> {
     if (this.walletBg?.chain !== Blockchain.CARDANO) return;
@@ -899,12 +909,12 @@ export class SyncService {
       const db = await this.walletBg.getDb();
       const txsTable = db.table('transactions');
       if (!txsTable) return;
-      const thin = await txsTable
-        .filter((tx) => !tx.cbor && !tx.pending && !!(tx.tx_hash || tx.id))
+      const unresolved = await txsTable
+        .filter((tx) => (!tx.cbor || tx.otherConfirmations?.length) && !tx.pending && !!(tx.tx_hash || tx.id))
         .toArray();
-      const inclusion = (tx: { block_hash?: string; absolute_slot?: number }) =>
-        String(tx.block_hash ?? tx.absolute_slot ?? '');
-      const candidates = thin
+      const inclusion = (tx: LegacyTxRecord) =>
+        [tx.block_hash ?? tx.absolute_slot ?? '', ...(tx.otherConfirmations ?? []).map(point => point.block_hash)].join('/');
+      const candidates = unresolved
         .map(tx => {
           const hash = tx.tx_hash || tx.id;
           const block = inclusion(tx);
@@ -944,8 +954,21 @@ export class SyncService {
         const current = await txsTable.bulkGet(healed.map(tx => tx.row.tx_hash));
         const updates = healed.flatMap(({ row, decoded }, index) => {
           const stored = current[index];
-          if (!stored || stored.pending || stored.cbor) return [];
+          if (!stored || stored.pending || (stored.cbor && !stored.otherConfirmations?.length)) return [];
           if (inclusion(stored) !== requested.get(row.tx_hash)) return [];
+          if (stored.otherConfirmations?.length) {
+            if (!Number.isSafeInteger(row.block_height) || !Number.isSafeInteger(row.absolute_slot)) return [];
+            const known = [stored, ...stored.otherConfirmations].find(point => point.block_hash === row.block_hash
+              && point.block_height === row.block_height && point.absolute_slot === row.absolute_slot);
+            if (!known) return [];
+            const retainSigned = known === stored && !!stored.cbor;
+            const resolved = { ...stored, ...(retainSigned ? {} : decoded), cbor: retainSigned ? stored.cbor : row.cbor,
+              utxo: row.utxo ?? stored.utxo, block_hash: row.block_hash, block_height: row.block_height,
+              absolute_slot: row.absolute_slot, epoch_no: row.epoch_no ?? known.epoch_no,
+              tx_timestamp: row.tx_timestamp ?? known.tx_timestamp, tx_size: row.tx_size ?? stored.tx_size };
+            delete resolved.otherConfirmations;
+            return [resolved];
+          }
           const blockChanged = stored.block_hash && row.block_hash && stored.block_hash !== row.block_hash;
           const slotChanged = stored.absolute_slot != null && row.absolute_slot != null
             && String(stored.absolute_slot) !== String(row.absolute_slot);
@@ -968,7 +991,7 @@ export class SyncService {
         });
         if (updates.length === 0) return;
         await txsTable.bulkPut(convertTransactionsForStorage(updates, WalletStore.state.utxos as Cardano.Utxo[]));
-        debugLog(`🩹 Healed CBOR for ${updates.length}/${hashes.length} thin tx record(s)`);
+        debugLog(`Reconciled ${updates.length}/${hashes.length} wallet transaction(s)`);
       });
     } catch (e) {
       debugLog('healMissingTxCbor failed:', e);

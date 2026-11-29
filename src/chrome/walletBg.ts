@@ -48,6 +48,8 @@ import {
   keyHashFromAddress,
   submitTx as submitTxFn,
   toStakeAddress,
+  type LegacyTxRecord,
+  type TransactionConfirmation,
 } from '@/chrome/serialization';
 import { readCachedUtxoRows, serializeUtxoRows, type CachedUtxoPartition, type CachedUtxoRow } from '@/chrome/utxoCache';
 import {
@@ -163,6 +165,26 @@ function programmableOwner(address: string): string | null {
   } catch {
     return null;
   }
+}
+
+function confirmationOf(tx: LegacyTxRecord): TransactionConfirmation {
+  const { block_hash, block_height, absolute_slot, epoch_no, tx_timestamp } = tx;
+  return { block_hash, block_height, absolute_slot, epoch_no, tx_timestamp };
+}
+
+function repeatedConfirmation(stored: LegacyTxRecord, incoming: LegacyTxRecord): LegacyTxRecord | undefined {
+  const oldSlot = Number(stored.absolute_slot);
+  const newSlot = Number(incoming.absolute_slot);
+  if (stored.pending || incoming.pending || !stored.block_hash || !incoming.block_hash
+    || stored.block_hash === incoming.block_hash || !Number.isSafeInteger(oldSlot) || oldSlot <= 0
+    || !Number.isSafeInteger(newSlot) || newSlot <= 0) return undefined;
+  const [first, later] = oldSlot <= newSlot ? [stored, incoming] : [incoming, stored];
+  // Keep the earliest observed inclusion until the backend resolves a possible missed rollback.
+  // The transaction ID covers the body only. Each inclusion may carry different witnesses.
+  const alternatives = new Map((stored.otherConfirmations ?? []).map(point => [point.block_hash, point]));
+  alternatives.set(later.block_hash, confirmationOf(later));
+  alternatives.delete(first.block_hash);
+  return { ...first, otherConfirmations: [...alternatives.values()] };
 }
 
 export class WalletBg {
@@ -1388,51 +1410,31 @@ export class WalletBg {
           // Use centralized conversion logic from converter.ts
           const convertedTxs = convertTransactionsForStorage(txs, WalletStore.state.utxos as Cardano.Utxo[]);
 
-          // Get existing transactions by their IDs
+          // Merge both persisted rows and earlier entries from the same response.
           const txIds = convertedTxs.map(tx => tx.id);
-          const existingTxs = await txsTable.where('id').anyOf(txIds).toArray();
-
-          // Create a map of existing transactions for quick lookup
-          const existingTxMap = new Map(existingTxs.map(tx => [tx.id, tx]));
-
-          // Separate new transactions from those with pending status changes
-          const txsToUpdate = [];
-
-          convertedTxs.forEach(newTx => {
-            const existingTx = existingTxMap.get(newTx.id);
-
-            if (!existingTx) {
-              // Transaction doesn't exist - it's new, add it
-              txsToUpdate.push(newTx);
-            } else if (existingTx.pending !== newTx.pending || existingTx.tx_timestamp !== newTx.tx_timestamp) {
-              // Transaction exists but pending status or timestamp changed - update it
-              txsToUpdate.push(newTx);
-            } else if (!existingTx.cbor && newTx.cbor) {
-              // Record was stored "thin" (synced while the backend's async
-              // transaction_cbor writer still lagged the tip, so cbor/body were
-              // missing) - upgrade it in place now that the CBOR is available
-              txsToUpdate.push(newTx);
+          await db.transaction('rw', txsTable, async () => {
+            const existingTxs = await txsTable.where('id').anyOf(txIds).toArray();
+            const existing = new Map<string, LegacyTxRecord>(existingTxs.map(tx => [tx.id, tx]));
+            const updates = new Map<string, LegacyTxRecord>();
+            for (const incoming of convertedTxs) {
+              if (!incoming.id) continue;
+              const stored = updates.get(incoming.id) ?? existing.get(incoming.id);
+              const repeated = stored && this.chain === Blockchain.CARDANO ? repeatedConfirmation(stored, incoming) : undefined;
+              if (repeated) {
+                updates.set(incoming.id, repeated);
+              } else if (stored?.cbor && !incoming.cbor && stored.block_hash && stored.block_hash === incoming.block_hash
+                && !stored.pending && !incoming.pending) {
+                // A later thin response for the same confirmed block cannot improve its signed row.
+                continue;
+              } else if (!stored || stored.pending !== incoming.pending || stored.tx_timestamp !== incoming.tx_timestamp
+                || (!stored.cbor && incoming.cbor)) {
+                updates.set(incoming.id, stored?.otherConfirmations && stored.block_hash === incoming.block_hash
+                  ? { ...incoming, otherConfirmations: stored.otherConfirmations } : incoming);
+              }
             }
+            // The Dexie live query publishes committed rows to the wallet.
+            if (updates.size) await txsTable.bulkPut([...updates.values()]);
           });
-
-          // Only update if there are changes
-          if (txsToUpdate.length > 0) {
-            debugLog(`Saving ${txsToUpdate.length} transactions to database (${convertedTxs.length} total processed)`);
-            await txsTable.bulkPut(txsToUpdate);
-
-            // IMPORTANT ARCHITECTURAL PATTERN:
-            // Don't manually call WalletStore.setTransactions() here. Instead, rely on the
-            // Dexie subscription pattern used throughout the codebase:
-            //   1. Database write (bulkPut) triggers Dexie subscription
-            //   2. TransactionsLoader in walletLoader.ts processes ALL transactions
-            //   3. Loader calculates derived fields (ada, assets, sentAssets, receivedAssets)
-            //   4. Loader updates WalletStore with fully processed transactions
-            //
-            // This ensures consistent processing for both pending and confirmed transactions
-            // and prevents duplicate processing or stale data issues.
-          } else {
-            debugLog(`No transaction updates needed - all ${convertedTxs.length} transactions unchanged`);
-          }
         }
       })
       .catch(err => {
