@@ -3335,6 +3335,7 @@ export default {
   'gerovault.invite.problem.NOT_BACKED_UP': 'Primero respalda la frase de recuperación de esta billetera.',
   'gerovault.invite.problem.NOT_FOUND': 'Esta invitación o configuración ya no está disponible.',
   'gerovault.invite.problem.RATE_LIMITED': 'Demasiadas solicitudes. Espera unos minutos e inténtalo de nuevo.',
+  'gerovault.invite.problem.RATE_LIMITED_LATER': 'Demasiadas invitaciones a esta dirección desde este dispositivo hoy. Inténtalo de nuevo después de las {time}, o usa Mostrar QR o Copiar enlace.',
   'gerovault.invite.problem.REFUSED': 'No pasó la verificación, así que Gero no lo usó.',
   'gerovault.invite.problem.REVOKED': 'Esta invitación fue revocada.',
   'gerovault.invite.problem.SERVER': 'Algo salió mal. Inténtalo de nuevo.',

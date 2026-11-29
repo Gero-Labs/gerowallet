@@ -3399,6 +3399,7 @@ export default {
   'gerovault.invite.problem.NOT_BACKED_UP': 'Back up this wallet\'s recovery phrase first.',
   'gerovault.invite.problem.NOT_FOUND': 'This invitation or setup is no longer available.',
   'gerovault.invite.problem.RATE_LIMITED': 'Too many requests. Wait a few minutes and try again.',
+  'gerovault.invite.problem.RATE_LIMITED_LATER': 'Too many invitations to this address from this device today. Try again after {time}, or use Show QR or Copy link.',
   'gerovault.invite.problem.REFUSED': 'This did not check out, so Gero did not use it.',
   'gerovault.invite.problem.REVOKED': 'This invitation was revoked.',
   'gerovault.invite.problem.SERVER': 'Something went wrong. Try again.',

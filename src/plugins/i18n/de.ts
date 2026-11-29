@@ -3656,6 +3656,7 @@ export default {
   'gerovault.invite.problem.NOT_BACKED_UP': 'Sichern Sie zuerst die Wiederherstellungsphrase dieser Wallet.',
   'gerovault.invite.problem.NOT_FOUND': 'Diese Einladung oder Einrichtung ist nicht mehr verfügbar.',
   'gerovault.invite.problem.RATE_LIMITED': 'Zu viele Anfragen. Warten Sie einige Minuten und versuchen Sie es erneut.',
+  'gerovault.invite.problem.RATE_LIMITED_LATER': 'Zu viele Einladungen an diese Adresse von diesem Gerät heute. Versuchen Sie es nach {time} erneut oder nutzen Sie „QR zeigen“ oder „Link kopieren“.',
   'gerovault.invite.problem.REFUSED': 'Die Prüfung ist fehlgeschlagen, daher hat Gero es nicht verwendet.',
   'gerovault.invite.problem.REVOKED': 'Diese Einladung wurde zurückgezogen.',
   'gerovault.invite.problem.SERVER': 'Etwas ist schiefgelaufen. Versuchen Sie es erneut.',
