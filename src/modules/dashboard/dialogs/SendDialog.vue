@@ -171,6 +171,14 @@
                   </div>
                   <div v-if="buildError" class="global-total__row global-total__error" role="alert">{{ buildError }}</div>
                 </div>
+                <!-- A destination that is one of this wallet's vaults while its deposits are off. -->
+                <VaultDepositNote
+                  v-if="depositBlock"
+                  :block="depositBlock"
+                  :can-open="canOpenVaults"
+                  class="mt-3"
+                  @open="openVault"
+                />
               </div>
             </div>
           </v-stepper-window-item>
@@ -208,6 +216,14 @@
         <!-- A sweep in flight, or where it stopped. The auth section below stays mounted
              (its field holds the password for a retry) but out of sight while it runs. -->
         <SweepProgressPanel v-if="currentStep === 2 && (sweepProgress || sweepStop)" :progress="sweepProgress" :stop="sweepStop" />
+        <!-- Checked again right before signing: a refusal there is said here. -->
+        <VaultDepositNote
+          v-if="currentStep === 2 && depositBlock"
+          :block="depositBlock"
+          :can-open="canOpenVaults"
+          class="mb-2"
+          @open="openVault"
+        />
         <!-- Under a "require remote" policy, local signing (password AND passkey)
              is disabled; only "Sign on another device" remains. -->
         <div v-if="currentStep === 2 && requiresRemoteForSend" class="text-caption grey--text text-center mb-2">
@@ -308,7 +324,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -366,6 +382,11 @@ import assets from '@/utils/assets';
 import { debugLog } from '@/utils/debug';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { loadingState } from '@/stores/loading';
+import { routerKey } from 'vue-router';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import VaultDepositNote from '@/modules/gerovault/detail/components/VaultDepositNote.vue';
+import { depositBlockMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
+import { GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 
 const props = defineProps({
   isOpen: { type: Boolean, required: true },
@@ -514,6 +535,25 @@ const steps = ref([
 const tx = ref<Cardano.Tx | undefined>(undefined);
 const summaryRef = ref<InstanceType<typeof SummaryStep>>();
 
+/**
+ * GeroVault's deposit gate on this Send: a recipient that is one of this wallet's vaults, while
+ * that vault's deposits are off on this device, keeps the summary closed (checked again on
+ * Continue) and is refused again right before signing, against the outputs of the built bytes.
+ */
+const recipientAddresses = () => recipients.value.map((r: SendRecipient) => r.resolvedAddress ?? r.address);
+const deposits = useDepositGuard(recipientAddresses);
+const depositBlock = deposits.block;
+// Optional: a test may mount the dialog without a router. The vault screens sit behind their flag.
+const router = inject(routerKey, null);
+const canOpenVaults = computed(() => !!router && featureFlagsStore.isVaultsEnabled());
+
+function openVault(vaultId: string) {
+  if (!router) return;
+  resetState();
+  emit('close');
+  void router.push({ name: GEROVAULT_VAULT_ROUTE, params: { vaultId } });
+}
+
 function isSummaryReady(): boolean {
   return props.isOpen && currentStep.value === 2 && txValid.value &&
     !feePending.value && !walletStore.isLocked &&
@@ -569,6 +609,10 @@ const {
     if (tx.value?.body?.withdrawals?.length) clearWithdrawableAmount();
   },
   onClose: () => emit('close'),
+  beforeSign: async (signed) => {
+    const blocked = await deposits.check(signed.body.outputs.map((output) => String(output.address)));
+    return blocked ? depositBlockMessage(blocked, t) : null;
+  },
 });
 
 /** The wallet's own payment and change addresses: a payment output there is change, not a recipient. */
@@ -629,7 +673,7 @@ const isWalletEmpty = computed(() => {
 
 const isValid = computed(() => {
   if (currentStep.value === 1) {
-    if (!txValid.value || !tx.value || feePending.value) return false;
+    if (!txValid.value || !tx.value || feePending.value || depositBlock.value) return false;
     return recipients.value.every((r: SendRecipient) => {
       const addr = r.resolvedAddress ?? r.address;
       const rule = rules.recipientRules(loggedWallet.value?.chain, loggedWallet.value?.network);
@@ -1125,6 +1169,8 @@ async function buildTx(options?: { selectAll?: boolean }) {
 async function nextStep() {
   if (currentStep.value === 1) {
     if (!isValid.value) return;
+    // A fresh read of the vaults: the recipients may have changed since the last answer.
+    if (deposits.mayBlock(recipientAddresses()) && (await deposits.check() || !isValid.value || currentStep.value !== 1)) return;
     currentStep.value++;
   } else if (currentStep.value === 2) {
     if (!isValid.value) return;

@@ -7,16 +7,18 @@
 import { inject, type InjectionKey } from 'vue';
 import { vaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
-import { vaultNetworkOf, type VaultChainReader, type VaultStore } from '@/modules/gerovault/contracts';
+import type { VaultChainReader, VaultStore } from '@/modules/gerovault/contracts';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { walletRoleKeysSource, type RoleKeysWallet, type VaultRoleKeysSource } from './roleKeys';
 import { noFundingVerifier, type FundingVerifier } from './verification';
+import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGerovaultWallet, type GerovaultWallet } from './contextKeys';
+
+export { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from './contextKeys';
+export type { GerovaultWallet } from './contextKeys';
 
 // -------------------------------------------------------------------------------------------------
 // The vault store
-
-export const GEROVAULT_STORE: InjectionKey<VaultStore> = Symbol('gerovault.store');
 
 export function useGerovaultStore(): VaultStore {
   return inject(GEROVAULT_STORE, null) ?? vaultStore;
@@ -25,24 +27,9 @@ export function useGerovaultStore(): VaultStore {
 // -------------------------------------------------------------------------------------------------
 // The logged-in wallet
 
-export interface GerovaultWallet {
-  /** The per-wallet database id (`walletStore.loggedWallet.id`). */
-  readonly walletId: number;
-  /** The wallet's Cardano network as a vault network; undefined for any other. */
-  readonly network: VaultNetwork | undefined;
-}
-
-export const GEROVAULT_WALLET: InjectionKey<() => GerovaultWallet | undefined> = Symbol('gerovault.wallet');
-
-function loggedWallet(): GerovaultWallet | undefined {
-  const wallet = walletStore.loggedWallet as { id?: unknown; network?: unknown } | null;
-  if (!wallet || typeof wallet.id !== 'number' || !Number.isSafeInteger(wallet.id)) return undefined;
-  return { walletId: wallet.id, network: vaultNetworkOf(wallet.network) };
-}
-
 /** A getter, so a computed that calls it follows a wallet switch. */
 export function useGerovaultWallet(): () => GerovaultWallet | undefined {
-  return inject(GEROVAULT_WALLET, null) ?? loggedWallet;
+  return inject(GEROVAULT_WALLET, null) ?? loggedGerovaultWallet;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -90,8 +77,6 @@ export function useVaultRoleKeysSource(): VaultRoleKeysSource {
 
 // -------------------------------------------------------------------------------------------------
 // The funding gate
-
-export const GEROVAULT_FUNDING_VERIFIER: InjectionKey<FundingVerifier> = Symbol('gerovault.fundingVerifier');
 
 export function useFundingVerifier(): FundingVerifier {
   return inject(GEROVAULT_FUNDING_VERIFIER, null) ?? noFundingVerifier;
