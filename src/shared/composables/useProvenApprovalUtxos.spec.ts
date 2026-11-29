@@ -97,6 +97,40 @@ describe('useProvenApprovalUtxos', () => {
       await settle();
       expect(misreported.value).toBe(true);
     });
+
+    // tokenEntries throws on a quantity it cannot read (the swap signer refuses on it).
+    // Here that threw out of the approval's setup.
+    it('asks for an acknowledgement when the token quantity of a proven input cannot be read', async () => {
+      const claimed = ref<readonly Cardano.Utxo[]>([pageUtxo('not a number')]);
+      let check: ReturnType<typeof useProvenApprovalUtxos> | undefined;
+      expect(() => {
+        check = useProvenApprovalUtxos(ref(spendsToken), claimed, ref('Preview'), () => tokenHistory);
+      }).not.toThrow();
+      await settle();
+      expect(check!.misreported.value).toBe(true);
+      expect(check!.ownUtxos.value[0][1].value.assets?.get(TOKEN as Cardano.AssetId)).toBe(7n);
+    });
+
+    it('never blocks on an unreadable token quantity it cannot prove', async () => {
+      const claimed = ref<readonly Cardano.Utxo[]>([pageUtxo('not a number')]);
+      let check: ReturnType<typeof useProvenApprovalUtxos> | undefined;
+      expect(() => {
+        check = useProvenApprovalUtxos(ref(spendsToken), claimed, ref('Preview'), () => []);
+      }).not.toThrow();
+      await settle();
+      expect(check!.misreported.value).toBe(false);
+      expect(check!.ownUtxos.value).toBe(claimed.value);
+    });
+
+    it('checks again once the quantity can be read', async () => {
+      const claimed = ref<readonly Cardano.Utxo[]>([pageUtxo('not a number')]);
+      const { misreported } = useProvenApprovalUtxos(ref(spendsToken), claimed, ref('Preview'), () => tokenHistory);
+      await settle();
+      expect(misreported.value).toBe(true);
+      claimed.value = [pageUtxo('7')];
+      await settle();
+      expect(misreported.value).toBe(false);
+    });
   });
 
   it('never blocks when an input cannot be proven', async () => {
