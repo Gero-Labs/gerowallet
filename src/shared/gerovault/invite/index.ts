@@ -10,7 +10,9 @@ export {
   isUsableX25519Key,
   toBase64Url,
 } from './codec';
+export * from './bindings';
 export * from './payloads';
+export * from './setupState';
 export * from './seal';
 export * from './link';
 export * from './flows';

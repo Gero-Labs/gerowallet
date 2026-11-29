@@ -7,8 +7,9 @@
 import { CLOCK_SKEW_S, InviteNetwork } from './constants';
 import { InviteResult, attempt, refuse } from './codec';
 import { InviteLink, deriveLinkSecrets } from './link';
-import { DeclineBody, SignedAccept, SignedInvite, openDecline, openSignedAccept, openSignedInvite } from './payloads';
+import { DeclineBody, InviteVaultKeys, SignedAccept, SignedInvite, openDecline, openSignedAccept, openSignedInvite } from './payloads';
 import { WireDelivery, openForRecipient, openWithLinkKey } from './seal';
+import { BindingMessage, SetupStateExpectation, SetupStateMessage, openBindingMessage, openSetupState } from './setupState';
 
 /** A cosigner device opens an invitation from `GET /vault-invites` with its invite secret. */
 export async function openMailboxInvite(setupId: Uint8Array, delivery: WireDelivery, inviteSecret: Uint8Array, now: number): Promise<InviteResult<SignedInvite>> {
@@ -46,6 +47,8 @@ export interface ResponseContext {
   readonly inviteExpiresAt: number;
   /** The link's MAC key when the response came through a QR or link; absent for a mailbox answer. */
   readonly macKey?: Uint8Array;
+  /** The invitation's terms and the inviter's own vault keys (an ACCEPT's device binding is checked against them). */
+  readonly vault: { readonly owners: number; readonly threshold: number; readonly inviterKeys: InviteVaultKeys };
 }
 
 /** The initiator opens an ACCEPT from `GET /vault-setups/{setupId}/responses` with its reply secret. */
@@ -60,4 +63,22 @@ export function openDeclineResponse(delivery: WireDelivery, replySecret: Uint8Ar
   const plaintext = openForRecipient('DECLINE', ctx.setupId, delivery, replySecret);
   if (plaintext.ok === false) return plaintext;
   return openDecline(plaintext.value, ctx);
+}
+
+/** The initiator opens a cosigner's BINDING (`GET …/responses`, `kind: "binding"`) with its reply secret. */
+export async function openBindingResponse(
+  delivery: WireDelivery,
+  replySecret: Uint8Array,
+  expect: Parameters<typeof openBindingMessage>[1],
+): Promise<InviteResult<BindingMessage>> {
+  const plaintext = openForRecipient('BINDING', expect.setupId, delivery, replySecret);
+  if (plaintext.ok === false) return plaintext;
+  return openBindingMessage(plaintext.value, expect);
+}
+
+/** A cosigner device opens a setup state (`GET /vault-setup-states`) with its invite secret. */
+export async function openSetupStateDelivery(delivery: WireDelivery, inviteSecret: Uint8Array, expect: SetupStateExpectation): Promise<InviteResult<SetupStateMessage>> {
+  const plaintext = openForRecipient('SETUP-STATE', expect.setupId, delivery, inviteSecret);
+  if (plaintext.ok === false) return plaintext;
+  return openSetupState(plaintext.value, expect);
 }

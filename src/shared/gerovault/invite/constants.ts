@@ -10,11 +10,26 @@ export const INVITE_PROTOCOL = 'gero-vault-invite/v1';
 export const INVITE_VERSION = 1;
 
 /** The kinds a sealed object can be, as written in tags, AAD and HKDF info. */
-export const SEAL_KIND = Object.freeze({ INVITE: 'INVITE', LINK: 'LINK', ACCEPT: 'ACCEPT', DECLINE: 'DECLINE' } as const);
+export const SEAL_KIND = Object.freeze({
+  INVITE: 'INVITE',
+  LINK: 'LINK',
+  ACCEPT: 'ACCEPT',
+  DECLINE: 'DECLINE',
+  BINDING: 'BINDING',
+  SETUP_STATE: 'SETUP-STATE',
+} as const);
 export type SealKind = (typeof SEAL_KIND)[keyof typeof SEAL_KIND];
 
 /** Payload `kind` values (lowercase, inside the canonical CBOR). */
-export const PAYLOAD_KIND = Object.freeze({ INVITE: 'invite', ACCEPT: 'accept', DECLINE: 'decline', REVOKE: 'revoke', LINK: 'link' } as const);
+export const PAYLOAD_KIND = Object.freeze({
+  INVITE: 'invite',
+  ACCEPT: 'accept',
+  DECLINE: 'decline',
+  REVOKE: 'revoke',
+  LINK: 'link',
+  BINDING: 'binding',
+  SETUP_STATE: 'setup-state',
+} as const);
 
 /** `blake2b-256(tag || canonical CBOR of the body)`: what the vault payment key attests. */
 export const INVITE_DIGEST_TAG = `${INVITE_PROTOCOL}|INVITE|`;
@@ -53,8 +68,10 @@ export const CLOCK_SKEW_S = 300;
 export const MAX_PLAINTEXT_BYTES: Readonly<Record<SealKind, number>> = Object.freeze({
   INVITE: 6144,
   LINK: 6144,
-  ACCEPT: 3072,
+  ACCEPT: 4096,
   DECLINE: 128,
+  BINDING: 3072,
+  'SETUP-STATE': 32768,
 });
 
 /** How many wraps each sealed kind carries. LINK has none: its key comes from the capability. */
@@ -63,7 +80,14 @@ export const WRAP_COUNT: Readonly<Record<SealKind, number>> = Object.freeze({
   LINK: 0,
   ACCEPT: 1,
   DECLINE: 1,
+  BINDING: 1,
+  'SETUP-STATE': 1,
 });
+
+/** The setup state's sequence number: 1 to 2^31 - 1, rising with every state the initiator sends. */
+export const MAX_SETUP_SEQ = 2147483647;
+export const SETUP_STATUSES = ['bindings', 'final'] as const;
+export type SetupStatus = (typeof SETUP_STATUSES)[number];
 
 /** Vault terms an invitation may carry this round: the standard template only. */
 export const INVITE_TEMPLATES = ['standard'] as const;

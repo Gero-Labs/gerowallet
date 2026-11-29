@@ -155,10 +155,16 @@ describe('payloads', () => {
     const invite = body();
     const accept: AcceptBody = {
       network: NETWORK, setupId: SETUP_ID, invite: bytes(inviteDigest(invite)), label: 'Carla', stakeCredential: COSIGNER_STAKE_CREDENTIAL,
-      vaultKeys: { payment: bytes(cosigner.vaultKeys.payment), stake: bytes(cosigner.vaultKeys.stake) }, acceptedAt: NOW + 10,
+      vaultKeys: { payment: bytes(cosigner.vaultKeys.payment), stake: bytes(cosigner.vaultKeys.stake) },
+      // The accepting device (PROTOCOL 9): a vault device key and its invite key.
+      device: { ed25519Pub: bytes(cosigner.vaultKeys.stake), x25519Pub: directory[0].key },
+      acceptedAt: NOW + 10,
     };
     const sig = attestationBy(cosigner, acceptSubject(accept));
-    const ctx = { setupId: SETUP_ID, network: NETWORK, inviteDigest: inviteDigest(invite), inviteExpiresAt: invite.expiresAt } as const;
+    const ctx = {
+      setupId: SETUP_ID, network: NETWORK, inviteDigest: inviteDigest(invite), inviteExpiresAt: invite.expiresAt,
+      vault: { owners: invite.vault.owners, threshold: invite.vault.threshold, inviterKeys: invite.vaultKeys },
+    } as const;
     const plain = encodeSignedAccept(accept, sig);
     expect((await openSignedAccept(plain, NOW + 10, ctx)).ok).toBe(true);
     expect(await openSignedAccept(plain, NOW + 10, { ...ctx, macKey: fixed('k') })).toEqual({ ok: false, code: 'BAD_MAC' });

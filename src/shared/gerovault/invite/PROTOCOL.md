@@ -15,6 +15,8 @@ The TypeScript reference is pure (no clock, no randomness, no storage):
 | `constants.ts` | every tag, limit and wire name in this document |
 | `codec.ts` | strict base64url, the X25519 key check, the strict CBOR record reader |
 | `payloads.ts` | INVITE, ACCEPT, DECLINE, REVOKE: encode, decode, digests, full checks |
+| `bindings.ts` | the vault a setup's keys give, and the checks on one owner's device binding (section 9) |
+| `setupState.ts` | BINDING and SETUP_STATE: encode, decode, full checks (section 9) |
 | `seal.ts` | encryption with per-recipient wraps, the link-key seal, server decoys |
 | `link.ts` | QR / link payload, capability derivations |
 | `flows.ts` | what each side runs on what arrives |
@@ -96,7 +98,7 @@ Every hash, MAC, KDF and AAD input is domain-separated with an ASCII prefix that
 | INVITE digest | `gero-vault-invite/v1\|INVITE\|` |
 | ACCEPT digest | `gero-vault-invite/v1\|ACCEPT\|` |
 | ACCEPT MAC | `gero-vault-invite/v1\|ACCEPT-MAC\|` |
-| body AAD | `gero-vault-invite/v1\|<KIND>\|` with KIND ∈ `INVITE`, `LINK`, `ACCEPT`, `DECLINE` |
+| body AAD | `gero-vault-invite/v1\|<KIND>\|` with KIND ∈ `INVITE`, `LINK`, `ACCEPT`, `DECLINE`, `BINDING`, `SETUP-STATE` |
 | wrap HKDF info and wrap AAD | `gero-vault-invite/v1\|WRAP\|<KIND>\|` |
 | capability derivations (HKDF info, whole string) | `gero-vault-invite/v1\|LINK\|join-token`, `…\|LINK\|content-key`, `…\|LINK\|mac-key` |
 | server decoys (HMAC input) | `gero-vault-invite/v1\|DECOY\|<network>\|` |
@@ -118,11 +120,12 @@ Every hash, MAC, KDF and AAD input is domain-separated with an ASCII prefix that
   sealed to the old key are lost to that device and the initiator re-sends ("Remind" after a new
   directory lookup).
 
-### 3.2 Seal (INVITE, ACCEPT, DECLINE)
+### 3.2 Seal (INVITE, ACCEPT, DECLINE, BINDING, SETUP-STATE)
 
 Inputs: KIND, `setupId` (16 bytes), plaintext (canonical CBOR, section 4), recipients
 `[(slot, R)]`. INVITE has exactly 5 recipients at slots 0 to 4 (the directory, section 7.4);
-ACCEPT and DECLINE have exactly 1, at slot 0: the initiator's reply key.
+ACCEPT, DECLINE and BINDING have exactly 1, at slot 0: the initiator's reply key. SETUP-STATE has
+exactly 1, at slot 0: the invite key of the one cosigner device it is for (section 9).
 
 ```
 K        = 32 random bytes                     (content key)
@@ -156,8 +159,10 @@ A recipient is handed `{ wrap, nonce, ciphertext }` for its own key only. It che
 | KIND | max plaintext | max ciphertext (decoded) |
 |---|---|---|
 | INVITE, LINK | 6144 bytes | 6160 bytes |
-| ACCEPT | 3072 bytes | 3088 bytes |
+| ACCEPT | 4096 bytes | 4112 bytes |
 | DECLINE | 128 bytes | 144 bytes |
+| BINDING | 3072 bytes | 3088 bytes |
+| SETUP-STATE | 32768 bytes | 32784 bytes |
 
 Readers check the decoded ciphertext length before decrypting.
 
@@ -239,7 +244,7 @@ before the QR (`link.exp ≤ expiresAt + 300`).
 ### 4.2 ACCEPT (cosigner → initiator; sealed as KIND `ACCEPT` to `replyKey`)
 
 ```
-SignedAccept = { body: AcceptBody, sig: Attestation, ? mac: bstr 32 }
+SignedAccept = { body: AcceptBody, sig: Attestation, ? mac: bstr 32, ? binding: bstr }
 
 AcceptBody = {
   v: 1, kind: "accept",
@@ -249,6 +254,7 @@ AcceptBody = {
   label:           label,         // how the cosigner names themselves
   stakeCredential: bstr 28,       // the accepting wallet's, so the initiator can save a contact
   vaultKeys: { payment: bstr 32, stake: bstr 32 },   // the cosigner's vault keys for this vault
+  device: { ed25519Pub: bstr 32, x25519Pub: bstr 32 },   // the accepting device (section 9)
   acceptedAt:      uint
 }
 ```
@@ -257,6 +263,11 @@ AcceptBody = {
   `sig` attests it with the cosigner's vault payment key (attested kind `inviteAccept`, metadatum
   key 6). Accepting takes the cosigner's next free vault index (#1683) and needs a backed-up
   recovery phrase (#1742); that is client policy, not wire.
+- `device` is always present: `ed25519Pub` is the device's vault device key (a usable Ed25519 key,
+  9.1) and `x25519Pub` its invite key (3.1), where the initiator seals SETUP_STATE for this
+  cosigner. The two differ.
+- `binding` is the cosigner's device binding (9.1, a byte string), present **exactly** when the
+  invitation says `owners == 2`; its checks are in 9.2 (`BAD_BINDING`).
 - `mac` is present **exactly** when the cosigner joined by QR or link:
   `mac = HMAC-SHA256(macKey, "gero-vault-invite/v1|ACCEPT-MAC|" || acceptDigest)` (section 5).
 
@@ -264,8 +275,9 @@ AcceptBody = {
 the invitation the response was filed under (`WRONG_SETUP`, `WRONG_NETWORK`, `WRONG_INVITE`);
 `acceptedAt ≤ now + 300` (`NOT_YET_VALID`); `acceptedAt < invite.expiresAt` (`EXPIRED`); MAC
 verifies with the link's MAC key when the response came by link, and is absent otherwise
-(`BAD_MAC`); the attestation (`BAD_SIGNATURE`). The initiator then also refuses vault keys that
-are already in the setup (its own or another cosigner's).
+(`BAD_MAC`); the attestation (`BAD_SIGNATURE`); the binding, present or absent as the owner count
+says, and valid (`BAD_BINDING`, 9.2). The initiator then also refuses vault keys that are already
+in the setup (its own or another cosigner's).
 
 ### 4.3 DECLINE (cosigner → initiator; sealed as KIND `DECLINE`)
 
@@ -324,9 +336,21 @@ Derivations (HKDF-SHA256, `IKM = cap`, `salt = setupId`, L = 32):
 The joiner seals its ACCEPT or DECLINE to `replyKey` **as read from the QR**, so the reply key is
 authenticated by the in-person channel, not by gero-sync.
 
-**GV-61:** a scan or a link authenticates *who joined* (whoever held that capability). This round
-it does **not** count as GV-61 verification: amendment 2 of #1771 is undecided. The 40-digit number
-still verifies every cosigner, in person or not. The MAC key is the hook for that amendment.
+**GV-61, amendment 2 (decided 29 Nov 2026).** In a **two-owner** vault, a cosigner who joined by
+scanning the in-person invite QR counts as verified, on both sides, recorded as a `qr`
+verification over the final manifest's verification digest:
+
+- **Initiator:** the ACCEPT came through a link this device made as an in-person QR (not a copied
+  link) and its MAC verified under that QR's capability.
+- **Cosigner:** this device's camera scanned the QR. A pasted code or link never counts, whatever
+  it was copied from.
+
+The QR carries the reply key and the capability over the in-person channel, the link copy is
+sealed under that capability (so the inviter's vault keys the cosigner reads are the ones the
+inviter's screen showed), and the MAC proves the ACCEPT came from whoever scanned it. A **copied
+link never verifies**: it authenticates only whoever held it. In a vault with **three or more**
+owners the QR only joins: the 40-digit number is still read with every other owner, because the
+scan says nothing about the owners who were not in the room.
 
 ---
 
@@ -498,14 +522,18 @@ All owner-only routes answer `forbidden` to another device. `{setupId}` is hex16
    directory lookups get decoys there, and its later invitations are accepted (202) and dropped.
 
 10. **`POST /vault-setups/{setupId}/responses`**, body
-    `{ "kind": "accept" | "decline", ? "inviteId": hex16, ? "joinToken": hex32, "wraps": [1 × Wrap], "nonce": hex24, "ciphertext": base64url }`.
-    Exactly one of `inviteId` / `joinToken`. The one wrap is slot 0 and its `recipientKey` must be
-    the owner device's current `inviteKey` (`invalid_field`). Ciphertext ≤ 3088 bytes decoded for
-    accept, ≤ 144 for decline.
+    `{ "kind": "accept" | "decline" | "binding", ? "inviteId": hex16, ? "joinToken": hex32, "wraps": [1 × Wrap], "nonce": hex24, "ciphertext": base64url }`.
+    Exactly one of `inviteId` / `joinToken`, except `binding`, which carries neither (below). The one wrap is slot 0 and its `recipientKey` must be
+    the owner device's current `inviteKey` (`invalid_field`). Ciphertext ≤ 4112 bytes decoded for
+    accept, ≤ 144 for decline, ≤ 3088 for binding.
     - With `inviteId`: the caller must be a current recipient (else `not_found`); the invitation
       must be open (`already_answered`, `expired`, `revoked`).
     - With `joinToken`: it must hash to an open link of this setup (`not_found`,
       `already_answered`, `expired`); the link becomes `used`.
+    - `kind: "binding"` (section 9): `inviteId` or `joinToken` present is `invalid_field`. Only a
+      device that filed an `accept` in this setup (else `not_found`), while the setup exists and has
+      not expired (`expired`; a closed setup is fine). One binding per device per setup: a new one
+      replaces the previous row and gets a new `responseId`.
     202 `{ "responseId": hex16, "serverTime" }`; push `vault_response` to the owner device.
 
 11. **`GET /vault-setups/{setupId}/responses`** (owner). 200
@@ -516,10 +544,27 @@ All owner-only routes answer `forbidden` to another device. `{setupId}` is hex16
       responses: [ { responseId, kind, ? inviteId, ? joinTokenHash, receivedAt, delivery: Delivery } ],
       serverTime }
     ```
+    A `binding` response carries neither `inviteId` nor `joinTokenHash`.
 
 12. **`DELETE /vault-setups/{setupId}`** (owner). 204. Closes the setup (the vault was created, or
     the initiator cancelled): open invitations become `revoked` (with no REVOKE unless route 4 ran
     first), open links `withdrawn`, the setup stops counting toward the 10.
+
+13. **`PUT /vault-setups/{setupId}/state/{responseId}`** (owner; section 9), body
+    `{ "seq": 1 .. 2147483647, "wraps": [1 × Wrap], "nonce": hex24, "ciphertext": base64url ≤ 32784 bytes decoded }`.
+    One request per joined cosigner. This route alone takes a JSON body of up to 64 KiB.
+    `{responseId}` (hex16) must be an `accept` response of this setup (`422 invalid_field`,
+    `details.field = "responseId"`). The wrap is slot 0 to that responder device's **current**
+    invite key (`422 invalid_field`, `details.field = "wraps"`, also when that device is gone).
+    `seq` must be greater than the one stored for this `responseId` (`409 stale_seq`); the PUT
+    replaces that one item. Another device or an unknown setup is `not_found`; an expired setup
+    `expired`. Checks run in the order: body, owner, expiry, rate limit, responseId, wraps, seq.
+    202 `{ serverTime }`; push `vault_setup_state` to that responder device.
+
+14. **`GET /vault-setup-states`** (any registered device; section 9). 200
+    `{ "states": [ { setupId, responseId, seq, postedAt, delivery: Delivery } ], "serverTime" }`:
+    every stored item addressed to the calling device, across setups (closed and expired ones
+    included), newest first, at most 50. Clients filter by `setupId` and `seq`.
 
 ### 7.6 Rate limits (initial values, server configuration)
 
@@ -532,7 +577,8 @@ All owner-only routes answer `forbidden` to another device. `{setupId}` is hex16
 | remind | 1 per invitation per 6 hours |
 | `by-link` per device | 30 / hour |
 | responses per device | 30 / hour |
-| `GET /vault-invites`, `GET …/responses` per device | 120 / hour |
+| `GET /vault-invites`, `GET …/responses`, `GET /vault-setup-states` per device | 120 / hour |
+| setup states (`PUT …/state/…`) per device | 120 / hour |
 
 The per-credential limits answer `rate_limited` whatever the credential: they count invitations,
 not devices, so they reveal nothing.
@@ -543,7 +589,8 @@ not devices, so they reveal nothing.
 |---|---|
 | invitation ciphertext and wraps | at accept, decline, revoke, replace or setup delete + **10 min** grace; at expiry |
 | link ciphertext | at use or withdrawal + 10 min; at expiry |
-| response ciphertext | setup delete + 24 h, or setup expiry + 24 h |
+| response ciphertext (a binding's included) | setup delete + 24 h, or setup expiry + 24 h; a binding's 24 h after it was filed, so the initiator fetches and keeps it promptly |
+| setup state ciphertext | with the setup row: setup expiry or delete + 7 days |
 | metadata (states, times, credential, device ids, REVOKE, join token hashes) | setup expiry or delete + 7 days |
 | blocks | 90 days |
 
@@ -552,18 +599,19 @@ credentials only at debug level and only hashed.
 
 ### 7.8 Push
 
-Category **`vault_invite`**, on by default, switchable per device. Two types:
+Category **`vault_invite`**, on by default, switchable per device. Three types:
 
 | `t` | To | When |
 |---|---|---|
 | `vault_invite` | each matching recipient device | invitation created, reminded |
-| `vault_response` | the setup's owner device | a response filed |
+| `vault_response` | the setup's owner device | a response filed (a binding included) |
+| `vault_setup_state` | the responder device a state is addressed to | a setup state stored (section 9); also carries `seq` |
 
 Payload: the standard envelope keys every notify push carries (`v`, `c = "vault_invite"`, `e`,
 `ts`, `exp`, `d = "vault"`) plus **only** `t` and `setupId` (hex16). No `w`, no text, no amounts,
 no inviter. `e = hex(SHA-256(t + "|" + setupId))[0:32]` (collapse per setup); `exp` = the
 invitation's expiry. APNs: `mutable-content: 1` and the generic `PUSH_VAULT_INVITE_*` /
-`PUSH_VAULT_RESPONSE_*` loc keys; FCM: a data message; Web Push: the encrypted JSON. Clients fetch
+`PUSH_VAULT_RESPONSE_*` / `PUSH_VAULT_SETUP_STATE_*` loc keys; FCM: a data message; Web Push: the encrypted JSON. Clients fetch
 and decrypt before showing text ("Adam invited you to co-sign Ops petty cash"), else the generic
 line ("You have a vault invitation").
 
@@ -634,7 +682,166 @@ moved to another setup or to changed terms.
 
 ---
 
-## 9. Test vectors
+## 9. Device bindings and setup state
+
+Decided 29 Nov 2026 (GV-22, #1690, D1 to D3). This section is what lets deposits open for a vault
+set up by invitation: every owner's device binding reaches every owner, in a manifest each device
+checks itself.
+
+### 9.1 Why, and the vault device key (D1)
+
+A device binding (`DeviceBindingBody`, `../manifest.ts`) contains the `vaultId`, and the vault id
+hashes every owner's keys. So:
+
+- In a **two-owner** vault the cosigner knows both key sets at ACCEPT time (the invitation carries
+  the inviter's vault keys) and makes its binding then: it rides in the ACCEPT (9.2).
+- In a vault with **three or more** owners no cosigner knows the others' keys until the initiator
+  holds every ACCEPT. The initiator sends the manifest to each cosigner (SETUP_STATE `bindings`),
+  each cosigner answers with a BINDING, and the initiator sends the final manifest (SETUP_STATE
+  `final`).
+- In both cases the initiator's own binding can only be made after the last ACCEPT, and reaches
+  the cosigners in a SETUP_STATE.
+
+**The vault device key.** Each device (extension profile, phone) holds one random Ed25519 key, the
+vault device key: created on first use, kept for the device's life, in the same private store as the
+device invite key (3.1) and never anywhere a page or a content script can read. It is **not** the
+notify relay key: resetting notifications never re-keys a vault device.
+
+In a binding: `ed25519Pub` is the vault device key; `x25519Pub` is the device invite key (3.1);
+`deviceId = SHA-256(ed25519Pub)[0:16]`; `role` is `"owner"`; `label` is how the owner named
+themselves; `bindingVersion` is 1.
+
+- `deviceSig` = Ed25519 by the vault device key over
+  `bindingDeviceDigest = BLAKE2b-256("gero-vault/v1|binding-device|" || canonicalCBOR(body))`.
+- `attestation` = the owner's attestation by their **vault payment key** over
+  `bindingDigest = BLAKE2b-256("gero-vault/v1|binding|" || canonicalCBOR(body))`, attested kind
+  `binding` (metadatum key 0), in the stored form of `../attestation.ts`. The extension makes
+  CIP-8 (method 0), as for INVITE and ACCEPT.
+
+**A binding on the wire** is a byte string: the canonical CBOR of the binding exactly as the manifest
+writes one entry of `devices` (`encodeParticipantBinding`): the body fields, `deviceSig`,
+`attestation: { method, proof }` and `admittedBy: {}`. Readers decode it with the manifest's own
+rules and require byte equality after re-encoding (`BAD_BINDING` otherwise). At most 3,072 bytes.
+
+**Checks on any binding** (`checkOwnerBinding`; each failure is `BAD_BINDING`): `role` is `owner`;
+`vaultId` is the one the checker computed from the owners' keys; `vaultKeys` are exactly that
+owner's; when the owner named a device (an ACCEPT's `device`), `ed25519Pub` and `x25519Pub` equal
+it; `deviceSig` verifies; the attestation verifies against `BLAKE2b-224(vaultKeys.payment)`.
+
+**The vault of a setup.** The standard template, `threshold` of the owners, each script's key
+hashes sorted bytewise (`../scripts.ts`), so every owner computes the same scripts and vault id
+from the same keys, whatever order they joined in.
+
+### 9.2 ACCEPT (changes 4.2)
+
+`AcceptBody.device` is always present and is inside the attested body, so gero-sync cannot swap
+it. `SignedAccept.binding` (a byte string, 9.1) is present **exactly** when the invitation says
+`owners == 2`. Opening checks, after those of 4.2: presence as above; the vault id of the inviter's
+keys and the ACCEPT's keys at the invitation's threshold; then the binding checks of 9.1 with the
+ACCEPT's own `vaultKeys` and `device`.
+
+Measured (the `bindings.twoOwner.accept` vector, CIP-8 attestations): a two-owner ACCEPT with its
+binding is **1,306 bytes** of plaintext (1,322 of ciphertext); the binding alone is 673. The cap of
+4,096 leaves room for expired-transaction attestations and long labels.
+
+### 9.3 BINDING (cosigner to initiator; sealed as KIND `BINDING` to `replyKey`)
+
+```
+Binding = { v: 1, kind: "binding", setupId: bstr 16, seq: uint, binding: bstr }
+```
+
+`seq` is the SETUP_STATE `seq` it answers (`1 ≤ seq ≤` the last one the initiator sent, else
+`BAD_FIELD`). `binding` as in 9.1. The initiator finds the cosigner by the binding's vault payment
+key (a key of nobody in the setup is `BAD_BINDING`) and runs the checks of 9.1 against that
+cosigner's ACCEPT (keys and `device`) and the vault id it computed. Plaintext at most 3,072 bytes.
+
+Making the binding needs the cosigner's vault payment key, so on a wallet that asks for a
+credential this is **one approval** after the `bindings` state arrived.
+
+### 9.4 SETUP_STATE (initiator to one cosigner; sealed as KIND `SETUP-STATE`)
+
+```
+SetupState = { v: 1, kind: "setup-state", setupId: bstr 16, seq: uint (1 .. 2^31 − 1),
+               status: "bindings" | "final", manifest: bstr }
+```
+
+Sealed to that cosigner's `device.x25519Pub` (one wrap, slot 0). `manifest` is the canonical CBOR
+of the `VaultManifest` (`encodeManifest`), version 1. Plaintext at most 32,768 bytes (a manifest
+of 20 owners with one binding each is about 19 KiB).
+
+- `bindings`: only for three or more owners. The manifest carries the initiator's binding and any
+  cosigner bindings already received.
+- `final`: every owner entry carries at least one binding.
+
+**Cosigner checks** (`openSetupState`, in this order): the `setupId` is one it accepted
+(`WRONG_SETUP`); `seq` is above the last one applied (`STALE_SEQ`: ignored); the manifest is on
+the invitation's network (`WRONG_NETWORK`), version 1, with owners only, the standard template,
+the invitation's threshold and owner count (`BAD_MANIFEST`); its own entry holds exactly the vault
+keys it accepted with, and the inviter's entry the keys the INVITE carried (`BAD_MANIFEST`); the
+scripts and the vault id are the ones these owners' keys give, computed by the cosigner
+(`BAD_MANIFEST`); every binding present passes 9.1 for its own entry (`BAD_BINDING`); `bindings`
+is refused for two owners (`BAD_FIELD`); `final` needs a binding for every owner, this device's
+own among them (`BAD_MANIFEST`).
+
+### 9.5 After `final`
+
+Each device runs the manifest acknowledgement (`../manifestCheck.ts`) with its own keys and stores
+the manifest with its vault record (a cosigner of a vault with three or more owners saves the
+vault record here: it could not build one before). The funding gate is
+`fundingVerified(manifest, ack, records)`: the acknowledgement of that manifest, every owner with
+an attested binding, and every other owner verified (the number, or 5's in-person QR). The
+acknowledgement is not stored: a device keeps what it needs to make it again (its own CIP-1854
+account public key, its index, its device keys) and re-runs the check.
+
+### 9.6 Flows
+
+**Initiator.** After the last ACCEPT: compute the vault, make its own binding (one attestation,
+its vault payment key), build the manifest, and `PUT …/state/{responseId}` once per joined
+cosigner (7.5.13). Two owners: `final` at `seq` 1. Three or more: `bindings` at `seq` 1, collect
+BINDING responses from `GET …/responses` (`kind: "binding"`), then `final` at the next `seq`.
+Each PUT is retried on its own until gero-sync answers 202; `409 stale_seq` means it already
+holds that state (a lost answer). A cosigner whose PUT keeps failing stays "waiting" without
+holding the others. The setup is left open on gero-sync until it expires, so states and bindings
+keep flowing after the vault was saved; its unused links are withdrawn.
+
+**Cosigner.** On a `vault_setup_state` push, and whenever the mailbox is read:
+`GET /vault-setup-states`, take the newest item of each joined setup, open and check it (9.4).
+`bindings`: make the binding (one approval) and `POST …/responses {kind: "binding"}`; sent again
+until it is taken (gero-sync keeps one per device). `final`: acknowledge, store.
+
+### 9.7 What gero-sync sees more
+
+For each setup: which accept a state is addressed to, its `seq`, sizes and times, and that a
+device filed a binding. Never a binding, a manifest, a vault id or a device key: all are inside
+sealed payloads. It can drop or delay a state (the vault stays closed to deposits, nothing worse)
+and cannot forge one: a manifest must recompute from keys the cosigner already holds, and every
+binding is attested by its owner's vault payment key. It can replay an old state (ignored by
+`seq`) and cannot move one to another setup or cosigner (AAD and wrap bind both).
+
+---
+
+## 10. Open questions
+
+1. **GV-61 amendment 2** (#1771): **decided 29 Nov 2026.** In a two-owner vault a cosigner who
+   joined by scanning the in-person invite QR is verified on both sides; a copied link never is;
+   three or more owners still read the number (section 5).
+2. **"Already accepted on another device: name that device"** (GV-85 edge states): gero-sync has
+   no device names. Proposal: `answeredHere` only, and the UI says "on another of your devices".
+3. **Setup state relay**: **decided 29 Nov 2026** (GV-22, #1690): the light relay of section 9
+   (`PUT …/state/{responseId}`, `GET /vault-setup-states`, a `binding` response). Still open, for
+   the vault rooms (GV-04, GV-05, #1673): telling cosigners that a setup was cancelled after they
+   answered, moving these payloads into the durable vault store, and bindings for a vault set up by
+   pasting keys (no invitation, so no channel).
+4. **Hardware wallets**: both attestation methods are allowed; which devices can sign an
+   invitation or acceptance waits on GV-06 (#1674).
+5. **Directory change leak** (8.3): accept, or have devices rotate invite keys on a schedule
+   (costs lost invitations), or answer stale-looking directories for unchanged ones. Needs a
+   decision with the #1731 threat-model review.
+6. **Backup template**: invitations carry `template: "standard"` only.
+
+---
+
+## 11. Test vectors
 
 `__fixtures__/invite-vectors.json`, checked by `inviteVectors.spec.ts`:
 
@@ -648,26 +855,14 @@ moved to another setup or to changed terms.
 - `negative`: 61 inputs every reader must refuse, each with its `target` and refusal `code`
   (targets: `link`, `signedInvite`, `signedAccept`, `delivery`, `revoke`, `x25519`, `base64url`;
   the spec's switch shows the exact call for each).
+- `bindings` (section 9): the three devices' vault device keys; `twoOwner` (the invitation, the
+  cosigner's binding with its two digests, the ACCEPT that carries it with its measured size, and
+  the `final` state sealed for the cosigner); `threeOwner` (each owner's binding, the `bindings`
+  state, the cosigner's BINDING, the `final` state, each sealed); and its own `negative` list of 17
+  inputs (targets: `accept`, `acceptThree`, `binding`, `setupState`, `setupStateTwo`).
 
 Every secret is `BLAKE2b-256("gero-vault-invite vectors|<label>")`; the vault keys are the manifest
 specs' test participants. The spec also re-derives every sealed object from the file alone with
 libsodium and a hand-written HKDF over HMAC-SHA256, independent of this module's code.
 Regenerate only after a deliberate contract change:
 `WRITE_INVITE_VECTORS=1 npx vitest run src/shared/gerovault/invite/inviteVectors.spec.ts`.
-
----
-
-## 10. Open questions
-
-1. **GV-61 amendment 2** (#1771): whether an in-person scan verifies. Undecided; this round it
-   does not (section 5).
-2. **"Already accepted on another device: name that device"** (GV-85 edge states): gero-sync has
-   no device names. Proposal: `answeredHere` only, and the UI says "on another of your devices".
-3. **Setup state relay** (`VAULT_SETUP_STATE`, the final verification digest to all members):
-   needs the durable vault store (GV-05, #1673); not in this contract.
-4. **Hardware wallets**: both attestation methods are allowed; which devices can sign an
-   invitation or acceptance waits on GV-06 (#1674).
-5. **Directory change leak** (8.3): accept, or have devices rotate invite keys on a schedule
-   (costs lost invitations), or answer stale-looking directories for unchanged ones. Needs a
-   decision with the #1731 threat-model review.
-6. **Backup template**: invitations carry `template: "standard"` only.

@@ -6,7 +6,7 @@
  * Regenerate after a deliberate contract change only:
  *   WRITE_INVITE_VECTORS=1 npx vitest run src/shared/gerovault/invite/inviteVectors.spec.ts
  */
-import { x25519 } from '@noble/curves/ed25519';
+import { ed25519, x25519 } from '@noble/curves/ed25519';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { readCbor } from '../../cbor';
 import { CborWritable, encodeCanonicalCbor } from '../../canonicalCbor';
@@ -30,6 +30,7 @@ import {
   inviteSubject,
   revokeHashOf,
 } from '../payloads';
+import { buildBindingVectors } from './bindingVectors';
 import { SealRandomness, bodyAad, decoyInviteKey, sealForRecipients, sealWithLinkKey, wrapAad, wrapKey, x25519PublicKey } from '../seal';
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -84,7 +85,7 @@ function wrapIntermediates(kind: 'INVITE' | 'ACCEPT' | 'DECLINE', rnd: SealRando
 }
 
 export async function buildInviteVectors(): Promise<Record<string, unknown>> {
-  const [initiator, cosigner] = await testParticipants([1, 1, 1, 1]);
+  const [initiator, cosigner, third] = await testParticipants([1, 1, 1, 1]);
   const vaultKeysOf = (p: typeof initiator) => ({ payment: hexToBytes(p.vaultKeys.payment) as Uint8Array, stake: hexToBytes(p.vaultKeys.stake) as Uint8Array });
 
   // Device invite keys: the initiator's, and two devices of the cosigner. Slots 2 to 4 are decoys.
@@ -138,6 +139,8 @@ export async function buildInviteVectors(): Promise<Record<string, unknown>> {
     label: 'Carla',
     stakeCredential: COSIGNER_STAKE_CREDENTIAL,
     vaultKeys: vaultKeysOf(cosigner),
+    // The accepting device (cosigner device A): its vault device key and its invite key.
+    device: { ed25519Pub: ed25519.getPublicKey(fixed('cosigner vault device secret')), x25519Pub: directory[0].key },
     acceptedAt: NOW + 3600,
   };
   const acceptSig = attestationBy(cosigner, acceptSubject(acceptBody), 'cip8');
@@ -259,6 +262,16 @@ export async function buildInviteVectors(): Promise<Record<string, unknown>> {
     },
     revoke: { cbor: hex(revoke), base64url: toBase64Url(revoke), revokeHash: hex(revokeHashOf(revokeSecret)) },
     negative: negativeVectors({ inviteBody, signedInvite, signedAccept, link, initiatorSecret, cosignerSecrets, inviteSealed, acceptBody }),
+    bindings: await buildBindingVectors({
+      now: NOW,
+      setupId: SETUP_ID,
+      fixed,
+      sealRandomness,
+      people: [initiator, cosigner, third],
+      inviteSecrets: [initiatorSecret, cosignerSecrets[0], fixed('third owner device invite secret')],
+      inviterStakeCredential: INVITER_STAKE_CREDENTIAL,
+      cosignerStakeCredential: COSIGNER_STAKE_CREDENTIAL,
+    }),
   };
 }
 
@@ -277,7 +290,7 @@ interface NegativeInputs {
  * Inputs every reader must refuse, with the refusal code. `target` names the check:
  *   link            parseInviteLink(input, now)
  *   signedInvite    openSignedInvite(hex, now)  (no channel expectations)
- *   signedAccept    openSignedAccept(hex, now, the mailbox accept's context, no MAC key)
+ *   signedAccept    openSignedAccept(hex, now, the mailbox accept's context (three owners), no MAC key)
  *   delivery        openMailboxInvite(setupId, delivery, secret of `device`, now)
  *   revoke          openRevoke(hex, invite.body)
  *   x25519          isUsableX25519Key(hex) is false (no code)
@@ -414,7 +427,7 @@ function resignless(signed: Uint8Array, body: AcceptBody, patch: Partial<AcceptB
   const sig = sigOf(signed);
   const b = { ...body, ...patch };
   return encodeCanonicalCbor({
-    body: { v: 1, kind: 'accept', network: b.network, setupId: b.setupId, invite: b.invite, label: b.label, stakeCredential: b.stakeCredential, vaultKeys: { payment: b.vaultKeys.payment, stake: b.vaultKeys.stake }, acceptedAt: b.acceptedAt },
+    body: { v: 1, kind: 'accept', network: b.network, setupId: b.setupId, invite: b.invite, label: b.label, stakeCredential: b.stakeCredential, vaultKeys: { payment: b.vaultKeys.payment, stake: b.vaultKeys.stake }, device: { ed25519Pub: b.device.ed25519Pub, x25519Pub: b.device.x25519Pub }, acceptedAt: b.acceptedAt },
     sig,
   });
 }

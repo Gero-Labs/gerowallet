@@ -369,6 +369,11 @@ function keyHashOf(publicKeyHex: string): Ed25519KeyHashHex {
   return Ed25519KeyHashHex(bytesToHex(blake2b(hexToBytes(publicKeyHex), { dkLen: 28 })));
 }
 
+/** The branded vault keys of two raw Ed25519 public keys (hex). Throws `GeroVaultError`. */
+export function vaultPublicKeysFromHex(payment: string, stake: string): VaultPublicKeys {
+  return vaultKeysOf(payment, stake);
+}
+
 /** The branded vault keys, through `keys.ts`'s own parser (which refuses equal keys). */
 function vaultKeysOf(payment: string, stake: string): VaultPublicKeys {
   const encode = (prefix: string, hex: string) => bech32.encode(prefix, bech32.toWords(hexToBytes(hex)), 1023);
@@ -1633,5 +1638,48 @@ export function decodeManifest(input: string | Uint8Array): DecodeManifestResult
   } catch (e) {
     if (e instanceof Fault) return { ok: false, code: e.code, ...(e.detail ? { detail: e.detail } : {}) };
     return { ok: false, code: 'MALFORMED_INPUT', detail: 'unexpected input' };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// One participant's binding on its own (the invitation flow exchanges them before a manifest exists)
+
+/** The largest binding an exchange carries: a body, a device signature and one attestation. */
+export const MAX_BINDING_BYTES = 3072;
+
+/** A signed binding of an owner or backup holder, normalised. Throws `Fault`. */
+function checkParticipantBinding(b: OwnerDeviceBinding): OwnerDeviceBinding {
+  const body = checkBindingBody(b);
+  if (body.role === 'viewer') fault('FIELD_INVALID', 'a viewer binding is admitted, not exchanged');
+  if (!isHex(b.deviceSig, 64)) fault('FIELD_INVALID', 'deviceSig');
+  if (b.admittedBy !== undefined && b.admittedBy !== null) fault('ADMISSION_INVALID', 'only a viewer binding is admitted');
+  const attestation = checkProof(b.attestation, 'ATTESTATION_INVALID', 'attestation');
+  return Object.freeze({ ...body, deviceSig: b.deviceSig, attestation });
+}
+
+/**
+ * The canonical CBOR of one participant's signed binding, exactly as a manifest writes it in
+ * `devices` (so `admittedBy` is the empty map). Throws `GeroVaultError('INVALID_DEVICE_BINDING')`.
+ */
+export function encodeParticipantBinding(binding: OwnerDeviceBinding): Uint8Array {
+  try {
+    return encodeCanonicalCbor(bindingWritable(checkParticipantBinding(binding)));
+  } catch (e) {
+    throw asGeroVaultError(e, 'INVALID_DEVICE_BINDING');
+  }
+}
+
+/**
+ * Reads one participant's signed binding from its canonical CBOR: well formed, keys usable, the
+ * attestation in its stored form, and the bytes exactly its one encoding. Signatures are not
+ * verified here. Never throws: `undefined` for anything else.
+ */
+export function decodeParticipantBinding(bytes: Uint8Array): OwnerDeviceBinding | undefined {
+  try {
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > MAX_BINDING_BYTES) return undefined;
+    const binding = checkParticipantBinding(bindingFrom(readCbor(Uint8Array.from(bytes), CBOR_LIMITS).value));
+    return bytesToHex(encodeCanonicalCbor(bindingWritable(binding))) === bytesToHex(bytes) ? binding : undefined;
+  } catch {
+    return undefined;
   }
 }

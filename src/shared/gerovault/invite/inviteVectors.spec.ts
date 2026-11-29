@@ -8,13 +8,14 @@ import sodium from 'libsodium-wrappers-sumo';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildInviteVectors } from './__fixtures__/inviteVectors';
 import { fromBase64Url, isUsableX25519Key } from './codec';
-import { openAcceptResponse, openDeclineResponse, openLinkInvite, openMailboxInvite } from './flows';
+import { openAcceptResponse, openBindingResponse, openDeclineResponse, openLinkInvite, openMailboxInvite, openSetupStateDelivery } from './flows';
 import { parseInviteLink } from './link';
 import { InviteBody, decodeSignedInvite, openRevoke, openSignedAccept, openSignedInvite } from './payloads';
+import { openBindingMessage, openSetupState } from './setupState';
 import { WireDelivery, WireSealed } from './seal';
 
 /**
- * PROVISIONAL vectors of `gero-vault-invite/v1` (`PROTOCOL.md` section 9), for gero-sync, iOS and
+ * PROVISIONAL vectors of `gero-vault-invite/v1` (`PROTOCOL.md` section 11), for gero-sync, iOS and
  * Android to reproduce. The file is checked three ways: this module rebuilds it byte for byte; an
  * independent re-derivation (libsodium for X25519, XChaCha20-Poly1305 and BLAKE2b; node:crypto for
  * HKDF, HMAC and SHA-256) opens every sealed object from the file's own inputs; and every negative
@@ -131,6 +132,7 @@ describe('invite vectors: this module opens what the file holds', () => {
     network: V.network,
     inviteDigest: V.invite.digest,
     inviteExpiresAt: V.invite.body.expiresAt,
+    vault: { owners: V.invite.body.vault.owners, threshold: V.invite.body.vault.threshold, inviterKeys: { payment: hex(V.invite.body.vaultKeys.payment), stake: hex(V.invite.body.vaultKeys.stake) } },
     ...overrides,
   });
 
@@ -211,6 +213,7 @@ describe('invite vectors: negative cases', () => {
             network: V.network,
             inviteDigest: c.inviteDigest ?? V.invite.digest,
             inviteExpiresAt: c.inviteExpiresAt ?? V.invite.body.expiresAt,
+            vault: { owners: V.invite.body.vault.owners, threshold: V.invite.body.vault.threshold, inviterKeys: { payment: hex(V.invite.body.vaultKeys.payment), stake: hex(V.invite.body.vaultKeys.stake) } },
           });
           expect(r.ok === false && r.code).toBe(c.code);
           break;
@@ -234,6 +237,100 @@ describe('invite vectors: negative cases', () => {
         default:
           throw new Error(`unknown target ${c.target}`);
       }
+    });
+  }
+});
+
+describe('invite vectors: device bindings and the setup state', () => {
+  const setupId = V.setupId ? hex(V.setupId) : new Uint8Array(16);
+  const B = V.bindings;
+  const keys = (who: 'initiator' | 'cosigner' | 'third') => ({ payment: hex(B.owners[who].payment), stake: hex(B.owners[who].stake) });
+  const device = (who: 'initiator' | 'cosigner' | 'third') => ({ ed25519Pub: hex(B.devices[who].ed25519Pub), x25519Pub: hex(B.devices[who].x25519Pub) });
+  const deliveryOf = (sealed: WireSealed): WireDelivery => ({ wrap: sealed.wraps[0], nonce: sealed.nonce, ciphertext: sealed.ciphertext });
+  const acceptContext = (owners: number) => ({
+    setupId,
+    network: V.network,
+    inviteDigest: B.twoOwner.invite.digest,
+    inviteExpiresAt: B.twoOwner.invite.expiresAt,
+    vault: { owners, threshold: 2, inviterKeys: keys('initiator') },
+  });
+  const cosignerOf = (owners: 2 | 3, appliedSeq?: number) => ({
+    setupId,
+    network: V.network,
+    owners,
+    threshold: 2,
+    ownKeys: keys('cosigner'),
+    inviterKeys: keys('initiator'),
+    ownDevice: device('cosigner'),
+    ...(appliedSeq !== undefined ? { appliedSeq } : {}),
+  });
+  const bindingContext = {
+    setupId,
+    network: V.network,
+    vaultId: B?.threeOwner?.vaultId,
+    sentSeq: 1,
+    ownerOf: (payment: string) => (['cosigner', 'third'] as const).filter(w => B.owners[w].payment === payment).map(w => ({ vaultKeys: keys(w), device: device(w) }))[0],
+  };
+
+  it('the vault device keys are Ed25519 keys of their secrets, and x25519Pub is the device invite key', () => {
+    for (const d of Object.values<any>(B.devices)) expect(toHex(sodium.crypto_sign_seed_keypair(hex(d.secret)).publicKey)).toBe(d.ed25519Pub);
+    expect(B.devices.initiator.x25519Pub).toBe(V.deviceKeys.initiator.inviteKey);
+    expect(B.devices.cosigner.x25519Pub).toBe(V.deviceKeys.cosignerA.inviteKey);
+  });
+
+  it('a device signature is Ed25519 by the device key over the binding device digest', () => {
+    for (const [who, b] of Object.entries<any>(B.threeOwner.bindings)) {
+      expect(sodium.crypto_sign_verify_detached(hex(b.deviceSig), hex(b.deviceDigest), hex(B.devices[who].ed25519Pub))).toBe(true);
+    }
+  });
+
+  it('opens the two-owner ACCEPT with its binding, inside the 4,096 byte cap', async () => {
+    const initiator = hex(V.deviceKeys.initiator.secret);
+    const opened = await openAcceptResponse(deliveryOf(B.twoOwner.accept.seal.sealed), initiator, acceptContext(2), V.now + 3600);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(opened.value.binding?.vaultId).toBe(B.twoOwner.vaultId);
+    expect(opened.value.digest).toBe(B.twoOwner.accept.digest);
+    expect(B.twoOwner.accept.plaintextBytes).toBe(B.twoOwner.accept.signedCbor.length / 2);
+    expect(B.twoOwner.accept.plaintextBytes).toBeLessThanOrEqual(4096);
+    // The older cap would not have held it with room to spare for an expired-transaction attestation.
+    expect(B.twoOwner.accept.plaintextBytes).toBeGreaterThan(1024);
+  });
+
+  it('the cosigner opens the final state of the two-owner vault', async () => {
+    const opened = await openSetupStateDelivery(deliveryOf(B.twoOwner.final.seal.sealed), hex(V.deviceKeys.cosignerA.secret), cosignerOf(2));
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(opened.value.manifestCbor).toBe(B.twoOwner.final.manifestCbor);
+  });
+
+  it('runs the three-owner exchange: bindings, a BINDING, final', async () => {
+    const cosignerSecret = hex(V.deviceKeys.cosignerA.secret);
+    const first = await openSetupStateDelivery(deliveryOf(B.threeOwner.state1.seal.sealed), cosignerSecret, cosignerOf(3));
+    expect(first.ok && first.value.status).toBe('bindings');
+    const answer = await openBindingResponse(deliveryOf(B.threeOwner.binding.seal.sealed), hex(V.deviceKeys.initiator.secret), bindingContext);
+    expect(answer.ok).toBe(true);
+    if (answer.ok) expect(answer.value.binding.ed25519Pub).toBe(B.devices.cosigner.ed25519Pub);
+    const final = await openSetupStateDelivery(deliveryOf(B.threeOwner.final.seal.sealed), cosignerSecret, cosignerOf(3, 1));
+    expect(final.ok && final.value.status).toBe('final');
+    if (final.ok) expect(final.value.manifest.roles.owners.every(o => o.devices.length === 1)).toBe(true);
+  });
+
+  it('a state sealed for the cosigner does not open on another device', async () => {
+    const opened = await openSetupStateDelivery(deliveryOf(B.threeOwner.final.seal.sealed), hex(V.deviceKeys.cosignerB.secret), cosignerOf(3));
+    expect(opened).toEqual({ ok: false, code: 'WRONG_RECIPIENT' });
+  });
+
+  it('has a case for every target', () => {
+    expect([...new Set(B.negative.map((c: any) => c.target))].sort()).toEqual(['accept', 'acceptThree', 'binding', 'setupState', 'setupStateTwo']);
+  });
+
+  for (const c of (B?.negative ?? []) as any[]) {
+    it(`${c.target}: ${c.name}`, async () => {
+      let r: { ok: boolean; code?: string };
+      if (c.target === 'accept' || c.target === 'acceptThree') r = await openSignedAccept(hex(c.input), V.now + 3600, acceptContext(c.target === 'accept' ? 2 : 3));
+      else if (c.target === 'binding') r = await openBindingMessage(hex(c.input), bindingContext);
+      else r = await openSetupState(hex(c.input), cosignerOf(c.target === 'setupState' ? 3 : 2, c.appliedSeq));
+      expect(r.ok === false && r.code).toBe(c.code);
     });
   }
 });
