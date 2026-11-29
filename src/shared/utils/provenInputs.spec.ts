@@ -188,6 +188,14 @@ describe('sameOutput / outputRef', () => {
     expect(sameOutput({ ...adaOnly, value: { coins: 5n, assets: { [TOKEN]: '0' } } } as unknown as Cardano.TxOut, adaOnly)).toBe(true);
   });
 
+  it('fails closed on a quantity it cannot read', () => {
+    const proven = { address: OWN, value: { coins: 5n, assets: new Map([[TOKEN, 7n]]) } } as unknown as Cardano.TxOut;
+    for (const bad of ['abc', null, { nested: 1 }, '7.5']) {
+      const claimed = { address: OWN, value: { coins: '5', assets: { [TOKEN]: bad } } } as unknown as Cardano.TxOut;
+      expect(() => sameOutput(claimed, proven)).toThrow();
+    }
+  });
+
   it('reads tokens in either shape', () => {
     expect(tokenEntries(new Map([[TOKEN, 7n]]))).toEqual([[TOKEN, 7n]]);
     expect(tokenEntries({ [TOKEN]: '7' })).toEqual([[TOKEN, 7n]]);
