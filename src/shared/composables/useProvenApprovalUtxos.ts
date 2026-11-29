@@ -51,12 +51,14 @@ export function useProvenApprovalUtxos(
       return 'unreadable';
     }
   };
-  // A claim the comparison cannot read is an input it cannot prove: it never blocks.
+  // A claim the comparison cannot read, for an input the chain proves, does not say what
+  // the chain says: misreported, so the proven output replaces it (ownUtxos) and the
+  // approval asks for the acknowledgement. Only a missing proof never blocks.
   const contradicts = (claim: Cardano.TxOut, actual: Cardano.TxOut) => {
     try {
       return !sameOutput(claim, actual);
     } catch {
-      return false;
+      return true;
     }
   };
   const checkKey = computed(() => [...spentClaims.value]
