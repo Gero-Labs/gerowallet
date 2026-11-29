@@ -664,6 +664,96 @@ describe('Midnight vault store: updates', () => {
   });
 });
 
+describe('Midnight vault store: verifying a changed configuration again', () => {
+  const NEXT = { cbor: 'a1616102', digest: digestOf('the set after the change') };
+  const newcomer = { approvalKey: jubjubKey(1004n), upgradeKey: upgradeKey(4) };
+  const record = (approvalKey: string, digest = NEXT.digest) => ({ approvalKey, method: 'number' as const, verificationDigest: digest, at: 1_800_000_500 });
+  /** Owner 3 leaves, a newcomer joins with its card. */
+  const changed = (card: string | null = 'card text') =>
+    participants({ owners: [owners[0], owners[1], { ...newcomer, ...(card === null ? {} : { card }) }, null, null] });
+  const input = (overrides: Record<string, unknown> = {}) => ({ from: AGREED.digest, agreedConfig: NEXT, participants: changed(), verifications: [record(newcomer.approvalKey)], ...overrides });
+
+  it('replaces the agreed configuration, the participants and the verification records in one write', async () => {
+    const wallet = walletId();
+    const before = await accepted(wallet);
+    expect(before.verifications).toHaveLength(1);
+    const after = await store.reverify(wallet, VAULT_ID, input());
+    expect(after.agreedConfig).toEqual(NEXT);
+    expect(after.participants.owners).toEqual(changed().owners);
+    expect(after.verifications).toEqual([record(newcomer.approvalKey)]);
+    expect(after.updatedAt).toBeGreaterThan(before.updatedAt);
+    expect(after).toMatchObject({ status: 'accepted', lifecycle: 'ready', vaultId: VAULT_ID, self: before.self });
+    expect(await store.get(wallet, VAULT_ID)).toEqual(after);
+  });
+
+  it('takes a change that adds no owner with no card and no record', async () => {
+    const wallet = walletId();
+    await accepted(wallet);
+    const after = await store.reverify(wallet, VAULT_ID, input({ participants: participants({ owners: [owners[0], owners[1], null, null, null] }), verifications: [] }));
+    expect(after.verifications).toEqual([]);
+    expect(after.agreedConfig).toEqual(NEXT);
+  });
+
+  it('refuses a new owner without its card, or without a record of its verification', async () => {
+    const wallet = walletId();
+    await accepted(wallet);
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input({ participants: changed(null) })))).toBe('INVALID_INPUT/OWNER_UNVERIFIED');
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input({ verifications: [] })))).toBe('INVALID_INPUT/OWNER_UNVERIFIED');
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input({ verifications: [record(owners[0].approvalKey)] })))).toBe('INVALID_INPUT/OWNER_UNVERIFIED');
+    // A changed upgrade key is a new owner too.
+    const rekeyed = participants({ owners: [owners[0], owners[1], { ...owners[2], upgradeKey: upgradeKey(9) }, null, null] });
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input({ participants: rekeyed, verifications: [] })))).toBe('INVALID_INPUT/OWNER_UNVERIFIED');
+    expect((await store.get(wallet, VAULT_ID))!.agreedConfig).toEqual(AGREED);
+  });
+
+  it('refuses when the stored configuration is not the one the user compared with, or nothing changed', async () => {
+    const wallet = walletId();
+    await accepted(wallet);
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input({ from: digestOf('some other set') })))).toBe('INVALID_INPUT/AGREED_MISMATCH');
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input({ agreedConfig: AGREED })))).toBe('INVALID_INPUT/AGREED_MISMATCH');
+    await store.reverify(wallet, VAULT_ID, input());
+    // The same re-verification again: the stored configuration has moved on.
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input()))).toBe('INVALID_INPUT/AGREED_MISMATCH');
+  });
+
+  it('refuses a candidate and a vault this device never verified', async () => {
+    const wallet = walletId();
+    await store.addCandidate(wallet, candidate());
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input()))).toBe('INVALID_INPUT/NOT_ACCEPTED');
+    const other = walletId();
+    await accepted(other, { agreedConfig: null, verifications: [], lastCheck: lastCheck({ matchesAgreed: null }) });
+    expect(await refusal(store.reverify(other, VAULT_ID, input()))).toBe('INVALID_INPUT/NOT_VERIFIED');
+    expect(await refusal(store.reverify(other, midnightVaultId('preprod', OTHER_ADDRESS), input()))).toBe('NOT_FOUND');
+  });
+
+  it('refuses a malformed re-verification, and checks the whole record like any write', async () => {
+    const wallet = walletId();
+    await accepted(wallet);
+    for (const bad of [
+      null,
+      { from: AGREED.digest, agreedConfig: NEXT, participants: changed() },
+      { ...input(), name: 'Renamed' },
+      input({ agreedConfig: null }),
+      input({ agreedConfig: { cbor: 'zz', digest: NEXT.digest } }),
+      input({ verifications: [record(newcomer.approvalKey, AGREED.digest)] }),
+      input({ verifications: [record(newcomer.approvalKey), record(owners[2].approvalKey)] }),
+    ]) {
+      expect(await refusal(store.reverify(wallet, VAULT_ID, bad as never))).toBe('INVALID_INPUT/MALFORMED');
+    }
+    const twice = participants({ owners: [owners[0], owners[0], { ...newcomer, card: 'card text' }, null, null] });
+    expect(await refusal(store.reverify(wallet, VAULT_ID, input({ participants: twice })))).toBe('INVALID_INPUT/INVALID_KEY');
+  });
+
+  it('checks a new owner\'s card against its slot with the card check it is given', async () => {
+    const wallet = walletId();
+    const cardStore = createMidnightVaultStore({ checkCard: (card, expected) => card === `card:${expected.approvalKey ?? expected.commitment}` });
+    await cardStore.accept(wallet, (await cardStore.addCandidate(wallet, candidate())).vaultId);
+    expect(await refusal(cardStore.reverify(wallet, VAULT_ID, input()))).toBe('INVALID_INPUT/INVALID_CARD');
+    const after = await cardStore.reverify(wallet, VAULT_ID, input({ participants: changed(`card:${newcomer.approvalKey}`) }));
+    expect(after.participants.owners[2]).toEqual({ ...newcomer, card: `card:${newcomer.approvalKey}` });
+  });
+});
+
 describe('Midnight vault store: unavailable database', () => {
   it('throws when the wallet database cannot be opened, never answering "no vaults"', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});

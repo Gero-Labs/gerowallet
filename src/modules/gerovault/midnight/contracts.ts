@@ -860,6 +860,23 @@ export interface MidnightVaultRecordPatch {
   readonly successor?: Hex32;
 }
 
+/**
+ * What `reverify` takes: the configuration this device's user verified again after an owner,
+ * policy or guardian change applied on chain. The screen's model and action
+ * (`src/modules/gerovault/midnight/vault/vaultReverify.ts`) decide what differs, have the user
+ * confirm each difference and verify each new owner's key card; the store checks the record.
+ */
+export interface MidnightVaultReverification {
+  /** The digest of the agreed configuration this replaces: refused when the record holds another, so a write never replaces a configuration the user did not see. */
+  readonly from: Hex32;
+  /** The set rebuilt from the chain state the user confirmed. */
+  readonly agreedConfig: MidnightVerificationSetPin;
+  /** The participants as the chain now lists them. An owner the record did not hold carries the card the user verified. */
+  readonly participants: MidnightStoredParticipants;
+  /** Records of the new configuration, one at least for every owner the record did not hold. Records of the old configuration are dropped. */
+  readonly verifications: readonly MidnightOwnerVerification[];
+}
+
 export interface MidnightVaultListFilter {
   readonly status?: MidnightVaultStatus;
   readonly network?: MidnightVaultNetwork;
@@ -895,6 +912,12 @@ export interface MidnightVaultStore {
   /** Moves a candidate to accepted. The funding gates stay the caller's (`MidnightFundingBlock`). */
   accept(walletId: number, vaultId: Hex32, input?: { readonly verifications?: readonly MidnightOwnerVerification[] }): Promise<MidnightVaultRecord>;
   update(walletId: number, vaultId: Hex32, patch: MidnightVaultRecordPatch): Promise<MidnightVaultRecord>;
+  /**
+   * Replaces the agreed configuration of an accepted vault with one its user verified again
+   * (`MidnightVaultReverification`), with the participants and verification records that go with
+   * it, in one write. The deposit gate's `CONFIG_CHANGED` stays until this has run.
+   */
+  reverify(walletId: number, vaultId: Hex32, input: MidnightVaultReverification): Promise<MidnightVaultRecord>;
   /** Adds a request, or replaces the stored one with the same digest. */
   putRequest(walletId: number, vaultId: Hex32, request: MidnightStoredRequest): Promise<MidnightVaultRecord>;
   /** The next unused index for this seed and network (the keys library's counter rules), recorded as taken before it is returned. */
