@@ -344,9 +344,15 @@ export interface MidnightRecoveryConfigBody extends MidnightRecoverySettings {
   readonly guardians: readonly (FieldHex | null)[];
 }
 
-/** The decoded content of a maintenance update; the signer decodes the update itself and compares. */
+/**
+ * What a maintenance update does. A file carries this and never the update's bytes: every signer
+ * rebuilds the ledger `MaintenanceUpdate` from it, the contract and the committee counter, with
+ * the vault's pinned build (`src/chains/midnight/vault/maintenance/`), and signs that update's
+ * `dataToSign`. One body is one update: removals, then inserts, each in the contract's circuit
+ * order, then the committee change, its keys in the order given.
+ */
 export interface MidnightMaintenanceBody {
-  /** Verifier keys the update inserts, each named by circuit and SHA-256. */
+  /** Verifier keys the update inserts, each named by circuit and SHA-256: the pinned build's own key of that circuit. */
   readonly inserts: readonly { readonly circuit: MidnightVaultCircuit; readonly verifierKeySha256: Hex32 }[];
   readonly removals: readonly MidnightVaultCircuit[];
   /** The committee the update installs, or null when it keeps the current one. */
@@ -355,7 +361,7 @@ export interface MidnightMaintenanceBody {
 
 export interface MidnightRequestBodies {
   readonly payout: MidnightPayoutBody;
-  /** The proposed set. Carries `maintenance`: the committee moves to the new owners' upgrade keys when it applies. */
+  /** The proposed set. The file names the committee counter (`maintenance.counter`): the committee moves to the new owners' upgrade keys when it applies. */
   readonly 'propose-owners': MidnightOwnerSetBody;
   /** The pending set. */
   readonly 'cancel-owners': MidnightOwnerSetBody;
@@ -410,16 +416,23 @@ interface MidnightRequestFileOf<K extends MidnightRequestKind> {
   readonly body: MidnightRequestBodies[K];
   /**
    * The statement digest (a field element). For `maintenance`, which signs no statement, the
-   * SHA-256 of the update's `dataToSign`.
+   * SHA-256 of the `dataToSign` of the update rebuilt from this file: a function of `contract`,
+   * `nonce` (the committee counter), `body` and the pinned build's verifier keys, and of nothing
+   * else. The network and the expiry are not in it, as they are not in `dataToSign`.
    */
   readonly digest: Hex32;
   /**
-   * The `MaintenanceUpdate`, hex: `propose-owners` and `maintenance` only. ledger-v9 cannot
-   * serialize the update alone, so these are the bytes of an unproven ledger 9 transaction of the
-   * vault's network that carries only the update (`src/chains/midnight/vault/maintenance/`).
-   * Committee members sign its `dataToSign` as `MidnightUpgradeApproval` says.
+   * `propose-owners` only: the committee counter the committee handover is built at, decimal (the
+   * one on chain when the proposal was made; a `maintenance` request signs it as its `nonce`).
+   *
+   * No file carries a `MaintenanceUpdate`'s bytes. ledger-v9 cannot serialize the update alone,
+   * only a whole unproven transaction around it, and a full rekey of a build took 94% of the size
+   * a request file may have. Every signer, and whoever submits, rebuilds the update from the file
+   * (`midnightRequestMaintenanceSpec`) with the pinned build and signs its `dataToSign` as
+   * `MidnightUpgradeApproval` says. Two builds of one update differ in their carrier bytes and
+   * agree on the update and on `dataToSign`.
    */
-  readonly maintenance?: { readonly update: string };
+  readonly maintenance?: { readonly counter: string };
   /** Set when this request replaces an earlier one that can no longer land. */
   readonly retry?: { readonly of: Hex32; readonly reason: 'replaced' | 'expired' | 'failed' };
   /** Milliseconds; display only. */
@@ -458,7 +471,7 @@ export interface MidnightOwnerApprovalFile extends MidnightApprovalBase {
   readonly role: 'owner';
   readonly approvalKey: JubjubPointHex;
   readonly signature: JubjubSignatureHex;
-  /** When the request carries `maintenance`. */
+  /** On a `propose-owners` request: the owner's upgrade key signs the committee handover rebuilt from the request. */
   readonly upgrade?: MidnightUpgradeApproval;
 }
 
@@ -681,13 +694,15 @@ export interface MidnightVaultRequests {
   reviewRequest(text: string, context: MidnightReviewContext): Promise<MidnightReviewResult>;
   /**
    * Builds a request of `kind` at the current nonce, its digest computed with the pinned build.
+   * A `maintenance` request's digest is over the update rebuilt from `body`; a `propose-owners`
+   * request names the committee counter just read.
    * Recipients come as the user typed, pasted or scanned them: an address written all in upper
    * case is lowercased first (`normalizeUserAddressInput`); the file always holds lower case.
    */
   createRequest<K extends MidnightRequestKind>(
     kind: K,
     body: MidnightRequestBodies[K],
-    context: MidnightReviewContext & { readonly expiry: UnixSeconds; readonly maintenance?: string; readonly retry?: MidnightRequestFile['retry'] },
+    context: MidnightReviewContext & { readonly expiry: UnixSeconds; readonly retry?: MidnightRequestFile['retry'] },
   ): Promise<MidnightRequestFile<K>>;
   /** Checks an approval file against an open request: network, contract and digest, signature, signer, duplicates. */
   checkApproval(

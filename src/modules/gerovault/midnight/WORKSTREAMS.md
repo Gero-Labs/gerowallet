@@ -42,9 +42,14 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
   mixed-case one is refused (BIP-350). `createRequest` applies it to a payout's recipient and to
   the whitelist of a policy proposal. **w8:** run every recipient field through it and show its
   `EMPTY`, `MIXED_CASE` or `INVALID` answer at the field.
-- **Seam:** a maintenance update (`maintenance` and `propose-owners`) is read through an injected
-  `MidnightMaintenanceDecoder`. w2 makes every maintenance check on the decoded update; w9 supplies
-  the ledger-backed decoder.
+- **Seam:** a request file carries no maintenance update bytes (decided 2026-11-29). It carries
+  what the update does: the body, the contract and the committee counter (a `maintenance` request
+  signs the counter as its nonce; a `propose-owners` request names it in `maintenance.counter`).
+  Every signer rebuilds the update from them (`midnightRequestMaintenanceSpec`) through an injected
+  `MidnightMaintenanceRebuilder`, and w2 checks that what comes back is exactly the update the file
+  describes. w9 supplies the ledger-backed rebuilder. A `maintenance` request's digest is the
+  SHA-256 of the rebuilt update's `dataToSign`. The earlier decoder seam is gone: w2 reads no
+  update bytes any more.
 - **State:** this branch.
 
 ### w9: maintenance updates (local)
@@ -54,7 +59,17 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
     `applyOwners`, the completion update (insert the deferred verifier keys, hand the committee to
     the owners), and a maintenance request's insert, remove and authority changes;
   - exposes their `dataToSign`;
-  - implements w2's `MidnightMaintenanceDecoder`.
+  - implements w2's `MidnightMaintenanceRebuilder` (`midnightLedgerMaintenanceRebuilder`), and
+    `buildMidnightRequestMaintenance(spec)` for whoever signs or submits: the update a request
+    stands for, rebuilt from the pinned build, refused when it is not exactly the one the request
+    describes.
+- **No update bytes in files** (decided 2026-11-29, after #1788): two builds of one update have
+  different carrier bytes (fresh binding randomness) and the same decoded body and `dataToSign`,
+  so every signer signs the same bytes without ever exchanging the update. `rebuilder.spec.ts`
+  proves it on the merged code. A full rekey of all 18 verifier keys is now a request of about
+  3 KB; with its carrier as hex it was about 61.5 KB of the 64 KiB a request file may be. The
+  carrier and its reader (`decodeMidnightMaintenanceUpdate`) stay inside w9: the builder reads
+  back what it builds, and a submitter reads its own carrier before it attaches the signatures.
 - **Depends on:** the build (pinned verifier keys) and `@midnightntwrk/ledger-v9` (WASM, runs in
   vitest).
 - **Checked** (ledger-v9 1.0.2): `new MaintenanceUpdate(address, updates, counter)` does carry the
@@ -78,6 +93,8 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
   committee update, completion).
 - **Testing:** an in-memory contract state made with the compiled contract's `initialState` and a
   local `QueryContext` covers all of it.
+- **Maintenance updates:** rebuild every update with `buildMidnightRequestMaintenance(
+  midnightRequestMaintenanceSpec(request))`; no request carries one.
 
 ### w3b: contract client, the live half (preprod node, indexer, DUST)
 - **Where:** `src/chains/midnight/vault/client/`.

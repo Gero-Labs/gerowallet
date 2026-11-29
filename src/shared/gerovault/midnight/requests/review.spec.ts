@@ -16,19 +16,44 @@ import {
 import { guardianKeyCard, jubjubPointHex, keyCardToJson, requestCode, fieldElementFromHex, type FieldElement } from '@/shared/gerovault/midnight/keys';
 import { createMidnightVaultRequests, MidnightRequestError } from './requests';
 import { statementDigest } from './statement';
-import type { MidnightDecodedMaintenance } from './maintenance';
+import type { MidnightDecodedMaintenance, MidnightMaintenanceSpec } from './maintenance';
 import {
   CONTRACT, DELEGATE, GUARDIANS, NOW, OUTSIDER, OWNERS, PRODUCTION_BUILD, TEST_BUILD,
   address, approvalKeyOf, chainState, emptyPolicy, guardianKeyOf, hex, ownerApproval, ownerSet, recoveryConfig, reviewContext, vaultRecord,
 } from './__fixtures__/vault';
 
-const updates = new Map<string, MidnightDecodedMaintenance>();
-const requests = createMidnightVaultRequests({ maintenance: { decode: async update => updates.get(update) } });
+/**
+ * A stand-in for the ledger builder: one update per spec, the data it signs a function of the
+ * contract, the counter and the body, as the ledger's `dataToSign` is. `faulty` replaces it for
+ * one test, to show the review checks what a rebuilder hands back.
+ */
+const dataOf = (spec: Pick<MidnightMaintenanceSpec, 'contract' | 'counter' | 'body'>): Uint8Array => new TextEncoder().encode(JSON.stringify([spec.contract, spec.counter, spec.body]));
+const built = (spec: MidnightMaintenanceSpec): MidnightDecodedMaintenance => ({ contract: spec.contract, counter: spec.counter, body: spec.body, dataToSign: dataOf(spec) });
+let faulty: ((spec: MidnightMaintenanceSpec) => MidnightDecodedMaintenance | undefined) | undefined;
+const rebuilt: MidnightMaintenanceSpec[] = [];
+const requests = createMidnightVaultRequests({
+  maintenance: {
+    rebuild: async spec => {
+      rebuilt.push(spec);
+      return faulty ? faulty(spec) : built(spec);
+    },
+  },
+});
+
+async function withFaulty<T>(rebuild: NonNullable<typeof faulty>, run: () => Promise<T>): Promise<T> {
+  faulty = rebuild;
+  try {
+    return await run();
+  } finally {
+    faulty = undefined;
+  }
+}
 
 interface FileOptions {
   readonly nonce?: string;
   readonly expiry?: number;
-  readonly maintenance?: string;
+  /** `propose-owners`: the committee counter the file names ('1' by default), null to leave it out. */
+  readonly committeeCounter?: string | null;
   readonly build?: string;
 }
 
@@ -38,7 +63,7 @@ async function fileOf<K extends MidnightRequestKind>(kind: K, body: MidnightRequ
   const nonce = options.nonce ?? (info.nonce === 'recovery' ? '3' : info.nonce === 'committee' ? '1' : '7');
   const expiry = options.expiry ?? NOW + 3600;
   const digest = kind === 'maintenance'
-    ? hex(sha256(updates.get(options.maintenance!)!.dataToSign))
+    ? hex(sha256(dataOf({ contract: CONTRACT, counter: nonce, body: body as MidnightMaintenanceBody })))
     : await statementDigest(TEST_BUILD.buildId, { network: 'preprod', contract: CONTRACT, kind, nonce, expiry, body });
   return {
     type: 'gero-vault/v1|midnight-request',
@@ -52,7 +77,7 @@ async function fileOf<K extends MidnightRequestKind>(kind: K, body: MidnightRequ
     expiry,
     body,
     digest,
-    ...(options.maintenance ? { maintenance: { update: options.maintenance } } : {}),
+    ...(kind === 'propose-owners' && options.committeeCounter !== null ? { maintenance: { counter: options.committeeCounter ?? '1' } } : {}),
     createdAt: NOW * 1000,
   } as MidnightRequestFile<K>;
 }
@@ -196,37 +221,47 @@ describe('the statement against the state', () => {
 
 describe('an owner change', () => {
   const NEW = [OWNERS[0], OWNERS[1], OUTSIDER];
-  let made = 0;
-  const committeeUpdate = (keys: readonly string[], threshold: number, counter = '1'): string => {
-    made += 1;
-    const id = `c${made.toString(16).padStart(3, '0')}`;
-    updates.set(id, { contract: CONTRACT, counter, body: { inserts: [], removals: [], authority: { keys, threshold } }, dataToSign: new TextEncoder().encode(id) });
-    return id;
-  };
+  const handover = { inserts: [], removals: [], authority: { keys: NEW.map(o => o.upgrade.publicKey), threshold: 2 } };
 
-  it('reviews with the committee the owners will hold', async () => {
-    const update = committeeUpdate(NEW.map(o => o.upgrade.publicKey), 2);
-    const result = await reviewed(await fileOf('propose-owners', ownerSet(NEW, 2), { maintenance: update }));
+  it('reviews with the committee the owners will hold, rebuilding the handover from the file', async () => {
+    rebuilt.length = 0;
+    const file = await fileOf('propose-owners', ownerSet(NEW, 2));
+    expect(file.maintenance).toEqual({ counter: '1' });
+    const result = await reviewed(file);
     expect(result.content).toEqual({
       kind: 'propose-owners',
       proposed: ownerSet(NEW, 2),
       current: ownerSet(OWNERS, 2),
       committee: { keys: NEW.map(o => o.upgrade.publicKey), threshold: 2 },
     });
+    // Exactly the proposed owners' upgrade keys in slot order, at their threshold, at the file's counter.
+    expect(rebuilt).toEqual([{ network: 'preprod', contract: CONTRACT, build: TEST_BUILD.buildId, counter: '1', body: handover }]);
   });
 
-  it('refuses one without its committee update, or with another committee', async () => {
-    expect(await refusalsOf(await fileOf('propose-owners', ownerSet(NEW, 2)))).toEqual(['MAINTENANCE_MISSING']);
-    const wrong = committeeUpdate(NEW.map(o => o.upgrade.publicKey), 1);
-    expect(await refusalsOf(await fileOf('propose-owners', ownerSet(NEW, 2), { maintenance: wrong }))).toEqual(['MAINTENANCE_COMMITTEE_MISMATCH']);
-    expect(await refusalsOf(await fileOf('propose-owners', ownerSet(NEW, 2), { maintenance: 'dead' }))).toEqual(['MAINTENANCE_MALFORMED']);
-    const stale = committeeUpdate(NEW.map(o => o.upgrade.publicKey), 2, '0');
-    expect(await refusalsOf(await fileOf('propose-owners', ownerSet(NEW, 2), { maintenance: stale }))).toEqual(['NONCE_STALE']);
+  it('refuses one without its committee counter, or at a counter the chain is not at', async () => {
+    expect(await refusalsOf(await fileOf('propose-owners', ownerSet(NEW, 2), { committeeCounter: null }))).toEqual(['MAINTENANCE_MISSING']);
+    expect(await refusalsOf(await fileOf('propose-owners', ownerSet(NEW, 2), { committeeCounter: '0' }))).toEqual(['NONCE_STALE']);
+    expect(await refusalsOf(await fileOf('propose-owners', ownerSet(NEW, 2), { committeeCounter: '2' }))).toEqual(['NONCE_AHEAD']);
+  });
+
+  it('refuses one whose handover cannot be rebuilt, or rebuilds as another update', async () => {
+    const file = await fileOf('propose-owners', ownerSet(NEW, 2));
+    expect(await withFaulty(() => undefined, () => refusalsOf(file))).toEqual(['MAINTENANCE_MALFORMED']);
+    expect(await withFaulty(spec => ({ ...built(spec), contract: '33'.repeat(32) }), () => refusalsOf(file))).toEqual(['MAINTENANCE_MISMATCH']);
+    expect(await withFaulty(spec => ({ ...built(spec), counter: '2' }), () => refusalsOf(file))).toEqual(['MAINTENANCE_MISMATCH']);
+    const otherCommittee = { ...handover, authority: { keys: [OUTSIDER.upgrade.publicKey], threshold: 1 } };
+    expect(await withFaulty(spec => ({ ...built(spec), body: otherCommittee }), () => refusalsOf(file))).toEqual(['MAINTENANCE_MISMATCH']);
+    expect(await withFaulty(() => { throw new Error('ledger'); }, () => refusalsOf(file))).toEqual(['MAINTENANCE_MALFORMED']);
+  });
+
+  it('refuses a file that still carries update bytes', async () => {
+    const file = await fileOf('propose-owners', ownerSet(NEW, 2));
+    expect(await refusalsOf({ ...file, maintenance: { update: 'abcd' } })).toEqual(['FILE_MALFORMED']);
+    expect(await refusalsOf({ ...file, maintenance: { counter: '1', update: 'abcd' } })).toEqual(['FILE_MALFORMED']);
   });
 
   it('refuses an owner set the contract refuses', async () => {
-    const update = committeeUpdate(NEW.map(o => o.upgrade.publicKey), 2);
-    const body = (owners: MidnightRequestBodies['propose-owners']) => fileOf('propose-owners', owners, { maintenance: update });
+    const body = (owners: MidnightRequestBodies['propose-owners']) => fileOf('propose-owners', owners);
     const set = ownerSet(NEW, 2);
     expect(await refusalsOf(await body({ ...set, threshold: 0 }))).toContain('THRESHOLD_INVALID');
     expect(await refusalsOf(await body({ ...set, threshold: 4 }))).toContain('THRESHOLD_INVALID');
@@ -237,18 +272,22 @@ describe('an owner change', () => {
     expect(await refusalsOf(await body({ ...set, owners: [set.owners[0], set.owners[1], set.owners[0], null, null] }))).toContain('KEY_REUSED');
   });
 
+  it('names only the owner set rule when such a set gives no committee to build', async () => {
+    const file = await fileOf('propose-owners', { ...ownerSet(NEW, 2), threshold: 4 });
+    expect(await withFaulty(() => undefined, () => refusalsOf(file))).toEqual(['THRESHOLD_INVALID']);
+  });
+
   it('refuses an owner key that is a delegate key, or a guardian key this device knows', async () => {
     const withDelegate = { ...ownerSet(NEW, 2), owners: [...ownerSet(NEW, 2).owners.slice(0, 3), { approvalKey: jubjubPointHex(DELEGATE.key.publicKey), upgradeKey: OWNERS[2].upgrade.publicKey }, null] };
     const policy = { ...emptyPolicy(), delegates: [{ key: jubjubPointHex(DELEGATE.key.publicKey), cap: '10', period: 600 }, null] };
-    const update4 = committeeUpdate([...NEW.map(o => o.upgrade.publicKey), OWNERS[2].upgrade.publicKey], 2);
-    expect(await refusalsOf(await fileOf('propose-owners', withDelegate, { maintenance: update4 }), reviewContext({ state: chainState({ policy }) }))).toContain('KEY_REUSED');
+    expect(await refusalsOf(await fileOf('propose-owners', withDelegate), reviewContext({ state: chainState({ policy }) }))).toContain('KEY_REUSED');
 
     const guardianCard = keyCardToJson(guardianKeyCard(GUARDIANS[0]));
     const record = vaultRecord();
     const guardians = record.participants.guardians.map((g, i) => (i === 0 && g ? { ...g, card: guardianCard } : g));
     const asOwner = { ...ownerSet(NEW, 2), owners: [...ownerSet(NEW, 2).owners.slice(0, 3), { approvalKey: guardianKeyOf(GUARDIANS[0]), upgradeKey: OWNERS[2].upgrade.publicKey }, null] };
     const context = reviewContext({ record: vaultRecord({ participants: { ...record.participants, guardians } }) });
-    expect(await refusalsOf(await fileOf('propose-owners', asOwner, { maintenance: update4 }), context)).toEqual(['GUARDIAN_IS_OWNER']);
+    expect(await refusalsOf(await fileOf('propose-owners', asOwner), context)).toEqual(['GUARDIAN_IS_OWNER']);
   });
 
   it('cancels only the pending change', async () => {
@@ -400,49 +439,68 @@ describe('a recovery', () => {
 
 describe('a maintenance request', () => {
   const pin = (circuit: 'execute' | 'deposit') => TEST_BUILD.circuits[circuit].verifierKey.sha256;
-  const maintenance = (id: string, body: MidnightMaintenanceBody, overrides: Partial<MidnightDecodedMaintenance> = {}): string => {
-    updates.set(id, { contract: CONTRACT, counter: '1', body, dataToSign: new TextEncoder().encode(`update ${id}`), ...overrides });
-    return id;
-  };
   const insertExecute: MidnightMaintenanceBody = { inserts: [{ circuit: 'execute', verifierKeySha256: pin('execute') }], removals: ['deposit'], authority: null };
 
   it('reviews an update of pinned keys, its digest the SHA-256 of the data the committee signs', async () => {
-    const id = maintenance('aa01', insertExecute);
-    const file = await fileOf('maintenance', insertExecute, { maintenance: id });
-    expect(file.digest).toBe(hex(sha256(new TextEncoder().encode('update aa01'))));
+    rebuilt.length = 0;
+    const file = await fileOf('maintenance', insertExecute);
+    expect(file).not.toHaveProperty('maintenance');
+    expect(file.digest).toBe(hex(sha256(dataOf({ contract: CONTRACT, counter: '1', body: insertExecute }))));
     const result = await reviewed(file);
     expect(result.content).toEqual({ kind: 'maintenance', update: insertExecute });
     expect(result.nonce).toEqual({ kind: 'committee', value: '1' });
+    // Rebuilt from the file alone: its contract, the counter it signs, its body, the vault's build.
+    expect(rebuilt).toEqual([{ network: 'preprod', contract: CONTRACT, build: TEST_BUILD.buildId, counter: '1', body: insertExecute }]);
   });
 
-  it('refuses an update that is not the one described, of another vault, or unreadable', async () => {
-    const id = maintenance('aa02', insertExecute);
-    expect(await refusalsOf({ ...(await fileOf('maintenance', insertExecute, { maintenance: id })), body: { ...insertExecute, removals: [] } })).toEqual(['MAINTENANCE_MISMATCH']);
-    const other = maintenance('aa03', insertExecute, { contract: '33'.repeat(32) });
-    expect(await refusalsOf(await fileOf('maintenance', insertExecute, { maintenance: other }))).toEqual(['MAINTENANCE_MISMATCH']);
-    const counter = maintenance('aa04', insertExecute, { counter: '2' });
-    expect(await refusalsOf(await fileOf('maintenance', insertExecute, { maintenance: counter }))).toEqual(['MAINTENANCE_MISMATCH']);
-    const file = await fileOf('maintenance', insertExecute, { maintenance: id });
-    expect(await refusalsOf({ ...file, maintenance: { update: 'beef' } })).toEqual(['MAINTENANCE_MALFORMED']);
-    expect(await refusalsOf({ ...file, maintenance: undefined })).toEqual(['MAINTENANCE_MISSING']);
+  it('ties the digest to the contract, the counter and the body: change one and it no longer matches', async () => {
+    const file = await fileOf('maintenance', insertExecute);
+    expect(await refusalsOf({ ...file, body: { ...insertExecute, removals: [] } })).toEqual(['DIGEST_MISMATCH']);
+    expect(await refusalsOf({ ...file, nonce: '2' })).toEqual(expect.arrayContaining(['NONCE_AHEAD', 'DIGEST_MISMATCH']));
+    expect(await refusalsOf({ ...file, digest: '00'.repeat(32) })).toEqual(['DIGEST_MISMATCH']);
+    expect(await refusalsOf({ ...file, contract: '33'.repeat(32) })).toContain('OTHER_VAULT');
+  });
+
+  it('refuses a body no update can be built from, or one that builds another update', async () => {
+    const file = await fileOf('maintenance', insertExecute);
+    expect(await withFaulty(() => undefined, () => refusalsOf(file))).toEqual(['MAINTENANCE_MALFORMED']);
+    expect(await withFaulty(() => { throw new Error('ledger'); }, () => refusalsOf(file))).toEqual(['MAINTENANCE_MALFORMED']);
+    expect(await withFaulty(spec => ({ ...built(spec), contract: '33'.repeat(32) }), () => refusalsOf(file))).toEqual(['MAINTENANCE_MISMATCH']);
+    expect(await withFaulty(spec => ({ ...built(spec), counter: '2' }), () => refusalsOf(file))).toEqual(['MAINTENANCE_MISMATCH']);
+    // The builder puts entries in the one order an update has; a body in another order is not that update.
+    const twoRemovals = { ...insertExecute, removals: ['execute' as const, 'deposit' as const] };
+    const reordered = await fileOf('maintenance', twoRemovals);
+    expect(await withFaulty(spec => ({ ...built(spec), body: { ...spec.body, removals: ['deposit', 'execute'] } }), () => refusalsOf(reordered))).toEqual(['MAINTENANCE_MISMATCH']);
+  });
+
+  it('refuses a committee counter of its own: a maintenance request signs it as its nonce', async () => {
+    const file = await fileOf('maintenance', insertExecute);
+    expect(await refusalsOf({ ...file, maintenance: { counter: '1' } })).toEqual(['MAINTENANCE_UNEXPECTED']);
+    expect(await refusalsOf({ ...file, maintenance: { update: 'beef' } })).toEqual(['FILE_MALFORMED']);
   });
 
   it('refuses unknown circuits, unpinned keys and a committee other than the owners', async () => {
     const unknown = { ...insertExecute, removals: ['transfer' as never] };
-    expect(await refusalsOf(await fileOf('maintenance', unknown, { maintenance: maintenance('aa05', unknown) }))).toEqual(['MAINTENANCE_UNKNOWN_CIRCUIT']);
+    expect(await refusalsOf(await fileOf('maintenance', unknown))).toEqual(['MAINTENANCE_UNKNOWN_CIRCUIT']);
     const unpinned = { ...insertExecute, inserts: [{ circuit: 'execute' as const, verifierKeySha256: pin('deposit') }] };
-    expect(await refusalsOf(await fileOf('maintenance', unpinned, { maintenance: maintenance('aa06', unpinned) }))).toEqual(['MAINTENANCE_KEY_MISMATCH']);
+    expect(await refusalsOf(await fileOf('maintenance', unpinned))).toEqual(['MAINTENANCE_KEY_MISMATCH']);
     const invalid = { ...insertExecute, authority: { keys: [OWNERS[0].upgrade.publicKey, OWNERS[0].upgrade.publicKey], threshold: 1 } };
-    expect(await refusalsOf(await fileOf('maintenance', invalid, { maintenance: maintenance('aa07', invalid) }))).toEqual(['MAINTENANCE_AUTHORITY_INVALID']);
+    expect(await refusalsOf(await fileOf('maintenance', invalid))).toEqual(['MAINTENANCE_AUTHORITY_INVALID']);
     const elsewhere = { ...insertExecute, authority: { keys: [OUTSIDER.upgrade.publicKey], threshold: 1 } };
-    expect(await refusalsOf(await fileOf('maintenance', elsewhere, { maintenance: maintenance('aa08', elsewhere) }))).toEqual(['MAINTENANCE_COMMITTEE_MISMATCH']);
+    expect(await refusalsOf(await fileOf('maintenance', elsewhere))).toEqual(['MAINTENANCE_COMMITTEE_MISMATCH']);
     const owners = { ...insertExecute, authority: { keys: OWNERS.map(o => o.upgrade.publicKey), threshold: 2 } };
-    expect((await review(await fileOf('maintenance', owners, { maintenance: maintenance('aa09', owners) }))).ok).toBe(true);
+    expect((await review(await fileOf('maintenance', owners))).ok).toBe(true);
+  });
+
+  it('names only the body rule when the builder refuses such a body, or builds the pinned key instead', async () => {
+    const unknown = await fileOf('maintenance', { ...insertExecute, removals: ['transfer' as never] });
+    expect(await withFaulty(() => undefined, () => refusalsOf(unknown))).toEqual(['MAINTENANCE_UNKNOWN_CIRCUIT']);
+    const unpinned = await fileOf('maintenance', { ...insertExecute, inserts: [{ circuit: 'execute' as const, verifierKeySha256: pin('deposit') }] });
+    expect(await withFaulty(spec => ({ ...built(spec), body: insertExecute }), () => refusalsOf(unpinned))).toEqual(['MAINTENANCE_KEY_MISMATCH']);
   });
 
   it('refuses a maintenance part on a kind that carries none', async () => {
-    const id = maintenance('aa10', insertExecute);
-    expect(await refusalsOf({ ...(await payout()), maintenance: { update: id } })).toEqual(['MAINTENANCE_UNEXPECTED']);
+    expect(await refusalsOf({ ...(await payout()), maintenance: { counter: '1' } })).toEqual(['MAINTENANCE_UNEXPECTED']);
   });
 });
 
@@ -481,6 +539,26 @@ describe('createRequest', () => {
     const file = await requests.createRequest('cancel-recovery', ownerSet([OUTSIDER], 1), { ...reviewContext({ state: chainState({ pendingRecovery }) }), expiry: NOW + 3600, retry });
     expect(file.nonce).toBe('3');
     expect(file.retry).toEqual(retry);
+  });
+
+  it('names the committee counter just read in an owner change, and nothing in any other kind', async () => {
+    const next = ownerSet([OWNERS[0], OWNERS[1], OUTSIDER], 2);
+    const context = reviewContext({ state: chainState({}, { committee: { keys: OWNERS.map(o => o.upgrade.publicKey), threshold: 2, counter: '5', check: 'owners' } }) });
+    const file = await requests.createRequest('propose-owners', next, { ...context, expiry: NOW + 3600 });
+    expect(file.maintenance).toEqual({ counter: '5' });
+    expect(file.nonce).toBe('7');
+    expect((await review(file, context)).ok).toBe(true);
+    expect(await requests.createRequest('payout', { recipient: address(0x44), amount: '25' }, { ...context, expiry: NOW + 600 })).not.toHaveProperty('maintenance');
+  });
+
+  it('writes a maintenance request with no update bytes, its digest over the update built from the body', async () => {
+    const body: MidnightMaintenanceBody = { inserts: [], removals: ['deposit'], authority: null };
+    const file = await requests.createRequest('maintenance', body, { ...reviewContext(), expiry: NOW + 3600 });
+    expect(file).not.toHaveProperty('maintenance');
+    expect(file.nonce).toBe('1');
+    expect(file.digest).toBe(hex(sha256(dataOf({ contract: CONTRACT, counter: '1', body }))));
+    await expect(withFaulty(() => undefined, () => requests.createRequest('maintenance', body, { ...reviewContext(), expiry: NOW + 3600 })))
+      .rejects.toMatchObject({ refusals: ['MAINTENANCE_MALFORMED'] });
   });
 
   it('refuses to write a request its review would refuse, naming every refusal', async () => {

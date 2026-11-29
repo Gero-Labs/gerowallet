@@ -8,7 +8,9 @@
  *
  * What a reader judges: the shape, and that each value is the kind of value its field holds.
  * What it leaves to the review: what the content means (a slot count, a point on the curve, an
- * address of this network, a known circuit, whether maintenance belongs to the kind). Refusals here
+ * address of this network, a known circuit, whether a committee counter belongs to the kind). A
+ * request file never carries maintenance update bytes: a `maintenance` part holds only the
+ * committee counter, and one with anything else (an earlier draft's `update`) is malformed. Refusals here
  * end the review: `FILE_TOO_LARGE`, `FILE_MALFORMED`, `WRONG_TYPE`, `UNSUPPORTED_VERSION` for a
  * request, the same with `APPROVAL_MALFORMED` for an approval.
  */
@@ -73,10 +75,6 @@ function hex32(value: unknown): string {
 
 function hex64(value: unknown): string {
   return typeof value === 'string' && HEX64.test(value) ? value : malformed();
-}
-
-function hexBytes(value: unknown): string {
-  return typeof value === 'string' && value.length > 0 && value.length % 2 === 0 && /^[0-9a-f]+$/.test(value) ? value : malformed();
 }
 
 function pointHex(value: unknown): string {
@@ -244,7 +242,7 @@ export function parseRequestFile(input: unknown): ParsedRequest {
       expiry: count(o['expiry']),
       body: body(kind, o['body']),
       digest: hex32(o['digest']),
-      ...(o['maintenance'] === undefined ? {} : { maintenance: { update: hexBytes(object(o['maintenance'], ['update'])['update']) } }),
+      ...(o['maintenance'] === undefined ? {} : { maintenance: { counter: decimal(object(o['maintenance'], ['counter'])['counter']) } }),
       ...(o['retry'] === undefined ? {} : (() => {
         const r = object(o['retry'], ['of', 'reason']);
         return { retry: { of: hex32(r['of']), reason: RETRY_REASONS.includes(r['reason'] as string) ? r['reason'] : malformed() } };
