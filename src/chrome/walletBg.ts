@@ -400,8 +400,8 @@ export class WalletBg {
    *   before the programmable half was persisted: aggregating from it would report zero
    *   locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
    */
-  async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true) {
-    if (!utxos || utxos.length === 0) {
+  async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true, options?: { replaceEmpty: boolean }) {
+    if (!utxos || (utxos.length === 0 && !options?.replaceEmpty)) {
       // An empty set still says the programmable half is empty, and that has to land
       // before the early return: otherwise a phantom locked balance — and the refusal
       // index derived from it — outlives the holdings it came from and keeps being

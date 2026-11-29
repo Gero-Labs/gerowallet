@@ -43,11 +43,8 @@ export const SOLANA_LAST_SYNC_MIN_INTERVAL_MS = 30_000;
 export class SyncService {
   private walletBg: WalletBg | null = null;
   private api: Api;
-  // CBOR-heal state: transaction inclusions already retried this service-worker lifetime
-  // (the SW dying and restarting naturally allows an occasional retry), plus
-  // a timestamp throttle so the heal pass doesn't scan the tx table on every
-  // ~20s tip push.
-  private cborHealAttempted = new Map<string, string>();
+  // Track when each thin confirmation is due. The global throttle limits scans on frequent tip pushes.
+  private cborHealAttempted = new Map<string, { block: string; retryAt: number; delay: number }>();
   private lastCborHealAt = 0;
   private rewardsRefreshInFlight: Promise<void> | null = null;
   private lastRewardsAttemptAt: number | null = null;
@@ -368,7 +365,12 @@ export class SyncService {
       if (syncObject.utxos && Array.isArray(syncObject.utxos)) {
         const converted = convertNexusUtxos(syncObject.utxos);
         debugLog(`Applying ${converted.length} server UTxOs`);
-        promises.push(this.walletBg.applyUtxos(converted, true));
+        // Gero Sync omits an unavailable snapshot. An explicit empty array withdraws every outpoint.
+        if (syncObject.type === 'SYNC' && syncObject.utxos.length === 0) {
+          promises.push(this.walletBg.applyUtxos([], true, true, { replaceEmpty: true }));
+        } else {
+          promises.push(this.walletBg.applyUtxos(converted, true));
+        }
       }
       if (promises.length > 0) {
         await Promise.all(promises);
@@ -884,10 +886,8 @@ export class SyncService {
    * behind the tip: the sync payload then carries `cbor: null` and the record
    * is stored "thin" - no `body`, so isCardanoTx() is false and tx-type
    * detection (Internal / DEX venue chips), metadata and the detail view all
-   * degrade. The CBOR is available shortly after, so retry here: newest
-   * records first, one bounded batch per pass, throttled between passes.
-   * Retry an inclusion if the backend still reports a different block. A
-   * missing response is attempted once per inclusion per worker lifetime.
+   * degrade. Fetch one bounded batch per pass. Try new rows first and back
+   * off on omitted bytes while the same inclusion remains on chain.
    */
   async healMissingTxCbor(): Promise<void> {
     if (this.walletBg?.chain !== Blockchain.CARDANO) return;
@@ -904,13 +904,22 @@ export class SyncService {
       const inclusion = (tx: { block_hash?: string; absolute_slot?: number }) =>
         String(tx.block_hash ?? tx.absolute_slot ?? '');
       const candidates = thin
-        .filter((tx) => this.cborHealAttempted.get(tx.tx_hash || tx.id) !== inclusion(tx))
-        .sort((a, b) => (b.block_height || 0) - (a.block_height || 0))
+        .map(tx => {
+          const hash = tx.tx_hash || tx.id;
+          const block = inclusion(tx);
+          const previous = this.cborHealAttempted.get(hash);
+          return { hash, block, height: tx.block_height || 0, attempt: previous?.block === block ? previous : undefined };
+        })
+        .filter(tx => (tx.attempt?.retryAt ?? 0) <= now)
+        .sort((a, b) => (a.attempt?.retryAt ?? 0) - (b.attempt?.retryAt ?? 0) || b.height - a.height)
         .slice(0, 40);
       if (candidates.length === 0) return;
-      const requested = new Map<string, string>(candidates.map(tx => [tx.tx_hash || tx.id, inclusion(tx)]));
+      const requested = new Map<string, string>(candidates.map(tx => [tx.hash, tx.block]));
       const hashes = [...requested.keys()];
-      requested.forEach((block, hash) => this.cborHealAttempted.set(hash, block));
+      for (const { hash, block, attempt } of candidates) {
+        const delay = Math.min(attempt ? 2 * attempt.delay : 120_000, 3_600_000);
+        this.cborHealAttempted.set(hash, { block, retryAt: now + delay, delay });
+      }
       const res = await this.api.getTransactionsCbor(hashes);
       if (res.status !== 200 || !Array.isArray(res.data)) return;
       const healed = res.data
