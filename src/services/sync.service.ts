@@ -4,7 +4,7 @@ import { Tip, Blockchain, Provider, Network } from '@/models/types';
 import LoadingState from '@/stores/loading';
 import NetworkStore from '@/stores/networkStore';
 import { chunkArray } from 'array-chunk-by-size';
-import { Serialization, Cardano } from '@cardano-sdk/core';
+import type { Cardano } from '@cardano-sdk/core';
 import { AxiosResponse } from 'axios';
 import { parseHttpError } from '@/shared/utils/parser';
 import { WalletBg } from '@/chrome/walletBg';
@@ -32,6 +32,7 @@ import {
 } from '@/chains/bitcoin/bitcoinWireSync';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 import { getStakeRegistrationState, StakeAccountError } from '@/shared/utils/stakeRegistration';
+import { decodeConfirmedTransaction } from '@/shared/utils/confirmedTransaction';
 
 /** A Solana message that changes nothing but the sync time rewrites the store at most this often. */
 export const SOLANA_LAST_SYNC_MIN_INTERVAL_MS = 30_000;
@@ -849,7 +850,7 @@ export class SyncService {
               return txCborsResult.data.map((txCbor: any) => {
                 let txDeserialized: Cardano.Tx | {} = {};
                 if (txCbor.cbor) {
-                  txDeserialized = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(txCbor.cbor));
+                  txDeserialized = decodeConfirmedTransaction(txCbor.cbor, txCbor.tx_hash);
                 }
                 const tx = txMap.get(txCbor.tx_hash);
                 return {
@@ -928,8 +929,7 @@ export class SyncService {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw cbor row from the API
         .map((row: any) => {
           try {
-            const txDeserialized = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(row.cbor));
-            if (txDeserialized.id !== row.tx_hash) return null;
+            const txDeserialized = decodeConfirmedTransaction(row.cbor, row.tx_hash);
             return { row, decoded: txDeserialized };
           } catch {
             return null;
