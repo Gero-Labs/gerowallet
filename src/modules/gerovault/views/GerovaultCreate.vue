@@ -1,5 +1,5 @@
 <template>
-  <div class="gerovault-create">
+  <div ref="root" class="gerovault-create" :style="{ minHeight: fillHeight }">
     <header class="gerovault-create__header">
       <div class="gerovault-create__title">
         <GButton tier="tertiary" compact :to="{ name: GEROVAULT_OVERVIEW_ROUTE }">
@@ -23,7 +23,7 @@
         <div class="gerovault-create__main">
           <TemplateStep v-if="flow.step.value === 'template'" :flow="flow" />
           <template v-else-if="flow.step.value === 'cosigners'">
-            <OwnKeysCard :flow="flow" :key-source="keySource" :details="detailsVisible" />
+            <OwnKeysCard :flow="flow" :key-source="keySource" :details="detailsVisible" @cancel-pending="cancelPending($event)" />
             <CosignerCard
               v-for="(draft, i) in flow.drafts.value"
               :key="draft.id"
@@ -32,7 +32,19 @@
               :reading="flow.readings.value[i]"
               :position="i + 2"
               :details="detailsVisible"
+              :invite="inviteProps"
+              @show-qr="qrOpen = true"
             />
+            <GNote v-if="setupStarted" icon="mdi-information-outline" role="status" data-test="create-can-close">
+              {{ $t('gerovault.invite.setup.canClose', { name: displayLabel(flow.setup.value?.name ?? '') }) }}
+            </GNote>
+            <InviteBusyNote v-if="flow.busyUntil.value !== null" :until="flow.busyUntil.value" />
+            <GNote v-for="(d, i) in flow.setup.value?.duplicates ?? []" :key="`dup-${i}`" icon="mdi-account-multiple-remove-outline" role="status" data-test="create-duplicate-join">
+              {{ $t('gerovault.invite.setup.duplicate', { name: displayLabel(d.label) }) }}
+            </GNote>
+            <GNote v-if="flow.inviteProblem.value && flow.inviteProblem.value.n === undefined && !flow.unlockProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
+              {{ $t(inviteProblemKey(flow.inviteProblem.value.code)) }}
+            </GNote>
             <GNote v-if="flow.buildProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
               {{ $t('gerovault.create.buildProblem', { code: flow.buildProblem.value }) }}
             </GNote>
@@ -47,11 +59,16 @@
       <GNote v-if="flow.saveProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
         {{ $t(saveProblemKey(flow.saveProblem.value), { code: flow.saveProblem.value }) }}
       </GNote>
-      <footer class="gerovault-create__footer">
+      <!-- Pinned to the foot of the window on every step: content changing above never moves Back or Continue. -->
+      <footer class="gerovault-create__footer glass-chrome">
         <GButton v-if="flow.step.value !== 'template'" :disabled="flow.saved.value !== null || flow.building.value" data-test="create-back" @click="flow.back()">
           {{ $t('common.back') }}
         </GButton>
         <span v-else />
+        <span class="gerovault-create__next">
+        <GButton v-if="flow.step.value === 'cosigners' && setupStarted && !flow.cosignersReady.value" tier="secondary" :to="{ name: GEROVAULT_OVERVIEW_ROUTE }" data-test="create-done-for-now">
+          {{ $t('gerovault.invite.setup.doneForNow') }}
+        </GButton>
         <GButton
           v-if="flow.step.value === 'template'"
           tier="primary"
@@ -77,13 +94,17 @@
         <GButton v-else tier="primary" :loading="flow.saving.value" data-test="create-save" @click="flow.save()">
           {{ $t('gerovault.create.save') }}
         </GButton>
+        </span>
       </footer>
+      <InviteQrDialog v-if="qrOpen" :is-open="qrOpen" :flow="flow" :network="networkName" @close="qrOpen = false" />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useFillScroller } from '@/shared/composables/useFillScroller';
+import { useRoute } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -103,10 +124,23 @@ import { UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/mes
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { useCreateVault } from '@/modules/gerovault/create/useCreateVault';
+import type { CreateEntryState } from '@/modules/gerovault/create/createEntry';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
+import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
+import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
+import { inviteClient, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import { inviteProblemKey } from '@/modules/gerovault/invites/messages';
+import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
+import { displayLabel } from '@/shared/gerovault';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import type { Contact } from '@/models/types';
 import '@/modules/gerovault/create/createCard.css';
 
 defineOptions({ name: 'GerovaultCreate' });
+
+/** The page reaches the bottom of the window, so its footer (Back, Continue) is always there. */
+const root = ref<HTMLElement | null>(null);
+const fillHeight = useFillScroller(root);
 
 /**
  * Create a phase 1 vault (standard template) on preprod: name and threshold, this wallet's keys
@@ -115,6 +149,18 @@ defineOptions({ name: 'GerovaultCreate' });
  */
 const eligibility = createEligibility(walletStore.loggedWallet);
 const keySource: KeySource = eligibility.ok ? eligibility.keySource : 'password';
+const { t } = useTranslation();
+const route = useRoute();
+// "Continue setup" from the Vaults overview: the setup this page reopens.
+const resumeSetupId = typeof route.query['setup'] === 'string' && /^[0-9a-f]{32}$/.test(route.query['setup']) ? route.query['setup'] : undefined;
+
+/** The credential of one invitation request: a password, the PassKey's root key bytes, or a Google session. */
+async function inviteAuth(password: string): Promise<InviteAuth> {
+  const wallet = walletStore.loggedWallet;
+  if (!wallet || !eligibility.ok || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
+  if (keySource === 'passkey') return passKeyAuth(wallet);
+  return keySource === 'password' ? { password } : {};
+}
 
 const flow = eligibility.ok
   ? useCreateVault({
@@ -128,8 +174,51 @@ const flow = eligibility.ok
       if (keySource === 'passkey') return passKeyMultisigAccountKey(wallet);
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },
+    invites: {
+      client: inviteClient,
+      auth: inviteAuth,
+      ...(resumeSetupId ? { resumeSetupId } : {}),
+      untitledName: t('gerovault.invite.untitled'),
+      // A cosigner answered: the push refreshes the cards at once (the poll is only a slow fallback).
+      push: useVaultPush,
+    },
   })
   : null;
+
+// A clock for "expires in 6 d", ticking with the page.
+const now = ref(Date.now());
+const clock = setInterval(() => { now.value = Date.now(); }, 30_000);
+onBeforeUnmount(() => clearInterval(clock));
+
+const contacts = computed(() => Object.values((walletStore.contacts ?? {}) as Record<string, Contact>)
+  .filter(c => typeof c?.name === 'string' && typeof c.address === 'string')
+  .map(c => ({ name: c.name, address: c.address, ...(c.handle ? { handle: c.handle } : {}) })));
+
+const inviteProps = computed(() => (eligibility.ok
+  ? { walletId: eligibility.walletId, contacts: contacts.value, resolve: inviteClient.resolve, now: now.value }
+  : undefined));
+
+/** Someone was invited or joined: the setup waits in Vaults, and this screen can close. */
+const setupStarted = computed(() => !!flow?.setup.value?.slots.some(s => s.status !== 'empty'));
+const qrOpen = ref(false);
+
+/** For `GerovaultCreatePage`, which decides whether entering the route again rebuilds this page. */
+const emit = defineEmits<{ (e: 'entry', state: CreateEntryState): void }>();
+watch(
+  () => ({
+    setupId: setupStarted.value ? flow?.setup.value?.setupId : resumeSetupId,
+    saved: !!flow?.saved.value,
+  }),
+  state => emit('entry', state),
+  { immediate: true },
+);
+
+/** TOO_MANY_PENDING: cancel one of this device's open setups, then try again. */
+async function cancelPending(setupId: string): Promise<void> {
+  await inviteClient.cancelSetup(setupId).catch(() => undefined);
+  if (flow) flow.inviteProblem.value = null;
+  if (flow) flow.unlockProblem.value = null;
+}
 
 // The flow belongs to the wallet it started with; switching wallets mid-flow ends it.
 const walletChanged = computed(() => eligibility.ok && walletStore.loggedWallet?.id !== eligibility.walletId);
@@ -154,6 +243,7 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
+  box-sizing: border-box;
   padding: var(--g-s-4);
 }
 .gerovault-create__header {
@@ -198,11 +288,22 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
   gap: var(--g-s-4);
   min-width: 0;
 }
+.gerovault-create__next {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--g-s-2);
+}
 .gerovault-create__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--g-z-sticky);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
+  margin-top: auto;
+  padding: var(--g-s-3) var(--g-s-4);
+  border-radius: var(--g-r-card);
 }
 @media (max-width: 960px) {
   .gerovault-create__layout {

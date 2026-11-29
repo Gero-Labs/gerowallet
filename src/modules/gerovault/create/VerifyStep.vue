@@ -34,18 +34,55 @@
       </template>
     </section>
 
-    <!-- The ceremony: the same 40 digits and the same code on every cosigner's screen. -->
+    <!-- The ceremony, guided: what to do, then how (a call by default, the QR when side by side), then who. -->
     <section class="glass-panel gvc-card" :aria-labelledby="ids.number" data-test="create-verification">
-      <h2 :id="ids.number" class="t-heading gvc-card__title">
-        {{ $t('gerovault.create.verify.number') }}
-        <InfoTooltip :label="$t('gerovault.create.verify.number')" :text="$t('gerovault.create.verify.numberInfo')" />
-      </h2>
+      <div class="gvc-card__head">
+        <h2 :id="ids.number" class="t-heading gvc-card__title">
+          {{ $t('gerovault.create.verify.title') }}
+          <InfoTooltip :label="$t('gerovault.create.verify.number')" :text="$t('gerovault.create.verify.numberInfo')" />
+        </h2>
+        <span class="t-caption gvc-faint" data-test="create-verify-progress">{{ $t('gerovault.create.holders.progress', { verified: verifiedCount, total: vault.cosigners.length }) }}</span>
+      </div>
+      <p class="t-body-sm gvc-muted verify-step__intro">{{ $t('gerovault.create.verify.intro') }}</p>
+
       <template v-if="view">
-        <ol class="verify-step__groups" :aria-label="$t('gerovault.create.verify.groupsLabel')" data-test="create-verify-number">
-          <li v-for="(group, i) in view.groups" :key="i" class="t-heading g-mono">{{ group }}</li>
-        </ol>
-        <GNote icon="mdi-alert-outline" role="status">{{ $t('gerovault.create.verify.notRecoveryWords') }}</GNote>
-        <VerificationQr :payload="view.qrPayload" :label="$t('gerovault.create.verify.qr')" />
+        <div role="tablist" class="verify-step__tabs" :aria-label="$t('gerovault.create.verify.how')">
+          <button
+            v-for="tab in TABS"
+            :id="`${ids.number}-${tab}`"
+            :key="tab"
+            type="button"
+            role="tab"
+            class="verify-step__tab"
+            :class="{ 'verify-step__tab--on': method === tab }"
+            :aria-selected="method === tab ? 'true' : 'false'"
+            :aria-controls="`${ids.number}-${tab}-panel`"
+            :data-test="`create-verify-tab-${tab}`"
+            @click="method = tab"
+          >
+            <v-icon size="small" aria-hidden="true">{{ tab === 'call' ? 'mdi-phone-outline' : 'mdi-qrcode-scan' }}</v-icon>
+            {{ $t(tab === 'call' ? 'gerovault.create.verify.tabCall' : 'gerovault.create.verify.tabInPerson') }}
+          </button>
+        </div>
+
+        <!-- On a call: three steps, and the number they will read in turns. -->
+        <div v-show="method === 'call'" :id="`${ids.number}-call-panel`" role="tabpanel" :aria-labelledby="`${ids.number}-call`" class="verify-step__pane">
+          <VerifySteps role="initiator" />
+          <div v-show="!confirming" class="verify-step__number">
+            <span class="t-label gvc-faint">{{ $t('gerovault.create.verify.number') }}</span>
+            <ol class="verify-step__groups" :aria-label="$t('gerovault.create.verify.groupsLabel')" data-test="create-verify-number">
+              <li v-for="(group, i) in view.groups" :key="i" class="t-heading g-num verify-step__group">{{ group }}</li>
+            </ol>
+          </div>
+          <!-- The call panel carries its own warning while it is open. -->
+          <GNote v-show="!confirming" icon="mdi-alert-outline" role="status">{{ $t('gerovault.create.verify.notRecoveryWords') }}</GNote>
+        </div>
+
+        <!-- Side by side: one scans the other's code. -->
+        <div v-show="method === 'inPerson'" :id="`${ids.number}-inPerson-panel`" role="tabpanel" :aria-labelledby="`${ids.number}-inPerson`" class="verify-step__pane">
+          <p class="t-body-sm gvc-muted verify-step__intro">{{ $t('gerovault.create.verify.inPersonIntro') }}</p>
+          <VerificationQr :payload="view.qrPayload" :label="$t('gerovault.create.verify.qr')" />
+        </div>
         <p v-if="details" class="t-caption g-mono gvc-faint verify-step__digest">{{ view.digest }}</p>
       </template>
       <GNote v-else-if="noManifest === 'EXTERNAL_COSIGNERS'" icon="mdi-information-outline" role="status" data-test="create-verify-external">
@@ -54,15 +91,10 @@
       <GNote v-else-if="noManifest" tone="error" icon="mdi-alert-circle-outline" role="alert">
         {{ $t('gerovault.create.verify.ackRefused', { code: noManifest }) }}
       </GNote>
-    </section>
 
-    <!-- Who holds each key, and how this device verified them. -->
-    <section class="glass-panel gvc-card" :aria-labelledby="ids.holders" data-test="create-holders">
-      <div class="gvc-card__head">
-        <h2 :id="ids.holders" class="t-heading gvc-card__title">{{ $t('gerovault.create.holders.title') }}</h2>
-        <span class="t-caption g-mono gvc-faint">{{ $t('gerovault.create.holders.progress', { verified: verifiedCount, total: vault.cosigners.length }) }}</span>
-      </div>
-      <ul class="verify-step__holders">
+      <!-- Who holds each key: the next step for each cosigner is its own button. -->
+      <h3 :id="ids.holders" class="t-label gvc-faint verify-step__holders-title">{{ $t('gerovault.create.holders.title') }}</h3>
+      <ul class="verify-step__holders" :aria-labelledby="ids.holders" data-test="create-holders">
         <li class="verify-step__holder">
           <span class="verify-step__avatar t-label" aria-hidden="true">{{ $t('gerovault.create.own.you').slice(0, 1) }}</span>
           <div class="verify-step__who">
@@ -79,18 +111,28 @@
           </div>
           <div class="verify-step__actions">
             <template v-if="row.canVerify && !row.verified">
-              <template v-if="confirming === row.credential">
-                <span class="t-caption">{{ $t('gerovault.create.holders.confirmNumber', { label: row.label }) }}</span>
-                <GButton compact tier="secondary" data-test="create-number-yes" @click="confirmNumber(row.credential)">{{ $t('gerovault.create.holders.confirmYes') }}</GButton>
-                <GButton compact tier="tertiary" @click="confirming = null">{{ $t('common.cancel') }}</GButton>
-              </template>
-              <template v-else>
-                <GButton compact tier="secondary" data-test="create-number-match" @click="confirming = row.credential">{{ $t('gerovault.create.holders.numbersMatch') }}</GButton>
-                <GButton compact tier="secondary" data-test="create-scan-qr" @click="scanning = row">{{ $t('gerovault.create.holders.scanQr') }}</GButton>
-              </template>
+              <GButton v-if="confirming === row.credential" compact tier="tertiary" data-test="create-number-close" @click="confirming = null">{{ $t('common.cancel') }}</GButton>
+              <GButton v-else-if="method === 'call'" compact tier="primary" data-test="create-number-match" @click="confirming = row.credential">
+                <v-icon size="small" start aria-hidden="true">mdi-phone-outline</v-icon>{{ $t('gerovault.create.verify.startCall', { name: row.label }) }}
+              </GButton>
+              <GButton v-else compact tier="primary" data-test="create-scan-qr" @click="scanning = row">
+                <v-icon size="small" start aria-hidden="true">mdi-qrcode-scan</v-icon>{{ $t('gerovault.create.verify.scanFrom', { name: row.label }) }}
+              </GButton>
             </template>
             <span class="gvc-chip t-caption" :class="row.verified ? 'gvc-chip--ok' : 'gvc-chip--wait'">{{ $t(row.stateKey) }}</span>
           </div>
+          <!-- The number read in turns: this side reads 1 to 4 and ticks 5 to 8 (GV-61, UX rule 8). -->
+          <VerifyTogether
+            v-if="view && confirming === row.credential && !row.verified"
+            class="verify-step__together"
+            :groups="view.groups"
+            role="initiator"
+            :peer="row.rawLabel"
+            :intro="false"
+            :can-cancel="flow.setup.value?.state === 'open'"
+            @confirm="confirmNumber(row.credential)"
+            @cancel-setup="cancelSetup()"
+          />
         </li>
       </ul>
     </section>
@@ -141,12 +183,15 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { displayLabel } from '@/shared/gerovault';
-import { GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { fingerprint, scriptKeys } from './createVault';
 import { COSIGNER_STATE_KEYS, QR_REFUSAL_KEYS, VERIFIED_BY_KEYS } from './messages';
 import QrScanDialog from './QrScanDialog.vue';
 import RegistrationDialog from './RegistrationDialog.vue';
 import VerificationQr from './VerificationQr.vue';
+import VerifyTogether from '@/modules/gerovault/invites/VerifyTogether.vue';
+import VerifySteps from '@/modules/gerovault/invites/VerifySteps.vue';
+import { useRouter } from 'vue-router';
 import type { CreateVaultFlow } from './useCreateVault';
 
 const props = defineProps<{ flow: CreateVaultFlow; details: boolean }>();
@@ -155,6 +200,8 @@ const { vault, view, manifestState, verification, saved, addressActivity } = pro
 interface HolderRow {
   readonly credential: string;
   readonly label: string;
+  /** The label as stored, for components that isolate it themselves. */
+  readonly rawLabel: string;
   readonly initial: string;
   /** A Gero cosigner, verified by the number or the QR. External cosigners verify with a file. */
   readonly canVerify: boolean;
@@ -175,6 +222,7 @@ const rows = computed<HolderRow[]>(() => {
     return {
       credential: c.hashes.payment,
       label: displayLabel(c.label),
+      rawLabel: c.label,
       initial: [...c.label][0]?.toUpperCase() ?? '?',
       canVerify: !external && view.value !== null,
       verified,
@@ -210,6 +258,9 @@ function shortAddress(address: string): string {
   return address.length > 24 ? `${address.slice(0, 14)}...${address.slice(-8)}` : address;
 }
 
+/** How the cosigners are checked: read the number on a call (the default), or scan codes side by side. */
+const TABS = ['call', 'inPerson'] as const;
+const method = ref<(typeof TABS)[number]>('call');
 const confirming = ref<string | null>(null);
 const scanning = ref<HolderRow | null>(null);
 const registering = ref(false);
@@ -218,6 +269,14 @@ const registrationTx = ref('');
 async function confirmNumber(credential: string): Promise<void> {
   confirming.value = null;
   await props.flow.confirmNumber(credential);
+}
+
+const router = useRouter();
+
+/** "Doesn't match": the setup stops (its invitations end, this wallet's index is released). */
+async function cancelSetup(): Promise<void> {
+  confirming.value = null;
+  if (await props.flow.cancelSetup()) await router.push({ name: GEROVAULT_OVERVIEW_ROUTE });
 }
 
 async function checkQr(payload: string): Promise<string | undefined> {
@@ -248,18 +307,85 @@ const ids = reactive({ vault: `${base}-vault`, number: `${base}-number`, holders
   flex-direction: column;
   gap: var(--g-s-1);
 }
+.verify-step__intro {
+  margin: 0;
+}
+/* The method switch, as the Receive dialog's address-type segments. */
+.verify-step__tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--g-s-1);
+  padding: var(--g-s-1);
+  border: 1px solid var(--g-hairline-1);
+  border-radius: var(--g-r-card);
+  background: var(--g-raised);
+}
+.verify-step__tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--g-s-2);
+  height: var(--g-btn-h-compact);
+  border: 1px solid transparent;
+  border-radius: var(--g-r-control);
+  background: transparent;
+  color: var(--g-text-2);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--g-dur-fast) var(--g-ease), border-color var(--g-dur-fast) var(--g-ease), color var(--g-dur-fast) var(--g-ease);
+}
+.verify-step__tab:hover {
+  color: var(--g-text-1);
+}
+.verify-step__tab--on {
+  border-color: var(--g-hairline-2);
+  background: var(--g-overlay);
+  color: var(--g-text-1);
+  font-weight: 600;
+}
+.verify-step__pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+}
+.verify-step__number {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+}
+/* Eight groups, numbered as the call reads them; UI digits (the mono zero read as an 8). */
 .verify-step__groups {
   display: grid;
-  grid-template-columns: repeat(4, max-content);
-  justify-content: center;
-  gap: var(--g-s-2) var(--g-s-5);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--g-s-2);
   margin: 0;
-  padding: var(--g-s-4);
+  padding: 0;
+  list-style: none;
+}
+/* The group's number is drawn, not text: the list's label says what the groups are. */
+.verify-step__groups {
+  counter-reset: verify-group;
+}
+.verify-step__group::before {
+  counter-increment: verify-group;
+  content: counter(verify-group);
+  color: var(--g-text-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.verify-step__group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--g-s-1);
+  padding: var(--g-s-2) var(--g-s-3);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
   background: var(--g-raised);
-  list-style: none;
   color: var(--g-text-1);
+}
+.verify-step__holders-title {
+  margin: var(--g-s-2) 0 0;
 }
 .verify-step__digest {
   overflow-wrap: anywhere;
@@ -298,6 +424,9 @@ const ids = reactive({ vault: `${base}-vault`, number: `${base}-number`, holders
   flex-direction: column;
   min-width: 0;
 }
+.verify-step__together {
+  flex: 1 1 100%;
+}
 .verify-step__actions {
   display: flex;
   align-items: center;
@@ -324,7 +453,7 @@ const ids = reactive({ vault: `${base}-vault`, number: `${base}-number`, holders
 }
 @media (max-width: 520px) {
   .verify-step__groups {
-    grid-template-columns: repeat(2, max-content);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

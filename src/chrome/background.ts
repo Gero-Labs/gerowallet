@@ -73,7 +73,10 @@ import { installLocaleFor } from '@/chrome/installLocale';
 import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
-import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert } from '@/services/notify/notifyBackground';
+import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport } from '@/services/notify/notifyBackground';
+import { createVaultInviteBackground } from '@/services/vaultInvites/vaultInviteBackground';
+import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
+import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -3092,6 +3095,26 @@ app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBun
   };
 }));
 
+// GeroVault cosigner invitations (services/vaultInvites): the device invite key, gero-sync's
+// invitation routes, and this wallet's vault key behind its credential, all in the worker. Pages
+// get views without secrets. Never log request.data (spending password, PassKey root key bytes).
+const vaultInvites = createVaultInviteBackground({
+  transport: vaultInviteTransport,
+  keys: async () => {
+    const { getAllWallets } = await import('@/db/gero-db');
+    const { decryptPrivateKey } = await import('@/shared/utils/crypto');
+    return {
+      getWallets: getAllWallets,
+      sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
+      decryptRootKey: decryptPrivateKey,
+    };
+  },
+  publishDevice: () => { void notifyReassert('settings'); },
+  ensureDevice: async () => (await notifyActions.ensureVaultDevice()) === 'ready',
+  log: (message) => debugLog('🔐', message),
+});
+for (const method of VAULT_INVITE_MESSAGES) app.addToOptions(method, vaultInviteHandler(method, vaultInvites));
+
 app.addToOptions(MessageTypes.REFRESH_LOGGED_WALLET_SECRET, async (request, sendResponse) => {
   try {
     // After a spending-password change the DB ciphertext is rotated, but the
@@ -3439,6 +3462,33 @@ app.addToOptions(MessageTypes.NOTIFY_DISABLE_WALLET, async (request, sendRespons
     if (refuseSettingsWhileLocked(request, sendResponse)) return;
     await notifyActions.disableWallet(Number(request.data?.walletId));
     sendResponse(crossDeviceReply(request.id, { success: true, state: await getNotifyState() }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+// GeroVault invitations, apart from browser alerts: the device's invite key on gero-sync, and the
+// logged wallet in its directory (the link carries a wallet proof, signed under the same auth).
+app.addToOptions(MessageTypes.NOTIFY_ENSURE_VAULT_DEVICE, async (request, sendResponse) => {
+  try {
+    await booted();
+    const result = await notifyActions.ensureVaultDevice();
+    sendResponse(crossDeviceReply(request.id, { success: true, result, state: await getNotifyState() }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+app.addToOptions(MessageTypes.NOTIFY_SET_VAULT_FINDABLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    const password = typeof request.data?.password === 'string' ? request.data.password : undefined;
+    const pkBytes = request.data?.privateKeyBytes;
+    const privateKeyBytes = Array.isArray(pkBytes) ? Uint8Array.from(pkBytes) : undefined;
+    const auth = password !== undefined || privateKeyBytes ? { password, privateKeyBytes } : undefined;
+    const result = await notifyActions.setVaultFindable(request.data?.on === true, auth);
+    sendResponse(crossDeviceReply(request.id, { success: true, result, state: await getNotifyState() }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }

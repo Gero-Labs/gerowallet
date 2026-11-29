@@ -391,6 +391,7 @@ New error codes:
 | 410 | `revoked` | the invitation was revoked or the setup deleted; for an invitation, `details.revoke` is the REVOKE (base64url) when the initiator published one |
 | 422 | `too_many_pending` | the device already owns 10 open setups; `details = { limit: 10, open: [{ setupId, expiresAt }] }` (the device's own setups, so the UI can offer Cancel) |
 | 422 | `limit_exceeded` | per-setup caps; `details.limit` is `invitesPerSetup` (19) or `linksPerSetup` (20) |
+| 422 | `invite_key_missing` | `POST /vault-setups`, an invitation, a link or a reminder from (or for a setup owned by) a device that holds no invite key: every answer would be refused (`invalid_field: wraps`), so nothing is created. Register the key with `PUT /device` and try again |
 | 429 | `rate_limited` | any rate limit in 7.6, with `Retry-After` |
 
 ### 7.2 Shared JSON shapes
