@@ -2939,6 +2939,8 @@ export default {
   'gerovault.detail.funding.CANDIDATE': 'Primero acepta la bóveda.',
   'gerovault.detail.funding.NO_MANIFEST': 'Cada cofirmante debe estar verificado antes de que esta billetera envíe fondos a la bóveda.',
   'gerovault.detail.funding.NOT_VERIFIED': 'Cada cofirmante debe estar verificado en este dispositivo antes de que esta billetera envíe fondos a la bóveda.',
+  'gerovault.sendGuard.blocked': 'Los depósitos a {name} están desactivados en este dispositivo hasta que todos los cofirmantes estén verificados y cada propietario haya vinculado un dispositivo.',
+  'gerovault.sendGuard.unavailable': 'No se pudieron leer las bóvedas de esta billetera, así que el envío a una dirección de script está en pausa. Inténtalo de nuevo en un momento.',
   'gerovault.detail.address.title': 'Dirección de la bóveda',
   'gerovault.detail.address.copy': 'Copiar la dirección de la bóveda',
   'gerovault.detail.address.showQr': 'Mostrar QR',
