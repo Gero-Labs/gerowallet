@@ -10,7 +10,7 @@ import { debugLog } from '@/utils/debug';
 import { TxIntentMismatchError, canonicalAddress, scriptSpentInputRefs, verifySpendBound, type SpendBound, type TxIntentViolation } from '@/shared/utils/txIntentGuard';
 import { verifyOrderRecipients, type OrderBuilder } from '@/shared/utils/orderRecipients';
 import { derivedOwnAddresses } from '@/shared/utils/ownAddresses';
-import { backendSource, historySource, outputRef, proveOutputs, sameOutput } from '@/shared/utils/provenInputs';
+import { backendSource, historySource, outputRef, proveOutputs, sameOutput, tokenEntries } from '@/shared/utils/provenInputs';
 import { signsOnDevice, useHardwareTxSigner } from '@/shared/composables/useHardwareTxSigner';
 import { utxoToCip30Hex } from './utxoToCip30Hex';
 import { cosignLentCollateral, lendPoolCollateral } from './swapCollateral';
@@ -82,6 +82,22 @@ function cardanoUtxos(): Cardano.Utxo[] {
   return (walletStore.utxos || []) as Cardano.Utxo[];
 }
 
+/**
+ * The lovelace of a UTxO that holds no token, or null when it holds one or cannot be read.
+ * A page's UTxOs arrive through the store broadcast with tokens as a plain object and
+ * coins and quantities as strings (provenInputs `HeldTokens`). The worker stores an
+ * ADA-only UTxO with no token map at all (nexusUtxo.ts), so `assets.size` was never the
+ * test that decided; tokenEntries reads either shape, so it cannot become one.
+ */
+function adaOnlyCoins([, txOut]: Cardano.Utxo): bigint | null {
+  try {
+    if (tokenEntries(txOut?.value?.assets).length > 0) return null;
+    return BigInt(txOut?.value?.coins ?? 0n);
+  } catch {
+    return null;
+  }
+}
+
 interface SignTxData {
   txCbor: string;
   partialSign: true;
@@ -114,14 +130,11 @@ export function useNativeSwapSigner(opts: NativeSwapSignerOptions) {
   async function getCollateral() {
     const COLLATERAL_MIN = 5_000_000n;
     const own = cardanoUtxos()
-      .filter((u) => {
-        const value = u[1]?.value;
-        const adaOnly = !value?.assets || value.assets.size === 0;
-        return adaOnly && (value?.coins ?? 0n) >= COLLATERAL_MIN;
-      })
-      .sort((a, b) => Number((a[1].value.coins ?? 0n) - (b[1].value.coins ?? 0n))) // smallest first
+      .map((u) => ({ utxo: u, coins: adaOnlyCoins(u) }))
+      .filter((c): c is { utxo: Cardano.Utxo; coins: bigint } => c.coins !== null && c.coins >= COLLATERAL_MIN)
+      .sort((a, b) => (a.coins < b.coins ? -1 : a.coins > b.coins ? 1 : 0)) // smallest first
       .slice(0, 1)
-      .map(utxoToCip30Hex);
+      .map((c) => utxoToCip30Hex(c.utxo));
     if (own.length) return own;
     try {
       return [await lendPoolCollateral(walletStore.loggedWallet?.network)];

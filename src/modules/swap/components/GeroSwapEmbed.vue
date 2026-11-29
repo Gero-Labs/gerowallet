@@ -37,7 +37,7 @@
         mode="native"
         :network="network"
         :base-url="baseUrl"
-        :token-in="tokenIn"
+        :token-in="resolvedTokenIn"
         :token-out="resolvedTokenOut"
         :locale="widgetLocale"
       />
@@ -195,13 +195,45 @@ const defaultGeroTokenOut = ref<string | undefined>(undefined);
 // Set true the first time the user interacts with either token selector inside the
 // widget (see onTokenChange below), so a later GERO resolution / catalog rebuild never
 // stomps the user's own choice with the default.
-const userPickedTokenOut = ref(false);
+const userPickedTokens = ref(false);
+// The pair the widget reported in its last token-change, once the user picked. Bound again
+// when the widget is re-created (the maintenance and network watches at the end): a new
+// element defaults Selling to ADA, so after a flip (Buying = ADA) it would open on ADA→ADA.
+const pickedTokenIn = ref<string | undefined>(undefined);
+const pickedTokenOut = ref<string | undefined>(undefined);
 
-// Explicit host config (props.tokenOut) always wins; otherwise fall back to the
-// resolved GERO default (undefined/'' until resolved or once the user has picked).
-const resolvedTokenOut = computed(() => {
+/**
+ * `source()`, except that once it gave a string it never gives undefined again: it repeats
+ * the last string, which is what the widget shows. Vue sets a declared prop of a Vue custom
+ * element as a property, and patchDOMProp turns undefined into '' when the property held a
+ * string. The widget ignores undefined but takes '' as "no token", so moving a binding back
+ * to undefined emptied that side (the Buying side after picking a token, 2026-11-29).
+ */
+function keepBoundToken(source: () => string | undefined) {
+  let last: string | undefined;
+  return computed(() => {
+    const value = source();
+    if (value !== undefined) last = value;
+    return last;
+  });
+}
+
+// Explicit host config (props.tokenIn / props.tokenOut) always wins; then the user's own
+// pick; then, for Buying, the resolved GERO default (undefined until resolved).
+//
+// A pick equal to the OTHER side's host prop is not bound: a host that fixes only one side
+// (TokenDetailPanel and the Portfolio swap dialog pass tokenOut) still binds that side after
+// a flip, so binding the flipped pick too would open a re-created widget on T -> T. That
+// side keeps what it bound before (keepBoundToken), or the widget's own default.
+const pickFor = (picked: string | undefined, otherHostToken: string | undefined) =>
+  picked !== undefined && picked === otherHostToken ? undefined : picked;
+const resolvedTokenIn = keepBoundToken(() => {
+  if (props.tokenIn !== undefined) return props.tokenIn;
+  return userPickedTokens.value ? pickFor(pickedTokenIn.value, props.tokenOut) : undefined;
+});
+const resolvedTokenOut = keepBoundToken(() => {
   if (props.tokenOut !== undefined) return props.tokenOut;
-  if (userPickedTokenOut.value) return undefined;
+  if (userPickedTokens.value) return pickFor(pickedTokenOut.value, props.tokenIn);
   return defaultGeroTokenOut.value;
 });
 
@@ -211,7 +243,7 @@ function resolveGeroUnit(): string | undefined {
 }
 
 function tryResolveDefaultGeroTokenOut() {
-  if (props.tokenOut !== undefined || userPickedTokenOut.value || defaultGeroTokenOut.value) return;
+  if (props.tokenOut !== undefined || userPickedTokens.value || defaultGeroTokenOut.value) return;
   const unit = resolveGeroUnit();
   if (unit) defaultGeroTokenOut.value = unit;
 }
@@ -670,9 +702,12 @@ function onTokenChange(e: Event) {
   // the widget (inbound host->prop syncing is silent — see GeroSwap.ce.vue's "no echo
   // emit" comment), so from here on the default-GERO logic above must never override
   // whatever the user has chosen.
-  userPickedTokenOut.value = true;
-  const detail = widgetPayload(e);
-  const tokenIn = (detail as { tokenIn?: unknown } | undefined)?.tokenIn;
+  const detail = widgetPayload(e) as { tokenIn?: unknown; tokenOut?: unknown } | undefined;
+  const { tokenIn, tokenOut } = detail ?? {};
+  // Read before the flag flips: a side the event does not name keeps what is bound now.
+  pickedTokenIn.value = typeof tokenIn === 'string' ? tokenIn : resolvedTokenIn.value;
+  pickedTokenOut.value = typeof tokenOut === 'string' ? tokenOut : resolvedTokenOut.value;
+  userPickedTokens.value = true;
   if (typeof tokenIn === 'string' && tokenIn) sellingUnit.value = tokenIn;
   emit('token-change', detail);
 }
