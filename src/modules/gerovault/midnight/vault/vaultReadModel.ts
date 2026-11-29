@@ -19,6 +19,9 @@
  *   of difference (interim, temporary), and its `drift` is honoured even when the keys match here.
  * - "Verified here" is recomputed: the verification set rebuilt from the chain state must have the
  *   digest of the record's `agreedConfig`. The cached `lastCheck` is display only and never read.
+ *   After an applied owner, policy or guardian change the two differ and the gate stays closed
+ *   (`CONFIG_CHANGED`) until this device's user has verified the new configuration
+ *   (`vaultReverify.ts`): nothing here ever takes the chain's configuration as verified.
  *
  * Guardians appear as counts only (#1747: the ledger shows how many guardians a vault has, never
  * who), and so does a pending recovery's approval: no commitment, slot or key of a guardian is in
@@ -352,9 +355,10 @@ function verifierKeysOf(state: MidnightVaultChainState, build: MidnightVaultBuil
 /**
  * The verification set the chain state describes (the keys library's `MidnightVerificationSet`),
  * or undefined when the state holds something no set can (a key or a commitment that does not
- * decode, a whitelist address of another network).
+ * decode, a whitelist address of another network). The gate compares its digest with the one this
+ * device verified; the re-verification (`vaultReverify.ts`) lists what differs between the two.
  */
-function verificationSetOf(record: MidnightVaultRecord, build: MidnightVaultBuild, ledger: MidnightVaultLedgerView): MidnightVerificationSet | undefined {
+export function midnightChainVerificationSet(record: MidnightVaultRecord, build: MidnightVaultBuild, ledger: MidnightVaultLedgerView): MidnightVerificationSet | undefined {
   const owners = present(ledger.owners).map(({ value }) => ({ approvalKey: jubjubPointFromHex(value.approvalKey), upgradeKey: value.upgradeKey }));
   const whitelist = present(ledger.policy.whitelist).map(({ value }) => ({ bytes: userAddressBytes(value.recipient, record.network), scope: value.scope }));
   const guardians = present(ledger.recovery.guardians).map(({ value }) => fieldElementFromHex(value));
@@ -379,7 +383,7 @@ function verificationSetOf(record: MidnightVaultRecord, build: MidnightVaultBuil
 
 /** The digest of the set the chain state describes, or undefined when no set can be made of it. */
 function chainVerificationDigest(record: MidnightVaultRecord, build: MidnightVaultBuild, ledger: MidnightVaultLedgerView): Hex32 | undefined {
-  const set = verificationSetOf(record, build, ledger);
+  const set = midnightChainVerificationSet(record, build, ledger);
   if (!set) return undefined;
   try {
     return verificationDigest(set);

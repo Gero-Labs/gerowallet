@@ -21,6 +21,10 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
 | w1 | Keys and signing: path, derivation, Jubjub Schnorr, upgrade keys, guardian salt and commitment, key cards, verification set, request code, index counter | `src/shared/gerovault/midnight/keys/` | merged |
 | w5 | The store: `midnightVaults` and `midnightVaultIndexes` tables (wallet DB version 13), every record check | `src/db/midnightVaultStore.ts` | pushed; it failed against the integration branch (a stale import), fixed in #1783, not merged yet |
 
+w2, w9 and w10 have been merged since this was written; their sections below describe what they
+are now, with the follow-ups of 2026-11-29 (a pending recovery blocks deposits, re-verification,
+the own-address warning, typed addresses, no maintenance update bytes in files).
+
 ## Remaining
 
 ### w2: requests, approvals and the review model (local)
@@ -161,8 +165,32 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
   then temporary (#1748), which the gate refuses to fund anyway. The gate is closed from the
   proposal until it is cancelled, withdrawn or can no longer apply. Payouts are not affected:
   owners can still pay out during a pending recovery.
-- **Depends on:** contracts only.
-- **Testing:** pure functions over state fixtures.
+- **Re-verification after an applied change** (`vaultReverify.ts`, `MidnightReverifyPanel.vue`,
+  decided 2026-11-29). An applied owner, policy or guardian change makes the chain differ from the
+  record's `agreedConfig`, and the gate stays closed (`CONFIG_CHANGED`). That rule stands. What
+  reopens it:
+  - `midnightReverifyModel` lists exactly what differs between the verified configuration and the
+    chain, in the user's terms: owners added and removed, the approval threshold, the waiting time,
+    the allowed-recipients list, guardians (counts only) and the recovery settings;
+  - an owner the change added is never taken on the chain's word: the user gives that owner's key
+    card (`checkNewOwnerCard`: the keys library's `readKeyCard`, then the card's keys against the
+    chain's, compared as points) and compares the new verification number with them, as in the
+    vault's first ceremony;
+  - `applyMidnightReverification` makes every check again from the stored record and writes
+    through the store's `reverify` (w5): the new agreed configuration, the participants as the
+    chain lists them, and a verification record for each new owner.
+  - The store's `reverify` is narrow on purpose: an accepted vault, the configuration the user
+    compared with (compare and swap on its digest), and a card and a record for every owner the
+    record did not hold.
+  - The keys library gained `readVerificationSet`, the strict reader of a pinned set.
+  - **w8:** host `MidnightReverifyPanel` on the vault screen with the record and the screen's
+    state read (`:record`, `:state`), and take the record it emits (`reverified`). It is mounted in
+    the Overview placeholder today, where no state read exists yet, so it shows nothing there.
+    It keeps one size across its steps, scrolls only its body, and keeps Back and Continue in its
+    footer.
+- **Depends on:** contracts, the keys library (the verification set and key cards), and the store's
+  `reverify`.
+- **Testing:** pure functions over state fixtures; the panel against a stand-in store.
 
 ### w8: the screens
 - **Where:** `create/`, `vault/`, `approve/`, `recovery/` and `guardian/` beside `contracts.ts`,
