@@ -27,7 +27,17 @@
     :wallet-id="walletId"
   />
 
-  <!-- Proposals arrive with signing by file; until then, and without a vault, an empty state. -->
+  <!-- Proposals: what the vault's room holds, for an accepted vault this wallet owns a key of. -->
+  <ProposalsInbox
+    v-else-if="tab === 'proposals' && record && view && walletId !== undefined && record.status === 'accepted'"
+    :record="record"
+    :wallet-id="walletId"
+    :utxos="view.chain.utxos.value"
+    :utxos-known="view.chain.balanceState.value === 'ready'"
+    :details-visible="detailsVisible"
+  />
+
+  <!-- A candidate vault has no proposals yet; and without a vault, an empty state. -->
   <section v-else class="glass-panel">
     <EmptyState :icon="TAB_EMPTY[tab].icon" :message="$t(TAB_EMPTY[tab].messageKey)" />
   </section>
@@ -42,6 +52,7 @@ import { gerovaultTabOf, type GerovaultTab } from '@/modules/gerovault/gerovault
 import { useVaultView } from '@/modules/gerovault/detail/vaultView';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
+import ProposalsInbox from '@/modules/gerovault/proposals/ProposalsInbox.vue';
 import RecoveryPackagePanel from '@/modules/gerovault/recovery/RecoveryPackagePanel.vue';
 
 defineOptions({ name: 'GerovaultTabPanel' });

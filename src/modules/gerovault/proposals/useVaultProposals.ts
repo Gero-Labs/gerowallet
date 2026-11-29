@@ -1,0 +1,189 @@
+/**
+ * The proposals of one vault for the inbox: what the background holds (shown at once), then what
+ * the vault's room on gero-sync holds (pulled), kept fresh by a `vault_proposal` push and a slow
+ * timer. The state of each is worked out here (`proposalModel.ts`) from the views, this wallet's
+ * record of the vault and what the chain reader says; a row's "what leaves" comes from reviewing
+ * its bundle exactly as a bundle file is reviewed.
+ */
+import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
+import type { Cardano } from '@cardano-sdk/core';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
+import { parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
+import { reviewBundle } from '@/modules/gerovault/spend/review';
+import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import { useVaultChainReaderFactory } from '@/modules/gerovault/detail/context';
+import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
+import { notifyInboxStore, type NotifyInboxItem } from '@/stores/notifyInboxStore';
+import { useProposalClient, type ProposalListing, type ProposalView, type RoomView } from './proposalClient';
+import { proposalRow, rowSummary, summarySlot, type ProposalRow, type RowSummary, type VaultChainFacts } from './proposalModel';
+
+/** How often an open inbox pulls its room without a push, and while one of its own uploads is still going. */
+export const PROPOSAL_POLL_MS = 60_000;
+export const PROPOSAL_UPLOAD_POLL_MS = 15_000;
+/** Rows whose bundle is fetched and reviewed for the "what leaves" line. */
+const MAX_SUMMARIES = 40;
+
+const isProposalRow = (i: NotifyInboxItem): boolean => i.t === 'vault_proposal';
+
+/** Calls `onPush` for every `vault_proposal` push that arrives from now on (a new or repeated bell row). */
+export function useProposalPush(onPush: () => void, source: { items(): readonly NotifyInboxItem[]; loaded(): boolean } = inboxSource()): void {
+  const marks = (items: readonly NotifyInboxItem[]) => new Map(items.filter(isProposalRow).map(i => [i.e, i.ts]));
+  let seen: Map<string, number> | null = source.loaded() ? marks(source.items()) : null;
+  const stop = watch(() => [source.loaded(), source.items()] as const, ([loaded, items]) => {
+    if (!loaded) return;
+    const next = marks(items);
+    const fresh = seen !== null && [...next].some(([e, ts]) => (seen as Map<string, number>).get(e) !== ts);
+    seen = next;
+    if (fresh) onPush();
+  });
+  if (getCurrentScope()) onScopeDispose(stop);
+}
+
+function inboxSource() {
+  notifyInboxStore.init();
+  return { items: () => notifyInboxStore.state.items, loaded: () => notifyInboxStore.state.loaded };
+}
+
+export interface VaultProposalsOptions {
+  readonly walletId: Ref<number | undefined>;
+  readonly record: Ref<VaultRecord | undefined>;
+  /** The vault's UTxOs as the chain reader gave them, and whether that read answered. */
+  readonly utxos: Ref<readonly Cardano.Utxo[]>;
+  readonly utxosKnown: Ref<boolean>;
+  /** Injected in tests: the clock, the timers and the push source. */
+  readonly now?: () => number;
+  readonly timers?: boolean;
+}
+
+export function useVaultProposals(options: VaultProposalsOptions) {
+  const client = useProposalClient();
+  const readerFactory = useVaultChainReaderFactory();
+  const now = options.now ?? (() => Date.now());
+
+  const state = ref<'loading' | 'ready' | 'failed'>('loading');
+  const syncing = ref(false);
+  const listing = shallowRef<ProposalListing | undefined>(undefined);
+  const context = shallowRef<VaultSpendContext | undefined>(undefined);
+  const confirmed = shallowRef<ReadonlySet<string> | undefined>(undefined);
+  const summaries = shallowRef<ReadonlyMap<string, RowSummary>>(new Map());
+  const nowMs = ref(now());
+
+  const room = computed<RoomView | undefined>(() => listing.value?.room);
+  const chain = computed<VaultChainFacts>(() => ({
+    ...(options.utxosKnown.value ? { utxoRefs: new Set(options.utxos.value.map(([input]) => `${String(input.txId)}#${input.index}`)) } : {}),
+    ...(confirmed.value ? { confirmed: confirmed.value } : {}),
+  }));
+  const rows = computed<ProposalRow[]>(() => {
+    const ctx = context.value;
+    if (!ctx || !listing.value) return [];
+    return listing.value.proposals.map(view => proposalRow(view, ctx, nowMs.value, chain.value));
+  });
+
+  let generation = 0;
+
+  /** Which of the proposals' transactions the chain holds: one batched lookup, kept only when the bytes hash to the id. */
+  async function lookUpConfirmed(views: readonly ProposalView[], mine: number): Promise<void> {
+    const record = options.record.value;
+    const ids = [...new Set(views.map(v => v.txId).filter((id): id is string => typeof id === 'string'))];
+    if (!record || ids.length === 0) return;
+    const reader = readerFactory(record.network);
+    if (!reader) return;
+    try {
+      const served = await reader.txCbor(ids);
+      if (mine !== generation) return;
+      confirmed.value = new Set(ids.filter(id => {
+        const cbor = served.get(id);
+        return typeof cbor === 'string' && transactionIdOf(cbor.toLowerCase()) === id;
+      }));
+    } catch {
+      // Not known: a proposal then shows what its frames say, never "confirmed".
+    }
+  }
+
+  async function summarize(views: readonly ProposalView[], mine: number): Promise<void> {
+    const ctx = context.value;
+    const walletId = options.walletId.value;
+    if (!ctx || walletId === undefined) return;
+    for (const view of views.filter(v => v.status === 'open' && !summaries.value.has(v.proposalId)).slice(0, MAX_SUMMARIES)) {
+      try {
+        const detail = await client.get(walletId, view.vaultId, view.proposalId);
+        if (mine !== generation || !detail.bundleText) continue;
+        const bundle = parseUnsignedBundle(detail.bundleText);
+        const review = await reviewBundle(bundle, ctx, { currentSlot: summarySlot(bundleExpirySlot(bundle), null), knownVaults: [] });
+        const summary = rowSummary(review);
+        if (summary && mine === generation) summaries.value = new Map(summaries.value).set(view.proposalId, summary);
+      } catch {
+        // No line for this row; its own page says why.
+      }
+    }
+  }
+
+  function take(next: ProposalListing, mine: number): void {
+    if (mine !== generation) return;
+    listing.value = next;
+    state.value = 'ready';
+    void lookUpConfirmed(next.proposals, mine);
+    void summarize(next.proposals, mine);
+  }
+
+  /** Pulls the room and shows what it holds. `quiet` keeps the list on screen while it runs. */
+  async function refresh(): Promise<void> {
+    const walletId = options.walletId.value;
+    const record = options.record.value;
+    if (walletId === undefined || !record || syncing.value) return;
+    const mine = generation;
+    syncing.value = true;
+    try {
+      take(await client.sync(walletId, record.vaultId), mine);
+    } catch {
+      if (mine === generation && !listing.value) state.value = 'failed';
+    } finally {
+      syncing.value = false;
+    }
+  }
+
+  async function load(): Promise<void> {
+    const mine = ++generation;
+    const walletId = options.walletId.value;
+    const record = options.record.value;
+    listing.value = undefined;
+    context.value = undefined;
+    confirmed.value = undefined;
+    summaries.value = new Map();
+    state.value = 'loading';
+    if (walletId === undefined || !record) return;
+    try {
+      context.value = await spendContextOf(record);
+    } catch {
+      // A wallet that is not an owner sees no proposals here; the tab says so through the room's reason.
+      context.value = undefined;
+    }
+    try {
+      // What this device holds first, so the tab is not empty while gero-sync answers.
+      take(await client.list(walletId, record.vaultId), mine);
+    } catch {
+      if (mine === generation) state.value = 'failed';
+      return;
+    }
+    await refresh();
+  }
+
+  watch([options.walletId, () => options.record.value?.vaultId, () => options.record.value?.manifest?.hash], () => { void load(); }, { immediate: true });
+  useProposalPush(() => { void refresh(); });
+
+  if (options.timers !== false) {
+    const uploading = computed(() => (listing.value?.proposals ?? []).some(p => p.unsent > 0));
+    let last = now();
+    const timer = setInterval(() => {
+      nowMs.value = now();
+      const due = uploading.value ? PROPOSAL_UPLOAD_POLL_MS : PROPOSAL_POLL_MS;
+      if (now() - last >= due && room.value?.available) {
+        last = now();
+        void refresh();
+      }
+    }, 5000);
+    if (getCurrentScope()) onScopeDispose(() => clearInterval(timer));
+  }
+
+  return { state, syncing, room, rows, summaries, context, refresh, reload: load };
+}

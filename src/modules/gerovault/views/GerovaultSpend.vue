@@ -128,13 +128,34 @@
 
         <section v-if="ownSigned" class="glass-panel gerovault-spend__panel" data-test="share">
           <h2 class="t-heading gerovault-spend__section-title">{{ $t('gerovault.spend.share.title') }}</h2>
-          <p class="t-body gerovault-spend__hint">{{ $t('gerovault.spend.share.text') }}</p>
+          <!-- A vault with a room sends the proposal to every owner's device; the file stays as the second way. -->
+          <template v-if="roomAvailable">
+            <p class="t-body gerovault-spend__hint">{{ $t('gerovault.proposals.send.text') }}</p>
+            <v-text-field
+              v-model="memo"
+              :label="$t('gerovault.proposals.send.memoLabel')"
+              :hint="$t('gerovault.proposals.send.memoHint')"
+              persistent-hint
+              :maxlength="MAX_MEMO_CHARS"
+              counter
+              variant="outlined"
+              density="compact"
+              autocomplete="off"
+              :disabled="proposing"
+              data-test="proposal-memo-input"
+            />
+            <GNote v-if="proposeError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="propose-error">{{ proposeError }}</GNote>
+          </template>
+          <p v-else class="t-body gerovault-spend__hint">{{ $t('gerovault.spend.share.text') }}</p>
           <div class="gerovault-spend__actions">
-            <GButton tier="secondary" data-test="save-bundle" @click="saveBundle()">
+            <GButton :tier="roomAvailable ? 'tertiary' : 'secondary'" :disabled="proposing" data-test="save-bundle" @click="saveBundle()">
               <v-icon size="small" start aria-hidden="true">mdi-download</v-icon>{{ $t('gerovault.spend.share.saveBundle') }}
             </GButton>
-            <GButton tier="primary" :to="{ name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, params: { vaultId } }" data-test="collect">
+            <GButton :tier="roomAvailable ? 'secondary' : 'primary'" :disabled="proposing" :to="{ name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, params: { vaultId } }" data-test="collect">
               {{ $t('gerovault.spend.share.collect') }}
+            </GButton>
+            <GButton v-if="roomAvailable" tier="primary" :loading="proposing" data-test="send-to-cosigners" @click="sendToCosigners()">
+              <v-icon size="small" start aria-hidden="true">mdi-send-outline</v-icon>{{ $t('gerovault.proposals.send.action') }}
             </GButton>
           </div>
         </section>
@@ -145,7 +166,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type { Cardano } from '@cardano-sdk/core';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -155,7 +176,10 @@ import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
-import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
+import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
+import { proposalErrorText } from '@/modules/gerovault/proposals/proposalModel';
 import { buildVaultSpend, parseAdaAmount, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
 import { bundleFileName, createUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { errorText, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
@@ -166,7 +190,7 @@ import { signerSupport } from '@/modules/gerovault/spend/signer';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
-import { addSignature, signingProgress, verifyWitnessFile } from '@/modules/gerovault/spend/witnesses';
+import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
@@ -178,6 +202,8 @@ interface TokenDraft { id: number; unit: string; quantity: string }
 interface RecipientDraft { id: number; address: string; ada: string; tokens: TokenDraft[] }
 
 const route = useRoute();
+const router = useRouter();
+const proposals = useProposalClient();
 const { t } = useTranslation();
 const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
 const { load, wallet, walletId, currentSlot, protocolParameters } = useVaultSpend(vaultId);
@@ -342,6 +368,47 @@ function saveBundle(): void {
   if (active) saveTextFile(bundleFileName(active.bundle), signingFileText(active.bundle));
 }
 
+// The vault's room on gero-sync, when every owner has a linked device: the proposal goes to their devices.
+const roomAvailable = ref(false);
+const memo = ref('');
+const proposing = ref(false);
+const proposeError = ref<string | null>(null);
+
+async function checkRoom(): Promise<void> {
+  const current = ready.value;
+  const id = walletId.value;
+  roomAvailable.value = false;
+  if (!current || id === null) return;
+  try {
+    roomAvailable.value = (await proposals.list(id, current.context.vaultId)).room.available;
+  } catch {
+    // No room known: the signing file is the way.
+  }
+}
+
+async function sendToCosigners(): Promise<void> {
+  const key = sessionKey.value;
+  const current = ready.value;
+  const active = session.value;
+  const id = walletId.value;
+  if (!key || !current || !active || id === null || proposing.value) return;
+  proposing.value = true;
+  proposeError.value = null;
+  try {
+    // This wallet's signature goes with the proposal, as the witness file a co-owner would import.
+    const own = active.collection.signatures.find(s => s.signer.credential === current.context.self.credential);
+    const witnessFile = own ? signingFileText(createWitnessFile(active.bundle, own.signer, [own.witness])) : undefined;
+    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(witnessFile ? { witnessFile } : {}) });
+    clearSpendSession(key);
+    memo.value = '';
+    await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: current.context.vaultId, proposalId: proposed.proposalId } });
+  } catch (error) {
+    proposeError.value = proposalErrorText(error, t);
+  } finally {
+    proposing.value = false;
+  }
+}
+
 function discard(): void {
   if (sessionKey.value) clearSpendSession(sessionKey.value);
   review.value = null;
@@ -352,6 +419,7 @@ watch(ready, current => {
   if (!current) return;
   void loadUtxos();
   void refreshReview();
+  void checkRoom();
 }, { immediate: true });
 </script>
 

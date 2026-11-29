@@ -171,7 +171,7 @@ const pushOn = computed(() => !!notifySettingsStore.device()?.browserEnabled);
 const ICONS: Record<string, string> = {
   funds: 'mdi-arrow-down-circle-outline', staking: 'mdi-chart-timeline-variant', swap: 'mdi-swap-horizontal',
   remoteSigning: 'mdi-cellphone-link', adam: 'mdi-robot-outline', governance: 'mdi-vote-outline', system: 'mdi-bell-outline',
-  vault_invite: 'mdi-shield-account-outline',
+  vault_invite: 'mdi-shield-account-outline', vault_proposal: 'mdi-file-sign',
 };
 
 /** The opened invitation a vault push led to (`x.ref`, set by the worker after it opened it). */

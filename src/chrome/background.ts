@@ -74,10 +74,14 @@ import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
 import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport } from '@/services/notify/notifyBackground';
-import { createVaultInviteBackground } from '@/services/vaultInvites/vaultInviteBackground';
+import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
+import { createVaultProposalBackground } from '@/services/vaultProposals/vaultProposalBackground';
+import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks';
+import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
+import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -114,7 +118,7 @@ import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
 import { gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
-import { slotOnNetwork } from '@/modules/gerovault/spend/signBundleFlow';
+import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 // Static, deliberately. The background is bundled as ONE iife
@@ -861,7 +865,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   } else {
     // notify-reassert (daily) and notify-retry (after a long Retry-After). The same beat sends again
     // whatever a vault's device binding exchange still owes (services/vaultInvites).
-    if (onNotifyAlarm(alarm.name)) void vaultInviteHooks.resume().catch(() => undefined);
+    if (onNotifyAlarm(alarm.name)) {
+      void vaultInviteHooks.resume().catch(() => undefined);
+      // And every vault room is joined and read again (services/vaultProposals).
+      void vaultProposalHooks.resume().catch(() => undefined);
+    }
   }
 });
 
@@ -3080,7 +3088,8 @@ app.addToOptions(MessageTypes.GEROVAULT_DERIVE_ACCOUNT_KEY, gerovaultDeriveAccou
   };
 }));
 
-app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(async () => {
+// The same dependencies sign a proposal that came through a vault room (services/vaultProposals).
+const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
   const { decryptPrivateKey } = await import('@/shared/utils/crypto');
   const walletBg = walletManager.getWallet();
   return {
@@ -3096,7 +3105,8 @@ app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBun
       return tip && !isBitcoinTip(tip) ? slotOnNetwork(network, Number(tip.slot), Date.now()) : null;
     },
   };
-}));
+};
+app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
 
 // GeroVault cosigner invitations (services/vaultInvites): the device invite key, gero-sync's
 // invitation routes, and this wallet's vault key behind its credential, all in the worker. Pages
@@ -3119,6 +3129,26 @@ const vaultInvites = createVaultInviteBackground({
 for (const method of VAULT_INVITE_MESSAGES) app.addToOptions(method, vaultInviteHandler(method, vaultInvites));
 // A worker restart must not lose a setup state or a binding that was still to be sent.
 void vaultInviteHooks.resume().catch(() => undefined);
+
+// GeroVault proposals (services/vaultProposals): this device's side of every vault room on
+// gero-sync. Frames are checked and opened here with the device's own keys; pages get views
+// without a room token or a content key. Never log request.data (spending password).
+const vaultProposals = createVaultProposalBackground({
+  transport: vaultInviteTransport,
+  kv: privateInviteKv,
+  inviteRecords,
+  walletIds: async () => {
+    const { getAllWallets } = await import('@/db/gero-db');
+    return (Object.values((await getAllWallets()) ?? {}) as { id?: unknown }[]).map(wallet => wallet.id).filter((id): id is number => typeof id === 'number');
+  },
+  vaults: vaultStore,
+  manifestVerified: async (walletId, vaultId) => (await vaultInvites()).fundingVerifiedFor({ walletId, vaultId }),
+  signBundle: async (input) => signVaultBundleFlow(input, await vaultSignDeps()),
+  log: (message) => debugLog('🔐', message),
+});
+for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
+// A worker start joins and reads every vault room, and sends what a proposal still owes.
+void vaultProposalHooks.resume().catch(() => undefined);
 
 app.addToOptions(MessageTypes.REFRESH_LOGGED_WALLET_SECRET, async (request, sendResponse) => {
   try {

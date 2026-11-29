@@ -27,6 +27,7 @@ import { announcementEventTag, createAnnouncementStore, type StoredAnnouncement 
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { registrationInviteKey } from '@/services/vaultInvites/vaultInviteBackground';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
+import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks';
 import type { InviteTransport } from '@/services/vaultInvites/inviteApi';
 import { createNotifyClient, DEFAULT_NOTIFY_API_URL } from './notifyClient';
 import { alertsOn } from './notifyLinks';
@@ -346,6 +347,7 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   presentToPages,
   announcement: (aid, kind) => announcementHooks.forPush(aid, kind),
   vaultInvite: (t, setupId) => vaultInviteHooks.forPush(t, setupId),
+  vaultProposal: (roomId, seq) => vaultProposalHooks.forPush(roomId, seq),
   locale: storedLocale,
   tokenInfo: storedTokenInfo,
   walletName: storedWalletName,

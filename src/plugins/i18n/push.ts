@@ -32,6 +32,10 @@ export type PushStringKey =
   | 'PUSH_VAULT_INVITE_TITLE' | 'PUSH_VAULT_INVITE_BODY' | 'PUSH_VAULT_INVITE_NAMED'
   | 'PUSH_VAULT_RESPONSE_TITLE' | 'PUSH_VAULT_RESPONSE_BODY' | 'PUSH_VAULT_JOINED' | 'PUSH_VAULT_DECLINED'
   | 'PUSH_VAULT_LINKED' | 'PUSH_VAULT_SETUP_STATE_TITLE' | 'PUSH_VAULT_SETUP_STATE_BODY' | 'PUSH_VAULT_SETUP_APPROVE' | 'PUSH_VAULT_SETUP_READY'
+  // GeroVault proposals: the worker pulls the vault room and opens what moved first; the plain line
+  // is shown when it could not. `{name}` and `{vault}` fall back to the two words below.
+  | 'PUSH_VAULT_PROPOSAL_TITLE' | 'PUSH_VAULT_PROPOSAL_BODY' | 'PUSH_VAULT_PROPOSAL_NEW' | 'PUSH_VAULT_PROPOSAL_SIGNED' | 'PUSH_VAULT_PROPOSAL_READY'
+  | 'PUSH_VAULT_PROPOSAL_SENT' | 'PUSH_VAULT_PROPOSAL_REJECTED' | 'PUSH_VAULT_PROPOSAL_CANCELLED' | 'PUSH_VAULT_PROPOSAL_COOWNER' | 'PUSH_VAULT_PROPOSAL_VAULT'
   | 'PUSH_AMOUNT_ADA' | 'PUSH_AMOUNT_OTHER_ONE' | 'PUSH_AMOUNT_OTHER' | 'PUSH_AMOUNT_JOIN'
   | 'PUSH_TOAST_VIEW' | 'PUSH_TOAST_DISMISS';
 
@@ -92,6 +96,16 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_SETUP_STATE_BODY: 'A vault you joined has an update',
     PUSH_VAULT_SETUP_APPROVE: 'Link this device to {vault} to finish joining',
     PUSH_VAULT_SETUP_READY: '{vault} is ready on this device',
+    PUSH_VAULT_PROPOSAL_TITLE: 'Vault proposal',
+    PUSH_VAULT_PROPOSAL_BODY: 'A vault has a new proposal',
+    PUSH_VAULT_PROPOSAL_NEW: '{name} proposed a payment from {vault}',
+    PUSH_VAULT_PROPOSAL_SIGNED: '{name} signed a payment from {vault}',
+    PUSH_VAULT_PROPOSAL_READY: 'A payment from {vault} has enough signatures and can be sent',
+    PUSH_VAULT_PROPOSAL_SENT: 'A payment from {vault} was sent',
+    PUSH_VAULT_PROPOSAL_REJECTED: '{name} rejected a payment from {vault}',
+    PUSH_VAULT_PROPOSAL_CANCELLED: '{name} cancelled a payment from {vault}',
+    PUSH_VAULT_PROPOSAL_COOWNER: 'A co-owner',
+    PUSH_VAULT_PROPOSAL_VAULT: 'your vault',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 other token',
     PUSH_AMOUNT_OTHER: '{n} other tokens',
@@ -155,6 +169,16 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_SETUP_STATE_BODY: 'Ein Tresor, dem du beigetreten bist, hat Neuigkeiten',
     PUSH_VAULT_SETUP_APPROVE: 'Verknüpfe dieses Gerät mit {vault}, um den Beitritt abzuschließen',
     PUSH_VAULT_SETUP_READY: '{vault} ist auf diesem Gerät bereit',
+    PUSH_VAULT_PROPOSAL_TITLE: 'Tresor-Vorschlag',
+    PUSH_VAULT_PROPOSAL_BODY: 'Ein Tresor hat einen neuen Vorschlag',
+    PUSH_VAULT_PROPOSAL_NEW: '{name} schlägt eine Zahlung aus {vault} vor',
+    PUSH_VAULT_PROPOSAL_SIGNED: '{name} hat eine Zahlung aus {vault} signiert',
+    PUSH_VAULT_PROPOSAL_READY: 'Eine Zahlung aus {vault} hat genug Signaturen und kann gesendet werden',
+    PUSH_VAULT_PROPOSAL_SENT: 'Eine Zahlung aus {vault} wurde gesendet',
+    PUSH_VAULT_PROPOSAL_REJECTED: '{name} hat eine Zahlung aus {vault} abgelehnt',
+    PUSH_VAULT_PROPOSAL_CANCELLED: '{name} hat eine Zahlung aus {vault} abgebrochen',
+    PUSH_VAULT_PROPOSAL_COOWNER: 'Ein Miteigentümer',
+    PUSH_VAULT_PROPOSAL_VAULT: 'deinem Tresor',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 weiterer Token',
     PUSH_AMOUNT_OTHER: '{n} weitere Token',
@@ -218,6 +242,16 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_SETUP_STATE_BODY: 'Una bóveda a la que te uniste tiene novedades',
     PUSH_VAULT_SETUP_APPROVE: 'Vincula este dispositivo con {vault} para terminar de unirte',
     PUSH_VAULT_SETUP_READY: '{vault} está lista en este dispositivo',
+    PUSH_VAULT_PROPOSAL_TITLE: 'Propuesta de bóveda',
+    PUSH_VAULT_PROPOSAL_BODY: 'Una bóveda tiene una propuesta nueva',
+    PUSH_VAULT_PROPOSAL_NEW: '{name} propuso un pago desde {vault}',
+    PUSH_VAULT_PROPOSAL_SIGNED: '{name} firmó un pago desde {vault}',
+    PUSH_VAULT_PROPOSAL_READY: 'Un pago desde {vault} ya tiene las firmas necesarias y se puede enviar',
+    PUSH_VAULT_PROPOSAL_SENT: 'Se envió un pago desde {vault}',
+    PUSH_VAULT_PROPOSAL_REJECTED: '{name} rechazó un pago desde {vault}',
+    PUSH_VAULT_PROPOSAL_CANCELLED: '{name} canceló un pago desde {vault}',
+    PUSH_VAULT_PROPOSAL_COOWNER: 'Un copropietario',
+    PUSH_VAULT_PROPOSAL_VAULT: 'tu bóveda',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 token más',
     PUSH_AMOUNT_OTHER: '{n} tokens más',

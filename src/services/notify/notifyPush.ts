@@ -37,6 +37,24 @@ export type VaultPushLookup =
   /** An invitation from an address this device blocked: nothing about it is shown or listed. */
   | { readonly kind: 'blocked' };
 
+/**
+ * What a `vault_proposal` push pointed at, once the worker pulled the room and opened what moved
+ * (`proposalService.forPush`): who did what to which proposal of which vault.
+ */
+export interface VaultProposalPushLookup {
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled';
+  readonly vaultId: string;
+  readonly proposalId: string;
+  /** The vault's local name, or empty. */
+  readonly vault: string;
+  /** The label of the owner who acted (a claim), or empty. */
+  readonly who: string;
+  readonly needsMe: boolean;
+}
+
+/** The push type of GeroVault proposals (`gerovault/proposals/PROTOCOL.md` 5.6). */
+export const VAULT_PROPOSAL_PUSH_TYPE = 'vault_proposal';
+
 /** The two push types of GeroVault invitations (`gerovault/invite/PROTOCOL.md` 7.8). */
 export const VAULT_PUSH_TYPES: readonly string[] = ['vault_invite', 'vault_response', 'vault_setup_state'];
 
@@ -74,6 +92,11 @@ export interface NotifyPushDeps {
    * what. Absent, failing or null: the generic line ("You have a vault invitation").
    */
   vaultInvite?: (t: string, setupId: string) => Promise<VaultPushLookup | null>;
+  /**
+   * Pull the room a `vault_proposal` push names (`roomId`, `seq`) and say what changed. Absent,
+   * failing or null: the generic line ("A vault has a new proposal").
+   */
+  vaultProposal?: (roomId: string, seq: number) => Promise<VaultProposalPushLookup | null>;
   iconUrl: string;
   now?: () => number;
   log?: (message: string) => void;
@@ -208,11 +231,64 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     return { title, body, tag, requireInteraction: needsYou, timestamp, data, route, unknownWalletTag: null };
   }
 
+  /**
+   * A GeroVault proposal push (t = vault_proposal). Its payload is a pointer (`roomId`, `seq`, no
+   * text, and nothing that names the vault): the worker pulls the room, checks and opens what
+   * moved, and the words come from that, else the fixed line. A proposal that waits for this
+   * device's owner is a "Needs you" row.
+   */
+  async function handleVaultProposalPush(p: PushPayload, raw: string | null): Promise<RenderedPush> {
+    const strings = pushStrings[pushLocale(await deps.locale())];
+    let roomId: string | null = null;
+    let seq = 0;
+    try {
+      const value = JSON.parse(raw ?? 'null') as { roomId?: unknown; seq?: unknown } | null;
+      roomId = typeof value?.roomId === 'string' && /^[0-9a-f]{32}$/.test(value.roomId) ? value.roomId : null;
+      seq = typeof value?.seq === 'number' && Number.isSafeInteger(value.seq) && value.seq >= 0 ? value.seq : 0;
+    } catch { roomId = null; }
+    let found: VaultProposalPushLookup | null = null;
+    if (roomId && deps.vaultProposal) {
+      try { found = await deps.vaultProposal(roomId, seq); } catch (e) { log(`vault proposal lookup failed: ${String(e)}`); }
+    }
+    const title = strings.PUSH_VAULT_PROPOSAL_TITLE;
+    let body = strings.PUSH_VAULT_PROPOSAL_BODY;
+    if (found) {
+      const template = found.kind === 'proposed' ? strings.PUSH_VAULT_PROPOSAL_NEW
+        : found.kind === 'signed' ? strings.PUSH_VAULT_PROPOSAL_SIGNED
+          : found.kind === 'ready' ? strings.PUSH_VAULT_PROPOSAL_READY
+            : found.kind === 'submitted' ? strings.PUSH_VAULT_PROPOSAL_SENT
+              : found.kind === 'rejected' ? strings.PUSH_VAULT_PROPOSAL_REJECTED
+                : strings.PUSH_VAULT_PROPOSAL_CANCELLED;
+      // Both names are claims (a participant label, a local vault name): shown through displayLabel.
+      body = template
+        .replace('{name}', found.who ? displayLabel(found.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+        .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
+    }
+    const x = found ? { vaultId: found.vaultId, proposalId: found.proposalId } : {};
+    const route = routeFor('vault', x, true);
+    const tag = p.e;
+    const timestamp = p.ts || now();
+    const needsYou = found?.needsMe === true;
+    const data: NotificationData = { v: p.v, t: p.t, c: p.c || VAULT_PROPOSAL_PUSH_TYPE, w: '', e: tag, d: 'vault', x, walletId: null, degraded: found ? 'none' : 'generic' };
+    await deps.store.markSeen(tag, now());
+    await deps.store.addInbox({ e: tag, t: p.t, c: data.c, d: 'vault', x, walletId: null, walletName: null, title, body, ts: timestamp, readAt: null, needsYou });
+    let presented = false;
+    try {
+      presented = await deps.presentToPages({ e: tag, title, body, route, walletId: null });
+    } catch (e) { log(`NOTIFY_PRESENT failed: ${String(e)}`); }
+    if (!presented) {
+      await deps.showNotification(title, { body, icon: deps.iconUrl, tag, silent: false, renotify: false, requireInteraction: needsYou, timestamp, data });
+    }
+    log(`vault proposal push shown: opened=${found !== null} inPage=${presented}`);
+    return { title, body, tag, requireInteraction: needsYou, timestamp, data, route, unknownWalletTag: null };
+  }
+
   return {
     async handlePush(text) {
       const parsed = parsePushPayload(text ?? '');
       if (parsed.ok && parsed.payload.t === 'announcement') return handleAnnouncementPush(parsed.payload);
       if (parsed.ok && VAULT_PUSH_TYPES.includes(parsed.payload.t)) return handleVaultPush(parsed.payload, text);
+      if (parsed.ok && parsed.payload.t === VAULT_PROPOSAL_PUSH_TYPE) return handleVaultProposalPush(parsed.payload, text);
       const wallet = parsed.ok ? await walletFor(parsed.payload.w) : null;
       const rendered = renderPush({ parsed, wallet, locale: await deps.locale(), now: now(), tokenInfo: deps.tokenInfo });
       if (rendered.unknownWalletTag) {

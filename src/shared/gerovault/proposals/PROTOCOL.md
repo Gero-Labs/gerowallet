@@ -191,18 +191,23 @@ Body limit for these routes: **98,304 bytes**. Behind the switch `NOTIFY_VAULT_R
 
 Body `{ "roomToken": hex32 }`. `roomId` must equal `hex(SHA-256("gero-vault/v1|room-id|" ||
 token)[0:16])` (else `invalid_field: roomToken`). Creates the room on first use (stores
-`SHA-256(token)`), adds the caller. Idempotent. 200 `{ roomId, lastSeq, serverTime }`.
+`SHA-256(token)`), adds the caller. Idempotent. 200 `{ roomId, lastSeq, createdAt, serverTime }`.
+`createdAt` is when the room row was created (ms). A room that lost every member is deleted
+(5.2); joined again later it is a NEW room: another `createdAt`, and `seq` starts again at 1. A
+device stores `createdAt` beside its cursor and, when it differs, starts its cursor again at 0 (it
+does not rely on `lastSeq < cursor` alone). Its accepted nonces stay, so nothing is taken twice.
 Limits: 64 members per room (`limit_exceeded`, `details.limit = "membersPerRoom"`), 200 rooms per
 device (`"roomsPerDevice"`).
 
 ### 5.2 `DELETE /vault-rooms/{roomId}/member`
 
-Removes the caller. 204. A room with no member is deleted with its items.
+Removes the caller. Always 204 (a caller that was no member, or a room that is gone, too). A room
+with no member is deleted with its items.
 
 ### 5.3 `GET /vault-rooms`
 
-The caller's rooms: `{ rooms: [{ roomId, lastSeq }], serverTime }`. A device compares `lastSeq`
-with its cursors and pulls only what moved.
+The caller's rooms: `{ rooms: [{ roomId, lastSeq, createdAt }], serverTime }`. A device compares
+`createdAt` with the one it stored (5.1) and `lastSeq` with its cursors, and pulls only what moved.
 
 ### 5.4 `POST /vault-rooms/{roomId}/items`
 
@@ -217,13 +222,17 @@ frame. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `c
 
 Members only. Items with a larger `seq`, in order:
 `{ items: [{ seq, proposalId, kind, frame, createdAt }], more: bool, serverTime }`, at most 100
-items or 1,048,576 bytes of frames per page (at least one item). `{seq}` is a decimal ≥ 0. The
-sender of an item is not given (the frame names its device).
+items or 1,048,576 bytes of frames per page (at least one item). `{seq}` is a canonical decimal
+≥ 0 (no leading zeros). The sender of an item is not given (the frame names its device).
 
 ### 5.6 Push
 
-Category **`vault_proposal`**, on by default, switchable per device. One type `t: "vault_proposal"`
-to each member device except the sender, with only `roomId` and `seq` beside the standard envelope.
+Category **`vault_proposal`**. Joining the room is the opt-in: there is no per-device switch for
+this category. One type `t: "vault_proposal"` to each member device except the sender, with only
+`roomId` and `seq` beside the standard envelope. **No push for a `chunk` item**; every other kind
+pushes, and the pushes of one room are coalesced to the newest `seq`. So a proposer posts the
+`freeze`, then the chunks, then its own `sign`; a receiver that pulls on the `freeze` push before
+the chunks are complete keeps the partial proposal and finishes it on the next pull.
 `e = hex(SHA-256("vault_proposal|" + roomId))[0:32]` (one notification per room), `exp` = now + 7
 days. Clients pull and decrypt before showing text, else the generic line ("A vault has a new
 proposal").
@@ -233,6 +242,10 @@ proposal").
 - Rate limits: 300 items per device per hour, 3,000 items per room per day, 64 MiB of frames per
   room (`rate_limited` with `Retry-After`; storage: `limit_exceeded`, `"bytesPerRoom"`). Counted
   as in the vault-invite limits: only a request that is taken uses the allowance.
+- gero-sync's per-address limit (120 requests per 10 minutes) also applies to the room routes. A
+  client paces its uploads: on a 429 it honours `Retry-After` and goes on from the frame it
+  stopped at (it never starts the proposal again), and shows the upload as in progress meanwhile.
+  A typical proposal is one or a few chunks; a 4 MiB one is about 90 posts.
 - A proposal's items are deleted 30 days after its last item, and at most 45 days after its
   `freeze`. Rooms with no member are deleted with their items.
 
