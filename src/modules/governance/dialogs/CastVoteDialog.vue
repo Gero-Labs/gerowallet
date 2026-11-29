@@ -5,7 +5,7 @@
     :title="t(isAnswer ? 'governance.holderTitle' : 'governance.castVote')"
     icon="mdi-vote-outline"
     :loading="loading || building"
-    :min-height="360"
+    :min-height="CAST_VOTE_MIN_HEIGHT"
     :width="560"
     :subtitle="t(isAnswer ? 'governance.holderSubtitle' : 'governance.castVoteSubtitle')"
     :persistent="false"
@@ -67,6 +67,8 @@
           <span class="t-caption">{{ buildError }}</span>
         </div>
 
+        <!-- Above the button, so the button keeps its place at the foot while the check runs. -->
+        <p v-if="building" class="t-caption cast-vote__hint cast-vote__hint--center">{{ t('governance.checkingActions') }}</p>
         <div class="cast-vote__cta">
           <GButton
             tier="primary"
@@ -77,7 +79,6 @@
             {{ t(isAnswer ? 'governance.reviewAnswers' : 'governance.reviewVote') }}
           </GButton>
         </div>
-        <p v-if="building" class="t-caption cast-vote__hint cast-vote__hint--center">{{ t('governance.checkingActions') }}</p>
       </template>
 
       <!-- Phase 2: what you are about to sign, then the shared auth path. -->
@@ -177,6 +178,7 @@
 import { ref, shallowRef, computed, toRefs, watch, type PropType } from 'vue';
 import { Cardano } from '@cardano-sdk/core';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogMinHeight } from '@/shared/dialogs/stepDialogHeight';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -214,6 +216,10 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'submitted']);
+
+/** Choosing with an error under the choices is the tallest state: signing takes its height, so
+ *  the dialog keeps one size and Review vote becomes Sign & Vote in the same place. */
+const CAST_VOTE_MIN_HEIGHT = stepDialogMinHeight(440);
 
 const { loggedWallet, transactions: txs, keys } = toRefs(walletStore);
 
@@ -458,6 +464,11 @@ watch(
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
+}
+/* Both phases end at the card's foot: Review vote, then the password and Sign & Vote. */
+.cast-vote__cta,
+.cast-vote__auth {
+  margin-top: auto;
 }
 .cast-vote__banner {
   @include g-glass-tier(false);

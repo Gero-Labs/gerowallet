@@ -6,7 +6,7 @@
     :subtitle="t('bitcoin.sendSubtitle', { currency: ticker })"
     :img="assts.sendSvg"
     img-color="var(--g-text-1)"
-    :min-height="0"
+    :min-height="BTC_SEND_MIN_HEIGHT"
     :scrollable="true"
     :loading="loading"
     :persistent="true"
@@ -258,6 +258,7 @@ import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogMinHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import assts from '@/utils/assets';
 import networks from '@/utils/networks';
@@ -280,6 +281,10 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void;
   (e: 'success', txId: string): void;
 }>();
+
+/** The fee step with the fallback-rates warning is the tallest: every step takes its height, so
+ *  the dialog keeps one size and Back / Continue / Send stay put. */
+const BTC_SEND_MIN_HEIGHT = stepDialogMinHeight(700);
 
 const ticker = computed(() =>
   networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network)
@@ -880,7 +885,9 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 }
 
 /* ── Navigation ─────────────────────────────────────────── */
+/* At the card's foot on every step (the card has its tallest step's min-height). */
 .btc-send__nav {
+  margin-top: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;

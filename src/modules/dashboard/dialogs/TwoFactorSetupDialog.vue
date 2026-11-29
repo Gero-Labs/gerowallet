@@ -7,8 +7,7 @@
     :subtitle="dialogSubtitle"
     :loading="loading"
     :width="600"
-    :height="600"
-    :minHeight="400"
+    :min-height="TWO_FACTOR_MIN_HEIGHT"
     @close="handleCancel"
     scrollable
   >
@@ -212,6 +211,7 @@ import {
 } from '@/shared/utils/security';
 import QRCodeStyling from 'qr-code-styling';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogMinHeight } from '@/shared/dialogs/stepDialogHeight';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 
@@ -227,6 +227,11 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void;
   (e: 'updated'): void;
 }>();
+
+/** The QR step with an error under it is the tallest: every step takes its height, so the dialog
+ *  keeps one size, Back and Next stay put, and nothing inside scrolls (a 600px cap used to clip
+ *  any step with an error and give it a scrollbar of its own). */
+const TWO_FACTOR_MIN_HEIGHT = stepDialogMinHeight(660);
 
 // Access Vue instance for $t
 const vmProxy = getCurrentInstance()!.proxy as unknown as { $t: (key: string) => string };

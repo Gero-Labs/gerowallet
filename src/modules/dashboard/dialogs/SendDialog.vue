@@ -12,7 +12,7 @@
     @close="resetState(); emit('close')"
     :title="t('wallet.quickSend')"
     :loading="txSignLoading"
-    :min-height="0"
+    :min-height="SEND_DIALOG_MIN_HEIGHT"
     :subtitle="t('wallet.quickSendSubtitle', { currency: nativeTicker })"
     :persistent="false"
     :img="assets.sendSvg"
@@ -312,6 +312,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'v
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogMinHeight } from '@/shared/dialogs/stepDialogHeight';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CustomStepper from '@/shared/components/CustomStepper.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
@@ -371,6 +372,10 @@ const props = defineProps({
   isOpen: { type: Boolean, required: true },
 });
 const emit = defineEmits(['close']);
+
+/** The Summary step with a password field is the tallest: Recipients takes its height, so the
+ *  dialog keeps one size and Continue becomes Sign in the same place. */
+const SEND_DIALOG_MIN_HEIGHT = stepDialogMinHeight(580);
 
 const { t, tc } = useTranslation();
 
@@ -1819,8 +1824,9 @@ onMounted(() => {
 </script>
 <style scoped>
 /* ─── Content area ───
-   No height of its own: the dialog grows with its content up to the window, and only a
-   window too short for it makes this area scroll. What only some sends need (a sweep's plan,
+   Takes the card's free space (the card has its tallest step's min-height), so the actions
+   stay at the foot on both steps. More recipients grow the dialog up to the window, and only
+   a window too short for it makes this area scroll. What only some sends need (a sweep's plan,
    the note on what Max leaves behind) sits in a drawer beside the dialog instead. */
 .send-dialog-content {
   z-index: 1;

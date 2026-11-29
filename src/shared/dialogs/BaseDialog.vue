@@ -154,8 +154,10 @@ const props = defineProps({
     type: [Number, String],
     default: 800
   },
+  /** The card's min-height: pixels, or a CSS length such as 'min(580px, 100vh - 48px)'. A
+   *  multi-step dialog sets it to its tallest step, so it keeps one size from step to step. */
   minHeight: {
-    type: Number,
+    type: [Number, String],
     default: 800
   },
   /** Token widths. `width` still wins when passed, for the transition. */
