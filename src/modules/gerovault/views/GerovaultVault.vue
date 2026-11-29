@@ -336,7 +336,8 @@ async function accept(): Promise<void> {
 .gerovault-vault__summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  align-items: start;
+  /* Every card takes the row's height, so the row reads as one band. */
+  align-items: stretch;
   gap: var(--g-s-4);
 }
 </style>

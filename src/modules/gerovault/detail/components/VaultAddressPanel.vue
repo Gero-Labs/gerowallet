@@ -39,6 +39,7 @@ const qrOpen = ref(false);
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-2);
+  min-height: var(--g-btn-h-compact);
 }
 .vault-address__head h2 {
   margin: 0;

@@ -51,6 +51,12 @@ const to = computed(() => ({ name: GEROVAULT_TAB_ROUTES.history, params: { vault
 .vault-last__when {
   color: var(--g-text-2);
 }
+/* Same head height as the address card, whose head holds a compact button. */
+.vault-last__title {
+  display: flex;
+  align-items: center;
+  min-height: var(--g-btn-h-compact);
+}
 .vault-last__what {
   color: var(--g-text-1);
   overflow-wrap: anywhere;

@@ -72,6 +72,8 @@ defineEmits<{ (e: 'retry'): void }>();
   display: flex;
   align-items: center;
   gap: var(--g-s-1);
+  /* Same head height as the address card, whose head holds a compact button. */
+  min-height: var(--g-btn-h-compact);
 }
 .vault-balance__head h2,
 .vault-balance p {
