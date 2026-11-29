@@ -3454,6 +3454,7 @@ export default {
   'gerovault.invite.link.waitingOwners': 'Este dispositivo está vinculado. Faltan los dispositivos de los demás propietarios.',
   'gerovault.invite.verify.titleOwners': 'Verifica a los propietarios de {vault}',
   'gerovault.invite.verify.ownersIntro': 'Lee el número con cada propietario de {vault} en una llamada. Es el mismo número con todos.',
+  'gerovault.invite.verify.allVerified': 'Todos los propietarios están verificados. {vault} está guardada en este dispositivo.',
   'gerovault.invite.verify.ownerN': 'Propietario {n}',
   'gerovault.invite.time.agoDays': 'hace {n} d',
   'gerovault.invite.time.agoHours': 'hace {n} h',

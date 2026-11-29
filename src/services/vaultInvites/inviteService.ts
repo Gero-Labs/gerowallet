@@ -209,6 +209,12 @@ export interface AnsweringWallet {
   /** The invitation was addressed to this wallet's stake credential. */
   readonly addressed: boolean;
   readonly backedUp: boolean;
+  /**
+   * Why this wallet cannot join, known before anything is asked of the user: `wallet` when it already
+   * joined this setup, `device` when another wallet on this device joined or started it (one device
+   * holds one owner of a vault). The sheet says so instead of asking for a backup or a password.
+   */
+  readonly joined?: 'wallet' | 'device';
 }
 
 export interface ReceivedView {
@@ -559,7 +565,12 @@ export function createInviteService(deps: InviteServiceDeps) {
       const addressed = r.addressedTo !== undefined && credential === r.addressedTo;
       // A mailbox invitation is answered by the wallet it was sent to; a link by any wallet here.
       if (r.source === 'mailbox' && !addressed) continue;
-      out.push({ walletId: wallet.id, name: wallet.name, addressed, backedUp: await deps.wallets.backedUp(wallet.id).catch(() => false) });
+      const others = (await records.receivedAll()).filter(o => o.ref !== r.ref && o.setupId === r.setupId && o.join !== undefined && (o.state === 'accepted' || o.state === 'completed'));
+      const ownSetup = await records.setup(r.setupId);
+      const joined = others.some(o => o.join?.walletId === wallet.id) || ownSetup?.walletId === wallet.id
+        ? 'wallet' as const
+        : others.length > 0 || ownSetup !== undefined ? 'device' as const : undefined;
+      out.push({ walletId: wallet.id, name: wallet.name, addressed, backedUp: await deps.wallets.backedUp(wallet.id).catch(() => false), ...(joined ? { joined } : {}) });
     }
     return out;
   }

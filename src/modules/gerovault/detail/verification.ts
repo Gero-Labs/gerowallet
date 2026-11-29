@@ -103,6 +103,20 @@ export type VaultLinking = 'none' | 'locked' | 'waiting' | 'done';
 export type VaultLinkingReader = (record: VaultRecord) => Promise<VaultLinking>;
 export const noVaultLinking: VaultLinkingReader = async () => 'none';
 
+/**
+ * Asks the background once more when a request went unanswered. A service worker that is starting,
+ * or was just replaced, can drop the first message of a page; without a second try the vault screen
+ * showed the wrong deposit banner until it was reloaded (seen on preprod, 29 Nov 2026).
+ */
+export async function askAgain<T>(ask: () => Promise<T>, waitMs = 1500): Promise<T> {
+  try {
+    return await ask();
+  } catch {
+    await new Promise(resolve => setTimeout(resolve, waitMs));
+    return ask();
+  }
+}
+
 /** The funding gate for one vault. Never throws: a verifier that fails counts as not verified. */
 export async function fundingState(record: VaultRecord, verifier: FundingVerifier = noFundingVerifier): Promise<FundingState> {
   if (record.status !== 'accepted') return { verified: false, reason: 'CANDIDATE' };

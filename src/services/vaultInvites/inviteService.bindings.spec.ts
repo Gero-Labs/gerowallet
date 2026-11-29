@@ -489,7 +489,11 @@ describe('one device holds one owner of a vault', () => {
     const { invites } = await shared.service.refreshInvites();
     const forDana = invites.find(i => i.wallets.some(w => w.walletId === DANA))!;
     const forYuval = invites.find(i => i.wallets.some(w => w.walletId === YUVAL))!;
+    // Before anyone joined, nothing stands in either wallet's way.
+    expect(forYuval.wallets.find(w => w.walletId === YUVAL)?.joined).toBeUndefined();
     await shared.service.accept({ ref: forDana.ref, walletId: DANA, auth: RIGHT });
+    // The review sheet is told up front, so it never asks the second wallet for a backup or a password.
+    expect((await shared.service.getReceived({ ref: forYuval.ref })).wallets.find(w => w.walletId === YUVAL)?.joined).toBe('device');
 
     const sent = posts();
     await expect(shared.service.accept({ ref: forYuval.ref, walletId: YUVAL, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_ALREADY_JOINED' });

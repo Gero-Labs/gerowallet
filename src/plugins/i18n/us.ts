@@ -3518,6 +3518,7 @@ export default {
   'gerovault.invite.link.waitingOwners': 'This device is linked. Waiting for the other owners\' devices.',
   'gerovault.invite.verify.titleOwners': 'Verify the owners of {vault}',
   'gerovault.invite.verify.ownersIntro': 'Read the number with each owner of {vault} on a call. It is the same number with everyone.',
+  'gerovault.invite.verify.allVerified': 'Every owner is verified. {vault} is saved on this device.',
   'gerovault.invite.verify.ownerN': 'Owner {n}',
   'gerovault.invite.time.agoDays': '{n} d ago',
   'gerovault.invite.time.agoHours': '{n} h ago',

@@ -78,6 +78,10 @@
         <GNote v-else-if="!answering" icon="mdi-swap-horizontal" role="status" data-test="invite-switch-wallet">
           {{ $t('gerovault.invite.review.switchWallet', { names: invite.wallets.map(w => w.name).join(', ') }) }}
         </GNote>
+        <!-- Known before anything is asked: this wallet, or another one on this device, already holds a place in this vault. -->
+        <GNote v-else-if="answering.joined" tone="error" icon="mdi-alert-circle-outline" role="status" data-test="invite-already-joined">
+          {{ $t(inviteProblemKey(answering.joined === 'device' ? 'DEVICE_ALREADY_JOINED' : 'ALREADY_JOINED')) }}
+        </GNote>
         <template v-else>
           <div v-if="!answering.backedUp" class="invite-review__backup glass-tier" role="status" data-test="invite-backup-gate">
             <v-icon size="small" aria-hidden="true">mdi-shield-alert-outline</v-icon>
@@ -192,7 +196,7 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 const backupOpen = ref(false);
 
-const canJoin = computed(() => !busy.value && !!answering.value?.backedUp && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
+const canJoin = computed(() => !busy.value && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
 
 /** The header chip: time left while open, else the invitation's state. */
 const stateChip = computed(() => {

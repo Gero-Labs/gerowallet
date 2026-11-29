@@ -11,7 +11,7 @@ import { vaultNetworkOf, type VaultChainReader, type VaultStore } from '@/module
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { walletRoleKeysSource, type RoleKeysWallet, type VaultRoleKeysSource } from './roleKeys';
-import type { FundingVerifier, VaultLinkingReader } from './verification';
+import { askAgain, type FundingVerifier, type VaultLinkingReader } from './verification';
 
 // -------------------------------------------------------------------------------------------------
 // The vault store
@@ -105,7 +105,7 @@ export const walletFundingVerifier: FundingVerifier = async record => {
   try {
     // Loaded when first asked: the vault list needs none of the invitation client.
     const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
-    return (await inviteClient.fundingVerified(wallet.walletId, record.vaultId)) === true;
+    return (await askAgain(() => inviteClient.fundingVerified(wallet.walletId, record.vaultId))) === true;
   } catch {
     return false;
   }
@@ -123,7 +123,7 @@ export const walletVaultLinking: VaultLinkingReader = async record => {
   if (!wallet) return 'none';
   try {
     const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
-    const answer = await inviteClient.vaultLinking(wallet.walletId, record.vaultId);
+    const answer = await askAgain(() => inviteClient.vaultLinking(wallet.walletId, record.vaultId));
     return answer === 'waiting' || answer === 'done' || answer === 'locked' ? answer : 'none';
   } catch {
     return 'none';

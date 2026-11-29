@@ -3775,6 +3775,7 @@ export default {
   'gerovault.invite.link.waitingOwners': 'Dieses Gerät ist verknüpft. Die Geräte der anderen Eigentümer fehlen noch.',
   'gerovault.invite.verify.titleOwners': 'Die Eigentümer von {vault} prüfen',
   'gerovault.invite.verify.ownersIntro': 'Lesen Sie die Nummer mit jedem Eigentümer von {vault} in einem Anruf vor. Es ist mit allen dieselbe Nummer.',
+  'gerovault.invite.verify.allVerified': 'Jeder Eigentümer ist geprüft. {vault} ist auf diesem Gerät gespeichert.',
   'gerovault.invite.verify.ownerN': 'Eigentümer {n}',
   'gerovault.invite.time.agoDays': 'vor {n} T.',
   'gerovault.invite.time.agoHours': 'vor {n} Std.',

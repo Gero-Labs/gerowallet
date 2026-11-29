@@ -47,7 +47,7 @@
           />
         </template>
         <template v-else>
-          <p class="t-body-sm gvc-muted">{{ $t(allChecked ? 'gerovault.invite.verify.doneText' : 'gerovault.invite.verify.ownersIntro', { vault: vaultName }) }}</p>
+          <p class="t-body-sm gvc-muted">{{ $t(allChecked ? 'gerovault.invite.verify.allVerified' : 'gerovault.invite.verify.ownersIntro', { vault: vaultName }) }}</p>
           <ul class="joined-verify__owners" data-test="joined-verify-owners">
             <li v-for="o in others" :key="o.credential" class="glass-tier joined-verify__owner" :data-test="`joined-owner-${o.credential}`">
               <span class="t-body joined-verify__owner-name">{{ o.name ? displayLabel(o.name) : $t('gerovault.invite.verify.ownerN', { n: o.n }) }}</span>
