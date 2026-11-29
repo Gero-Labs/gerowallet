@@ -41,6 +41,7 @@ export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   INDEX_SPACE_EXHAUSTED: 'gerovault.create.own.problem.indexSpace',
   INVALID_HISTORY: 'gerovault.create.own.problem.history',
   STORE_UNAVAILABLE: 'gerovault.create.own.problem.store',
+  KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
 };
 
 export const COSIGNER_PROBLEM_KEYS: Readonly<Record<CosignerProblem, string>> = {
@@ -85,6 +86,8 @@ const SAVE_PROBLEM_KEYS: Readonly<Record<string, string>> = {
   VAULT_EXISTS: 'gerovault.create.saveProblem.exists',
   STORE_UNAVAILABLE: 'gerovault.create.saveProblem.store',
   INDEX_TAKEN: 'gerovault.create.saveProblem.indexTaken',
+  INDEX_TAKEN_ELSEWHERE: 'gerovault.create.saveProblem.indexTakenElsewhere',
+  KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
 };
 
 /** A store or library code from Save. Unknown codes show with the code itself. */

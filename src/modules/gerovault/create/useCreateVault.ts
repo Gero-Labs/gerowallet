@@ -38,6 +38,7 @@ import {
   type VerificationView,
 } from './createVault';
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
+import { VaultKeyGroupError, resolveSameKeyWalletIds, vaultsOfRecords } from './vaultKeyGroup';
 
 export const CREATE_STEPS = ['template', 'cosigners', 'verify'] as const;
 export type CreateStep = (typeof CREATE_STEPS)[number];
@@ -47,6 +48,12 @@ export interface CreateVaultDeps {
   /** `walletStore.loggedWallet.id`: the wallet whose vaults table keeps the vault. */
   readonly walletId: number;
   readonly network: VaultNetwork;
+  /**
+   * The other wallet records of the same CIP-1854 account key (`sameVaultKeyWalletIds` over the
+   * wallet list): the same recovery phrase stored twice. Their vaults take indexes too. Asked at
+   * unlock and again at save; a throw refuses both (`KEY_GROUP_UNAVAILABLE`). Absent: none.
+   */
+  readonly sameKeyWalletIds?: () => Promise<readonly number[]>;
   /** This wallet's CIP-1854 account key after its credential (`ownAccountKey.ts`). */
   readonly unlockAccountKey: (password: string) => Promise<MultisigAccountPublicKey>;
   /**
@@ -65,7 +72,13 @@ export interface CreateVaultDeps {
 export type AddressActivity = 'unknown' | 'checking' | 'none' | 'used' | 'unreadable';
 
 /** Why this wallet's keys could not be unlocked. */
-export type UnlockProblem = OwnAccountKeyErrorCode | 'TOO_MANY_PENDING' | 'INDEX_SPACE_EXHAUSTED' | 'INVALID_HISTORY' | 'STORE_UNAVAILABLE';
+export type UnlockProblem =
+  | OwnAccountKeyErrorCode
+  | 'TOO_MANY_PENDING'
+  | 'INDEX_SPACE_EXHAUSTED'
+  | 'INVALID_HISTORY'
+  | 'STORE_UNAVAILABLE'
+  | 'KEY_GROUP_UNAVAILABLE';
 
 export interface DraftRow extends CosignerDraft {
   /** A local key for lists. */
@@ -114,6 +127,14 @@ export function useCreateVault(deps: CreateVaultDeps) {
         records = await deps.store.list(deps.walletId);
       } catch {
         unlockProblem.value = 'STORE_UNAVAILABLE';
+        return;
+      }
+      // The same recovery phrase stored as another record derives the same vault keys.
+      try {
+        const others = (await resolveSameKeyWalletIds(deps.sameKeyWalletIds)).filter(id => id !== deps.walletId);
+        records = [...records, ...await vaultsOfRecords(deps.store, others)];
+      } catch (error) {
+        unlockProblem.value = error instanceof VaultKeyGroupError ? error.code : 'STORE_UNAVAILABLE';
         return;
       }
       const allocation = allocateOwnIndex(records);
@@ -289,7 +310,8 @@ export function useCreateVault(deps: CreateVaultDeps) {
     try {
       const state = manifestState.value;
       const input = candidateInput(vault.value, template.name, state?.ok ? state.manifest : undefined);
-      saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value);
+      const others = await resolveSameKeyWalletIds(deps.sameKeyWalletIds);
+      saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value, others);
       return saved.value;
     } catch (error) {
       saveProblem.value = codeOf(error) ?? 'UNKNOWN';
