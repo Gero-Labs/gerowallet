@@ -73,3 +73,13 @@ describe('the cosigner whose answer gero-sync refuses for the inviter\'s key', (
     expect(await codeOf(dana.service.decline({ ref: invite.ref }))).toBe('OWNER_UNREACHABLE');
   });
 });
+
+describe('gero-sync refusing a setup from a device with no invite key (invite_key_missing)', () => {
+  it('reads as DEVICE_NOT_READY, like the device check before it', async () => {
+    const adam = device('adam', [1]);
+    device('dana', [2]);
+    const setup = await startSetup(adam);
+    sync.failNext = { path: /\/vault-setups$/, error: new FakeSyncError(422, 'invite_key_missing') as never };
+    expect(await codeOf(adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') }))).toBe('DEVICE_NOT_READY');
+  });
+});

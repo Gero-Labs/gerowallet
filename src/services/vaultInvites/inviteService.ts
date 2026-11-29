@@ -264,6 +264,9 @@ function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
     }
     case 'limit_exceeded':
       return fail('LIMIT_EXCEEDED', { limit: error.details?.['limit'] });
+    case 'invite_key_missing':
+      // gero-sync holds no invite key for this device: no answer could reach it (gero-sync #143).
+      return fail('DEVICE_NOT_READY');
     case 'rate_limited':
       return fail('RATE_LIMITED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);
     case 'invalid_response':
