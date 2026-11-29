@@ -35,9 +35,11 @@
  */
 import type Dexie from 'dexie';
 import type { Table } from 'dexie';
-import { MIDNIGHT_VAULT_BUILDS, MIDNIGHT_VAULT_CIRCUITS, MIDNIGHT_VAULT_NETWORK_IDS } from '@/chains/midnight/vault/build';
+import { MIDNIGHT_VAULT_BUILDS, MIDNIGHT_VAULT_CIRCUITS } from '@/chains/midnight/vault/build';
 import { getDb } from '@/db/wallet-db';
 import { readLabel } from '@/shared/gerovault/labels';
+// The keys library's pure data module only, as the build loader takes its network list.
+import { MIDNIGHT_NETWORKS } from '@/shared/gerovault/midnight/keys/types';
 import {
   JUBJUB_IDENTITY_HEX,
   MIDNIGHT_APPROVAL_FILE_TYPE,
@@ -191,7 +193,7 @@ function isIndex(value: unknown): value is number {
 }
 
 function isNetwork(value: unknown): value is MidnightVaultNetwork {
-  return (MIDNIGHT_VAULT_NETWORK_IDS as readonly unknown[]).includes(value);
+  return (MIDNIGHT_NETWORKS as readonly unknown[]).includes(value);
 }
 
 function littleEndian(hex: string): bigint {
