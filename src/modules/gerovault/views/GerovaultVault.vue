@@ -24,6 +24,15 @@
       </div>
       <div class="gerovault-vault__actions">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
+        <GButton
+          v-if="canDeposit"
+          tier="secondary"
+          data-test="vault-deposit"
+          @click="deposit()"
+        >
+          <v-icon size="small" start aria-hidden="true">mdi-bank-transfer-in</v-icon>{{ $t('gerovault.detail.deposit') }}
+        </GButton>
         <GButton
           v-if="record && facts && record.status === 'accepted'"
           tier="primary"
@@ -135,6 +144,7 @@ import {
   type GerovaultTab,
 } from '@/modules/gerovault/gerovaultRoutes';
 import { walletStore } from '@/stores/walletStore';
+import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { createEligibility } from '@/modules/gerovault/create/eligibility';
 import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
@@ -165,6 +175,14 @@ const store = useGerovaultStore();
 const { state, record, facts, funding, linking, chain, reload, replace, walletId, checks } = provideVaultView(vaultId);
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
+/** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
+const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true);
+const { openSendDialog } = useQuickActionDialogs();
+function deposit(): void {
+  const address = facts.value?.addresses.base;
+  if (canDeposit.value && address) openSendDialog(address);
+}
+
 const fundingNote = computed(() => {
   const state = funding.value;
   const reason = state && state.verified === false ? state.reason : undefined;

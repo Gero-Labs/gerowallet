@@ -2944,6 +2944,7 @@ export default {
   'gerovault.detail.kindNative': 'Nativa',
   'gerovault.detail.thresholdChip': '{threshold}/{owners}',
   'gerovault.detail.spend': 'Gastar',
+  'gerovault.detail.deposit': 'Depositar',
   'gerovault.detail.noWallet': 'Abre una billetera de Cardano para ver sus bóvedas.',
   'gerovault.detail.notFound': 'Esta billetera no tiene esta bóveda.',
   'gerovault.detail.storeUnavailable': 'No se pudieron leer tus bóvedas en este dispositivo. No se cambió nada. Inténtalo de nuevo.',

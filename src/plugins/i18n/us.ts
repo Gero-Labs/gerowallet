@@ -3008,6 +3008,7 @@ export default {
   'gerovault.detail.kindNative': 'Native',
   'gerovault.detail.thresholdChip': '{threshold}/{owners}',
   'gerovault.detail.spend': 'Spend',
+  'gerovault.detail.deposit': 'Deposit',
   'gerovault.detail.noWallet': 'Open a Cardano wallet to see its vaults.',
   'gerovault.detail.notFound': 'This wallet does not hold this vault.',
   'gerovault.detail.storeUnavailable': 'Your vaults could not be read on this device. Nothing was changed. Try again.',

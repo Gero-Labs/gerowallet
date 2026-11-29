@@ -3265,6 +3265,7 @@ export default {
   'gerovault.detail.kindNative': 'Nativ',
   'gerovault.detail.thresholdChip': '{threshold}/{owners}',
   'gerovault.detail.spend': 'Ausgeben',
+  'gerovault.detail.deposit': 'Einzahlen',
   'gerovault.detail.noWallet': 'Öffnen Sie ein Cardano-Wallet, um seine Tresore zu sehen.',
   'gerovault.detail.notFound': 'Dieses Wallet hält diesen Tresor nicht.',
   'gerovault.detail.storeUnavailable': 'Ihre Tresore konnten auf diesem Gerät nicht gelesen werden. Nichts wurde geändert. Versuchen Sie es erneut.',

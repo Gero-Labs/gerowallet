@@ -1,8 +1,10 @@
 <template>
-  <!-- Addresses, ids and hashes in full: one mono face, groups of four, the ends emphasised so two
-       values that differ only in the middle still read differently. Never shortened. -->
+  <!-- Addresses, ids and hashes in full, never shortened, in one mono face with the ends emphasised
+       so two values that differ only in the middle still read differently. An address reads as one
+       string, as wallets show it (its prefix and last characters bold); ids and hashes in groups of four. -->
   <span class="chunked-value g-mono" :data-test="testid">
-    <template v-for="(part, i) in parts" :key="i">
+    <template v-if="plain"><b>{{ plain.head }}</b>{{ plain.middle }}<b>{{ plain.tail }}</b></template>
+    <template v-else v-for="(part, i) in parts" :key="i">
       <b v-if="i === 0 || i === parts.length - 1">{{ part }}</b><span v-else>{{ part }}</span>{{ i < parts.length - 1 ? ' ' : '' }}
     </template>
     <CopyButton v-if="copy" x-small :value="value" :label="copyLabel" class="chunked-value__copy" />
@@ -25,12 +27,18 @@ const props = withDefaults(defineProps<{
   testid?: string;
 }>(), { bech32: false, copy: false, copyLabel: undefined, testid: undefined });
 
-const parts = computed(() => {
-  if (!props.bech32) return chunk(props.value);
+/** The bold characters at the end of an address. */
+const TAIL = 6;
+
+/** A bech32 value (an address) split for display only: prefix through the `1`, the rest, its last characters. */
+const plain = computed(() => {
+  if (!props.bech32) return null;
   const at = props.value.lastIndexOf('1');
-  if (at <= 0) return chunk(props.value);
-  return [props.value.slice(0, at + 1), ...chunk(props.value.slice(at + 1))];
+  if (at <= 0 || props.value.length - (at + 1) <= TAIL) return null;
+  return { head: props.value.slice(0, at + 1), middle: props.value.slice(at + 1, -TAIL), tail: props.value.slice(-TAIL) };
 });
+
+const parts = computed(() => chunk(props.value));
 </script>
 
 <style scoped>
