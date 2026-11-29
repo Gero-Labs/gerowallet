@@ -56,4 +56,14 @@ describe('the balance tile', () => {
     expect(none.find('[data-test="vault-balance-asset-count"]').exists()).toBe(false);
     expect(none.find('[data-test="vault-balance-ada-only"]').exists()).toBe(true);
   });
+
+  it('shows the balance with two decimals, cut and never rounded up, and the exact figure only in Details', () => {
+    const exact = { lovelace: 184_220_519_999n, utxoCount: 4, assets: [], locked: [] } as unknown as VaultBalance;
+    const plain = mount(VaultBalancePanel, { props: { state: 'ready', balance: exact, detailsVisible: false }, global });
+    expect(plain.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"184,220.51"');
+    expect(plain.find('[data-test="vault-balance-exact"]').exists()).toBe(false);
+    const details = mount(VaultBalancePanel, { props: { state: 'ready', balance: exact, detailsVisible: true }, global });
+    expect(details.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"184,220.51"');
+    expect(details.get('[data-test="vault-balance-exact"]').text()).toContain('"amount":"184,220.519999"');
+  });
 });
