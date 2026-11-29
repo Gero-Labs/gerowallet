@@ -231,10 +231,14 @@ describe('one wallet, one slot', () => {
     // Nothing was sent and no second index is held.
     expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(1);
     expect((await dana.service.holds({ walletId: 2 })).held).toHaveLength(1);
-    // The unused code can still be declined, and another wallet of the device may join.
+    // Another wallet of the same device may not join either: one device holds one owner of a vault
+    // (its vault device key sits in one owner's binding; gero-sync answers 409 already_joined too).
     dana.wallets[4] = { ...dana.wallets[2], id: 4, name: 'Dana spare' };
     dana.backedUp.add(4);
-    expect((await dana.service.accept({ ref: byQr.ref, walletId: 4, auth: RIGHT })).state).toBe('accepted');
+    expect(await codeOf(dana.service.accept({ ref: byQr.ref, walletId: 4, auth: RIGHT }))).toBe('DEVICE_ALREADY_JOINED');
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(1);
+    // The unused code can still be declined.
+    expect((await dana.service.decline({ ref: byQr.ref })).state).toBe('declined');
   });
 });
 

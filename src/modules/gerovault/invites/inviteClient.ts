@@ -115,7 +115,10 @@ export const inviteClient = {
   /** The funding gate of a stored vault, answered by the background (`fundingVerified`). */
   fundingVerified: (walletId: number, vaultId: string) => call<boolean>('GEROVAULT_FUNDING_VERIFIED', { walletId, vaultId }),
   /** Where the owners' devices of a stored vault stand (the deposit banner's wording). */
-  vaultLinking: (walletId: number, vaultId: string) => call<'none' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINKING', { walletId, vaultId }),
+  vaultLinking: (walletId: number, vaultId: string) => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINKING', { walletId, vaultId }),
+  /** Opens the vault key again so this device's own binding is made (a vault saved with the key closed). */
+  unlockVaultLink: (walletId: number, vaultId: string, auth: InviteAuth) =>
+    withAuth(auth, a => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINK_UNLOCK', { walletId, vaultId, ...a })),
 };
 
 export type InviteClient = typeof inviteClient;

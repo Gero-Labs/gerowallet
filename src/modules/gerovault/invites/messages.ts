@@ -24,6 +24,7 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   REVOKED: 'gerovault.invite.problem.REVOKED',
   ALREADY_ANSWERED: 'gerovault.invite.problem.ALREADY_ANSWERED',
   ALREADY_JOINED: 'gerovault.invite.problem.ALREADY_JOINED',
+  DEVICE_ALREADY_JOINED: 'gerovault.invite.problem.DEVICE_ALREADY_JOINED',
   LIMIT_EXCEEDED: 'gerovault.invite.problem.LIMIT_EXCEEDED',
   RATE_LIMITED: 'gerovault.invite.problem.RATE_LIMITED',
   SLOT_TAKEN: 'gerovault.invite.problem.SLOT_TAKEN',

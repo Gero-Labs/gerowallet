@@ -95,10 +95,11 @@ export const noFundingVerifier: FundingVerifier = async () => false;
 
 /**
  * Where the owners' devices of a vault stand (spec 6.1, the attestation step), for the banner:
- * `none`: this device cannot tell (a vault not set up by invitation); `waiting`: an owner's device
- * binding is still missing from the stored manifest; `done`: every owner has one.
+ * `none`: this device cannot tell (a vault not set up by invitation); `locked`: this wallet started
+ * the vault and has to unlock once more to link this device; `waiting`: an owner's device binding is
+ * still missing from the stored manifest; `done`: every owner has one.
  */
-export type VaultLinking = 'none' | 'waiting' | 'done';
+export type VaultLinking = 'none' | 'locked' | 'waiting' | 'done';
 export type VaultLinkingReader = (record: VaultRecord) => Promise<VaultLinking>;
 export const noVaultLinking: VaultLinkingReader = async () => 'none';
 

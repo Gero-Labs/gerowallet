@@ -102,6 +102,8 @@ export type InviteErrorCode =
   | 'REVOKED'
   | 'ALREADY_ANSWERED'
   | 'ALREADY_JOINED'
+  /** Another wallet on this device already joined this setup: one device holds one owner of a vault. */
+  | 'DEVICE_ALREADY_JOINED'
   | 'LIMIT_EXCEEDED'
   | 'RATE_LIMITED'
   | 'SLOT_TAKEN'
@@ -324,6 +326,9 @@ function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
       return fail('NOT_FOUND');
     case 'already_answered':
       return fail('ALREADY_ANSWERED');
+    case 'already_joined':
+      // gero-sync holds an accept from this device in this setup already.
+      return fail('DEVICE_ALREADY_JOINED');
     case 'expired':
       return fail('EXPIRED');
     case 'revoked':
@@ -1427,6 +1432,13 @@ export function createInviteService(deps: InviteServiceDeps) {
       const joinedBefore = (await records.receivedAll()).some(other => other.ref !== r.ref && other.setupId === r.setupId
         && other.join?.walletId === wallet.id && (other.state === 'accepted' || other.state === 'completed'));
       if (joinedBefore) return fail('ALREADY_JOINED');
+      // One device, one owner: its vault device key would sit in two owners' bindings. Refused here,
+      // before anything is sent, when another wallet on this device joined this setup or started it
+      // (gero-sync answers 409 already_joined for the first).
+      const otherWalletJoined = (await records.receivedAll()).some(other => other.ref !== r.ref && other.setupId === r.setupId
+        && other.join !== undefined && other.join.walletId !== wallet.id && (other.state === 'accepted' || other.state === 'completed'));
+      const ownSetup = await records.setup(r.setupId);
+      if (otherWalletJoined || (ownSetup !== undefined && ownSetup.walletId !== wallet.id)) return fail('DEVICE_ALREADY_JOINED');
       if (!(await deps.wallets.backedUp(wallet.id))) return fail('NOT_BACKED_UP');
       const label = labelOf(input.label === undefined || input.label === '' ? wallet.name : input.label);
       const replyKey = bytes(r.summary.replyKey);
@@ -2000,15 +2012,34 @@ export function createInviteService(deps: InviteServiceDeps) {
     }
   }
 
+  /** The saved vault's setup whose own binding was never made (the worker restarted with the key closed). */
+  async function lockedSetupOf(walletId: number, vaultId: string): Promise<StoredSetup | undefined> {
+    return (await records.setups()).find(s => s.walletId === walletId && s.vaultId === vaultId && s.state === 'completed' && allJoined(s) && !s.relay);
+  }
+
+  /**
+   * The way back for such a vault, from its own screen: the credential opens the vault key again,
+   * this device's binding is made and the setup states go out (`unlockSetup`).
+   */
+  async function unlockVaultLink(input: { walletId?: unknown; vaultId?: unknown; auth?: VaultKeyAuth }) {
+    const { walletId, vaultId } = input;
+    if (typeof walletId !== 'number' || !Number.isSafeInteger(walletId) || typeof vaultId !== 'string' || !/^[0-9a-f]{64}$/.test(vaultId)) return fail('INVALID_INPUT');
+    const setup = (await lockedSetupOf(walletId, vaultId)) ?? fail('NOT_FOUND');
+    await unlockSetup({ setupId: setup.setupId, ...(input.auth ? { auth: input.auth } : {}) });
+    return vaultLinking({ walletId, vaultId });
+  }
+
   /**
    * Where the owners' devices of a stored vault stand, for the vault screen's deposit banner:
-   * `none` when this device keeps nothing to check the manifest with (a vault not set up by
+   * `locked` when this device started the vault and still has to make its own binding, `none` when this device keeps nothing to check the manifest with (a vault not set up by
    * invitation), `waiting` while an owner of the stored manifest has no device binding, else `done`.
    */
-  async function vaultLinking(input: { walletId?: unknown; vaultId?: unknown }): Promise<'none' | 'waiting' | 'done'> {
+  async function vaultLinking(input: { walletId?: unknown; vaultId?: unknown }): Promise<'none' | 'locked' | 'waiting' | 'done'> {
     const { walletId, vaultId } = input;
     if (typeof walletId !== 'number' || !Number.isSafeInteger(walletId) || typeof vaultId !== 'string' || !/^[0-9a-f]{64}$/.test(vaultId) || !deps.vaults) return 'none';
     try {
+      // This wallet started the vault and its own binding is still to be made: the vault key is closed.
+      if (await lockedSetupOf(walletId, vaultId)) return 'locked';
       if (!(await records.ackContext(walletId, vaultId))) return 'none';
       const cbor = (await deps.vaults.get(walletId, vaultId))?.manifest?.cbor;
       const decoded = cbor ? decodeManifest(cbor) : undefined;
@@ -2094,6 +2125,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     syncAll,
     fundingVerifiedFor,
     vaultLinking,
+    unlockVaultLink,
   };
 }
 

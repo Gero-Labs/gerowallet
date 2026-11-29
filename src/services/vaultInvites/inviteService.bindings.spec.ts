@@ -30,6 +30,7 @@ import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
 import { ACK_PREFIX, VAULT_DEVICE_KEY, createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
+import { setupManifest } from './bindingFlow';
 import { createInviteService, type InviteService, type SetupViewModel } from './inviteService';
 
 const NETWORK = 'cardano-preprod';
@@ -82,14 +83,16 @@ let clock = 1_790_000_000_000;
 let sync: FakeSync;
 let seed = 0;
 
-function device(walletId: number): Device {
+function device(walletId: number, more: readonly number[] = []): Device {
   const name = NAMES[walletId].toLowerCase();
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
-  const wallets: Record<number, Wallet> = {
-    [walletId]: { id: walletId, name: NAMES[walletId], chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, encryptionMethod: 'password' } as Wallet,
-  };
-  sync.device(name, { links: [`${NETWORK}|${credentialOf(NAMES[walletId])}`] });
+  const wallets: Record<number, Wallet> = Object.fromEntries([walletId, ...more].map(id => [
+    id,
+    { id, name: NAMES[id], chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, encryptionMethod: 'password' } as Wallet,
+  ]));
+  // Every wallet of the profile is linked to the one device.
+  sync.device(name, { links: [walletId, ...more].map(id => `${NETWORK}|${credentialOf(NAMES[id])}`) });
   const build = (): InviteService => createInviteService({
     api: createInviteApi(sync.transport(name, async () => (await records.deviceKey())?.publicKey ?? null)),
     records,
@@ -469,5 +472,88 @@ describe('sending survives a failed PUT, a lost reply and a worker restart', () 
     expect(read.refused).toBe(1);
     expect(read.invites[0].join).toMatchObject({ link: 'waiting' });
     expect(await vaultStore.list(DANA)).toEqual([]);
+  });
+});
+
+describe('one device holds one owner of a vault', () => {
+  const posts = () => sync.calls.filter(c => c.method === 'POST' && /\/responses$/.test(c.path)).length;
+
+  it('a second wallet of the same device is refused here, before anything is sent', async () => {
+    const adam = device(ADAM);
+    // Dana's profile also holds Yuval's wallet: both are invited by name.
+    const shared = device(DANA, [YUVAL]);
+    const setup = await start(adam, 3);
+    await shared.service.status();
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    await adam.service.invite({ setupId: setup.setupId, n: 1, stakeCredential: credentialOf('Yuval') });
+    const { invites } = await shared.service.refreshInvites();
+    const forDana = invites.find(i => i.wallets.some(w => w.walletId === DANA))!;
+    const forYuval = invites.find(i => i.wallets.some(w => w.walletId === YUVAL))!;
+    await shared.service.accept({ ref: forDana.ref, walletId: DANA, auth: RIGHT });
+
+    const sent = posts();
+    await expect(shared.service.accept({ ref: forYuval.ref, walletId: YUVAL, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_ALREADY_JOINED' });
+    expect(posts()).toBe(sent);
+    // The invitation stays open (another device of Yuval's may answer it), and no index was taken for it.
+    expect((await shared.service.getReceived({ ref: forYuval.ref })).state).toBe('open');
+    expect((await shared.service.holds({ walletId: YUVAL })).held).toEqual([]);
+  });
+
+  it('another wallet of the device that started the setup cannot join it', async () => {
+    const adam = device(ADAM, [DANA]);
+    const setup = await start(adam, 2);
+    const made = await adam.service.link({ setupId: setup.setupId, kind: 'link' });
+    const opened = await adam.service.openLink({ text: made.payload });
+    await expect(adam.service.accept({ ref: opened.ref, walletId: DANA, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_ALREADY_JOINED' });
+    expect(posts()).toBe(0);
+  });
+
+  it('gero-sync\u2019s 409 already_joined reads as the same refusal and leaves the invitation open', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await dana.service.status();
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    sync.failNext = { path: /\/responses$/, error: new FakeSyncError(409, 'already_joined') };
+    await expect(dana.service.accept({ ref: invite.ref, walletId: DANA, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_ALREADY_JOINED' });
+    expect((await dana.service.getReceived({ ref: invite.ref })).state).toBe('open');
+  });
+});
+
+describe('a vault saved with the key closed: the way back from the vault\u2019s own screen', () => {
+  it('says this device still has to be linked, and one approval finishes it', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    // The worker restarts before it read the ACCEPT: the cosigner's keys fill in, but the vault key is closed.
+    adam.restart();
+    const locked = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(locked.relay?.status).toBe('locked');
+    // The user saves the vault from the Create page anyway and leaves it.
+    const accept = locked.slots[0].accept!;
+    const bare = await setupManifest({ network: 'preprod', threshold: 2, owners: [{ payment: locked.ownPayment, stake: locked.ownStake }, { payment: accept.payment, stake: accept.stake }], revisedAt: 1 });
+    await vaultStore.addCandidate(ADAM, {
+      vaultId: bare.vaultId, network: 'preprod', origin: 'created', name: 'Ops petty cash', paymentScriptCbor: bare.manifest.paymentScript, stakeScriptCbor: bare.manifest.stakeScript,
+      participants: bare.manifest.roles.owners.map(e => ({ role: 'owner' as const, vaultKeys: e.vaultKeys, ...(e.vaultKeys.payment === locked.ownPayment ? { self: true } : {}) })),
+      ownIndex: locked.ownIndex, manifest: bare.cbor,
+    });
+    await vaultStore.accept(ADAM, bare.vaultId, {});
+    await adam.service.completeSetup({ setupId: setup.setupId, vaultId: bare.vaultId });
+    await verifyEveryone(ADAM, bare.vaultId);
+
+    expect(await adam.service.vaultLinking({ walletId: ADAM, vaultId: bare.vaultId })).toBe('locked');
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId: bare.vaultId })).toBe(false);
+    await expect(adam.service.unlockVaultLink({ walletId: ADAM, vaultId: bare.vaultId, auth: { password: 'wrong' } })).rejects.toMatchObject({ code: 'WRONG_PASSWORD' });
+    expect(await adam.service.vaultLinking({ walletId: ADAM, vaultId: bare.vaultId })).toBe('locked');
+
+    expect(await adam.service.unlockVaultLink({ walletId: ADAM, vaultId: bare.vaultId, auth: RIGHT })).toBe('done');
+    expect(bound((await vaultStore.get(ADAM, bare.vaultId))!.manifest!.cbor)).toEqual([1, 1]);
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId: bare.vaultId })).toBe(true);
+    // The cosigner gets the final state as usual.
+    expect((await dana.service.refreshInvites()).invites[0].join?.link).toBe('done');
+    // Nothing is left to unlock: asking again finds no such vault.
+    await expect(adam.service.unlockVaultLink({ walletId: ADAM, vaultId: bare.vaultId, auth: RIGHT })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

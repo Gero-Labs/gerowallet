@@ -411,6 +411,7 @@ New error codes:
 | 404 | `not_found` | unknown setup, invitation or link, or a caller that is not a recipient of that invitation (indistinguishable on purpose) |
 | 409 | `setup_exists` | `POST /vault-setups` with a `setupId` owned by another device, or the same id with other values |
 | 409 | `already_answered` | an invitation already accepted or declined, or a link already used |
+| 409 | `already_joined` | an `accept` from a device that already filed one in this setup (two accounts of one profile): one device holds one owner of a vault (9.1) |
 | 410 | `expired` | the setup, invitation or link has expired |
 | 410 | `revoked` | the invitation was revoked or the setup deleted; for an invitation, `details.revoke` is the REVOKE (base64url) when the initiator published one |
 | 422 | `too_many_pending` | the device already owns 10 open setups; `details = { limit: 10, open: [{ setupId, expiresAt }] }` (the device's own setups, so the UI can offer Cancel) |
@@ -564,7 +565,7 @@ All owner-only routes answer `forbidden` to another device. `{setupId}` is hex16
 14. **`GET /vault-setup-states`** (any registered device; section 9). 200
     `{ "states": [ { setupId, responseId, seq, postedAt, delivery: Delivery } ], "serverTime" }`:
     every stored item addressed to the calling device, across setups (closed and expired ones
-    included), newest first, at most 50. Clients filter by `setupId` and `seq`.
+    included), newest first, at most 20. Clients filter by `setupId` and `seq`.
 
 ### 7.6 Rate limits (initial values, server configuration)
 
@@ -589,8 +590,9 @@ not devices, so they reveal nothing.
 |---|---|
 | invitation ciphertext and wraps | at accept, decline, revoke, replace or setup delete + **10 min** grace; at expiry |
 | link ciphertext | at use or withdrawal + 10 min; at expiry |
-| response ciphertext (a binding's included) | setup delete + 24 h, or setup expiry + 24 h; a binding's 24 h after it was filed, so the initiator fetches and keeps it promptly |
-| setup state ciphertext | with the setup row: setup expiry or delete + 7 days |
+| response ciphertext | setup delete + 24 h, or setup expiry + 24 h |
+| binding ciphertext | 24 h after the later of its receipt and the setup's close, or 24 h after the setup expires. The initiator fetches a binding on the push and on every responses read, and keeps it |
+| setup state items | 24 h after the setup closes or expires |
 | metadata (states, times, credential, device ids, REVOKE, join token hashes) | setup expiry or delete + 7 days |
 | blocks | 90 days |
 
@@ -707,6 +709,11 @@ vault device key: created on first use, kept for the device's life, in the same 
 device invite key (3.1) and never anywhere a page or a content script can read. It is **not** the
 notify relay key: resetting notifications never re-keys a vault device.
 
+**One device, one owner.** A device's vault device key sits in one owner's binding of a vault. A
+client refuses to accept an invitation of a setup that another wallet on the same device already
+joined or started, before sending anything; gero-sync refuses the second accept as well
+(`409 already_joined`).
+
 In a binding: `ed25519Pub` is the vault device key; `x25519Pub` is the device invite key (3.1);
 `deviceId = SHA-256(ed25519Pub)[0:16]`; `role` is `"owner"`; `label` is how the owner named
 themselves; `bindingVersion` is 1.
@@ -802,12 +809,16 @@ BINDING responses from `GET …/responses` (`kind: "binding"`), then `final` at 
 Each PUT is retried on its own until gero-sync answers 202; `409 stale_seq` means it already
 holds that state (a lost answer). A cosigner whose PUT keeps failing stays "waiting" without
 holding the others. The setup is left open on gero-sync until it expires, so states and bindings
-keep flowing after the vault was saved; its unused links are withdrawn.
+keep flowing after the vault was saved; its unused links are withdrawn. An initiator whose vault
+key closed before it made its own binding (a restart) is asked for its credential again, on the
+Create page or on the saved vault's own screen.
 
 **Cosigner.** On a `vault_setup_state` push, and whenever the mailbox is read:
 `GET /vault-setup-states`, take the newest item of each joined setup, open and check it (9.4).
 `bindings`: make the binding (one approval) and `POST …/responses {kind: "binding"}`; sent again
-until it is taken (gero-sync keeps one per device). `final`: acknowledge, store.
+until it is taken (gero-sync keeps one per device). `final`: acknowledge, store. A state is gone
+from gero-sync 24 h after its setup closes or expires (7.7): a cosigner who was offline for longer
+stays waiting, and the vault stays closed to deposits on that device.
 
 ### 9.7 What gero-sync sees more
 

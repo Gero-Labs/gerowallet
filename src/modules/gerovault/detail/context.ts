@@ -124,7 +124,7 @@ export const walletVaultLinking: VaultLinkingReader = async record => {
   try {
     const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
     const answer = await inviteClient.vaultLinking(wallet.walletId, record.vaultId);
-    return answer === 'waiting' || answer === 'done' ? answer : 'none';
+    return answer === 'waiting' || answer === 'done' || answer === 'locked' ? answer : 'none';
   } catch {
     return 'none';
   }

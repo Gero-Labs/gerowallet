@@ -64,8 +64,11 @@
           <strong>{{ $t(fundingNote.title) }}</strong>
           {{ $t(fundingNote.text, fundingNote.params) }}
         </GNote>
+        <GButton v-if="fundingNote.action === 'link'" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
+          {{ $t('gerovault.invite.link.action') }}
+        </GButton>
         <GButton
-          v-if="fundingNote.action"
+          v-else-if="fundingNote.action === 'owners'"
           compact
           tier="secondary"
           :to="{ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } }"
@@ -108,6 +111,8 @@
 
       <router-view />
     </template>
+
+    <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
   </div>
 </template>
 
@@ -129,9 +134,13 @@ import {
   gerovaultTabOf,
   type GerovaultTab,
 } from '@/modules/gerovault/gerovaultRoutes';
+import { walletStore } from '@/stores/walletStore';
+import { createEligibility } from '@/modules/gerovault/create/eligibility';
+import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
 import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
 import CandidateAcceptPanel from '@/modules/gerovault/detail/components/CandidateAcceptPanel.vue';
+import LinkDeviceDialog from '@/modules/gerovault/detail/components/LinkDeviceDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
 import VaultBalancePanel from '@/modules/gerovault/detail/components/VaultBalancePanel.vue';
 import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
@@ -160,6 +169,10 @@ const fundingNote = computed(() => {
   const state = funding.value;
   const reason = state && state.verified === false ? state.reason : undefined;
   if (reason !== 'NOT_VERIFIED') return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.title', text: `gerovault.detail.funding.${reason ?? 'NOT_VERIFIED'}`, params: {}, action: false };
+  // This wallet started the vault and its key closed before this device was linked: one approval, here.
+  if (linking.value === 'locked') {
+    return { icon: 'mdi-lock-outline', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_THIS_DEVICE', params: {}, action: 'link' };
+  }
   const all = checks.value;
   const checked = all.filter(c => c.state === 'checked').length;
   if (all.length > 0 && checked === all.length) {
@@ -169,8 +182,24 @@ const fundingNote = computed(() => {
     }
     return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_DEVICES', params: {}, action: false };
   }
-  return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.verifyTitle', text: 'gerovault.detail.funding.VERIFY_COSIGNERS', params: { checked, total: all.length }, action: true };
+  return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.verifyTitle', text: 'gerovault.detail.funding.VERIFY_COSIGNERS', params: { checked, total: all.length }, action: 'owners' };
 });
+
+// "Link this device" (the vault key closed before this device's binding was made) ----------------
+const linkOpen = ref(false);
+const eligibility = computed(() => createEligibility(walletStore.loggedWallet));
+const linkKeySource = computed(() => (eligibility.value.ok ? eligibility.value.keySource : null));
+
+/** Opens the vault key in the background for the one attestation; throws an `InviteClientError`. */
+async function linkThisDevice(password: string): Promise<void> {
+  const e = eligibility.value;
+  const logged = walletStore.loggedWallet;
+  if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
+  const auth = e.keySource === 'passkey' ? await passKeyAuth(logged) : e.keySource === 'password' ? { password } : {};
+  await inviteClient.unlockVaultLink(e.walletId, vaultId.value, auth);
+  linkOpen.value = false;
+  await reload();
+}
 
 const candidateTextKey = computed(() => {
   switch (record.value?.origin) {
