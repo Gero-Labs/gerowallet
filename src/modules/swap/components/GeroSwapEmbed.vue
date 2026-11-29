@@ -196,12 +196,19 @@ const defaultGeroTokenOut = ref<string | undefined>(undefined);
 // widget (see onTokenChange below), so a later GERO resolution / catalog rebuild never
 // stomps the user's own choice with the default.
 const userPickedTokenOut = ref(false);
+// The Buying token the widget reported in its last token-change, once the user picked.
+const pickedTokenOut = ref<string | undefined>(undefined);
 
-// Explicit host config (props.tokenOut) always wins; otherwise fall back to the
-// resolved GERO default (undefined/'' until resolved or once the user has picked).
+// Explicit host config (props.tokenOut) always wins; then the user's own pick; then the
+// resolved GERO default (undefined until resolved).
+//
+// After a pick this must echo the pick, never fall back to undefined: Vue sets a custom
+// element's property, and patchDOMProp turns undefined into '' when the property held a
+// string. The widget ignores undefined but takes '' as "no token", so picking any token
+// after the GERO default emptied the Buying side (2026-11-29).
 const resolvedTokenOut = computed(() => {
   if (props.tokenOut !== undefined) return props.tokenOut;
-  if (userPickedTokenOut.value) return undefined;
+  if (userPickedTokenOut.value) return pickedTokenOut.value;
   return defaultGeroTokenOut.value;
 });
 
@@ -670,8 +677,11 @@ function onTokenChange(e: Event) {
   // the widget (inbound host->prop syncing is silent — see GeroSwap.ce.vue's "no echo
   // emit" comment), so from here on the default-GERO logic above must never override
   // whatever the user has chosen.
-  userPickedTokenOut.value = true;
   const detail = widgetPayload(e);
+  const tokenOut = (detail as { tokenOut?: unknown } | undefined)?.tokenOut;
+  // Read before the flag flips: an event without a tokenOut keeps what is bound now.
+  pickedTokenOut.value = typeof tokenOut === 'string' ? tokenOut : resolvedTokenOut.value;
+  userPickedTokenOut.value = true;
   const tokenIn = (detail as { tokenIn?: unknown } | undefined)?.tokenIn;
   if (typeof tokenIn === 'string' && tokenIn) sellingUnit.value = tokenIn;
   emit('token-change', detail);
