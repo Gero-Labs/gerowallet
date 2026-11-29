@@ -410,8 +410,10 @@ interface MidnightRequestFileOf<K extends MidnightRequestKind> {
    */
   readonly digest: Hex32;
   /**
-   * The serialized `MaintenanceUpdate`, hex: `propose-owners` and `maintenance` only. Committee
-   * members sign its `dataToSign` as `MidnightUpgradeApproval` says.
+   * The `MaintenanceUpdate`, hex: `propose-owners` and `maintenance` only. ledger-v9 cannot
+   * serialize the update alone, so these are the bytes of an unproven ledger 9 transaction of the
+   * vault's network that carries only the update (`src/chains/midnight/vault/maintenance/`).
+   * Committee members sign its `dataToSign` as `MidnightUpgradeApproval` says.
    */
   readonly maintenance?: { readonly update: string };
   /** Set when this request replaces an earlier one that can no longer land. */
