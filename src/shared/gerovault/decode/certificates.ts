@@ -143,7 +143,16 @@ export function decodeCertificate(item: Bytes, path: string, ctx: DecodeContext)
   }
 }
 
-/** The certificates field: a set of certificates, each rendered or refused on its own. */
+/** What a rendered certificate means, as one string: its kind, form and every decoded field. */
+const meaningOf = (view: CertificateView): string =>
+  JSON.stringify(view, (_, value: unknown) => (typeof value === 'bigint' ? value.toString() : value));
+
+/**
+ * The certificates field: a set of certificates, each rendered or refused on its own. A repeat is
+ * refused by what the certificate means (its tag and decoded fields), as inputs and required
+ * signers are: two encodings of one certificate (an indefinite-length array, a longer integer
+ * head) are the same element of the ledger's set, and `readSet` compares bytes only.
+ */
 export function decodeCertificates(item: Bytes, path: string, ctx: DecodeContext): CertificateView[] {
   const views: CertificateView[] = [];
   const items = readSet(item, path);
@@ -152,6 +161,7 @@ export function decodeCertificates(item: Bytes, path: string, ctx: DecodeContext
     const view = ctx.refusals.guard(`${path}[${i}]`, () => decodeCertificate(cert, `${path}[${i}]`, ctx));
     if (view) views.push(view);
   });
+  if (new Set(views.map(meaningOf)).size !== views.length) throw new FieldRefusal('field_malformed', path, 'duplicate_element');
   return views;
 }
 

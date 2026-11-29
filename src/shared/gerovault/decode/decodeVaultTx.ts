@@ -107,7 +107,49 @@ function readEnvelope(tx: VaultTxInput, refusals: Refusals): Envelope | null {
     refusals.add('tx_undecodable', 'tx.is_valid', 'expected_boolean');
   }
   if (!isNull(parts[3])) refusals.add('auxiliary_data_unsupported', 'tx.auxiliary_data');
+  checkWitnessSet(parts[1], refusals);
   return { bytes, body: parts[0] };
+}
+
+/** Witness set keys a vault transaction may carry: vkey witnesses and native scripts. */
+const WITNESS_SET_KEYS: ReadonlySet<bigint> = new Set([0n, 1n]);
+/** The refused witness set keys of the Conway CDDL, by name; any other key is `unknown`. */
+const REFUSED_WITNESS_KEYS: ReadonlyMap<bigint, string> = new Map([
+  [2n, 'bootstrap_witnesses'],
+  [3n, 'plutus_v1_scripts'],
+  [4n, 'plutus_data'],
+  [5n, 'redeemers'],
+  [6n, 'plutus_v2_scripts'],
+  [7n, 'plutus_v3_scripts'],
+]);
+
+/**
+ * The witness set by key: a vault spend is witnessed by keys and native scripts and nothing else.
+ * What the two allowed entries hold is not read here: a witness changes nothing the summary shows,
+ * and the SDK parses the whole transaction once more at the end.
+ */
+function checkWitnessSet(witnessSet: Bytes, refusals: Refusals): void {
+  let entries: Array<[Bytes, Bytes]>;
+  try {
+    entries = readMap(witnessSet, 'tx.witness_set');
+  } catch {
+    refusals.add('tx_undecodable', 'tx.witness_set', 'not_a_map');
+    return;
+  }
+  const seen = new Set<bigint>();
+  entries.forEach(([keyItem], i) => {
+    let key: bigint;
+    try {
+      key = readUint(keyItem, 'tx.witness_set');
+    } catch {
+      refusals.add('witness_unsupported', `tx.witness_set[${i}]`, 'not_an_unsigned_integer');
+      return;
+    }
+    const path = `tx.witness_set.${key}`;
+    if (seen.has(key)) refusals.add('witness_unsupported', path, 'duplicate_key');
+    else if (!WITNESS_SET_KEYS.has(key)) refusals.add('witness_unsupported', path, REFUSED_WITNESS_KEYS.get(key) ?? 'unknown');
+    seen.add(key);
+  });
 }
 
 type RawFields = Partial<Record<BodyField, { item: Bytes; path: string }>>;
@@ -188,6 +230,10 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
   for (const ref of referenceInputs) if (spent.has(outputRef(ref))) refusals.add('reference_input_spent', ref.path);
 
   if (fee !== undefined && fee > (options.maxFeeLovelace ?? MAX_BUILT_TX_FEE_LOVELACE)) refusals.add('fee_above_limit', 'body.2');
+  // Valid in slots s with invalidBefore <= s < invalidHereafter: none when the start is not below the end.
+  if (invalidBefore !== null && invalidHereafter !== null && invalidBefore >= invalidHereafter) {
+    refusals.add('validity_interval_empty', 'body.8');
+  }
 
   const refs: InputRef[] = [...inputs, ...collateralInputs, ...referenceInputs];
   const proven = await proveInputs(refs, options.inputSources, ctx);

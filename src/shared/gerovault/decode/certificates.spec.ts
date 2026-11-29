@@ -122,3 +122,29 @@ describe('decodeCertificates', () => {
     expect(() => decodeCertificates(fromHex(array(same, same)), 'body.4', ctx())).toThrow(/duplicate_element/);
   });
 });
+
+describe('decodeCertificates: a repeat is judged by meaning, not bytes', () => {
+  const delegation = array(uint(2), cred, bytes(POOL_KEY_HASH));
+  /** The same certificate as an indefinite-length array: other bytes, one meaning. */
+  const indefinite = `9f${uint(2)}${cred}${bytes(POOL_KEY_HASH)}ff`;
+  /** And with its tag in a two-byte head (0x18 0x02). */
+  const longHead = `83${'1802'}${cred}${bytes(POOL_KEY_HASH)}`;
+
+  it('the two encodings decode to the same certificate', () => {
+    expect(indefinite).not.toBe(delegation);
+    expect(decode(indefinite)).toEqual(decode(delegation));
+  });
+
+  it.each([
+    ['an indefinite-length array', indefinite],
+    ['a longer integer head', longHead],
+  ])('refuses the same certificate written twice, once as %s', (_, other) => {
+    expect(decode(other)).toEqual(decode(delegation));
+    expect(() => decodeCertificates(fromHex(array(delegation, other)), 'body.4', ctx())).toThrow(/duplicate_element/);
+  });
+
+  it('a Conway registration twice with different deposits, and the Shelley and Conway forms, are different certificates', () => {
+    const views = decodeCertificates(fromHex(array(array(uint(7), cred, uint(2_000_000)), array(uint(7), cred, uint(3_000_000)), array(uint(0), cred))), 'body.4', ctx());
+    expect(views).toHaveLength(3);
+  });
+});

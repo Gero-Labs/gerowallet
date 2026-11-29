@@ -11,6 +11,8 @@
  *   script revealed in any transaction (`onChain`);
  * - it belongs to an accepted vault, a quarantined candidate or a live setup (`held`);
  * - it was released (a cancelled or abandoned setup) and no fresh scan has cleared it.
+ * The rebuild scan of the wallet's own keys (`registration.ts`, `kind: 'own'`) reads the same
+ * history and treats every index named here, released ones included, as breaking its gap count.
  * A released index is free again only after a fresh scan found no registration containing the
  * participant's key at `i` and no transaction history at the address the setup would have had,
  * which is CIP-1854's own test of an unused index. Released indexes are reused first. A

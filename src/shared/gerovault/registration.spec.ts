@@ -6,6 +6,7 @@ import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import {
   DecodedRegistration,
   EncodedRegistration,
+  MAX_ENCRYPTED_FIELDS,
   RegistrationInput,
   decodeRegistration,
   decryptRegistrationFields,
@@ -14,6 +15,7 @@ import {
   rebuildFromRegistration,
 } from './registration';
 import { cip83Decrypt, cip83Encrypt } from './cip83';
+import { ParticipantIndexHistory, nextVaultIndex } from './indexAllocation';
 import { deriveParticipantKeyHashes, deriveRoleKeys, deriveVaultPublicKeys } from './keys';
 import { buildVaultFromParticipants, instantiateVaultScripts, vaultScript } from './scripts';
 import { ROLE, RoleKeys, VaultScripts } from './types';
@@ -455,5 +457,108 @@ describe('rebuilding the vault from a registration and the participants keys', (
     expect((await rebuildFromRegistration(null as never, people.map(external))).ok).toBe(false);
     expect((await rebuildFromRegistration(reg, [null] as never)).ok).toBe(false);
     expect((await rebuildFromRegistration(reg, [{ kind: 'external', roleKeys: null }] as never)).ok).toBe(false);
+  });
+});
+
+describe('review fixes: labels, empty text, decryption work, released indexes', () => {
+  const scripts = () => ({ cbors: [vault.payment.cbor, vault.stake.cbor] });
+  const json = (value: Plain) => ({ metadata: { json: value }, nativeScripts: scripts() });
+  const cbor = (metadata: string) => ({ metadata: { cbor: metadata }, nativeScripts: { cbor: `82${vault.payment.cbor}${vault.stake.cbor}` } });
+  /** `{ "types": [0, 2] }`, the smallest registration. */
+  const value = `a1${'65747970657382'}0002`;
+  const label1854 = `19073e${value}`;
+
+  it('a label that is not an unsigned integer refuses wherever it sits in the metadata map', () => {
+    const textLabel = '617800'; // "x": 0
+    const negativeLabel = '2000'; // -1: 0
+    for (const bad of [textLabel, negativeLabel]) {
+      expect(refusal(cbor(`a2${bad}${label1854}`))).toBe('INVALID_METADATA');
+      expect(refusal(cbor(`a2${label1854}${bad}`))).toBe('INVALID_METADATA');
+    }
+    // Other labels beside 1854 are fine, before or after it.
+    expect(refusal(cbor(`a2${'0100'}${label1854}`))).toBe('ACCEPTED');
+    expect(refusal(cbor(`a2${label1854}${'19ffff00'}`))).toBe('ACCEPTED');
+    expect(refusal(cbor(`a1${'0100'}`))).toBe('MISSING_LABEL');
+  });
+
+  it('an empty clear-text optional field is left out, not a refusal', () => {
+    const someone = vault.owners[0].payment;
+    for (const input of [
+      json({ types: [0, 2], name: '', description: '', icon: '', participants: { [someone]: { name: 'Bob', description: '', icon: '' } } }),
+      cbor(metadataCbor({ types: [0, 2], name: '', description: '', icon: '', participants: { [someone]: { name: 'Bob', description: '', icon: '' } } })),
+    ]) {
+      const reg = decoded(input);
+      expect(reg).not.toHaveProperty('name');
+      expect(reg).not.toHaveProperty('description');
+      expect(reg).not.toHaveProperty('icon');
+      expect(reg.participants[someone]).toEqual({ name: { kind: 'clear', text: 'Bob' } });
+      expect(decryptRegistrationFields(reg)).toEqual({ ok: true, fields: { participants: { [someone]: { name: 'Bob' } } } });
+    }
+    // A non-empty one beside it is kept.
+    expect(decoded(json({ types: [0, 2], name: '', description: 'Ours' })).description).toEqual({ kind: 'clear', text: 'Ours' });
+  });
+
+  it('a participant with an empty name is kept with that name; one without a name is still refused', () => {
+    const someone = vault.owners[0].payment;
+    expect(decoded(json({ types: [0, 2], participants: { [someone]: { name: '' } } })).participants[someone]).toEqual({ name: { kind: 'clear', text: '' } });
+    expect(refusal(json({ types: [0, 2], participants: { [someone]: { description: 'no name' } } }))).toBe('PARTICIPANT_INVALID');
+    // Other shapes of a clear field, and an empty encrypted one, refuse as before.
+    expect(refusal(json({ types: [0, 2], name: 7 }))).toBe('FIELD_INVALID');
+    expect(refusal(json({ types: [0, 2], participants: { [someone]: { name: [] } } }))).toBe('FIELD_INVALID');
+    expect(refusal(json({ enc: 'basic', types: [0, 2], name: [] }))).toBe('FIELD_INVALID');
+  });
+
+  it('decrypts at most MAX_ENCRYPTED_FIELDS fields, and refuses a registration with more before decrypting any', () => {
+    const encrypted = { kind: 'encrypted' as const, chunks: cip83Encrypt('x', 'cardano', SALT) };
+    const withFields = (count: number): DecodedRegistration => {
+      const base = decoded(fromOffChain(encodeRegistration(vault)));
+      const participants: Record<string, { name: typeof encrypted; description?: typeof encrypted; icon?: typeof encrypted }> = {};
+      // The vault's name, then participants of three fields each, the last one cut to fit.
+      for (let left = count - 1, i = 0; left > 0; left -= 3, i++) {
+        participants[i.toString(16).padStart(56, '0')] = {
+          name: encrypted,
+          ...(left >= 2 ? { description: encrypted } : {}),
+          ...(left >= 3 ? { icon: encrypted } : {}),
+        };
+      }
+      return { ...base, encryption: 'basic', name: encrypted, participants };
+    };
+    expect(MAX_ENCRYPTED_FIELDS).toBe(64);
+    // One over the bound: a passphrase that opens every field does not help, nothing is tried.
+    expect(decryptRegistrationFields(withFields(MAX_ENCRYPTED_FIELDS + 1))).toEqual({ ok: false, code: 'TOO_MANY_ENCRYPTED_FIELDS' });
+    expect(decryptRegistrationFields(withFields(243))).toEqual({ ok: false, code: 'TOO_MANY_ENCRYPTED_FIELDS' });
+    // At the bound every field is opened.
+    const atBound = decryptRegistrationFields(withFields(MAX_ENCRYPTED_FIELDS));
+    expect(atBound).toMatchObject({ ok: true, fields: { name: 'x' } });
+    if (atBound.ok === true) {
+      const opened = Object.values(atBound.fields.participants).flatMap(p => [p.name, p.description, p.icon]).filter(t => t !== undefined);
+      expect(opened).toHaveLength(MAX_ENCRYPTED_FIELDS - 1);
+    }
+    // Clear fields cost nothing and are not counted.
+    const clear = { kind: 'clear' as const, text: 'y' };
+    const many = withFields(MAX_ENCRYPTED_FIELDS);
+    expect(decryptRegistrationFields({ ...many, description: clear, icon: clear })).toMatchObject({ ok: true, fields: { description: 'y', icon: 'y' } });
+  });
+
+  it("the wallet's own scan reaches every index the allocator can hand out past released indexes", async () => {
+    // 44 setups cancelled or abandoned, none cleared by a scan: the allocator hands out 45.
+    const history: ParticipantIndexHistory = { onChain: [], held: [], released: Array.from({ length: 44 }, (_, i) => ({ index: i + 1 })) };
+    const allocation = nextVaultIndex(history);
+    expect(allocation).toEqual({ ok: true, index: 45, reused: false });
+    const far = await buildVaultFromParticipants({
+      template: { kind: 'standard', threshold: 2 },
+      owners: [{ roleKeys: people[0], index: 45 }, { roleKeys: people[1], index: 1 }],
+      acknowledged: ['ALL_OWNERS_REQUIRED'],
+    });
+    const reg = decoded(fromOffChain(encodeRegistration(far)));
+    expect(await rebuildFromRegistration(reg, [{ kind: 'own', roleKeys: people[0], history }, external(people[1])]))
+      .toMatchObject({ ok: true, indexes: [45, 1] });
+    // Released indexes a scan cleared restart the count too: the allocator hands those out again.
+    const cleared = { ...history, released: history.released.map(r => ({ ...r, scan: { registrationFound: false, addressHistoryFound: false } })) };
+    expect(await rebuildFromRegistration(reg, [{ kind: 'own', roleKeys: people[0], history: cleared }, external(people[1])]))
+      .toMatchObject({ ok: true, indexes: [45, 1] });
+    // Without the released indexes the scan still stops after 20 quiet ones.
+    expect(await rebuildFromRegistration(reg, [{ kind: 'own', roleKeys: people[0], history: { onChain: [], held: [] } }, external(people[1])]))
+      .toEqual({ ok: false, code: 'PARTICIPANT_NOT_IN_VAULT', participant: 0 });
   });
 });
