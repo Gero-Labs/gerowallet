@@ -4,8 +4,8 @@
  *
  * The per-cosigner state here is a display of what this device recorded. It never opens funding:
  * only `fundingVerified` (`verificationNumber.ts`), with this device's own acknowledgement of the
- * latest accepted manifest, does that. Until a verifier that can build that acknowledgement is
- * given, funding stays blocked.
+ * latest accepted manifest, does that. The wallet's verifier asks the background, which keeps what
+ * that acknowledgement needs (`context.ts`); without one, funding stays blocked.
  */
 import { decodeManifest, verificationDigest, type CosignerVerification } from '@/shared/gerovault';
 import type { StoredVaultParticipant, VaultRecord } from '@/modules/gerovault/contracts';
@@ -90,8 +90,17 @@ export type FundingState = { readonly verified: true } | { readonly verified: fa
  */
 export type FundingVerifier = (record: VaultRecord) => Promise<boolean>;
 
-/** The default: nothing on this device builds the acknowledgement yet, so funding stays blocked. */
+/** A verifier that never opens funding: for a host with no wallet, and for tests. */
 export const noFundingVerifier: FundingVerifier = async () => false;
+
+/**
+ * Where the owners' devices of a vault stand (spec 6.1, the attestation step), for the banner:
+ * `none`: this device cannot tell (a vault not set up by invitation); `waiting`: an owner's device
+ * binding is still missing from the stored manifest; `done`: every owner has one.
+ */
+export type VaultLinking = 'none' | 'waiting' | 'done';
+export type VaultLinkingReader = (record: VaultRecord) => Promise<VaultLinking>;
+export const noVaultLinking: VaultLinkingReader = async () => 'none';
 
 /** The funding gate for one vault. Never throws: a verifier that fails counts as not verified. */
 export async function fundingState(record: VaultRecord, verifier: FundingVerifier = noFundingVerifier): Promise<FundingState> {

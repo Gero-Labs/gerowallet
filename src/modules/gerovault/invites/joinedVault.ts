@@ -4,9 +4,9 @@
  * credential) and the inviter's two vault keys from the checked INVITE. Every participant who
  * builds from the same keys gets the same scripts, so the same 40-digit number.
  *
- * This round only a two-owner vault can be built here: an invitation carries the inviter's keys
- * and the other participants' labels, never their keys (`PROTOCOL.md` open question 3, the setup
- * state relay). For more owners the cosigner waits for that relay.
+ * Only a two-owner vault can be built here: an invitation carries the inviter's keys and the other
+ * participants' labels, never their keys. With more owners the background stores the vault when the
+ * inviter's final manifest arrives (`PROTOCOL.md` section 9), and the verify dialog reads that record.
  */
 import {
   encodeVaultPublicKeys,

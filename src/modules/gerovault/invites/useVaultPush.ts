@@ -1,5 +1,5 @@
 /**
- * A `vault_invite` / `vault_response` push that arrives while a vault page is open refreshes it at
+ * A `vault_invite` / `vault_response` / `vault_setup_state` push that arrives while a vault page is open refreshes it at
  * once. The worker has already fetched and opened what the push points at and written one row to
  * the notification inbox (`notifyPush.handleVaultPush`); pages mirror that inbox
  * (`notifyInboxStore`), so a new or repeated vault row is the signal. Nothing is read from the
@@ -8,7 +8,7 @@
 import { getCurrentScope, onScopeDispose, watch } from 'vue';
 import { notifyInboxStore, type NotifyInboxItem } from '@/stores/notifyInboxStore';
 
-export type VaultPushType = 'vault_invite' | 'vault_response';
+export type VaultPushType = 'vault_invite' | 'vault_response' | 'vault_setup_state';
 
 export interface VaultPushEvent {
   readonly t: VaultPushType;
@@ -16,7 +16,7 @@ export interface VaultPushEvent {
   readonly setupId?: string;
 }
 
-const isVaultRow = (i: NotifyInboxItem): boolean => i.d === 'vault' && (i.t === 'vault_invite' || i.t === 'vault_response');
+const isVaultRow = (i: NotifyInboxItem): boolean => i.d === 'vault' && (i.t === 'vault_invite' || i.t === 'vault_response' || i.t === 'vault_setup_state');
 
 /** One mark per vault row: a repeated push for the same setup replaces its row with a new time. */
 export function vaultPushMarks(items: readonly NotifyInboxItem[]): Map<string, { ts: number; event: VaultPushEvent }> {

@@ -153,7 +153,7 @@ const activeTab = computed(() => gerovaultTabOf(typeof route.name === 'string' ?
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.vault');
 
 const store = useGerovaultStore();
-const { state, record, facts, funding, chain, reload, replace, walletId, checks } = provideVaultView(vaultId);
+const { state, record, facts, funding, linking, chain, reload, replace, walletId, checks } = provideVaultView(vaultId);
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
 const fundingNote = computed(() => {
@@ -163,6 +163,10 @@ const fundingNote = computed(() => {
   const all = checks.value;
   const checked = all.filter(c => c.state === 'checked').length;
   if (all.length > 0 && checked === all.length) {
+    // Set up by invitation: the owners' devices link by themselves; this one waits for the others.
+    if (linking.value === 'waiting') {
+      return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.WAITING_DEVICES', params: {}, action: false };
+    }
     return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_DEVICES', params: {}, action: false };
   }
   return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.verifyTitle', text: 'gerovault.detail.funding.VERIFY_COSIGNERS', params: { checked, total: all.length }, action: true };

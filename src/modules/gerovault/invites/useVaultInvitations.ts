@@ -122,9 +122,9 @@ export function useVaultInvitations(deps: {
     decline: (ref: string) => act(() => deps.client.decline(ref), replaceInvite),
     block: (ref: string) => act(() => deps.client.block(ref), replaceInvite),
     /** A pasted or scanned QR / link. Resolves with the opened invitation, or null (`problem` says why). */
-    async openLink(text: string): Promise<ReceivedView | null> {
+    async openLink(text: string, scanned = false): Promise<ReceivedView | null> {
       let opened: ReceivedView | null = null;
-      await act(() => deps.client.openLink(text), view => { opened = view; replaceInvite(view); });
+      await act(() => deps.client.openLink(text, scanned), view => { opened = view; replaceInvite(view); });
       return opened;
     },
     async get(ref: string): Promise<ReceivedView | null> {

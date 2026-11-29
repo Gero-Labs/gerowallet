@@ -4,11 +4,11 @@
  */
 import { computed, inject, provide, ref, watch, type ComputedRef, type InjectionKey, type Ref, type ShallowRef } from 'vue';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
-import { useFundingVerifier } from './context';
+import { useFundingVerifier, useVaultLinking } from './context';
 import { useVaultChain, type VaultChainTarget } from './useVaultChain';
 import { useVaultRecord, type VaultReadState } from './useVaults';
 import { vaultFacts, type VaultFacts } from './vaultFacts';
-import { cosignerChecks, fundingState, type CosignerCheck, type FundingState } from './verification';
+import { cosignerChecks, fundingState, type CosignerCheck, type FundingState, type VaultLinking } from './verification';
 
 export interface VaultView {
   readonly vaultId: Ref<string>;
@@ -20,6 +20,8 @@ export interface VaultView {
   readonly checks: ComputedRef<readonly CosignerCheck[]>;
   /** Undefined while it is being worked out. */
   readonly funding: Ref<FundingState | undefined>;
+  /** Where the owners' devices stand, for the wording of a blocked deposit banner. */
+  readonly linking: Ref<VaultLinking>;
   readonly chain: ReturnType<typeof useVaultChain>;
   readonly reload: () => Promise<void>;
   /** Takes a record the store just returned (after accept or update). */
@@ -37,17 +39,23 @@ export function provideVaultView(vaultId: Ref<string>): VaultView {
     record.value && facts.value ? { network: record.value.network, address: facts.value.addresses.base } : undefined);
   const chain = useVaultChain(target);
   const verifier = useFundingVerifier();
+  const linkingOf = useVaultLinking();
   const funding = ref<FundingState | undefined>(undefined);
+  const linking = ref<VaultLinking>('none');
   let generation = 0;
   watch(record, async row => {
     const mine = ++generation;
     funding.value = undefined;
     if (!row) return;
     const answer = await fundingState(row, verifier);
-    if (mine === generation) funding.value = answer;
+    // Only the wording of a blocked banner needs it.
+    const devices = answer.verified ? 'done' : await linkingOf(row).catch(() => 'none' as const);
+    if (mine !== generation) return;
+    funding.value = answer;
+    linking.value = devices;
   }, { immediate: true });
 
-  const view: VaultView = { vaultId, walletId, state, record, facts, checks, funding, chain, reload, replace };
+  const view: VaultView = { vaultId, walletId, state, record, facts, checks, funding, linking, chain, reload, replace };
   provide(GEROVAULT_VAULT_VIEW, view);
   return view;
 }

@@ -11,7 +11,7 @@ import { vaultNetworkOf, type VaultChainReader, type VaultStore } from '@/module
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { walletRoleKeysSource, type RoleKeysWallet, type VaultRoleKeysSource } from './roleKeys';
-import { noFundingVerifier, type FundingVerifier } from './verification';
+import type { FundingVerifier, VaultLinkingReader } from './verification';
 
 // -------------------------------------------------------------------------------------------------
 // The vault store
@@ -93,6 +93,43 @@ export function useVaultRoleKeysSource(): VaultRoleKeysSource {
 
 export const GEROVAULT_FUNDING_VERIFIER: InjectionKey<FundingVerifier> = Symbol('gerovault.fundingVerifier');
 
+/**
+ * The wallet's own verifier: the background runs `fundingVerified(manifest, ack, records)` on the
+ * stored vault of the logged-in wallet, with this device's acknowledgement made again there (it
+ * keeps the wallet's account public key and device keys for that, `inviteService.fundingVerifiedFor`).
+ * False on any doubt, an unanswered request included.
+ */
+export const walletFundingVerifier: FundingVerifier = async record => {
+  const wallet = loggedWallet();
+  if (!wallet) return false;
+  try {
+    // Loaded when first asked: the vault list needs none of the invitation client.
+    const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
+    return (await inviteClient.fundingVerified(wallet.walletId, record.vaultId)) === true;
+  } catch {
+    return false;
+  }
+};
+
 export function useFundingVerifier(): FundingVerifier {
-  return inject(GEROVAULT_FUNDING_VERIFIER, null) ?? noFundingVerifier;
+  return inject(GEROVAULT_FUNDING_VERIFIER, null) ?? walletFundingVerifier;
+}
+
+export const GEROVAULT_VAULT_LINKING: InjectionKey<VaultLinkingReader> = Symbol('gerovault.vaultLinking');
+
+/** Where the owners' devices stand, as the background reads the stored vault. `none` when it cannot say. */
+export const walletVaultLinking: VaultLinkingReader = async record => {
+  const wallet = loggedWallet();
+  if (!wallet) return 'none';
+  try {
+    const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
+    const answer = await inviteClient.vaultLinking(wallet.walletId, record.vaultId);
+    return answer === 'waiting' || answer === 'done' ? answer : 'none';
+  } catch {
+    return 'none';
+  }
+};
+
+export function useVaultLinking(): VaultLinkingReader {
+  return inject(GEROVAULT_VAULT_LINKING, null) ?? walletVaultLinking;
 }

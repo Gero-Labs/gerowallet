@@ -18,10 +18,10 @@
       <li v-for="i in inv.toVerify.value" :key="i.ref" class="glass-panel vault-invitations__row" :data-test="`overview-joined-${i.ref}`">
         <div class="vault-invitations__text">
           <span class="t-body">{{ $t('gerovault.invite.overview.joined', { vault: displayLabel(i.vault.name) }) }}</span>
-          <span class="t-caption gvc-muted">{{ $t('gerovault.invite.overview.verifyNext', { name: displayLabel(i.inviter.label) }) }}</span>
+          <span class="t-caption gvc-muted">{{ $t(joinedStep(i).text, { name: displayLabel(i.inviter.label) }) }}</span>
         </div>
-        <span class="gvc-chip gvc-chip--wait t-caption">{{ $t('gerovault.invite.status.unverified') }}</span>
-        <GButton tier="secondary" compact data-test="overview-verify" @click="verifying = i">{{ $t('gerovault.invite.review.verifyWith', { name: displayLabel(i.inviter.label) }) }}</GButton>
+        <span class="gvc-chip gvc-chip--wait t-caption">{{ $t(joinedStep(i).chip) }}</span>
+        <GButton tier="secondary" compact data-test="overview-verify" @click="verifying = i">{{ $t(joinedStep(i).action, { name: displayLabel(i.inviter.label) }) }}</GButton>
       </li>
     </ul>
 
@@ -77,10 +77,11 @@
       :invite="verifying"
       :key-source="keySource"
       :unlock-account-key="unlockAccountKey"
+      :auth="auth"
       :store="store"
       :client="client"
       @close="closeVerify()"
-      @changed="inv.replaceInvite($event)"
+      @changed="verifyChanged($event)"
       @saved="emit('vault-saved', $event)"
     />
   </div>
@@ -148,6 +149,21 @@ function opened(view: ReceivedView): void {
 function changed(view: ReceivedView): void {
   inv.replaceInvite(view);
   reviewing.value = view;
+}
+
+/** The line, chip and button of a joined vault: link this device, wait for the others, or verify. */
+function joinedStep(i: ReceivedView): { text: string; chip: string; action: string } {
+  const link = i.join?.link;
+  if (link === 'needsApproval') return { text: 'gerovault.invite.link.rowApprove', chip: 'gerovault.invite.link.chipApprove', action: 'gerovault.invite.link.action' };
+  if (i.vault.owners > 2 && !i.join?.vaultId) return { text: link === 'sent' ? 'gerovault.invite.link.waitingOwners' : 'gerovault.invite.link.waitingInviter', chip: 'gerovault.invite.status.waiting', action: 'gerovault.invite.link.details' };
+  if (i.vault.owners > 2) return { text: 'gerovault.invite.overview.verifyOwners', chip: 'gerovault.invite.status.unverified', action: 'gerovault.invite.overview.verifyOwnersAction' };
+  return { text: 'gerovault.invite.overview.verifyNext', chip: 'gerovault.invite.status.unverified', action: 'gerovault.invite.review.verifyWith' };
+}
+
+/** The dialog follows the invitation as it moves on (linked, stored, verified). */
+function verifyChanged(view: ReceivedView): void {
+  inv.replaceInvite(view);
+  if (verifying.value?.ref === view.ref) verifying.value = view;
 }
 
 function closeVerify(): void {

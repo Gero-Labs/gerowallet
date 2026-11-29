@@ -6,7 +6,7 @@
         <v-tab value="scan">{{ $t('gerovault.invite.open.scan') }}</v-tab>
       </v-tabs>
       <div v-if="tab === 'scan'">
-        <AnimatedQRScanner v-if="isOpen" mode="text" @scan="submit($event)" @error="cameraError = true" />
+        <AnimatedQRScanner v-if="isOpen" mode="text" @scan="submit($event, true)" @error="cameraError = true" />
         <!-- No camera: the number and the link still work (never a dead end). -->
         <p v-if="cameraError" class="t-caption gvc-muted">{{ $t('gerovault.invite.open.noCamera') }}</p>
       </div>
@@ -48,7 +48,8 @@ import { inviteProblemKey } from './messages';
 const props = defineProps<{
   isOpen: boolean;
   /** Opens the text; resolves with the invitation, or null (then `problem()` says why). */
-  open: (text: string) => Promise<ReceivedView | null>;
+  /** `scanned`: the text came from this device's camera, not from a paste. */
+  open: (text: string, scanned: boolean) => Promise<ReceivedView | null>;
   problem: () => string | null;
 }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'opened', view: ReceivedView): void }>();
@@ -59,12 +60,12 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 const cameraError = ref(false);
 
-async function submit(text: string): Promise<void> {
+async function submit(text: string, scanned = false): Promise<void> {
   if (busy.value || !text.trim()) return;
   busy.value = true;
   problem.value = null;
   try {
-    const view = await props.open(text.trim());
+    const view = await props.open(text.trim(), scanned);
     if (view) {
       pasted.value = '';
       emit('opened', view);

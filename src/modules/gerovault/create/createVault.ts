@@ -21,6 +21,7 @@ import {
   checkManifestBeforeAck,
   compareVerificationQr,
   cosignerVerificationStatus,
+  decodeManifest,
   deriveRoleKeys,
   deriveVaultPublicKeys,
   encodeManifest,
@@ -434,6 +435,23 @@ export async function firstManifest(vault: CreatedVault, revisedAt: number): Pro
   return { ok: true, manifest, ack };
 }
 
+/**
+ * The final manifest the background built for an invitation setup (every owner's device binding
+ * in it), checked by this page as it checks its own first manifest: it must be this very vault,
+ * and this device's own check of it must pass. Undefined for anything else.
+ */
+export async function finalManifestState(vault: CreatedVault, cbor: string): Promise<Extract<ManifestState, { ok: true }> | undefined> {
+  const decoded = decodeManifest(cbor);
+  if (decoded.ok !== true || decoded.manifest.vaultId !== vault.vaultId || decoded.manifest.network !== vault.network) return undefined;
+  const ack = await checkManifestBeforeAck({
+    manifest: decoded.manifest,
+    network: vault.network,
+    own: { kind: 'participant', roleKeys: vault.own.roleKeys, index: vault.own.index, role: 'owner' },
+    accepted: [],
+  });
+  return ack.ok === true ? { ok: true, manifest: decoded.manifest, ack } : undefined;
+}
+
 export interface VerificationView {
   /** Eight groups of five digits. */
   readonly groups: readonly string[];
@@ -473,6 +491,24 @@ export function recordNumberMatch(
 ): CosignerVerification[] {
   if (!geroCosigner(vault, credential)) throw new GeroVaultError('INVALID_VERIFICATION', 'Only a Gero cosigner is verified by the number');
   return withRecord(records, numberVerification(manifest, credential as Ed25519KeyHashHex, atSeconds));
+}
+
+/**
+ * A cosigner who joined through the invite QR this device showed in person (a two-owner vault,
+ * `PROTOCOL.md` 5): recorded as a QR check over this manifest's verification digest. The
+ * background decided it (the ACCEPT carried the MAC of that QR's capability); this only writes
+ * the record the funding gate reads.
+ */
+export function recordInviteQr(
+  vault: CreatedVault,
+  manifest: VaultManifest,
+  records: readonly CosignerVerification[],
+  credential: string,
+  atSeconds: number,
+): CosignerVerification[] {
+  if (!geroCosigner(vault, credential)) throw new GeroVaultError('INVALID_VERIFICATION', 'Only a Gero cosigner is verified by the QR');
+  const record = qrVerification(manifest, credential as Ed25519KeyHashHex, verificationQrPayload(manifest), atSeconds);
+  return record ? withRecord(records, record) : [...records];
 }
 
 export type QrRefusal = 'OTHER_VAULT' | 'DIFFERENT_KEYS' | 'MALFORMED_QR';

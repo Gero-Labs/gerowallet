@@ -139,7 +139,10 @@
 
     <!-- Funding waits for the library's gate, whatever the amount. -->
     <div class="verify-step__funding">
-      <GNote v-if="!fundingOpen" icon="mdi-lock-outline" role="status">{{ $t('gerovault.create.funding.closed') }}</GNote>
+      <GNote v-if="!fundingOpen" icon="mdi-lock-outline" role="status" data-test="create-funding-closed">
+        {{ $t('gerovault.create.funding.closed') }}
+        <template v-if="devicesKey">{{ $t(devicesKey) }}</template>
+      </GNote>
       <p v-else class="t-body-sm gvc-muted" role="status">{{ $t('gerovault.create.funding.open') }}</p>
       <GButton tier="secondary" :disabled="!fundingOpen || !saved" data-test="create-fund" :to="saved && fundingOpen ? vaultRoute : undefined">
         {{ $t('gerovault.create.funding.fund') }}
@@ -240,6 +243,13 @@ const noManifest = computed(() => {
 
 const verifiedCount = computed(() => verification.value?.verified ?? 0);
 const fundingOpen = computed(() => verification.value?.fundingOpen === true);
+/** Where the owners' devices stand, for a vault set up by invitation (nothing for a pasted one). */
+const devicesKey = computed(() => {
+  const relay = props.flow.relay.value;
+  if (!relay) return undefined;
+  if (relay.status === 'locked') return 'gerovault.create.funding.devicesLocked';
+  return relay.status === 'final' ? 'gerovault.create.funding.devicesDone' : 'gerovault.create.funding.devicesWaiting';
+});
 const vaultRoute = computed(() => (vault.value ? { name: GEROVAULT_VAULT_ROUTE, params: { vaultId: vault.value.vaultId } } : undefined));
 
 const scriptViews = computed(() => {

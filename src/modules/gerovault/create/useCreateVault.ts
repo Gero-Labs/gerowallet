@@ -21,9 +21,11 @@ import {
   candidateInput,
   clampOwners,
   clampThreshold,
+  finalManifestState,
   firstManifest,
   ownVaultKeys,
   readCosigner,
+  recordInviteQr,
   recordNumberMatch,
   recordQrScan,
   saveCreatedVault,
@@ -160,6 +162,12 @@ async function acceptedCosigner(accept: { label: string; payment: string; stake:
 function codeOf(error: unknown): string | undefined {
   const code = (error as { code?: unknown })?.code;
   return typeof code === 'string' ? code : undefined;
+}
+
+/** A saved vault's setup whose device bindings are still being exchanged (`RelayView`). */
+function relayUnfinished(setup: SetupViewModel): boolean {
+  const relay = setup.relay;
+  return (setup.state === 'open' || setup.state === 'completed') && relay !== undefined && (relay.status !== 'final' || relay.unsent.length > 0);
 }
 
 export function useCreateVault(deps: CreateVaultDeps) {
@@ -331,7 +339,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
   function refreshSetup(): Promise<void> {
     const inv = deps.invites;
     const current = setup.value;
-    if (!inv || !current || current.state !== 'open') return Promise.resolve();
+    if (!inv || !current || !(current.state === 'open' || relayUnfinished(current))) return Promise.resolve();
     // Rate limited: nothing is asked until the wait is over (the poll resumes by itself).
     if (busyUntil.value !== null && now() < busyUntil.value) return Promise.resolve();
     refreshing ??= inv.client.refreshSetup(current.setupId)
@@ -384,7 +392,8 @@ export function useCreateVault(deps: CreateVaultDeps) {
     const inv = deps.invites;
     void checkInvites();
     poller = createPoller({
-      run: () => (step.value !== 'template' && !saved.value ? refreshSetup() : undefined),
+      // After the save the poll goes on only while the owners' devices are still being linked.
+      run: () => (step.value !== 'template' && (!saved.value || (setup.value !== null && relayUnfinished(setup.value))) ? refreshSetup() : undefined),
       intervalMs: () => (now() < fastUntil ? inv.fastPollMs ?? DEFAULT_FAST_POLL_MS : inv.pollMs ?? DEFAULT_POLL_MS),
       now,
     });
@@ -522,6 +531,41 @@ export function useCreateVault(deps: CreateVaultDeps) {
     verification.value = state?.ok ? await verificationState(state.manifest, state.ack, records.value) : null;
   }
 
+  // The final manifest (every owner's device binding in it) replaces the page's own first manifest:
+  // the same vault and the same verification number, so the records made so far still count.
+  let adoptedFinal: string | null = null;
+  async function adoptFinalManifest(): Promise<void> {
+    const current = vault.value;
+    const relay = setup.value?.relay;
+    if (!current || relay?.status !== 'final' || !relay.manifest || relay.vaultId !== current.vaultId || adoptedFinal === relay.manifest) return;
+    const state = await finalManifestState(current, relay.manifest);
+    if (!state || vault.value !== current) return;
+    adoptedFinal = relay.manifest;
+    manifestState.value = state;
+    await refreshVerification();
+    if (!saved.value) return;
+    try {
+      saved.value = await deps.store.update(deps.walletId, current.vaultId, { manifest: relay.manifest });
+    } catch {
+      // The background writes it too; the vault screen reads the stored one.
+    }
+  }
+  watch(setup, () => { void adoptFinalManifest(); });
+
+  /** A cosigner who joined through this device's in-person invite QR (two owners) is verified by it. */
+  function applyInviteQr(): void {
+    const current = vault.value;
+    const state = manifestState.value;
+    if (!current || !state?.ok || !setup.value) return;
+    let next = records.value;
+    for (const slot of setup.value.slots) {
+      if (slot.verifiedBy !== 'qr' || !slot.accept) continue;
+      const cosigner = current.cosigners.find(c => c.vaultKeys.payment === slot.accept?.payment);
+      if (cosigner) next = recordInviteQr(current, state.manifest, next, cosigner.hashes.payment, nowSeconds());
+    }
+    records.value = next;
+  }
+
   function goToCosigners(): void {
     if (templateIssue.value !== undefined || saved.value) return;
     syncDrafts();
@@ -546,6 +590,9 @@ export function useCreateVault(deps: CreateVaultDeps) {
       try {
         manifestState.value = await firstManifest(vault.value, nowSeconds());
         records.value = [];
+        adoptedFinal = null;
+        await adoptFinalManifest();
+        applyInviteQr();
         await refreshVerification();
       } catch (error) {
         vault.value = null;
@@ -660,6 +707,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
     withdrawLink,
     refreshSetup,
     cancelSetup,
+    relay: computed(() => setup.value?.relay ?? null),
     drafts,
     readings,
     updateDraft,

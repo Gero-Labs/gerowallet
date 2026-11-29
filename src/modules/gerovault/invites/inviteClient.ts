@@ -15,7 +15,7 @@ import type { HeldIndex, ReleasedIndex } from '@/shared/gerovault';
 import { passKeyRootKeyBytes } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 
-export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet } from '@/services/vaultInvites/inviteService';
+export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet, JoinLink, RelayView } from '@/services/vaultInvites/inviteService';
 
 /** A background code, or `UNAVAILABLE` (no handler answered: an older background) or `CANCELLED` (the PassKey prompt). */
 export type InviteClientCode = InviteErrorCode | 'UNAVAILABLE' | 'CANCELLED';
@@ -103,12 +103,19 @@ export const inviteClient = {
 
   listInvites: () => call<{ invites: ReceivedView[]; refused: number; busy?: { retryAfterMs: number } }>('GEROVAULT_INVITES_LIST'),
   getInvite: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_GET', { ref }),
-  openLink: (text: string) => call<ReceivedView>('GEROVAULT_INVITE_OPEN_LINK', { text }),
+  /** `scanned`: the text came from this device's camera reading the inviter's QR, never from a paste. */
+  openLink: (text: string, scanned = false) => call<ReceivedView>('GEROVAULT_INVITE_OPEN_LINK', { text, ...(scanned ? { scanned: true } : {}) }),
   accept: (input: { ref: string; walletId: number; label?: string }, auth: InviteAuth) =>
     withAuth(auth, a => call<ReceivedView>('GEROVAULT_INVITE_ACCEPT', { ...input, ...a })),
   decline: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_DECLINE', { ref }),
   block: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_BLOCK', { ref }),
   markJoined: (ref: string, vaultId?: string) => call<ReceivedView>('GEROVAULT_INVITE_JOINED', { ref, ...(vaultId ? { vaultId } : {}) }),
+  /** The one approval that links this device to a vault with three or more owners (its binding). */
+  linkDevice: (ref: string, auth: InviteAuth) => withAuth(auth, a => call<ReceivedView>('GEROVAULT_INVITE_LINK_DEVICE', { ref, ...a })),
+  /** The funding gate of a stored vault, answered by the background (`fundingVerified`). */
+  fundingVerified: (walletId: number, vaultId: string) => call<boolean>('GEROVAULT_FUNDING_VERIFIED', { walletId, vaultId }),
+  /** Where the owners' devices of a stored vault stand (the deposit banner's wording). */
+  vaultLinking: (walletId: number, vaultId: string) => call<'none' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINKING', { walletId, vaultId }),
 };
 
 export type InviteClient = typeof inviteClient;
