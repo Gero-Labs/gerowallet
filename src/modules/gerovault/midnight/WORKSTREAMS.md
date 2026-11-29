@@ -47,8 +47,12 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
   - implements w2's `MidnightMaintenanceDecoder`.
 - **Depends on:** the build (pinned verifier keys) and `@midnightntwrk/ledger-v9` (WASM, runs in
   vitest).
-- **Check first:** the exact `MaintenanceUpdate` constructor and its serialization in ledger-v9.
-  The decoder interface assumes it carries the contract address and the committee counter.
+- **Checked** (ledger-v9 1.0.2): `new MaintenanceUpdate(address, updates, counter)` does carry the
+  contract address and the counter it is valid against, so the decoder interface holds. The class
+  has no serialization of its own: the wire form is an unproven ledger 9 transaction of the vault's
+  network carrying only the update. A committee it installs must carry the update's counter plus
+  one; applying any update raises the chain's counter by one.
+- **State:** branch `feat/gerovault-midnight-w9`, stacked on w2.
 
 ### w3a: contract client, the local half
 - **Where:** `src/chains/midnight/vault/client/`.
