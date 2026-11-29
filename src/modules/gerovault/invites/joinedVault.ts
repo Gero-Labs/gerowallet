@@ -9,8 +9,10 @@
  * inviter's final manifest arrives (`PROTOCOL.md` section 9), and the verify dialog reads that record.
  */
 import {
+  decodeManifest,
   encodeVaultPublicKeys,
   vaultKeyHashes,
+  verificationDigest,
   type CosignerVerification,
   type MultisigAccountPublicKey,
   type VaultNetwork,
@@ -68,7 +70,15 @@ export async function buildJoinedVault(account: MultisigAccountPublicKey, invite
   return { vault, manifestState: await firstManifest(vault, revisedAt) };
 }
 
-/** The number was read with the inviter: record it and keep the vault, accepted, with that record. */
+/**
+ * The number was read with the inviter: record it and keep the vault, accepted, with that record.
+ *
+ * The inviter's final manifest can arrive while the number is being read, and the background then
+ * stores this vault itself (`storeJoinedVault`, accepted, no check recorded). The check is then added
+ * to that row instead of saving the vault a second time, which the store refuses as `VAULT_EXISTS`;
+ * only when the stored manifest gives the digest that was just read, so the record is over what the
+ * two people compared. Any other row with this id (restored, imported, another digest) is still refused.
+ */
 export async function saveJoinedVault(
   store: VaultStore,
   walletId: number,
@@ -79,6 +89,14 @@ export async function saveJoinedVault(
   const state = joined.manifestState;
   if (!state.ok) throw Object.assign(new Error('NO_MANIFEST'), { code: 'NO_MANIFEST' });
   const inviter = joined.vault.cosigners[0];
+  const stored = await store.get(walletId, joined.vault.vaultId);
+  if (stored?.status === 'accepted' && stored.origin === 'created' && stored.manifest) {
+    const decoded = decodeManifest(stored.manifest.cbor);
+    if (decoded.ok && verificationDigest(decoded.manifest) === verificationDigest(state.manifest)) {
+      const verifications = recordNumberMatch(joined.vault, decoded.manifest, stored.verifications, inviter.hashes.payment, atSeconds);
+      return { record: await store.update(walletId, stored.vaultId, { verifications }), verifications };
+    }
+  }
   const verifications = recordNumberMatch(joined.vault, state.manifest, [], inviter.hashes.payment, atSeconds);
   const record = await saveCreatedVault(store, walletId, candidateInput(joined.vault, vaultName, state.manifest), verifications);
   return { record, verifications };
