@@ -10,12 +10,17 @@
  * 2026-11-29: a build of an unrelated one-file change merged Keystone's logo reference into
  * such a chunk and the wallet page stayed blank; the change in chunk sizes alone did it.
  *
- * The rewrite is narrow: only `new URL(<string literal>, …)`, the form Vite generates. A
- * string-literal path with a local URL class is not something app or library code does.
+ * The rewrite is narrow: `new URL(` followed by one complete string literal (no template
+ * placeholder) and then `,` or `)`, the form Vite generates. It runs in `renderChunk`, after
+ * Vite has written the asset URLs and before a minifier could rename a shadowing binding
+ * together with the reference. It is registered in sharedConfig (so the UI, background,
+ * content and inject builds) and in `worker.plugins` (the worker bundles).
  */
 
-/** Vite's asset reference: `new URL("<literal>",` not preceded by `.`, `$`, or a word character. */
-const ASSET_URL = /(?<![\w$.])new\s+URL\(\s*(?=["'`])/g;
+const STRING_LITERAL = String.raw`(?:"[^"\\\n]*"|'[^'\\\n]*'|` + '`[^`\\\\$]*`' + ')';
+
+/** `new URL(` before a lone string literal argument, not preceded by `.`, `$` or a word character. */
+const ASSET_URL = new RegExp(String.raw`(?<![\w$.])new\s+URL\((?=\s*${STRING_LITERAL}\s*[,)])`, 'g');
 
 /** `code` with every generated asset reference on `globalThis.URL`, and how many it rewrote. */
 export function keepGlobalUrl(code) {
@@ -31,11 +36,10 @@ export const keepGlobalUrlPlugin = {
   name: 'keep-global-url',
   apply: 'build',
   enforce: 'post',
-  generateBundle(_options, bundle) {
-    for (const file of Object.values(bundle)) {
-      if (file.type !== 'chunk') continue;
-      const { code, count } = keepGlobalUrl(file.code);
-      if (count > 0) file.code = code;
-    }
+  renderChunk(code) {
+    const result = keepGlobalUrl(code);
+    // Production builds emit no sourcemaps; a dev build's inline map is only shifted by the
+    // inserted `globalThis.` on a rewritten line.
+    return result.count > 0 ? { code: result.code, map: null } : null;
   },
 };

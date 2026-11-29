@@ -265,6 +265,8 @@ export const sharedConfig: UserConfig = {
     plugins: () => [
       stubEffectApiDocs,
       wasm(),
+      // Worker bundles are built apart from the page chunks: same guard (see sharedConfig).
+      keepGlobalUrlPlugin,
       // topLevelAwait() // Temporarily disabled
     ],
   },

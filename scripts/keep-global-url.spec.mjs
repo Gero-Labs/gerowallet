@@ -17,25 +17,30 @@ describe('keepGlobalUrl', () => {
     expect(fixed()).toBe('https://x.test/assets/logo128.png');
   });
 
-  it('handles every quote style and a space after the parenthesis', () => {
+  it('handles every quote style, spaces, and a lone argument', () => {
     expect(keepGlobalUrl("new URL('a.png',b)").code).toBe("new globalThis.URL('a.png',b)");
     expect(keepGlobalUrl('new URL(`a.png`,b)').code).toBe('new globalThis.URL(`a.png`,b)');
-    expect(keepGlobalUrl('new URL( "a.png",b)').code).toBe('new globalThis.URL("a.png",b)');
+    expect(keepGlobalUrl('new URL( "a.png" , b)').code).toBe('new globalThis.URL( "a.png" , b)');
+    expect(keepGlobalUrl('new URL("https://x.test/")').code).toBe('new globalThis.URL("https://x.test/")');
   });
 
-  it('leaves alone a URL built from a value, a member constructor and an identifier ending in URL', () => {
-    for (const code of ['new URL(path, base)', 'new x.URL("a.png",b)', 'new MyURL("a.png",b)', 'new $URL("a.png",b)']) {
+  it('leaves alone anything that is not a lone string literal argument', () => {
+    for (const code of [
+      'new URL(path, base)',
+      'new x.URL("a.png",b)',
+      'new MyURL("a.png",b)',
+      'new $URL("a.png",b)',
+      'new URL("backendUrl"in n?String(n.backendUrl):d)', // an expression that starts with a string
+      'new URL(`https://${host}/x`)', // a template with a placeholder
+      'new URL("a"+b)',
+    ]) {
       expect(keepGlobalUrl(code)).toEqual({ code, count: 0 });
     }
   });
 
-  it('rewrites chunks in the bundle and leaves assets alone', () => {
-    const bundle = {
-      'js/a.js': { type: 'chunk', code: 'new URL("x.png",import.meta.url)' },
-      'assets/a.css': { type: 'asset', source: 'new URL("x.png",import.meta.url)' },
-    };
-    keepGlobalUrlPlugin.generateBundle({}, bundle);
-    expect(bundle['js/a.js'].code).toBe('new globalThis.URL("x.png",import.meta.url)');
-    expect(bundle['assets/a.css'].source).toBe('new URL("x.png",import.meta.url)');
+  it('rewrites a chunk in renderChunk, and leaves a chunk with nothing to rewrite unchanged', () => {
+    expect(keepGlobalUrlPlugin.renderChunk('new URL("x.png",import.meta.url)'))
+      .toEqual({ code: 'new globalThis.URL("x.png",import.meta.url)', map: null });
+    expect(keepGlobalUrlPlugin.renderChunk('const a = 1;')).toBeNull();
   });
 });
