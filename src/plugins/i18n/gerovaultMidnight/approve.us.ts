@@ -55,5 +55,5 @@ export default {
   'gerovaultMidnight.approve.warning.TEST_DELAYS': 'Test version: delays last minutes instead of days. Preprod only.',
   'gerovaultMidnight.approve.warning.STATE_UNREAD': "Gero could not read the vault's current state. Your signature counts only for exactly this owner list and this recovery round.",
   'gerovaultMidnight.approve.warning.ABOVE_BALANCE': 'This is more than the vault held when it was last checked.',
-  'gerovaultMidnight.approve.warning.RECIPIENT_IS_OWNER': "The recipient is one of this vault's owners.",
+  'gerovaultMidnight.approve.warning.RECIPIENT_IS_OWN_ADDRESS': "The recipient is one of this wallet's own addresses.",
 };

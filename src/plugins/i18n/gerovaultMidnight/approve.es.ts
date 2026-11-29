@@ -55,5 +55,5 @@ export default {
   'gerovaultMidnight.approve.warning.TEST_DELAYS': 'Versión de prueba: los plazos duran minutos en lugar de días. Solo en Preprod.',
   'gerovaultMidnight.approve.warning.STATE_UNREAD': 'Gero no pudo leer el estado actual de la bóveda. Tu firma solo vale para exactamente esta lista de propietarios y esta ronda de recuperación.',
   'gerovaultMidnight.approve.warning.ABOVE_BALANCE': 'Es más de lo que tenía la bóveda en la última revisión.',
-  'gerovaultMidnight.approve.warning.RECIPIENT_IS_OWNER': 'El destinatario es uno de los propietarios de esta bóveda.',
+  'gerovaultMidnight.approve.warning.RECIPIENT_IS_OWN_ADDRESS': 'El destinatario es una de las direcciones de esta billetera.',
 };

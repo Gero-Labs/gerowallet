@@ -83,7 +83,11 @@ export type JubjubPointHex = string;
 export type UpgradeKeyHex = string;
 /** A BIP-340 signature: 64 bytes, lowercase hex. */
 export type Bip340SignatureHex = string;
-/** A Midnight unshielded user address of the vault's network, bech32m (`mn_addr...`). */
+/**
+ * A Midnight unshielded user address of the vault's network, bech32m (`mn_addr...`), in lower
+ * case: a request, approval or vault file with an upper-case address is refused. What a user types,
+ * pastes or scans goes through `normalizeUserAddressInput` (the requests part) first.
+ */
 export type MidnightUserAddress = string;
 /** An amount of NIGHT in STAR (10^6 STAR = 1 NIGHT), as a decimal string. */
 export type StarAmount = string;
@@ -587,8 +591,12 @@ export type MidnightReviewWarning =
   | 'STATE_UNREAD'
   /** The payout is more than the vault's last read balance. */
   | 'ABOVE_BALANCE'
-  /** The recipient is one of the vault's owners. */
-  | 'RECIPIENT_IS_OWNER';
+  /**
+   * The payout goes to one of this wallet's own Midnight unshielded addresses
+   * (`MidnightReviewContext.ownAddresses`). Never given without that list: the record keeps owner
+   * keys, which say nothing about anyone's address.
+   */
+  | 'RECIPIENT_IS_OWN_ADDRESS';
 
 export interface MidnightOwnerSetChange {
   readonly proposed: MidnightOwnerSetBody;
@@ -659,13 +667,23 @@ export interface MidnightReviewContext {
   readonly state: MidnightVaultChainState | null;
   /** Unix seconds. */
   readonly now: UnixSeconds;
+  /**
+   * The logged wallet's own Midnight unshielded addresses on the vault's network, when the caller
+   * has them: a payout to one of them is flagged (`RECIPIENT_IS_OWN_ADDRESS`). Passed per review,
+   * never stored; an entry that is not an address of the network is ignored.
+   */
+  readonly ownAddresses?: readonly MidnightUserAddress[];
 }
 
 /** The requests part. Pure apart from loading the pinned build. */
 export interface MidnightVaultRequests {
   /** Parses a request file's text and runs every check; the digest is recomputed with the pinned build. */
   reviewRequest(text: string, context: MidnightReviewContext): Promise<MidnightReviewResult>;
-  /** Builds a request of `kind` at the current nonce, its digest computed with the pinned build. */
+  /**
+   * Builds a request of `kind` at the current nonce, its digest computed with the pinned build.
+   * Recipients come as the user typed, pasted or scanned them: an address written all in upper
+   * case is lowercased first (`normalizeUserAddressInput`); the file always holds lower case.
+   */
   createRequest<K extends MidnightRequestKind>(
     kind: K,
     body: MidnightRequestBodies[K],

@@ -102,6 +102,32 @@ describe('a payout', () => {
     expect(result.content).toMatchObject({ whitelisted: true });
   });
 
+  it('warns when the payout goes to one of this wallet\'s own addresses, and only when the caller passes them', async () => {
+    const file = await payout();
+    expect((await reviewed(file)).warnings).toEqual(['TEST_DELAYS']);
+    expect((await reviewed(file, reviewContext({ ownAddresses: [] }))).warnings).toEqual(['TEST_DELAYS']);
+    expect((await reviewed(file, reviewContext({ ownAddresses: [address(0x44), address(0x55)] }))).warnings).toEqual(['TEST_DELAYS']);
+    expect((await reviewed(file, reviewContext({ ownAddresses: [address(0x44), address(0x33)] }))).warnings).toEqual(['TEST_DELAYS', 'RECIPIENT_IS_OWN_ADDRESS']);
+  });
+
+  it('compares own addresses by the bytes they name, and ignores entries that are no address of the network', async () => {
+    const file = await payout();
+    const junk = [address(0x33, 'mainnet'), address(0x33).toUpperCase(), 'nonsense', 42 as never, null as never];
+    expect((await reviewed(file, reviewContext({ ownAddresses: junk }))).warnings).toEqual(['TEST_DELAYS']);
+    expect((await reviewed(file, reviewContext({ ownAddresses: [...junk, address(0x33)] }))).warnings).toEqual(['TEST_DELAYS', 'RECIPIENT_IS_OWN_ADDRESS']);
+  });
+
+  it('never warns that the recipient is an owner: the record holds owner keys, not addresses', async () => {
+    const result = await reviewed(await payout('1000', address(0x33)), reviewContext({ ownAddresses: [address(0x77)] }));
+    expect(result.warnings).not.toContain('RECIPIENT_IS_OWN_ADDRESS');
+    expect(result.warnings).not.toContain('RECIPIENT_IS_OWNER');
+  });
+
+  it('refuses an upper-case recipient inside a file', async () => {
+    const file = await payout();
+    expect(await refusalsOf({ ...file, body: { ...file.body, recipient: address(0x33).toUpperCase() } })).toEqual(['RECIPIENT_INVALID']);
+  });
+
   it('refuses an amount the contract refuses, and a recipient it cannot pay', async () => {
     expect(await refusalsOf(await payout('0'))).toEqual(['AMOUNT_INVALID']);
     const file = await payout();
@@ -427,6 +453,26 @@ describe('createRequest', () => {
     expect(file).toMatchObject({ kind: 'payout', signers: 'owners', nonce: '7', expiry: NOW + 600, contract: CONTRACT, build: TEST_BUILD.buildId, createdAt: NOW * 1000 });
     expect(file.digest).toBe(await statementDigest(TEST_BUILD.buildId, { network: 'preprod', contract: CONTRACT, kind: 'payout', nonce: '7', expiry: NOW + 600, body: file.body }));
     expect((await review(file, context)).ok).toBe(true);
+  });
+
+  it('lowercases a recipient typed or scanned all in upper case, and writes only lower case', async () => {
+    const context = reviewContext();
+    const upper = address(0x44).toUpperCase();
+    const file = await requests.createRequest('payout', { recipient: ` ${upper}\n`, amount: '25' }, { ...context, expiry: NOW + 600 });
+    expect(file.body.recipient).toBe(address(0x44));
+    expect(file.digest).toBe(await statementDigest(TEST_BUILD.buildId, { network: 'preprod', contract: CONTRACT, kind: 'payout', nonce: '7', expiry: NOW + 600, body: { recipient: address(0x44), amount: '25' } }));
+    expect((await review(file, context)).ok).toBe(true);
+
+    const whitelist = [{ recipient: address(0x45).toUpperCase(), scope: 'any' as const }, null, null, null, null, null, null, null];
+    const policy = await requests.createRequest('propose-policy', { ...emptyPolicy(), whitelistEnabled: true, whitelist }, { ...context, expiry: NOW + 600 });
+    expect(policy.body.whitelist[0]).toEqual({ recipient: address(0x45), scope: 'any' });
+  });
+
+  it('refuses a mixed-case recipient instead of guessing its case', async () => {
+    const mixed = address(0x44).replace(/1([a-z])/, (_, c: string) => `1${c.toUpperCase()}`);
+    expect(mixed.toLowerCase()).toBe(address(0x44));
+    const error = await requests.createRequest('payout', { recipient: mixed, amount: '25' }, { ...reviewContext(), expiry: NOW + 600 }).catch(e => e);
+    expect((error as MidnightRequestError).refusals).toEqual(['RECIPIENT_INVALID']);
   });
 
   it('takes the recovery nonce for a bound cancel, and carries a retry', async () => {

@@ -55,5 +55,5 @@ export default {
   'gerovaultMidnight.approve.warning.TEST_DELAYS': 'Testversion: Fristen dauern Minuten statt Tage. Nur Preprod.',
   'gerovaultMidnight.approve.warning.STATE_UNREAD': 'Gero konnte den aktuellen Zustand des Tresors nicht lesen. Ihre Signatur gilt nur für genau diese Eigentümerliste und diese Wiederherstellungsrunde.',
   'gerovaultMidnight.approve.warning.ABOVE_BALANCE': 'Das ist mehr, als der Tresor bei der letzten Prüfung hielt.',
-  'gerovaultMidnight.approve.warning.RECIPIENT_IS_OWNER': 'Der Empfänger ist einer der Eigentümer dieses Tresors.',
+  'gerovaultMidnight.approve.warning.RECIPIENT_IS_OWN_ADDRESS': 'Der Empfänger ist eine der eigenen Adressen dieser Wallet.',
 };

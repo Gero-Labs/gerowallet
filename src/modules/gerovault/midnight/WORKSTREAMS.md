@@ -32,6 +32,16 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
   approval files (signature, signer, duplicates), and creates requests that pass its own review.
   It adds copy for every refusal code and warning.
 - **Depends on:** the build, w1. It uses the store's types only.
+- **Own-address warning** (decided 2026-11-29): `RECIPIENT_IS_OWNER` could never fire, because the
+  record keeps owner keys and no owner addresses. It is replaced by `RECIPIENT_IS_OWN_ADDRESS`: a
+  payout to one of THIS wallet's own Midnight unshielded addresses, which the caller passes per
+  review in `MidnightReviewContext.ownAddresses`. Nothing is stored.
+- **Addresses** (`address.ts`, decided 2026-11-29): files stay strict, an upper-case address inside
+  a request, approval or vault file is refused. What a person types, pastes or scans goes through
+  `normalizeUserAddressInput(input, network)`: an all-upper-case bech32m address is lowercased, a
+  mixed-case one is refused (BIP-350). `createRequest` applies it to a payout's recipient and to
+  the whitelist of a policy proposal. **w8:** run every recipient field through it and show its
+  `EMPTY`, `MIXED_CASE` or `INVALID` answer at the field.
 - **Seam:** a maintenance update (`maintenance` and `propose-owners`) is read through an injected
   `MidnightMaintenanceDecoder`. w2 makes every maintenance check on the decoded update; w9 supplies
   the ledger-backed decoder.
@@ -176,9 +186,6 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
 
 - **Prover key hosting** (w4): the URL, how the download is pinned, and where the cache lives.
 - **Indexer choice** for state reads (#1740): Nexus or a public indexer, and the fallback.
-- **`RECIPIENT_IS_OWNER`** (w2): owner keys say nothing about owner addresses, so the review cannot
-  tell whether a payout goes to an owner. It never shows this warning until the record keeps owner
-  addresses (a store change by agreement).
 - **Maintenance request scope** (w2, w9): w2 accepts a committee-signed `maintenance` request only
   when it inserts verifier keys pinned by the vault's own build, removes known circuits, and either
   keeps the committee or installs exactly the current owners' upgrade keys at the owner threshold.

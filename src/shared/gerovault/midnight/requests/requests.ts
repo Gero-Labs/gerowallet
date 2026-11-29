@@ -16,8 +16,12 @@
  * - A maintenance update is read through the decoder and must say exactly what the file says.
  *   The committee it installs is always the owners' upgrade keys at the owner threshold: the
  *   proposed owners' for `propose-owners`, the current owners' for a `maintenance` request.
- * - `RECIPIENT_IS_OWNER` is never given: owner keys say nothing about owner addresses, and the
- *   record keeps none (WORKSTREAMS.md, open questions).
+ * - A payout to one of this wallet's own unshielded addresses is flagged
+ *   (`RECIPIENT_IS_OWN_ADDRESS`) when the caller passes them (`context.ownAddresses`). Whether a
+ *   recipient is another owner cannot be told: owner keys say nothing about addresses, and the
+ *   record keeps none.
+ * - `createRequest` takes recipients as a person typed, pasted or scanned them and lowercases an
+ *   all-upper-case address (`normalizeUserAddressInput`); a file is read strictly, lower case only.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { MIDNIGHT_VAULT_CIRCUITS, isMidnightVaultBuildAllowed, midnightVaultBuild, type MidnightVaultBuild } from '@/chains/midnight/vault/build';
@@ -61,6 +65,7 @@ import {
   type MidnightVaultRequests,
 } from '@/modules/gerovault/midnight/contracts';
 import type { MidnightDecodedMaintenance, MidnightMaintenanceDecoder } from './maintenance';
+import { normalizeUserAddressInput, userAddressBytes } from './address';
 import { parseApprovalFile, parseRequestFile } from './parse';
 import {
   guardianSetRefusals,
@@ -170,6 +175,40 @@ async function decodeMaintenance(decoder: MidnightMaintenanceDecoder, file: Midn
   }
 }
 
+/** Whether `recipient` names the same 32 bytes as one of the wallet's own addresses; entries that are no address of `network` are ignored. */
+function isOwnAddress(recipient: string, own: readonly unknown[] | undefined, network: MidnightRequestFile['network']): boolean {
+  if (!Array.isArray(own) || own.length === 0) return false;
+  const bytes = userAddressBytes(recipient, network);
+  if (!bytes) return false;
+  const target = hexOf(bytes);
+  return own.some(address => {
+    const candidate = userAddressBytes(address, network);
+    return candidate !== undefined && hexOf(candidate) === target;
+  });
+}
+
+/**
+ * A body as `createRequest` receives it, with every recipient a person may have typed, pasted or
+ * scanned put in the one spelling files carry. A recipient the normalizer refuses (mixed case, not
+ * an address) is left as it came, and the review then refuses it (`RECIPIENT_INVALID`).
+ */
+function withNormalizedRecipients<K extends MidnightRequestKind>(kind: K, body: MidnightRequestBodies[K], network: MidnightRequestFile['network']): MidnightRequestBodies[K] {
+  const normalized = (recipient: unknown): unknown => {
+    const result = normalizeUserAddressInput(recipient, network);
+    return result.ok === true ? result.address : recipient;
+  };
+  if (kind === 'payout') {
+    const payout = body as MidnightRequestBodies['payout'];
+    return { ...payout, recipient: normalized(payout?.recipient) } as MidnightRequestBodies[K];
+  }
+  if (kind === 'propose-policy' || kind === 'narrow-policy') {
+    const policy = body as MidnightPolicyBody;
+    if (!Array.isArray(policy?.whitelist)) return body;
+    return { ...policy, whitelist: policy.whitelist.map(entry => (entry === null ? null : { ...entry, recipient: normalized(entry?.recipient) })) } as MidnightRequestBodies[K];
+  }
+  return body;
+}
+
 interface ReviewOptions {
   /** `createRequest`: the proposer need not sign. */
   readonly anyProposer?: boolean;
@@ -227,6 +266,7 @@ async function reviewFile(file: MidnightRequestFile, context: MidnightReviewCont
       const { whitelisted } = payoutRefusals(file.body, rules, refusals);
       content = { kind: 'payout', recipient: file.body.recipient, amount: file.body.amount, whitelisted };
       if (state && BigInt(file.body.amount) > BigInt(state.balance)) warnings.push('ABOVE_BALANCE');
+      if (isOwnAddress(file.body.recipient, context.ownAddresses, file.network)) warnings.push('RECIPIENT_IS_OWN_ADDRESS');
       break;
     }
     case 'propose-owners': {
@@ -335,11 +375,12 @@ async function reviewFile(file: MidnightRequestFile, context: MidnightReviewCont
 
 async function createRequest<K extends MidnightRequestKind>(
   kind: K,
-  body: MidnightRequestBodies[K],
+  given: MidnightRequestBodies[K],
   context: MidnightReviewContext & { readonly expiry: number; readonly maintenance?: string; readonly retry?: MidnightRequestFile['retry'] },
   decoder: MidnightMaintenanceDecoder,
 ): Promise<MidnightRequestFile<K>> {
   const { record } = context;
+  const body = withNormalizedRecipients(kind, given, record.network);
   const info = MIDNIGHT_REQUEST_KIND_INFO[kind];
   const state = usableState(record, context.state);
   const nonce = chainNonce(kind, state);

@@ -7,11 +7,12 @@
  * - `rules`: the content checks the contract makes, before anyone signs;
  * - `requests`: the review, request creation and the approval check (`createMidnightVaultRequests`);
  * - `maintenance`: the decoder seam for maintenance updates;
- * - `address`: Midnight user addresses;
+ * - `address`: Midnight user addresses, strict for files and normalized for what a person types;
  * - `codes`: the refusal codes and warnings, with their copy keys.
  */
 export { MIDNIGHT_REFUSAL_CODES, MIDNIGHT_REVIEW_WARNINGS, refusalCopyKey, warningCopyKey } from './codes';
-export { userAddressBytes, userAddressFromBytes, userAddressPrefix } from './address';
+export { normalizeUserAddressInput, userAddressBytes, userAddressFromBytes, userAddressPrefix } from './address';
+export type { MidnightAddressInput, MidnightAddressInputRefusal } from './address';
 export { parseApprovalFile, parseRequestFile } from './parse';
 export type { ParsedApproval, ParsedRequest } from './parse';
 export { StatementEncodingError, statementDigest } from './statement';
