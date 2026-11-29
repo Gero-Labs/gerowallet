@@ -212,6 +212,37 @@ describe('useNativeSwapSigner', () => {
       expect(sendToBackgroundFromOptions).not.toHaveBeenCalled();
     });
 
+    // 2026-11-29: in a page the UTxO list arrives through the store broadcast, which turns
+    // the token Map into a plain object and bigints into strings. Comparing that with the
+    // proof threw, and every swap spending a UTxO that holds a token was refused.
+    it('signs an order spending a UTxO that holds a token, as a page holds it', async () => {
+      const core = orderTx(56_700_000n);
+      core.body.outputs[1].value.assets = new Map([[TOKEN, 7n]]); // the token comes back as change
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => core } as never);
+      walletState.utxos = [[{ txId: TX, index: 0 }, { address: OWN, value: { coins: '100000000', assets: { [TOKEN]: '7' } } }]];
+      proof.answer = (refs) => ({
+        proven: new Map(refs.map((ref) => [ref, { address: OWN, value: { coins: 100_000_000n, assets: new Map([[TOKEN, 7n]]) } }])),
+        unproven: [],
+      });
+      sendToBackgroundFromOptions
+        .mockResolvedValueOnce({ data: { success: true } })
+        .mockResolvedValueOnce({ data: { witnesses: 'WIT' } });
+      const { signer } = useNativeSwapSigner({ orderBuilder: 'swapAggregator', getPassword: async () => 'pw', getPrfBytes: async () => new Uint8Array(), getSpendBound: () => bound });
+      await expect(signer.signTx('CBOR')).resolves.toBe('WIT');
+    });
+
+    it('still refuses a token count the page\'s UTxO list misstates', async () => {
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => orderTx(56_700_000n) } as never);
+      walletState.utxos = [[{ txId: TX, index: 0 }, { address: OWN, value: { coins: '100000000', assets: { [TOKEN]: '1' } } }]];
+      proof.answer = (refs) => ({
+        proven: new Map(refs.map((ref) => [ref, { address: OWN, value: { coins: 100_000_000n, assets: new Map([[TOKEN, 7n]]) } }])),
+        unproven: [],
+      });
+      const { signer } = useNativeSwapSigner({ orderBuilder: 'swapAggregator', getPassword: async () => 'pw', getPrfBytes: async () => new Uint8Array(), getSpendBound: () => bound });
+      await expect(signer.signTx('CBOR')).rejects.toMatchObject({ name: 'TxIntentMismatchError', violations: ['misreportedInput'] });
+      expect(sendToBackgroundFromOptions).not.toHaveBeenCalled();
+    });
+
     it('does not count an address the UTxO list names as the wallet\'s change', async () => {
       // A UTxO list that names the DEX address as the wallet's: the "change" back to it is still an outflow.
       const core = orderTx(62_000_000n);
