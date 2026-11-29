@@ -38,6 +38,10 @@
           <GNote v-if="banner" :tone="banner.tone" :icon="banner.icon" role="status" data-test="proposal-banner">
             {{ $t(banner.key, banner.values) }}
             <ExplorerLink v-if="banner.explorer && detail.txId" type="tx" :id="detail.txId" x-small :network="explorerNetwork" />
+            <!-- On chain: its row in the vault's History, with what it moved as this device read it. -->
+            <router-link v-if="banner.explorer && detail.txId" class="proposal-dialog__history" :to="historyTo" data-test="proposal-history-link">
+              {{ $t('gerovault.history.viewInHistory') }}
+            </router-link>
           </GNote>
 
           <div v-if="proposerName || memoText" class="proposal-dialog__about">
@@ -202,7 +206,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bundleFileName, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
 import { needsPasswordToo, ownLabelOf, participantName, slotTimeMs, unavailableKey } from '@/modules/gerovault/spend/display';
@@ -668,6 +672,8 @@ const windowText = computed(() => {
     : t('gerovault.proposals.dialog.window', { time: until });
 });
 const expiryText = computed(() => (detail.value?.expiresAt !== undefined ? formatter.format(new Date(detail.value.expiresAt * 1000)) : ''));
+/** The vault's History with this proposal's transaction open. */
+const historyTo = computed(() => ({ name: GEROVAULT_TAB_ROUTES.history, params: { vaultId: vaultId.value }, query: { tx: detail.value?.txId ?? '' } }));
 /** New proposal, pre-filled from this one. Nothing is signed by opening it. */
 const rebuildTo = computed(() => ({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: vaultId.value }, query: { rebuild: proposalId.value } }));
 
@@ -766,6 +772,10 @@ watch(mark, (next, previous) => {
   color: var(--g-error);
   background: var(--g-error-fill);
   border-color: var(--g-error-line);
+}
+.proposal-dialog__history {
+  margin-inline-start: var(--g-s-2);
+  color: var(--g-accent);
 }
 .proposal-dialog__rejects {
   display: flex;

@@ -16,8 +16,17 @@
     :more="view.chain.historyMore.value"
     :loading-more="view.chain.loadingMore.value"
     :network="record.network"
+    :vault-id="record.vaultId"
+    :ledger="view.ledger.entries.value"
+    :reading="view.ledger.reading.value"
+    :proposals="view.proposalsByTx.value"
+    :names="historyNames"
+    :owner-name="ownerName"
+    :open="openTx"
+    :details-visible="detailsVisible"
     @retry="view.chain.refresh()"
     @more="view.chain.loadMoreHistory()"
+    @open="openHistoryRow"
   />
 
   <!-- Settings: the recovery package. -->
@@ -44,9 +53,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import { displayLabel } from '@/shared/gerovault';
+import { walletStore } from '@/stores/walletStore';
+import { ownLabelOf, participantName } from '@/modules/gerovault/spend/display';
 import { gerovaultTabOf, type GerovaultTab } from '@/modules/gerovault/gerovaultRoutes';
 import { useVaultView } from '@/modules/gerovault/detail/vaultView';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
@@ -64,6 +77,8 @@ const TAB_EMPTY: Readonly<Record<GerovaultTab, { icon: string; messageKey: strin
 };
 
 const route = useRoute();
+const router = useRouter();
+const { t } = useTranslation();
 const tab = computed<GerovaultTab>(() => gerovaultTabOf(typeof route.name === 'string' ? route.name : null) ?? 'proposals');
 
 // The vault shell loads the record and the chain once and provides them here.
@@ -74,4 +89,33 @@ const walletId = computed(() => view?.walletId.value);
 
 // Same screen key as the shell, so one toggle drives both.
 const { visible: detailsVisible } = useDetailsLayer('gerovault.vault');
+
+// History: the names a row uses for the vault itself and for the open wallet, and for who signed.
+const historyNames = computed(() => {
+  const wallet = (walletStore.loggedWallet as { name?: unknown } | null | undefined)?.name;
+  return {
+    vault: record.value?.name ? displayLabel(record.value.name) : t('gerovault.vault.title'),
+    wallet: typeof wallet === 'string' && wallet.trim() !== '' ? wallet : t('gerovault.history.thisWallet'),
+  };
+});
+function ownerName(credential: string): string {
+  const participants = facts.value?.participants ?? [];
+  const index = participants.findIndex(p => p.credential === credential);
+  const fallback = t('gerovault.spend.signers.owner', { n: index + 1 });
+  if (index < 0) return credential.slice(0, 8);
+  const participant = participants[index];
+  const own = ownLabelOf(record.value);
+  const name = participantName(participant.self && participant.label === undefined && own !== undefined ? { label: own } : participant, fallback);
+  return participant.self ? t('gerovault.spend.signers.you', { name }) : name;
+}
+
+/** The transaction whose details are open, as the route names it (`?tx=`): the Last activity tile and a proposal link here. */
+const openTx = computed(() => {
+  const tx = route.query['tx'];
+  return typeof tx === 'string' && /^[0-9a-f]{64}$/.test(tx) ? tx : null;
+});
+function openHistoryRow(txHash: string | null): void {
+  const { tx: _closed, ...rest } = route.query;
+  void router.replace({ query: txHash ? { ...rest, tx: txHash } : rest }).catch(() => undefined);
+}
 </script>

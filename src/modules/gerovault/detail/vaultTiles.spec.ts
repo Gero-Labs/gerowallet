@@ -1,12 +1,10 @@
 // The stat tiles under the vault header: "Your sync" (fresh or stale, and how long ago the vault was
-// last read) and the balance tile's count of native assets. No tile shows a figure nobody read.
+// last read; its icon is tested with the history) and the balance tile's count of native assets. No tile shows a figure nobody read.
 import { afterEach, describe, expect, it } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
-import { nextTick } from 'vue';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import VaultBalancePanel from './components/VaultBalancePanel.vue';
-import VaultSyncTile from './components/VaultSyncTile.vue';
 import type { VaultBalance } from './balance';
 import { secondsText } from '@/modules/gerovault/proposals/proposalDisplay';
 import { SYNC_STALE_MS, vaultSyncState } from './vaultSync';
@@ -40,29 +38,6 @@ describe('your sync', () => {
 
   it('writes how long ago in one unit', () => {
     expect([0, 40, 60, 179, 3600, 7300].map(seconds => secondsText(seconds, t))).toEqual(['0s', '40s', '1m', '2m', '1h', '2h']);
-  });
-
-  it('shows Fresh with the time of the last read, and Stale when a later read fails', async () => {
-    let clock = 5_000_000;
-    const wrapper = mount(VaultSyncTile, { props: { state: 'loading', readMark: [], now: () => clock }, global });
-    expect(wrapper.get('[data-test="vault-sync-state"]').text()).toBe('gerovault.detail.sync.reading');
-    expect(wrapper.get('[data-test="vault-sync-ago"]').text()).toBe('gerovault.detail.sync.never');
-
-    await wrapper.setProps({ state: 'ready', readMark: [1] });
-    expect(wrapper.get('[data-test="vault-sync-state"]').text()).toBe('gerovault.detail.sync.fresh');
-    expect(wrapper.get('[data-test="vault-sync-ago"]').text()).toContain('"time":"0s"');
-
-    // A new block: the vault is read again, and the time starts over.
-    clock += 40_000;
-    await wrapper.setProps({ readMark: [2] });
-    expect(wrapper.get('[data-test="vault-sync-ago"]').text()).toContain('"time":"0s"');
-
-    // The next read fails: what is shown is stale, and says since when.
-    clock += 30_000;
-    await wrapper.setProps({ state: 'error' });
-    await nextTick();
-    expect(wrapper.get('[data-test="vault-sync-state"]').text()).toBe('gerovault.detail.sync.stale');
-    expect(wrapper.get('[data-test="vault-sync-state"]').classes()).toContain('vault-sync__state--stale');
   });
 });
 

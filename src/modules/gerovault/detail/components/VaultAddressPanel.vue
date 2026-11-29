@@ -10,7 +10,6 @@
     <div v-if="qrOpen" class="vault-address__qr">
       <VaultQr :value="address" :label="$t('gerovault.detail.address.qrLabel')" />
     </div>
-    <p class="t-caption vault-address__note">{{ $t('gerovault.detail.address.note') }}</p>
   </section>
 </template>
 
@@ -48,8 +47,5 @@ const qrOpen = ref(false);
   display: flex;
   justify-content: center;
   padding-top: var(--g-s-2);
-}
-.vault-address__note {
-  margin: 0;
 }
 </style>

@@ -152,6 +152,7 @@ async function openAs(who: number, path: string, record?: VaultRecord): Promise<
       { path: '/vaults/:vaultId', name: GEROVAULT_VAULT_ROUTE, component: blank },
       { path: '/vaults/:vaultId/proposals', name: GEROVAULT_TAB_ROUTES.proposals, component: Tab },
       { path: '/vaults/:vaultId/policy', name: GEROVAULT_TAB_ROUTES.policy, component: blank },
+      { path: '/vaults/:vaultId/history', name: GEROVAULT_TAB_ROUTES.history, component: blank },
       { path: '/vaults/:vaultId/proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: Tab },
       { path: '/vaults/:vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: GerovaultSpend },
       { path: '/vaults/:vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: blank },
@@ -465,6 +466,8 @@ describe('GeroVault proposals, two owners on two devices', () => {
     await settle();
     expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.confirmed');
     expect(screen().get('[data-test="proposal-banner"]').classes()).toContain('g-note--success');
+    // On chain, the dialog leads to the transaction's row in the vault's History.
+    expect(screen().get('[data-test="proposal-history-link"]').attributes('href')).toContain(`/vaults/${room.id}/history?tx=${sentId}`);
     // And the row behind the dialog.
     expect(dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-state"]`).text()).toBe('gerovault.proposals.state.confirmed');
     dana.wrapper.unmount();
@@ -708,8 +711,12 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(screen().get('[data-test="approval-sheet"]').classes()).toContain('glass-tier');
     expect(screen().get('[data-test="signers-card"]').classes()).toContain('glass-tier');
 
+    // The dialog's header keeps its shape when Details turns on: the same elements in the same order.
+    const headerShape = () => Array.from(screen().get('.proposal-dialog__meta').element.querySelectorAll('*')).map(el => el.tagName + '.' + String(el.getAttribute('class') ?? '').replace(/\s*details-toggle__(switch--on|key--held)/g, ''));
+    const headerBefore = headerShape();
     await screen().get('.details-toggle__switch').trigger('click');
     await settle();
+    expect(headerShape()).toEqual(headerBefore);
     expect(screen().find('[data-test="sheet-change"]').exists()).toBe(true);
     expect(screen().find('[data-test="sheet-expires"]').exists()).toBe(true);
     expect(screen().find('[data-test="proposal-window"]').exists()).toBe(true);
