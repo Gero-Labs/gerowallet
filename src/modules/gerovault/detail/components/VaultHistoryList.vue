@@ -11,14 +11,23 @@
     <EmptyState v-else-if="entries.length === 0" icon="mdi-history" :message="$t('gerovault.tabEmpty.history')" />
     <template v-else>
       <ul class="vault-history__list" data-test="vault-history-list">
-        <li v-for="entry in entries" :key="entry.txHash" class="vault-history__row" data-test="vault-history-row">
+        <li v-for="{ entry, event } in rows" :key="entry.txHash" class="vault-history__row" data-test="vault-history-row">
           <div class="vault-history__when">
             <span class="t-body-sm g-num">{{ entry.blockTime !== null ? formatTime(entry.blockTime) : $t('gerovault.detail.history.pending') }}</span>
             <span v-if="entry.blockHeight !== null" class="t-caption g-num">{{ $t('gerovault.detail.history.block', { height: entry.blockHeight.toLocaleString('en-US') }) }}</span>
           </div>
-          <div class="vault-history__tx">
-            <ChunkedValue :value="entry.txHash" copy :copy-label="$t('gerovault.detail.history.copyTx')" />
-            <ExplorerLink type="tx" :id="entry.txHash" x-small :network="explorerNetwork" />
+          <div class="vault-history__body">
+            <!-- A policy event moves no value of its own: no amount, and nothing counted in or out. -->
+            <p v-if="event" class="vault-history__event" data-test="vault-history-policy-event">
+              <v-chip size="x-small" variant="outlined">{{ $t('gerovault.detail.history.policyEvent') }}</v-chip>
+              <span class="t-body-sm">{{ $t(EVENT_LABEL[event.kind]) }}</span>
+              <span class="g-mono t-body-sm" :title="event.dustAddress" data-test="vault-history-dust-address">{{ shortAddress(event.dustAddress) }}</span>
+              <CopyButton x-small :value="event.dustAddress" :label="$t('gerovault.detail.history.copyDust')" />
+            </p>
+            <div class="vault-history__tx">
+              <ChunkedValue :value="entry.txHash" copy :copy-label="$t('gerovault.detail.history.copyTx')" />
+              <ExplorerLink type="tx" :id="entry.txHash" x-small :network="explorerNetwork" />
+            </div>
           </div>
         </li>
       </ul>
@@ -34,23 +43,39 @@ import { computed } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
+import CopyButton from '@/shared/components/CopyButton.vue';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
+import type { DustPolicyEvent, DustPolicyEventKind } from '@/modules/gerovault/dust/historyEvents';
 import ChunkedValue from './ChunkedValue.vue';
 
 defineOptions({ name: 'VaultHistoryList' });
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   state: ChainReadState;
   entries: readonly VaultHistoryEntry[];
   more: boolean;
   loadingMore: boolean;
   network: VaultNetwork;
-}>();
+  /** Policy events by transaction hash, read from each transaction's bytes. */
+  policyEvents?: ReadonlyMap<string, DustPolicyEvent>;
+}>(), { policyEvents: () => new Map() });
 defineEmits<{ (e: 'retry'): void; (e: 'more'): void }>();
+
+const EVENT_LABEL: Readonly<Record<DustPolicyEventKind, string>> = {
+  dust_registered: 'gerovault.detail.history.dustRegistered',
+  dust_deregistered: 'gerovault.detail.history.dustDeregistered',
+};
+
+const rows = computed(() => props.entries.map(entry => ({ entry, event: props.policyEvents.get(entry.txHash) })));
+
+/** The start and end of a long address; the copy button and the tooltip carry it in full. */
+function shortAddress(address: string): string {
+  return address.length > 30 ? `${address.slice(0, 18)}…${address.slice(-8)}` : address;
+}
 
 /** The explorer names networks as the wallet record does ('Preprod'). */
 const explorerNetwork = computed(() => props.network.charAt(0).toUpperCase() + props.network.slice(1));
@@ -96,6 +121,18 @@ function formatTime(unixSeconds: number): string {
 .vault-history__when {
   display: flex;
   flex-direction: column;
+}
+.vault-history__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+  min-width: 0;
+}
+.vault-history__event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--g-s-1);
 }
 .vault-history__tx {
   display: flex;

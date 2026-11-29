@@ -16,6 +16,7 @@
     :more="view.chain.historyMore.value"
     :loading-more="view.chain.loadingMore.value"
     :network="record.network"
+    :policy-events="policyEvents"
     @retry="view.chain.refresh()"
     @more="view.chain.loadMoreHistory()"
   />
@@ -43,6 +44,8 @@ import { useVaultView } from '@/modules/gerovault/detail/vaultView';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
 import RecoveryPackagePanel from '@/modules/gerovault/recovery/RecoveryPackagePanel.vue';
+import { useVaultPolicyEvents } from '@/modules/gerovault/dust/useVaultPolicyEvents';
+import type { PolicyEventVault } from '@/modules/gerovault/dust/historyEvents';
 
 defineOptions({ name: 'GerovaultTabPanel' });
 
@@ -61,6 +64,17 @@ const view = useVaultView();
 const record = computed(() => view?.record.value);
 const facts = computed(() => view?.facts.value);
 const walletId = computed(() => view?.walletId.value);
+
+// DUST registrations and deregistrations among the History rows, read from their own bytes while
+// the History tab is open. The stake hash is the one the stored script gives (`vaultFacts`).
+const policyVault = computed<PolicyEventVault | undefined>(() =>
+  record.value && facts.value ? { network: record.value.network, stakeScriptHash: facts.value.stake.hash } : undefined);
+const { events: policyEvents } = useVaultPolicyEvents(
+  policyVault,
+  computed(() => view?.chain.history.value ?? []),
+  computed(() => view?.chain.reader.value),
+  computed(() => tab.value === 'history'),
+);
 
 // Same screen key as the shell, so one toggle drives both.
 const { visible: detailsVisible } = useDetailsLayer('gerovault.vault');
