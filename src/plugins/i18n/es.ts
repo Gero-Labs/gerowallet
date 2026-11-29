@@ -3106,7 +3106,6 @@ export default {
   'gerovault.detail.address.title': 'Dirección de la bóveda',
   'gerovault.detail.address.copy': 'Copiar la dirección de la bóveda',
   'gerovault.detail.address.showQr': 'Mostrar QR',
-  'gerovault.detail.address.hideQr': 'Ocultar QR',
   'gerovault.detail.address.qrLabel': 'Código QR de la dirección de la bóveda',
   'gerovault.detail.balance.title': 'Saldo',
   'gerovault.detail.balance.aboutLabel': 'Acerca del saldo',

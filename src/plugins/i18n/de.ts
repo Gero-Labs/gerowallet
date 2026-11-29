@@ -3427,7 +3427,6 @@ export default {
   'gerovault.detail.address.title': 'Tresoradresse',
   'gerovault.detail.address.copy': 'Tresoradresse kopieren',
   'gerovault.detail.address.showQr': 'QR anzeigen',
-  'gerovault.detail.address.hideQr': 'QR ausblenden',
   'gerovault.detail.address.qrLabel': 'QR-Code der Tresoradresse',
   'gerovault.detail.balance.title': 'Guthaben',
   'gerovault.detail.balance.aboutLabel': 'Über das Guthaben',

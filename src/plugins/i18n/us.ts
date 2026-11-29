@@ -3170,7 +3170,6 @@ export default {
   'gerovault.detail.address.title': 'Vault address',
   'gerovault.detail.address.copy': 'Copy the vault address',
   'gerovault.detail.address.showQr': 'Show QR',
-  'gerovault.detail.address.hideQr': 'Hide QR',
   'gerovault.detail.address.qrLabel': 'QR code of the vault address',
   'gerovault.detail.balance.title': 'Balance',
   'gerovault.detail.balance.aboutLabel': 'About the balance',

@@ -241,10 +241,15 @@ describe('vault screen', () => {
   });
 
   it('opens the QR on request', async () => {
+    // The QR opens in a dialog, rendered outside the vault page (user-approved 30 Nov 2026).
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([f.record]) });
-    expect(wrapper.find('[data-test="vault-qr"]').exists()).toBe(false);
+    expect(document.body.querySelector('[data-test="vault-qr"]')).toBeNull();
     await wrapper.get('[data-test="vault-address-qr-toggle"]').trigger('click');
-    expect(wrapper.find('[data-test="vault-qr"]').exists()).toBe(true);
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="vault-qr"]')).not.toBeNull();
+    (document.body.querySelector('[data-test="vault-address-qr-done"]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="vault-address-qr-dialog"]')).toBeNull();
   });
 
   it('shows the scripts and the vault id only in the Details layer', async () => {
