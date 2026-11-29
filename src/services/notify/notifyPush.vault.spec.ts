@@ -101,4 +101,17 @@ describe('vault push', () => {
     const r = await h.handlers.handlePush(push('vault_response'));
     expect(strip(r.body)).toBe('Dana linked a device to Ops petty cash');
   });
+
+  it('an invitation from a blocked address shows the fixed line, silent, with no bell row and no snackbar', async () => {
+    const h = harness({ kind: 'blocked' });
+    const r = await h.handlers.handlePush(push('vault_invite', { title: 'Mallory invited you', body: 'evil' }));
+    expect(r.title).toBe('Vault invitation');
+    expect(r.body).toBe('You have a vault invitation');
+    expect(r.requireInteraction).toBe(false);
+    expect(await h.store.getInbox()).toEqual([]);
+    expect(h.deps.presentToPages).not.toHaveBeenCalled();
+    expect(h.deps.showNotification).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(h.deps.showNotification).mock.calls[0][1]).toMatchObject({ silent: true, requireInteraction: false, body: 'You have a vault invitation' });
+    expect(r.route).toEqual({ dashboard: '/vaults', sidepanel: null });
+  });
 });

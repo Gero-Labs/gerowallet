@@ -79,7 +79,7 @@ import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, type DeviceVaultKey } from './deviceVaultKey';
 import { InviteApiError, type InviteApi, type SetupResponse, type SetupStateRow } from './inviteApi';
 import type { VaultKeyAuth, VaultKeyMaterial } from './inviteKeys';
-import type { InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredLink, StoredReceived, StoredRelay, StoredSetup } from './inviteRecords';
+import type { BlockedInviter, InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredLink, StoredReceived, StoredRelay, StoredSetup } from './inviteRecords';
 import { resolveCosignerEntry, type ResolveProblem, type ResolvedCosigner } from './resolveCosigner';
 
 // -------------------------------------------------------------------------------------------------
@@ -231,6 +231,8 @@ export interface ReceivedView {
   readonly endedAt?: number;
   /** A REVOKE opened against this invitation: "Revoked by <inviter>"; otherwise "no longer available". */
   readonly revokedByInviter: boolean;
+  /** The inviter's address is blocked on this device now: the sheet offers Unblock, never Join. */
+  readonly inviterBlocked?: boolean;
   readonly digest: string;
   readonly vault: { readonly name: string; readonly threshold: number; readonly owners: number };
   readonly inviter: { readonly label: string; readonly credential: string; readonly handle?: string; readonly payment: string; readonly stake: string };
@@ -591,6 +593,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       expiresAt: s.expiresAt * 1000,
       ...(r.endedAt !== undefined ? { endedAt: r.endedAt } : {}),
       revokedByInviter: r.revokeProven === true,
+      ...(await isBlocked(vaultNetworkOf(r.network), s.inviterCredential) ? { inviterBlocked: true } : {}),
       digest: r.digest,
       vault: { name: s.vaultName, threshold: s.threshold, owners: s.owners },
       inviter: { label: s.inviterLabel, credential: s.inviterCredential, ...(s.inviterHandle ? { handle: s.inviterHandle } : {}), payment: s.inviterPayment, stake: s.inviterStake },
@@ -1341,7 +1344,9 @@ export function createInviteService(deps: InviteServiceDeps) {
             addressedTo: row.stakeCredential,
             known: await isKnown(vaultNetworkOf(row.network), summary.inviterCredential),
             receivedAt: nowMs(),
-            state: 'open',
+            // From an address this device blocked: kept as ended, shown nowhere, and never answered (no
+            // decline goes out, so the inviter learns nothing).
+            ...(await isBlocked(vaultNetworkOf(row.network), summary.inviterCredential) ? { state: 'blocked' as const, endedAt: nowMs() } : { state: 'open' as const }),
           });
         }
       }
@@ -1367,7 +1372,12 @@ export function createInviteService(deps: InviteServiceDeps) {
       const secrets = deriveLinkSecrets(link.cap, link.setupId);
       const ref = `l${bytesToHex(secrets.joinTokenHash)}`;
       const scanned = input.scanned === true;
-      const existing = await records.received(ref);
+      const stored = await records.received(ref);
+      // A link from an address that was blocked and is not any more opens again: it was never answered.
+      const existing = stored && stored.source === 'link' && stored.state === 'blocked' && nowS() < stored.summary.expiresAt
+        && !(await isBlocked(vaultNetworkOf(stored.network), stored.summary.inviterCredential))
+        ? await reopened(stored)
+        : stored;
       if (existing) {
         // The same invitation, now scanned in person: that counts (PROTOCOL 5), a paste never undoes it.
         if (scanned && !existing.scanned && existing.state === 'open') {
@@ -1403,7 +1413,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         summary,
         known: await isKnown(vaultNetworkOf(copy.network), summary.inviterCredential),
         receivedAt: nowMs(),
-        state: 'open',
+        // From a blocked address: the sheet says so and offers Unblock, never Join.
+        ...(await isBlocked(vaultNetworkOf(copy.network), summary.inviterCredential) ? { state: 'blocked' as const, endedAt: nowMs() } : { state: 'open' as const }),
       };
       await records.putReceived(record);
       return receivedView(record);
@@ -1548,15 +1559,110 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   async function block(input: { ref?: unknown }) {
     const r = await loadReceived(input.ref);
-    if (r.source !== 'mailbox' || !r.inviteId) return fail('INVALID_INPUT');
-    try {
-      await api.block(r.inviteId);
-    } catch (error) {
-      if (!(error instanceof InviteApiError && error.code === 'not_found')) return apiFailure(error);
+    // gero-sync blocks the sender DEVICE of a mailbox invitation (a link has none to block there).
+    let blockId: string | undefined;
+    if (r.source === 'mailbox' && r.inviteId) {
+      try {
+        blockId = (await api.block(r.inviteId)).blockId;
+      } catch (error) {
+        if (!(error instanceof InviteApiError && error.code === 'not_found')) return apiFailure(error);
+      }
     }
-    const next: StoredReceived = { ...r, state: r.state === 'open' ? 'blocked' : r.state, endedAt: r.endedAt ?? nowMs() };
-    await records.putReceived(next);
+    // And this device blocks the ADDRESS: the inviter's stake credential, as the signed invitation names it.
+    await addBlocked({
+      network: vaultNetworkOf(r.network),
+      stakeCredential: r.summary.inviterCredential,
+      label: r.summary.inviterLabel,
+      ...(r.summary.inviterHandle ? { handle: r.summary.inviterHandle } : {}),
+    }, blockId);
+    const next = (await records.received(r.ref)) ?? r;
     return receivedView(next);
+  }
+
+  // ---- blocked addresses ------------------------------------------------------------------
+
+  async function isBlocked(network: VaultNetwork, credential: string): Promise<boolean> {
+    return (await records.blocked()).some(b => b.network === network && b.stakeCredential === credential);
+  }
+
+  /** A blocked link invitation whose inviter was unblocked: open again (nothing was ever sent for it). */
+  async function reopened(r: StoredReceived): Promise<StoredReceived> {
+    const { endedAt: _ended, ...rest } = r;
+    void _ended;
+    const next: StoredReceived = { ...rest, state: 'open' };
+    await records.putReceived(next);
+    return next;
+  }
+
+  /** Every open invitation of that address ends as `blocked`: shown nowhere, never answered. */
+  async function endInvitesOf(network: VaultNetwork, credential: string): Promise<void> {
+    for (const r of await records.receivedAll()) {
+      if (r.state === 'open' && vaultNetworkOf(r.network) === network && r.summary.inviterCredential === credential) {
+        await records.putReceived({ ...r, state: 'blocked', endedAt: nowMs() });
+      }
+    }
+  }
+
+  /** One entry per (network, credential); a block of another sender device adds its id to the entry. */
+  async function addBlocked(entry: Omit<BlockedInviter, 'blockedAt' | 'blockIds'>, blockId?: string): Promise<BlockedInviter[]> {
+    const all = await records.blocked();
+    const old = all.find(b => b.network === entry.network && b.stakeCredential === entry.stakeCredential);
+    const ids = [...new Set([...(old?.blockIds ?? []), ...(blockId ? [blockId] : [])])];
+    const next: BlockedInviter = {
+      network: entry.network,
+      stakeCredential: entry.stakeCredential,
+      ...((entry.label ?? old?.label) ? { label: entry.label ?? old?.label } : {}),
+      ...((entry.handle ?? old?.handle) ? { handle: entry.handle ?? old?.handle } : {}),
+      blockedAt: old?.blockedAt ?? nowMs(),
+      blockIds: ids,
+    };
+    const list = [next, ...all.filter(b => b !== old)];
+    await records.putBlocked(list);
+    await endInvitesOf(entry.network, entry.stakeCredential);
+    return list;
+  }
+
+  /** The addresses this device blocked, newest first. No secret, but it never leaves the extension's own pages. */
+  async function listBlocked(): Promise<BlockedInviter[]> {
+    return [...(await records.blocked())].sort((a, b) => b.blockedAt - a.blockedAt);
+  }
+
+  /**
+   * Blocks an address by hand: "Name, $handle or address", read by the resolver the invite field uses
+   * (a stake credential on the wallet's network; never the wallet's own). A local entry only: gero-sync
+   * has nothing to block until that address invites from a device.
+   */
+  async function blockAddress(input: { walletId?: unknown; entry?: unknown }): Promise<{ ok: true; blocked: BlockedInviter[] } | { ok: false; problem: ResolveProblem }> {
+    const wallet = await walletOf(input.walletId);
+    const network = walletNetwork(wallet) ?? fail('WRONG_NETWORK');
+    const resolved = await resolve(input);
+    if (resolved.ok === false) return resolved;
+    await addBlocked({ network, stakeCredential: resolved.value.stakeCredential, ...(resolved.value.handle ? { handle: resolved.value.handle } : {}) });
+    return { ok: true, blocked: await listBlocked() };
+  }
+
+  /**
+   * Unblocks an address: gero-sync's delivery blocks of its sender devices are lifted, then the entry
+   * goes. A block gero-sync no longer has (or an older gero-sync without the route) counts as lifted.
+   * If one could not be lifted now, the entry stays with the ids still to lift (`pending`), so the
+   * address is not half unblocked. Invitations already ended as blocked stay ended: they were never
+   * answered, and the inviter can invite again.
+   */
+  async function unblock(input: { network?: unknown; stakeCredential?: unknown }): Promise<{ blocked: BlockedInviter[]; pending: number }> {
+    const all = await records.blocked();
+    const entry = all.find(b => b.network === input.network && b.stakeCredential === input.stakeCredential);
+    if (!entry) return { blocked: await listBlocked(), pending: 0 };
+    const left: string[] = [];
+    for (const blockId of entry.blockIds) {
+      try {
+        await api.deleteBlock(blockId);
+      } catch (error) {
+        const gone = error instanceof InviteApiError && (error.code === 'not_found' || error.status === 404 || error.code === 'invalid_request');
+        if (!gone) left.push(blockId);
+      }
+    }
+    await records.putBlocked(left.length > 0 ? all.map(b => (b === entry ? { ...entry, blockIds: left } : b)) : all.filter(b => b !== entry));
+    return { blocked: await listBlocked(), pending: left.length };
   }
 
   /** The cosigner read the number (and saved the vault when `vaultId` is given). */
@@ -2165,13 +2271,17 @@ export function createInviteService(deps: InviteServiceDeps) {
     | { kind: 'invite'; ref: string; inviter: string; vault: string; known: boolean }
     | { kind: 'joined' | 'declined' | 'linked'; setupId: string; cosigner: string; vault: string }
     | { kind: 'setup'; ref: string; vault: string; step: 'approve' | 'ready' | 'update' }
+    | { kind: 'blocked' }
     | null
   > {
     if (!HEX16.test(setupId)) return null;
     if (t === 'vault_invite') {
       await refreshInvites();
-      const found = (await records.receivedAll()).find(r => r.setupId === setupId && r.state === 'open');
-      return found ? { kind: 'invite', ref: found.ref, inviter: found.summary.inviterLabel, vault: found.summary.vaultName, known: found.known } : null;
+      const all = (await records.receivedAll()).filter(r => r.setupId === setupId);
+      const found = all.find(r => r.state === 'open');
+      if (found) return { kind: 'invite', ref: found.ref, inviter: found.summary.inviterLabel, vault: found.summary.vaultName, known: found.known };
+      // From an address this device blocked: the notification says nothing, and nothing is listed.
+      return all.some(r => r.state === 'blocked') ? { kind: 'blocked' } : null;
     }
     if (t === 'vault_response') {
       const before = await records.setup(setupId);
@@ -2231,6 +2341,9 @@ export function createInviteService(deps: InviteServiceDeps) {
     fundingVerifiedFor,
     vaultLinking,
     unlockVaultLink,
+    listBlocked,
+    blockAddress,
+    unblock,
   };
 }
 

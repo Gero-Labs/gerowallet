@@ -59,6 +59,9 @@ export const VAULT_INVITE_ROUTES: Readonly<Record<VaultInviteMessage, (service: 
   GEROVAULT_INVITE_LINK_DEVICE: (s, d) => s.linkDevice({ ref: d['ref'], auth: authOf(d) }),
   GEROVAULT_FUNDING_VERIFIED: (s, d) => s.fundingVerifiedFor({ walletId: d['walletId'], vaultId: d['vaultId'] }),
   GEROVAULT_VAULT_LINKING: (s, d) => s.vaultLinking({ walletId: d['walletId'], vaultId: d['vaultId'] }),
+  GEROVAULT_BLOCKED_LIST: s => s.listBlocked(),
+  GEROVAULT_BLOCK_ADDRESS: (s, d) => s.blockAddress({ walletId: d['walletId'], entry: d['entry'] }),
+  GEROVAULT_UNBLOCK: (s, d) => s.unblock({ network: d['network'], stakeCredential: d['stakeCredential'] }),
   GEROVAULT_VAULT_LINK_UNLOCK: (s, d) => s.unlockVaultLink({ walletId: d['walletId'], vaultId: d['vaultId'], auth: authOf(d) }),
 };
 

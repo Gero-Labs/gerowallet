@@ -54,6 +54,9 @@ export class FakeSync {
   /** Misbehaviour hooks. */
   listHook?: (device: string, rows: Record<string, unknown>[]) => Record<string, unknown>[];
   failNext?: { path: RegExp; error: FakeSyncError };
+  /** gero-sync with the block ids and `DELETE /vault-blocks/{id}` (B1 to B3); off = today's server. */
+  blockRoutes = false;
+  readonly blocks = new Map<string, string>();
 
   constructor(readonly now: () => number) {}
 
@@ -184,6 +187,16 @@ export class FakeSync {
       throw new FakeSyncError(404, 'not_found');
     }
     if ((m = path.match(/^\/vault-invites\/([0-9a-f]{32})\/block$/)) && method === 'POST') {
+      // Today's server: 204, no id. With `blockRoutes` (gero-sync B1 to B3): 200 with the block's id.
+      if (!this.blockRoutes) return null;
+      const blockId = `00000000-0000-4000-8000-${(++counter).toString(16).padStart(12, '0')}`;
+      this.blocks.set(blockId, device);
+      return { blockId, expiresAt: now + 90 * 86_400_000 };
+    }
+    if ((m = path.match(/^\/vault-blocks\/([0-9a-f-]{36})$/)) && method === 'DELETE') {
+      // An older gero-sync has no such route: 404, as for a block that is gone or another device's.
+      if (!this.blockRoutes || this.blocks.get(m[1]) !== device) throw new FakeSyncError(404, 'not_found');
+      this.blocks.delete(m[1]);
       return null;
     }
     if ((m = path.match(/^\/vault-setups\/([0-9a-f]{32})\/state\/([0-9a-f]{32})$/)) && method === 'PUT') {

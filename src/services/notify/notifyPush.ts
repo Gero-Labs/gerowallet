@@ -33,7 +33,9 @@ export type VaultPushLookup =
   | { readonly kind: 'invite'; readonly ref: string; readonly inviter: string; readonly vault: string; readonly known: boolean }
   | { readonly kind: 'joined' | 'declined' | 'linked'; readonly setupId: string; readonly cosigner: string; readonly vault: string }
   /** A setup state for a vault this device joined: approve the device link, or the vault is ready here. */
-  | { readonly kind: 'setup'; readonly ref: string; readonly vault: string; readonly step: 'approve' | 'ready' | 'update' };
+  | { readonly kind: 'setup'; readonly ref: string; readonly vault: string; readonly step: 'approve' | 'ready' | 'update' }
+  /** An invitation from an address this device blocked: nothing about it is shown or listed. */
+  | { readonly kind: 'blocked' };
 
 /** The two push types of GeroVault invitations (`gerovault/invite/PROTOCOL.md` 7.8). */
 export const VAULT_PUSH_TYPES: readonly string[] = ['vault_invite', 'vault_response', 'vault_setup_state'];
@@ -185,6 +187,14 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     const verified = found !== null;
     const data: NotificationData = { v: p.v, t: p.t, c: p.c || 'vault_invite', w: '', e: tag, d: 'vault', x, walletId: null, degraded: verified ? 'none' : 'generic' };
     const needsYou = (found?.kind === 'invite' && found.known) || (found?.kind === 'setup' && found.step === 'approve');
+    if (found?.kind === 'blocked') {
+      // The subscription is userVisibleOnly, so a push cannot be dropped: the fixed line, silent, with
+      // no row in the bell and no snackbar (as an announcement push that is not for this user).
+      await deps.store.markSeen(tag, now());
+      await deps.showNotification(title, { body, icon: deps.iconUrl, tag, silent: true, renotify: false, requireInteraction: false, timestamp, data: { ...data, degraded: 'generic' } });
+      log('vault push shown: blocked inviter, quiet');
+      return { title, body, tag, requireInteraction: false, timestamp, data: { ...data, degraded: 'generic' }, route: routeFor('vault', {}, true), unknownWalletTag: null };
+    }
     await deps.store.markSeen(tag, now());
     await deps.store.addInbox({ e: tag, t: p.t, c: data.c, d: 'vault', x, walletId: null, walletName: null, title, body, ts: timestamp, readAt: null, needsYou });
     let presented = false;

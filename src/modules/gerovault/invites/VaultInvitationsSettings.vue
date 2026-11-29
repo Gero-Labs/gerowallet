@@ -29,6 +29,9 @@
     </div>
     <p v-if="problem" class="t-caption vault-invite-settings__problem" role="alert">{{ problem }}</p>
 
+    <!-- The addresses this device refuses invitations from (kept by the background, never in chrome.storage.local). -->
+    <BlockedAddresses :wallet-id="blockWalletId" />
+
     <!-- The wallet proof that puts this wallet in gero-sync's directory: the same step alerts use. -->
     <BaseDialog
       v-if="authOpen"
@@ -82,6 +85,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { alertsOn, findableOn } from '@/services/notify/notifyLinks';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { walletStore } from '@/stores/walletStore';
+import BlockedAddresses from './BlockedAddresses.vue';
 import '@/modules/gerovault/create/createCard.css';
 
 defineOptions({ name: 'VaultInvitationsSettings' });
@@ -93,6 +97,12 @@ const store = notifySettingsStore;
 const busy = computed(() => store.state.loading);
 const logged = computed(() => store.state.state?.logged ?? null);
 const link = computed(() => store.loggedLink());
+
+/** The open wallet, when it is a Cardano wallet an address can be read against; else nothing can be added. */
+const blockWalletId = computed(() => {
+  const w = walletStore.loggedWallet as { id?: unknown } | null;
+  return logged.value?.eligible && typeof w?.id === 'number' ? w.id : null;
+});
 
 // ---- This device ----
 type DeviceStatus = 'checking' | 'ready' | 'failed';

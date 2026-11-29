@@ -518,9 +518,11 @@ All owner-only routes answer `forbidden` to another device. `{setupId}` is hex16
    server compares `SHA-256(joinToken)` with stored hashes in constant time and never stores or
    logs the token.
 
-9. **`POST /vault-invites/{inviteId}/block`** (a recipient device), `{}`. 204. Blocks the sending
+9. **`POST /vault-invites/{inviteId}/block`** (a recipient device), `{}`. Blocks the sending
    device for the credential(s) this device received the invitation under, for 90 days: its
    directory lookups get decoys there, and its later invitations are accepted (202) and dropped.
+   `200 { blockId: uuid, expiresAt: ms }` (blocking again returns the existing block's id); a
+   gero-sync from before block ids answers 204 with no body, and clients take both.
 
 10. **`POST /vault-setups/{setupId}/responses`**, body
     `{ "kind": "accept" | "decline" | "binding", ? "inviteId": hex16, ? "joinToken": hex32, "wraps": [1 × Wrap], "nonce": hex24, "ciphertext": base64url }`.
@@ -566,6 +568,22 @@ All owner-only routes answer `forbidden` to another device. `{setupId}` is hex16
     `{ "states": [ { setupId, responseId, seq, postedAt, delivery: Delivery } ], "serverTime" }`:
     every stored item addressed to the calling device, across setups (closed and expired ones
     included), newest first, at most 20. Clients filter by `setupId` and `seq`.
+
+15. **`GET /vault-blocks`** (any registered device). 200
+    `{ "blocks": [ { blockId, network, createdAt, expiresAt } ], "serverTime" }`: the calling device's
+    live blocks, newest first, at most 200. Never the blocked device or the credential.
+
+16. **`DELETE /vault-blocks/{blockId}`**. 204; unknown, expired or another device's is `not_found`.
+    The sender device's lookups and invitations reach the blocker again at once.
+
+**Blocking an address is the client's job.** gero-sync never sees who an invitation is from (the
+inviter's stake credential is inside the sealed INVITE), so routes 9, 15 and 16 are a delivery
+filter on one sender device. A client keeps its own list of blocked inviter credentials per network
+(never anywhere a web page can read) and, for an invitation whose signed `inviter.stakeCredential`
+is on it: stores it as ended, shows it nowhere (no list, no inbox row, a silent generic
+notification for the push), offers no Join when it is opened from a link or QR, and **never
+answers it**: no DECLINE goes out, so the inviter learns nothing. Unblocking removes the entry and
+deletes the server blocks it holds ids for.
 
 ### 7.6 Rate limits (initial values, server configuration)
 

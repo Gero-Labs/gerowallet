@@ -35,8 +35,28 @@ export const ACK_PREFIX = 'vaultAck:';
 export const SETUP_PREFIX = 'vaultInviteSetup:';
 export const RECEIVED_PREFIX = 'vaultInviteReceived:';
 export const KNOWN_COSIGNERS_KEY = 'vaultInviteKnownCosigners';
+/** The addresses this device blocked from inviting it. Private store only: it says who the user refuses. */
+export const BLOCKED_KEY = 'vaultInviteBlocked';
+export const BLOCKED_MAX = 500;
 /** The newest entries kept; older ones fall off. */
 export const KNOWN_COSIGNERS_MAX = 200;
+
+/**
+ * An address blocked from inviting this device: the INVITER's stake credential on one network, as the
+ * signed invitation names it. gero-sync never sees who an invitation is from, so this list is what
+ * blocks an address; `blockIds` are gero-sync's own delivery blocks of the sender devices seen so far.
+ */
+export interface BlockedInviter {
+  readonly network: VaultNetwork;
+  /** 28 bytes, lowercase hex. */
+  readonly stakeCredential: string;
+  /** How the inviter named themselves in the blocked invitation (self-declared; show through `displayLabel`). */
+  readonly label?: string;
+  readonly handle?: string;
+  /** Milliseconds. */
+  readonly blockedAt: number;
+  readonly blockIds: readonly string[];
+}
 
 /** A cosigner this device read the verification number with. */
 export interface KnownCosigner {
@@ -323,6 +343,8 @@ export interface InviteRecords {
   receivedAll(): Promise<StoredReceived[]>;
   putReceived(received: StoredReceived): Promise<void>;
   knownCosigners(): Promise<KnownCosigner[]>;
+  blocked(): Promise<BlockedInviter[]>;
+  putBlocked(list: readonly BlockedInviter[]): Promise<void>;
   addKnownCosigner(cosigner: KnownCosigner): Promise<void>;
 }
 
@@ -356,6 +378,14 @@ export function createInviteRecords(kv: InviteKv): InviteRecords {
     },
     putReceived: received => kv.set(RECEIVED_PREFIX + received.ref, received),
     knownCosigners,
+    async blocked() {
+      const rows = await kv.get<unknown>(BLOCKED_KEY);
+      return Array.isArray(rows)
+        ? rows.filter((r): r is BlockedInviter => isRecord(r) && typeof r['network'] === 'string' && typeof r['stakeCredential'] === 'string' && /^[0-9a-f]{56}$/.test(r['stakeCredential'])
+          && typeof r['blockedAt'] === 'number' && Array.isArray(r['blockIds']))
+        : [];
+    },
+    putBlocked: list => kv.set(BLOCKED_KEY, list.slice(0, BLOCKED_MAX)),
     async addKnownCosigner(cosigner) {
       const rest = (await knownCosigners()).filter(k => !(k.network === cosigner.network && k.stakeCredential === cosigner.stakeCredential));
       await kv.set(KNOWN_COSIGNERS_KEY, [cosigner, ...rest].slice(0, KNOWN_COSIGNERS_MAX));

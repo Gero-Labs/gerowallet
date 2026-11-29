@@ -30,6 +30,7 @@ import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
 import { ACK_PREFIX, VAULT_DEVICE_KEY, createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
+import { stakeAddressOf } from '@/modules/gerovault/invites/blockedDisplay';
 import { setupManifest } from './bindingFlow';
 import { createInviteService, type InviteService, type SetupViewModel } from './inviteService';
 
@@ -710,5 +711,147 @@ describe('a cancelled setup tells the cosigners who already joined', () => {
     await adam.service.cancelSetup({ setupId: setup.setupId });
     await adam.service.syncAll();
     expect(statePuts()).toBe(puts);
+  });
+});
+
+describe('blocked addresses: an address this device refuses invitations from', () => {
+  const responses = () => sync.calls.filter(c => c.method === 'POST' && /\/responses$/.test(c.path)).length;
+  const deletes = () => sync.calls.filter(c => c.method === 'DELETE' && /\/vault-blocks\//.test(c.path)).length;
+  const ADAM_ADDRESS = () => stakeAddressOf('preprod', credentialOf('Adam'))!;
+
+  /** Adam invites Dana by name into a new setup; Dana reads her mailbox. */
+  async function invited(adam: Device, dana: Device) {
+    const setup = await start(adam, 3);
+    await dana.service.status();
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const read = await dana.service.refreshInvites();
+    return { setup, invite: read.invites.find(i => i.setupId === setup.setupId)! };
+  }
+
+  it('W1: Block on an invitation blocks the sender device on gero-sync and the inviter\u2019s address here', async () => {
+    sync.blockRoutes = true;
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const { invite } = await invited(adam, dana);
+    const view = await dana.service.block({ ref: invite.ref });
+    expect(view).toMatchObject({ state: 'blocked', inviterBlocked: true });
+    const [entry] = await dana.service.listBlocked();
+    expect(entry).toMatchObject({ network: 'preprod', stakeCredential: credentialOf('Adam'), label: 'Adam' });
+    expect(entry.blockIds).toHaveLength(1);
+    // Private store only, under its own key.
+    expect([...dana.kv.map.keys()]).toContain('vaultInviteBlocked');
+    // Nothing was answered: the inviter learns nothing.
+    expect(responses()).toBe(0);
+  });
+
+  it('W7: against today\u2019s gero-sync (204, no id, no list or delete routes) everything still works locally', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const { invite } = await invited(adam, dana);
+    await dana.service.block({ ref: invite.ref });
+    expect(await dana.service.listBlocked()).toMatchObject([{ stakeCredential: credentialOf('Adam'), blockIds: [] }]);
+    expect(await dana.service.unblock({ network: 'preprod', stakeCredential: credentialOf('Adam') })).toEqual({ blocked: [], pending: 0 });
+    expect(deletes()).toBe(0);
+    // An id kept from a newer server, then an older one answering 404 for the route: gone, not an error.
+    const records = createInviteRecords(dana.kv);
+    await records.putBlocked([{ network: 'preprod', stakeCredential: credentialOf('Adam'), blockedAt: 1, blockIds: ['00000000-0000-4000-8000-00000000abcd'] }]);
+    expect(await dana.service.unblock({ network: 'preprod', stakeCredential: credentialOf('Adam') })).toEqual({ blocked: [], pending: 0 });
+    expect(deletes()).toBe(1);
+  });
+
+  it('W2 + W3: an address blocked by hand ends its open invitations and hides the next ones, with nothing sent', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const { invite } = await invited(adam, dana);
+    expect(invite.state).toBe('open');
+    // The wallet's own address is refused, as is anything that is not an address.
+    expect(await dana.service.blockAddress({ walletId: DANA, entry: stakeAddressOf('preprod', credentialOf('Dana'))! })).toMatchObject({ ok: false });
+    expect(await dana.service.blockAddress({ walletId: DANA, entry: 'not an address' })).toMatchObject({ ok: false });
+    expect(await dana.service.listBlocked()).toEqual([]);
+
+    const blocked = await dana.service.blockAddress({ walletId: DANA, entry: ADAM_ADDRESS() });
+    expect(blocked).toMatchObject({ ok: true, blocked: [{ stakeCredential: credentialOf('Adam'), blockIds: [] }] });
+    // The invitation that was already open is over.
+    expect((await dana.service.getReceived({ ref: invite.ref })).state).toBe('blocked');
+    // A new one from the same address: stored as blocked, in no list, and the push about it says nothing.
+    const second = await start(adam, 2);
+    await adam.service.invite({ setupId: second.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    expect(await dana.service.forPush('vault_invite', second.setupId)).toEqual({ kind: 'blocked' });
+    const read = await dana.service.refreshInvites();
+    expect(read.refused).toBe(0);
+    expect(read.invites.filter(i => i.state === 'open')).toEqual([]);
+    expect(read.invites.find(i => i.setupId === second.setupId)?.state).toBe('blocked');
+    await expect(dana.service.accept({ ref: read.invites.find(i => i.setupId === second.setupId)!.ref, walletId: DANA, auth: RIGHT })).rejects.toMatchObject({ code: 'ALREADY_ANSWERED' });
+    expect(responses()).toBe(0);
+    // Adam sees a cosigner who has not answered: nothing tells him he is blocked.
+    expect((await adam.service.refreshSetup({ setupId: second.setupId })).slots[0].status).toBe('waiting');
+    // Someone else still gets through.
+    const yuval = device(YUVAL);
+    const other = (await yuval.service.startSetup({ walletId: YUVAL, auth: RIGHT, name: 'Trip fund', owners: 2, threshold: 2 })).setup;
+    await yuval.service.invite({ setupId: other.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    expect((await dana.service.refreshInvites()).invites.find(i => i.setupId === other.setupId)?.state).toBe('open');
+  });
+
+  it('W3: a link or QR from a blocked address opens as blocked, with no way to join, and opens again after Unblock', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    await dana.service.blockAddress({ walletId: DANA, entry: ADAM_ADDRESS() });
+    const setup = await start(adam, 2);
+    const made = await adam.service.link({ setupId: setup.setupId, kind: 'qr' });
+    await dana.service.status();
+    const opened = await dana.service.openLink({ text: made.payload, scanned: true });
+    expect(opened).toMatchObject({ state: 'blocked', inviterBlocked: true, wallets: [] });
+    await expect(dana.service.accept({ ref: opened.ref, walletId: DANA, auth: RIGHT })).rejects.toMatchObject({ code: 'ALREADY_ANSWERED' });
+    expect(responses()).toBe(0);
+    // Opening it again changes nothing while the address is blocked.
+    expect((await dana.service.openLink({ text: made.payload })).state).toBe('blocked');
+
+    await dana.service.unblock({ network: 'preprod', stakeCredential: credentialOf('Adam') });
+    expect(await dana.service.getReceived({ ref: opened.ref })).toMatchObject({ state: 'blocked' });
+    expect((await dana.service.getReceived({ ref: opened.ref })).inviterBlocked).toBeUndefined();
+    // The link was never answered, so presenting it again opens it.
+    const again = await dana.service.openLink({ text: made.payload });
+    expect(again.state).toBe('open');
+    expect((await dana.service.accept({ ref: again.ref, walletId: DANA, auth: RIGHT })).state).toBe('accepted');
+  });
+
+  it('W4: Unblock lifts gero-sync\u2019s blocks and removes the entry; a block that cannot be lifted now keeps it', async () => {
+    sync.blockRoutes = true;
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const { invite } = await invited(adam, dana);
+    await dana.service.block({ ref: invite.ref });
+    const [{ blockIds }] = await dana.service.listBlocked();
+
+    sync.failNext = { path: /\/vault-blocks\//, error: new FakeSyncError(503, 'unavailable') };
+    const failed = await dana.service.unblock({ network: 'preprod', stakeCredential: credentialOf('Adam') });
+    expect(failed.pending).toBe(1);
+    expect(failed.blocked).toMatchObject([{ stakeCredential: credentialOf('Adam'), blockIds }]);
+    expect(sync.blocks.size).toBe(1);
+
+    const lifted = await dana.service.unblock({ network: 'preprod', stakeCredential: credentialOf('Adam') });
+    expect(lifted).toEqual({ blocked: [], pending: 0 });
+    expect(sync.blocks.size).toBe(0);
+    // The invitation blocked before stays ended; a new one arrives as usual.
+    expect((await dana.service.getReceived({ ref: invite.ref })).state).toBe('blocked');
+    const next = await start(adam, 2);
+    await adam.service.invite({ setupId: next.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    expect((await dana.service.refreshInvites()).invites.find(i => i.setupId === next.setupId)?.state).toBe('open');
+    // Unblocking an address that is not listed is a no-op.
+    expect(await dana.service.unblock({ network: 'preprod', stakeCredential: credentialOf('Yuval') })).toEqual({ blocked: [], pending: 0 });
+  });
+
+  it('a second block of the same address (another sender device) adds its id to the one entry', async () => {
+    sync.blockRoutes = true;
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const first = await invited(adam, dana);
+    await dana.service.block({ ref: first.invite.ref });
+    await dana.service.unblock({ network: 'preprod', stakeCredential: credentialOf('Adam') });
+    const second = await invited(adam, dana);
+    await dana.service.block({ ref: second.invite.ref });
+    const third = await createInviteRecords(dana.kv).blocked();
+    expect(third).toHaveLength(1);
+    expect(third[0].blockIds).toHaveLength(1);
   });
 });

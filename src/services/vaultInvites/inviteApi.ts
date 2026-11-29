@@ -47,6 +47,7 @@ const HEX28 = HEX(28);
 const HEX32 = HEX(32);
 const HEX48 = HEX(48);
 const B64URL = /^[A-Za-z0-9_-]+$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The largest ciphertext a route may carry (6160 decoded bytes), as base64url characters. */
 const MAX_CIPHERTEXT_CHARS = Math.ceil((6160 * 4) / 3);
 const MAX_REVOKE_CHARS = Math.ceil((128 * 4) / 3);
@@ -154,7 +155,10 @@ export interface InviteApi {
   deleteLink(setupId: string, joinTokenHash: string): Promise<void>;
   listInvites(): Promise<readonly MailboxInvite[]>;
   byLink(joinToken: string): Promise<LinkCopy>;
-  block(inviteId: string): Promise<void>;
+  /** Blocks the sender device of an invitation. `blockId` when gero-sync names the block (200); an older one answers 204 with none. */
+  block(inviteId: string): Promise<{ blockId?: string }>;
+  /** `DELETE /vault-blocks/{blockId}`: lifts one of this device's delivery blocks. */
+  deleteBlock(blockId: string): Promise<void>;
   respond(setupId: string, body: { kind: 'accept' | 'decline' | 'binding'; inviteId?: string; joinToken?: string } & SealedBody): Promise<{ responseId: string }>;
   /** `PUT /vault-setups/{setupId}/state/{responseId}`: one sealed setup state for one joined cosigner. */
   putState(setupId: string, responseId: string, body: { seq: number } & SealedBody): Promise<void>;
@@ -425,7 +429,12 @@ export function createInviteApi(transport: InviteTransport, options: InviteApiOp
       return { setupId, network, expiresAt, nonce, ciphertext };
     },
     async block(inviteId) {
-      await call('POST', `/vault-invites/${id(inviteId, HEX16)}/block`, {});
+      const r = await call<unknown>('POST', `/vault-invites/${id(inviteId, HEX16)}/block`, {});
+      const blockId = isObject(r) ? r['blockId'] : undefined;
+      return typeof blockId === 'string' && UUID.test(blockId) ? { blockId } : {};
+    },
+    async deleteBlock(blockId) {
+      await call('DELETE', `/vault-blocks/${id(blockId, UUID)}`);
     },
     async respond(setupId, body) {
       const r = await call<unknown>('POST', `/vault-setups/${id(setupId, HEX16)}/responses`, body);

@@ -43,9 +43,17 @@
       </template>
 
       <!-- Answered, expired or revoked: say which, by whom and when. -->
-      <GNote v-else-if="invite.state !== 'open'" icon="mdi-information-outline" role="status" data-test="invite-ended">
-        {{ endedText }}
-      </GNote>
+      <template v-else-if="invite.state !== 'open'">
+        <GNote icon="mdi-information-outline" role="status" data-test="invite-ended">
+          {{ endedText }}
+        </GNote>
+        <!-- From an address this device blocked (a link or QR opened anyway): Unblock, never Join. -->
+        <div v-if="invite.state === 'blocked' && invite.inviterBlocked" class="invite-review__unblock">
+          <GButton tier="secondary" compact :disabled="busy" :loading="busy" data-test="invite-unblock" @click="unblock()">
+            {{ $t('gerovault.invitations.blocked.unblock') }}
+          </GButton>
+        </div>
+      </template>
 
       <template v-else>
         <!-- What joining costs and means, before anything else is asked (UX rule 1). -->
@@ -155,7 +163,7 @@ import { ROLE, displayLabel, formatVaultKeyPath } from '@/shared/gerovault';
 import { allocateOwnIndex } from '@/modules/gerovault/create/createVault';
 import type { KeySource } from '@/modules/gerovault/create/eligibility';
 import type { VaultStore } from '@/modules/gerovault/contracts';
-import { inviteErrorCode, type InviteAuth, type InviteClient, type ReceivedView } from './inviteClient';
+import { InviteClientError, inviteErrorCode, type InviteAuth, type InviteClient, type ReceivedView } from './inviteClient';
 import { timeLeft, type RelativeTime } from './inviteTime';
 import { inviteProblemKey } from './messages';
 
@@ -172,7 +180,7 @@ const props = defineProps<{
   /** The logged wallet: the one that answers when the invitation names it or came by link. */
   loggedWalletId: number | null;
   keySource: KeySource | null;
-  client: Pick<InviteClient, 'accept' | 'decline' | 'block' | 'getInvite' | 'holds'>;
+  client: Pick<InviteClient, 'accept' | 'decline' | 'block' | 'getInvite' | 'holds'> & Partial<Pick<InviteClient, 'unblock'>>;
   /** The credential of the accept from what was typed (`passKeyAuth` for a PassKey wallet). */
   auth: (password: string) => Promise<InviteAuth>;
   store: Pick<VaultStore, 'list'>;
@@ -216,7 +224,7 @@ const endedText = computed(() => {
     case 'revoked': return i.revokedByInviter ? t('gerovault.invite.review.ended.revokedBy', { name: inviter.value, when }) : t('gerovault.invite.review.ended.unavailable');
     case 'declined': return t('gerovault.invite.review.ended.declined');
     case 'answeredElsewhere': return t('gerovault.invite.review.ended.elsewhere');
-    case 'blocked': return t('gerovault.invite.review.ended.blocked');
+    case 'blocked': return t(i.inviterBlocked === false || i.inviterBlocked === undefined ? 'gerovault.invite.review.ended.unblocked' : 'gerovault.invite.review.ended.blocked');
     case 'cancelled': return t('gerovault.invite.review.ended.cancelled', { name: inviter.value });
     default: return t('gerovault.invite.review.ended.done');
   }
@@ -261,6 +269,12 @@ async function join(): Promise<void> {
 
 const decline = () => run(() => props.client.decline(props.invite.ref));
 const block = () => run(() => props.client.block(props.invite.ref));
+/** Lifts the block of the inviter's address; the sheet then says how to get the invitation again. */
+const unblock = () => run(async () => {
+  const answer = await props.client.unblock?.(props.invite.network, props.invite.inviter.credential);
+  if (answer && answer.pending > 0) throw new InviteClientError('NETWORK');
+  return props.client.getInvite(props.invite.ref);
+});
 
 /** Back from the backup: read the invitation again, which re-reads the wallet's backup flag. */
 async function afterBackup(): Promise<void> {
@@ -362,6 +376,10 @@ async function afterBackup(): Promise<void> {
 .invite-review__risk,
 .invite-review__risk .v-icon {
   color: var(--g-warning);
+}
+.invite-review__unblock {
+  display: flex;
+  justify-content: flex-start;
 }
 .invite-review__backup {
   display: flex;
