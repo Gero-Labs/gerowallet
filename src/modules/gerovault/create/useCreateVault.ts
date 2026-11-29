@@ -181,6 +181,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
   const warnings = computed(() => templateWarnings(template.owners, template.threshold));
 
   function setOwners(owners: number): void {
+    if (termsLocked.value) return;
     template.owners = clampOwners(owners);
     template.threshold = clampThreshold(template.threshold, template.owners);
     template.acknowledged = false;
@@ -188,6 +189,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
   }
 
   function setThreshold(threshold: number): void {
+    if (termsLocked.value) return;
     template.threshold = clampThreshold(threshold, template.owners);
     template.acknowledged = false;
   }
@@ -197,6 +199,14 @@ export function useCreateVault(deps: CreateVaultDeps) {
   const setup = shallowRef<SetupViewModel | null>(null);
   const inviteProblem = shallowRef<InviteProblem | null>(null);
   const inviteBusy = ref<number | 'setup' | null>(null);
+  /**
+   * Invitations, a QR or a link went out with these terms. The background refuses to change them
+   * (`TERMS_LOCKED`, the same test as `updateTerms`), so the template shows them fixed.
+   */
+  const termsLocked = computed(() => {
+    const s = setup.value;
+    return !!s && s.state === 'open' && (s.slots.some(slot => slot.invite || slot.accept) || s.links.length > 0);
+  });
 
   function setupFailure(error: unknown, n?: number): void {
     const code = error instanceof InviteClientError ? error.code : 'SERVER';
@@ -375,6 +385,21 @@ export function useCreateVault(deps: CreateVaultDeps) {
   /** Ends the setup: its invitations read as cancelled, and this wallet's index is released. */
   async function cancelSetup(): Promise<boolean> {
     return onSetup((inv, id) => inv.client.cancelSetup(id));
+  }
+
+  /**
+   * "Change terms" on a locked template: the setup ends (its invitations and links with it, and this
+   * wallet's index is released), the template is editable again, and Next starts a new setup.
+   */
+  async function restartWithNewTerms(): Promise<boolean> {
+    if (!termsLocked.value || !(await cancelSetup())) return false;
+    setup.value = null;
+    own.value = null;
+    inviteProblem.value = null;
+    template.acknowledged = false;
+    syncDrafts();
+    step.value = 'template';
+    return true;
   }
 
   // The poll: slow, and only while this page is the one on screen ---------------------------------
@@ -707,6 +732,8 @@ export function useCreateVault(deps: CreateVaultDeps) {
     withdrawLink,
     refreshSetup,
     cancelSetup,
+    termsLocked,
+    restartWithNewTerms,
     relay: computed(() => setup.value?.relay ?? null),
     drafts,
     readings,
