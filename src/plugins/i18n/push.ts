@@ -31,6 +31,7 @@ export type PushStringKey =
   // and what from its signed content; the plain lines are shown when it could not.
   | 'PUSH_VAULT_INVITE_TITLE' | 'PUSH_VAULT_INVITE_BODY' | 'PUSH_VAULT_INVITE_NAMED'
   | 'PUSH_VAULT_RESPONSE_TITLE' | 'PUSH_VAULT_RESPONSE_BODY' | 'PUSH_VAULT_JOINED' | 'PUSH_VAULT_DECLINED'
+  | 'PUSH_VAULT_LINKED' | 'PUSH_VAULT_SETUP_STATE_TITLE' | 'PUSH_VAULT_SETUP_STATE_BODY' | 'PUSH_VAULT_SETUP_APPROVE' | 'PUSH_VAULT_SETUP_READY'
   | 'PUSH_AMOUNT_ADA' | 'PUSH_AMOUNT_OTHER_ONE' | 'PUSH_AMOUNT_OTHER' | 'PUSH_AMOUNT_JOIN'
   | 'PUSH_TOAST_VIEW' | 'PUSH_TOAST_DISMISS';
 
@@ -86,6 +87,11 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_RESPONSE_BODY: 'A cosigner answered your vault invitation',
     PUSH_VAULT_JOINED: '{name} joined {vault}. Verify them on a call.',
     PUSH_VAULT_DECLINED: '{name} declined to co-sign {vault}',
+    PUSH_VAULT_LINKED: '{name} linked a device to {vault}',
+    PUSH_VAULT_SETUP_STATE_TITLE: 'Vault setup',
+    PUSH_VAULT_SETUP_STATE_BODY: 'A vault you joined has an update',
+    PUSH_VAULT_SETUP_APPROVE: 'Link this device to {vault} to finish joining',
+    PUSH_VAULT_SETUP_READY: '{vault} is ready on this device',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 other token',
     PUSH_AMOUNT_OTHER: '{n} other tokens',
@@ -144,6 +150,11 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_RESPONSE_BODY: 'Ein Mitunterzeichner hat auf deine Tresor-Einladung geantwortet',
     PUSH_VAULT_JOINED: '{name} ist {vault} beigetreten. Prüft es gemeinsam in einem Anruf.',
     PUSH_VAULT_DECLINED: '{name} hat abgelehnt, {vault} mitzuzeichnen',
+    PUSH_VAULT_LINKED: '{name} hat ein Gerät mit {vault} verknüpft',
+    PUSH_VAULT_SETUP_STATE_TITLE: 'Tresor-Einrichtung',
+    PUSH_VAULT_SETUP_STATE_BODY: 'Ein Tresor, dem du beigetreten bist, hat Neuigkeiten',
+    PUSH_VAULT_SETUP_APPROVE: 'Verknüpfe dieses Gerät mit {vault}, um den Beitritt abzuschließen',
+    PUSH_VAULT_SETUP_READY: '{vault} ist auf diesem Gerät bereit',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 weiterer Token',
     PUSH_AMOUNT_OTHER: '{n} weitere Token',
@@ -202,6 +213,11 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_RESPONSE_BODY: 'Un cofirmante respondió a tu invitación',
     PUSH_VAULT_JOINED: '{name} se unió a {vault}. Verifícalo en una llamada.',
     PUSH_VAULT_DECLINED: '{name} rechazó cofirmar {vault}',
+    PUSH_VAULT_LINKED: '{name} vinculó un dispositivo con {vault}',
+    PUSH_VAULT_SETUP_STATE_TITLE: 'Configuración de bóveda',
+    PUSH_VAULT_SETUP_STATE_BODY: 'Una bóveda a la que te uniste tiene novedades',
+    PUSH_VAULT_SETUP_APPROVE: 'Vincula este dispositivo con {vault} para terminar de unirte',
+    PUSH_VAULT_SETUP_READY: '{vault} está lista en este dispositivo',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 token más',
     PUSH_AMOUNT_OTHER: '{n} tokens más',

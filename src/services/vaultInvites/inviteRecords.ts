@@ -4,6 +4,10 @@
  * secret, revoke secrets, link capabilities and join tokens.
  *
  * - `vaultInviteDeviceKey`: this device's invite key pair (PROTOCOL 3.1), one for its life.
+ * - `vaultDeviceKey`: this device's vault device key (Ed25519, PROTOCOL 9.1), one for its life: it
+ *   signs the device's bindings.
+ * - `vaultAck:<walletId>:<vaultId>`: what this device needs to check a vault's manifest again
+ *   after a restart (its own account public key and device keys). Public keys only.
  * - `vaultInviteSetup:<setupId>`: a setup this device started (the initiator side).
  * - `vaultInviteReceived:<ref>`: an invitation this device opened (the cosigner side); `ref` is the
  *   server's `inviteId`, or `l` and the join token hash for one opened from a QR or link.
@@ -26,6 +30,8 @@ export interface InviteKv {
 }
 
 export const DEVICE_KEY = 'vaultInviteDeviceKey';
+export const VAULT_DEVICE_KEY = 'vaultDeviceKey';
+export const ACK_PREFIX = 'vaultAck:';
 export const SETUP_PREFIX = 'vaultInviteSetup:';
 export const RECEIVED_PREFIX = 'vaultInviteReceived:';
 export const KNOWN_COSIGNERS_KEY = 'vaultInviteKnownCosigners';
@@ -45,6 +51,51 @@ export interface StoredDeviceKey {
   readonly secret: string;
   readonly publicKey: string;
   readonly createdAt: number;
+}
+
+/** A device's two public keys, hex: the vault device key (Ed25519) and the invite key (X25519). */
+export interface StoredDevice {
+  readonly ed25519Pub: string;
+  readonly x25519Pub: string;
+}
+
+/**
+ * What this device keeps to acknowledge a vault's manifest again (`manifestCheck.ts`): the
+ * acknowledgement itself lives in memory only, so the funding gate re-runs the check from these.
+ */
+export interface StoredAckContext {
+  readonly walletId: number;
+  readonly vaultId: string;
+  /** The wallet's CIP-1854 account public key (128 hex). Public, but it derives every vault key: never leaves the worker. */
+  readonly accountKey: string;
+  readonly ownIndex: number;
+  /** The device keys this device's binding carries. */
+  readonly device: StoredDevice;
+  /** The hash of the final manifest this device acknowledged, and when (ms). */
+  readonly manifestHash?: string;
+  readonly ackedAt?: number;
+}
+
+/**
+ * The setup state the initiator relays (PROTOCOL 9): its own binding, the manifest at `seq`, and
+ * which cosigner gero-sync took which `seq` for. Sending is resumed from this after a restart.
+ */
+export interface StoredRelay {
+  readonly vaultId: string;
+  /** Unix seconds, fixed when the manifest was first built, so every state carries the same one. */
+  readonly revisedAt: number;
+  /** This device's own binding, canonical CBOR hex. */
+  readonly ownBinding: string;
+  readonly seq: number;
+  readonly status: 'bindings' | 'final';
+  /** The manifest at `seq`, canonical CBOR hex. */
+  readonly manifest: string;
+  /** By ACCEPT response id: the `seq` gero-sync answered 202 for. */
+  readonly sent: Readonly<Record<string, number>>;
+  /** When the final manifest was built (ms). */
+  readonly finalAt?: number;
+  /** gero-sync no longer takes states for this setup (it expired, or is gone): nothing more is sent. */
+  readonly stopped?: 'expired' | 'not_found';
 }
 
 /** A remote invitation the initiator sent to one cosigner slot. */
@@ -111,6 +162,12 @@ export interface StoredAccept {
   readonly acceptedAt: number;
   readonly via: 'invite' | 'qr' | 'link';
   readonly receivedAt: number;
+  /** gero-sync's id of the ACCEPT: where the setup state for this cosigner is filed. */
+  readonly responseId?: string;
+  /** The cosigner's device, from the attested ACCEPT. Absent on an ACCEPT from before devices were carried. */
+  readonly device?: StoredDevice;
+  /** The cosigner's checked device binding, canonical CBOR hex (from the ACCEPT, or a BINDING). */
+  readonly binding?: string;
 }
 
 export interface SetupSlot {
@@ -124,6 +181,8 @@ export interface SetupSlot {
   readonly declinedAt?: number;
   /** The number was read with this cosigner on this device (GV-61). */
   readonly verifiedAt?: number;
+  /** `qr`: verified by the in-person invite QR (a two-owner vault, PROTOCOL 5); else by the number. */
+  readonly verifiedBy?: 'number' | 'qr';
 }
 
 export interface StoredSetup {
@@ -152,6 +211,10 @@ export interface StoredSetup {
   readonly duplicates?: readonly DuplicateJoin[];
   readonly state: 'open' | 'closed' | 'expired' | 'completed';
   readonly vaultId?: string;
+  /** The setup state relay, once every cosigner joined and this device made its binding. */
+  readonly relay?: StoredRelay;
+  /** BINDING responses already handled, by response id: the `receivedAt` handled. */
+  readonly seenBindings?: Readonly<Record<string, number>>;
 }
 
 /** The parts of a checked INVITE a screen shows, kept so the invitation reads without opening again. */
@@ -183,6 +246,20 @@ export interface ReceivedJoin {
   readonly acceptedAt: number;
   readonly verifiedAt?: number;
   readonly vaultId?: string;
+  /** gero-sync's id of this device's ACCEPT: setup states for it are filed under it. */
+  readonly responseId?: string;
+  /** `qr`: verified by scanning the inviter's QR in person (a two-owner vault); else by the number. */
+  readonly verifiedBy?: 'number' | 'qr';
+  /** The device keys this device named in its ACCEPT. */
+  readonly device?: StoredDevice;
+  /** This device's own binding once made, canonical CBOR hex. */
+  readonly binding?: string;
+  /** The `seq` gero-sync took this device's BINDING for (three or more owners). */
+  readonly bindingSentSeq?: number;
+  /** The newest setup state this device checked and applied. */
+  readonly setupState?: { readonly seq: number; readonly status: 'bindings' | 'final'; readonly vaultId: string; readonly manifest: string };
+  /** A setup state arrived that did not check out (never applied): the last refusal code. */
+  readonly setupStateRefused?: string;
 }
 
 export type ReceivedState = 'open' | 'accepted' | 'declined' | 'revoked' | 'expired' | 'answeredElsewhere' | 'blocked' | 'cancelled' | 'completed';
@@ -196,6 +273,8 @@ export interface StoredReceived {
   readonly joinToken?: string;
   /** The link's MAC key, hex: secret. */
   readonly macKey?: string;
+  /** Opened by scanning the inviter's QR on this device (never a pasted link): PROTOCOL 5, GV-61 amendment 2. */
+  readonly scanned?: boolean;
   readonly setupId: string;
   readonly network: InviteNetwork;
   /** The signed INVITE's canonical CBOR, hex (to check a later REVOKE against). */
@@ -217,6 +296,10 @@ export interface StoredReceived {
 export interface InviteRecords {
   deviceKey(): Promise<StoredDeviceKey | undefined>;
   setDeviceKey(key: StoredDeviceKey): Promise<void>;
+  vaultDeviceKey(): Promise<StoredDeviceKey | undefined>;
+  setVaultDeviceKey(key: StoredDeviceKey): Promise<void>;
+  ackContext(walletId: number, vaultId: string): Promise<StoredAckContext | undefined>;
+  putAckContext(context: StoredAckContext): Promise<void>;
   setup(setupId: string): Promise<StoredSetup | undefined>;
   setups(): Promise<StoredSetup[]>;
   putSetup(setup: StoredSetup): Promise<void>;
@@ -240,6 +323,10 @@ export function createInviteRecords(kv: InviteKv): InviteRecords {
   return {
     deviceKey: () => kv.get<StoredDeviceKey>(DEVICE_KEY),
     setDeviceKey: key => kv.set(DEVICE_KEY, key),
+    vaultDeviceKey: () => kv.get<StoredDeviceKey>(VAULT_DEVICE_KEY),
+    setVaultDeviceKey: key => kv.set(VAULT_DEVICE_KEY, key),
+    ackContext: (walletId, vaultId) => kv.get<StoredAckContext>(`${ACK_PREFIX}${walletId}:${vaultId}`),
+    putAckContext: context => kv.set(`${ACK_PREFIX}${context.walletId}:${context.vaultId}`, context),
     setup: setupId => kv.get<StoredSetup>(SETUP_PREFIX + setupId),
     async setups() {
       const rows = await kv.entries(SETUP_PREFIX);

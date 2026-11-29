@@ -1,0 +1,473 @@
+// GV-22: device bindings and the setup state, both sides, through a fake gero-sync and the real
+// vault store. A two-owner vault finishes in one round (the binding rides in the ACCEPT), a vault
+// with three owners needs each cosigner's one approval, sending survives a failed PUT, a lost 202
+// and a worker restart, and deposits open only with every binding and every cosigner verified.
+// Test keys only.
+import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Bip32PrivateKey, ready } from '@cardano-sdk/crypto';
+import { blake2b } from '@noble/hashes/blake2.js';
+import { bytesToHex } from '@/shared/gerovault/cbor';
+import {
+  decodeManifest,
+  deriveRoleKeys,
+  deriveVaultPublicKeys,
+  encodeManifest,
+  manifestScripts,
+  multisigAccountPublicKey,
+  newManifest,
+  numberVerification,
+  vaultKeyHashes,
+  type CosignerVerification,
+} from '@/shared/gerovault';
+import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
+import { clearDbCache } from '@/db/wallet-db';
+import { vaultStore } from '@/db/vaultStore';
+import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
+import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
+import { createInviteApi } from './inviteApi';
+import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
+import { ACK_PREFIX, VAULT_DEVICE_KEY, createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
+import { createInviteService, type InviteService, type SetupViewModel } from './inviteService';
+
+const NETWORK = 'cardano-preprod';
+const fixed = (label: string, n = 32) => blake2b(new TextEncoder().encode(`binding spec|${label}`), { dkLen: n });
+const credentialOf = (label: string) => bytesToHex(fixed(`stake ${label}`, 28));
+
+let accounts: Bip32PrivateKey[];
+beforeAll(async () => {
+  await ready();
+  accounts = await testAccounts();
+});
+
+/** Wallet id -> test account: Adam starts the vault, Dana and Yuval join. */
+const ADAM = 642201;
+const DANA = 642202;
+const YUVAL = 642203;
+const ACCOUNT_OF: Record<number, number> = { [ADAM]: 0, [DANA]: 1, [YUVAL]: 2 };
+const NAMES: Record<number, string> = { [ADAM]: 'Adam', [DANA]: 'Dana', [YUVAL]: 'Yuval' };
+
+async function material(walletId: number, index: number): Promise<VaultKeyMaterial> {
+  const account = accounts[ACCOUNT_OF[walletId]];
+  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(account.toPublic().hex())), index);
+  const credential = (await vaultKeyHashes(keys)).payment;
+  const signer = account.derive([0, index]).toRawKey();
+  let wiped = false;
+  return {
+    index,
+    accountKey: account.toPublic().hex(),
+    payment: keys.payment,
+    stake: keys.stake,
+    credential,
+    attest: async subject => {
+      if (wiped) throw new OwnAccountKeyError('locked');
+      return cip8AttestationOf(signer, credential, subject);
+    },
+    wipe: () => { wiped = true; },
+  };
+}
+
+interface Device {
+  name: string;
+  walletId: number;
+  service: InviteService;
+  kv: ReturnType<typeof memoryInviteKv>;
+  /** A new service over the same private store and gero-sync: a worker restart (keys closed). */
+  restart(): void;
+}
+
+let clock = 1_790_000_000_000;
+let sync: FakeSync;
+let seed = 0;
+
+function device(walletId: number): Device {
+  const name = NAMES[walletId].toLowerCase();
+  const kv = memoryInviteKv();
+  const records = createInviteRecords(kv);
+  const wallets: Record<number, Wallet> = {
+    [walletId]: { id: walletId, name: NAMES[walletId], chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, encryptionMethod: 'password' } as Wallet,
+  };
+  sync.device(name, { links: [`${NETWORK}|${credentialOf(NAMES[walletId])}`] });
+  const build = (): InviteService => createInviteService({
+    api: createInviteApi(sync.transport(name, async () => (await records.deviceKey())?.publicKey ?? null)),
+    records,
+    keys: {
+      open: async (id, auth, index) => {
+        if (auth.password !== 'right') throw new OwnAccountKeyError('wrong-password');
+        return material(id, index);
+      },
+    },
+    wallets: {
+      all: async () => wallets,
+      stakeCredential: w => credentialOf(w.name),
+      backedUp: async () => true,
+      contactCredentials: async () => new Set<string>(),
+    },
+    vaultIndexes: id => vaultStore.list(id),
+    vaults: vaultStore,
+    resolveHandle: async () => null,
+    random: n => fixed(`${name} random ${++seed}`, n),
+    now: () => clock,
+    onDeviceKeyCreated: () => { void records.deviceKey().then(k => sync.device(name, { inviteKey: k?.publicKey })); },
+  });
+  const d: Device = { name, walletId, kv, service: build(), restart: () => { d.service = build(); } };
+  return d;
+}
+
+const RIGHT = { password: 'right' };
+
+beforeEach(() => {
+  clock += 60_000;
+  sync = new FakeSync(() => clock);
+});
+
+afterEach(async () => {
+  for (const id of [ADAM, DANA, YUVAL]) {
+    clearDbCache(id);
+    await Dexie.delete(`wallet-${id}`);
+  }
+});
+
+async function start(adam: Device, owners: number, threshold = 2): Promise<SetupViewModel> {
+  return (await adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Ops petty cash', owners, threshold })).setup;
+}
+
+/** Invites `who` into slot `n` by name; they open their mailbox and accept. */
+async function joinByName(adam: Device, who: Device, setupId: string, n: number): Promise<void> {
+  await who.service.status();
+  await adam.service.invite({ setupId, n, stakeCredential: credentialOf(NAMES[who.walletId]) });
+  const { invites } = await who.service.refreshInvites();
+  await who.service.accept({ ref: invites.find(i => i.setupId === setupId)!.ref, walletId: who.walletId, auth: RIGHT });
+}
+
+/** What the Create page does on Save: the vault record from the manifest, then `completeSetup`. */
+async function saveInitiatorVault(adam: Device, setup: SetupViewModel, verifications: readonly CosignerVerification[] = []): Promise<string> {
+  const view = await adam.service.getSetup({ setupId: setup.setupId });
+  const stored = await createInviteRecords(adam.kv).setup(setup.setupId) as StoredSetup;
+  const decoded = decodeManifest(stored.relay!.manifest);
+  if (!decoded.ok) throw new Error('fixture: the relay manifest does not decode');
+  const m = decoded.manifest;
+  await vaultStore.addCandidate(ADAM, {
+    vaultId: m.vaultId,
+    network: 'preprod',
+    origin: 'created',
+    name: 'Ops petty cash',
+    paymentScriptCbor: m.paymentScript,
+    stakeScriptCbor: m.stakeScript,
+    participants: m.roles.owners.map(e => ({ role: 'owner' as const, vaultKeys: e.vaultKeys, ...(e.vaultKeys.payment === view.ownPayment ? { self: true } : {}) })),
+    ownIndex: view.ownIndex,
+    // The page's own first manifest: the same vault, no device bindings yet.
+    manifest: encodeManifest(newManifest({ vault: manifestScripts(m), network: 'preprod', owners: m.roles.owners.map(e => ({ vaultKeys: e.vaultKeys })), revisedAt: 1 })),
+  });
+  await vaultStore.accept(ADAM, m.vaultId, { verifications });
+  await adam.service.completeSetup({ setupId: setup.setupId, vaultId: m.vaultId });
+  return m.vaultId;
+}
+
+/** A number record for every other owner of a stored vault, as the verify screens write them. */
+async function verifyEveryone(walletId: number, vaultId: string): Promise<void> {
+  const record = (await vaultStore.get(walletId, vaultId))!;
+  const decoded = decodeManifest(record.manifest!.cbor);
+  if (!decoded.ok) throw new Error('fixture: the stored manifest does not decode');
+  const verifications = record.participants.filter(p => !p.self).map(p => numberVerification(decoded.manifest, p.credential as CosignerVerification['credential'], Math.floor(clock / 1000)));
+  await vaultStore.update(walletId, vaultId, { verifications });
+}
+
+const bound = (cbor: string): number[] => {
+  const decoded = decodeManifest(cbor);
+  return decoded.ok ? decoded.manifest.roles.owners.map(e => e.devices.length) : [];
+};
+
+describe('the vault device key (D1)', () => {
+  it('is made once, kept in the private store only, and named in every ACCEPT of the device', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    const key = dana.kv.map.get(VAULT_DEVICE_KEY) as { secret: string; publicKey: string };
+    expect(key.secret).toMatch(/^[0-9a-f]{64}$/);
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(after.slots[0].status).toBe('accepted');
+    const stored = await createInviteRecords(adam.kv).setup(setup.setupId) as StoredSetup;
+    expect(stored.slots[0].accept?.device?.ed25519Pub).toBe(key.publicKey);
+    // The invite key (X25519) is another key: a notify reset or an invite re-key never re-keys the vault device.
+    expect(stored.slots[0].accept?.device?.x25519Pub).not.toBe(key.publicKey);
+    // No page view carries the secret.
+    expect(JSON.stringify(after)).not.toContain(key.secret);
+    expect(JSON.stringify((await dana.service.refreshInvites()).invites)).not.toContain(key.secret);
+  });
+});
+
+describe('two owners: the binding rides in the ACCEPT', () => {
+  it('finishes in one round, stores the final manifest on both sides, and opens deposits only when both verified', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+
+    // The last ACCEPT: Adam's own binding, the manifest, and the final state for Dana, with no extra approval.
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(after.slots[0]).toMatchObject({ status: 'accepted', linked: true, verified: false });
+    expect(after.relay).toMatchObject({ status: 'final', waiting: [], unsent: [] });
+    expect(bound(after.relay!.manifest!)).toEqual([1, 1]);
+    expect(sync.calls.filter(c => c.method === 'PUT' && /\/state\//.test(c.path))).toHaveLength(1);
+
+    // Dana reads her mailbox: the state checks out and the vault is stored with it, not verified yet.
+    const [joined] = (await dana.service.refreshInvites()).invites;
+    expect(joined.join).toMatchObject({ link: 'done', verified: false, vaultId: after.relay!.vaultId });
+    expect(joined.state).toBe('accepted');
+    const danaVault = (await vaultStore.get(DANA, after.relay!.vaultId))!;
+    expect(danaVault.status).toBe('accepted');
+    expect(bound(danaVault.manifest!.cbor)).toEqual([1, 1]);
+    expect(await dana.service.fundingVerifiedFor({ walletId: DANA, vaultId: danaVault.vaultId })).toBe(false);
+
+    const vaultId = await saveInitiatorVault(adam, setup);
+    expect(vaultId).toBe(danaVault.vaultId);
+    expect(bound((await vaultStore.get(ADAM, vaultId))!.manifest!.cbor)).toEqual([1, 1]);
+    expect(await adam.service.vaultLinking({ walletId: ADAM, vaultId })).toBe('done');
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId })).toBe(false);
+
+    // The number is read on both sides: deposits open, each on its own device.
+    await verifyEveryone(ADAM, vaultId);
+    await verifyEveryone(DANA, vaultId);
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId })).toBe(true);
+    expect(await dana.service.fundingVerifiedFor({ walletId: DANA, vaultId })).toBe(true);
+    // After a worker restart the acknowledgement is made again from what the device kept.
+    dana.restart();
+    expect(await dana.service.fundingVerifiedFor({ walletId: DANA, vaultId })).toBe(true);
+    // Another wallet's vault id, or a vault this device keeps nothing for, never opens.
+    expect(await dana.service.fundingVerifiedFor({ walletId: DANA, vaultId: 'ab'.repeat(32) })).toBe(false);
+    expect([...dana.kv.map.keys()].filter(k => k.startsWith(ACK_PREFIX))).toEqual([`${ACK_PREFIX}${DANA}:${vaultId}`]);
+  });
+
+  it('a vault the cosigner saved from the number first takes the final manifest later (same version, bindings added)', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    const final = decodeManifest(after.relay!.manifest!);
+    if (!final.ok) throw new Error('fixture');
+    // Dana's screen saved the vault with a manifest it built itself, without bindings, before the state arrived.
+    const bare = newManifest({ vault: manifestScripts(final.manifest), network: 'preprod', owners: final.manifest.roles.owners.map(e => ({ vaultKeys: e.vaultKeys })), revisedAt: 1 });
+    const danaJoin = (await createInviteRecords(dana.kv).receivedAll())[0].join!;
+    await vaultStore.addCandidate(DANA, {
+      vaultId: bare.vaultId, network: 'preprod', origin: 'created', name: 'Ops petty cash', paymentScriptCbor: bare.paymentScript, stakeScriptCbor: bare.stakeScript,
+      participants: bare.roles.owners.map(e => ({ role: 'owner' as const, vaultKeys: e.vaultKeys, ...(e.vaultKeys.payment === danaJoin.payment ? { self: true } : {}) })),
+      ownIndex: danaJoin.ownIndex, manifest: encodeManifest(bare),
+    });
+    const number = numberVerification(bare, final.manifest.roles.owners.find(e => e.vaultKeys.payment !== danaJoin.payment)!.credential, Math.floor(clock / 1000));
+    await vaultStore.accept(DANA, bare.vaultId, { verifications: [number] });
+
+    await dana.service.refreshInvites();
+    const kept = (await vaultStore.get(DANA, bare.vaultId))!;
+    expect(bound(kept.manifest!.cbor)).toEqual([1, 1]);
+    // The number record still counts: the verification digest covers keys, not devices.
+    expect(kept.verifications).toEqual([number]);
+    expect(await dana.service.fundingVerifiedFor({ walletId: DANA, vaultId: bare.vaultId })).toBe(true);
+  });
+});
+
+describe('GV-61 amendment 2: the in-person invite QR verifies, in a two-owner vault only', () => {
+  async function byLink(kind: 'qr' | 'link', scanned: boolean, owners = 2) {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, owners);
+    const made = await adam.service.link({ setupId: setup.setupId, kind });
+    await dana.service.status();
+    const opened = await dana.service.openLink({ text: made.payload, scanned });
+    await dana.service.accept({ ref: opened.ref, walletId: DANA, auth: RIGHT });
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    return { adam, dana, setup, after, ref: opened.ref };
+  }
+
+  it('a scanned QR counts on both sides, recorded as a QR check over the final manifest', async () => {
+    const { adam, dana, setup, after, ref } = await byLink('qr', true);
+    expect(after.slots[0]).toMatchObject({ status: 'accepted', verified: true, verifiedBy: 'qr' });
+    const vaultId = await saveInitiatorVault(adam, setup);
+    const adamVault = (await vaultStore.get(ADAM, vaultId))!;
+    expect(adamVault.verifications.map(v => v.method)).toEqual(['qr']);
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId })).toBe(true);
+
+    await dana.service.refreshInvites();
+    const view = await dana.service.getReceived({ ref });
+    expect(view).toMatchObject({ state: 'completed', join: { verified: true, verifiedBy: 'qr', link: 'done', vaultId } });
+    expect((await vaultStore.get(DANA, vaultId))!.verifications.map(v => v.method)).toEqual(['qr']);
+    expect(await dana.service.fundingVerifiedFor({ walletId: DANA, vaultId })).toBe(true);
+  });
+
+  it('a pasted QR text does not count for the cosigner, and a copied link counts for nobody', async () => {
+    const pasted = await byLink('qr', false);
+    await pasted.dana.service.refreshInvites();
+    expect((await pasted.dana.service.getReceived({ ref: pasted.ref })).join).toMatchObject({ verified: false, link: 'done' });
+    expect(await pasted.dana.service.fundingVerifiedFor({ walletId: DANA, vaultId: pasted.after.relay!.vaultId! })).toBe(false);
+  });
+
+  it('a copied link never verifies, even when the cosigner scanned a QR made from it', async () => {
+    const { adam, dana, setup, after, ref } = await byLink('link', true);
+    expect(after.slots[0]).toMatchObject({ status: 'accepted', verified: false });
+    const vaultId = await saveInitiatorVault(adam, setup);
+    expect((await vaultStore.get(ADAM, vaultId))!.verifications).toEqual([]);
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId })).toBe(false);
+    // The cosigner's side is its own evidence: it did scan a QR in person.
+    await dana.service.refreshInvites();
+    expect((await dana.service.getReceived({ ref })).join?.verifiedBy).toBe('qr');
+  });
+
+  it('three owners: a scanned QR joins, and the number is still read with every owner', async () => {
+    const { after } = await byLink('qr', true, 3);
+    expect(after.slots.find(s => s.status === 'accepted')).toMatchObject({ verified: false });
+  });
+});
+
+describe('three owners: bindings, each cosigner\'s approval, final', () => {
+  async function threeJoined() {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const yuval = device(YUVAL);
+    const setup = await start(adam, 3);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await joinByName(adam, yuval, setup.setupId, 1);
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    return { adam, dana, yuval, setup, after };
+  }
+
+  it('runs the whole exchange and stores the vault on every device', async () => {
+    const { adam, dana, yuval, setup, after } = await threeJoined();
+    // No ACCEPT carried a binding (nobody knew the vault id): the manifest so far goes to both.
+    expect(after.slots.map(s => s.linked)).toEqual([false, false]);
+    expect(after.relay).toMatchObject({ status: 'bindings', waiting: [0, 1], unsent: [] });
+    expect(after.relay!.manifest).toBeUndefined();
+
+    // Each cosigner sees it needs one approval; a wrong password changes nothing.
+    const [danaInvite] = (await dana.service.refreshInvites()).invites;
+    expect(danaInvite.join?.link).toBe('needsApproval');
+    await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: { password: 'wrong' } })).rejects.toMatchObject({ code: 'WRONG_PASSWORD' });
+    expect((await dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).join?.link).toBe('sent');
+    const half = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(half.relay).toMatchObject({ status: 'bindings', waiting: [1] });
+    expect(half.slots.map(s => s.linked)).toEqual([true, false]);
+
+    const [yuvalInvite] = (await yuval.service.refreshInvites()).invites;
+    await yuval.service.linkDevice({ ref: yuvalInvite.ref, auth: RIGHT });
+    const done = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(done.relay).toMatchObject({ status: 'final', waiting: [], unsent: [] });
+    expect(bound(done.relay!.manifest!)).toEqual([1, 1, 1]);
+
+    // Both cosigners get the final manifest and their vault, which they could not save before.
+    for (const [who, id] of [[dana, DANA], [yuval, YUVAL]] as const) {
+      const [view] = (await who.service.refreshInvites()).invites;
+      expect(view.join).toMatchObject({ link: 'done', verified: false, vaultId: done.relay!.vaultId });
+      const record = (await vaultStore.get(id, done.relay!.vaultId!))!;
+      expect(record.participants).toHaveLength(3);
+      expect(record.participants.filter(p => p.self)).toHaveLength(1);
+      expect(record.participants.find(p => p.label === 'Adam')).toBeDefined();
+      expect(await who.service.fundingVerifiedFor({ walletId: id, vaultId: record.vaultId })).toBe(false);
+      // The cosigner reads the number with every other owner, then deposits open here.
+      await verifyEveryone(id, record.vaultId);
+      expect(await who.service.fundingVerifiedFor({ walletId: id, vaultId: record.vaultId })).toBe(true);
+    }
+  });
+
+  it('a vault saved before the bindings are in keeps collecting them, and says it waits for the owners\' devices', async () => {
+    const { adam, dana, yuval, setup } = await threeJoined();
+    const vaultId = await saveInitiatorVault(adam, setup);
+    await verifyEveryone(ADAM, vaultId);
+    expect(await adam.service.vaultLinking({ walletId: ADAM, vaultId })).toBe('waiting');
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId })).toBe(false);
+    // The setup stays on gero-sync: the bindings travel through it.
+    expect(sync.setups.get(setup.setupId)!.state).toBe('open');
+
+    for (const who of [dana, yuval]) {
+      const [view] = (await who.service.refreshInvites()).invites;
+      await who.service.linkDevice({ ref: view.ref, auth: RIGHT });
+    }
+    const done = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(done).toMatchObject({ state: 'completed', relay: { status: 'final', unsent: [] } });
+    expect(await adam.service.vaultLinking({ walletId: ADAM, vaultId })).toBe('done');
+    expect(await adam.service.fundingVerifiedFor({ walletId: ADAM, vaultId })).toBe(true);
+  });
+
+  it('refuses a binding for another device than the ACCEPT named', async () => {
+    const { adam, dana, setup } = await threeJoined();
+    const [view] = (await dana.service.refreshInvites()).invites;
+    // Dana's device loses its vault device key after accepting: the inviter sealed for the old one.
+    dana.kv.map.delete(VAULT_DEVICE_KEY);
+    await expect(dana.service.linkDevice({ ref: view.ref, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_NOT_READY' });
+    expect((await adam.service.refreshSetup({ setupId: setup.setupId })).relay?.waiting).toEqual([0, 1]);
+  });
+});
+
+describe('sending survives a failed PUT, a lost reply and a worker restart', () => {
+  it('a state gero-sync did not take is sent again, and one cosigner failing does not hold the other', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const yuval = device(YUVAL);
+    const setup = await start(adam, 3);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await joinByName(adam, yuval, setup.setupId, 1);
+    // The first PUT (Dana's) fails; Yuval's goes through.
+    sync.failNext = { path: /\/state\//, error: new FakeSyncError(503, 'unavailable') };
+    const first = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(first.relay).toMatchObject({ status: 'bindings', unsent: [0] });
+    expect((await yuval.service.refreshInvites()).invites[0].join?.link).toBe('needsApproval');
+    expect((await dana.service.refreshInvites()).invites[0].join?.link).toBe('waiting');
+    // The next read sends it, with the same seq.
+    expect((await adam.service.refreshSetup({ setupId: setup.setupId })).relay?.unsent).toEqual([]);
+    expect((await dana.service.refreshInvites()).invites[0].join?.link).toBe('needsApproval');
+  });
+
+  it('a 202 that was lost reads as sent on the retry (409 stale_seq)', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    // As if the worker died between gero-sync's 202 and writing it down.
+    const records = createInviteRecords(adam.kv);
+    const stored = await records.setup(setup.setupId) as StoredSetup;
+    await records.putSetup({ ...stored, relay: { ...stored.relay!, sent: {} } });
+    adam.restart();
+    const puts = () => sync.calls.filter(c => c.method === 'PUT' && /\/state\//.test(c.path)).length;
+    const before = puts();
+    const again = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(puts()).toBe(before + 1);
+    expect(again.relay).toMatchObject({ status: 'final', unsent: [] });
+  });
+
+  it('after a restart the binding needs the vault key again, and syncAll finishes what was owed', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    // The worker restarts before it read the ACCEPT: the vault key is closed.
+    adam.restart();
+    const locked = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(locked.relay).toMatchObject({ status: 'locked' });
+    expect(locked.signerReady).toBe(false);
+    // Unlocking makes the binding and sends the state at once.
+    const unlocked = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+    expect(unlocked.setup.relay).toMatchObject({ status: 'final', unsent: [] });
+
+    // Dana's BINDING-free path: her device was offline; a later worker start picks the state up.
+    dana.restart();
+    await dana.service.syncAll();
+    expect((await dana.service.refreshInvites()).invites[0].join?.link).toBe('done');
+  });
+
+  it('a state that does not open is counted and never applied', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    const state = [...sync.setups.get(setup.setupId)!.states.values()][0];
+    state.delivery = { ...state.delivery, ciphertext: (state.delivery.ciphertext[0] === 'A' ? 'B' : 'A') + state.delivery.ciphertext.slice(1) };
+    const read = await dana.service.refreshInvites();
+    expect(read.refused).toBe(1);
+    expect(read.invites[0].join).toMatchObject({ link: 'waiting' });
+    expect(await vaultStore.list(DANA)).toEqual([]);
+  });
+});

@@ -23,21 +23,25 @@ import {
   acceptMac,
   acceptSubject,
   deriveLinkSecrets,
+  encodeBindingMessage,
   encodeDecline,
   encodeInviteLinkPayload,
   encodeInviteLinkUrl,
   encodeRevoke,
+  encodeSetupState,
   encodeSignedAccept,
   encodeSignedInvite,
   fromBase64Url,
   inviteSubject,
   isUsableX25519Key,
   openAcceptResponse,
+  openBindingResponse,
   openDeclineResponse,
   openForRecipient,
   openLinkInvite,
   openMailboxInvite,
   openRevoke,
+  openSetupStateDelivery,
   openSignedInvite,
   openWithLinkKey,
   parseInviteLink,
@@ -50,17 +54,31 @@ import {
   type InviteNetwork,
   type InviteParticipant,
   type ParticipantStatus,
+  type SetupStateExpectation,
   type SignedInvite,
   type WireDelivery,
 } from '@/shared/gerovault/invite';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
-import { nextVaultIndex, writeLabel, type HeldIndex, type ParticipantIndexHistory, type ReleasedIndex, type VaultNetwork } from '@/shared/gerovault';
+import {
+  decodeManifest,
+  nextVaultIndex,
+  verificationDigest,
+  writeLabel,
+  type CosignerVerification,
+  type HeldIndex,
+  type ParticipantIndexHistory,
+  type ReleasedIndex,
+  type VaultNetwork,
+} from '@/shared/gerovault';
+import type { VaultStore } from '@/modules/gerovault/contracts';
 import type { Wallet } from '@/models/types';
 import { OwnAccountKeyError, canHoldVaultKeys } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
-import { InviteApiError, type InviteApi, type SetupResponse } from './inviteApi';
+import { ensureDeviceVaultKey, type DeviceVaultKey } from './deviceVaultKey';
+import { InviteApiError, type InviteApi, type SetupResponse, type SetupStateRow } from './inviteApi';
 import type { VaultKeyAuth, VaultKeyMaterial } from './inviteKeys';
-import type { InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredLink, StoredReceived, StoredSetup } from './inviteRecords';
+import type { InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredLink, StoredReceived, StoredRelay, StoredSetup } from './inviteRecords';
 import { resolveCosignerEntry, type ResolveProblem, type ResolvedCosigner } from './resolveCosigner';
 
 // -------------------------------------------------------------------------------------------------
@@ -118,9 +136,42 @@ export interface SlotView {
   readonly label?: string;
   readonly status: SlotStatus;
   readonly verified: boolean;
+  /** How: by the number, or by the in-person invite QR (a two-owner vault). */
+  readonly verifiedBy?: 'number' | 'qr';
+  /** This cosigner's device binding is in hand. Always set by the background. */
+  readonly linked?: boolean;
   readonly invite?: { readonly inviteId: string; readonly stakeCredential: string; readonly handle?: string; readonly sentAt: number; readonly expiresAt: number; readonly remindedAt?: number };
   readonly accept?: { readonly label: string; readonly stakeCredential: string; readonly payment: string; readonly stake: string; readonly via: 'invite' | 'qr' | 'link'; readonly acceptedAt: number };
 }
+
+/**
+ * Where the device bindings of a setup stand, once every cosigner joined (PROTOCOL 9):
+ * - `locked`: this device has not made its own binding yet (its vault key is closed: unlock);
+ * - `bindings`: the cosigners were sent the manifest and their bindings are collected;
+ * - `final`: every owner has a binding; `manifest` is the final manifest (canonical CBOR hex).
+ */
+export interface RelayView {
+  readonly status: 'locked' | 'bindings' | 'final';
+  readonly vaultId?: string;
+  readonly manifest?: string;
+  /** The slots whose binding is still missing. */
+  readonly waiting: readonly number[];
+  /** The slots gero-sync has not taken the newest state for yet (it is sent again). */
+  readonly unsent: readonly number[];
+}
+
+/** Where a joined cosigner's own device stands (PROTOCOL 9). */
+export type JoinLink =
+  /** Joined before devices were carried: nothing to link. */
+  | 'none'
+  /** Waiting for the inviter's setup state. */
+  | 'waiting'
+  /** The manifest arrived: this device needs one approval to link (three or more owners). */
+  | 'needsApproval'
+  /** This device's binding is made; waiting for the final manifest. */
+  | 'sent'
+  /** The final manifest is stored with the vault. */
+  | 'done';
 
 export interface SetupViewModel {
   readonly setupId: string;
@@ -146,6 +197,8 @@ export interface SetupViewModel {
   /** Wallets that answered a second time: their first answer holds its slot, the second was not used. */
   readonly duplicates?: readonly { readonly label: string; readonly via: 'invite' | 'qr' | 'link' }[];
   readonly vaultId?: string;
+  /** Present once every cosigner joined with a device. */
+  readonly relay?: RelayView;
 }
 
 export interface AnsweringWallet {
@@ -174,7 +227,19 @@ export interface ReceivedView {
   readonly inviter: { readonly label: string; readonly credential: string; readonly handle?: string; readonly payment: string; readonly stake: string };
   readonly participants: readonly { readonly label: string; readonly status: string }[];
   readonly wallets: readonly AnsweringWallet[];
-  readonly join?: { readonly walletId: number; readonly ownIndex: number; readonly label: string; readonly payment: string; readonly stake: string; readonly acceptedAt: number; readonly verified: boolean; readonly vaultId?: string };
+  readonly join?: {
+    readonly walletId: number;
+    readonly ownIndex: number;
+    readonly label: string;
+    readonly payment: string;
+    readonly stake: string;
+    readonly acceptedAt: number;
+    readonly verified: boolean;
+    readonly verifiedBy?: 'number' | 'qr';
+    readonly vaultId?: string;
+    /** Always set by the background. */
+    readonly link?: JoinLink;
+  };
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -197,6 +262,12 @@ export interface InviteServiceDeps {
   readonly wallets: InviteWallets;
   /** The wallet's vault records: their indexes are taken (`vaultStore.list`). */
   vaultIndexes(walletId: number): Promise<readonly { readonly ownIndex: number; readonly status: string }[]>;
+  /**
+   * The wallets' vault records: the final manifest is stored with the vault, a joined cosigner's
+   * vault is saved, and the funding gate reads the record. Absent: none of that happens (tests of
+   * the invitation exchange alone).
+   */
+  readonly vaults?: Pick<VaultStore, 'get' | 'list' | 'addCandidate' | 'accept' | 'update'>;
   resolveHandle(handle: string): Promise<string | null>;
   random(n: number): Uint8Array;
   now(): number;
@@ -443,6 +514,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         ...(slot.label !== undefined ? { label: slot.label } : {}),
         status: slotStatus(slot, t),
         verified: slot.verifiedAt !== undefined,
+        ...(slot.verifiedAt !== undefined ? { verifiedBy: slot.verifiedBy ?? 'number' } : {}),
+        linked: slot.accept?.binding !== undefined,
         ...(slot.invite ? {
           invite: {
             inviteId: slot.invite.inviteId,
@@ -468,6 +541,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       refused: refusedCounts.get(s.setupId) ?? 0,
       ...(s.duplicates?.length ? { duplicates: s.duplicates.map(d => ({ label: d.label, via: d.via })) } : {}),
       ...(s.vaultId ? { vaultId: s.vaultId } : {}),
+      ...(relayView(s) ? { relay: relayView(s) } : {}),
     };
   }
 
@@ -514,7 +588,9 @@ export function createInviteService(deps: InviteServiceDeps) {
           stake: r.join.stake,
           acceptedAt: r.join.acceptedAt * 1000,
           verified: r.join.verifiedAt !== undefined,
+          ...(r.join.verifiedAt !== undefined ? { verifiedBy: r.join.verifiedBy ?? 'number' } : {}),
           ...(r.join.vaultId ? { vaultId: r.join.vaultId } : {}),
+          link: joinLink(r),
         },
       } : {}),
     };
@@ -652,14 +728,17 @@ export function createInviteService(deps: InviteServiceDeps) {
   }
 
   async function unlockSetup(input: { setupId?: unknown; auth?: VaultKeyAuth }) {
-    const s = openSetup(await loadSetup(input.setupId));
+    const loaded = await loadSetup(input.setupId);
+    // A saved vault whose bindings are not exchanged yet still takes the key: this device's own binding needs it.
+    const s = loaded.state === 'completed' && relayPending(loaded) ? loaded : openSetup(loaded);
     const material = await openKey(s.walletId, input.auth ?? {}, s.ownIndex);
     if (material.payment !== s.ownPayment || material.stake !== s.ownStake) {
       material.wipe();
       return fail('NOT_SUPPORTED');
     }
     remember(s.setupId, material);
-    return { setup: setupView(s), accountKey: material.accountKey };
+    const next = await serial(async () => advanceRelay((await records.setup(s.setupId)) ?? s));
+    return { setup: setupView(next), accountKey: material.accountKey };
   }
 
   /** The name, owners or threshold changed before anyone was invited. */
@@ -825,9 +904,10 @@ export function createInviteService(deps: InviteServiceDeps) {
     const answered = slot ? (slot.invite?.inviteId === r.inviteId ? slot.invite : slot.superseded?.find(p => p.inviteId === r.inviteId)) : undefined;
     const link = r.joinTokenHash ? s.links.find(l => l.joinTokenHash === r.joinTokenHash) : undefined;
     if (!answered && !link) return 'refused';
+    const vault = { owners: s.owners, threshold: s.threshold, inviterKeys: rawKeys(s.ownPayment, s.ownStake) };
     const ctx = answered
-      ? { setupId: setupIdBytes, network, inviteDigest: answered.digest, inviteExpiresAt: answered.expiresAt }
-      : { setupId: setupIdBytes, network, inviteDigest: link!.digest, inviteExpiresAt: link!.inviteExpiresAt, macKey: deriveLinkSecrets(bytes(link!.cap), setupIdBytes).macKey };
+      ? { setupId: setupIdBytes, network, inviteDigest: answered.digest, inviteExpiresAt: answered.expiresAt, vault }
+      : { setupId: setupIdBytes, network, inviteDigest: link!.digest, inviteExpiresAt: link!.inviteExpiresAt, macKey: deriveLinkSecrets(bytes(link!.cap), setupIdBytes).macKey, vault };
 
     if (r.kind === 'decline') {
       const opened = openDeclineResponse(r.delivery, replySecret, ctx);
@@ -871,6 +951,10 @@ export function createInviteService(deps: InviteServiceDeps) {
       ?? s.slots.find(x => !x.accept && !x.invite && x.declinedAt === undefined)
       ?? s.slots.find(x => !x.accept && slotStatus(x, nowS()) !== 'waiting');
     if (!target || target.accept) return 'refused';
+    // GV-61 amendment 2: whoever answered through the QR this device showed in person, with a MAC
+    // under that QR's capability (checked above), is verified. Two-owner vaults only; never a copied link.
+    const byQr = via === 'qr' && s.owners === 2;
+    if (byQr) await records.addKnownCosigner({ network: s.network, stakeCredential: credential, verifiedAt: nowMs() });
     const next: StoredSetup = {
       ...s,
       seenResponses: [...s.seenResponses, accepted.digest],
@@ -887,7 +971,11 @@ export function createInviteService(deps: InviteServiceDeps) {
           acceptedAt: accepted.body.acceptedAt,
           via,
           receivedAt: nowMs(),
+          responseId: r.responseId,
+          device: { ed25519Pub: bytesToHex(accepted.body.device.ed25519Pub), x25519Pub: bytesToHex(accepted.body.device.x25519Pub) },
+          ...(accepted.binding ? { binding: bindingHex(accepted.binding) } : {}),
         },
+        ...(byQr ? { verifiedAt: nowMs(), verifiedBy: 'qr' as const } : {}),
       })),
       links: s.links.map(l => (l === link ? { ...l, state: 'used' as const } : l)),
     };
@@ -903,13 +991,21 @@ export function createInviteService(deps: InviteServiceDeps) {
         await records.putSetup(s);
         forget(s.setupId);
       }
-      if (s.state !== 'open' || !s.registered) return setupView(s);
+      // A saved vault keeps reading while its bindings are exchanged (only BINDING answers count then).
+      const open = s.state === 'open';
+      if (!(open || (s.state === 'completed' && relayPending(s))) || !s.registered) return setupView(s);
       const device = await deviceKey(false);
       if (!device) return setupView(s);
       let answers;
       try {
         answers = await api.responses(s.setupId);
       } catch (error) {
+        if (!open) {
+          // The states still to send go out anyway; the answers are read next time.
+          const sent = await advanceRelay(s);
+          if (error instanceof InviteApiError && error.code === 'rate_limited') return apiFailure(error);
+          return setupView(sent);
+        }
         if (error instanceof InviteApiError && (error.code === 'expired' || error.code === 'not_found')) {
           const ended: StoredSetup = { ...s, state: 'expired' };
           await records.putSetup(ended);
@@ -921,14 +1017,20 @@ export function createInviteService(deps: InviteServiceDeps) {
       let next = s;
       let refused = 0;
       for (const r of answers.responses) {
-        if (next.seenResponses.includes(r.responseId)) continue;
+        if (r.kind === 'binding') {
+          const applied = await applyBinding(next, r, device.secret);
+          if (applied === 'refused') refused++;
+          else next = applied;
+          continue;
+        }
+        if (!open || next.seenResponses.includes(r.responseId)) continue;
         const applied = await applyResponse(next, r, device.secret);
         if (applied === 'refused') refused++;
         else next = applied;
         next = { ...next, seenResponses: [...next.seenResponses, r.responseId] };
       }
       // Invitation and link states as the server tells them; an answer only from an opened response.
-      next = {
+      if (open) next = {
         ...next,
         slots: next.slots.map(slot => {
           const row = slot.invite && answers.invites.find(i => i.inviteId === slot.invite!.inviteId);
@@ -941,12 +1043,14 @@ export function createInviteService(deps: InviteServiceDeps) {
           return row && l.state === 'open' && row.state !== 'open' ? { ...l, state: row.state } : l;
         }),
       };
-      if (answers.state === 'expired' || answers.state === 'closed') {
+      if (open && (answers.state === 'expired' || answers.state === 'closed')) {
         next = { ...next, state: answers.state === 'expired' ? 'expired' : 'closed' };
         forget(s.setupId);
       }
       if (refused) refusedCounts.set(s.setupId, (refusedCounts.get(s.setupId) ?? 0) + refused);
       await records.putSetup(next);
+      // Every cosigner joined: this device's binding, the manifest, and the setup state for each of them.
+      next = await advanceRelay(next);
       return setupView(next);
     });
   }
@@ -1026,7 +1130,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     const s = await loadSetup(input.setupId);
     const slot = s.slots.find(x => x.n === input.n);
     if (!slot?.accept) return fail('INVALID_INPUT');
-    const next: StoredSetup = { ...s, slots: s.slots.map(x => (x === slot ? { ...x, verifiedAt: nowMs() } : x)) };
+    const next: StoredSetup = { ...s, slots: s.slots.map(x => (x === slot ? { ...x, verifiedAt: nowMs(), verifiedBy: x.verifiedBy ?? 'number' as const } : x)) };
     await records.putSetup(next);
     // Kept apart from the setup, which is deleted a month after it closes: their later invitations are "for you".
     await records.addKnownCosigner({ network: s.network, stakeCredential: slot.accept.stakeCredential, verifiedAt: nowMs() });
@@ -1053,13 +1157,27 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   /** The vault was saved: the setup closes on gero-sync, and the vault record holds the index now. */
   async function completeSetup(input: { setupId?: unknown; vaultId?: unknown }) {
-    const s = await loadSetup(input.setupId);
-    if (typeof input.vaultId !== 'string' || !/^[0-9a-f]{64}$/.test(input.vaultId)) return fail('INVALID_INPUT');
-    if (s.registered && s.state === 'open') await api.deleteSetup(s.setupId).catch(() => undefined);
-    forget(s.setupId);
-    const next: StoredSetup = { ...s, state: 'completed', vaultId: input.vaultId };
-    await records.putSetup(next);
-    return setupView(next);
+    const vaultId = input.vaultId;
+    if (typeof vaultId !== 'string' || !/^[0-9a-f]{64}$/.test(vaultId)) return fail('INVALID_INPUT');
+    return serial(async () => {
+      const s = await loadSetup(input.setupId);
+      let next: StoredSetup = { ...s, state: 'completed', vaultId };
+      await records.putSetup(next);
+      if (allJoined(next)) {
+        // The setup stays on gero-sync until it expires: the setup states and the cosigners'
+        // bindings travel through it. Only its unused links are withdrawn. The vault key is still
+        // open here, so this device's own binding is made now if it was not yet, and a final
+        // manifest goes into the vault that was just saved.
+        for (const l of next.links.filter(x => x.state === 'open')) await api.deleteLink(s.setupId, l.joinTokenHash).catch(() => undefined);
+        next = { ...next, links: next.links.map(l => (l.state === 'open' ? { ...l, state: 'withdrawn' as const } : l)) };
+        await records.putSetup(next);
+        next = await advanceRelay(next);
+      } else if (s.registered && s.state === 'open') {
+        await api.deleteSetup(s.setupId).catch(() => undefined);
+      }
+      forget(s.setupId);
+      return setupView(next);
+    });
   }
 
   async function listSetups(input: { walletId?: unknown } = {}) {
@@ -1202,6 +1320,8 @@ export function createInviteService(deps: InviteServiceDeps) {
           });
         }
       }
+      // The setup states of the vaults this device joined come through the same mailbox.
+      if (device && !busy) refused += await syncStatesNow().catch(() => 0);
       const all = (await records.receivedAll()).filter(r => r.state !== 'completed' || nowMs() - (r.endedAt ?? r.receivedAt) < DELETE_AFTER_MS);
       all.sort((a, b) => b.receivedAt - a.receivedAt);
       return { invites: await Promise.all(all.map(receivedView)), refused, ...(busy ? { busy } : {}) };
@@ -1214,15 +1334,24 @@ export function createInviteService(deps: InviteServiceDeps) {
   }
 
   /** A pasted or scanned QR / link: fetch the link copy and open it under the capability. */
-  async function openLink(input: { text?: unknown }) {
+  async function openLink(input: { text?: unknown; scanned?: unknown }) {
     return serial(async () => {
       const parsed = parseInviteLink(typeof input.text === 'string' ? input.text.trim() : input.text, nowS());
       if (parsed.ok === false) return fail(parsed.code === 'EXPIRED' ? 'EXPIRED' : 'INVALID_INPUT', { code: parsed.code });
       const link = parsed.value;
       const secrets = deriveLinkSecrets(link.cap, link.setupId);
       const ref = `l${bytesToHex(secrets.joinTokenHash)}`;
+      const scanned = input.scanned === true;
       const existing = await records.received(ref);
-      if (existing) return receivedView(existing);
+      if (existing) {
+        // The same invitation, now scanned in person: that counts (PROTOCOL 5), a paste never undoes it.
+        if (scanned && !existing.scanned && existing.state === 'open') {
+          const marked: StoredReceived = { ...existing, scanned: true };
+          await records.putReceived(marked);
+          return receivedView(marked);
+        }
+        return receivedView(existing);
+      }
       let copy;
       try {
         copy = await api.byLink(bytesToHex(secrets.joinToken));
@@ -1241,6 +1370,7 @@ export function createInviteService(deps: InviteServiceDeps) {
         source: 'link',
         joinToken: bytesToHex(secrets.joinToken),
         macKey: bytesToHex(secrets.macKey),
+        ...(scanned ? { scanned: true } : {}),
         setupId: copy.setupId,
         network: copy.network,
         signedInvite: bytesToHex(plain.value),
@@ -1305,6 +1435,20 @@ export function createInviteService(deps: InviteServiceDeps) {
       const material = await openKey(wallet.id, input.auth ?? {}, index);
       try {
         if (material.payment === r.summary.inviterPayment || material.stake === r.summary.inviterStake) return fail('REFUSED');
+        // This device: its vault device key and its invite key, where the inviter seals the setup state.
+        const { deviceKey: ownDeviceKey, invite: ownInvite } = await ownDevices();
+        const device = deviceOf(ownDeviceKey, ownInvite.publicKey);
+        const network = vaultNetworkOf(r.network);
+        // Two owners: both key sets are known now, so the vault id is, and the binding rides in the ACCEPT.
+        let binding;
+        let vaultId: string | undefined;
+        if (r.summary.owners === 2) {
+          vaultId = await setupVaultId(network, r.summary.threshold, [
+            { payment: r.summary.inviterPayment, stake: r.summary.inviterStake },
+            { payment: material.payment, stake: material.stake },
+          ]);
+          binding = await makeOwnBinding({ vaultId, network, label, material, deviceKey: ownDeviceKey, inviteKey: ownInvite.publicKey });
+        }
         const body = {
           network: r.network,
           setupId: bytes(r.setupId),
@@ -1312,21 +1456,36 @@ export function createInviteService(deps: InviteServiceDeps) {
           label,
           stakeCredential: bytes(credential),
           vaultKeys: { payment: bytes(material.payment), stake: bytes(material.stake) },
+          device: { ed25519Pub: ownDeviceKey.publicKey, x25519Pub: ownInvite.publicKey },
           acceptedAt: Math.min(nowS(), r.summary.expiresAt - 1),
         };
         const sig = await material.attest(acceptSubject(body));
         const mac = r.source === 'link' ? acceptMac(bytes(r.macKey!), acceptDigest(body)) : undefined;
-        const plaintext = encodeSignedAccept(body, sig, mac);
+        const plaintext = encodeSignedAccept(body, sig, mac, binding);
         const sealed = sealForRecipients('ACCEPT', body.setupId, plaintext, [{ slot: 0, key: replyKey }], sealRandomness(1));
+        let responseId: string;
         try {
-          await api.respond(r.setupId, { kind: 'accept', ...channel(r), ...sealed });
+          responseId = (await api.respond(r.setupId, { kind: 'accept', ...channel(r), ...sealed })).responseId;
         } catch (error) {
           return await serverEnded(r, error);
         }
+        // What this device needs to check the vault's manifest again later (public keys only).
+        if (vaultId) await records.putAckContext({ walletId: wallet.id, vaultId, accountKey: material.accountKey, ownIndex: index, device });
         const next: StoredReceived = {
           ...r,
           state: 'accepted',
-          join: { walletId: wallet.id, ownIndex: index, payment: material.payment, stake: material.stake, label, acceptDigest: acceptDigest(body), acceptedAt: body.acceptedAt },
+          join: {
+            walletId: wallet.id,
+            ownIndex: index,
+            payment: material.payment,
+            stake: material.stake,
+            label,
+            acceptDigest: acceptDigest(body),
+            acceptedAt: body.acceptedAt,
+            responseId,
+            device,
+            ...(binding ? { binding: bindingHex(binding) } : {}),
+          },
         };
         await records.putReceived(next);
         return receivedView(next);
@@ -1376,8 +1535,8 @@ export function createInviteService(deps: InviteServiceDeps) {
     const vaultId = typeof input.vaultId === 'string' && /^[0-9a-f]{64}$/.test(input.vaultId) ? input.vaultId : undefined;
     const next: StoredReceived = {
       ...r,
-      ...(vaultId ? { state: 'completed' as const, endedAt: nowMs() } : {}),
-      join: { ...r.join, verifiedAt: r.join.verifiedAt ?? nowMs(), ...(vaultId ? { vaultId } : {}) },
+      ...(vaultId && r.state === 'accepted' ? { state: 'completed' as const, endedAt: nowMs() } : {}),
+      join: { ...r.join, verifiedAt: r.join.verifiedAt ?? nowMs(), verifiedBy: r.join.verifiedBy ?? 'number', ...(vaultId ? { vaultId } : {}) },
     };
     await records.putReceived(next);
     return receivedView(next);
@@ -1404,6 +1563,462 @@ export function createInviteService(deps: InviteServiceDeps) {
     return key ? bytesToHex(key.publicKey) : null;
   }
 
+  // ---- device bindings and the setup state (PROTOCOL 9) ------------------------------------
+
+  /** This device's two keys of a binding: the vault device key (made on first use) and the invite key. */
+  async function ownDevices(): Promise<{ deviceKey: DeviceVaultKey; invite: { secret: Uint8Array; publicKey: Uint8Array } }> {
+    const invite = await requireDeviceKey();
+    const deviceKey = (await ensureDeviceVaultKey(records, { random: deps.random, now: nowMs, log })) ?? fail('NOT_SUPPORTED');
+    return { deviceKey, invite };
+  }
+
+  /** Every cosigner joined, each with the device its ACCEPT named. */
+  function allJoined(s: StoredSetup): boolean {
+    return s.slots.length > 0 && s.slots.every(x => x.accept?.device !== undefined && x.accept.responseId !== undefined);
+  }
+
+  function relayDone(s: StoredSetup): boolean {
+    const relay = s.relay;
+    return relay?.status === 'final' && s.slots.every(x => relay.sent[x.accept?.responseId ?? ''] === relay.seq);
+  }
+
+  /** A setup whose bindings are still being exchanged: one to make, some to collect, or a state to send. */
+  function relayPending(s: StoredSetup): boolean {
+    return (s.state === 'open' || s.state === 'completed') && allJoined(s) && !relayDone(s) && !s.relay?.stopped;
+  }
+
+  function relayView(s: StoredSetup): RelayView | undefined {
+    if ((s.state !== 'open' && s.state !== 'completed') || !allJoined(s)) return undefined;
+    const relay = s.relay;
+    if (!relay) return { status: 'locked', waiting: [], unsent: [] };
+    return {
+      status: relay.status,
+      vaultId: relay.vaultId,
+      ...(relay.status === 'final' ? { manifest: relay.manifest } : {}),
+      waiting: s.slots.filter(x => !x.accept?.binding).map(x => x.n),
+      unsent: s.slots.filter(x => relay.sent[x.accept?.responseId ?? ''] !== relay.seq).map(x => x.n),
+    };
+  }
+
+  /** The setup's owners, this device first, each with the binding in hand. */
+  function setupOwners(s: StoredSetup, ownBinding: string | undefined): SetupOwner[] {
+    const own = bindingOfHex(ownBinding);
+    return [
+      { payment: s.ownPayment, stake: s.ownStake, ...(own ? { binding: own } : {}) },
+      ...s.slots.flatMap(x => {
+        if (!x.accept) return [];
+        const binding = bindingOfHex(x.accept.binding);
+        return [{ payment: x.accept.payment, stake: x.accept.stake, ...(binding ? { binding } : {}) }];
+      }),
+    ];
+  }
+
+  /** This device's own binding and the first manifest: needs the vault payment key open (one attestation). */
+  async function startRelay(s: StoredSetup, material: VaultKeyMaterial): Promise<StoredRelay> {
+    const { deviceKey, invite } = await ownDevices();
+    const vaultId = await setupVaultId(s.network, s.threshold, setupOwners(s, undefined));
+    const own = bindingHex(await makeOwnBinding({ vaultId, network: s.network, label: s.ownLabel, material, deviceKey, inviteKey: invite.publicKey }));
+    const revisedAt = nowS();
+    const built = await setupManifest({ network: s.network, threshold: s.threshold, owners: setupOwners(s, own), revisedAt });
+    // What this device needs to check the manifest again after a restart (public keys only).
+    await records.putAckContext({ walletId: s.walletId, vaultId, accountKey: material.accountKey, ownIndex: s.ownIndex, device: deviceOf(deviceKey, invite.publicKey) });
+    // Two owners: the cosigner's binding came in their ACCEPT, so this manifest is already final.
+    const final = s.slots.every(x => x.accept?.binding !== undefined);
+    return { vaultId, revisedAt, ownBinding: own, seq: 1, status: final ? 'final' : 'bindings', manifest: built.cbor, sent: {}, ...(final ? { finalAt: nowMs() } : {}) };
+  }
+
+  /** Seals the newest state for each cosigner gero-sync has not taken it for. One failing never stops the others. */
+  async function sendStates(s: StoredSetup): Promise<StoredSetup> {
+    const relay = s.relay;
+    if (!relay) return s;
+    const decoded = decodeManifest(relay.manifest);
+    if (decoded.ok !== true) return s;
+    const setupId = bytes(s.setupId);
+    let sent = relay.sent;
+    let stopped: 'expired' | 'not_found' | undefined;
+    if (relay.stopped) return s;
+    for (const slot of s.slots) {
+      const accept = slot.accept;
+      if (!accept?.responseId || !accept.device || sent[accept.responseId] === relay.seq) continue;
+      const key = hexToBytes(accept.device.x25519Pub);
+      if (!key || !isUsableX25519Key(key)) continue;
+      try {
+        const plaintext = encodeSetupState({ setupId, seq: relay.seq, status: relay.status, manifest: decoded.manifest });
+        const sealed = sealForRecipients('SETUP-STATE', setupId, plaintext, [{ slot: 0, key }], sealRandomness(1));
+        await api.putState(s.setupId, accept.responseId, { seq: relay.seq, ...sealed });
+        sent = { ...sent, [accept.responseId]: relay.seq };
+      } catch (error) {
+        // 409 stale_seq: gero-sync already holds this state for this cosigner (its 202 was lost).
+        if (error instanceof InviteApiError && error.code === 'stale_seq') {
+          sent = { ...sent, [accept.responseId]: relay.seq };
+          continue;
+        }
+        log(`vault setup state: not sent to one cosigner (${error instanceof InviteApiError ? error.code : 'error'}); it is sent again later`);
+        // Rate limited: the rest would be refused too. They go out with the next read.
+        if (error instanceof InviteApiError && error.code === 'rate_limited') break;
+        // The setup expired on gero-sync, or is gone: no state is taken any more.
+        if (error instanceof InviteApiError && (error.code === 'expired' || error.code === 'not_found')) {
+          stopped = error.code;
+          break;
+        }
+      }
+    }
+    if (sent === relay.sent && !stopped) return s;
+    const next: StoredSetup = { ...s, relay: { ...relay, sent, ...(stopped ? { stopped } : {}) } };
+    await records.putSetup(next);
+    return next;
+  }
+
+  /** The final manifest goes into this wallet's own vault record, once the page saved it. */
+  async function applyFinal(s: StoredSetup): Promise<void> {
+    const relay = s.relay;
+    if (!relay || relay.status !== 'final' || !deps.vaults) return;
+    const record = await deps.vaults.get(s.walletId, relay.vaultId);
+    if (!record) return;
+    const decoded = decodeManifest(relay.manifest);
+    if (decoded.ok !== true) return;
+    const context = await records.ackContext(s.walletId, relay.vaultId);
+    if (!context) return;
+    const ack = await acknowledge(decoded.manifest, context);
+    if (ack.ok !== true) {
+      log(`vault manifest: this device's own check refused it (${ack.code})`);
+      return;
+    }
+    // A cosigner verified by the in-person invite QR: recorded over this manifest's verification digest.
+    const digest = verificationDigest(decoded.manifest);
+    let verifications: readonly CosignerVerification[] = record.verifications;
+    for (const slot of s.slots) {
+      if (slot.verifiedBy !== 'qr' || !slot.accept) continue;
+      const entry = decoded.manifest.roles.owners.find(e => e.vaultKeys.payment === slot.accept?.payment);
+      if (!entry || verifications.some(v => v.method === 'qr' && v.credential === entry.credential && v.verificationDigest === digest)) continue;
+      verifications = [...verifications, inviteQrVerification(decoded.manifest, entry.credential, nowS())];
+    }
+    const patch = {
+      ...(record.manifest?.cbor !== relay.manifest ? { manifest: relay.manifest } : {}),
+      ...(verifications !== record.verifications ? { verifications } : {}),
+    };
+    if (Object.keys(patch).length > 0) await deps.vaults.update(s.walletId, relay.vaultId, patch);
+    if (context.manifestHash !== ack.manifestHash) await records.putAckContext({ ...context, manifestHash: ack.manifestHash, ackedAt: nowMs() });
+  }
+
+  /**
+   * Moves a setup's binding exchange forward as far as it goes now: this device's own binding and
+   * the manifest (needs the vault key open), the final manifest once every cosigner's binding is
+   * in, the setup state for each cosigner, and the final manifest into the stored vault. Each step
+   * is stored before the next, so a worker restart or a lost reply resumes here. Never throws.
+   */
+  async function advanceRelay(setup: StoredSetup): Promise<StoredSetup> {
+    let s = setup;
+    if ((s.state !== 'open' && s.state !== 'completed') || !allJoined(s)) return s;
+    try {
+      if (!s.relay) {
+        const material = signer(s.setupId);
+        if (!material) return s;
+        s = { ...s, relay: await startRelay(s, material) };
+        await records.putSetup(s);
+      }
+      const relay = s.relay;
+      if (relay && relay.status === 'bindings' && s.slots.every(x => x.accept?.binding !== undefined)) {
+        const built = await setupManifest({ network: s.network, threshold: s.threshold, owners: setupOwners(s, relay.ownBinding), revisedAt: relay.revisedAt });
+        s = { ...s, relay: { ...relay, seq: relay.seq + 1, status: 'final', manifest: built.cbor, finalAt: nowMs() } };
+        await records.putSetup(s);
+      }
+      s = await sendStates(s);
+      await applyFinal(s);
+    } catch (error) {
+      log(`vault setup state: ${String((error as { code?: unknown } | null)?.code ?? (error as Error | null)?.name ?? 'error')}`);
+    }
+    return s;
+  }
+
+  /** A cosigner's BINDING (three or more owners): checked against their ACCEPT, then kept with their slot. */
+  async function applyBinding(s: StoredSetup, r: SetupResponse, replySecret: Uint8Array): Promise<StoredSetup | 'refused'> {
+    const relay = s.relay;
+    // Before this device's own state went out nobody can have answered it; read again later.
+    if (!relay || s.seenBindings?.[r.responseId] === r.receivedAt) return s;
+    const seen = { ...(s.seenBindings ?? {}), [r.responseId]: r.receivedAt };
+    if (relay.status === 'final') return { ...s, seenBindings: seen };
+    const opened = await openBindingResponse(r.delivery, replySecret, {
+      setupId: bytes(s.setupId),
+      network: wireNetwork(s.network),
+      vaultId: relay.vaultId,
+      sentSeq: relay.seq,
+      ownerOf: payment => {
+        const accept = s.slots.find(x => x.accept?.payment === payment)?.accept;
+        return accept?.device
+          ? { vaultKeys: rawKeys(accept.payment, accept.stake), device: { ed25519Pub: bytes(accept.device.ed25519Pub), x25519Pub: bytes(accept.device.x25519Pub) } }
+          : undefined;
+      },
+    });
+    if (opened.ok === false) {
+      log(`vault invite: a BINDING was refused (${opened.code})`);
+      await records.putSetup({ ...s, seenBindings: seen });
+      return 'refused';
+    }
+    const payment = opened.value.binding.vaultKeys?.payment;
+    const binding = bindingHex(opened.value.binding);
+    return { ...s, seenBindings: seen, slots: s.slots.map(x => (x.accept && x.accept.payment === payment ? { ...x, accept: { ...x.accept, binding } } : x)) };
+  }
+
+  // The cosigner's side ------------------------------------------------------------------------
+
+  function joinLink(r: StoredReceived): JoinLink {
+    const j = r.join;
+    if (!j?.device) return 'none';
+    const state = j.setupState;
+    if (!state) return 'waiting';
+    if (state.status === 'final') return j.vaultId ? 'done' : 'sent';
+    return j.binding ? 'sent' : 'needsApproval';
+  }
+
+  function joinExpectation(r: StoredReceived): SetupStateExpectation | null {
+    const j = r.join;
+    if (!j?.device) return null;
+    return {
+      setupId: bytes(r.setupId),
+      network: r.network,
+      owners: r.summary.owners,
+      threshold: r.summary.threshold,
+      ownKeys: rawKeys(j.payment, j.stake),
+      inviterKeys: rawKeys(r.summary.inviterPayment, r.summary.inviterStake),
+      ownDevice: { ed25519Pub: bytes(j.device.ed25519Pub), x25519Pub: bytes(j.device.x25519Pub) },
+      ...(j.setupState ? { appliedSeq: j.setupState.seq } : {}),
+    };
+  }
+
+  /**
+   * The final manifest arrived and checked out: this device acknowledges it, and the vault is
+   * stored with it (saved here when it was not yet, as for a vault with three or more owners).
+   * A cosigner who scanned the inviter's QR in person (two owners) is verified by that scan.
+   */
+  async function storeJoinedVault(r: StoredReceived): Promise<StoredReceived> {
+    const j = r.join;
+    const state = j?.setupState;
+    if (!j || !state || state.status !== 'final' || !deps.vaults) return r;
+    const decoded = decodeManifest(state.manifest);
+    const context = await records.ackContext(j.walletId, state.vaultId);
+    if (decoded.ok !== true || !context) return r;
+    const manifest = decoded.manifest;
+    const ack = await acknowledge(manifest, context);
+    if (ack.ok !== true) {
+      log(`vault manifest: this device's own check refused it (${ack.code})`);
+      const refused: StoredReceived = { ...r, join: { ...j, setupStateRefused: `ACK_${ack.code}` } };
+      await records.putReceived(refused);
+      return refused;
+    }
+    const network = vaultNetworkOf(r.network);
+    const inviter = manifest.roles.owners.find(e => e.vaultKeys.payment === r.summary.inviterPayment);
+    const byQr = r.scanned === true && r.source === 'link' && r.summary.owners === 2 && inviter !== undefined;
+    const digest = verificationDigest(manifest);
+    const withQr = (list: readonly CosignerVerification[]): readonly CosignerVerification[] =>
+      (byQr && inviter && !list.some(v => v.method === 'qr' && v.credential === inviter.credential && v.verificationDigest === digest)
+        ? [...list, inviteQrVerification(manifest, inviter.credential, nowS())]
+        : list);
+    let record = await deps.vaults.get(j.walletId, state.vaultId);
+    if (!record) {
+      // The index was held for this join; another vault at it would share this wallet's keys.
+      if ((await deps.vaults.list(j.walletId)).some(v => v.ownIndex === j.ownIndex)) {
+        log('vault manifest: another vault of this wallet holds the index; the joined vault is not saved');
+        return r;
+      }
+      await deps.vaults.addCandidate(j.walletId, {
+        vaultId: state.vaultId,
+        network,
+        origin: 'created',
+        name: r.summary.vaultName,
+        paymentScriptCbor: manifest.paymentScript,
+        stakeScriptCbor: manifest.stakeScript,
+        participants: manifest.roles.owners.map(e => ({
+          role: 'owner' as const,
+          vaultKeys: e.vaultKeys,
+          ...(e.vaultKeys.payment === j.payment ? { self: true } : {}),
+          ...(e === inviter ? { label: r.summary.inviterLabel } : {}),
+        })),
+        ownIndex: j.ownIndex,
+        manifest: state.manifest,
+      });
+      record = await deps.vaults.accept(j.walletId, state.vaultId, { verifications: withQr([]) });
+    } else {
+      const verifications = withQr(record.verifications);
+      const patch = {
+        ...(record.manifest?.cbor !== state.manifest ? { manifest: state.manifest } : {}),
+        ...(verifications !== record.verifications ? { verifications } : {}),
+      };
+      if (record.status === 'candidate' && record.origin === 'created') record = await deps.vaults.accept(j.walletId, state.vaultId, patch);
+      else if (Object.keys(patch).length > 0) record = await deps.vaults.update(j.walletId, state.vaultId, patch);
+    }
+    if (context.manifestHash !== ack.manifestHash) await records.putAckContext({ ...context, manifestHash: ack.manifestHash, ackedAt: nowMs() });
+    if (byQr) await records.addKnownCosigner({ network, stakeCredential: r.summary.inviterCredential, verifiedAt: nowMs() });
+    const verified = byQr || (r.summary.owners === 2 && j.verifiedAt !== undefined);
+    const { setupStateRefused: _dropped, ...kept } = j;
+    void _dropped;
+    const next: StoredReceived = {
+      ...r,
+      ...(verified && r.state === 'accepted' ? { state: 'completed' as const, endedAt: nowMs() } : {}),
+      join: { ...kept, vaultId: state.vaultId, ...(byQr ? { verifiedAt: j.verifiedAt ?? nowMs(), verifiedBy: 'qr' as const } : {}) },
+    };
+    await records.putReceived(next);
+    return next;
+  }
+
+  /**
+   * What a joined cosigner does with the newest state it holds: answers `bindings` with its own
+   * BINDING (once made: `linkDevice`), and stores the vault on `final`. Stored after each step, so
+   * it resumes after a restart; a BINDING sent twice replaces itself on gero-sync. Never throws.
+   */
+  async function advanceJoin(r: StoredReceived): Promise<StoredReceived> {
+    const j = r.join;
+    const state = j?.setupState;
+    if (!j || !state) return r;
+    try {
+      if (state.status === 'final') return j.vaultId === state.vaultId && !j.setupStateRefused ? r : await storeJoinedVault(r);
+      const binding = bindingOfHex(j.binding);
+      if (!binding || j.bindingSentSeq === state.seq) return r;
+      const replyKey = bytes(r.summary.replyKey);
+      if (!isUsableX25519Key(replyKey)) return r;
+      const setupId = bytes(r.setupId);
+      const sealed = sealForRecipients('BINDING', setupId, encodeBindingMessage({ setupId, seq: state.seq, binding }), [{ slot: 0, key: replyKey }], sealRandomness(1));
+      await api.respond(r.setupId, { kind: 'binding', ...sealed });
+      const next: StoredReceived = { ...r, join: { ...j, bindingSentSeq: state.seq } };
+      await records.putReceived(next);
+      return next;
+    } catch (error) {
+      log(`vault setup state: ${String((error as { code?: unknown } | null)?.code ?? (error as Error | null)?.name ?? 'error')}`);
+      return r;
+    }
+  }
+
+  /** The joins whose binding exchange is not finished on this device. */
+  function pendingJoin(r: StoredReceived): boolean {
+    const j = r.join;
+    if (!j?.device || (r.state !== 'accepted' && r.state !== 'completed' && r.state !== 'cancelled')) return false;
+    return j.setupState?.status !== 'final' || j.vaultId !== j.setupState.vaultId;
+  }
+
+  /** `GET /vault-setup-states`: opens and checks each new state for a vault this device joined (fail closed). */
+  async function syncStatesNow(): Promise<number> {
+    const pending = (await records.receivedAll()).filter(pendingJoin);
+    if (pending.length === 0) return 0;
+    const device = await deviceKey(false);
+    if (!device) return 0;
+    let rows: readonly SetupStateRow[];
+    try {
+      rows = await api.listStates();
+    } catch {
+      // Offline, busy, or a gero-sync without the route yet: what is stored still moves forward.
+      rows = [];
+    }
+    let refused = 0;
+    for (const stored of pending) {
+      let r = stored;
+      const j = stored.join;
+      const expect = joinExpectation(stored);
+      if (!j || !expect) continue;
+      const row = rows
+        .filter(x => x.setupId === r.setupId && (j.responseId === undefined || x.responseId === j.responseId))
+        .sort((a, b) => b.seq - a.seq)[0];
+      if (row && row.seq > (j.setupState?.seq ?? 0)) {
+        const opened = await openSetupStateDelivery(row.delivery, device.secret, expect);
+        if (opened.ok === false) {
+          refused++;
+          log(`vault setup state: refused (${opened.code}${opened.field ? ` ${opened.field}` : ''})`);
+          r = { ...r, join: { ...j, setupStateRefused: opened.code } };
+        } else {
+          const { setupStateRefused: _dropped, ...kept } = j;
+          void _dropped;
+          r = { ...r, join: { ...kept, setupState: { seq: opened.value.seq, status: opened.value.status, vaultId: opened.value.manifest.vaultId, manifest: opened.value.manifestCbor } } };
+        }
+        await records.putReceived(r);
+      }
+      await advanceJoin(r);
+    }
+    return refused;
+  }
+
+  function syncStates(): Promise<number> {
+    return serial(syncStatesNow);
+  }
+
+  /**
+   * The one approval a cosigner of a vault with three or more owners gives once the manifest
+   * arrived: its vault payment key attests this device's binding, which then goes to the inviter.
+   */
+  async function linkDevice(input: { ref?: unknown; auth?: VaultKeyAuth }) {
+    return serial(async () => {
+      const r = await loadReceived(input.ref);
+      const j = r.join;
+      const state = j?.setupState;
+      if (!j?.device || !state || (r.state !== 'accepted' && r.state !== 'completed' && r.state !== 'cancelled')) return fail('INVALID_INPUT');
+      if (j.binding) return receivedView(await advanceJoin(r));
+      const material = await openKey(j.walletId, input.auth ?? {}, j.ownIndex);
+      try {
+        if (material.payment !== j.payment || material.stake !== j.stake) return fail('NOT_SUPPORTED');
+        const { deviceKey: ownDeviceKey, invite } = await ownDevices();
+        const device = deviceOf(ownDeviceKey, invite.publicKey);
+        // The inviter seals to the device the ACCEPT named: a device re-keyed since cannot answer for it.
+        if (device.ed25519Pub !== j.device.ed25519Pub || device.x25519Pub !== j.device.x25519Pub) return fail('DEVICE_NOT_READY');
+        const binding = await makeOwnBinding({ vaultId: state.vaultId, network: vaultNetworkOf(r.network), label: j.label, material, deviceKey: ownDeviceKey, inviteKey: invite.publicKey });
+        await records.putAckContext({ walletId: j.walletId, vaultId: state.vaultId, accountKey: material.accountKey, ownIndex: j.ownIndex, device });
+        const next: StoredReceived = { ...r, join: { ...j, binding: bindingHex(binding) } };
+        await records.putReceived(next);
+        return receivedView(await advanceJoin(next));
+      } catch (error) {
+        return apiFailure(error);
+      } finally {
+        material.wipe();
+      }
+    });
+  }
+
+  /**
+   * Everything unfinished moves forward: setups whose bindings are being exchanged, and joins
+   * waiting for a state. Run at worker start and from the daily alarm, so a send that failed
+   * while no page was open is not lost. Never throws.
+   */
+  async function syncAll(): Promise<void> {
+    try {
+      for (const s of await records.setups()) {
+        if (relayPending(s) && s.registered) await refreshSetup({ setupId: s.setupId }).catch(() => undefined);
+      }
+      await syncStates();
+    } catch (error) {
+      log(`vault setup sync: ${String((error as Error | null)?.name ?? 'error')}`);
+    }
+  }
+
+  /**
+   * The funding gate for one stored vault (`GEROVAULT_FUNDING_VERIFIED`): this device's own check of
+   * the stored manifest, made again here, and its verification records. False on any doubt.
+   */
+  async function fundingVerifiedFor(input: { walletId?: unknown; vaultId?: unknown }): Promise<boolean> {
+    const { walletId, vaultId } = input;
+    if (typeof walletId !== 'number' || !Number.isSafeInteger(walletId) || typeof vaultId !== 'string' || !/^[0-9a-f]{64}$/.test(vaultId) || !deps.vaults) return false;
+    try {
+      return await vaultFundingVerified(await deps.vaults.get(walletId, vaultId), await records.ackContext(walletId, vaultId));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Where the owners' devices of a stored vault stand, for the vault screen's deposit banner:
+   * `none` when this device keeps nothing to check the manifest with (a vault not set up by
+   * invitation), `waiting` while an owner of the stored manifest has no device binding, else `done`.
+   */
+  async function vaultLinking(input: { walletId?: unknown; vaultId?: unknown }): Promise<'none' | 'waiting' | 'done'> {
+    const { walletId, vaultId } = input;
+    if (typeof walletId !== 'number' || !Number.isSafeInteger(walletId) || typeof vaultId !== 'string' || !/^[0-9a-f]{64}$/.test(vaultId) || !deps.vaults) return 'none';
+    try {
+      if (!(await records.ackContext(walletId, vaultId))) return 'none';
+      const cbor = (await deps.vaults.get(walletId, vaultId))?.manifest?.cbor;
+      const decoded = cbor ? decodeManifest(cbor) : undefined;
+      if (decoded?.ok !== true) return 'waiting';
+      return decoded.manifest.roles.owners.every(e => e.devices.length > 0) ? 'done' : 'waiting';
+    } catch {
+      return 'none';
+    }
+  }
+
   // ---- push --------------------------------------------------------------------------------
 
   /**
@@ -1412,7 +2027,8 @@ export function createInviteService(deps: InviteServiceDeps) {
    */
   async function forPush(t: string, setupId: string): Promise<
     | { kind: 'invite'; ref: string; inviter: string; vault: string; known: boolean }
-    | { kind: 'joined' | 'declined'; setupId: string; cosigner: string; vault: string }
+    | { kind: 'joined' | 'declined' | 'linked'; setupId: string; cosigner: string; vault: string }
+    | { kind: 'setup'; ref: string; vault: string; step: 'approve' | 'ready' | 'update' }
     | null
   > {
     if (!HEX16.test(setupId)) return null;
@@ -1430,7 +2046,18 @@ export function createInviteService(deps: InviteServiceDeps) {
         if (slot.status === 'accepted' && !was?.accept) return { kind: 'joined', setupId, cosigner: slot.accept?.label ?? '', vault: after.name };
         if (slot.status === 'declined' && was?.declinedAt === undefined) return { kind: 'declined', setupId, cosigner: slot.label ?? '', vault: after.name };
       }
+      for (const slot of after.slots) {
+        const was = before.slots.find(x => x.n === slot.n);
+        if (slot.linked && was?.accept && !was.accept.binding) return { kind: 'linked', setupId, cosigner: slot.accept?.label ?? '', vault: after.name };
+      }
       return null;
+    }
+    if (t === 'vault_setup_state') {
+      await syncStates();
+      const found = (await records.receivedAll()).find(r => r.setupId === setupId && r.join?.setupState);
+      if (!found) return null;
+      const link = joinLink(found);
+      return { kind: 'setup', ref: found.ref, vault: found.summary.vaultName, step: link === 'needsApproval' ? 'approve' : link === 'done' ? 'ready' : 'update' };
     }
     return null;
   }
@@ -1462,6 +2089,11 @@ export function createInviteService(deps: InviteServiceDeps) {
     getReceived,
     holds,
     forPush,
+    linkDevice,
+    syncStates,
+    syncAll,
+    fundingVerifiedFor,
+    vaultLinking,
   };
 }
 

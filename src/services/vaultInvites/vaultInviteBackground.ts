@@ -119,6 +119,7 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
         },
       },
       vaultIndexes: walletId => vaultStore.list(walletId),
+      vaults: vaultStore,
       async resolveHandle(handle) {
         try {
           const res = await adaHandleApi.resolve(handle);
@@ -145,6 +146,10 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
   vaultInviteHooks.forPush = async (t, setupId) => {
     if (!(await vaultInvitesAvailable())) return null;
     return (await get()).forPush(t, setupId);
+  };
+  vaultInviteHooks.resume = async () => {
+    if (!(await vaultInvitesAvailable())) return;
+    await (await get()).syncAll();
   };
   return get;
 }

@@ -32,7 +32,9 @@ interface FakeSetup {
   createdAt: number;
   invites: FakeInvite[];
   links: Map<string, { nonce: string; ciphertext: string; expiresAt: number; state: string }>;
-  responses: { responseId: string; kind: string; inviteId?: string; joinTokenHash?: string; receivedAt: number; delivery: WireDelivery }[];
+  responses: { responseId: string; kind: string; inviteId?: string; joinTokenHash?: string; receivedAt: number; delivery: WireDelivery; device?: string }[];
+  /** Setup states by the ACCEPT response id they are filed under (PROTOCOL 9, R2). */
+  states: Map<string, { seq: number; postedAt: number; recipient: string; delivery: WireDelivery }>;
 }
 
 export class FakeSyncError extends Error {
@@ -97,7 +99,7 @@ export class FakeSync {
       }
       const open = [...this.setups.values()].filter(s => s.owner === device && s.state === 'open');
       if (open.length >= 10) throw new FakeSyncError(422, 'too_many_pending', { limit: 10, open: open.map(s => ({ setupId: s.setupId, expiresAt: s.expiresAt })) });
-      this.setups.set(setupId, { setupId, owner: device, network: String(b['network']), expiresAt: Number(b['expiresAt']), state: 'open', createdAt: now, invites: [], links: new Map(), responses: [] });
+      this.setups.set(setupId, { setupId, owner: device, network: String(b['network']), expiresAt: Number(b['expiresAt']), state: 'open', createdAt: now, invites: [], links: new Map(), responses: [], states: new Map() });
       return { setupId, network: b['network'], state: 'open', createdAt: now, expiresAt: b['expiresAt'], serverTime: now };
     }
     if (method === 'POST' && path === '/vault-invites/recipients') {
@@ -184,6 +186,26 @@ export class FakeSync {
     if ((m = path.match(/^\/vault-invites\/([0-9a-f]{32})\/block$/)) && method === 'POST') {
       return null;
     }
+    if ((m = path.match(/^\/vault-setups\/([0-9a-f]{32})\/state\/([0-9a-f]{32})$/)) && method === 'PUT') {
+      // R2: owner only; the accept it is filed under; the responder's current key; a rising seq.
+      const s = this.setups.get(m[1]);
+      if (!s || s.owner !== device) throw new FakeSyncError(404, 'not_found');
+      if (now >= s.expiresAt) throw new FakeSyncError(410, 'expired');
+      const accept = s.responses.find(r => r.responseId === m![2] && r.kind === 'accept');
+      if (!accept?.device) throw new FakeSyncError(422, 'invalid_field', { field: 'responseId' });
+      const wraps = b['wraps'] as WireWrap[];
+      if (wraps?.length !== 1 || wraps[0].recipientKey !== this.devices.get(accept.device)?.inviteKey) throw new FakeSyncError(422, 'invalid_field', { field: 'wraps' });
+      const seq = Number(b['seq']);
+      if (seq <= (s.states.get(accept.responseId)?.seq ?? 0)) throw new FakeSyncError(409, 'stale_seq');
+      s.states.set(accept.responseId, { seq, postedAt: now, recipient: accept.device, delivery: { wrap: wraps[0], nonce: String(b['nonce']), ciphertext: String(b['ciphertext']) } });
+      return { serverTime: now };
+    }
+    if (method === 'GET' && path === '/vault-setup-states') {
+      const states = [...this.setups.values()].flatMap(s => [...s.states.entries()]
+        .filter(([, st]) => st.recipient === device)
+        .map(([responseId, st]) => ({ setupId: s.setupId, responseId, seq: st.seq, postedAt: st.postedAt, delivery: st.delivery })));
+      return { states, serverTime: now };
+    }
     if ((m = path.match(/^\/vault-setups\/([0-9a-f]{32})\/responses$/))) {
       const s = this.setupOf(m[1], method === 'GET' ? device : undefined);
       if (method === 'GET') {
@@ -191,7 +213,7 @@ export class FakeSync {
           setupId: s.setupId, network: s.network, state: s.state, expiresAt: s.expiresAt,
           invites: s.invites.map(i => ({ inviteId: i.inviteId, stakeCredential: i.stakeCredential, state: i.state, createdAt: i.createdAt })),
           links: [...s.links.entries()].map(([joinTokenHash, l]) => ({ joinTokenHash, state: l.state, expiresAt: l.expiresAt })),
-          responses: s.responses,
+          responses: s.responses.map(({ device: _device, ...r }) => r),
           serverTime: now,
         };
       }
@@ -200,6 +222,15 @@ export class FakeSync {
       if (wraps?.length !== 1 || wraps[0].recipientKey !== owner?.inviteKey) throw new FakeSyncError(400, 'invalid_field');
       const delivery = { wrap: wraps[0], nonce: String(b['nonce']), ciphertext: String(b['ciphertext']) };
       const responseId = id16();
+      if (b['kind'] === 'binding') {
+        // R1: only a device that filed an accept here; one binding per device (a new one replaces it, with a new id).
+        if (b['inviteId'] !== undefined || b['joinToken'] !== undefined) throw new FakeSyncError(422, 'invalid_field');
+        if (!s.responses.some(r => r.kind === 'accept' && r.device === device)) throw new FakeSyncError(404, 'not_found');
+        if (now >= s.expiresAt) throw new FakeSyncError(410, 'expired');
+        s.responses = s.responses.filter(r => !(r.kind === 'binding' && r.device === device));
+        s.responses.push({ responseId, kind: 'binding', receivedAt: now, delivery, device });
+        return { responseId, serverTime: now };
+      }
       if (typeof b['inviteId'] === 'string') {
         const invite = s.invites.find(i => i.inviteId === b['inviteId']);
         if (!invite) throw new FakeSyncError(404, 'not_found');
@@ -208,14 +239,14 @@ export class FakeSync {
         if (now >= invite.expiresAt) throw new FakeSyncError(410, 'expired');
         invite.state = b['kind'] === 'accept' ? 'accepted' : 'declined';
         invite.answeredBy = device;
-        s.responses.push({ responseId, kind: String(b['kind']), inviteId: invite.inviteId, receivedAt: now, delivery });
+        s.responses.push({ responseId, kind: String(b['kind']), inviteId: invite.inviteId, receivedAt: now, delivery, device });
       } else {
         const hash = bytesToHex(sha256(hexToBytes(String(b['joinToken']))!));
         const l = s.links.get(hash);
         if (!l) throw new FakeSyncError(404, 'not_found');
         if (l.state !== 'open') throw new FakeSyncError(409, 'already_answered');
         l.state = 'used';
-        s.responses.push({ responseId, kind: String(b['kind']), joinTokenHash: hash, receivedAt: now, delivery });
+        s.responses.push({ responseId, kind: String(b['kind']), joinTokenHash: hash, receivedAt: now, delivery, device });
       }
       return { responseId, serverTime: now };
     }

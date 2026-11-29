@@ -50,6 +50,8 @@ const B64URL = /^[A-Za-z0-9_-]+$/;
 /** The largest ciphertext a route may carry (6160 decoded bytes), as base64url characters. */
 const MAX_CIPHERTEXT_CHARS = Math.ceil((6160 * 4) / 3);
 const MAX_REVOKE_CHARS = Math.ceil((128 * 4) / 3);
+/** A setup state's ciphertext (32,784 decoded bytes), as base64url characters. */
+const MAX_STATE_CIPHERTEXT_CHARS = Math.ceil((32784 * 4) / 3);
 
 export type InviteState = 'open' | 'accepted' | 'declined' | 'revoked' | 'expired' | 'replaced';
 export type LinkState = 'open' | 'used' | 'withdrawn' | 'expired';
@@ -93,7 +95,8 @@ export interface LinkCopy {
 
 export interface SetupResponse {
   readonly responseId: string;
-  readonly kind: 'accept' | 'decline';
+  /** `binding`: a cosigner's device binding (PROTOCOL 9), filed under neither an invitation nor a link. */
+  readonly kind: 'accept' | 'decline' | 'binding';
   readonly inviteId?: string;
   readonly joinTokenHash?: string;
   readonly receivedAt: number;
@@ -124,6 +127,16 @@ export interface SetupResponses {
   readonly responses: readonly SetupResponse[];
 }
 
+/** One setup state addressed to this device (`GET /vault-setup-states`). */
+export interface SetupStateRow {
+  readonly setupId: string;
+  /** This device's own ACCEPT, which the state was filed under. */
+  readonly responseId: string;
+  readonly seq: number;
+  readonly postedAt: number;
+  readonly delivery: WireDelivery;
+}
+
 export interface SealedBody {
   readonly wraps: readonly WireWrap[];
   readonly nonce: string;
@@ -142,7 +155,11 @@ export interface InviteApi {
   listInvites(): Promise<readonly MailboxInvite[]>;
   byLink(joinToken: string): Promise<LinkCopy>;
   block(inviteId: string): Promise<void>;
-  respond(setupId: string, body: { kind: 'accept' | 'decline'; inviteId?: string; joinToken?: string } & SealedBody): Promise<{ responseId: string }>;
+  respond(setupId: string, body: { kind: 'accept' | 'decline' | 'binding'; inviteId?: string; joinToken?: string } & SealedBody): Promise<{ responseId: string }>;
+  /** `PUT /vault-setups/{setupId}/state/{responseId}`: one sealed setup state for one joined cosigner. */
+  putState(setupId: string, responseId: string, body: { seq: number } & SealedBody): Promise<void>;
+  /** `GET /vault-setup-states`: the setup states addressed to this device, across setups. */
+  listStates(): Promise<readonly SetupStateRow[]>;
   responses(setupId: string): Promise<SetupResponses>;
 }
 
@@ -163,12 +180,12 @@ export function readWrap(v: unknown): WireWrap | undefined {
   return { slot, recipientKey, ephemeralKey, nonce, wrappedKey };
 }
 
-export function readDelivery(v: unknown): WireDelivery | undefined {
+export function readDelivery(v: unknown, maxChars = MAX_CIPHERTEXT_CHARS): WireDelivery | undefined {
   if (!isObject(v)) return undefined;
   const wrap = readWrap(v['wrap']);
   const nonce = v['nonce'];
   const ciphertext = v['ciphertext'];
-  if (!wrap || !isHex(nonce, HEX24) || !isCiphertext(ciphertext)) return undefined;
+  if (!wrap || !isHex(nonce, HEX24) || !isCiphertext(ciphertext, maxChars)) return undefined;
   return { wrap, nonce, ciphertext };
 }
 
@@ -198,9 +215,9 @@ function readMailboxInvite(v: unknown): MailboxInvite | undefined {
 function readResponse(v: unknown): SetupResponse | undefined {
   if (!isObject(v)) return undefined;
   const { responseId, kind, inviteId, joinTokenHash, receivedAt, delivery } = v;
-  if (!isHex(responseId, HEX16) || (kind !== 'accept' && kind !== 'decline') || !isTime(receivedAt)) return undefined;
-  // Exactly one of the two channels.
-  if ((inviteId === undefined) === (joinTokenHash === undefined)) return undefined;
+  if (!isHex(responseId, HEX16) || (kind !== 'accept' && kind !== 'decline' && kind !== 'binding') || !isTime(receivedAt)) return undefined;
+  // Exactly one of the two channels; a binding is filed under neither.
+  if (kind === 'binding' ? inviteId !== undefined || joinTokenHash !== undefined : (inviteId === undefined) === (joinTokenHash === undefined)) return undefined;
   if (inviteId !== undefined && !isHex(inviteId, HEX16)) return undefined;
   if (joinTokenHash !== undefined && !isHex(joinTokenHash, HEX32)) return undefined;
   const read = readDelivery(delivery);
@@ -213,6 +230,15 @@ function readResponse(v: unknown): SetupResponse | undefined {
     receivedAt,
     delivery: read,
   };
+}
+
+function readStateRow(v: unknown): SetupStateRow | undefined {
+  if (!isObject(v)) return undefined;
+  const { setupId, responseId, seq, postedAt } = v;
+  if (!isHex(setupId, HEX16) || !isHex(responseId, HEX16) || !isTime(postedAt)) return undefined;
+  if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1 || seq > 2147483647) return undefined;
+  const delivery = readDelivery(v['delivery'], MAX_STATE_CIPHERTEXT_CHARS);
+  return delivery ? { setupId, responseId, seq, postedAt, delivery } : undefined;
 }
 
 function invalid(what: string): never {
@@ -308,6 +334,7 @@ export const RATE_LIMIT_BACKOFF_CAP_MS = 15 * 60_000;
  */
 export function rateLimitScope(method: InviteMethod, path: string): string | null {
   if (method === 'GET') return 'read';
+  if (method === 'PUT' && /\/state\/[0-9a-f]{32}$/.test(path)) return 'state';
   if (method !== 'POST') return null;
   if (path === '/vault-invites/recipients') return 'directory';
   if (path === '/vault-invites/by-link') return 'by-link';
@@ -406,6 +433,19 @@ export function createInviteApi(transport: InviteTransport, options: InviteApiOp
       const { responseId } = r;
       if (!isHex(responseId, HEX16)) return invalid('response');
       return { responseId };
+    },
+    async putState(setupId, responseId, body) {
+      await call('PUT', `/vault-setups/${id(setupId, HEX16)}/state/${id(responseId, HEX16)}`, body);
+    },
+    async listStates() {
+      const r = await call<unknown>('GET', '/vault-setup-states');
+      if (!isObject(r)) return invalid('states');
+      const states = r['states'];
+      if (!Array.isArray(states)) return invalid('states');
+      return states.flatMap(s => {
+        const read = readStateRow(s);
+        return read ? [read] : [];
+      });
     },
     async responses(setupId) {
       return readResponses(await call('GET', `/vault-setups/${id(setupId, HEX16)}/responses`), setupId);

@@ -72,4 +72,33 @@ describe('vault push', () => {
     expect(strip(r.body)).toBe('Dana se unió a Ops petty cash. Verifícalo en una llamada.');
     expect(r.route).toEqual({ dashboard: `/vaults?setup=${SETUP}`, sidepanel: null });
   });
+
+  it('a setup state says what is left: link this device (Needs you), or the vault is ready here', async () => {
+    const approve = harness({ kind: 'setup', ref: REF, vault: 'Ops petty cash', step: 'approve' });
+    const r = await approve.handlers.handlePush(push('vault_setup_state', { seq: 1 }));
+    expect(approve.vaultInvite).toHaveBeenCalledWith('vault_setup_state', SETUP);
+    expect(r.title).toBe('Vault setup');
+    expect(strip(r.body)).toBe('Link this device to Ops petty cash to finish joining');
+    expect(r.requireInteraction).toBe(true);
+    expect(r.route).toEqual({ dashboard: `/vaults?invite=${REF}`, sidepanel: null });
+    expect((await approve.store.getInbox())[0]).toMatchObject({ t: 'vault_setup_state', d: 'vault', needsYou: true });
+
+    const ready = harness({ kind: 'setup', ref: REF, vault: 'Ops petty cash', step: 'ready' });
+    const done = await ready.handlers.handlePush(push('vault_setup_state', { seq: 2 }));
+    expect(strip(done.body)).toBe('Ops petty cash is ready on this device');
+    expect(done.requireInteraction).toBe(false);
+  });
+
+  it('a setup state that did not open shows the fixed line, in the device language', async () => {
+    const h = harness(null, 'de');
+    const r = await h.handlers.handlePush(push('vault_setup_state', { seq: 1, body: 'evil' }));
+    expect(r.title).toBe('Tresor-Einrichtung');
+    expect(r.body).toBe('Ein Tresor, dem du beigetreten bist, hat Neuigkeiten');
+  });
+
+  it('the device binding of a cosigner is named to the initiator', async () => {
+    const h = harness({ kind: 'linked', setupId: SETUP, cosigner: 'Dana', vault: 'Ops petty cash' });
+    const r = await h.handlers.handlePush(push('vault_response'));
+    expect(strip(r.body)).toBe('Dana linked a device to Ops petty cash');
+  });
 });

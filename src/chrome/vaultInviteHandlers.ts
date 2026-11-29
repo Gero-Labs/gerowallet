@@ -51,11 +51,14 @@ export const VAULT_INVITE_ROUTES: Readonly<Record<VaultInviteMessage, (service: 
   GEROVAULT_SETUP_GET: (s, d) => s.getSetup({ setupId: d['setupId'] }),
   GEROVAULT_INVITES_LIST: s => s.refreshInvites(),
   GEROVAULT_INVITE_GET: (s, d) => s.getReceived({ ref: d['ref'] }),
-  GEROVAULT_INVITE_OPEN_LINK: (s, d) => s.openLink({ text: d['text'] }),
+  GEROVAULT_INVITE_OPEN_LINK: (s, d) => s.openLink({ text: d['text'], scanned: d['scanned'] }),
   GEROVAULT_INVITE_ACCEPT: (s, d) => s.accept({ ref: d['ref'], walletId: d['walletId'], auth: authOf(d), label: d['label'] }),
   GEROVAULT_INVITE_DECLINE: (s, d) => s.decline({ ref: d['ref'] }),
   GEROVAULT_INVITE_BLOCK: (s, d) => s.block({ ref: d['ref'] }),
   GEROVAULT_INVITE_JOINED: (s, d) => s.markJoined({ ref: d['ref'], vaultId: d['vaultId'] }),
+  GEROVAULT_INVITE_LINK_DEVICE: (s, d) => s.linkDevice({ ref: d['ref'], auth: authOf(d) }),
+  GEROVAULT_FUNDING_VERIFIED: (s, d) => s.fundingVerifiedFor({ walletId: d['walletId'], vaultId: d['vaultId'] }),
+  GEROVAULT_VAULT_LINKING: (s, d) => s.vaultLinking({ walletId: d['walletId'], vaultId: d['vaultId'] }),
 };
 
 /** One message's handler. `service` is resolved per request (the worker builds it lazily). */
