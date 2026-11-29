@@ -6,6 +6,7 @@ import { ready } from '@cardano-sdk/crypto';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
 import { signingBundleHash, type UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { newManifest, nextRevisionRemovingDevice } from '@/shared/gerovault';
+import { proposalState } from '@/shared/gerovault/proposals';
 import { bytesToHex } from '@/shared/gerovault/cbor';
 import { toBase64Url } from '@/shared/gerovault/invite/codec';
 import { VECTOR_REVISED_AT, removalBy } from '@/shared/gerovault/__fixtures__/manifest';
@@ -17,6 +18,7 @@ import {
   roomOfFirstManifest,
   signFrame,
   signFrameOf,
+  submittedFrameOf,
   wrapRecipientsOf,
   type Frame,
   type FrameOrigin,
@@ -26,7 +28,7 @@ import { fixedBytes, fixedRandom, roomDevice, testRoom, type RoomDevice, type Te
 import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
 import { RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
 import { PROPOSAL_PREFIX, ROOM_PREFIX } from './proposalRecords';
-import { ProposalServiceError, type ProposalDetail } from './proposalService';
+import { MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, ProposalServiceError, type ProposalDetail } from './proposalService';
 
 let clock = TIP_MS + 60_000;
 const now = () => clock;
@@ -76,6 +78,12 @@ async function proposeBy(d: HarnessDevice, room: TestRoom, spend: TestSpend, mem
 
 const roomIdOf = (room: TestRoom) => roomOfFirstManifest(room.manifest).roomId;
 
+/** Signs as the page does: with the transaction id of the proposal as this device shows it. */
+async function signIn(d: HarnessDevice, room: TestRoom, proposalId: string, password: string = RIGHT): Promise<ProposalDetail> {
+  const shown = await d.service.get({ ...ids(d, room), proposalId });
+  return d.service.sign({ ...ids(d, room), proposalId, txId: shown.txId, password });
+}
+
 /** A frame built with the core by `device`, as another client would post it. */
 function frameBy(room: TestRoom, device: RoomDevice, proposalId: string, make: (origin: FrameOrigin) => UnsignedFrame, ctx = room.ctx): { kind: string; proposalId: string; frame: string; signed: Frame } {
   const origin: FrameOrigin = { network: ctx.network, vaultId: ctx.vaultId, manifestHash: ctx.manifestHash, proposalId: Uint8Array.from(Buffer.from(proposalId, 'hex')), from: device.deviceId };
@@ -112,12 +120,12 @@ describe('two owners, 2 of 2', () => {
     const detail = await dana.service.get({ ...ids(dana, two), proposalId: seen.proposalId });
     expect(detail.bundleText).toBe(spend2.text);
 
-    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId: seen.proposalId, password: 'wrong' }))).toBe('wrong-password');
-    const signed = await dana.service.sign({ ...ids(dana, two), proposalId: seen.proposalId, password: RIGHT });
+    expect(await code(signIn(dana, two, seen.proposalId, 'wrong'))).toBe('wrong-password');
+    const signed = await signIn(dana, two, seen.proposalId, RIGHT);
     expect([...signed.signed].sort()).toEqual(two.people.map(p => p.credential).sort());
     expect(dana.signs).toBe(1);
     // Signing again asks for nothing and posts nothing.
-    await dana.service.sign({ ...ids(dana, two), proposalId: seen.proposalId, password: RIGHT });
+    await signIn(dana, two, seen.proposalId, RIGHT);
     expect(dana.signs).toBe(1);
     expect(rooms.rooms.get(roomIdOf(two))?.items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign', 'sign']);
 
@@ -161,7 +169,7 @@ describe('two owners, 2 of 2', () => {
     const seen = (await adam.service.sync(ids(adam, two))).proposals[0];
     expect(seen.rejects).toEqual([{ credential: two.people[1].credential, reason: 'policy_violation' }]);
     // A rejection does not end the proposal: Dana can still sign it.
-    const signed = await dana.service.sign({ ...ids(dana, two), proposalId, password: RIGHT });
+    const signed = await signIn(dana, two, proposalId, RIGHT);
     expect(signed.signed).toHaveLength(2);
   });
 
@@ -177,7 +185,7 @@ describe('two owners, 2 of 2', () => {
 
     expect(await adam.service.cancel({ ...ids(adam, two), proposalId })).toMatchObject({ cancelled: true });
     expect((await dana.service.sync(ids(dana, two))).proposals[0].cancelled).toBe(true);
-    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, password: RIGHT }))).toBe('CLOSED:cancelled');
+    expect(await code(signIn(dana, two, proposalId, RIGHT))).toBe('CLOSED:cancelled');
     expect(dana.signs).toBe(0);
   });
 
@@ -186,7 +194,7 @@ describe('two owners, 2 of 2', () => {
     const { proposalId, expiresAt } = await proposeBy(adam, two, spend2);
     await dana.service.sync(ids(dana, two));
     clock = (expiresAt as number) * 1000;
-    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, password: RIGHT }))).toBe('EXPIRED');
+    expect(await code(signIn(dana, two, proposalId, RIGHT))).toBe('EXPIRED');
     expect(await code(proposeBy(adam, two, spend2))).toBe('EXPIRED');
   });
 
@@ -268,7 +276,7 @@ describe('two owners, 2 of 2', () => {
     const [adam, dana] = await devices(two);
     const { proposalId } = await proposeBy(adam, two, spend2);
     await dana.service.sync(ids(dana, two));
-    await dana.service.sign({ ...ids(dana, two), proposalId, password: RIGHT });
+    await signIn(dana, two, proposalId, RIGHT);
     await adam.service.sync(ids(adam, two));
     // The relay hands every item out again, as new items.
     const room = rooms.rooms.get(roomIdOf(two))!;
@@ -290,7 +298,7 @@ describe('three owners, 2 of 3', () => {
     const proposed = await proposeBy(adam, three, big3);
     expect(proposed.chunks.of).toBeGreaterThan(1);
     await dana.service.sync(ids(dana, three));
-    await dana.service.sign({ ...ids(dana, three), proposalId: proposed.proposalId, password: RIGHT });
+    await signIn(dana, three, proposed.proposalId, RIGHT);
 
     // Yuval's device is served everything backwards (signs first, then chunks, the freeze last), with repeats.
     rooms.serveHook = (_device, items) => [...items].reverse().flatMap(i => [i, { ...i }]);
@@ -311,7 +319,7 @@ describe('three owners, 2 of 3', () => {
     const [partial] = (await dana.service.sync(ids(dana, three))).proposals;
     expect(partial).toMatchObject({ status: 'incomplete', memo: 'December rent', signed: [] });
     expect(partial.chunks).toEqual({ have: proposed.chunks.of - 1, of: proposed.chunks.of });
-    expect(await code(dana.service.sign({ ...ids(dana, three), proposalId: proposed.proposalId, password: RIGHT }))).toBe('NOT_READY');
+    expect(await code(signIn(dana, three, proposed.proposalId, RIGHT))).toBe('NOT_READY');
     // The missing chunk arrives later, as a new item: the bundle completes and the held signature counts.
     rooms.serveHook = undefined;
     const missing = rooms.rooms.get(roomIdOf(three))!.items.find(i => i.seq === lastChunk)!;
@@ -361,7 +369,7 @@ describe('three owners, 2 of 3', () => {
     for (const d of [dana, yuval]) {
       const [p] = (await d.service.sync(ids(d, three))).proposals;
       expect(p.status).toBe('conflict');
-      expect(await code(d.service.sign({ ...ids(d, three), proposalId, password: RIGHT }))).toBe('CLOSED:conflict');
+      expect(await code(signIn(d, three, proposalId, RIGHT))).toBe('CLOSED:conflict');
       expect(d.signs).toBe(0);
     }
     // The proposer's own device sees it too.
@@ -377,7 +385,7 @@ describe('three owners, 2 of 3', () => {
     rooms.inject(roomIdOf(three), frameBy(three, adam.device, proposalId, origin => newProposalFrames({ origin, recipients, plaintext: new TextEncoder().encode(spend3.text), head, contentKey: fixedBytes('subset key'), random: fixedRandom('subset') })[0]));
     const [p] = (await dana.service.sync(ids(dana, three))).proposals;
     expect(p).toMatchObject({ status: 'invalid', code: 'SUBSET_MISMATCH' });
-    expect(await code(dana.service.sign({ ...ids(dana, three), proposalId, password: RIGHT }))).toBe('NOT_READY');
+    expect(await code(signIn(dana, three, proposalId, RIGHT))).toBe('NOT_READY');
   });
 
   it('refuses a bundle whose transaction is not the one its head names', async () => {
@@ -410,7 +418,7 @@ describe('who a device listens to', () => {
     const revised = nextRevisionRemovingDevice(room.manifest, { deviceId: danaOld.binding.deviceId, removal: removalBy(room.people[1], room.id, danaOld.binding), revisedAt: VECTOR_REVISED_AT + 60 });
     adam.records.set(room.id, await recordFor(room, 0, revised));
     // The removed device still holds the first manifest, and signs.
-    await lost.service.sign({ ...ids(lost, room), proposalId, password: RIGHT });
+    await signIn(lost, room, proposalId, RIGHT);
     let [p] = (await adam.service.sync(ids(adam, room))).proposals;
     expect(p.signed).toEqual([room.people[0].credential]);
     expect(adam.logs.some(l => l.includes('MANIFEST_STALE'))).toBe(true);
@@ -499,7 +507,7 @@ describe('which vaults have a room', () => {
     expect(await code(adam.service.propose({ ...ids(adam, two), bundle, memo: 'm'.repeat(281) }))).toBe('INVALID_INPUT');
     expect(await code(adam.service.propose({ ...ids(adam, two), bundle, witnessFile: signingFileText(witnessBy(three, 0, spend3.bundle)) }))).toMatch(/^WITNESS_INVALID/);
     expect(await code(adam.service.get({ ...ids(adam, two), proposalId: 'ab'.repeat(16) }))).toBe('NOT_FOUND');
-    expect(await code(adam.service.sign({ ...ids(adam, two), proposalId: '../x', password: RIGHT }))).toBe('INVALID_INPUT');
+    expect(await code(signIn(adam, two, '../x', RIGHT))).toBe('INVALID_INPUT');
     expect(rooms.rooms.get(roomIdOf(two))?.items ?? []).toEqual([]);
   });
 });
@@ -518,7 +526,7 @@ describe('every room of the device', () => {
     expect(await dana.service.forPush(push.roomId, push.seq)).toBeNull();
     expect(await dana.service.forPush('ab'.repeat(16), 1)).toBeNull();
 
-    await dana.service.sign({ ...ids(dana, two), proposalId, password: RIGHT });
+    await signIn(dana, two, proposalId, RIGHT);
     const signedPush = rooms.pushes[rooms.pushes.length - 1];
     expect(await adam.service.forPush(signedPush.roomId, signedPush.seq)).toMatchObject({ kind: 'ready', who: 'Dana', needsMe: true });
 
@@ -537,7 +545,7 @@ describe('every room of the device', () => {
     const [adam, dana] = await devices(two);
     const first = await proposeBy(adam, two, spend2);
     await dana.service.sync(ids(dana, two));
-    await dana.service.sign({ ...ids(dana, two), proposalId: first.proposalId, password: RIGHT });
+    await signIn(dana, two, first.proposalId, RIGHT);
     await adam.service.sync(ids(adam, two));
     const stored = () => adam.kv.map.get(`${ROOM_PREFIX}${two.id}`) as { cursor: number; createdAt: number };
     expect(stored().cursor).toBe(4);
@@ -580,5 +588,178 @@ describe('every room of the device', () => {
     rooms.enabled = false;
     await expect(adam.service.syncAll()).resolves.toBeUndefined();
     await expect(adam.service.forPush(roomIdOf(two), 1)).resolves.toBeNull();
+  });
+});
+
+describe('what a push tells, whoever pulled first', () => {
+  it('names the proposal after a worker start already read the room', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    const push = rooms.pushes[rooms.pushes.length - 1];
+    // The push wakes the worker: its start reads every room before the push handler asks.
+    dana.restart();
+    await dana.service.syncAll();
+    expect(await dana.service.forPush(push.roomId, push.seq)).toMatchObject({ kind: 'proposed', proposalId, who: 'Adam', needsMe: true });
+    // Told once.
+    expect(await dana.service.forPush(push.roomId, push.seq)).toBeNull();
+  });
+
+  it('names it after an open tab read the room, and when the push itself cannot reach gero-sync', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    rooms.enabled = false;
+    expect(await dana.service.forPush(roomIdOf(two), 3)).toMatchObject({ kind: 'proposed', proposalId });
+  });
+
+  it('forgets what nobody was told for half an hour', async () => {
+    const [adam, dana] = await devices(two);
+    await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    clock += 31 * 60_000;
+    expect(await dana.service.forPush(roomIdOf(two), 3)).toBeNull();
+  });
+});
+
+describe('a `submitted` is a hint', () => {
+  it('does not stop the others from signing and sending, and a push never says it asks for this owner', async () => {
+    const [adam, dana, yuval] = await devices(three);
+    const { proposalId } = await proposeBy(adam, three, spend3);
+    await dana.service.sync(ids(dana, three));
+    await yuval.service.sync(ids(yuval, three));
+    expect(await yuval.service.forPush(roomIdOf(three), 3)).toMatchObject({ kind: 'proposed' });
+    // Dana's device says it was sent. Nothing was.
+    const key = contentKeyOf(dana, three, proposalId);
+    rooms.inject(roomIdOf(three), frameBy(three, dana.device, proposalId, origin => submittedFrameOf(origin, key, spend3.bundle.txId, fixedRandom('false submitted'))));
+    expect(await yuval.service.forPush(roomIdOf(three), 4)).toMatchObject({ kind: 'submitted', who: 'Dana', needsMe: false });
+    const [seen] = (await yuval.service.list(ids(yuval, three))).proposals;
+    expect(seen).toMatchObject({ submitted: true, submittedHere: false, submittedAt: clock });
+    // Yuval still signs, and at threshold submits.
+    const signed = await signIn(yuval, three, proposalId);
+    expect(signed.signed).toHaveLength(2);
+    expect(await yuval.service.markSubmitted({ ...ids(yuval, three), proposalId })).toMatchObject({ submittedHere: true });
+  });
+
+  it('waits for the chain a short while, then offers the proposal again when the chain does not hold it', () => {
+    const base = { nowMs: 1_000_000_000, expiresAt: 2_000_000, threshold: 2, signatures: 1, cancelled: false, conflict: false, submitted: true, submittedAtMs: 1_000_000_000 - 60_000 };
+    expect(proposalState({ ...base, chain: { confirmed: false, inputsUnspent: true } })).toBe('submitted');
+    expect(proposalState({ ...base, submittedAtMs: 1_000_000_000 - 6 * 60_000, chain: { confirmed: false, inputsUnspent: true } })).toBe('collecting');
+    expect(proposalState({ ...base, signatures: 2, submittedAtMs: 1_000_000_000 - 6 * 60_000, chain: { confirmed: false, inputsUnspent: true } })).toBe('ready');
+    // While the chain cannot be read it may be on chain: nothing is offered.
+    expect(proposalState({ ...base, submittedAtMs: 1_000_000_000 - 6 * 60_000 })).toBe('submitted');
+    expect(proposalState({ ...base, submittedAtMs: 1_000_000_000 - 6 * 60_000, chain: { confirmed: true } })).toBe('confirmed');
+  });
+
+  it('is stale only once the chain said the transaction is not on it', () => {
+    const base = { nowMs: 1_000_000_000, expiresAt: 2_000_000, threshold: 2, signatures: 1, cancelled: false, conflict: false, submitted: false };
+    expect(proposalState({ ...base, chain: { inputsUnspent: false } })).toBe('collecting');
+    expect(proposalState({ ...base, chain: { inputsUnspent: false, confirmed: false } })).toBe('stale');
+    expect(proposalState({ ...base, chain: { inputsUnspent: false, confirmed: true } })).toBe('confirmed');
+  });
+});
+
+describe('reading does not depend on sending', () => {
+  it('still reads the room while gero-sync rate-limits this device\'s posts, and says the send waits', async () => {
+    const [adam, dana] = await devices(two);
+    const first = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    rooms.fault = (device, method) => (device === dana.name && method === 'POST' ? new FakeRoomsError(429, 'rate_limited', undefined, 120_000) : undefined);
+    const rejected = await dana.service.reject({ ...ids(dana, two), proposalId: first.proposalId, reason: 'policy_violation' });
+    expect(rejected.unsent).toBe(1);
+    const other = await testSpend(two, { lovelace: 7_000_000n, seed: 11 });
+    const second = await adam.service.propose({ ...ids(adam, two), bundle: JSON.parse(other.text) as unknown });
+    const listing = await dana.service.sync(ids(dana, two));
+    expect(listing.room).toMatchObject({ syncError: 'rate_limited' });
+    expect(listing.room.retryAfterMs).toBeGreaterThan(0);
+    expect(listing.proposals.map(p => p.proposalId).sort()).toEqual([first.proposalId, second.proposalId].sort());
+    // Once gero-sync takes posts again and the wait is over, the rejection goes out.
+    rooms.fault = undefined;
+    clock += 121_000;
+    expect((await dana.service.sync(ids(dana, two))).proposals.find(p => p.proposalId === first.proposalId)?.unsent).toBe(0);
+    expect((await adam.service.sync(ids(adam, two))).proposals.find(p => p.proposalId === first.proposalId)?.rejects).toHaveLength(1);
+  });
+
+  it('drops a frame gero-sync refuses for good, keeps why, and goes on', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    rooms.fault = (device, method) => (device === dana.name && method === 'POST' ? new FakeRoomsError(422, 'something_new') : undefined);
+    const rejected = await dana.service.reject({ ...ids(dana, two), proposalId, reason: 'policy_violation' });
+    expect(rejected).toMatchObject({ unsent: 0, sendError: 'something_new', uploadFailed: false });
+    rooms.fault = undefined;
+    // The next frame is sent as usual.
+    expect(await signIn(dana, two, proposalId)).toMatchObject({ unsent: 0 });
+    expect((await adam.service.sync(ids(adam, two))).proposals[0].signed).toHaveLength(2);
+  });
+
+  it('gives up a proposal whose chunk gero-sync will never take, and says it must be built again', async () => {
+    const [adam, dana] = await devices(three);
+    // A chunk posted again after a lost answer counted twice: the last one is over the limit.
+    let posts = 0;
+    rooms.fault = (device, method) => (device === adam.name && method === 'POST' && ++posts === 3 ? new FakeRoomsError(422, 'limit_exceeded', { limit: 'chunkPerProposal' }) : undefined);
+    const proposed = await proposeBy(adam, three, big3);
+    expect(proposed).toMatchObject({ uploadFailed: true, unsent: 0, sendError: 'limit_exceeded' });
+    rooms.fault = undefined;
+    const before = rooms.rooms.get(roomIdOf(three))?.items.length;
+    await adam.service.sync(ids(adam, three));
+    // Nothing more is sent for it, and the other owners only ever see it as incomplete.
+    expect(rooms.rooms.get(roomIdOf(three))?.items.length).toBe(before);
+    expect((await dana.service.sync(ids(dana, three))).proposals[0]).toMatchObject({ status: 'incomplete' });
+  });
+});
+
+describe('the room is the manifest\'s', () => {
+  it('leaves the old room and drops its proposals when the vault was set up again with the same owners', async () => {
+    const [adam] = await devices(two);
+    await proposeBy(adam, two, spend2);
+    const oldRoom = roomIdOf(two);
+    expect(rooms.rooms.get(oldRoom)?.members.has(adam.name)).toBe(true);
+    // The same keys, so the same vault id; another first manifest, so another room.
+    const again = newManifest({ vault: two.vault, network: 'preprod', owners: two.people.map((p, i) => ({ vaultKeys: p.vaultKeys, devices: [two.devices[i].binding] })), revisedAt: VECTOR_REVISED_AT + 3600 });
+    const newRoom = roomOfFirstManifest(again).roomId;
+    expect(newRoom).not.toBe(oldRoom);
+    adam.records.set(two.id, await recordFor(two, 0, again));
+    const listing = await adam.service.sync(ids(adam, two));
+    expect(listing).toMatchObject({ room: { available: true }, proposals: [] });
+    expect(rooms.rooms.has(oldRoom)).toBe(false);
+    expect(rooms.rooms.get(newRoom)?.members.has(adam.name)).toBe(true);
+    expect(adam.kv.map.get(`${ROOM_PREFIX}${two.id}`)).toMatchObject({ roomId: newRoom, cursor: 0 });
+  });
+});
+
+describe('bounds', () => {
+  it('signs only the transaction the page reviewed', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, txId: 'ab'.repeat(32), password: RIGHT }))).toBe('INVALID_INPUT');
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, password: RIGHT }))).toBe('INVALID_INPUT');
+    expect(dana.signs).toBe(0);
+  });
+
+  it('keeps no more nonces than a proposal can have frames, and takes nothing beyond', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    // The proposer's device floods the proposal with distinct, valid frames.
+    for (let i = 0; i < MAX_PROPOSAL_NONCES; i++) rooms.inject(roomIdOf(two), frameBy(two, adam.device, proposalId, origin => cancelFrameOf(origin, fixedRandom(`flood ${i}`))));
+    await dana.service.sync(ids(dana, two));
+    const stored = dana.kv.map.get(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`) as { nonces: string[] };
+    expect(stored.nonces).toHaveLength(MAX_PROPOSAL_NONCES);
+    expect(dana.logs.filter(l => l.includes('nonces_full'))).toHaveLength(3);
+  }, 30_000);
+
+  it('reads a long log over several pulls', async () => {
+    const [adam, dana] = await devices(two);
+    await proposeBy(adam, two, spend2);
+    rooms.pageSize = 1;
+    for (let i = 0; i < MAX_PAGES_PER_PULL + 5; i++) rooms.inject(roomIdOf(two), { proposalId: 'ab'.repeat(16), kind: 'sign', frame: 'AAAA' });
+    const cursor = () => (dana.kv.map.get(`${ROOM_PREFIX}${two.id}`) as { cursor: number; syncedAt?: number });
+    await dana.service.sync(ids(dana, two));
+    expect(cursor().cursor).toBe(MAX_PAGES_PER_PULL);
+    expect(cursor().syncedAt).toBeUndefined();
+    await dana.service.sync(ids(dana, two));
+    expect(cursor().cursor).toBe(MAX_PAGES_PER_PULL + 8);
+    expect(cursor().syncedAt).toBe(clock);
   });
 });

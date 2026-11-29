@@ -54,6 +54,8 @@ export class FakeRooms {
   readonly pushes: { to: string; roomId: string; seq: number }[] = [];
   readonly calls: { device: string; method: string; path: string; body?: unknown }[] = [];
   failNext?: { path: RegExp; error: FakeRoomsError };
+  /** Refuses a request before it is routed, for as long as it answers an error. */
+  fault?: (device: string, method: string, path: string, body: unknown) => FakeRoomsError | undefined;
   /** Rewrites what one device is served for one pull: reorder, repeat, drop. */
   serveHook?: (device: string, items: FakeItem[]) => FakeItem[];
   /** How many items one page holds (the contract's 100). */
@@ -70,6 +72,8 @@ export class FakeRooms {
           this.failNext = undefined;
           throw error;
         }
+        const refused = this.fault?.(device, method, path, body);
+        if (refused) throw refused;
         return this.route(device, method, path, body) as T;
       },
     };

@@ -380,7 +380,10 @@ async function checkRoom(): Promise<void> {
   roomAvailable.value = false;
   if (!current || id === null) return;
   try {
-    roomAvailable.value = (await proposals.list(id, current.context.vaultId)).room.available;
+    // Asked of gero-sync itself, not only of what this device holds: with the room routes switched
+    // off (or out of reach) a proposal could not be sent, and the signing file is the way.
+    const { room } = await proposals.sync(id, current.context.vaultId);
+    roomAvailable.value = room.available && room.syncError !== 'not_found' && room.syncError !== 'network';
   } catch {
     // No room known: the signing file is the way.
   }

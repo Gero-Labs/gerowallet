@@ -56,9 +56,9 @@ describe('vault proposal push', () => {
   it.each([
     ['signed', 'Dana signed a payment from Ops petty cash'],
     ['ready', 'A payment from Ops petty cash has enough signatures and can be sent'],
-    ['submitted', 'A payment from Ops petty cash was sent'],
+    ['submitted', 'Dana says a payment from Ops petty cash was sent'],
     ['rejected', 'Dana rejected a payment from Ops petty cash'],
-    ['cancelled', 'Dana cancelled a payment from Ops petty cash'],
+    ['cancelled', 'Dana asked the owners to stop a proposal from Ops petty cash'],
   ] as const)('words a %s proposal', async (kind, text) => {
     const h = harness(found({ kind, who: 'Dana', needsMe: false }));
     const r = await h.handlers.handlePush(push());

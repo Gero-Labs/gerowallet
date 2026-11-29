@@ -50,14 +50,14 @@ export interface ReadProposalBundle {
   readonly bundle: UnsignedTxBundle;
   /** The plaintext as text: the bundle file. */
   readonly text: string;
-  /** This device's own reading of the expiry; the head's only when the body gives none. */
+  /** This device's own reading of the body's `invalid_hereafter`, unix seconds: authoritative, whatever the head says. */
   readonly expiresAt: number;
 }
 
 /**
  * The plaintext of a proposal, once every chunk arrived: it reads as a bundle file (`BAD_FRAME`),
  * belongs to this vault and network (`WRONG_VAULT`, `WRONG_NETWORK`), and its transaction id and
- * signing bundle hash are the head's (`DIGEST_MISMATCH`).
+ * signing bundle hash are the head's (`DIGEST_MISMATCH`). Its body has a validity upper bound (`BAD_FRAME`).
  */
 export function readProposalBundle(plaintext: Uint8Array, expect: { readonly vaultId: string; readonly network: VaultNetwork; readonly head: ProposalHead }): ReadProposalBundle {
   const file = text(plaintext, 'bundle');
@@ -75,7 +75,10 @@ export function readProposalBundle(plaintext: Uint8Array, expect: { readonly vau
   }
   if (bundle.txId !== expect.head.txId) return refuseProposal('DIGEST_MISMATCH', 'txId');
   if (signingBundleHash(bundle.vaultId, bundle.bodyCbor) !== expect.head.bundleHash) return refuseProposal('DIGEST_MISMATCH', 'bundleHash');
-  return { bundle, text: file, expiresAt: bundleExpiresAt(bundle) ?? expect.head.expiresAt };
+  // A transaction that never expires is not a proposal (the sheet would refuse it too).
+  const expiresAt = bundleExpiresAt(bundle);
+  if (expiresAt === undefined) return refuseProposal('BAD_FRAME', 'bundle:no_expiry');
+  return { bundle, text: file, expiresAt };
 }
 
 /** Why the spend-by-file import refused a witness, as a proposal code. */

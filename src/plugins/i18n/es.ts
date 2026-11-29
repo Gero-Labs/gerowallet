@@ -2853,6 +2853,11 @@ export default {
   'gerovault.proposals.send.memoLabel': 'Nota para los demás propietarios (opcional)',
   'gerovault.proposals.send.memoHint': 'Solo los propietarios de esta bóveda pueden leerla.',
   'gerovault.proposals.send.action': 'Enviar a copropietarios',
+  'gerovault.proposals.banner.uploadFailed': 'Esta propuesta no se pudo enviar a los demás propietarios y ya no se envía nada más de ella. Crea la transacción de nuevo y envíala como una propuesta nueva.',
+  'gerovault.proposals.banner.notSent': 'Aún no se envió a los demás propietarios: {count} partes esperan. El servicio de propuestas no está disponible ahora. Guarda el archivo de transacción para enviarlo de otra forma.',
+  'gerovault.proposals.banner.submittedUnseen': 'Un propietario informó que la envió, pero la red no muestra la transacción. Se puede firmar y enviar de nuevo.',
+  'gerovault.proposals.row.notSent': 'Aún sin enviar, {count} partes esperan',
+  'gerovault.proposals.row.uploadFailed': 'No se envió. Créala de nuevo.',
   // GeroVault slice, create flow (/vaults/create): keys gerovault.create.* only. Add new keys above the end line.
   'gerovault.create.steps.label': 'Pasos para crear una bóveda',
   'gerovault.create.steps.template': 'Plantilla',

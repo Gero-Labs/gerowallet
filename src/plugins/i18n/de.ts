@@ -3174,6 +3174,11 @@ export default {
   'gerovault.proposals.send.memoLabel': 'Notiz für die anderen Eigentümer (optional)',
   'gerovault.proposals.send.memoHint': 'Nur die Eigentümer dieses Tresors können sie lesen.',
   'gerovault.proposals.send.action': 'An Miteigentümer senden',
+  'gerovault.proposals.banner.uploadFailed': 'Dieser Vorschlag konnte nicht an die anderen Eigentümer gesendet werden, und es wird nichts mehr dafür gesendet. Erstellen Sie die Transaktion erneut und senden Sie sie als neuen Vorschlag.',
+  'gerovault.proposals.banner.notSent': 'Noch nicht an die anderen Eigentümer gesendet: {count} Teile warten. Der Dienst für Vorschläge ist gerade nicht erreichbar. Speichern Sie die Transaktionsdatei, um sie auf anderem Weg zu senden.',
+  'gerovault.proposals.banner.submittedUnseen': 'Ein Eigentümer hat gemeldet, dies gesendet zu haben, aber das Netzwerk zeigt die Transaktion nicht. Sie kann erneut signiert und gesendet werden.',
+  'gerovault.proposals.row.notSent': 'Noch nicht gesendet, {count} Teile warten',
+  'gerovault.proposals.row.uploadFailed': 'Nicht gesendet. Bitte neu erstellen.',
   // GeroVault slice, create flow (/vaults/create): keys gerovault.create.* only. Add new keys above the end line.
   'gerovault.create.steps.label': 'Schritte zum Erstellen eines Tresors',
   'gerovault.create.steps.template': 'Vorlage',

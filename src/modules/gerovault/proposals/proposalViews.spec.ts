@@ -362,6 +362,33 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(inbox.get('[data-test="proposals-status"]').text()).toBe('Proposals between devices are not switched on yet. This is what this device holds.');
   });
 
+  it('keeps the signing file as the way while gero-sync has rooms switched off', async () => {
+    rooms.enabled = false;
+    const { wrapper } = await openAs(0, `/vaults/${room.id}/spend`);
+    await wrapper.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await wrapper.get('[data-test="recipient-ada"] input').setValue('25');
+    await wrapper.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    await signWith(wrapper, 'right');
+    // The vault has a room, but it cannot be reached: nothing offers to send there.
+    expect(wrapper.find('[data-test="send-to-cosigners"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="collect"]').classes()).toContain('g-btn--primary');
+    expect([...rooms.rooms.values()]).toEqual([]);
+  });
+
+  it('never says an upload continues by itself while the room cannot be reached', async () => {
+    const adam = await proposeFromSpend('');
+    adam.wrapper.unmount();
+    // Adam's own rejection is queued while gero-sync is switched off.
+    rooms.enabled = false;
+    await devices[0].service.reject({ walletId: devices[0].walletId, vaultId: room.id, proposalId: adam.proposalId, reason: 'policy_violation' });
+    const page = await openAs(0, `/vaults/${room.id}/proposal/${adam.proposalId}`);
+    expect(page.wrapper.get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.notSent');
+    page.wrapper.unmount();
+    const inbox = await inboxAs(0);
+    expect(inbox.get('[data-test="proposal-sending"]').text()).toContain('gerovault.proposals.row.notSent');
+  });
+
   it('says a proposal is not on this device', async () => {
     const { wrapper } = await openAs(1, `/vaults/${room.id}/proposal/${'ab'.repeat(16)}`);
     expect(wrapper.get('[data-test="proposal-missing"]').text()).toContain('gerovault.proposals.error.notFound');

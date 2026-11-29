@@ -127,18 +127,20 @@ export interface ProposalApiOptions {
 
 export function createProposalApi(transport: RoomTransport, options: ProposalApiOptions = {}): ProposalApi {
   const now = options.now ?? (() => Date.now());
-  // After a rate limit nothing more is sent until its wait is over: a retry would only extend it.
-  let heldUntil = 0;
+  // After a rate-limited POST nothing more is posted to THAT room until its wait is over: a retry
+  // would only extend it. Reads, and other rooms, are not held back by it.
+  const heldUntil = new Map<string, number>();
 
-  async function call<T>(method: RoomMethod, path: string, body?: unknown): Promise<T> {
-    if (now() < heldUntil) throw new ProposalApiError('rate_limited', 429, undefined, heldUntil - now());
+  async function call<T>(method: RoomMethod, path: string, body?: unknown, hold?: string): Promise<T> {
+    const until = hold === undefined ? 0 : heldUntil.get(hold) ?? 0;
+    if (now() < until) throw new ProposalApiError('rate_limited', 429, undefined, until - now());
     try {
       return await transport.send<T>(method, path, body);
     } catch (error) {
       const failure = asApiError(error, now());
       if (failure.code !== 'rate_limited') throw failure;
       const wait = failure.retryAfterMs ?? ROOM_RATE_LIMIT_BACKOFF_MS;
-      heldUntil = now() + wait;
+      if (hold !== undefined) heldUntil.set(hold, now() + wait);
       throw new ProposalApiError('rate_limited', failure.status || 429, failure.details, wait);
     }
   }
@@ -164,7 +166,7 @@ export function createProposalApi(transport: RoomTransport, options: ProposalApi
       return answer['rooms'].slice(0, MAX_ROOMS).map(readSummary).filter((r): r is RoomSummary => r !== undefined);
     },
     async post(roomId, item) {
-      const answer = await call<unknown>('POST', `${roomPath(roomId)}/items`, { proposalId: item.proposalId, kind: item.kind, frame: item.frame });
+      const answer = await call<unknown>('POST', `${roomPath(roomId)}/items`, { proposalId: item.proposalId, kind: item.kind, frame: item.frame }, roomId);
       if (!isObject(answer) || !isSeq(answer['seq'])) return invalid('seq');
       return answer['seq'];
     },

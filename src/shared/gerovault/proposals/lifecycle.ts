@@ -30,24 +30,37 @@ export interface LifecycleInput {
   readonly cancelled: boolean;
   /** A second, different `freeze` arrived for the proposal id. */
   readonly conflict: boolean;
-  /** This device submitted the transaction, or a `submitted` frame arrived. */
+  /** This device submitted the transaction, or a `submitted` frame arrived. A hint: the chain decides. */
   readonly submitted: boolean;
+  /** When that happened on this device's clock (ms); absent when not known. */
+  readonly submittedAtMs?: number;
   readonly chain?: ProposalChainFacts;
 }
 
+/** How long a `submitted` the chain does not confirm keeps Sign and Submit away. */
+export const SUBMITTED_GRACE_MS = 5 * 60 * 1000;
+
 /**
  * The state shown for a proposal. In order: a conflict is never anything else; a transaction seen
- * on chain is confirmed whatever was said about it; a submitted one waits for the chain until it
- * expires; then a cancel, spent inputs and the expiry close it; otherwise it collects signatures.
+ * on chain is confirmed whatever was said about it; a `submitted` is a hint, so it waits for the
+ * chain only for a short grace (or while the chain cannot be read), and after that a transaction the
+ * chain does not hold is offered for signing and sending again; then a cancel, spent inputs (only
+ * once the chain said the transaction is not on it) and the expiry close it; otherwise it collects
+ * signatures.
  */
 export function proposalState(input: LifecycleInput): ProposalState {
   if (input.conflict) return 'conflict';
   if (input.chain?.confirmed === true) return 'confirmed';
   const expired = input.nowMs >= input.expiresAt * 1000;
-  // After the expiry a submission that this device cannot look up stays "submitted": it may be on chain.
-  if (input.submitted && (!expired || input.chain?.confirmed === undefined)) return 'submitted';
+  if (input.submitted) {
+    // A submission this device cannot look up stays "submitted": it may be on chain.
+    if (input.chain?.confirmed === undefined) return 'submitted';
+    const waiting = input.submittedAtMs === undefined || input.nowMs - input.submittedAtMs < SUBMITTED_GRACE_MS;
+    if (waiting && !expired) return 'submitted';
+  }
   if (input.cancelled) return 'cancelled';
-  if (input.chain?.inputsUnspent === false) return 'stale';
+  // Spent inputs alone say nothing while the transaction itself may be what spent them.
+  if (input.chain?.inputsUnspent === false && input.chain.confirmed === false) return 'stale';
   if (expired) return 'expired';
   return input.signatures >= input.threshold ? 'ready' : 'collecting';
 }

@@ -76,8 +76,11 @@
               height="4"
               aria-hidden="true"
             />
-            <span v-if="row.view.unsent > 0" class="t-caption proposals__expiry" data-test="proposal-sending">
-              {{ $t('gerovault.proposals.row.sending', { count: row.view.unsent }) }}
+            <span v-if="row.view.uploadFailed" class="t-caption proposals__expiry" data-test="proposal-upload-failed">
+              {{ $t('gerovault.proposals.row.uploadFailed') }}
+            </span>
+            <span v-else-if="row.view.unsent > 0" class="t-caption proposals__expiry" data-test="proposal-sending">
+              {{ $t(sendStalled ? 'gerovault.proposals.row.notSent' : 'gerovault.proposals.row.sending', { count: row.view.unsent }) }}
             </span>
             <span v-else-if="row.view.expiresAt !== undefined" class="t-caption g-num proposals__expiry">
               {{ $t(row.state === 'expired' ? 'gerovault.proposals.row.expired' : 'gerovault.proposals.row.expires', { time: timeText(row.view.expiresAt) }) }}
@@ -145,6 +148,9 @@ const statusText = computed(() => {
   if (key) return t(key);
   return syncing.value ? t('gerovault.proposals.sync.checking') : '';
 });
+
+/** The room cannot take this device's frames now (switched off, unreachable): a row never says it is sending. */
+const sendStalled = computed(() => !!room.value?.syncError && room.value.syncError !== 'rate_limited');
 
 const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const timeText = (unixSeconds: number): string => formatter.format(new Date(unixSeconds * 1000));

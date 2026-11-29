@@ -67,6 +67,7 @@ export function proposalRow(view: ProposalView, context: Pick<VaultSpendContext,
       cancelled: view.cancelled,
       conflict: false,
       submitted: view.submitted,
+      ...(view.submittedAt !== undefined ? { submittedAtMs: view.submittedAt } : {}),
       chain: chainFactsOf(view, chain),
     });
     if (view.status === 'incomplete' && (state === 'collecting' || state === 'ready')) state = 'receiving';

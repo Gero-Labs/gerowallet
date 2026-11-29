@@ -63,8 +63,11 @@ roomId    = hex( SHA-256("gero-vault/v1|room-id|" || roomToken)[0:16] )
   they can compute the token. gero-sync checks `roomId` against the token (SHA-256, no BLAKE2b on
   the server) and keeps neither: it stores `SHA-256(roomToken)` to tell later joiners apart from a
   guess, nothing else.
-- Phase 1 manifests have version 1 only. A later revision keeps the room of the first manifest
-  (the token is computed from version 1, which every later holder also holds).
+- Phase 1 manifests have version 1 only, and the room is that manifest's: a client recomputes it
+  from the manifest it holds and never trusts a stored room (a vault set up again with the same
+  owners has the same vault id, another manifest, and so another room). How a device that first
+  sees a vault at a later version finds the room comes with manifest revisions; until then such a
+  device has no room.
 - A device joins every room of every vault it holds with a manifest in which it is `bound`
   (on start, after saving or storing a vault, after `final`). It leaves a room when the vault is
   deleted from every wallet of the device.
@@ -129,14 +132,17 @@ body = {
   plainHash: bstr 32,                 ; BLAKE2b-256("gero-vault/v1|proposal|" || plaintext)
   head: Sealed                        ; ProposalHead, aad("freeze", 0)
 }
-ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 chars) }
+ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 UTF-16 code units) }
 plaintext    = the bundle file bytes exactly as the spend-by-file path writes them (`signingFileText`, UTF-8)
 ```
 
 - The plaintext is cut into `chunks` pieces of at most 49,152 bytes, in order. Each is a `chunk`
   frame: `body = { seq: uint (0 .. chunks−1), part: Sealed }` with `aad("chunk", seq)`.
-- `expiresAt` = the bundle's validity upper bound as unix seconds (display and lifecycle). The
-  proposer's own witness follows as a `sign` frame.
+- `expiresAt` = the bundle's validity upper bound as unix seconds. It is what a device shows until
+  the bundle is whole; from then on the device's OWN reading of the body's `invalid_hereafter` is
+  authoritative for display and lifecycle, whatever the head says. A body without a validity
+  upper bound is refused (`BAD_FRAME`). The proposer's own witness follows as a `sign` frame.
+- Every `chunk` comes from the device that sent the `freeze` (another sender: `BAD_FRAME`).
 - **Receiver checks:** sender `bound`, owner role; `wraps` cover exactly the `to` ids of
   `keyWrapRecipients(manifest)` (else `SUBSET_MISMATCH`); `recipientSetHash` recomputes; its own wrap
   opens `K` (else `DECRYPT_FAILED`); `head` opens. After every chunk arrived: each opens, the
@@ -161,7 +167,9 @@ counts).
   `declined_by_owner`, `digest_mismatch`, `input_unresolved`, `policy_violation`, `expired`,
   `state_stale`. Shown on the proposal; it does not end it (any `threshold` owners can still sign).
 - `submitted`: `body = { part: Sealed }`, plaintext CBOR `{ txId: bstr 32 }` equal to the
-  proposal's. Advisory: the receiver confirms it on chain before it shows "Sent".
+  proposal's (`DIGEST_MISMATCH` otherwise). Advisory, a hint: the receiver confirms it on chain
+  before it shows "Sent", words a notification as the sender's claim, and, when the chain does not
+  hold the transaction a short while after the frame arrived, offers Sign and Submit again.
 - `cancel`: `body = {}`. Only from a device of the **proposer's owner** (the owner whose device sent
   the `freeze`). Advisory (spec 5.7): honest devices stop offering Sign and Submit; the signed body
   stays valid until `expiresAt`. The UI never calls it a revocation.
@@ -169,8 +177,10 @@ counts).
 ### 4.5 Replay and order
 
 A device keeps every `(vaultId, proposalId, nonce)` it accepted, across restarts, and refuses a
-repeat silently. Items may arrive in any order and more than once: chunks and signs that arrive
-before their freeze are held (at most 96 chunks and 64 signs per proposal, 7 days).
+repeat silently. Items may arrive in any order and more than once: a frame of ANY type that arrives
+before its freeze is held, and a `sign` also until the bundle is whole (per proposal at most 96
+chunks, 64 signs, 64 rejects, 8 submitted and 8 cancels, for 7 days). A device keeps at most 241
+nonces per proposal (the sum of every type's limit) and takes nothing beyond that.
 
 ### 4.6 Lifecycle (computed on each device, never trusted from the relay)
 
@@ -222,7 +232,9 @@ frame. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `c
 
 Members only. Items with a larger `seq`, in order:
 `{ items: [{ seq, proposalId, kind, frame, createdAt }], more: bool, serverTime }`, at most 100
-items or 1,048,576 bytes of frames per page (at least one item). `{seq}` is a canonical decimal
+items or 1,048,576 bytes of frames per page (at least one item). gero-sync serves them in `seq`
+order, but a client MUST NOT depend on it: it takes a page's items in any order and moves its
+cursor to the page's largest `seq`. `{seq}` is a canonical decimal
 ≥ 0 (no leading zeros). The sender of an item is not given (the frame names its device).
 
 ### 5.6 Push
@@ -263,3 +275,19 @@ device sign anything it did not review on its own screen.
 `BAD_FRAME`, `NOT_BOUND` (sender removed, lapsed or unknown), `MANIFEST_STALE` (another
 `manifestHash`), `WRONG_VAULT`, `WRONG_NETWORK`, `SUBSET_MISMATCH`, `DECRYPT_FAILED`,
 `DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`.
+
+Which code for the cases the sections above do not name:
+
+| Case | Code |
+| --- | --- |
+| The signature is not the sender device's | `BAD_FRAME` |
+| The item's `proposalId` or `kind` beside the frame disagrees with the frame | `BAD_FRAME` |
+| A `chunk` from another device than the freeze's | `BAD_FRAME` |
+| The plaintext does not read as a bundle, or its body has no validity upper bound | `BAD_FRAME` |
+| A witness file that does not read, a key that is not that owner's, a bad signature | `BAD_FRAME` |
+| A witness file made for another transaction | `DIGEST_MISMATCH` |
+| A `submitted` that names another transaction id | `DIGEST_MISMATCH` |
+| The bundle or a witness names another vault / another network | `WRONG_VAULT` / `WRONG_NETWORK` |
+| `recipientSetHash` does not recompute | `SUBSET_MISMATCH` |
+| The sender is bound, but not as an owner (a backup holder, a viewer) | `NOT_BOUND` |
+| A `cancel` from an owner other than the proposer's | `NOT_BOUND` |

@@ -65,7 +65,7 @@ import {
 import type { InviteKv } from '@/services/vaultInvites/inviteRecords';
 import { ProposalApiError, type ProposalApi, type RoomItem } from './proposalApi';
 import { bundleExpiresAt, readProposalBundle, readProposalWitness } from './proposalChecks';
-import { createProposalRecords, type HeldFrame, type StoredProposal, type StoredRoom } from './proposalRecords';
+import { createProposalRecords, type HeldFrame, type PendingEvent, type StoredProposal, type StoredRoom } from './proposalRecords';
 
 /**
  * Why a vault has no room on this device (it keeps the signing-file path):
@@ -191,10 +191,14 @@ export interface ProposalView {
   readonly cancelled: boolean;
   readonly submitted: boolean;
   readonly submittedHere: boolean;
+  /** When this device submitted, or the first `submitted` frame arrived (ms). */
+  readonly submittedAt?: number;
   readonly chunks: { readonly have: number; readonly of: number };
   /** Frames of this device not yet taken by gero-sync. */
   readonly unsent: number;
   readonly sendError?: string;
+  /** gero-sync will never take this proposal as it is: nothing more is sent for it, and it must be built again. */
+  readonly uploadFailed: boolean;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -230,7 +234,8 @@ export interface ProposalService {
   sync(input: { walletId?: unknown; vaultId?: unknown }): Promise<ProposalListing>;
   get(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
   propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
-  sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; password?: unknown }): Promise<ProposalDetail>;
+  /** `txId` is the transaction the user reviewed: it must be the one this device holds for the proposal. */
+  sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown }): Promise<ProposalDetail>;
   addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
   reject(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; reason?: unknown }): Promise<ProposalDetail>;
   cancel(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
@@ -281,6 +286,13 @@ const MAX_HELD_OTHER = 8;
 /** The wait before a rate-limited upload goes on, when gero-sync named none, and the longest one honoured in a timer. */
 const RESUME_DEFAULT_MS = 60_000;
 const RESUME_MAX_MS = 15 * 60_000;
+/** Every frame a proposal can have (1 freeze, 96 chunks, 64 signs, 64 rejects, 8 submitted, 8 cancels): no more nonces are kept. */
+export const MAX_PROPOSAL_NONCES = 1 + 96 + 64 + 64 + 8 + 8;
+/** Pages read in one pull; a longer log goes on with the next pull. */
+export const MAX_PAGES_PER_PULL = 50;
+/** Un-notified events kept per room, and how old one may be when a push takes it. */
+const MAX_PENDING_EVENTS = 20;
+const PENDING_EVENT_TTL_MS = 30 * 60_000;
 
 const isWalletId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
@@ -335,10 +347,19 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       return no('unsupported');
     }
     let room = await records.room(vaultId);
+    // Phase 1 manifests have version 1 only, and the room is that manifest's. A vault deleted and
+    // set up again with the same owners keeps its vault id but has another manifest, so another
+    // room: the stored one is checked on every resolve, never taken on trust.
+    const first = manifest.version === 1 ? roomOfFirstManifest(manifest) : undefined;
+    if (room && first && room.roomId !== first.roomId) {
+      if (room.joinedAt !== undefined) await deps.api.leave(room.roomId).catch(() => undefined);
+      for (const p of await records.proposals(vaultId)) await records.removeProposal(p.vaultId, p.proposalId);
+      room = undefined;
+    }
     if (!room) {
-      // Phase 1 manifests have version 1 only; a later revision keeps the first manifest's room.
-      if (manifest.version !== 1) return no('unsupported');
-      room = { vaultId, network: record.network, ...roomOfFirstManifest(manifest), cursor: 0 };
+      // A later revision keeps the first manifest's room, which this device must have kept.
+      if (!first) return no('unsupported');
+      room = { vaultId, network: record.network, ...first, cursor: 0 };
       await records.setRoom(room);
     }
     return {
@@ -479,6 +500,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   async function take(t: Target, p: Draft, frame: Frame, encoded: string, events: RoomEvent[]): Promise<Outcome> {
     const nonce = bytesToHex(frame.nonce);
     if (p.nonces.includes(nonce) || p.held.some(h => h.nonce === nonce)) return { code: 'REPLAY' };
+    // More frames than a proposal can have: nothing further is taken for it.
+    if (p.nonces.length >= MAX_PROPOSAL_NONCES) return { code: 'dropped', detail: 'nonces_full' };
     const sender = await checkSender(frame, t.ctx);
     const credential = sender.credential as string;
     const accept = () => { p.nonces.push(nonce); };
@@ -503,6 +526,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           size: opened.size,
           plainHash: bytesToHex(opened.plainHash),
         };
+        // Until the bundle is whole the head's expiry is shown; the body's own then replaces it.
         p.txId = opened.head.txId;
         p.expiresAt = opened.head.expiresAt;
       } catch (error) {
@@ -633,10 +657,20 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
               p.outbox.shift();
               continue;
             }
-            // A frame gero-sync will never take is dropped, and the proposal says so.
-            if (code === 'limit_exceeded' || code === 'invalid_field' || code === 'too_large') {
-              p.outbox.shift();
+            // Anything else gero-sync refuses for good (a 4xx that is neither a rate limit nor "not a
+            // member") is not sent again. Without its freeze or one of its chunks nobody can read the
+            // proposal, so its whole upload stops and it says so: it must be built again. (A chunk
+            // posted twice after a lost answer counts twice toward gero-sync's 96, so the last chunk
+            // of a very large proposal can hit `limit_exceeded`.) Any other frame is dropped alone.
+            const status = error instanceof ProposalApiError ? error.status : 0;
+            if (status >= 400 && status < 500 && code !== 'rate_limited' && code !== 'not_found') {
               p.sendError = code;
+              if (item.kind === 'freeze' || item.kind === 'chunk') {
+                p.outbox = [];
+                p.uploadFailed = true;
+                break;
+              }
+              p.outbox.shift();
               continue;
             }
             throw error;
@@ -650,15 +684,36 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
   }
 
-  /** Joins, sends and pulls one room to its end. Throws a `ProposalApiError`. */
+  /**
+   * Joins, sends and pulls one room (at most `MAX_PAGES_PER_PULL` pages; the next pull goes on).
+   * Reading does not depend on sending: when gero-sync cannot take this device's frames now, the
+   * room is still read, and the send failure is thrown afterwards. Throws a `ProposalApiError`.
+   * What other devices did is also kept with the room (`pending`) for a push to tell.
+   */
   async function pull(t: Target): Promise<RoomEvent[]> {
     const events: RoomEvent[] = [];
+    let kept = 0;
+    const keep = async (): Promise<void> => {
+      if (events.length === kept) return;
+      const fresh: PendingEvent[] = events.slice(kept).map(e => ({ ...e, at: now() }));
+      kept = events.length;
+      t.room = { ...t.room, pending: [...(t.room.pending ?? []), ...fresh].slice(-MAX_PENDING_EVENTS) };
+      await records.setRoom(t.room);
+    };
     let rejoined = false;
     for (;;) {
       try {
         await join(t);
-        await flush(t);
-        for (let pages = 0; pages < 1000; pages++) {
+        let sendFailure: unknown;
+        try {
+          await flush(t);
+        } catch (error) {
+          // "Not a member" is for the rejoin below; anything else waits until the room was read.
+          if (error instanceof ProposalApiError && error.code === 'not_found') throw error;
+          sendFailure = error;
+        }
+        let more = false;
+        for (let pages = 0; pages < MAX_PAGES_PER_PULL; pages++) {
           const page = await deps.api.after(t.room.roomId, t.room.cursor);
           for (const item of page.items) {
             const outcome = await applyItem(t, item, events);
@@ -669,10 +724,15 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
             t.room = { ...t.room, cursor: Math.max(t.room.cursor, ...page.items.map(item => item.seq)) };
             await records.setRoom(t.room);
           }
-          if (!page.more) break;
+          await keep();
+          more = page.more;
+          if (!more) break;
         }
-        t.room = { ...t.room, syncedAt: now() };
-        await records.setRoom(t.room);
+        if (!more) {
+          t.room = { ...t.room, syncedAt: now() };
+          await records.setRoom(t.room);
+        }
+        if (sendFailure) throw sendFailure;
         return events;
       } catch (error) {
         // Not a member any more (the room was emptied, or this device was dropped): join once more.
@@ -709,9 +769,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       cancelled: !!p.cancelled,
       submitted: !!p.submitted,
       submittedHere: p.submitted?.here === true,
+      ...(p.submitted ? { submittedAt: p.submitted.at } : {}),
       chunks: { have: p.complete ? p.freeze?.chunks ?? 0 : p.chunksHeld.length, of: p.freeze?.chunks ?? 0 },
       unsent: p.outbox.length,
       ...(p.sendError ? { sendError: p.sendError } : {}),
+      uploadFailed: p.uploadFailed === true,
       createdAt: p.firstSeenAt,
       updatedAt: p.updatedAt,
     };
@@ -891,10 +953,12 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     return answer(t, p);
   }
 
-  async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; password?: unknown }): Promise<ProposalDetail> {
+  async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
     const p = await loaded(t, input.proposalId);
     const freeze = usable(p);
+    // The page names the transaction its sheet showed: it is the one this device holds, or nothing is signed.
+    if (typeof input.txId !== 'string' || input.txId !== p.txId) return fail('INVALID_INPUT', { field: 'txId' });
     // A cancel is advisory, and honest devices stop signing once they saw it.
     if (p.cancelled) return fail('CLOSED', { reason: 'cancelled' });
     notExpired(p);
@@ -961,7 +1025,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
     if (owners.size < t.context.threshold) return fail('NOT_AT_THRESHOLD');
     if (p.submitted?.here) return detailOf(p);
-    p.submitted = { here: true, at: p.submitted?.at ?? now() };
+    // This device's own submission starts the wait for the chain again.
+    p.submitted = { here: true, at: now() };
     queue(t, p, submittedFrameOf(originOf(t, p.proposalId), hexToBytes(freeze.contentKey) as Uint8Array, freeze.head.txId, deps.random));
     return answer(t, p);
   }
@@ -1039,14 +1104,24 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       room ??= targets.find(t => t.room.roomId === roomId)?.room;
       const t = room ? targets.find(x => x.room.vaultId === (room as StoredRoom).vaultId) : undefined;
       if (!t) return null;
+      // Whoever pulled first (a worker start, an open tab's timer) kept what moved with the room:
+      // the push tells it. A pull that fails now still leaves what an earlier one kept.
+      await pull(t).catch(error => { log(`vault proposal push pull: ${apiCode(error)}`); });
+      const stored = await records.room(t.room.vaultId);
+      const pending = (stored?.pending ?? []).filter(e => now() - e.at <= PENDING_EVENT_TTL_MS);
+      if (stored?.pending?.length) {
+        const { pending: _pending, ...rest } = stored;
+        t.room = rest;
+        await records.setRoom(rest);
+      }
       // Only frames of other devices make events: this device's own come back as repeats.
-      const event = (await pull(t)).sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
+      const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
       if (!event) return null;
       const p = await records.proposal(t.room.vaultId, event.proposalId);
       if (!p || !shown(p)) return null;
       const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
       const ready = owners.size >= t.context.threshold;
-      const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && !p.submitted && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
+      const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
       const kind: ProposalPushLookup['kind'] = event.type === 'freeze' ? 'proposed'
         : event.type === 'sign' ? (ready ? 'ready' : 'signed')
           : event.type === 'submitted' ? 'submitted'
@@ -1057,7 +1132,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         proposalId: p.proposalId,
         vault: t.record.name ?? '',
         who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
-        needsMe: open && (ready || !owners.has(t.binding.credential as string)),
+        // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
+        needsMe: open && event.type !== 'submitted' && !p.submitted && (ready || !owners.has(t.binding.credential as string)),
       };
     } catch (error) {
       log(`vault proposal push: ${apiCode(error)}`);

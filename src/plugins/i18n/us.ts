@@ -2917,6 +2917,11 @@ export default {
   'gerovault.proposals.send.memoLabel': 'Note for the other owners (optional)',
   'gerovault.proposals.send.memoHint': 'Only the owners of this vault can read it.',
   'gerovault.proposals.send.action': 'Send to co-owners',
+  'gerovault.proposals.banner.uploadFailed': 'This proposal could not be sent to the other owners, and nothing more is sent for it. Build the transaction again and send it as a new proposal.',
+  'gerovault.proposals.banner.notSent': 'Not sent to the other owners yet: {count} parts are waiting. The proposal service cannot be reached right now. Save the transaction file to send it another way.',
+  'gerovault.proposals.banner.submittedUnseen': 'An owner reported sending this, but the network does not show the transaction. It can be signed and sent again.',
+  'gerovault.proposals.row.notSent': 'Not sent yet, {count} parts waiting',
+  'gerovault.proposals.row.uploadFailed': 'Not sent. Build it again.',
   // GeroVault slice, create flow (/vaults/create): keys gerovault.create.* only. Add new keys above the end line.
   'gerovault.create.steps.label': 'Steps to create a vault',
   'gerovault.create.steps.template': 'Template',

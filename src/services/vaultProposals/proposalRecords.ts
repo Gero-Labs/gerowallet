@@ -37,6 +37,19 @@ export interface StoredRoom {
   readonly joinedAt?: number;
   /** When the room was last read to its end (ms). */
   readonly syncedAt?: number;
+  /**
+   * What other devices did that no notification has told the user yet, whoever pulled it (a worker
+   * start, an open tab's timer, a push). A `vault_proposal` push takes these. The newest few only.
+   */
+  readonly pending?: readonly PendingEvent[];
+}
+
+export interface PendingEvent {
+  readonly proposalId: string;
+  readonly type: FrameType;
+  /** The acting owner. */
+  readonly credential: string;
+  readonly at: number;
 }
 
 export interface StoredFreeze {
@@ -104,6 +117,8 @@ export interface StoredProposal {
   readonly rejects: readonly StoredReject[];
   readonly cancelled?: { readonly credential: string; readonly at: number };
   readonly submitted?: { readonly here: boolean; readonly at: number };
+  /** gero-sync will never take this proposal's freeze or one of its chunks: the upload was given up, and the proposal must be built again. */
+  readonly uploadFailed?: boolean;
   readonly held: readonly HeldFrame[];
   /** Hex nonces of every frame of this proposal this device accepted. */
   readonly nonces: readonly string[];

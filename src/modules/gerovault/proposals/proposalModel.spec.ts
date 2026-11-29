@@ -27,7 +27,7 @@ function view(patch: Partial<ProposalView> = {}): ProposalView {
   return {
     vaultId: 'c3'.repeat(32), proposalId: 'b2'.repeat(16), status: 'open', txId: TX, expiresAt: NOW / 1000 + 3600, memo: '',
     inputs: [{ txId: 'dd'.repeat(32), index: 0 }], proposer: DANA, proposedHere: false, signed: [DANA], rejects: [], cancelled: false,
-    submitted: false, submittedHere: false, chunks: { have: 1, of: 1 }, unsent: 0, createdAt: 1, updatedAt: 1, ...patch,
+    submitted: false, submittedHere: false, chunks: { have: 1, of: 1 }, unsent: 0, uploadFailed: false, createdAt: 1, updatedAt: 1, ...patch,
   };
 }
 const row = (patch: Partial<ProposalView> = {}, chain = {}) => proposalRow(view(patch), context, NOW, chain);
@@ -64,6 +64,19 @@ describe('a proposal row', () => {
     expect(row({ submitted: true, signed: [ME, DANA] })).toMatchObject({ state: 'submitted', closed: false, needsMe: false, canSubmit: false });
     expect(row({ cancelled: true }, { confirmed: new Set([TX]) })).toMatchObject({ state: 'confirmed', closed: true });
     expect(row({}, { utxoRefs: new Set([`${'dd'.repeat(32)}#0`]) })).toMatchObject({ state: 'collecting' });
+  });
+
+  it('treats a `submitted` as a hint: after a short wait the chain decides, and the proposal is offered again', () => {
+    const unseen = { confirmed: new Set<string>(), utxoRefs: new Set([`${'dd'.repeat(32)}#0`]) };
+    expect(row({ submitted: true, submittedAt: NOW - 60_000, signed: [DANA, YUVAL] }, unseen)).toMatchObject({ state: 'submitted', canSubmit: false });
+    expect(row({ submitted: true, submittedAt: NOW - 6 * 60_000, signed: [DANA, YUVAL] }, unseen)).toMatchObject({ state: 'ready', canSubmit: true, needsMe: true });
+    expect(row({ submitted: true, submittedAt: NOW - 6 * 60_000 }, unseen)).toMatchObject({ state: 'collecting', canSign: true });
+    // The chain cannot be read: it may be there, so nothing is offered.
+    expect(row({ submitted: true, submittedAt: NOW - 6 * 60_000, signed: [DANA, YUVAL] })).toMatchObject({ state: 'submitted', canSubmit: false });
+  });
+
+  it('is not stale while it is not known whether the transaction itself spent the inputs', () => {
+    expect(row({}, { utxoRefs: new Set<string>() })).toMatchObject({ state: 'collecting', closed: false });
   });
 
   it('shows a proposal that is still arriving as receiving, with nothing to do', () => {

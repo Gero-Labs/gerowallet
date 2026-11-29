@@ -46,7 +46,8 @@ export interface ProposalClient {
   sync(walletId: number, vaultId: string): Promise<ProposalListing>;
   get(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
   propose(walletId: number, vaultId: string, input: { bundle: UnsignedTxBundle; memo: string; witnessFile?: string }): Promise<ProposalDetail>;
-  sign(walletId: number, vaultId: string, proposalId: string, password: string): Promise<ProposalDetail>;
+  /** `txId` is the transaction the approval sheet showed: the worker signs only its own copy of that one. */
+  sign(walletId: number, vaultId: string, proposalId: string, txId: string, password: string): Promise<ProposalDetail>;
   addWitness(walletId: number, vaultId: string, proposalId: string, witnessFile: string): Promise<ProposalDetail>;
   reject(walletId: number, vaultId: string, proposalId: string, reason: RejectReason): Promise<ProposalDetail>;
   cancel(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
@@ -67,7 +68,7 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     sync: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_SYNC', { walletId, vaultId }),
     get: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_GET', { walletId, vaultId, proposalId }),
     propose: (walletId, vaultId, input) => call('GEROVAULT_PROPOSAL_PROPOSE', { walletId, vaultId, bundle: input.bundle, memo: input.memo, ...(input.witnessFile ? { witnessFile: input.witnessFile } : {}) }),
-    sign: (walletId, vaultId, proposalId, password) => call('GEROVAULT_PROPOSAL_SIGN', { walletId, vaultId, proposalId, password }),
+    sign: (walletId, vaultId, proposalId, txId, password) => call('GEROVAULT_PROPOSAL_SIGN', { walletId, vaultId, proposalId, txId, password }),
     addWitness: (walletId, vaultId, proposalId, witnessFile) => call('GEROVAULT_PROPOSAL_ADD_WITNESS', { walletId, vaultId, proposalId, witnessFile }),
     reject: (walletId, vaultId, proposalId, reason) => call('GEROVAULT_PROPOSAL_REJECT', { walletId, vaultId, proposalId, reason }),
     cancel: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_CANCEL', { walletId, vaultId, proposalId }),

@@ -334,7 +334,17 @@ const banner = computed<Banner | null>(() => {
   const view = detail.value;
   if (!current || !view) return null;
   const time = view.expiresAt !== undefined ? formatter.format(new Date(view.expiresAt * 1000)) : '';
-  if (view.unsent > 0) return { key: 'gerovault.proposals.banner.sending', values: { count: view.unsent }, icon: 'mdi-cloud-upload-outline' };
+  if (view.uploadFailed) return { key: 'gerovault.proposals.banner.uploadFailed', tone: 'error', icon: 'mdi-cloud-off-outline' };
+  if (view.unsent > 0) {
+    // "It continues by itself" only when it can: not while gero-sync has rooms switched off or cannot be reached.
+    return room.value?.syncError && room.value.syncError !== 'rate_limited'
+      ? { key: 'gerovault.proposals.banner.notSent', values: { count: view.unsent }, tone: 'warning', icon: 'mdi-cloud-off-outline' }
+      : { key: 'gerovault.proposals.banner.sending', values: { count: view.unsent }, icon: 'mdi-cloud-upload-outline' };
+  }
+  // An owner said it was sent and the chain does not hold it: said so, and it can be sent again.
+  if (view.submitted && (current.state === 'ready' || current.state === 'collecting')) {
+    return { key: 'gerovault.proposals.banner.submittedUnseen', tone: 'warning', icon: 'mdi-alert-outline' };
+  }
   switch (current.state) {
     case 'receiving': return { key: 'gerovault.proposals.banner.receiving', values: { have: view.chunks.have, of: view.chunks.of }, icon: 'mdi-progress-download' };
     case 'invalid': return { key: 'gerovault.proposals.banner.invalid', values: { code: view.code ?? '' }, tone: 'error', icon: 'mdi-alert-outline' };
@@ -381,12 +391,13 @@ function clearMessages(): void {
 async function sign(password: string): Promise<void> {
   const current = ready.value;
   const id = walletId.value;
-  if (!current || id === null || busy.value || review.value?.status !== 'ready') return;
+  if (!current || id === null || busy.value || review.value?.status !== 'ready' || !review.value.txId) return;
   busy.value = 'sign';
   clearMessages();
   try {
     // Signed in the background worker, where the root key is; it posts the signature to the room.
-    detail.value = await client.sign(id, current.context.vaultId, proposalId.value, password);
+    // The request names the transaction this sheet showed; the worker signs only its own copy of that one.
+    detail.value = await client.sign(id, current.context.vaultId, proposalId.value, review.value.txId, password);
   } catch (error) {
     signError.value = describe(error);
   } finally {
@@ -453,7 +464,8 @@ async function submit(): Promise<void> {
     try {
       detail.value = await client.markSubmitted(id, current.context.vaultId, proposalId.value);
     } catch {
-      // The transaction went out; the note to the other owners is sent with the next pull.
+      // The transaction went out, but the worker did not record it, so no note was queued for the
+      // other owners: their devices learn it from the chain. What this device holds is shown again.
       await refresh(false);
     }
     void refreshChain();
