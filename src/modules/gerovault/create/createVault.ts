@@ -61,6 +61,7 @@ import {
   type VaultWarning,
 } from '@/shared/gerovault';
 import type { VaultCandidateInput, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
+import { vaultsOfRecords } from './vaultKeyGroup';
 
 // -------------------------------------------------------------------------------------------------
 // 1. Name and threshold
@@ -141,7 +142,11 @@ export function ownIndexHistory(records: readonly Pick<VaultRecord, 'ownIndex' |
   };
 }
 
-/** This wallet's index for the new vault (`indexAllocation.ts`): never 0, never one it holds. */
+/**
+ * This wallet's index for the new vault (`indexAllocation.ts`): never 0, never one it holds.
+ * `records` must hold the vaults of every record of the same CIP-1854 account key
+ * (`vaultKeyGroup.ts`), not this record's alone: those records derive the same key at each index.
+ */
 export function allocateOwnIndex(records: readonly Pick<VaultRecord, 'ownIndex' | 'status'>[]): VaultIndexAllocation {
   return nextVaultIndex(ownIndexHistory(records));
 }
@@ -538,6 +543,19 @@ export class IndexTakenError extends Error {
 }
 
 /**
+ * Save refused because another wallet record of the same recovery phrase (the same CIP-1854
+ * account key, `vaultKeyGroup.ts`) took this index since the setup began.
+ */
+export class IndexTakenElsewhereError extends Error {
+  readonly code = 'INDEX_TAKEN_ELSEWHERE';
+
+  constructor() {
+    super('A vault of another wallet with the same keys holds this index');
+    this.name = 'IndexTakenElsewhereError';
+  }
+}
+
+/**
  * Stores the vault as a candidate and accepts it with this device's verification records.
  *
  * The index is checked again against what the store holds now: another tab of this wallet may
@@ -545,15 +563,24 @@ export class IndexTakenError extends Error {
  * share this wallet's keys. A candidate left by an earlier attempt of this flow (origin `created`)
  * that failed between the two writes is accepted now; a restored or imported candidate of the
  * same vault is not taken over, and a vault already accepted is not written again.
+ *
+ * `sameKeyWalletIds` are the other records of the same CIP-1854 account key: the index is checked
+ * against their vaults too, and one whose store cannot be read refuses the save
+ * (`KEY_GROUP_UNAVAILABLE`). The same vault held there at the same index is the same keys for the
+ * same vault, so it does not refuse.
  */
 export async function saveCreatedVault(
   store: VaultStore,
   walletId: number,
   input: VaultCandidateInput,
   verifications: readonly CosignerVerification[],
+  sameKeyWalletIds: readonly number[] = [],
 ): Promise<VaultRecord> {
+  const takes = (record: Pick<VaultRecord, 'vaultId' | 'ownIndex'>) => record.vaultId !== input.vaultId && record.ownIndex === input.ownIndex;
   const held = await store.list(walletId);
-  if (held.some(record => record.vaultId !== input.vaultId && record.ownIndex === input.ownIndex)) throw new IndexTakenError();
+  if (held.some(takes)) throw new IndexTakenError();
+  const others = await vaultsOfRecords(store, sameKeyWalletIds.filter(id => id !== walletId));
+  if (others.some(takes)) throw new IndexTakenElsewhereError();
   try {
     await store.addCandidate(walletId, input);
   } catch (error) {
