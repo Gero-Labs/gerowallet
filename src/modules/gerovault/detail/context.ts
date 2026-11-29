@@ -7,6 +7,7 @@
 import { inject, type InjectionKey } from 'vue';
 import { vaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
+import { networkStore } from '@/stores/networkStore';
 import { vaultNetworkOf, type VaultChainReader, type VaultStore } from '@/modules/gerovault/contracts';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import type { VaultNetwork } from '@/shared/gerovault';
@@ -71,6 +72,27 @@ export const walletChainReader: VaultChainReaderFactory = network => {
 
 export function useVaultChainReaderFactory(): VaultChainReaderFactory {
   return inject(GEROVAULT_CHAIN_READER, null) ?? walletChainReader;
+}
+
+// -------------------------------------------------------------------------------------------------
+// The chain tick
+
+/**
+ * Something that changes with every new block: the balance and history of a vault on screen are
+ * read again when it moves. The wallet's is the tip hash Gero Sync pushes to the pages; the vault's
+ * own address is not in that subscription, so nothing else tells a page that a deposit landed.
+ */
+export type VaultChainTick = () => string | undefined;
+
+export const GEROVAULT_CHAIN_TICK: InjectionKey<VaultChainTick> = Symbol('gerovault.chainTick');
+
+const walletChainTick: VaultChainTick = () => {
+  const tip = networkStore.tip as { hash?: unknown } | null;
+  return typeof tip?.hash === 'string' ? tip.hash : undefined;
+};
+
+export function useVaultChainTick(): VaultChainTick {
+  return inject(GEROVAULT_CHAIN_TICK, null) ?? walletChainTick;
 }
 
 // -------------------------------------------------------------------------------------------------
