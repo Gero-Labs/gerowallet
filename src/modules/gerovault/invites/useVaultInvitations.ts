@@ -75,7 +75,8 @@ export function useVaultInvitations(deps: {
   const open = (i: ReceivedView) => i.state === 'open';
   const forYou = computed(() => invites.value.filter(i => open(i) && i.known));
   const requests = computed(() => invites.value.filter(i => open(i) && !i.known));
-  const toVerify = computed(() => invites.value.filter(i => (i.state === 'accepted' || i.state === 'cancelled') && i.join && !i.join.verified));
+  // A join the inviter cancelled (proven by the invitation's revoke secret) is over: it leaves the list like any ended invitation.
+  const toVerify = computed(() => invites.value.filter(i => (i.state === 'accepted' || (i.state === 'cancelled' && !i.revokedByInviter)) && i.join && !i.join.verified));
   const openSetups = computed(() => setups.value.filter(s => s.state === 'open'));
 
   function replaceSetup(next: SetupViewModel): void {

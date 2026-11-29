@@ -28,6 +28,7 @@ import {
   encodeInviteLinkPayload,
   encodeInviteLinkUrl,
   encodeRevoke,
+  encodeSetupCancel,
   encodeSetupState,
   encodeSignedAccept,
   encodeSignedInvite,
@@ -871,6 +872,8 @@ export function createInviteService(deps: InviteServiceDeps) {
       const revokeSecret = deps.random(32);
       const expiresAt = inviteExpiry(s);
       const body = inviteBody(s, null, expiresAt, revokeSecret, device.publicKey);
+      // Kept with the link (private store), as an invitation keeps its own: whoever joins through it can be told of a cancel.
+      const linkRevokeSecret = bytesToHex(revokeSecret);
       revokeSecret.fill(0);
       const sig = await material.attest(inviteSubject(body));
       const sealed = sealWithLinkKey(setupIdBytes, encodeSignedInvite(body, sig), secrets.contentKey, deps.random(24));
@@ -890,6 +893,7 @@ export function createInviteService(deps: InviteServiceDeps) {
         cap: bytesToHex(cap),
         digest: inviteSubject(body).digest,
         kind,
+        revokeSecret: linkRevokeSecret,
         expiresAt: exp,
         inviteExpiresAt: expiresAt,
         state: 'open',
@@ -988,6 +992,8 @@ export function createInviteService(deps: InviteServiceDeps) {
           via,
           receivedAt: nowMs(),
           responseId: r.responseId,
+          ...(link ? { joinTokenHash: link.joinTokenHash } : {}),
+          ...((answered?.revokeSecret ?? link?.revokeSecret) ? { revokeSecret: answered?.revokeSecret ?? link?.revokeSecret } : {}),
           device: { ed25519Pub: bytesToHex(accepted.body.device.ed25519Pub), x25519Pub: bytesToHex(accepted.body.device.x25519Pub) },
           ...(accepted.binding ? { binding: bindingHex(accepted.binding) } : {}),
         },
@@ -1102,7 +1108,7 @@ export function createInviteService(deps: InviteServiceDeps) {
         s = await register(s);
         invite = { ...(await sendInvite(s, slot.n, old.stakeCredential, material, device.publicKey, recipients, old.handle)), remindedAt: nowMs() };
         // An answer to the replaced invitation may already be with gero-sync: it still opens.
-        superseded = [...superseded, { inviteId: old.inviteId, digest: old.digest, expiresAt: old.expiresAt }];
+        superseded = [...superseded, { inviteId: old.inviteId, digest: old.digest, revokeSecret: old.revokeSecret, expiresAt: old.expiresAt }];
       }
       const fresh = (await records.setup(s.setupId)) ?? s;
       const next: StoredSetup = {
@@ -1157,6 +1163,9 @@ export function createInviteService(deps: InviteServiceDeps) {
   async function cancelSetup(input: { setupId?: unknown }) {
     return serial(async () => {
       const s = await loadSetup(input.setupId);
+      // Whoever already joined is told first, with a proof only this device can give: gero-sync revokes
+      // open invitations only, so a joined cosigner would wait for a vault that never comes.
+      if (s.registered && s.state === 'open') await advanceCancel(s);
       if (s.registered && s.state === 'open') {
         try {
           await api.deleteSetup(s.setupId);
@@ -1165,7 +1174,7 @@ export function createInviteService(deps: InviteServiceDeps) {
         }
       }
       forget(s.setupId);
-      const next: StoredSetup = { ...s, state: 'closed' };
+      const next: StoredSetup = { ...((await records.setup(s.setupId)) ?? s), state: 'closed' };
       await records.putSetup(next);
       return setupView(next);
     });
@@ -1806,6 +1815,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       inviterKeys: rawKeys(r.summary.inviterPayment, r.summary.inviterStake),
       ownDevice: { ed25519Pub: bytes(j.device.ed25519Pub), x25519Pub: bytes(j.device.x25519Pub) },
       ...(j.setupState ? { appliedSeq: j.setupState.seq } : {}),
+      revokeHash: bytes(r.summary.revokeHash),
     };
   }
 
@@ -1911,10 +1921,89 @@ export function createInviteService(deps: InviteServiceDeps) {
     }
   }
 
+  /**
+   * The inviter cancelled the setup and proved it (the revoke secret of the invitation this device
+   * accepted). The join ends as `cancelled`: its index is released and what was made towards linking
+   * this device is dropped. A vault already stored from a `final` state is kept: the setup was
+   * completed, so a later cancel of it means nothing here.
+   */
+  function cancelledJoin(r: StoredReceived, seq: number): StoredReceived {
+    const j = r.join;
+    if (!j) return r;
+    if (j.vaultId !== undefined || j.setupState?.status === 'final') return { ...r, join: { ...j, cancelledSeq: seq } };
+    const { binding: _binding, bindingSentSeq: _sent, setupState: _state, setupStateRefused: _refused, ...kept } = j;
+    void _binding; void _sent; void _state; void _refused;
+    return { ...endState(r, 'revoked'), revokeProven: true, join: { ...kept, cancelledSeq: seq } };
+  }
+
+  // The inviter's side of a cancel ---------------------------------------------------------------
+
+  /** The revoke secret of what a slot's ACCEPT answered: kept with the ACCEPT, else the slot's own invitation. */
+  function cancelSecretOf(slot: SetupSlot): string | undefined {
+    const accept = slot.accept;
+    if (!accept) return undefined;
+    return accept.revokeSecret ?? (accept.via === 'invite' && slot.invite?.state === 'accepted' ? slot.invite.revokeSecret : undefined);
+  }
+
+  /** The joined cosigners of a cancelled setup who can still be told and were not yet. */
+  function cancelTargets(s: StoredSetup): SetupSlot[] {
+    return s.slots.filter(slot => slot.accept?.responseId !== undefined && slot.accept.device !== undefined
+      && cancelSecretOf(slot) !== undefined && s.cancel?.sent[slot.accept.responseId] !== true);
+  }
+
+  /** A cancelled setup (also one cancelled before this was sent) that still owes a joined cosigner the news. */
+  function cancelPending(s: StoredSetup): boolean {
+    // Never a setup whose vault was saved: that one was completed, not cancelled.
+    return s.state === 'closed' && s.vaultId === undefined && s.registered && nowMs() < s.expiresAt && !s.cancel?.stopped && cancelTargets(s).length > 0;
+  }
+
+  /**
+   * Tells every joined cosigner of a cancelled setup, one sealed `cancelled` state each (the seq
+   * after every state sent before). Stored after each one; a failed PUT is sent again later (worker
+   * start, the daily alarm), `409 stale_seq` reads as sent, and a setup gero-sync no longer knows
+   * ends the trying. A slot whose secret this device no longer holds gets nothing. Never throws.
+   */
+  async function advanceCancel(setup: StoredSetup): Promise<StoredSetup> {
+    let s = setup;
+    if (cancelTargets(s).length === 0 || s.cancel?.stopped || nowMs() >= s.expiresAt) return s;
+    const seq = s.cancel?.seq ?? (s.relay?.seq ?? 0) + 1;
+    let sent: Record<string, true> = { ...(s.cancel?.sent ?? {}) };
+    let stopped: 'expired' | 'not_found' | undefined;
+    const setupId = bytes(s.setupId);
+    for (const slot of cancelTargets(s)) {
+      const accept = slot.accept;
+      const secret = cancelSecretOf(slot);
+      const key = accept?.device ? hexToBytes(accept.device.x25519Pub) : undefined;
+      if (!accept?.responseId || !secret || !key || !isUsableX25519Key(key)) continue;
+      try {
+        const sealed = sealForRecipients('SETUP-STATE', setupId, encodeSetupCancel({ setupId, seq, secret: bytes(secret) }), [{ slot: 0, key }], sealRandomness(1));
+        await api.putState(s.setupId, accept.responseId, { seq, ...sealed });
+        sent = { ...sent, [accept.responseId]: true };
+      } catch (error) {
+        const code = error instanceof InviteApiError ? error.code : 'error';
+        if (code === 'stale_seq') {
+          sent = { ...sent, [accept.responseId]: true };
+          continue;
+        }
+        log(`vault setup cancel: not sent to one cosigner (${code}); it is sent again later`);
+        if (code === 'rate_limited') break;
+        if (code === 'expired' || code === 'not_found') {
+          stopped = code;
+          break;
+        }
+      }
+    }
+    s = { ...s, cancel: { seq, sent, ...(stopped ? { stopped } : {}) } };
+    await records.putSetup(s);
+    return s;
+  }
+
   /** The joins whose binding exchange is not finished on this device. */
   function pendingJoin(r: StoredReceived): boolean {
     const j = r.join;
     if (!j?.device || (r.state !== 'accepted' && r.state !== 'completed' && r.state !== 'cancelled')) return false;
+    // The inviter proved it cancelled: nothing more comes for this join.
+    if (j.cancelledSeq !== undefined) return false;
     return j.setupState?.status !== 'final' || j.vaultId !== j.setupState.vaultId;
   }
 
@@ -1946,6 +2035,9 @@ export function createInviteService(deps: InviteServiceDeps) {
           refused++;
           log(`vault setup state: refused (${opened.code}${opened.field ? ` ${opened.field}` : ''})`);
           r = { ...r, join: { ...j, setupStateRefused: opened.code } };
+        } else if (opened.value.status === 'cancelled') {
+          await records.putReceived(cancelledJoin(r, opened.value.seq));
+          continue;
         } else {
           const { setupStateRefused: _dropped, ...kept } = j;
           void _dropped;
@@ -2002,6 +2094,8 @@ export function createInviteService(deps: InviteServiceDeps) {
     try {
       for (const s of await records.setups()) {
         if (relayPending(s) && s.registered) await refreshSetup({ setupId: s.setupId }).catch(() => undefined);
+        // A cancelled setup whose joined cosigners were not told yet (also one cancelled before this existed).
+        if (cancelPending(s)) await serial(async () => advanceCancel((await records.setup(s.setupId)) ?? s)).catch(() => undefined);
       }
       await syncStates();
     } catch (error) {

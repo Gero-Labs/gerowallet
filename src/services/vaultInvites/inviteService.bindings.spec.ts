@@ -561,3 +561,154 @@ describe('a vault saved with the key closed: the way back from the vault\u2019s 
     await expect(adam.service.unlockVaultLink({ walletId: ADAM, vaultId: bare.vaultId, auth: RIGHT })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });
+
+describe('a cancelled setup tells the cosigners who already joined', () => {
+  const statePuts = () => sync.calls.filter(c => c.method === 'PUT' && /\/state\//.test(c.path)).length;
+  const order = () => sync.calls.filter(c => (c.method === 'PUT' && /\/state\//.test(c.path)) || (c.method === 'DELETE' && /\/vault-setups\/[0-9a-f]{32}$/.test(c.path))).map(c => c.method);
+
+  /** Adam's 3-owner setup with Dana joined by name and one slot still open. */
+  async function oneJoined() {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 3);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    expect(invite).toMatchObject({ state: 'accepted', join: { link: 'waiting' } });
+    expect((await dana.service.holds({ walletId: DANA })).held).toHaveLength(1);
+    return { adam, dana, setup, ref: invite.ref };
+  }
+
+  it('cancel after one accept: the joined cosigner ends cancelled and its index is released', async () => {
+    const { adam, dana, setup, ref } = await oneJoined();
+    await adam.service.cancelSetup({ setupId: setup.setupId });
+    // The proof goes out before gero-sync closes the setup.
+    expect(order()).toEqual(['PUT', 'DELETE']);
+    const read = await dana.service.refreshInvites();
+    expect(read.refused).toBe(0);
+    const view = await dana.service.getReceived({ ref });
+    expect(view).toMatchObject({ state: 'cancelled', revokedByInviter: true });
+    expect(view.join?.link).toBe('waiting');
+    const holds = await dana.service.holds({ walletId: DANA });
+    expect(holds.held).toEqual([]);
+    expect(holds.released).toHaveLength(1);
+    // Nothing more is asked of gero-sync for this join, and nothing is sent twice.
+    const puts = statePuts();
+    await adam.service.syncAll();
+    await dana.service.refreshInvites();
+    expect(statePuts()).toBe(puts);
+    expect(await vaultStore.list(DANA)).toEqual([]);
+  });
+
+  it('a cancel that does not open the invitation\u2019s revoke hash is refused and counted', async () => {
+    const { adam, dana, setup, ref } = await oneJoined();
+    // As if someone without the secret (gero-sync, another device) filed the cancel.
+    const records = createInviteRecords(adam.kv);
+    const stored = await records.setup(setup.setupId) as StoredSetup;
+    const wrong = bytesToHex(fixed('not the revoke secret'));
+    await records.putSetup({ ...stored, slots: stored.slots.map(x => (x.accept ? { ...x, accept: { ...x.accept, revokeSecret: wrong }, invite: x.invite ? { ...x.invite, revokeSecret: wrong } : x.invite } : x)) });
+    await adam.service.cancelSetup({ setupId: setup.setupId });
+    const read = await dana.service.refreshInvites();
+    expect(read.refused).toBe(1);
+    expect(await dana.service.getReceived({ ref })).toMatchObject({ state: 'accepted', revokedByInviter: false });
+    expect((await dana.service.holds({ walletId: DANA })).held).toHaveLength(1);
+  });
+
+  it('a setup cancelled before this was sent is told on the next run of the inviter\u2019s worker', async () => {
+    const { adam, dana, setup, ref } = await oneJoined();
+    // The older build: the setup closed on gero-sync and on the device, nobody told.
+    const records = createInviteRecords(adam.kv);
+    const stored = await records.setup(setup.setupId) as StoredSetup;
+    // An ACCEPT stored by that build kept no secret of its own: the slot's invitation still has it.
+    await records.putSetup({ ...stored, state: 'closed', slots: stored.slots.map(x => (x.accept ? { ...x, accept: { ...x.accept, revokeSecret: undefined } } : x)) as StoredSetup['slots'] });
+    sync.setups.get(setup.setupId)!.state = 'closed';
+    await dana.service.refreshInvites();
+    expect((await dana.service.getReceived({ ref })).state).toBe('accepted');
+
+    adam.restart();
+    await adam.service.syncAll();
+    await dana.service.refreshInvites();
+    expect(await dana.service.getReceived({ ref })).toMatchObject({ state: 'cancelled', revokedByInviter: true });
+  });
+
+  it('a cosigner who joined through a link or a QR is told too', async () => {
+    for (const kind of ['link', 'qr'] as const) {
+      const adam = device(ADAM);
+      const dana = device(DANA);
+      const setup = await start(adam, 3);
+      const made = await adam.service.link({ setupId: setup.setupId, kind });
+      await dana.service.status();
+      const opened = await dana.service.openLink({ text: made.payload });
+      await dana.service.accept({ ref: opened.ref, walletId: DANA, auth: RIGHT });
+      await adam.service.refreshSetup({ setupId: setup.setupId });
+      await adam.service.cancelSetup({ setupId: setup.setupId });
+      await dana.service.refreshInvites();
+      expect(await dana.service.getReceived({ ref: opened.ref })).toMatchObject({ state: 'cancelled', revokedByInviter: true });
+      // The link's revoke secret stays in the private store, in no view.
+      const kept = (await createInviteRecords(adam.kv).setup(setup.setupId))!.links[0].revokeSecret!;
+      expect(kept).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(await adam.service.getSetup({ setupId: setup.setupId }))).not.toContain(kept);
+      await Dexie.delete(`wallet-${DANA}`);
+      clearDbCache(DANA);
+    }
+  });
+
+  it('a cancel gero-sync did not take is sent again after a worker restart, while the setup has not expired', async () => {
+    const { adam, dana, setup, ref } = await oneJoined();
+    sync.failNext = { path: /\/state\//, error: new FakeSyncError(503, 'unavailable') };
+    const view = await adam.service.cancelSetup({ setupId: setup.setupId });
+    // The setup is cancelled all the same; the news is still owed.
+    expect(view.state).toBe('closed');
+    expect(sync.setups.get(setup.setupId)!.state).toBe('closed');
+    await dana.service.refreshInvites();
+    expect((await dana.service.getReceived({ ref })).state).toBe('accepted');
+
+    adam.restart();
+    await adam.service.syncAll();
+    await dana.service.refreshInvites();
+    expect((await dana.service.getReceived({ ref })).state).toBe('cancelled');
+
+    // Past the setup's expiry nothing is sent: gero-sync refuses it, and the join ends by expiry as before.
+    const late = await oneJoined();
+    sync.failNext = { path: /\/state\//, error: new FakeSyncError(503, 'unavailable') };
+    await late.adam.service.cancelSetup({ setupId: late.setup.setupId });
+    const before = statePuts();
+    clock += 8 * 86_400_000;
+    late.adam.restart();
+    await late.adam.service.syncAll();
+    expect(statePuts()).toBe(before);
+  });
+
+  it('a cancel after the vault was stored from a final state changes nothing on the cosigner', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    const [stored] = (await dana.service.refreshInvites()).invites;
+    expect(stored.join).toMatchObject({ link: 'done', vaultId: after.relay!.vaultId });
+    await adam.service.cancelSetup({ setupId: setup.setupId });
+    // Make the cosigner look again, as a push would.
+    const records = createInviteRecords(dana.kv);
+    const row = (await records.receivedAll())[0];
+    await records.putReceived({ ...row, join: { ...row.join!, vaultId: undefined } } as never);
+    await dana.service.refreshInvites();
+    const view = await dana.service.getReceived({ ref: stored.ref });
+    expect(view.state).toBe('accepted');
+    expect(view.revokedByInviter).toBe(false);
+    expect((await vaultStore.get(DANA, after.relay!.vaultId!))?.status).toBe('accepted');
+  });
+
+  it('a setup whose vault was saved never sends a cancel', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    await saveInitiatorVault(adam, setup);
+    const puts = statePuts();
+    await adam.service.cancelSetup({ setupId: setup.setupId });
+    await adam.service.syncAll();
+    expect(statePuts()).toBe(puts);
+  });
+});

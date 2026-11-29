@@ -263,6 +263,8 @@ describe('invite vectors: device bindings and the setup state', () => {
     inviterKeys: keys('initiator'),
     ownDevice: device('cosigner'),
     ...(appliedSeq !== undefined ? { appliedSeq } : {}),
+    // The invitation the two-owner cosigner accepted: what a `cancelled` state must open.
+    ...(owners === 2 && B?.twoOwner?.cancelled ? { revokeHash: hex(B.twoOwner.cancelled.revokeHash) } : {}),
   });
   const bindingContext = {
     setupId,
@@ -300,7 +302,7 @@ describe('invite vectors: device bindings and the setup state', () => {
   it('the cosigner opens the final state of the two-owner vault', async () => {
     const opened = await openSetupStateDelivery(deliveryOf(B.twoOwner.final.seal.sealed), hex(V.deviceKeys.cosignerA.secret), cosignerOf(2));
     expect(opened.ok).toBe(true);
-    if (opened.ok) expect(opened.value.manifestCbor).toBe(B.twoOwner.final.manifestCbor);
+    if (opened.ok) expect(opened.value.status !== 'cancelled' && opened.value.manifestCbor).toBe(B.twoOwner.final.manifestCbor);
   });
 
   it('runs the three-owner exchange: bindings, a BINDING, final', async () => {
@@ -312,7 +314,17 @@ describe('invite vectors: device bindings and the setup state', () => {
     if (answer.ok) expect(answer.value.binding.ed25519Pub).toBe(B.devices.cosigner.ed25519Pub);
     const final = await openSetupStateDelivery(deliveryOf(B.threeOwner.final.seal.sealed), cosignerSecret, cosignerOf(3, 1));
     expect(final.ok && final.value.status).toBe('final');
-    if (final.ok) expect(final.value.manifest.roles.owners.every(o => o.devices.length === 1)).toBe(true);
+    if (final.ok) expect(final.value.status !== 'cancelled' && final.value.manifest.roles.owners.every(o => o.devices.length === 1)).toBe(true);
+  });
+
+  it('the cosigner takes a cancel that opens the revoke hash of the invitation it accepted', async () => {
+    const C = B.twoOwner.cancelled;
+    expect(toHex(Uint8Array.from(createHash('sha256').update(Buffer.from(hex(C.secret))).digest()))).toBe(C.revokeHash);
+    const opened = await openSetupStateDelivery(deliveryOf(C.seal.sealed), hex(V.deviceKeys.cosignerA.secret), cosignerOf(2, 1));
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(opened.value.status === 'cancelled' && toHex(opened.value.secret)).toBe(C.secret);
+    // Without the invitation's revoke hash at hand nothing is taken, and the three-owner cosigner's context has none.
+    expect(await openSetupState(hex(C.cbor), cosignerOf(3, 1))).toEqual({ ok: false, code: 'BAD_REVOKE' });
   });
 
   it('a state sealed for the cosigner does not open on another device', async () => {

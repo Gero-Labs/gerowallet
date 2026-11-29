@@ -123,6 +123,8 @@ export interface StoredInvite {
 export interface SupersededInvite {
   readonly inviteId: string;
   readonly digest: string;
+  /** Its revoke secret, hex: an ACCEPT of it may still arrive, and a cancel must be provable to that cosigner. */
+  readonly revokeSecret?: string;
   /** Unix seconds, as signed. */
   readonly expiresAt: number;
 }
@@ -142,6 +144,8 @@ export interface StoredLink {
   readonly cap: string;
   readonly digest: string;
   readonly kind: 'qr' | 'link';
+  /** The revoke secret of this link copy, hex: secret. Kept so a cosigner who joined through it can be told of a cancel. */
+  readonly revokeSecret?: string;
   /** Unix seconds. */
   readonly expiresAt: number;
   /** The link copy's own expiry (`INVITE.expiresAt`), unix seconds: an ACCEPT must predate it. */
@@ -164,6 +168,10 @@ export interface StoredAccept {
   readonly receivedAt: number;
   /** gero-sync's id of the ACCEPT: where the setup state for this cosigner is filed. */
   readonly responseId?: string;
+  /** The link the cosigner joined through (QR or copied link); absent for an invitation by name. */
+  readonly joinTokenHash?: string;
+  /** The revoke secret of the very invitation or link copy this ACCEPT answered, hex: secret. Proves a cancel to this cosigner. */
+  readonly revokeSecret?: string;
   /** The cosigner's device, from the attested ACCEPT. Absent on an ACCEPT from before devices were carried. */
   readonly device?: StoredDevice;
   /** The cosigner's checked device binding, canonical CBOR hex (from the ACCEPT, or a BINDING). */
@@ -215,6 +223,11 @@ export interface StoredSetup {
   readonly relay?: StoredRelay;
   /** BINDING responses already handled, by response id: the `receivedAt` handled. */
   readonly seenBindings?: Readonly<Record<string, number>>;
+  /**
+   * The setup was cancelled with cosigners already joined: each is told with a `cancelled` setup
+   * state (PROTOCOL 9.8). `sent` holds the ACCEPT response ids gero-sync took it for.
+   */
+  readonly cancel?: { readonly seq: number; readonly sent: Readonly<Record<string, true>>; readonly stopped?: 'expired' | 'not_found' };
 }
 
 /** The parts of a checked INVITE a screen shows, kept so the invitation reads without opening again. */
@@ -260,6 +273,8 @@ export interface ReceivedJoin {
   readonly setupState?: { readonly seq: number; readonly status: 'bindings' | 'final'; readonly vaultId: string; readonly manifest: string };
   /** A setup state arrived that did not check out (never applied): the last refusal code. */
   readonly setupStateRefused?: string;
+  /** The inviter's `cancelled` state, proven by the invitation's revoke secret: the `seq` it came with. */
+  readonly cancelledSeq?: number;
 }
 
 export type ReceivedState = 'open' | 'accepted' | 'declined' | 'revoked' | 'expired' | 'answeredElsewhere' | 'blocked' | 'cancelled' | 'completed';

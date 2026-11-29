@@ -770,6 +770,9 @@ credential this is **one approval** after the `bindings` state arrived.
 ```
 SetupState = { v: 1, kind: "setup-state", setupId: bstr 16, seq: uint (1 .. 2^31 − 1),
                status: "bindings" | "final", manifest: bstr }
+
+SetupState = { v: 1, kind: "setup-state", setupId: bstr 16, seq: uint,
+               status: "cancelled", secret: bstr 32 }                    (9.8)
 ```
 
 Sealed to that cosigner's `device.x25519Pub` (one wrap, slot 0). `manifest` is the canonical CBOR
@@ -829,6 +832,33 @@ and cannot forge one: a manifest must recompute from keys the cosigner already h
 binding is attested by its owner's vault payment key. It can replay an old state (ignored by
 `seq`) and cannot move one to another setup or cosigner (AAD and wrap bind both).
 
+### 9.8 A cancelled setup (`status: "cancelled"`)
+
+gero-sync's `DELETE /vault-setups/{setupId}` revokes **open** invitations only, and an answered one
+cannot be revoked (`already_answered`). A cosigner who joined by QR or link has no invitation row at
+all. So a cosigner who already joined would wait for a vault that never comes. The initiator tells
+them itself, through the same relay:
+
+- **Payload.** `status: "cancelled"`, `secret` = the 32-byte revoke secret of the very INVITE (the
+  mailbox invitation, the one a reminder replaced, or the link copy) that cosigner accepted, and **no
+  `manifest`**. A `cancelled` state with a manifest, or without a secret, is `BAD_FIELD`; so is a
+  `bindings` or `final` state that carries a secret.
+- **Proof.** The cosigner takes it only when the setup is the one it joined (`WRONG_SETUP`), the
+  `seq` is above the last state applied (`STALE_SEQ`), and `SHA-256(secret)` equals the `revokeHash`
+  of the invitation it accepted (`BAD_REVOKE`): the same check as a REVOKE (4.4). Only the initiator
+  holds that secret, so gero-sync cannot cancel a setup in its name. An initiator therefore keeps
+  the revoke secret of every invitation **and of every link copy** (private store), and with each
+  ACCEPT which of them it answered.
+- **Initiator.** On cancel, for every joined cosigner, one `PUT …/state/{responseId}` with the `seq`
+  after every state sent before, **before** the `DELETE` (the route also takes it on a closed setup;
+  only an expired one refuses). Retried like any state: a failed PUT is sent again later,
+  `409 stale_seq` reads as sent. A setup whose vault was saved is never cancelled this way.
+- **Cosigner.** The join ends (the client's `cancelled` state): its vault index is released, and a
+  binding or a manifest it held for the setup is dropped. A cosigner that already stored the vault
+  from a `final` state ignores a cancel: that setup was completed.
+- A cosigner whose secret the initiator no longer holds is not told; its join ends when the
+  invitation expires, as before.
+
 ---
 
 ## 10. Open questions
@@ -840,9 +870,9 @@ binding is attested by its owner's vault payment key. It can replay an old state
    no device names. Proposal: `answeredHere` only, and the UI says "on another of your devices".
 3. **Setup state relay**: **decided 29 Nov 2026** (GV-22, #1690): the light relay of section 9
    (`PUT …/state/{responseId}`, `GET /vault-setup-states`, a `binding` response). Still open, for
-   the vault rooms (GV-04, GV-05, #1673): telling cosigners that a setup was cancelled after they
-   answered, moving these payloads into the durable vault store, and bindings for a vault set up by
-   pasting keys (no invitation, so no channel).
+   the vault rooms (GV-04, GV-05, #1673): moving these payloads into the durable vault store, and
+   bindings for a vault set up by pasting keys (no invitation, so no channel). Telling a joined
+   cosigner that the setup was cancelled is 9.8.
 4. **Hardware wallets**: both attestation methods are allowed; which devices can sign an
    invitation or acceptance waits on GV-06 (#1674).
 5. **Directory change leak** (8.3): accept, or have devices rotate invite keys on a schedule
@@ -868,9 +898,10 @@ binding is attested by its owner's vault payment key. It can replay an old state
   the spec's switch shows the exact call for each).
 - `bindings` (section 9): the three devices' vault device keys; `twoOwner` (the invitation, the
   cosigner's binding with its two digests, the ACCEPT that carries it with its measured size, and
-  the `final` state sealed for the cosigner); `threeOwner` (each owner's binding, the `bindings`
-  state, the cosigner's BINDING, the `final` state, each sealed); and its own `negative` list of 17
-  inputs (targets: `accept`, `acceptThree`, `binding`, `setupState`, `setupStateTwo`).
+  the `final` state sealed for the cosigner, and the `cancelled` state with its secret and the
+  revoke hash it opens); `threeOwner` (each owner's binding, the `bindings` state, the cosigner's
+  BINDING, the `final` state, each sealed); and its own `negative` list of 23 inputs (targets:
+  `accept`, `acceptThree`, `binding`, `setupState`, `setupStateTwo`).
 
 Every secret is `BLAKE2b-256("gero-vault-invite vectors|<label>")`; the vault keys are the manifest
 specs' test participants. The spec also re-derives every sealed object from the file alone with

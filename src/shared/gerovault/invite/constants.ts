@@ -86,7 +86,7 @@ export const WRAP_COUNT: Readonly<Record<SealKind, number>> = Object.freeze({
 
 /** The setup state's sequence number: 1 to 2^31 - 1, rising with every state the initiator sends. */
 export const MAX_SETUP_SEQ = 2147483647;
-export const SETUP_STATUSES = ['bindings', 'final'] as const;
+export const SETUP_STATUSES = ['bindings', 'final', 'cancelled'] as const;
 export type SetupStatus = (typeof SETUP_STATUSES)[number];
 
 /** Vault terms an invitation may carry this round: the standard template only. */

@@ -6,6 +6,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519';
 import { attestationBy, type TestParticipant } from '../../__fixtures__/manifest';
+import { encodeCanonicalCbor } from '../../canonicalCbor';
 import { hexToBytes } from '../../cbor';
 import { OwnerDeviceBinding, bindingDeviceDigest, bindingDigest, deviceBinding, encodeManifest, encodeParticipantBinding, newManifest } from '../../manifest';
 import { InviteDevice, InviteVaultKeys, inviteVault } from '../bindings';
@@ -13,7 +14,7 @@ import { MAX_INVITE_LIFETIME_S } from '../constants';
 import { bytesToHex } from '../codec';
 import { AcceptBody, InviteBody, acceptDigest, acceptSubject, encodeSignedAccept, encodeSignedInvite, inviteDigest, inviteSubject, revokeHashOf } from '../payloads';
 import { SealRandomness, bodyAad, sealForRecipients, x25519PublicKey } from '../seal';
-import { encodeBindingMessage, encodeSetupState } from '../setupState';
+import { encodeBindingMessage, encodeSetupCancel, encodeSetupState } from '../setupState';
 
 const hex = bytesToHex;
 const NETWORK = 'cardano-preprod' as const;
@@ -62,6 +63,7 @@ export async function buildBindingVectors(input: BindingVectorInputs): Promise<R
 
   // ---- Two owners: the cosigner knows both key sets, so its binding rides in the ACCEPT -------
   const two = await inviteVault(NETWORK, 2, [rawKeys(initiator), rawKeys(cosigner)]);
+  const revokeSecret2 = fixed('two-owner invite revoke secret');
   const invite2: InviteBody = {
     network: NETWORK,
     setupId,
@@ -71,7 +73,7 @@ export async function buildBindingVectors(input: BindingVectorInputs): Promise<R
     participants: [],
     replyKey,
     vaultKeys: rawKeys(initiator),
-    revokeHash: revokeHashOf(fixed('two-owner invite revoke secret')),
+    revokeHash: revokeHashOf(revokeSecret2),
     issuedAt: now,
     expiresAt: now + MAX_INVITE_LIFETIME_S,
   };
@@ -102,6 +104,11 @@ export async function buildBindingVectors(input: BindingVectorInputs): Promise<R
   const final2 = encodeSetupState({ setupId, seq: 1, status: 'final', manifest: manifest2 });
   const final2Rnd = sealRandomness('two-owner final state', 1);
   const final2Sealed = sealForRecipients('SETUP-STATE', setupId, final2, [{ slot: 0, key: devices.cosigner.x25519Pub }], final2Rnd);
+
+  // The same setup cancelled instead: the revoke secret of the invitation the cosigner accepted, no manifest.
+  const cancel2 = encodeSetupCancel({ setupId, seq: 2, secret: revokeSecret2 });
+  const cancel2Rnd = sealRandomness('two-owner cancelled state', 1);
+  const cancel2Sealed = sealForRecipients('SETUP-STATE', setupId, cancel2, [{ slot: 0, key: devices.cosigner.x25519Pub }], cancel2Rnd);
 
   // ---- Three owners: "bindings", a BINDING, "final" ------------------------------------------
   const three = await inviteVault(NETWORK, 2, [rawKeys(initiator), rawKeys(cosigner), rawKeys(third)]);
@@ -203,6 +210,21 @@ export async function buildBindingVectors(input: BindingVectorInputs): Promise<R
     code: 'BAD_FIELD',
   });
 
+  // A cancel must open the revoke hash of the invitation that was accepted, and carry nothing else
+  // (target `setupStateTwo`: the two-owner cosigner's context, with that invitation's revokeHash).
+  const rawState = (fields: Record<string, unknown>) => encodeCanonicalCbor({ v: 1, kind: 'setup-state', setupId, seq: 2, status: 'cancelled', ...fields } as never);
+  negative.push({ target: 'setupStateTwo', name: 'cancelled with another secret', input: hex(encodeSetupCancel({ setupId, seq: 2, secret: fixed('not the revoke secret') })), code: 'BAD_REVOKE' });
+  negative.push({ target: 'setupStateTwo', name: 'cancelled without a secret', input: hex(rawState({})), code: 'BAD_FIELD' });
+  negative.push({ target: 'setupStateTwo', name: 'cancelled with a manifest', input: hex(rawState({ secret: revokeSecret2, manifest: hexToBytes(encodeManifest(manifest2)) as Uint8Array })), code: 'BAD_FIELD' });
+  negative.push({ target: 'setupStateTwo', name: 'cancelled for another setup', input: hex(encodeSetupCancel({ setupId: otherSetup, seq: 2, secret: revokeSecret2 })), code: 'WRONG_SETUP' });
+  negative.push({ target: 'setupStateTwo', name: 'cancelled, no newer than the state applied', input: hex(cancel2), appliedSeq: 2, code: 'STALE_SEQ' });
+  negative.push({
+    target: 'setupStateTwo',
+    name: 'a final state that also carries a secret',
+    input: hex(encodeCanonicalCbor({ v: 1, kind: 'setup-state', setupId, seq: 2, status: 'final', manifest: hexToBytes(encodeManifest(manifest2)) as Uint8Array, secret: revokeSecret2 } as never)),
+    code: 'BAD_FIELD',
+  });
+
   const sealOf = (kind: string, rnd: SealRandomness, sealed: unknown) => ({ kind, contentKey: hex(rnd.contentKey), nonce: hex(rnd.nonce), ephemeralSecret: hex(rnd.wraps[0].ephemeralSecret), wrapNonce: hex(rnd.wraps[0].nonce), sealed });
   const bindingJson = (b: OwnerDeviceBinding) => ({ cbor: hex(encodeParticipantBinding(b)), digest: bindingDigest(b), deviceDigest: bindingDeviceDigest(b), deviceSig: b.deviceSig, attestation: b.attestation });
   return {
@@ -232,6 +254,15 @@ export async function buildBindingVectors(input: BindingVectorInputs): Promise<R
         manifestCbor: encodeManifest(manifest2),
         cbor: hex(final2),
         seal: { ...sealOf('SETUP-STATE', final2Rnd, final2Sealed), bodyAad: hex(bodyAad('SETUP-STATE', setupId)) },
+      },
+      cancelled: {
+        seq: 2,
+        status: 'cancelled',
+        secret: hex(revokeSecret2),
+        revokeHash: hex(revokeHashOf(revokeSecret2)),
+        cbor: hex(cancel2),
+        plaintextBytes: cancel2.length,
+        seal: sealOf('SETUP-STATE', cancel2Rnd, cancel2Sealed),
       },
     },
     threeOwner: {

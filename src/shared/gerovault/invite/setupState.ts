@@ -3,6 +3,7 @@
  *
  *   BINDING      { v, kind: "binding", setupId, seq, binding }             cosigner -> initiator
  *   SETUP_STATE  { v, kind: "setup-state", setupId, seq, status, manifest } initiator -> one cosigner
+ *   SETUP_STATE  { v, kind: "setup-state", setupId, seq, status: "cancelled", secret }   (the setup was cancelled)
  *
  * `binding` and `manifest` are byte strings holding the canonical CBOR the manifest module writes
  * (`encodeParticipantBinding`, `encodeManifest`), so each has exactly one encoding and the
@@ -23,11 +24,13 @@ import {
   manifestTemplate,
 } from '../manifest';
 import { encodeCanonicalCbor } from '../canonicalCbor';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { hexToBytes } from '../cbor';
 import { InviteDevice, InviteVaultKeys, checkOwnerBinding, inviteVault } from './bindings';
 import {
   INVITE_VERSION,
   InviteNetwork,
+  KEY_BYTES,
   MAX_PLAINTEXT_BYTES,
   MAX_SETUP_SEQ,
   PAYLOAD_KIND,
@@ -45,6 +48,9 @@ export interface BindingMessage {
   readonly binding: OwnerDeviceBinding;
 }
 
+/** The states that carry a manifest. */
+export type ManifestStatus = Exclude<SetupStatus, 'cancelled'>;
+
 export interface SetupStateMessage {
   readonly setupId: Uint8Array;
   /** Rises with every state the initiator sends for this setup. */
@@ -53,10 +59,22 @@ export interface SetupStateMessage {
    * `bindings`: the manifest so far (the initiator's binding, and any cosigner's it already has);
    * each cosigner answers with its own BINDING. `final`: every owner has a binding.
    */
-  readonly status: SetupStatus;
+  readonly status: ManifestStatus;
   readonly manifest: VaultManifest;
   /** The manifest's canonical CBOR, lowercase hex, as it was received or sent. */
   readonly manifestCbor: string;
+}
+
+/**
+ * The initiator cancelled the setup after this cosigner joined. `secret` is the revoke secret of the
+ * very invitation (or link copy) the cosigner accepted: its SHA-256 is that INVITE's `revokeHash`
+ * (4.4), which only the initiator can open. No manifest: there is no vault.
+ */
+export interface SetupCancelMessage {
+  readonly setupId: Uint8Array;
+  readonly seq: number;
+  readonly status: 'cancelled';
+  readonly secret: Uint8Array;
 }
 
 function checked<T>(bytes: Uint8Array, decode: (b: Uint8Array) => InviteResult<T>): Uint8Array {
@@ -129,8 +147,16 @@ export async function openBindingMessage(
 // ---------------------------------------------------------------------------------------------
 // SETUP_STATE
 
+/** The canonical CBOR of a SETUP_STATE `cancelled`: the revoke secret, and no manifest. */
+export function encodeSetupCancel(message: { readonly setupId: Uint8Array; readonly seq: number; readonly secret: Uint8Array }): Uint8Array {
+  return checked(
+    encodeCanonicalCbor({ v: INVITE_VERSION, kind: PAYLOAD_KIND.SETUP_STATE, setupId: message.setupId, seq: message.seq, status: 'cancelled', secret: message.secret }),
+    decodeSetupState,
+  );
+}
+
 /** The canonical CBOR of a SETUP_STATE. Throws for a manifest that does not encode, or one too large. */
-export function encodeSetupState(message: { readonly setupId: Uint8Array; readonly seq: number; readonly status: SetupStatus; readonly manifest: VaultManifest }): Uint8Array {
+export function encodeSetupState(message: { readonly setupId: Uint8Array; readonly seq: number; readonly status: ManifestStatus; readonly manifest: VaultManifest }): Uint8Array {
   const manifest = hexToBytes(encodeManifest(message.manifest));
   return checked(
     encodeCanonicalCbor({ v: INVITE_VERSION, kind: PAYLOAD_KIND.SETUP_STATE, setupId: message.setupId, seq: message.seq, status: message.status, manifest }),
@@ -139,19 +165,28 @@ export function encodeSetupState(message: { readonly setupId: Uint8Array; readon
 }
 
 /** Structure of a SETUP_STATE: the envelope, and a manifest that decodes canonically (no signature check). */
-export function decodeSetupState(bytes: Uint8Array): InviteResult<SetupStateMessage> {
+export function decodeSetupState(bytes: Uint8Array): InviteResult<SetupStateMessage | SetupCancelMessage> {
   return attempt(() => {
-    const f = new Fields(decodeStrict(bytes, MAX_PLAINTEXT_BYTES['SETUP-STATE']).value, ['v', 'kind', 'setupId', 'seq', 'status', 'manifest'], [], 'state');
+    const f = new Fields(decodeStrict(bytes, MAX_PLAINTEXT_BYTES['SETUP-STATE']).value, ['v', 'kind', 'setupId', 'seq', 'status'], ['manifest', 'secret'], 'state');
     expectHeader(f, PAYLOAD_KIND.SETUP_STATE);
     const setupId = f.bytes('setupId', SETUP_ID_BYTES);
     const seq = seqOf(f);
     const status = f.text('status');
     if (!(SETUP_STATUSES as readonly string[]).includes(status)) refuse('BAD_FIELD', 'status');
+    if (status === 'cancelled') {
+      // A cancel carries the revoke secret and nothing of a vault.
+      if (f.has('manifest')) refuse('BAD_FIELD', 'manifest');
+      if (!f.has('secret')) refuse('BAD_FIELD', 'secret');
+      const secret = f.bytes('secret', KEY_BYTES);
+      requireCanonical(bytes, { v: INVITE_VERSION, kind: PAYLOAD_KIND.SETUP_STATE, setupId, seq, status, secret });
+      return { setupId, seq, status: 'cancelled' as const, secret };
+    }
+    if (f.has('secret') || !f.has('manifest')) refuse('BAD_FIELD', f.has('secret') ? 'secret' : 'manifest');
     const raw = f.boundedBytes('manifest', MAX_PLAINTEXT_BYTES['SETUP-STATE']);
     const read = decodeManifest(raw);
     if (read.ok === false) return refuse('BAD_MANIFEST', read.code);
     requireCanonical(bytes, { v: INVITE_VERSION, kind: PAYLOAD_KIND.SETUP_STATE, setupId, seq, status, manifest: raw });
-    return { setupId, seq, status: status as SetupStatus, manifest: read.manifest, manifestCbor: read.cbor };
+    return { setupId, seq, status: status as ManifestStatus, manifest: read.manifest, manifestCbor: read.cbor };
   });
 }
 
@@ -170,6 +205,8 @@ export interface SetupStateExpectation {
   readonly ownDevice: InviteDevice;
   /** The `seq` of the last state applied; absent when none was. */
   readonly appliedSeq?: number;
+  /** The `revokeHash` of the invitation this device accepted: what a `cancelled` state must open. */
+  readonly revokeHash?: Uint8Array;
 }
 
 /**
@@ -186,14 +223,24 @@ export interface SetupStateExpectation {
  *   payment key, for this vault id (`BAD_BINDING`);
  * - `bindings` only for three or more owners; `final` only when every owner has a binding, this
  *   device's own among them (`BAD_FIELD`, `BAD_MANIFEST`).
+ *
+ * A `cancelled` state is checked on the first two points, then on its secret alone: SHA-256 of it
+ * must be the `revokeHash` of the invitation this device accepted (`BAD_REVOKE`), the same proof a
+ * REVOKE gives. gero-sync holds no such secret, so it cannot cancel a setup on the initiator's behalf.
  */
-export async function openSetupState(bytes: Uint8Array, expect: SetupStateExpectation): Promise<InviteResult<SetupStateMessage>> {
+export async function openSetupState(bytes: Uint8Array, expect: SetupStateExpectation): Promise<InviteResult<SetupStateMessage | SetupCancelMessage>> {
   const decoded = decodeSetupState(bytes);
   if (decoded.ok === false) return decoded;
   return attemptAsync(async () => {
-    const { setupId, seq, status, manifest } = decoded.value;
+    const state = decoded.value;
+    const { setupId, seq, status } = state;
     if (!sameBytes(setupId, expect.setupId)) refuse('WRONG_SETUP');
     if (expect.appliedSeq !== undefined && seq <= expect.appliedSeq) refuse('STALE_SEQ');
+    if (state.status === 'cancelled') {
+      if (!expect.revokeHash || !sameBytes(sha256(state.secret), expect.revokeHash)) refuse('BAD_REVOKE');
+      return state;
+    }
+    const { manifest } = state;
     if (manifest.network !== vaultNetworkOf(expect.network)) refuse('WRONG_NETWORK');
     if (manifest.version !== 1 || manifest.prevManifestHash !== undefined) refuse('BAD_MANIFEST', 'version');
     const roles = manifest.roles;
