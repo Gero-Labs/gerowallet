@@ -126,8 +126,14 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
     alert;
   - the committee state and the lifecycle badge;
   - the `MidnightFundingBlock` that stops a deposit from this wallet (not accepted, not ready,
-    temporary, upgrade keys out of step, not verified here, first payout pending above
-    `MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT`, unknown build).
+    temporary, upgrade keys out of step, not verified here, recovery pending, first payout pending
+    above `MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT`, unknown build).
+- **A pending recovery blocks deposits** (`RECOVERY_PENDING`, decided 2026-11-29). The compiled
+  contract's `deposit` does not check for a pending recovery, and `applyRecovery` can be called by
+  anyone between its two times with no further approval; it replaces the owners, and the vault is
+  then temporary (#1748), which the gate refuses to fund anyway. The gate is closed from the
+  proposal until it is cancelled, withdrawn or can no longer apply. Payouts are not affected:
+  owners can still pay out during a pending recovery.
 - **Depends on:** contracts only.
 - **Testing:** pure functions over state fixtures.
 

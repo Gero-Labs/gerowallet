@@ -26,7 +26,9 @@
  *
  * The gate is the wallet's own: it says whether THIS wallet sends a deposit (#1747, #1748). The
  * background re-runs it on a fresh read before it builds a deposit; a view over an older read is
- * for display.
+ * for display. A pending recovery closes it (`RECOVERY_PENDING`, `vaultFunding.ts`): the contract
+ * takes a deposit whatever is pending, and anyone can apply a due recovery. It says nothing about
+ * payouts, which owners can still make.
  */
 import {
   MIDNIGHT_VAULT_CIRCUITS,
@@ -69,7 +71,7 @@ import {
   type UnixSeconds,
   type UpgradeKeyHex,
 } from '../contracts';
-import { fundingGate, type MidnightFundingCaution, type MidnightFundingGate, type MidnightFundingReason } from './vaultFunding';
+import { fundingGate, type MidnightFundingGate, type MidnightFundingReason } from './vaultFunding';
 import {
   changeTiming,
   cooldownActive,
@@ -399,7 +401,6 @@ export function midnightVaultView(input: MidnightVaultViewInput): MidnightVaultV
   const { record, now, history } = input;
   if (!isUnixSeconds(now)) throw new TypeError('now is unix seconds');
   const reasons = new Set<MidnightFundingReason>();
-  const cautions = new Set<MidnightFundingCaution>();
 
   // The record.
   if (record.status !== 'accepted') reasons.add('NOT_ACCEPTED');
@@ -455,7 +456,9 @@ export function midnightVaultView(input: MidnightVaultViewInput): MidnightVaultV
     timing: recoveryTiming(ledger.pendingRecovery.executableAfter, ledger.pendingRecovery.expiresAfter, now),
   }) : null;
   const recoveryAlert: MidnightRecoveryAlert | null = !recovery ? null : recovery.timing.phase === 'expired' ? 'expired' : 'pending';
-  if (recoveryAlert === 'pending') cautions.add('RECOVERY_PENDING');
+  // No deposit while the proposal can still apply: `deposit` does not check it, and `applyRecovery`
+  // needs nobody's approval once it is due.
+  if (recoveryAlert === 'pending') reasons.add('RECOVERY_PENDING');
 
   const balance = state && STAR.test(state.balance) ? state.balance : null;
 
@@ -504,7 +507,7 @@ export function midnightVaultView(input: MidnightVaultViewInput): MidnightVaultV
     authority,
     verifierKeys,
     firstPayoutLanded: firstPayoutLanded(record, history),
-    funding: fundingGate(reasons, cautions),
+    funding: fundingGate(reasons),
   });
 }
 
@@ -524,5 +527,5 @@ export function midnightDepositGate(view: MidnightVaultView, amount: StarAmount)
     const held = BigInt(view.balance ?? '0');
     if (held + BigInt(amount) > BigInt(MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT)) reasons.add('FIRST_PAYOUT_PENDING');
   }
-  return fundingGate(reasons, view.funding.cautions);
+  return fundingGate(reasons);
 }

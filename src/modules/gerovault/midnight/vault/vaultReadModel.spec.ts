@@ -40,9 +40,9 @@ const NIGHT = (n: number) => String(BigInt(n) * 1_000_000n);
 const upgradeKeys = OWNERS.map(owner => owner.upgrade.publicKey as string);
 
 describe('a complete vault this device verified', () => {
-  it('opens the gate with no reason, block or caution', () => {
+  it('opens the gate with no reason or block', () => {
     const v = view();
-    expect(v.funding).toEqual({ open: true, reasons: [], blocks: [], cautions: [] });
+    expect(v.funding).toEqual({ open: true, reasons: [], blocks: [] });
     expect(v.verifierKeys).toMatchObject({ complete: true, missing: [], mismatched: [], unexpected: [], missingDeferredOnly: false, clientListsBuild: true });
     expect(v.verifierKeys?.matching).toEqual([...MIDNIGHT_VAULT_CIRCUITS]);
     expect(v.authority).toMatchObject({ matchesOwners: true, drift: false, kind: 'owners', threshold: 2, clientCheck: 'owners' });
@@ -387,11 +387,25 @@ describe('pending changes and recovery, from chain state alone', () => {
     expect(v.recoveryAlert).toBe(alert);
   });
 
-  it('cautions a deposit while a recovery is pending, without blocking it', () => {
+  it('RECOVERY_PENDING: blocks a deposit while a recovery can still apply (#1748)', () => {
     const pending = view({ state: pendingRecovery(NOW + 60, NOW + 660) });
-    expect(pending.funding).toEqual({ open: true, reasons: [], blocks: [], cautions: ['RECOVERY_PENDING'] });
+    expect(pending.funding).toEqual({ open: false, reasons: ['RECOVERY_PENDING'], blocks: ['RECOVERY_PENDING'] });
+    // Anyone can apply it in this window, and one may still land while it closes.
+    expect(reasonsOf({ state: pendingRecovery(NOW - 30, NOW + 570) })).toEqual(['RECOVERY_PENDING']);
+    expect(reasonsOf({ state: pendingRecovery(NOW - 600, NOW) })).toEqual(['RECOVERY_PENDING']);
+  });
+
+  it('opens again once the recovery can no longer apply, or is gone', () => {
     const expired = view({ state: pendingRecovery(NOW - 700, NOW - 100) });
-    expect(expired.funding.cautions).toEqual([]);
+    expect(expired.recoveryAlert).toBe('expired');
+    expect(expired.funding).toEqual({ open: true, reasons: [], blocks: [] });
+    expect(view().funding.open).toBe(true);
+  });
+
+  it('a pending recovery says nothing about payouts: the vault still shows as ready, with its owners and balance', () => {
+    const v = view({ state: pendingRecovery(NOW + 60, NOW + 660) });
+    expect(v).toMatchObject({ lifecycle: 'ready', threshold: 2, balance: '50000000' });
+    expect(v.owners).toHaveLength(3);
   });
 
   it('shows no recovery and no alert when none is pending', () => {
@@ -474,11 +488,12 @@ describe('a deposit of an amount: the first-payout drill', () => {
     expect(midnightDepositGate(empty({ history: [entry(['delegatePayout']), { ...entry(['execute']), kind: 'deploy' }] }), NIGHT(11)).open).toBe(false);
   });
 
-  it('keeps every reason of the view, and its cautions', () => {
+  it('keeps every reason of the view, a pending recovery among them', () => {
     const blocked = view({ record: readyRecord({ agreedConfig: null }), state: readyState({}, { balance: '0' }) });
     expect(midnightDepositGate(blocked, NIGHT(11)).reasons).toEqual(['NOT_VERIFIED', 'FIRST_PAYOUT_PENDING']);
-    const caution = view({ state: readyState({ pendingRecovery: { ...ownerSet([OUTSIDER], 1), executableAfter: NOW + 60, expiresAfter: NOW + 660, approvedBy: [true, true, false, false, false] } }, { balance: '0' }) });
-    expect(midnightDepositGate(caution, NIGHT(1))).toEqual({ open: true, reasons: [], blocks: [], cautions: ['RECOVERY_PENDING'] });
+    const recovering = view({ state: readyState({ pendingRecovery: { ...ownerSet([OUTSIDER], 1), executableAfter: NOW + 60, expiresAfter: NOW + 660, approvedBy: [true, true, false, false, false] } }, { balance: '0' }) });
+    expect(midnightDepositGate(recovering, NIGHT(1))).toEqual({ open: false, reasons: ['RECOVERY_PENDING'], blocks: ['RECOVERY_PENDING'] });
+    expect(midnightDepositGate(recovering, NIGHT(11)).reasons).toEqual(['RECOVERY_PENDING', 'FIRST_PAYOUT_PENDING']);
   });
 
   it('a vault this wallet cannot fund stays closed for any amount', () => {

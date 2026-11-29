@@ -891,6 +891,8 @@ export function midnightVaultId(network: MidnightVaultNetwork, contractAddress: 
 /**
  * Why this wallet refuses to fund a vault (any deposit from it). Deposits above
  * `MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT` also wait for one threshold payout to have landed.
+ * `RECOVERY_PENDING`: guardians proposed new owners and the proposal can still apply; the contract
+ * would take the deposit, and anyone can apply a due recovery. Payouts are not affected.
  */
 export type MidnightFundingBlock =
   | 'NOT_ACCEPTED'
@@ -898,6 +900,7 @@ export type MidnightFundingBlock =
   | 'TEMPORARY'
   | 'UPGRADE_KEYS_OUT_OF_STEP'
   | 'NOT_VERIFIED_HERE'
+  | 'RECOVERY_PENDING'
   | 'FIRST_PAYOUT_PENDING'
   | 'UNKNOWN_BUILD';
 

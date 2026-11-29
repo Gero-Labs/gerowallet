@@ -27,6 +27,7 @@ export default {
   'gerovaultMidnight.vault.funding.reason.AUTHORITY_DRIFT': 'Las claves que pueden cambiar este contrato no coinciden con las claves y la cantidad de aprobaciones de los propietarios.',
   'gerovaultMidnight.vault.funding.reason.NOT_VERIFIED': 'No verificaste los propietarios ni la configuración de esta bóveda en este dispositivo.',
   'gerovaultMidnight.vault.funding.reason.CONFIG_CHANGED': 'Los propietarios o la configuración de esta bóveda ya no son los que verificaste en este dispositivo. Vuelve a verificarlos.',
+  'gerovaultMidnight.vault.funding.reason.RECOVERY_PENDING': 'Hay una recuperación pendiente. Si se completa, los propietarios propuestos controlarán esta bóveda y todo lo que contiene. Podrás depositar de nuevo cuando se cancele o venza.',
   'gerovaultMidnight.vault.funding.reason.FIRST_PAYOUT_PENDING': 'Hasta que los propietarios hagan un primer pago desde esta bóveda, puede guardar como máximo 10 NIGHT.',
   'gerovaultMidnight.vault.funding.block.NOT_ACCEPTED': 'No aceptada en este dispositivo',
   'gerovaultMidnight.vault.funding.block.UNKNOWN_BUILD': 'Versión del contrato no reconocida',
@@ -34,6 +35,6 @@ export default {
   'gerovaultMidnight.vault.funding.block.TEMPORARY': 'Bóveda recuperada',
   'gerovaultMidnight.vault.funding.block.UPGRADE_KEYS_OUT_OF_STEP': 'Las claves para cambiar el contrato no coinciden con los propietarios',
   'gerovaultMidnight.vault.funding.block.NOT_VERIFIED_HERE': 'No verificada en este dispositivo',
+  'gerovaultMidnight.vault.funding.block.RECOVERY_PENDING': 'Recuperación pendiente',
   'gerovaultMidnight.vault.funding.block.FIRST_PAYOUT_PENDING': 'Esperando un primer pago',
-  'gerovaultMidnight.vault.funding.caution.RECOVERY_PENDING': 'Hay una recuperación pendiente. Si se completa, los propietarios propuestos controlarán lo que deposites.',
 };

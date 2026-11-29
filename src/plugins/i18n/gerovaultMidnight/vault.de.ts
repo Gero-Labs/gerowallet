@@ -27,6 +27,7 @@ export default {
   'gerovaultMidnight.vault.funding.reason.AUTHORITY_DRIFT': 'Die Schlüssel, die diesen Vertrag ändern können, entsprechen nicht den Schlüsseln und der Anzahl der Freigaben der Eigentümer.',
   'gerovaultMidnight.vault.funding.reason.NOT_VERIFIED': 'Sie haben die Eigentümer und Einstellungen dieses Tresors auf diesem Gerät nicht überprüft.',
   'gerovaultMidnight.vault.funding.reason.CONFIG_CHANGED': 'Die Eigentümer oder Einstellungen dieses Tresors sind nicht mehr die, die Sie auf diesem Gerät überprüft haben. Überprüfen Sie sie erneut.',
+  'gerovaultMidnight.vault.funding.reason.RECOVERY_PENDING': 'Eine Wiederherstellung steht aus. Wenn sie durchgeht, verfügen die vorgeschlagenen Eigentümer über diesen Tresor und alles darin. Sie können wieder einzahlen, sobald sie abgebrochen wurde oder abgelaufen ist.',
   'gerovaultMidnight.vault.funding.reason.FIRST_PAYOUT_PENDING': 'Bis die Eigentümer eine erste Auszahlung aus diesem Tresor gemacht haben, kann er höchstens 10 NIGHT enthalten.',
   'gerovaultMidnight.vault.funding.block.NOT_ACCEPTED': 'Auf diesem Gerät nicht angenommen',
   'gerovaultMidnight.vault.funding.block.UNKNOWN_BUILD': 'Vertragsversion nicht erkannt',
@@ -34,6 +35,6 @@ export default {
   'gerovaultMidnight.vault.funding.block.TEMPORARY': 'Wiederhergestellter Tresor',
   'gerovaultMidnight.vault.funding.block.UPGRADE_KEYS_OUT_OF_STEP': 'Schlüssel für Vertragsänderungen passen nicht zu den Eigentümern',
   'gerovaultMidnight.vault.funding.block.NOT_VERIFIED_HERE': 'Auf diesem Gerät nicht überprüft',
+  'gerovaultMidnight.vault.funding.block.RECOVERY_PENDING': 'Wiederherstellung steht aus',
   'gerovaultMidnight.vault.funding.block.FIRST_PAYOUT_PENDING': 'Wartet auf eine erste Auszahlung',
-  'gerovaultMidnight.vault.funding.caution.RECOVERY_PENDING': 'Eine Wiederherstellung steht aus. Wenn sie durchgeht, verfügen die vorgeschlagenen Eigentümer über das, was Sie einzahlen.',
 };

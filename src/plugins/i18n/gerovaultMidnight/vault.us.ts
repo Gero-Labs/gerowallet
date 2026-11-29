@@ -27,6 +27,7 @@ export default {
   'gerovaultMidnight.vault.funding.reason.AUTHORITY_DRIFT': "The keys that can change this contract are not the owners' keys and approval count.",
   'gerovaultMidnight.vault.funding.reason.NOT_VERIFIED': 'You have not verified the owners and settings of this vault on this device.',
   'gerovaultMidnight.vault.funding.reason.CONFIG_CHANGED': 'The owners or settings of this vault are no longer the ones you verified on this device. Verify them again.',
+  'gerovaultMidnight.vault.funding.reason.RECOVERY_PENDING': 'A recovery is pending. If it goes through, the proposed owners control this vault and everything in it. You can deposit again once it is cancelled or has expired.',
   'gerovaultMidnight.vault.funding.reason.FIRST_PAYOUT_PENDING': 'Until the owners have made one payout from this vault, it can hold at most 10 NIGHT.',
   'gerovaultMidnight.vault.funding.block.NOT_ACCEPTED': 'Not accepted on this device',
   'gerovaultMidnight.vault.funding.block.UNKNOWN_BUILD': 'Contract version not recognized',
@@ -34,6 +35,6 @@ export default {
   'gerovaultMidnight.vault.funding.block.TEMPORARY': 'Recovered vault',
   'gerovaultMidnight.vault.funding.block.UPGRADE_KEYS_OUT_OF_STEP': 'Contract change keys out of step with the owners',
   'gerovaultMidnight.vault.funding.block.NOT_VERIFIED_HERE': 'Not verified on this device',
+  'gerovaultMidnight.vault.funding.block.RECOVERY_PENDING': 'Recovery pending',
   'gerovaultMidnight.vault.funding.block.FIRST_PAYOUT_PENDING': 'Waiting for a first payout',
-  'gerovaultMidnight.vault.funding.caution.RECOVERY_PENDING': 'A recovery is pending. If it goes through, the proposed owners control what you deposit.',
 };
