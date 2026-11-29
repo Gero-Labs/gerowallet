@@ -64,6 +64,11 @@ vi.mock('@/shared/utils/keystone', () => ({
   keystoneTxWitnessSet: vi.fn(async () => 'KEYSTONE_WIT'),
 }));
 vi.mock('@/utils/networks', () => ({ default: { resolveNetwork: vi.fn(() => ({})) } }));
+const { lendPoolCollateral } = vi.hoisted(() => ({ lendPoolCollateral: vi.fn() }));
+vi.mock('../swapCollateral', async () => ({
+  ...(await vi.importActual<typeof import('../swapCollateral')>('../swapCollateral')),
+  lendPoolCollateral: (...a: unknown[]) => lendPoolCollateral(...a),
+}));
 vi.mock('@cardano-sdk/core', async () => {
   const actual = await vi.importActual<typeof import('@cardano-sdk/core')>('@cardano-sdk/core');
   return {
@@ -83,6 +88,7 @@ import { useNativeSwapSigner } from '../useNativeSwapSigner';
 import { swapSpendBound } from '../orderSpendBound';
 import ledger from '@/shared/utils/ledger';
 import i18n from '@/plugins/i18n';
+import { utxoToCip30Hex } from '../utxoToCip30Hex';
 
 // A mainnet wallet: its payment and stake keys, and the base address it derives from them.
 const PAY = '5867c3b8e27840f556ac268b781578b14c5661fc63ee720dbeab663f';
@@ -332,6 +338,50 @@ describe('useNativeSwapSigner', () => {
       vi.mocked(ledger.txToLedger).mockClear();
       await expect(sign(withFee(1_200_000n, minswapV2Datum(THIEF)))).rejects.toMatchObject(refused(['foreignOrderRecipient']));
       expect(ledger.txToLedger).not.toHaveBeenCalled();
+    });
+  });
+
+  // A page's UTxOs come through the store broadcast: tokens as a plain object (`{}` when
+  // there are none), quantities and coins as decimal strings. `assets.size` is undefined
+  // on that shape, so the swap never offered the wallet's own collateral.
+  describe('getCollateral', () => {
+    const signerFor = () => useNativeSwapSigner({ orderBuilder: 'swapAggregator', getPassword: async () => 'pw', getPrfBytes: async () => new Uint8Array() }).signer;
+    const utxo = (index: number, value: unknown) => [{ txId: TX, index }, { address: OWN, value }] as unknown as Cardano.Utxo;
+
+    beforeEach(() => {
+      lendPoolCollateral.mockReset();
+      lendPoolCollateral.mockResolvedValue('POOL');
+    });
+
+    it('offers the smallest ADA-only UTxO of 5 ADA or more, held as a page holds it', async () => {
+      const smallest = utxo(2, { coins: '6000000', assets: {} });
+      walletState.utxos = [
+        utxo(0, { coins: '50000000', assets: { [TOKEN]: '7' } }),
+        utxo(1, { coins: '9000000', assets: {} }),
+        smallest,
+        utxo(3, { coins: '4000000', assets: {} }),
+      ];
+      expect(await signerFor().getCollateral()).toEqual([utxoToCip30Hex(smallest)]);
+      expect(lendPoolCollateral).not.toHaveBeenCalled();
+    });
+
+    it('never offers a UTxO holding a token, in either shape', async () => {
+      walletState.utxos = [
+        utxo(0, { coins: '50000000', assets: { [TOKEN]: '7' } }),
+        utxo(1, { coins: 50_000_000n, assets: new Map([[TOKEN, 7n]]) }),
+      ];
+      expect(await signerFor().getCollateral()).toEqual(['POOL']);
+    });
+
+    it('still reads the worker shape', async () => {
+      const own = utxo(0, { coins: 6_000_000n, assets: new Map() });
+      walletState.utxos = [own];
+      expect(await signerFor().getCollateral()).toEqual([utxoToCip30Hex(own)]);
+    });
+
+    it('skips a UTxO whose value cannot be read instead of failing', async () => {
+      walletState.utxos = [utxo(0, { coins: 'not a number', assets: {} }), utxo(1, { coins: '6000000', assets: { [TOKEN]: 'x' } })];
+      expect(await signerFor().getCollateral()).toEqual(['POOL']);
     });
   });
 
