@@ -57,10 +57,23 @@
         <GNote v-if="acceptFailed" tone="error" role="alert">{{ $t('gerovault.detail.candidate.acceptFailed') }}</GNote>
       </section>
 
-      <GNote v-if="funding && funding.verified === false" icon="mdi-cash-lock" role="status" data-test="vault-funding-blocked">
-        <strong>{{ $t('gerovault.detail.funding.title') }}</strong>
-        {{ $t(`gerovault.detail.funding.${funding.reason}`) }}
-      </GNote>
+      <!-- Why deposits are off, and the next step when there is one. With every cosigner checked here the
+           only gate left is the owners' linked devices, a later update: said so, with nothing to press. -->
+      <div v-if="funding && funding.verified === false" class="gerovault-vault__funding" role="status" data-test="vault-funding-blocked">
+        <GNote :icon="fundingNote.icon">
+          <strong>{{ $t(fundingNote.title) }}</strong>
+          {{ $t(fundingNote.text, fundingNote.params) }}
+        </GNote>
+        <GButton
+          v-if="fundingNote.action"
+          compact
+          tier="secondary"
+          :to="{ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } }"
+          data-test="vault-funding-owners"
+        >
+          {{ $t('gerovault.detail.funding.seeOwners') }}
+        </GButton>
+      </div>
 
       <div class="gerovault-vault__summary">
         <VaultBalancePanel
@@ -140,7 +153,20 @@ const activeTab = computed(() => gerovaultTabOf(typeof route.name === 'string' ?
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.vault');
 
 const store = useGerovaultStore();
-const { state, record, facts, funding, chain, reload, replace, walletId } = provideVaultView(vaultId);
+const { state, record, facts, funding, chain, reload, replace, walletId, checks } = provideVaultView(vaultId);
+
+/** The deposit banner: the reason as this device sees it, and the step left to take. */
+const fundingNote = computed(() => {
+  const state = funding.value;
+  const reason = state && state.verified === false ? state.reason : undefined;
+  if (reason !== 'NOT_VERIFIED') return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.title', text: `gerovault.detail.funding.${reason ?? 'NOT_VERIFIED'}`, params: {}, action: false };
+  const all = checks.value;
+  const checked = all.filter(c => c.state === 'checked').length;
+  if (all.length > 0 && checked === all.length) {
+    return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_DEVICES', params: {}, action: false };
+  }
+  return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.verifyTitle', text: 'gerovault.detail.funding.VERIFY_COSIGNERS', params: { checked, total: all.length }, action: true };
+});
 
 const candidateTextKey = computed(() => {
   switch (record.value?.origin) {
@@ -180,6 +206,15 @@ async function accept(): Promise<void> {
 </script>
 
 <style scoped>
+.gerovault-vault__funding {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+}
+.gerovault-vault__funding :deep(.g-note) {
+  flex: 1 1 320px;
+}
 .gerovault-vault {
   display: flex;
   flex-direction: column;

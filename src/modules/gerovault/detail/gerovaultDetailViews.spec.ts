@@ -7,7 +7,7 @@ import { defineComponent, h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type RouteLocationNormalized } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
-import { displayLabel } from '@/shared/gerovault';
+import { displayLabel, numberVerification } from '@/shared/gerovault';
 import type { VaultChainReader, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import GerovaultOverview from '@/modules/gerovault/views/GerovaultOverview.vue';
 import GerovaultVault from '@/modules/gerovault/views/GerovaultVault.vue';
@@ -21,7 +21,7 @@ import {
   GEROVAULT_VAULT_ROUTE,
 } from '@/modules/gerovault/gerovaultRoutes';
 import { GEROVAULT_CHAIN_READER, GEROVAULT_STORE, GEROVAULT_WALLET } from './context';
-import { historyEntries, memoryStore, mockReader, utxo, vaultFixture, type VaultFixture } from './__fixtures__/vaultFixtures';
+import { historyEntries, memoryStore, mockReader, utxo, vaultFixture, withManifest, type VaultFixture } from './__fixtures__/vaultFixtures';
 
 enableAutoUnmount(afterEach);
 
@@ -136,6 +136,28 @@ describe('vault list', () => {
 });
 
 describe('vault screen', () => {
+  // The deposit banner says what is true on this device, and offers the step there is (preprod run).
+  it('asks to verify the cosigners left, with a way to see who', async () => {
+    const record = withManifest(f.record, f.manifest);
+    const { wrapper, router } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]) });
+    const banner = wrapper.get('[data-test="vault-funding-blocked"]');
+    expect(banner.text()).toContain('gerovault.detail.funding.verifyTitle');
+    expect(banner.text()).toContain('gerovault.detail.funding.VERIFY_COSIGNERS {"checked":0,"total":2}');
+    await wrapper.get('[data-test="vault-funding-owners"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe(`/vaults/${f.id}/policy`);
+  });
+
+  it('says deposits wait for linked devices once every cosigner is verified, with nothing to press', async () => {
+    const verified = [f.people[1], f.people[2]].map(p => numberVerification(f.manifest, p.credential, 1_800_000_000));
+    const record = { ...withManifest(f.record, f.manifest), verifications: verified };
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]) });
+    const banner = wrapper.get('[data-test="vault-funding-blocked"]');
+    expect(banner.text()).toContain('gerovault.detail.funding.laterTitle');
+    expect(banner.text()).toContain('gerovault.detail.funding.LINK_DEVICES');
+    expect(wrapper.find('[data-test="vault-funding-owners"]').exists()).toBe(false);
+  });
+
   it('shows the name, threshold, address, balance without locked UTxOs, the funding banner and Spend', async () => {
     const reader = mockReader({
       utxos: [

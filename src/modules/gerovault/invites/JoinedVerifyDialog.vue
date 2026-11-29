@@ -49,7 +49,7 @@
         <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="joined-verify-problem">{{ $t(problem) }}</GNote>
 
         <div v-if="saved || !groups" class="joined-verify__actions">
-          <GButton v-if="saved" tier="primary" :to="{ name: GEROVAULT_VAULT_ROUTE, params: { vaultId: saved } }" data-test="joined-verify-open">{{ $t('gerovault.create.openVault') }}</GButton>
+          <GButton v-if="saved" tier="primary" data-test="joined-verify-open" @click="openVault()">{{ $t('gerovault.create.openVault') }}</GButton>
           <GButton v-else tier="primary" :loading="busy" :disabled="keySource === 'password' && !password" data-test="joined-verify-unlock" @click="open()">
             {{ $t('gerovault.invite.verify.showNumber') }}
           </GButton>
@@ -61,6 +61,7 @@
 
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue';
+import { useRouter } from 'vue-router';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -123,6 +124,19 @@ async function open(): Promise<void> {
   } finally {
     busy.value = false;
   }
+}
+
+const router = useRouter();
+
+/**
+ * Close, then go: the dialog lives in the kept-alive Vaults overview, so a plain link changed the
+ * page behind it and left the dialog open on top ("Open vault does nothing").
+ */
+async function openVault(): Promise<void> {
+  const vaultId = saved.value;
+  if (!vaultId) return;
+  emit('close');
+  await router.push({ name: GEROVAULT_VAULT_ROUTE, params: { vaultId } });
 }
 
 async function confirm(): Promise<void> {
