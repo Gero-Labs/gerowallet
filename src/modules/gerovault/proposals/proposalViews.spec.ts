@@ -6,7 +6,9 @@
 // its keys; text composed in script is the English message.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, ref } from 'vue';
+import { Serialization } from '@cardano-sdk/core';
+import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
@@ -15,7 +17,7 @@ import type { VaultProposalMessage } from '@/chrome/vaultProposalMessages';
 import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
 import type { VaultChainReader, VaultRecord } from '@/modules/gerovault/contracts';
-import { GEROVAULT_CHAIN_READER } from '@/modules/gerovault/detail/context';
+import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK } from '@/modules/gerovault/detail/context';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { parseWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
@@ -73,6 +75,8 @@ let room: TestRoom;
 let rooms: FakeRooms;
 let devices: HarnessDevice[];
 let reader: VaultChainReader;
+/** The chain tip the pages watch; a test moves it to stand for a new block. */
+const chainTip = ref('tip-0');
 let submitted: string[];
 let base: string;
 
@@ -122,6 +126,7 @@ function provide(d: HarnessDevice) {
     [GEROVAULT_PROPOSAL_CLIENT as symbol]: clientOf(d),
     [VAULT_CHAIN_READER_KEY as symbol]: () => reader,
     [GEROVAULT_CHAIN_READER as symbol]: () => reader,
+    [GEROVAULT_CHAIN_TICK as symbol]: () => chainTip.value,
   };
 }
 
@@ -267,6 +272,27 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(after.get(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-state"]`).text()).toBe('gerovault.proposals.state.submitted');
     expect(after.get('[data-test="proposals-filter-needsMe"]').text()).toContain('0');
   });
+
+  it('turns an open proposal page to Confirmed once a new block holds the transaction, without a reload', async () => {
+    const adam = await proposeFromSpend();
+    adam.wrapper.unmount();
+    const dana = await openAs(1, `/vaults/${room.id}/proposal/${adam.proposalId}`);
+    await signWith(dana.wrapper, RIGHT);
+    await dana.wrapper.get('[data-test="submit-proposal"]').trigger('click');
+    await settle();
+    expect(dana.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.submitted');
+
+    // The transaction lands: the chain now serves it, and the tip moves. Nothing else happens on the page.
+    const sent = submitted[0];
+    const sentId = String(Serialization.Transaction.fromCbor(sent as Serialization.TxCBOR).getId());
+    vi.mocked(reader.txCbor).mockImplementation(async (ids: string[]) => new Map(ids.includes(sentId) ? [[sentId, sent]] : []));
+    chainTip.value = `tip-${Date.now()}`;
+    await new Promise(resolve => setTimeout(resolve, TIP_SETTLE_MS + 100));
+    await settle();
+    expect(dana.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.confirmed');
+    expect(dana.wrapper.get('[data-test="proposal-banner"]').classes()).toContain('g-note--success');
+    dana.wrapper.unmount();
+  }, 20_000);
 
   it('rejects with a reason the proposer sees, which does not stop the proposal', async () => {
     const adam = await proposeFromSpend('');

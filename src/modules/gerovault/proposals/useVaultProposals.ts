@@ -11,7 +11,8 @@ import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
 import { reviewBundle } from '@/modules/gerovault/spend/review';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
-import { useVaultChainReaderFactory } from '@/modules/gerovault/detail/context';
+import { useVaultChainReaderFactory, useVaultChainTick } from '@/modules/gerovault/detail/context';
+import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
 import { notifyInboxStore, type NotifyInboxItem } from '@/stores/notifyInboxStore';
 import { useProposalClient, type ProposalListing, type ProposalView, type RoomView } from './proposalClient';
@@ -20,6 +21,8 @@ import { proposalRow, rowSummary, summarySlot, type ProposalRow, type RowSummary
 /** How often an open inbox pulls its room without a push, and while one of its own uploads is still going. */
 export const PROPOSAL_POLL_MS = 60_000;
 export const PROPOSAL_UPLOAD_POLL_MS = 15_000;
+/** A proposal sent and not seen on chain yet: how often the chain is asked again. */
+export const SUBMITTED_CHAIN_POLL_MS = 15_000;
 /** Rows whose bundle is fetched and reviewed for the "what leaves" line. */
 const MAX_SUMMARIES = 40;
 
@@ -174,8 +177,14 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   if (options.timers !== false) {
     const uploading = computed(() => (listing.value?.proposals ?? []).some(p => p.unsent > 0));
     let last = now();
+    let lastChainCheck = now();
     const timer = setInterval(() => {
       nowMs.value = now();
+      // Sent and not seen on chain yet: ask the chain again every 15 seconds, apart from the room's pace.
+      if (listing.value && rows.value.some(r => r.state === 'submitted') && now() - lastChainCheck >= SUBMITTED_CHAIN_POLL_MS) {
+        lastChainCheck = now();
+        void lookUpConfirmed(listing.value.proposals, generation);
+      }
       const due = uploading.value ? PROPOSAL_UPLOAD_POLL_MS : PROPOSAL_POLL_MS;
       if (now() - last >= due && room.value?.available) {
         last = now();
@@ -184,6 +193,19 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     }, 5000);
     if (getCurrentScope()) onScopeDispose(() => clearInterval(timer));
   }
+
+  // A new block: ask the chain again a moment later, whatever the room did.
+  const chainTick = useVaultChainTick();
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  watch(chainTick, (next, previous) => {
+    if (!next || next === previous || previous === undefined) return;
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      settle = undefined;
+      if (listing.value) void lookUpConfirmed(listing.value.proposals, generation);
+    }, TIP_SETTLE_MS);
+  });
+  if (getCurrentScope()) onScopeDispose(() => clearTimeout(settle));
 
   return { state, syncing, room, rows, summaries, context, refresh, reload: load };
 }

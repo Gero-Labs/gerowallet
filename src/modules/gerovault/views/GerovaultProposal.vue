@@ -192,7 +192,9 @@ import {
   suggestedRejectReason,
   type VaultChainFacts,
 } from '@/modules/gerovault/proposals/proposalModel';
-import { PROPOSAL_POLL_MS, PROPOSAL_UPLOAD_POLL_MS, useProposalPush } from '@/modules/gerovault/proposals/useVaultProposals';
+import { PROPOSAL_POLL_MS, PROPOSAL_UPLOAD_POLL_MS, SUBMITTED_CHAIN_POLL_MS, useProposalPush } from '@/modules/gerovault/proposals/useVaultProposals';
+import { useVaultChainTick } from '@/modules/gerovault/detail/context';
+import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 
 defineOptions({ name: 'GerovaultProposal' });
 
@@ -288,10 +290,14 @@ async function refreshCollection(): Promise<void> {
 
 // The chain: are the inputs still in the vault, is the transaction on chain ------------------------
 const chain = shallowRef<VaultChainFacts>({});
+let chainGeneration = 0;
+let lastChainCheck = 0;
 async function refreshChain(): Promise<void> {
   const current = ready.value;
   const txId = detail.value?.txId;
   if (!current) return;
+  const mine = ++chainGeneration;
+  lastChainCheck = Date.now();
   const facts: { utxoRefs?: ReadonlySet<string>; confirmed?: ReadonlySet<string> } = {};
   try {
     const utxos = await current.reader.utxos(current.context.baseAddress);
@@ -307,6 +313,8 @@ async function refreshChain(): Promise<void> {
       // Not known.
     }
   }
+  // An older read that answers late does not replace a newer one.
+  if (mine !== chainGeneration) return;
   chain.value = facts;
 }
 
@@ -330,7 +338,7 @@ function ownerName(credential: string): string {
 }
 const proposerName = computed(() => (detail.value?.proposer ? ownerName(detail.value.proposer) : ''));
 
-interface Banner { key: string; values?: Record<string, unknown>; tone?: 'warning' | 'error'; icon: string; explorer?: boolean }
+interface Banner { key: string; values?: Record<string, unknown>; tone?: 'warning' | 'error' | 'success'; icon: string; explorer?: boolean }
 const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const banner = computed<Banner | null>(() => {
   const current = row.value;
@@ -356,7 +364,7 @@ const banner = computed<Banner | null>(() => {
     case 'expired': return { key: 'gerovault.proposals.banner.expired', values: { time }, icon: 'mdi-timer-off-outline' };
     case 'stale': return { key: 'gerovault.proposals.banner.stale', icon: 'mdi-timer-off-outline' };
     case 'submitted': return { key: 'gerovault.proposals.banner.submitted', icon: 'mdi-timer-sand' };
-    case 'confirmed': return { key: 'gerovault.proposals.banner.confirmed', icon: 'mdi-check-circle-outline', explorer: true };
+    case 'confirmed': return { key: 'gerovault.proposals.banner.confirmed', tone: 'success', icon: 'mdi-check-circle-outline', explorer: true };
     case 'ready': return { key: 'gerovault.proposals.banner.ready', icon: 'mdi-check-circle-outline' };
     default: return null;
   }
@@ -548,13 +556,24 @@ useProposalPush(() => { void refresh(); });
 let lastPull = Date.now();
 const timer = setInterval(() => {
   nowMs.value = Date.now();
+  // Sent and not seen on chain yet: look again every 15 seconds, apart from the room's own pace.
+  if (row.value?.state === 'submitted' && Date.now() - lastChainCheck >= SUBMITTED_CHAIN_POLL_MS) void refreshChain();
   const due = (detail.value?.unsent ?? 0) > 0 ? PROPOSAL_UPLOAD_POLL_MS : PROPOSAL_POLL_MS;
   if (phase.value === 'ready' && busy.value === null && Date.now() - lastPull >= due) {
     lastPull = Date.now();
     void refresh();
   }
 }, 5000);
-if (getCurrentScope()) onScopeDispose(() => clearInterval(timer));
+// A new block: read the chain again a moment later (Nexus indexes it a little after the tip moves),
+// whatever the room did. The vault's address is not in the wallet's own Gero Sync subscription.
+const chainTick = useVaultChainTick();
+let settle: ReturnType<typeof setTimeout> | undefined;
+watch(chainTick, (next, previous) => {
+  if (!next || next === previous || previous === undefined) return;
+  clearTimeout(settle);
+  settle = setTimeout(() => { settle = undefined; void refreshChain(); }, TIP_SETTLE_MS);
+});
+if (getCurrentScope()) onScopeDispose(() => { clearInterval(timer); clearTimeout(settle); });
 </script>
 
 <style scoped>
