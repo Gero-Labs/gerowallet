@@ -89,7 +89,7 @@
     </template>
 
     <GNote v-if="reminded" icon="mdi-check" role="status" data-test="invite-reminded">{{ $t('gerovault.invite.card.reminded') }}</GNote>
-    <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="invite-problem">{{ $t(inviteProblemKey(problem.code)) }}</GNote>
+    <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="invite-problem">{{ $t(problemLine.key, problemLine.params ?? {}) }}</GNote>
 
     <dl v-if="details && slot?.accept" class="gvc-facts t-caption" data-test="invite-details">
       <dt>{{ $t('gerovault.invite.card.stakeCredential') }}</dt>
@@ -113,7 +113,7 @@ import type { CreateVaultFlow, DraftRow } from '@/modules/gerovault/create/useCr
 import { fingerprint } from '@/modules/gerovault/create/createVault';
 import type { InviteClient } from './inviteClient';
 import { timeAgo, timeLeft, type RelativeTime } from './inviteTime';
-import { RESOLVE_PROBLEM_KEYS, inviteProblemKey } from './messages';
+import { RESOLVE_PROBLEM_KEYS, inviteProblemMessage } from './messages';
 
 export interface InviteContact {
   readonly name: string;
@@ -148,6 +148,7 @@ const problem = computed(() => {
   const p = props.flow.inviteProblem.value;
   return p && p.n === props.n ? p : null;
 });
+const problemLine = computed(() => (problem.value ? inviteProblemMessage(problem.value, props.now) : { key: '' }));
 
 // The reminder for this slot went out (the same line whether or not a device will get it).
 const reminded = computed(() => props.flow.reminded?.value?.n === props.n && slot.value?.status === 'waiting');

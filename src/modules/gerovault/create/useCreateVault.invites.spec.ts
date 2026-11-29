@@ -170,4 +170,63 @@ describe('create by invitation', () => {
     const { flow } = start({ status: vi.fn(async () => { throw new InviteClientError('UNAVAILABLE'); }) });
     await vi.waitFor(() => expect(flow.inviteMode.value).toBe('off'));
   });
+
+  it('fixes the terms once an invitation went out, and "Change terms" cancels the setup and frees them', async () => {
+    const { flow, client } = start({ cancelSetup: vi.fn(async () => setupView({ state: 'closed' })) });
+    await vi.waitFor(() => expect(flow.inviteMode.value).toBe('on'));
+    flow.setOwners(3);
+    flow.setThreshold(2);
+    flow.template.acknowledged = true;
+    flow.goToCosigners();
+    await flow.unlock('secret');
+    expect(flow.termsLocked.value).toBe(false);
+    const invited: SlotView = { n: 0, status: 'waiting', verified: false, invite: { inviteId: 'cc'.repeat(16), stakeCredential: '11'.repeat(28), sentAt: 1, expiresAt: 9e12 } };
+    flow.setup.value = setupView({ walletId: flow.setup.value!.walletId, owners: 3, threshold: 2 }, [invited, { n: 1, status: 'empty', verified: false }]);
+    expect(flow.termsLocked.value).toBe(true);
+    // Back on the template, the counts no longer move.
+    flow.back();
+    expect(flow.step.value).toBe('template');
+    flow.setOwners(2);
+    flow.setThreshold(3);
+    expect([flow.template.owners, flow.template.threshold]).toEqual([3, 2]);
+    // "Change terms": the setup ends, the template is free, and Next starts a new setup.
+    expect(await flow.restartWithNewTerms()).toBe(true);
+    expect(client.cancelSetup).toHaveBeenCalledWith(SETUP);
+    expect(flow.setup.value).toBeNull();
+    expect(flow.own.value).toBeNull();
+    expect(flow.termsLocked.value).toBe(false);
+    flow.setOwners(2);
+    expect(flow.template.owners).toBe(2);
+    flow.template.acknowledged = true;
+    flow.goToCosigners();
+    await flow.unlock('secret');
+    expect(client.startSetup).toHaveBeenLastCalledWith(expect.objectContaining({ owners: 2, threshold: 2 }), { password: 'secret' });
+  });
+
+  it('fixes the terms once a QR or a link was made, even before anyone joined', async () => {
+    const { flow } = start({});
+    await vi.waitFor(() => expect(flow.inviteMode.value).toBe('on'));
+    flow.setOwners(2);
+    flow.setThreshold(2);
+    flow.template.acknowledged = true;
+    flow.goToCosigners();
+    await flow.unlock('secret');
+    flow.setup.value = setupView({ walletId: flow.setup.value!.walletId, links: [{ joinTokenHash: 'dd'.repeat(32), kind: 'qr', expiresAt: 9e12, state: 'open' }] });
+    expect(flow.termsLocked.value).toBe(true);
+  });
+
+  it('keeps the setup when "Change terms" could not cancel it', async () => {
+    const { flow } = start({ cancelSetup: vi.fn(async () => { throw new InviteClientError('SERVER'); }) });
+    await vi.waitFor(() => expect(flow.inviteMode.value).toBe('on'));
+    flow.setOwners(2);
+    flow.setThreshold(2);
+    flow.template.acknowledged = true;
+    flow.goToCosigners();
+    await flow.unlock('secret');
+    const linked = setupView({ walletId: flow.setup.value!.walletId, links: [{ joinTokenHash: 'dd'.repeat(32), kind: 'link', expiresAt: 9e12, state: 'open' }] });
+    flow.setup.value = linked;
+    expect(await flow.restartWithNewTerms()).toBe(false);
+    expect(flow.setup.value).toBe(linked);
+    expect(flow.termsLocked.value).toBe(true);
+  });
 });

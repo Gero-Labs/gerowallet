@@ -33,7 +33,13 @@ export type InviteRefusalCode =
   | 'WRONG_INVITE'
   | 'WRONG_RECIPIENT'
   | 'DECRYPT_FAILED'
-  | 'BAD_REVOKE';
+  | 'BAD_REVOKE'
+  /** A device binding that does not check out (the detail says which rule). */
+  | 'BAD_BINDING'
+  /** A setup state whose manifest is not this setup's vault (the detail says which rule). */
+  | 'BAD_MANIFEST'
+  /** A setup state no newer than the one already applied. */
+  | 'STALE_SEQ';
 
 export type InviteResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: InviteRefusalCode; readonly field?: string };
 

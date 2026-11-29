@@ -4,7 +4,7 @@
  * storage. Times are unix seconds and come in as arguments.
  *
  *   INVITE  { body: InviteBody, sig: { method, proof } }   sig: the inviter's vault payment key
- *   ACCEPT  { body: AcceptBody, sig: { method, proof }, mac? } sig: the cosigner's vault payment key
+ *   ACCEPT  { body: AcceptBody, sig: { method, proof }, mac?, binding? } sig: the cosigner's vault payment key
  *   DECLINE { v, kind: "decline", setupId, invite }        no signature, nothing about the wallet
  *   REVOKE  { v, kind: "revoke", setupId, secret, revokedAt } not encrypted; the secret opens revokeHash
  *
@@ -19,6 +19,7 @@ import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { ATTESTATION_METHOD, AttestedDigest, MAX_ATTESTATION_BYTES, OwnerAttestation, isUsableEd25519Key, verifyAttestation } from '../attestation';
 import { CborValue } from '../cbor';
+import { MAX_BINDING_BYTES, OwnerDeviceBinding, decodeParticipantBinding, encodeParticipantBinding } from '../manifest';
 import { CborWritable, CborWritableMap, encodeCanonicalCbor } from '../canonicalCbor';
 import { writeLabel } from '../labels';
 import {
@@ -43,6 +44,7 @@ import {
   SETUP_ID_BYTES,
   vaultNetworkOf,
 } from './constants';
+import { InviteDevice, InviteVaultKeys, checkOwnerBinding, inviteVault } from './bindings';
 import {
   Fields,
   InviteResult,
@@ -59,11 +61,7 @@ import {
   sameBytes,
 } from './codec';
 
-/** A vault's two raw Ed25519 public keys (32 bytes each), never an extended key. */
-export interface InviteVaultKeys {
-  readonly payment: Uint8Array;
-  readonly stake: Uint8Array;
-}
+export type { InviteDevice, InviteVaultKeys } from './bindings';
 
 export interface InviteParticipant {
   readonly label: string;
@@ -105,6 +103,11 @@ export interface AcceptBody {
   /** The accepting wallet's stake credential, so the initiator can keep the cosigner as a contact. */
   readonly stakeCredential: Uint8Array;
   readonly vaultKeys: InviteVaultKeys;
+  /**
+   * The accepting device: its vault device key, and its invite key, where the initiator seals the
+   * setup state for this cosigner. Inside the attested body, so a relay cannot swap either.
+   */
+  readonly device: InviteDevice;
   readonly acceptedAt: number;
 }
 
@@ -113,6 +116,11 @@ export interface SignedAccept {
   readonly sig: OwnerAttestation;
   /** HMAC-SHA256 under the link's MAC key; present exactly when the cosigner joined by QR or link. */
   readonly mac?: Uint8Array;
+  /**
+   * The cosigner's device binding for the vault id it computed: present exactly when the invitation
+   * says the vault has two owners (the cosigner then knows every key). Checked by `openSignedAccept`.
+   */
+  readonly binding?: OwnerDeviceBinding;
   readonly digest: string;
 }
 
@@ -182,6 +190,7 @@ function acceptBodyValue(body: AcceptBody, label: LabelRule = writeLabel): CborW
     label: label(body.label),
     stakeCredential: body.stakeCredential,
     vaultKeys: vaultKeysCbor(body.vaultKeys),
+    device: { ed25519Pub: body.device.ed25519Pub, x25519Pub: body.device.x25519Pub },
     acceptedAt: body.acceptedAt,
   };
 }
@@ -234,10 +243,15 @@ export function acceptMac(macKey: Uint8Array, digest: string): Uint8Array {
   return hmac(sha256, macKey, concatBytes(ascii(ACCEPT_MAC_TAG), d));
 }
 
-/** The signed ACCEPT: `{ body, sig }`, plus `mac` when the cosigner joined by QR or link. */
-export function encodeSignedAccept(body: AcceptBody, sig: OwnerAttestation, mac?: Uint8Array): Uint8Array {
+/**
+ * The signed ACCEPT: `{ body, sig }`, plus `mac` when the cosigner joined by QR or link, plus
+ * `binding` (the canonical CBOR of the cosigner's device binding, as a byte string) for a
+ * two-owner vault.
+ */
+export function encodeSignedAccept(body: AcceptBody, sig: OwnerAttestation, mac?: Uint8Array, binding?: OwnerDeviceBinding): Uint8Array {
   const value: Record<string, CborWritable> = { body: acceptBodyValue(body), sig: attestationCbor(sig) };
   if (mac !== undefined) value['mac'] = mac;
+  if (binding !== undefined) value['binding'] = encodeParticipantBinding(binding);
   return checked(encodeCanonicalCbor(value), decodeSignedAccept);
 }
 
@@ -330,8 +344,13 @@ function readInviteBody(value: CborValue): InviteBody {
 }
 
 function readAcceptBody(value: CborValue): AcceptBody {
-  const f = new Fields(value, ['v', 'kind', 'network', 'setupId', 'invite', 'label', 'stakeCredential', 'vaultKeys', 'acceptedAt'], [], 'body');
+  const f = new Fields(value, ['v', 'kind', 'network', 'setupId', 'invite', 'label', 'stakeCredential', 'vaultKeys', 'device', 'acceptedAt'], [], 'body');
   expectHeader(f, PAYLOAD_KIND.ACCEPT);
+  const d = f.record('device', ['ed25519Pub', 'x25519Pub']);
+  const ed25519Pub = d.bytes('ed25519Pub', KEY_BYTES);
+  if (!isUsableEd25519Key(bytesToHex(ed25519Pub))) refuse('BAD_KEY', 'body.device.ed25519Pub');
+  const x25519Pub = d.x25519('x25519Pub');
+  if (sameBytes(ed25519Pub, x25519Pub)) refuse('BAD_KEY', 'body.device');
   return {
     network: f.network('network'),
     setupId: f.bytes('setupId', SETUP_ID_BYTES),
@@ -339,6 +358,7 @@ function readAcceptBody(value: CborValue): AcceptBody {
     label: f.label('label'),
     stakeCredential: f.bytes('stakeCredential', CREDENTIAL_BYTES),
     vaultKeys: readVaultKeys(f, 'vaultKeys'),
+    device: { ed25519Pub, x25519Pub },
     acceptedAt: f.uint('acceptedAt'),
   };
 }
@@ -360,13 +380,19 @@ export function decodeSignedInvite(bytes: Uint8Array): InviteResult<SignedInvite
 export function decodeSignedAccept(bytes: Uint8Array): InviteResult<SignedAccept> {
   return attempt(() => {
     const item = decodeStrict(bytes, MAX_PLAINTEXT_BYTES.ACCEPT);
-    const f = new Fields(item.value, ['body', 'sig'], ['mac'], 'accept');
+    const f = new Fields(item.value, ['body', 'sig'], ['mac', 'binding'], 'accept');
     const body = readAcceptBody(f.raw('body'));
     const sig = readAttestation(f.raw('sig'));
     const bodyValue = acceptBodyValue(body, asRead);
     const out: { -readonly [K in keyof SignedAccept]: SignedAccept[K] } = { body, sig, digest: taggedDigest(ACCEPT_DIGEST_TAG, encodeCanonicalCbor(bodyValue)) };
     const value: Record<string, CborWritable> = { body: bodyValue, sig: attestationCbor(sig) };
     if (f.has('mac')) out.mac = value['mac'] = f.bytes('mac', 32);
+    if (f.has('binding')) {
+      // One binding, one encoding: the bytes must be the canonical CBOR of the binding they hold.
+      const raw = f.boundedBytes('binding', MAX_BINDING_BYTES);
+      out.binding = decodeParticipantBinding(raw) ?? refuse('BAD_BINDING', 'encoding');
+      value['binding'] = raw;
+    }
     requireCanonical(bytes, value);
     return out;
   });
@@ -430,17 +456,27 @@ export async function openSignedInvite(
  * A signed ACCEPT the initiator may use: canonical, for this setup, network and invitation, signed
  * by the vault payment key it carries, accepted before the invitation expired and not dated ahead
  * of `now`. With `macKey` (the response came through a QR or link) the MAC must verify; without
- * it, no MAC may be present.
+ * it, no MAC may be present. `vault` is the invitation's terms and the inviter's vault keys: for a
+ * two-owner vault the ACCEPT must carry the cosigner's device binding, for the vault id those two
+ * key sets give, with the device and vault keys of this very ACCEPT, signed and attested; for any
+ * other vault it must carry none (nobody can compute the vault id yet).
  */
 export async function openSignedAccept(
   bytes: Uint8Array,
   now: number,
-  expect: { readonly setupId: Uint8Array; readonly network: InviteNetwork; readonly inviteDigest: string; readonly inviteExpiresAt: number; readonly macKey?: Uint8Array },
+  expect: {
+    readonly setupId: Uint8Array;
+    readonly network: InviteNetwork;
+    readonly inviteDigest: string;
+    readonly inviteExpiresAt: number;
+    readonly macKey?: Uint8Array;
+    readonly vault: { readonly owners: number; readonly threshold: number; readonly inviterKeys: InviteVaultKeys };
+  },
 ): Promise<InviteResult<SignedAccept>> {
   const decoded = decodeSignedAccept(bytes);
   if (decoded.ok === false) return decoded;
   return attemptAsync(async () => {
-    const { body, sig, mac, digest } = decoded.value;
+    const { body, sig, mac, binding, digest } = decoded.value;
     if (!sameBytes(body.setupId, expect.setupId)) refuse('WRONG_SETUP');
     if (body.network !== expect.network) refuse('WRONG_NETWORK');
     if (bytesToHex(body.invite) !== expect.inviteDigest) refuse('WRONG_INVITE');
@@ -453,6 +489,18 @@ export async function openSignedAccept(
     }
     const check = await verifyAttestation(sig, vaultPaymentCredential(body.vaultKeys), { kind: 'inviteAccept', digest, network: vaultNetworkOf(body.network) });
     if (check.ok === false) refuse('BAD_SIGNATURE', check.code);
+    if ((expect.vault.owners === 2) !== (binding !== undefined)) refuse('BAD_BINDING', 'presence');
+    if (binding) {
+      let vaultId: string;
+      try {
+        vaultId = (await inviteVault(body.network, expect.vault.threshold, [expect.vault.inviterKeys, body.vaultKeys])).vaultId;
+      } catch {
+        // The cosigner's keys repeat the inviter's, or the terms are outside the template.
+        return refuse('BAD_BINDING', 'vault');
+      }
+      const bound = await checkOwnerBinding(binding, { vaultId, network: vaultNetworkOf(body.network), vaultKeys: body.vaultKeys, device: body.device });
+      if (bound.ok === false) refuse(bound.code, bound.field);
+    }
     return decoded.value;
   });
 }

@@ -7,11 +7,12 @@
 import { inject, type InjectionKey } from 'vue';
 import { vaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
+import { networkStore } from '@/stores/networkStore';
 import { vaultNetworkOf, type VaultChainReader, type VaultStore } from '@/modules/gerovault/contracts';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { walletRoleKeysSource, type RoleKeysWallet, type VaultRoleKeysSource } from './roleKeys';
-import { noFundingVerifier, type FundingVerifier } from './verification';
+import { askAgain, type FundingVerifier, type VaultLinkingReader } from './verification';
 
 // -------------------------------------------------------------------------------------------------
 // The vault store
@@ -74,6 +75,27 @@ export function useVaultChainReaderFactory(): VaultChainReaderFactory {
 }
 
 // -------------------------------------------------------------------------------------------------
+// The chain tick
+
+/**
+ * Something that changes with every new block: the balance and history of a vault on screen are
+ * read again when it moves. The wallet's is the tip hash Gero Sync pushes to the pages; the vault's
+ * own address is not in that subscription, so nothing else tells a page that a deposit landed.
+ */
+export type VaultChainTick = () => string | undefined;
+
+export const GEROVAULT_CHAIN_TICK: InjectionKey<VaultChainTick> = Symbol('gerovault.chainTick');
+
+const walletChainTick: VaultChainTick = () => {
+  const tip = networkStore.tip as { hash?: unknown } | null;
+  return typeof tip?.hash === 'string' ? tip.hash : undefined;
+};
+
+export function useVaultChainTick(): VaultChainTick {
+  return inject(GEROVAULT_CHAIN_TICK, null) ?? walletChainTick;
+}
+
+// -------------------------------------------------------------------------------------------------
 // The wallet's own role keys
 
 export { RoleKeysError, unavailableRoleKeysSource, walletRoleKeysSource } from './roleKeys';
@@ -93,6 +115,43 @@ export function useVaultRoleKeysSource(): VaultRoleKeysSource {
 
 export const GEROVAULT_FUNDING_VERIFIER: InjectionKey<FundingVerifier> = Symbol('gerovault.fundingVerifier');
 
+/**
+ * The wallet's own verifier: the background runs `fundingVerified(manifest, ack, records)` on the
+ * stored vault of the logged-in wallet, with this device's acknowledgement made again there (it
+ * keeps the wallet's account public key and device keys for that, `inviteService.fundingVerifiedFor`).
+ * False on any doubt, an unanswered request included.
+ */
+export const walletFundingVerifier: FundingVerifier = async record => {
+  const wallet = loggedWallet();
+  if (!wallet) return false;
+  try {
+    // Loaded when first asked: the vault list needs none of the invitation client.
+    const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
+    return (await askAgain(() => inviteClient.fundingVerified(wallet.walletId, record.vaultId))) === true;
+  } catch {
+    return false;
+  }
+};
+
 export function useFundingVerifier(): FundingVerifier {
-  return inject(GEROVAULT_FUNDING_VERIFIER, null) ?? noFundingVerifier;
+  return inject(GEROVAULT_FUNDING_VERIFIER, null) ?? walletFundingVerifier;
+}
+
+export const GEROVAULT_VAULT_LINKING: InjectionKey<VaultLinkingReader> = Symbol('gerovault.vaultLinking');
+
+/** Where the owners' devices stand, as the background reads the stored vault. `none` when it cannot say. */
+export const walletVaultLinking: VaultLinkingReader = async record => {
+  const wallet = loggedWallet();
+  if (!wallet) return 'none';
+  try {
+    const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
+    const answer = await askAgain(() => inviteClient.vaultLinking(wallet.walletId, record.vaultId));
+    return answer === 'waiting' || answer === 'done' || answer === 'locked' ? answer : 'none';
+  } catch {
+    return 'none';
+  }
+};
+
+export function useVaultLinking(): VaultLinkingReader {
+  return inject(GEROVAULT_VAULT_LINKING, null) ?? walletVaultLinking;
 }

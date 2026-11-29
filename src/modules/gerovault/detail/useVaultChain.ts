@@ -7,12 +7,15 @@ import type { Cardano } from '@cardano-sdk/core';
 import type { VaultChainReader, VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { summarizeVaultUtxos, type VaultBalance } from './balance';
-import { useVaultChainReaderFactory } from './context';
+import { useVaultChainReaderFactory, useVaultChainTick } from './context';
 
 /** `unavailable`: no reader for this network in this build. */
 export type ChainReadState = 'idle' | 'loading' | 'ready' | 'error' | 'unavailable';
 
 export const HISTORY_PAGE_SIZE = 20;
+
+/** How long after a new block the vault is read again: Nexus indexes the block a little after the tip moves. */
+export const TIP_SETTLE_MS = 3000;
 
 export interface VaultChainTarget {
   readonly network: VaultNetwork;
@@ -43,8 +46,9 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
     controller = undefined;
   }
 
-  async function loadBalance(r: VaultChainReader, address: string, signal: AbortSignal): Promise<void> {
-    balanceState.value = 'loading';
+  /** `quiet`: a read after a new block, which keeps what is on screen until it answers, and on a failure. */
+  async function loadBalance(r: VaultChainReader, address: string, signal: AbortSignal, quiet = false): Promise<void> {
+    if (!quiet) balanceState.value = 'loading';
     try {
       const rows = await r.utxos(address, { signal });
       if (signal.aborted) return;
@@ -52,15 +56,15 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
       balance.value = summarizeVaultUtxos(rows);
       balanceState.value = 'ready';
     } catch {
-      if (signal.aborted) return;
+      if (signal.aborted || quiet) return;
       utxos.value = [];
       balance.value = undefined;
       balanceState.value = 'error';
     }
   }
 
-  async function loadHistory(r: VaultChainReader, address: string, signal: AbortSignal): Promise<void> {
-    historyState.value = 'loading';
+  async function loadHistory(r: VaultChainReader, address: string, signal: AbortSignal, quiet = false): Promise<void> {
+    if (!quiet) historyState.value = 'loading';
     try {
       const rows = await r.history(address, { signal, page: 1, pageSize: HISTORY_PAGE_SIZE });
       if (signal.aborted) return;
@@ -69,15 +73,19 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
       historyMore.value = rows.length >= HISTORY_PAGE_SIZE;
       historyState.value = 'ready';
     } catch {
-      if (signal.aborted) return;
+      if (signal.aborted || quiet) return;
       history.value = [];
       historyMore.value = false;
       historyState.value = 'error';
     }
   }
 
-  /** Reads both again for the current target. */
-  async function refresh(): Promise<void> {
+  /**
+   * Reads both again for the current target. `quiet` (after a new block): no loading state, the last
+   * answer stays on a failure, and history is left alone once more than its first page is shown.
+   */
+  async function refresh(options: { readonly quiet?: boolean } = {}): Promise<void> {
+    const quiet = options.quiet === true;
     abort();
     const t = target.value;
     const r = reader.value;
@@ -97,7 +105,8 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
     }
     const own = new AbortController();
     controller = own;
-    await Promise.all([loadBalance(r, t.address, own.signal), withHistory ? loadHistory(r, t.address, own.signal) : Promise.resolve()]);
+    const readHistory = withHistory && !(quiet && historyPage.value > 1);
+    await Promise.all([loadBalance(r, t.address, own.signal, quiet), readHistory ? loadHistory(r, t.address, own.signal, quiet) : Promise.resolve()]);
   }
 
   /** The next page of history, appended. Entries already shown are not repeated. */
@@ -123,7 +132,25 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
   }
 
   watch(() => (target.value ? `${target.value.network}|${target.value.address}` : ''), () => void refresh(), { immediate: true });
-  if (getCurrentScope()) onScopeDispose(abort);
+
+  // A new block: read again, quietly, once Nexus has had a moment to index it.
+  const tick = useVaultChainTick();
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  watch(tick, (next, previous) => {
+    if (!next || next === previous || previous === undefined) return;
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      settle = undefined;
+      // A first read still running is left to finish; it reads after this block anyway.
+      if (balanceState.value === 'loading' || historyState.value === 'loading') return;
+      void refresh({ quiet: true });
+    }, TIP_SETTLE_MS);
+  });
+
+  if (getCurrentScope()) onScopeDispose(() => {
+    clearTimeout(settle);
+    abort();
+  });
 
   return {
     reader,

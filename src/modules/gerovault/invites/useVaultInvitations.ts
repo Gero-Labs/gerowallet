@@ -75,7 +75,8 @@ export function useVaultInvitations(deps: {
   const open = (i: ReceivedView) => i.state === 'open';
   const forYou = computed(() => invites.value.filter(i => open(i) && i.known));
   const requests = computed(() => invites.value.filter(i => open(i) && !i.known));
-  const toVerify = computed(() => invites.value.filter(i => (i.state === 'accepted' || i.state === 'cancelled') && i.join && !i.join.verified));
+  // A join the inviter cancelled (proven by the invitation's revoke secret) is over: it leaves the list like any ended invitation.
+  const toVerify = computed(() => invites.value.filter(i => (i.state === 'accepted' || (i.state === 'cancelled' && !i.revokedByInviter)) && i.join && !i.join.verified));
   const openSetups = computed(() => setups.value.filter(s => s.state === 'open'));
 
   function replaceSetup(next: SetupViewModel): void {
@@ -122,9 +123,9 @@ export function useVaultInvitations(deps: {
     decline: (ref: string) => act(() => deps.client.decline(ref), replaceInvite),
     block: (ref: string) => act(() => deps.client.block(ref), replaceInvite),
     /** A pasted or scanned QR / link. Resolves with the opened invitation, or null (`problem` says why). */
-    async openLink(text: string): Promise<ReceivedView | null> {
+    async openLink(text: string, scanned = false): Promise<ReceivedView | null> {
       let opened: ReceivedView | null = null;
-      await act(() => deps.client.openLink(text), view => { opened = view; replaceInvite(view); });
+      await act(() => deps.client.openLink(text, scanned), view => { opened = view; replaceInvite(view); });
       return opened;
     },
     async get(ref: string): Promise<ReceivedView | null> {

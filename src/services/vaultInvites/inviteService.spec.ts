@@ -174,7 +174,7 @@ describe('remote invitation, end to end', () => {
     const decoded = decodeSignedAccept((plain as { value: Uint8Array }).value);
     expect(decoded.ok).toBe(true);
     const body = (decoded as unknown as { value: { body: Record<string, unknown> } }).value.body;
-    expect(Object.keys(body).sort()).toEqual(['acceptedAt', 'invite', 'label', 'network', 'setupId', 'stakeCredential', 'vaultKeys']);
+    expect(Object.keys(body).sort()).toEqual(['acceptedAt', 'device', 'invite', 'label', 'network', 'setupId', 'stakeCredential', 'vaultKeys']);
     const text = bytesToHex((plain as { value: Uint8Array }).value);
     expect(text).not.toContain(accounts[1].toPublic().hex().slice(0, 64));
   });
@@ -300,6 +300,7 @@ describe('fails closed', () => {
       label: 'Dana',
       stakeCredential: hexToBytes(credentialOf('Dana'))!,
       vaultKeys: { payment: hexToBytes(dana.payment)!, stake: hexToBytes(dana.stake)! },
+      device: { ed25519Pub: hexToBytes(dana.stake)!, x25519Pub: replyKey },
       acceptedAt: Math.floor(clock / 1000),
     };
     // Signed by Yuval's key over Dana's keys: the attestation names the wrong credential.

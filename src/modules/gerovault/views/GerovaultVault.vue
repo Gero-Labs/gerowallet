@@ -24,6 +24,15 @@
       </div>
       <div class="gerovault-vault__actions">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
+        <GButton
+          v-if="canDeposit"
+          tier="secondary"
+          data-test="vault-deposit"
+          @click="deposit()"
+        >
+          <v-icon size="small" start aria-hidden="true">mdi-bank-transfer-in</v-icon>{{ $t('gerovault.detail.deposit') }}
+        </GButton>
         <GButton
           v-if="record && facts && record.status === 'accepted'"
           tier="primary"
@@ -64,8 +73,11 @@
           <strong>{{ $t(fundingNote.title) }}</strong>
           {{ $t(fundingNote.text, fundingNote.params) }}
         </GNote>
+        <GButton v-if="fundingNote.action === 'link'" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
+          {{ $t('gerovault.invite.link.action') }}
+        </GButton>
         <GButton
-          v-if="fundingNote.action"
+          v-else-if="fundingNote.action === 'owners'"
           compact
           tier="secondary"
           :to="{ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } }"
@@ -108,6 +120,8 @@
 
       <router-view />
     </template>
+
+    <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
   </div>
 </template>
 
@@ -129,9 +143,14 @@ import {
   gerovaultTabOf,
   type GerovaultTab,
 } from '@/modules/gerovault/gerovaultRoutes';
+import { walletStore } from '@/stores/walletStore';
+import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
+import { createEligibility } from '@/modules/gerovault/create/eligibility';
+import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
 import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
 import CandidateAcceptPanel from '@/modules/gerovault/detail/components/CandidateAcceptPanel.vue';
+import LinkDeviceDialog from '@/modules/gerovault/detail/components/LinkDeviceDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
 import VaultBalancePanel from '@/modules/gerovault/detail/components/VaultBalancePanel.vue';
 import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
@@ -153,20 +172,52 @@ const activeTab = computed(() => gerovaultTabOf(typeof route.name === 'string' ?
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.vault');
 
 const store = useGerovaultStore();
-const { state, record, facts, funding, chain, reload, replace, walletId, checks } = provideVaultView(vaultId);
+const { state, record, facts, funding, linking, chain, reload, replace, walletId, checks } = provideVaultView(vaultId);
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
+/** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
+const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true);
+const { openSendDialog } = useQuickActionDialogs();
+function deposit(): void {
+  const address = facts.value?.addresses.base;
+  if (canDeposit.value && address) openSendDialog(address);
+}
+
 const fundingNote = computed(() => {
   const state = funding.value;
   const reason = state && state.verified === false ? state.reason : undefined;
   if (reason !== 'NOT_VERIFIED') return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.title', text: `gerovault.detail.funding.${reason ?? 'NOT_VERIFIED'}`, params: {}, action: false };
+  // This wallet started the vault and its key closed before this device was linked: one approval, here.
+  if (linking.value === 'locked') {
+    return { icon: 'mdi-lock-outline', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_THIS_DEVICE', params: {}, action: 'link' };
+  }
   const all = checks.value;
   const checked = all.filter(c => c.state === 'checked').length;
   if (all.length > 0 && checked === all.length) {
+    // Set up by invitation: the owners' devices link by themselves; this one waits for the others.
+    if (linking.value === 'waiting') {
+      return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.WAITING_DEVICES', params: {}, action: false };
+    }
     return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_DEVICES', params: {}, action: false };
   }
-  return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.verifyTitle', text: 'gerovault.detail.funding.VERIFY_COSIGNERS', params: { checked, total: all.length }, action: true };
+  return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.verifyTitle', text: 'gerovault.detail.funding.VERIFY_COSIGNERS', params: { checked, total: all.length }, action: 'owners' };
 });
+
+// "Link this device" (the vault key closed before this device's binding was made) ----------------
+const linkOpen = ref(false);
+const eligibility = computed(() => createEligibility(walletStore.loggedWallet));
+const linkKeySource = computed(() => (eligibility.value.ok ? eligibility.value.keySource : null));
+
+/** Opens the vault key in the background for the one attestation; throws an `InviteClientError`. */
+async function linkThisDevice(password: string): Promise<void> {
+  const e = eligibility.value;
+  const logged = walletStore.loggedWallet;
+  if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
+  const auth = e.keySource === 'passkey' ? await passKeyAuth(logged) : e.keySource === 'password' ? { password } : {};
+  await inviteClient.unlockVaultLink(e.walletId, vaultId.value, auth);
+  linkOpen.value = false;
+  await reload();
+}
 
 const candidateTextKey = computed(() => {
   switch (record.value?.origin) {

@@ -43,7 +43,7 @@
               {{ $t('gerovault.invite.setup.duplicate', { name: displayLabel(d.label) }) }}
             </GNote>
             <GNote v-if="flow.inviteProblem.value && flow.inviteProblem.value.n === undefined && !flow.unlockProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
-              {{ $t(inviteProblemKey(flow.inviteProblem.value.code)) }}
+              {{ inviteProblemLine ? $t(inviteProblemLine.key, inviteProblemLine.params ?? {}) : '' }}
             </GNote>
             <GNote v-if="flow.buildProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
               {{ $t('gerovault.create.buildProblem', { code: flow.buildProblem.value }) }}
@@ -129,7 +129,7 @@ import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainRead
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
 import { inviteClient, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
-import { inviteProblemKey } from '@/modules/gerovault/invites/messages';
+import { inviteProblemMessage } from '@/modules/gerovault/invites/messages';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
 import { displayLabel } from '@/shared/gerovault';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -184,6 +184,9 @@ const flow = eligibility.ok
     },
   })
   : null;
+
+// The setup-level problem line: a long rate limit says when it lifts (messages.ts).
+const inviteProblemLine = computed(() => (flow?.inviteProblem.value ? inviteProblemMessage(flow.inviteProblem.value, Date.now()) : null));
 
 // A clock for "expires in 6 d", ticking with the page.
 const now = ref(Date.now());

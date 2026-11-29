@@ -75,6 +75,7 @@ import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore
 import { walletManager } from '@/services/walletManager.service';
 import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground } from '@/services/vaultInvites/vaultInviteBackground';
+import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
@@ -858,7 +859,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
       walletConnectService.pingAll().catch(() => {});
     }).catch(() => {});
   } else {
-    onNotifyAlarm(alarm.name); // notify-reassert (daily) and notify-retry (after a long Retry-After)
+    // notify-reassert (daily) and notify-retry (after a long Retry-After). The same beat sends again
+    // whatever a vault's device binding exchange still owes (services/vaultInvites).
+    if (onNotifyAlarm(alarm.name)) void vaultInviteHooks.resume().catch(() => undefined);
   }
 });
 
@@ -3114,6 +3117,8 @@ const vaultInvites = createVaultInviteBackground({
   log: (message) => debugLog('🔐', message),
 });
 for (const method of VAULT_INVITE_MESSAGES) app.addToOptions(method, vaultInviteHandler(method, vaultInvites));
+// A worker restart must not lose a setup state or a binding that was still to be sent.
+void vaultInviteHooks.resume().catch(() => undefined);
 
 app.addToOptions(MessageTypes.REFRESH_LOGGED_WALLET_SECRET, async (request, sendResponse) => {
   try {

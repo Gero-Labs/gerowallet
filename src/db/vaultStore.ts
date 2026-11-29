@@ -201,8 +201,37 @@ function readManifest(hex: unknown, vault: VaultIdentity): StoredManifest {
   return { cbor: decoded.cbor, hash: decoded.hash, version: manifest.version };
 }
 
+/**
+ * Whether `next` is the stored first manifest with the owners' device bindings added (GV-22): the
+ * same vault, roles, keys and everything else, where the stored one has no device binding at all.
+ * A manifest without bindings never opens funding, so replacing it loses nothing; any other change
+ * at the same version stays a rollback.
+ */
+function addsFirstBindings(current: StoredManifest, next: StoredManifest): boolean {
+  const a = decodeManifest(current.cbor);
+  const b = decodeManifest(next.cbor);
+  if (a.ok !== true || b.ok !== true || a.manifest.version !== 1 || b.manifest.version !== 1) return false;
+  const keyed = (m: typeof a.manifest) => [...m.roles.owners, ...m.roles.backupHolders, ...m.roles.guardians, ...m.roles.delegates];
+  if (keyed(a.manifest).some(e => e.devices.length > 0 || e.removedDevices.length > 0) || a.manifest.roles.viewers.length > 0) return false;
+  if (!keyed(b.manifest).some(e => e.devices.length > 0)) return false;
+  // Everything but the devices and the time must be the same manifest.
+  const bare = (m: typeof a.manifest) => JSON.stringify({
+    ...m,
+    revisedAt: 0,
+    roles: {
+      ...m.roles,
+      owners: m.roles.owners.map(e => ({ ...e, devices: [] })),
+      backupHolders: m.roles.backupHolders.map(e => ({ ...e, devices: [] })),
+      guardians: m.roles.guardians.map(e => ({ ...e, devices: [] })),
+      delegates: m.roles.delegates.map(e => ({ ...e, devices: [] })),
+    },
+  });
+  return bare(a.manifest) === bare(b.manifest);
+}
+
 function assertNoRollback(current: StoredManifest | null, next: StoredManifest): void {
   if (!current) return;
+  if (next.version === current.version && next.hash !== current.hash && addsFirstBindings(current, next)) return;
   if (next.version < current.version || (next.version === current.version && next.hash !== current.hash)) {
     throw new VaultStoreError('MANIFEST_ROLLBACK', `The stored manifest is version ${current.version}; this one is older or another revision of it`);
   }

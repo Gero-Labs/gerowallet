@@ -8,7 +8,7 @@ import { deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, verifi
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
-import { buildCreatedVault, firstManifest, ownVaultKeys, readCosigner, shareText } from '@/modules/gerovault/create/createVault';
+import { buildCreatedVault, candidateInput, firstManifest, ownVaultKeys, readCosigner, shareText } from '@/modules/gerovault/create/createVault';
 import type { ReceivedView } from './inviteClient';
 import { buildJoinedVault, joinedVaultProblem, saveJoinedVault } from './joinedVault';
 import { useVaultInvitations } from './useVaultInvitations';
@@ -63,6 +63,30 @@ describe('the joined vault', () => {
     const { record, verifications } = await saveJoinedVault(vaultStore, WALLET, joined, 'Ops petty cash', 2);
     expect(record).toMatchObject({ status: 'accepted', ownIndex: 1 });
     expect(verifications.map(v => v.method)).toEqual(['number']);
+  });
+
+  it('adds the check to the vault the background stored while the number was read', async () => {
+    // The inviter's final manifest (another revision time, so other bytes) arrived first and the
+    // background kept the vault, accepted, with no check recorded (storeJoinedVault).
+    const joined = await buildJoinedVault(accounts[1], invite(), 1);
+    const final = await firstManifest(joined.vault, 5);
+    if (!final.ok) throw new Error('fixture');
+    await vaultStore.addCandidate(WALLET, candidateInput(joined.vault, 'Ops petty cash', final.manifest));
+    const before = await vaultStore.accept(WALLET, joined.vault.vaultId, { verifications: [] });
+
+    const { record, verifications } = await saveJoinedVault(vaultStore, WALLET, joined, 'Ops petty cash', 7);
+    expect(record).toMatchObject({ vaultId: before.vaultId, status: 'accepted', ownIndex: 1 });
+    expect(record.manifest?.cbor).toBe(before.manifest?.cbor);
+    expect(verifications.map(v => v.method)).toEqual(['number']);
+    expect(record.verifications).toEqual(verifications);
+  });
+
+  it('still refuses a vault this wallet holds from elsewhere', async () => {
+    const joined = await buildJoinedVault(accounts[1], invite(), 1);
+    if (!joined.manifestState.ok) throw new Error('fixture');
+    await vaultStore.addCandidate(WALLET, { ...candidateInput(joined.vault, 'Ops petty cash', joined.manifestState.manifest), origin: 'imported' });
+    await vaultStore.accept(WALLET, joined.vault.vaultId, { verifications: [] });
+    await expect(saveJoinedVault(vaultStore, WALLET, joined, 'Ops petty cash', 7)).rejects.toMatchObject({ code: 'VAULT_EXISTS' });
   });
 
   it('gives other digits when a key was swapped on the way (the ceremony catches it)', async () => {

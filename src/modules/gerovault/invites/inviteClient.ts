@@ -10,12 +10,14 @@ import { Messaging } from '@/chrome/messaging';
 import type { VaultInviteMessage } from '@/chrome/vaultInviteMessages';
 import type { Wallet } from '@/models/types';
 import type { InviteErrorCode, ReceivedView, SetupViewModel } from '@/services/vaultInvites/inviteService';
+import type { BlockedInviter } from '@/services/vaultInvites/inviteRecords';
 import type { ResolveProblem, ResolvedCosigner } from '@/services/vaultInvites/resolveCosigner';
 import type { HeldIndex, ReleasedIndex } from '@/shared/gerovault';
 import { passKeyRootKeyBytes } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 
-export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet } from '@/services/vaultInvites/inviteService';
+export type { BlockedInviter } from '@/services/vaultInvites/inviteRecords';
+export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet, JoinLink, RelayView } from '@/services/vaultInvites/inviteService';
 
 /** A background code, or `UNAVAILABLE` (no handler answered: an older background) or `CANCELLED` (the PassKey prompt). */
 export type InviteClientCode = InviteErrorCode | 'UNAVAILABLE' | 'CANCELLED';
@@ -103,12 +105,29 @@ export const inviteClient = {
 
   listInvites: () => call<{ invites: ReceivedView[]; refused: number; busy?: { retryAfterMs: number } }>('GEROVAULT_INVITES_LIST'),
   getInvite: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_GET', { ref }),
-  openLink: (text: string) => call<ReceivedView>('GEROVAULT_INVITE_OPEN_LINK', { text }),
+  /** `scanned`: the text came from this device's camera reading the inviter's QR, never from a paste. */
+  openLink: (text: string, scanned = false) => call<ReceivedView>('GEROVAULT_INVITE_OPEN_LINK', { text, ...(scanned ? { scanned: true } : {}) }),
   accept: (input: { ref: string; walletId: number; label?: string }, auth: InviteAuth) =>
     withAuth(auth, a => call<ReceivedView>('GEROVAULT_INVITE_ACCEPT', { ...input, ...a })),
   decline: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_DECLINE', { ref }),
   block: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_BLOCK', { ref }),
   markJoined: (ref: string, vaultId?: string) => call<ReceivedView>('GEROVAULT_INVITE_JOINED', { ref, ...(vaultId ? { vaultId } : {}) }),
+  /** The one approval that links this device to a vault with three or more owners (its binding). */
+  linkDevice: (ref: string, auth: InviteAuth) => withAuth(auth, a => call<ReceivedView>('GEROVAULT_INVITE_LINK_DEVICE', { ref, ...a })),
+  /** The addresses this device blocked from inviting it, newest first. */
+  listBlocked: () => call<BlockedInviter[]>('GEROVAULT_BLOCKED_LIST'),
+  /** Blocks "Name, $handle or address" on the wallet's network (a local entry). */
+  blockAddress: (walletId: number, entry: string) =>
+    call<{ ok: true; blocked: BlockedInviter[] } | { ok: false; problem: ResolveProblem }>('GEROVAULT_BLOCK_ADDRESS', { walletId, entry }),
+  /** Unblocks an address; `pending` counts gero-sync blocks that could not be lifted now (the entry stays). */
+  unblock: (network: string, stakeCredential: string) => call<{ blocked: BlockedInviter[]; pending: number }>('GEROVAULT_UNBLOCK', { network, stakeCredential }),
+  /** The funding gate of a stored vault, answered by the background (`fundingVerified`). */
+  fundingVerified: (walletId: number, vaultId: string) => call<boolean>('GEROVAULT_FUNDING_VERIFIED', { walletId, vaultId }),
+  /** Where the owners' devices of a stored vault stand (the deposit banner's wording). */
+  vaultLinking: (walletId: number, vaultId: string) => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINKING', { walletId, vaultId }),
+  /** Opens the vault key again so this device's own binding is made (a vault saved with the key closed). */
+  unlockVaultLink: (walletId: number, vaultId: string, auth: InviteAuth) =>
+    withAuth(auth, a => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINK_UNLOCK', { walletId, vaultId, ...a })),
 };
 
 export type InviteClient = typeof inviteClient;

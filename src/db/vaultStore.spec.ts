@@ -4,13 +4,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   buildVaultFromParticipants,
   encodeManifest,
+  newManifest,
   numberVerification,
   parseVaultPublicKeys,
   vaultId,
   type VaultManifest,
   type VaultScripts,
 } from '@/shared/gerovault';
-import { vectorFixture, type TestParticipant } from '@/shared/gerovault/__fixtures__/manifest';
+import { signedBinding, vectorFixture, type TestParticipant } from '@/shared/gerovault/__fixtures__/manifest';
 import type { VaultCandidateInput } from '@/modules/gerovault/contracts';
 import { clearDbCache } from './wallet-db';
 import { VaultStoreError, vaultStore } from './vaultStore';
@@ -228,5 +229,26 @@ describe('vault store', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(Dexie.prototype, 'open').mockRejectedValueOnce(new Error('injected open failure'));
     expect(await refusal(vaultStore.list(walletId()))).toBe('STORE_UNAVAILABLE');
+  });
+
+  it('a first manifest without device bindings may take the bindings of its owners (GV-22); any other change at its version is a rollback', async () => {
+    const wallet = walletId();
+    const owners = people.slice(0, 3).map(p => ({ vaultKeys: p.vaultKeys }));
+    const bare = newManifest({ vault, network: 'preprod', owners, revisedAt: 1_800_000_000 });
+    const device = await signedBinding({ vaultId: id, role: 'owner', participant: people[0], device: 1 });
+    const bound = newManifest({ vault, network: 'preprod', owners: [{ ...owners[0], devices: [device] }, owners[1], owners[2]], revisedAt: 1_800_000_500 });
+    await vaultStore.addCandidate(wallet, candidate({ manifest: encodeManifest(bare) }));
+
+    // The same vault a second later with nothing added: another revision of version 1.
+    const retimed = newManifest({ vault, network: 'preprod', owners, revisedAt: 1_800_000_001 });
+    expect(await refusal(vaultStore.update(wallet, id, { manifest: encodeManifest(retimed) }))).toBe('MANIFEST_ROLLBACK');
+
+    const updated = await vaultStore.update(wallet, id, { manifest: encodeManifest(bound) });
+    expect(updated.manifest?.cbor).toBe(encodeManifest(bound));
+    // Once a binding is stored, nothing at that version replaces it: not the bare one, not other bindings.
+    expect(await refusal(vaultStore.update(wallet, id, { manifest: encodeManifest(bare) }))).toBe('MANIFEST_ROLLBACK');
+    const other = await signedBinding({ vaultId: id, role: 'owner', participant: people[0], device: 2 });
+    const swapped = newManifest({ vault, network: 'preprod', owners: [{ ...owners[0], devices: [other] }, owners[1], owners[2]], revisedAt: 1_800_000_500 });
+    expect(await refusal(vaultStore.update(wallet, id, { manifest: encodeManifest(swapped) }))).toBe('MANIFEST_ROLLBACK');
   });
 });

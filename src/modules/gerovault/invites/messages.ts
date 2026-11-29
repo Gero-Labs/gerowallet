@@ -24,6 +24,7 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   REVOKED: 'gerovault.invite.problem.REVOKED',
   ALREADY_ANSWERED: 'gerovault.invite.problem.ALREADY_ANSWERED',
   ALREADY_JOINED: 'gerovault.invite.problem.ALREADY_JOINED',
+  DEVICE_ALREADY_JOINED: 'gerovault.invite.problem.DEVICE_ALREADY_JOINED',
   LIMIT_EXCEEDED: 'gerovault.invite.problem.LIMIT_EXCEEDED',
   RATE_LIMITED: 'gerovault.invite.problem.RATE_LIMITED',
   SLOT_TAKEN: 'gerovault.invite.problem.SLOT_TAKEN',
@@ -53,6 +54,24 @@ export function inviteProblemKey(code: string): string {
   return (INVITE_PROBLEM_KEYS as Record<string, string>)[code] ?? INVITE_PROBLEM_KEYS.SERVER;
 }
 
+/**
+ * A 429 whose wait is this long or longer is a daily limit (gero-sync allows 3 invitations a day from
+ * one device to one address), not a busy server: the line names when to try again and points at a
+ * link or a QR, which that limit does not count.
+ */
+export const LONG_WAIT_MS = 10 * 60_000;
+export const RATE_LIMITED_LATER_KEY = 'gerovault.invite.problem.RATE_LIMITED_LATER';
+
+/** The line for a problem: a long rate limit says when it lifts, everything else is its code's key. */
+export function inviteProblemMessage(problem: { readonly code: string; readonly details?: Record<string, unknown> }, now: number): { key: string; params?: Record<string, string> } {
+  const wait = problem.details?.['retryAfterMs'];
+  if (problem.code === 'RATE_LIMITED' && typeof wait === 'number' && wait >= LONG_WAIT_MS) {
+    const time = new Date(now + wait).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return { key: RATE_LIMITED_LATER_KEY, params: { time } };
+  }
+  return { key: inviteProblemKey(problem.code) };
+}
+
 /** "Gero Sync is busy. Retrying in N s." (a 429 from gero-sync), by how long is left. */
 export const BUSY_KEYS = { seconds: 'gerovault.invite.busy.seconds', minutes: 'gerovault.invite.busy.minutes' } as const;
 
@@ -63,7 +82,7 @@ export function busyMessage(until: number, now: number): { key: string; n: numbe
 }
 
 /** Other lines of the invitation screens that no code maps to. */
-export const INVITE_NOTE_KEYS: readonly string[] = ['gerovault.invite.card.reminded', 'gerovault.invite.setup.duplicate', ...Object.values(BUSY_KEYS)];
+export const INVITE_NOTE_KEYS: readonly string[] = ['gerovault.invite.card.reminded', 'gerovault.invite.setup.duplicate', RATE_LIMITED_LATER_KEY, ...Object.values(BUSY_KEYS)];
 
 /** Every key above, for the catalog spec. */
 export const ALL_INVITE_MESSAGE_KEYS: readonly string[] = [...new Set([...Object.values(INVITE_PROBLEM_KEYS), ...Object.values(RESOLVE_PROBLEM_KEYS), ...TIME_KEYS, ...INVITE_NOTE_KEYS])];

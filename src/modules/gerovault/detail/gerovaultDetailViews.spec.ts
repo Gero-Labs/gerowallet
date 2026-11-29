@@ -3,7 +3,7 @@
 // the tabs, and accepting a restored candidate.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { defineComponent, h, nextTick } from 'vue';
+import { defineComponent, h, nextTick, ref } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type RouteLocationNormalized } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
@@ -20,7 +20,8 @@ import {
   GEROVAULT_TABS,
   GEROVAULT_VAULT_ROUTE,
 } from '@/modules/gerovault/gerovaultRoutes';
-import { GEROVAULT_CHAIN_READER, GEROVAULT_STORE, GEROVAULT_WALLET } from './context';
+import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from './context';
+import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { historyEntries, memoryStore, mockReader, utxo, vaultFixture, withManifest, type VaultFixture } from './__fixtures__/vaultFixtures';
 
 enableAutoUnmount(afterEach);
@@ -39,7 +40,7 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-async function mountAt(path: string, options: { store: VaultStore; reader?: VaultChainReader; wallet?: boolean }) {
+async function mountAt(path: string, options: { store: VaultStore; reader?: VaultChainReader; wallet?: boolean; fundingVerified?: boolean; tick?: () => string | undefined }) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -74,6 +75,8 @@ async function mountAt(path: string, options: { store: VaultStore; reader?: Vaul
         [GEROVAULT_STORE as symbol]: options.store,
         [GEROVAULT_WALLET as symbol]: () => (options.wallet === false ? undefined : { walletId: 7, network: 'preprod' }),
         [GEROVAULT_CHAIN_READER as symbol]: () => reader,
+        ...(options.fundingVerified !== undefined ? { [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => options.fundingVerified } : {}),
+        [GEROVAULT_CHAIN_TICK as symbol]: options.tick ?? (() => undefined),
       },
     },
   });
@@ -179,6 +182,62 @@ describe('vault screen', () => {
     await flushPromises();
     expect(router.currentRoute.value.name).toBe(GEROVAULT_SPEND_ROUTE);
     expect(router.currentRoute.value.params['vaultId']).toBe(f.id);
+  });
+
+  it('shows the address as one string, its prefix and last characters bold', async () => {
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([f.record]) });
+    const value = wrapper.get('[data-test="vault-address-value"]');
+    expect(value.text()).toContain(f.address);
+    expect(value.findAll('b').map(b => b.text())).toEqual([f.address.slice(0, f.address.lastIndexOf('1') + 1), f.address.slice(-6)]);
+  });
+
+  it('offers Deposit only once deposits are open, and it opens Send to the vault address', async () => {
+    const dialogs = useQuickActionDialogs();
+    dialogs.closeDialog();
+    const record = withManifest(f.record, f.manifest);
+    const blocked = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: false });
+    expect(blocked.wrapper.find('[data-test="vault-funding-blocked"]').exists()).toBe(true);
+    expect(blocked.wrapper.find('[data-test="vault-deposit"]').exists()).toBe(false);
+    blocked.wrapper.unmount();
+
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: true });
+    expect(wrapper.find('[data-test="vault-funding-blocked"]').exists()).toBe(false);
+    await wrapper.get('[data-test="vault-deposit"]').trigger('click');
+    expect(dialogs.state.activeDialog).toBe('SEND');
+    expect(dialogs.state.sendAddress).toBe(f.address);
+    dialogs.closeDialog();
+    expect(dialogs.state.sendAddress).toBeNull();
+  });
+
+  it('reads the balance again a moment after a new block, without a loading flash', async () => {
+    const tip = ref('block-1');
+    const reader = mockReader({ utxos: [] });
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([f.record]), reader, tick: () => tip.value });
+    expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"0"');
+    expect(reader.utxos).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers();
+    try {
+      reader.utxos.mockResolvedValue([utxo(f.address, 1, 1_000_000_000n)]);
+      tip.value = 'block-2';
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(reader.utxos).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+      expect(reader.utxos).toHaveBeenCalledTimes(2);
+      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1,000"');
+
+      // A read that fails after a block keeps the last balance on screen.
+      reader.utxos.mockRejectedValue(new Error('nexus down'));
+      tip.value = 'block-3';
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushPromises();
+      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1,000"');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens the QR on request', async () => {

@@ -369,6 +369,8 @@ import { loadingState } from '@/stores/loading';
 
 const props = defineProps({
   isOpen: { type: Boolean, required: true },
+  /** The first recipient's address when the dialog opens (a vault's Deposit); empty when absent. */
+  initialAddress: { type: String, default: undefined },
 });
 const emit = defineEmits(['close']);
 
@@ -1529,6 +1531,8 @@ async function sendEntireWallet(recipientId: string) {
 watch(() => props.isOpen, (val) => {
   if (val) {
     resetData();
+    const address = props.initialAddress?.trim();
+    if (address) recipients.value = [{ ...recipients.value[0], address, resolvedAddress: isPaymentAddress(address) ? address : null }];
   }
 })
 
