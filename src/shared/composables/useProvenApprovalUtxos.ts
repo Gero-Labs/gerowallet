@@ -39,11 +39,26 @@ export function useProvenApprovalUtxos(
 
   // Re-check only when the spent refs or what the list says about them change,
   // not on every unrelated UTxO update. In a page the tokens are a plain object (no
-  // `size`), so they are keyed by their entries.
-  const tokensKey = (out: Cardano.TxOut) => tokenEntries(out.value?.assets)
-    .map(([unit, qty]) => `${unit}=${qty}`)
-    .sort()
-    .join(',');
+  // `size`), so they are keyed by their entries. tokenEntries throws on a quantity it
+  // cannot read, which here would have thrown out of the approval's setup.
+  const tokensKey = (out: Cardano.TxOut) => {
+    try {
+      return tokenEntries(out.value?.assets)
+        .map(([unit, qty]) => `${unit}=${qty}`)
+        .sort()
+        .join(',');
+    } catch {
+      return 'unreadable';
+    }
+  };
+  // A claim the comparison cannot read is an input it cannot prove: it never blocks.
+  const contradicts = (claim: Cardano.TxOut, actual: Cardano.TxOut) => {
+    try {
+      return !sameOutput(claim, actual);
+    } catch {
+      return false;
+    }
+  };
   const checkKey = computed(() => [...spentClaims.value]
     .map(([ref, out]) => `${ref}:${String(out.address)}:${String(out.value?.coins ?? 0n)}:${tokensKey(out)}`)
     .sort()
@@ -66,7 +81,7 @@ export function useProvenApprovalUtxos(
     proven.value = result.proven;
     misreported.value = [...claims].some(([ref, out]) => {
       const actual = result.proven.get(ref);
-      return !!actual && !sameOutput(out, actual);
+      return !!actual && contradicts(out, actual);
     });
   }, { immediate: true });
 
