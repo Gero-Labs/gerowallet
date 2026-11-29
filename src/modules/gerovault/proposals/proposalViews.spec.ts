@@ -234,7 +234,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(screen().find('[data-test="proposals"]').exists()).toBe(true);
     expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign']);
     expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.collecting');
-    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":1');
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('1/2');
     expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(false);
     expect(screen().find('[data-test="cancel-proposal"]').exists()).toBe(true);
     // He already signed: nothing asks him again, and the dialog only closes.
@@ -242,7 +242,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(screen().find('[data-test="close-proposal"]').exists()).toBe(true);
     // Behind it, his own row waits for the other owner: View, and Dana "Waiting" in the owners card.
     expect(screen().find('[data-test="proposal-action-view"]').exists()).toBe(true);
-    expect(ownerRows().map(o => o.status)).toEqual(['gerovault.proposals.owners.status.signed', 'gerovault.proposals.owners.status.waiting']);
+    expect(ownerRows().map(o => o.status)).toEqual(['gerovault.spend.signers.signed', 'gerovault.spend.signers.waiting']);
     adam.wrapper.unmount();
 
     // Dana's vault screen: the row as the canvas draws it.
@@ -262,7 +262,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(row.get('[data-test="proposal-title"]').attributes('href')).toContain(`/vaults/${room.id}/proposal/${adam.proposalId}`);
     const action = row.get('[data-test="proposal-action-sign"]');
     expect(action.classes()).toContain('g-btn--primary');
-    expect(action.text()).toBe('gerovault.proposals.action.sign');
+    expect(action.text()).toBe('common.sign');
     // The filter chips, as the canvas: All and Needs me with their counts, Closed without.
     expect(dana.wrapper.get('[data-test="proposals-filter-all"]').text()).toMatch(/gerovault\.proposals\.filter\.all\s*1/);
     expect(dana.wrapper.get('[data-test="proposals-filter-needsMe"]').text()).toMatch(/needsMe\s*1/);
@@ -276,10 +276,10 @@ describe('GeroVault proposals, two owners on two devices', () => {
     // Beside the list: the owners on this proposal, the policy, the recovery package.
     const owners = ownerRows();
     expect(owners[0].text).toContain('Adam');
-    expect(owners[0].status).toBe('gerovault.proposals.owners.status.signed');
+    expect(owners[0].status).toBe('gerovault.spend.signers.signed');
     expect(owners[1].text).toContain('gerovault.spend.signers.you');
     expect(owners[1].text).toContain('gerovault.proposals.owners.kind.phrase');
-    expect(owners[1].status).toBe('gerovault.proposals.owners.status.toSign');
+    expect(owners[1].status).toBe('gerovault.spend.signers.yourTurn');
     expect(dana.wrapper.findAll('[data-test="owner-kind"]')).toHaveLength(1);
     expect(dana.wrapper.get('[data-test="policy-signatures"]').text()).toContain('"threshold":2,"owners":2');
     expect(dana.wrapper.get('[data-test="policy-link"]').attributes('href')).toContain(`/vaults/${room.id}/policy`);
@@ -305,7 +305,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     await signInDialog('wrong');
     expect(screen().get('[data-test="proposal-message"]').text()).toContain('The spending password was not accepted');
     await signInDialog(RIGHT);
-    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
     expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.ready');
     expect(screen().find('[data-test="proposal-sign"]').exists()).toBe(false);
     // The inbox behind the dialog followed: ready, and its action is Submit.
@@ -410,7 +410,42 @@ describe('GeroVault proposals, two owners on two devices', () => {
     const listing = await devices[0].service.list({ walletId: devices[0].walletId, vaultId: room.id });
     expect(listing.proposals.map(p => p.proposalId).sort()).toEqual([adam.proposalId, rebuiltId].sort());
     expect(listing.proposals.find(p => p.proposalId === rebuiltId)).toMatchObject({ memo: 'December rent', status: 'open' });
-    expect(screen().find(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-action-rebuild"]`).exists()).toBe(true);
+    // The old one was rebuilt on this device: it is only viewed now, and is not offered for rebuilding twice.
+    expect(listing.proposals.find(p => p.proposalId === adam.proposalId)?.rebuilt).toBe(true);
+    expect(screen().find(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-action-rebuild"]`).exists()).toBe(false);
+    expect(screen().find(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-action-view"]`).exists()).toBe(true);
+  });
+
+  it('does not overwrite a form somebody started: the earlier proposal is offered, and fills it only when asked', async () => {
+    const adam = await proposeFromSpend('December rent');
+    adam.wrapper.unmount();
+    const d = devices[0];
+    const { expiresAt } = await d.service.get({ walletId: d.walletId, vaultId: room.id, proposalId: adam.proposalId });
+    vi.setSystemTime((expiresAt as number) * 1000 + 60_000);
+    networkStore.tip = { slot: TIP + 60 + 48 * 3600 + 120, time: 0, epoch: 1, epoch_slot: 0 } as never;
+    // The old proposal is read a moment after the form is shown; the owner types meanwhile.
+    const real = d.service.get.bind(d.service);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    d.service.get = async input => {
+      await gate;
+      return real(input);
+    };
+    const { wrapper } = await openAs(0, `/vaults/${room.id}/spend?rebuild=${adam.proposalId}`);
+    await wrapper.get('[data-test="recipient-ada"] input').setValue('7');
+    release();
+    await settle();
+    expect(wrapper.find('[data-test="rebuild-note"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="rebuild-offer"]').exists()).toBe(true);
+    expect((wrapper.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('7');
+    expect((wrapper.get('[data-test="recipient-address"] input').element as HTMLInputElement).value).toBe('');
+
+    await wrapper.get('[data-test="rebuild-offer-use"]').trigger('click');
+    await settle();
+    expect(wrapper.find('[data-test="rebuild-offer"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="rebuild-note"]').exists()).toBe(true);
+    expect((wrapper.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('25');
+    expect((wrapper.get('[data-test="recipient-address"] input').element as HTMLInputElement).value).toBe(payeeAddress());
   });
 
   it('turns an open proposal to Confirmed once a new block holds the transaction, without a reload', async () => {
@@ -496,7 +531,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     await screen().get('[data-test="witness-input"]').trigger('change');
     await settle();
     expect(screen().get('[data-test="proposal-message"]').text()).toBe('Signatures added: 1');
-    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
     expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(true);
     // Not posted again: the room still holds the proposer's frames only.
     expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign']);
@@ -605,7 +640,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     const danaKey = Uint8Array.from({ length: 96 }, () => 9);
     dana.wrapper.getComponent(PassKeyAuthButton).vm.$emit('success', danaKey);
     await settle();
-    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
     expect(devices[1].signs).toBe(1);
     expect(danaKey.every(b => b === 0)).toBe(true);
   });
@@ -631,7 +666,67 @@ describe('GeroVault proposals, two owners on two devices', () => {
     await screen().get('[data-test="sign-passkey-password"] input').setValue('right');
     dana.wrapper.getComponent(PassKeyAuthButton).vm.$emit('success', Uint8Array.from({ length: 96 }, () => 9));
     await settle();
-    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
+  });
+
+  it('offers no signing to a wallet that cannot sign for a vault here: View, the reason in words, and Close', async () => {
+    const adam = await proposeFromSpend('December rent');
+    adam.wrapper.unmount();
+    const dana = await tabOf(1);
+    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Ledger' } as never;
+    await settle();
+    const row = dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"]`);
+    expect(row.find('[data-test="proposal-action-sign"]').exists()).toBe(false);
+    expect(row.find('[data-test="proposal-action-view"]').exists()).toBe(true);
+    // Her own line in the owners card waits like the others: nothing here says it is her turn.
+    expect(ownerRows().map(o => o.status)).toEqual(['gerovault.spend.signers.signed', 'gerovault.spend.signers.waiting']);
+
+    await row.get('[data-test="proposal-title"]').trigger('click');
+    await settle();
+    expect(dialog().exists()).toBe(true);
+    expect(screen().find('[data-test="proposal-sign"]').exists()).toBe(false);
+    expect(screen().get('[data-test="proposal-cannot-sign"]').text()).toContain('gerovault.spend.sign.hardwareNotYet');
+    expect(screen().find('[data-test="close-proposal"]').exists()).toBe(true);
+    expect(devices[1].signs).toBe(0);
+  });
+
+  it('shows the note whole in the body, what this device proved above the sheet, and the window only with Details', async () => {
+    const memo = 'December rent for the office on the second floor, as agreed in the owners call';
+    const adam = await proposeFromSpend(memo);
+    adam.wrapper.unmount();
+    await proposalOf(1, adam.proposalId);
+    expect(screen().get('[data-test="proposal-note"]').text()).toContain(memo);
+    expect(screen().get('[data-test="proposal-subtitle"]').text()).toContain(memo);
+    expect(screen().get('[data-test="proposal-resolved"]').text()).toContain('gerovault.spend.sheet.proven');
+    expect(screen().get('[data-test="proposal-resolved"]').classes()).not.toContain('proposal-dialog__strip--blocked');
+    // Inside the dialog the sheet has no heading of its own, and the change and the window are Details.
+    expect(screen().find('[data-test="sheet-proven"]').exists()).toBe(false);
+    expect(screen().find('.approval-sheet__title').exists()).toBe(false);
+    expect(screen().find('[data-test="sheet-change"]').exists()).toBe(false);
+    expect(screen().find('[data-test="sheet-expires"]').exists()).toBe(false);
+    expect(screen().find('[data-test="proposal-window"]').exists()).toBe(false);
+    expect(screen().get('[data-test="approval-sheet"]').classes()).toContain('glass-tier');
+    expect(screen().get('[data-test="signers-card"]').classes()).toContain('glass-tier');
+
+    await screen().get('.details-toggle__switch').trigger('click');
+    await settle();
+    expect(screen().find('[data-test="sheet-change"]').exists()).toBe(true);
+    expect(screen().find('[data-test="sheet-expires"]').exists()).toBe(true);
+    expect(screen().find('[data-test="proposal-window"]').exists()).toBe(true);
+  });
+
+  it('says a PassKey that did not confirm on the message line of the dialog, and moves nothing', async () => {
+    const adam = await proposeFromSpend('');
+    adam.wrapper.unmount();
+    const dana = await proposalOf(1, adam.proposalId);
+    walletStore.loggedWallet = { id: devices[1].walletId, ...PRF };
+    await settle();
+    dana.wrapper.getComponent(PassKeyAuthButton).vm.$emit('error', new Error('cancelled'));
+    await settle();
+    expect(screen().get('[data-test="proposal-message"]').text().length).toBeGreaterThan(0);
+    expect(screen().get('[data-test="proposal-message"]').classes()).toContain('proposal-dialog__message--error');
+    expect(screen().find('[data-test="proposal-sign"] [data-test="sign-error"]').exists()).toBe(false);
+    expect(devices[1].signs).toBe(0);
   });
 
   it('says a proposal is not on this device', async () => {

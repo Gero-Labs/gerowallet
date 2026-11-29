@@ -4,19 +4,21 @@
        be signed (sent, closed, still arriving) opens in the same dialog, read-only. -->
   <BaseDialog
     :is-open="true"
-    size="md"
+    size="lg"
     :min-height="0"
     :title="$t(signable ? 'gerovault.proposals.dialog.title' : 'gerovault.proposals.title')"
-    :subtitle="subtitle"
     :persistent="busy !== null"
     @close="emit('close')"
   >
     <template #meta>
+      <!-- Two lines whose room is kept from the first render: the note and the vault on one clamped
+           line (the note is whole in the body), then the state and the Details switch. -->
       <div class="proposal-dialog__meta">
-        <span v-if="row" class="t-caption proposal-dialog__chip" :class="`proposal-dialog__chip--${stateTone(row.state)}`" data-test="proposal-state">
-          {{ $t(stateKey(row.state)) }}
-        </span>
-        <DetailsToggle v-if="ready" v-model="detailsOn" :peeking="peeking" />
+        <p class="t-body-sm proposal-dialog__subtitle" data-test="proposal-subtitle">{{ subtitle }}</p>
+        <div class="proposal-dialog__meta-row">
+          <StateChip v-if="row" :tone="stateTone(row.state)" data-test="proposal-state">{{ $t(stateKey(row.state)) }}</StateChip>
+          <DetailsToggle v-if="ready" v-model="detailsOn" class="proposal-dialog__details" :peeking="peeking" />
+        </div>
       </div>
     </template>
 
@@ -38,19 +40,41 @@
             <ExplorerLink v-if="banner.explorer && detail.txId" type="tx" :id="detail.txId" x-small :network="explorerNetwork" />
           </GNote>
 
-          <p v-if="proposerName" class="t-body-sm proposal-dialog__line" data-test="proposal-about">
-            {{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}
-          </p>
+          <div v-if="proposerName || memoText" class="proposal-dialog__about">
+            <p v-if="proposerName" class="t-body-sm proposal-dialog__line" data-test="proposal-about">
+              {{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}
+            </p>
+            <!-- The proposer's note, whole: a claim by a co-owner, shown as text only. -->
+            <p v-if="memoText" class="t-body-sm proposal-dialog__line" data-test="proposal-note">
+              <span class="proposal-dialog__label">{{ $t('gerovault.proposals.memoLabel') }}</span> {{ memoText }}
+            </p>
+          </div>
 
           <template v-if="review && progress">
+            <!-- What this device worked out by itself, above the sheet: green when every input is proven, red when it refuses. -->
+            <p
+              class="t-caption proposal-dialog__strip"
+              :class="{ 'proposal-dialog__strip--blocked': review.status === 'refused' }"
+              role="status"
+              data-test="proposal-resolved"
+            >
+              <v-icon size="14" aria-hidden="true">{{ review.status === 'refused' ? 'mdi-alert-outline' : 'mdi-check' }}</v-icon>
+              <span>{{ review.status === 'ready' ? $t('gerovault.spend.sheet.proven', { count: review.inputCount }) : $t('gerovault.proposals.dialog.blocked') }}</span>
+            </p>
             <SpendApprovalSheet
+              nested
               :review="review"
               :network="ready.context.network"
               :payment-script-hash="ready.context.paymentScriptHash"
               :details="detailsVisible"
             />
-            <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
+            <SpendSignersCard nested :progress="progress" :details="detailsVisible" :self-label="selfLabel" :self-can-sign="canSignHere" />
           </template>
+
+          <!-- This wallet's signature is asked for, and this kind of wallet cannot sign for a vault here yet: said so, no control. -->
+          <div v-if="cannotSignHere" data-test="proposal-cannot-sign">
+            <VaultSignPanel :support="support" />
+          </div>
 
           <section v-if="detail.rejects.length > 0" class="proposal-dialog__rejects" data-test="proposal-rejects">
             <h3 class="t-label proposal-dialog__line">{{ $t('gerovault.proposals.rejects.title') }}</h3>
@@ -97,10 +121,12 @@
           <template v-if="left">
             <v-icon size="16" aria-hidden="true" :color="left.near ? 'var(--g-warning)' : 'var(--g-text-2)'">mdi-clock-outline</v-icon>
             {{ $t('gerovault.proposals.dialog.expiresIn') }}
-            <span class="g-mono" :class="{ 'proposal-dialog__near': left.near }">{{ left.text }}</span>
+            <span class="g-mono" :class="{ 'proposal-dialog__near': left.near }">{{ leftText }}</span>
             <InfoTooltip :label="$t('gerovault.proposals.dialog.validityLabel')" :text="$t('gerovault.proposals.dialog.validity', { time: expiryText })" location="top" />
           </template>
           <template v-else-if="detail?.expiresAt !== undefined">{{ $t('gerovault.proposals.row.expired', { time: expiryText }) }}</template>
+          <!-- Details: the validity window itself, at the right of the same line. -->
+          <span v-if="detailsVisible && windowText" class="t-caption g-mono proposal-dialog__window" data-test="proposal-window">{{ windowText }}</span>
         </p>
         <p class="t-caption proposal-dialog__message" :class="{ 'proposal-dialog__message--error': !!(signError || actionError) }" role="status" aria-live="polite" data-test="proposal-message">
           {{ signError || actionError || feedback }}
@@ -118,11 +144,11 @@
             <VaultSignPanel
               inline
               :support="support"
-              :signed="row.ownSigned"
               :disabled="review?.status !== 'ready' || busy !== null"
               :busy="busy === 'sign'"
               :password-too="passwordToo"
               @sign="sign"
+              @failed="signFailed"
             />
           </div>
           <!-- The sheet refuses: nothing is signed here. Reading the room and the chain again is the way on. -->
@@ -139,7 +165,7 @@
           >
             {{ $t('gerovault.spend.collect.submit') }}
           </GButton>
-          <GButton v-else-if="row && rowAction(row) === 'rebuild'" tier="primary" :to="rebuildTo" data-test="rebuild-proposal">
+          <GButton v-else-if="row && rowAction(row, canSignHere) === 'rebuild'" tier="primary" :to="rebuildTo" data-test="rebuild-proposal">
             {{ $t('gerovault.proposals.action.rebuild') }}
           </GButton>
           <GButton v-else-if="!showSign" tier="secondary" data-test="close-proposal" @click="emit('close')">{{ $t('common.close') }}</GButton>
@@ -179,7 +205,7 @@ import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { bundleFileName, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
-import { needsPasswordToo, ownLabelOf, participantName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { needsPasswordToo, ownLabelOf, participantName, slotTimeMs, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { readTextFile, saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
@@ -200,7 +226,8 @@ import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprov
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
-import { countdown, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
+import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import { countdown, countdownText, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import { ProposalClientError, useProposalClient, type ProposalDetail, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
 import {
   noRoomKey,
@@ -233,6 +260,8 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const support = computed(() => signerSupport(wallet.value));
+/** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
+const canSignHere = computed(() => support.value === 'software' || support.value === 'passkey');
 const describe = (error: unknown) => proposalErrorText(error, t);
 
 // What the background holds for this proposal ---------------------------------------------------
@@ -419,6 +448,14 @@ const canCancel = computed(() => {
     && view.proposer === ready.value?.context.self.credential;
 });
 
+/** The PassKey did not confirm: said on the dialog's own message line, where every other failure is. */
+function signFailed(text: string): void {
+  actionError.value = null;
+  actionDetail.value = null;
+  feedback.value = '';
+  signError.value = text;
+}
+
 function clearMessages(): void {
   signError.value = null;
   actionError.value = null;
@@ -601,9 +638,12 @@ watch(chainTick, (next, previous) => {
 if (getCurrentScope()) onScopeDispose(() => { clearInterval(timer); clearTimeout(settle); });
 
 // The dialog's own frame: what it is called, when the proposal expires, and the one control at its foot.
-/** This wallet's signature is what the proposal waits for: the dialog is "Sign proposal". */
-const signable = computed(() => !!row.value && row.value.canSign && !row.value.canSubmit);
+/** This wallet's signature is what the proposal waits for. */
+const awaitsOwn = computed(() => !!row.value && row.value.canSign && !row.value.canSubmit);
+/** ...and this wallet can give it here: the dialog is "Sign proposal". Otherwise it is "Proposal", read-only. */
+const signable = computed(() => awaitsOwn.value && canSignHere.value);
 const showSign = computed(() => !!bundle.value && signable.value);
+const cannotSignHere = computed(() => !!bundle.value && awaitsOwn.value && !canSignHere.value && !row.value?.ownRejected);
 /** The sheet refuses the transaction: nothing is signed, and the way on is to read the room and the chain again. */
 const blocked = computed(() => showSign.value && review.value?.status === 'refused');
 const subtitle = computed(() => {
@@ -612,7 +652,21 @@ const subtitle = computed(() => {
   const memo = detail.value?.memo;
   return memo ? `${displayLabel(memo)} \u00b7 ${vault}` : vault;
 });
+/** The proposer's note, whole, for the body. */
+const memoText = computed(() => (detail.value?.memo ? displayLabel(detail.value.memo) : ''));
 const left = computed(() => countdown(detail.value?.expiresAt, nowMs.value));
+const leftText = computed(() => (left.value ? countdownText(left.value, t) : ''));
+/** The validity window in absolute times, for the Details layer: from when (if the body says) and until when. */
+const windowText = computed(() => {
+  const until = detail.value?.expiresAt !== undefined ? formatter.format(new Date(detail.value.expiresAt * 1000)) : '';
+  if (!until) return '';
+  const current = review.value;
+  const network = ready.value?.context.network;
+  const fromMs = current?.status === 'ready' && current.invalidBefore !== null && network ? slotTimeMs(network, current.invalidBefore) : undefined;
+  return fromMs !== undefined
+    ? t('gerovault.proposals.dialog.windowFrom', { from: formatter.format(new Date(fromMs)), time: until })
+    : t('gerovault.proposals.dialog.window', { time: until });
+});
 const expiryText = computed(() => (detail.value?.expiresAt !== undefined ? formatter.format(new Date(detail.value.expiresAt * 1000)) : ''));
 /** New proposal, pre-filled from this one. Nothing is signed by opening it. */
 const rebuildTo = computed(() => ({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: vaultId.value }, query: { rebuild: proposalId.value } }));
@@ -650,11 +704,27 @@ watch(mark, (next, previous) => {
 }
 .proposal-dialog__meta {
   display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+  min-width: 0;
+}
+/* One line, always there: the vault's name is known at once, the note joins it when the proposal is read. */
+.proposal-dialog__subtitle {
+  min-height: 1lh;
+  margin: 0;
+  overflow: hidden;
+  color: var(--g-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proposal-dialog__meta-row {
+  display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: var(--g-s-3);
-  padding-top: var(--g-s-2);
+  min-height: var(--g-s-6);
+}
+.proposal-dialog__details {
+  margin-inline-start: auto;
 }
 .proposal-dialog__body {
   display: flex;
@@ -672,6 +742,30 @@ watch(mark, (next, previous) => {
 }
 .proposal-dialog__hint {
   color: var(--g-text-2);
+}
+.proposal-dialog__about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-1) var(--g-s-5);
+}
+.proposal-dialog__label {
+  color: var(--g-text-2);
+}
+.proposal-dialog__strip {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-1);
+  margin: 0;
+  padding: var(--g-s-2) var(--g-s-3);
+  color: var(--g-success);
+  background: var(--g-success-fill);
+  border: 1px solid var(--g-success-line);
+  border-radius: var(--g-r-control);
+}
+.proposal-dialog__strip--blocked {
+  color: var(--g-error);
+  background: var(--g-error-fill);
+  border-color: var(--g-error-line);
 }
 .proposal-dialog__rejects {
   display: flex;
@@ -718,38 +812,27 @@ watch(mark, (next, previous) => {
 .proposal-dialog__near {
   color: var(--g-warning);
 }
+.proposal-dialog__window {
+  margin-inline-start: auto;
+  text-align: end;
+}
+/* One line in every state: the buttons keep their width and their place, and the password field is what gives way. */
 .proposal-dialog__actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--g-s-2);
   min-height: var(--g-row-h-panel);
 }
-.proposal-dialog__spacer {
-  flex: 1;
+.proposal-dialog__actions > :not(.proposal-dialog__spacer):not(.proposal-dialog__sign) {
+  flex: none;
 }
-.proposal-dialog__sign {
+.proposal-dialog__spacer {
+  flex: 1 1 0;
   min-width: 0;
 }
-.proposal-dialog__chip {
-  padding: 0 var(--g-s-2);
-  color: var(--g-text-2);
-  border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-pill);
-}
-.proposal-dialog__chip--warning {
-  color: var(--g-warning);
-  background: var(--g-warning-fill);
-  border-color: var(--g-warning-line);
-}
-.proposal-dialog__chip--success {
-  color: var(--g-success);
-  background: var(--g-success-fill);
-  border-color: var(--g-success-line);
-}
-.proposal-dialog__chip--error {
-  color: var(--g-error);
-  background: var(--g-error-fill);
-  border-color: var(--g-error-line);
+.proposal-dialog__sign {
+  flex: 0 1 360px;
+  min-width: 0;
 }
 </style>

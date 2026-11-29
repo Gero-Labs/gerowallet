@@ -43,7 +43,7 @@
     <EmptyState v-else-if="entries.length === 0" icon="mdi-file-sign" :message="$t(emptyKey)" />
 
     <ul v-else class="proposals__list" data-test="proposals-list">
-      <li v-for="{ row, summary, action, left, title, sub } in entries" :key="row.view.proposalId" class="proposals__row" :data-test="`proposal-row-${row.view.proposalId}`">
+      <li v-for="{ row, summary, action, left, title, sub, sent } in entries" :key="row.view.proposalId" class="proposals__row" :data-test="`proposal-row-${row.view.proposalId}`">
         <div class="proposals__what">
           <!-- The whole row opens the proposal: this link is stretched over it. -->
           <router-link class="t-body proposals__title" :to="proposalTo(row)" data-test="proposal-title">{{ title }}</router-link>
@@ -52,8 +52,10 @@
         </div>
 
         <div class="proposals__where">
-          <span class="t-caption proposals__chip" :class="`proposals__chip--${stateTone(row.state)}`" data-test="proposal-state">{{ $t(stateKey(row.state)) }}</span>
-          <span class="proposals__meter" data-test="proposal-meter">
+          <StateChip :tone="stateTone(row.state)" data-test="proposal-state">{{ $t(stateKey(row.state)) }}</StateChip>
+          <!-- Sent or confirmed: the transaction it became, not who signed. -->
+          <span v-if="sent && row.view.txId" class="t-caption g-mono proposals__tx" data-test="proposal-tx">{{ shortTxId(row.view.txId) }}</span>
+          <span v-else class="proposals__meter" :class="{ 'proposals__meter--off': row.state === 'expired' }" data-test="proposal-meter">
             <span class="proposals__bars" aria-hidden="true">
               <span v-for="n in row.threshold" :key="n" class="proposals__bar" :class="{ 'proposals__bar--on': n <= row.signed }"></span>
             </span>
@@ -80,7 +82,7 @@
           :to="action === 'rebuild' ? rebuildTo(row) : proposalTo(row)"
           :data-test="`proposal-action-${action}`"
         >
-          {{ $t(`gerovault.proposals.action.${action}`) }}
+          {{ $t(ACTION_KEYS[action]) }}
         </GButton>
       </li>
     </ul>
@@ -99,13 +101,14 @@ import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { adaText, participantName } from '@/modules/gerovault/spend/display';
 import { participantByCredential, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import StateChip from './StateChip.vue';
 import type { RoomView } from './proposalClient';
-import { countdown, ageText, destinationText, rowAction } from './proposalDisplay';
+import { ageText, countdown, countdownText, destinationText, rowAction, shortTxId, type RowAction } from './proposalDisplay';
 import { PROPOSAL_FILTERS, filterKey, filterRows, noRoomKey, stateKey, stateTone, syncErrorKey, type ProposalFilter, type ProposalRow, type RowSummary } from './proposalModel';
 
 defineOptions({ name: 'ProposalsInbox' });
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   record: VaultRecord;
   /** What `useVaultProposals` worked out (the tab owns it, so the cards beside the list read the same rows). */
   state: 'loading' | 'ready' | 'failed';
@@ -116,10 +119,19 @@ const props = defineProps<{
   context: VaultSpendContext | undefined;
   /** This device's clock, ticking: the countdowns follow it. */
   nowMs: number;
-}>();
+  /** This wallet can sign for a vault here (a recovery-phrase or PassKey wallet): otherwise no row offers Sign. */
+  canSignHere?: boolean;
+}>(), { canSignHere: true });
 const emit = defineEmits<{ (e: 'refresh'): void; (e: 'reload'): void }>();
 
 const { t } = useTranslation();
+
+const ACTION_KEYS: Readonly<Record<RowAction, string>> = {
+  sign: 'common.sign',
+  submit: 'common.submit',
+  view: 'gerovault.proposals.action.view',
+  rebuild: 'gerovault.proposals.action.rebuild',
+};
 
 const filter = ref<ProposalFilter>('all');
 function setFilter(next: ProposalFilter): void {
@@ -134,8 +146,8 @@ const counts = computed<Record<ProposalFilter, number>>(() => ({
 const emptyKey = computed(() => (filter.value === 'all' ? 'gerovault.tabEmpty.proposals' : `gerovault.proposals.empty.${filter.value}`));
 
 /** What leaves, as the row's amount: `-12,500 ADA`, and how many tokens go with it. */
-function amountText(summary: RowSummary): string {
-  const ada = t('gerovault.spend.ada', { amount: `−${adaText(summary.leaves.lovelace)}` });
+function amountText(summary: RowSummary, sign = '−'): string {
+  const ada = t('gerovault.spend.ada', { amount: `${sign}${adaText(summary.leaves.lovelace)}` });
   return summary.leaves.tokens.length > 0 ? t('gerovault.proposals.row.withTokens', { amount: ada, count: summary.leaves.tokens.length }) : ada;
 }
 
@@ -145,17 +157,26 @@ const entries = computed(() => shown.value.map(row => {
   // The title is the proposer's note (a claim, shown isolated); without one, what the proposal does.
   const title = memo !== ''
     ? displayLabel(memo)
-    : summary ? t('gerovault.proposals.row.send', { amount: amountText(summary).replace('−', '') }) : t(row.view.status === 'open' ? 'gerovault.proposals.row.reading' : stateKey(row.state));
+    : summary ? t('gerovault.proposals.row.send', { amount: amountText(summary, '') }) : t(row.view.status === 'open' ? 'gerovault.proposals.row.reading' : stateKey(row.state));
   const to = summary ? destinationText(summary.to, t('gerovault.vault.title')) : '';
   const sub = summary ? (to ? `${amountText(summary)} · ${to}` : amountText(summary)) : '';
-  return { row, summary, action: rowAction(row), left: countdown(row.view.expiresAt, props.nowMs), title, sub };
+  const time = countdown(row.view.expiresAt, props.nowMs);
+  return {
+    row,
+    summary,
+    action: rowAction(row, props.canSignHere),
+    left: time ? { near: time.near, text: countdownText(time, t) } : null,
+    title,
+    sub,
+    sent: row.state === 'submitted' || row.state === 'confirmed',
+  };
 }));
 
 /** Who proposed it and how long ago this device has had it: `Dana · 3h`. */
 function whoWhen(row: ProposalRow): string {
   const context = props.context;
   const credential = row.view.proposer;
-  const age = ageText(row.view.createdAt, props.nowMs);
+  const age = ageText(row.view.createdAt, props.nowMs, t);
   if (!context || !credential) return age;
   const participant = participantByCredential(context, credential);
   const fallback = t('gerovault.spend.signers.owner', { n: context.owners.indexOf(credential) + 1 });
@@ -190,6 +211,8 @@ const timeText = (unixSeconds: number): string => formatter.format(new Date(unix
   gap: var(--g-s-3);
   padding: var(--g-s-4);
   min-width: 0;
+  /* The rows lay themselves out by the room the list has, not by the window (the drawer, the cards beside it). */
+  container-type: inline-size;
 }
 .proposals__head {
   display: flex;
@@ -246,7 +269,7 @@ const timeText = (unixSeconds: number): string => formatter.format(new Date(unix
 .proposals__row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(120px, 170px) minmax(88px, 120px) minmax(96px, auto);
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 160px) minmax(88px, 120px) minmax(88px, auto);
   align-items: center;
   gap: var(--g-s-4);
   padding: var(--g-s-3) var(--g-s-2);
@@ -284,34 +307,14 @@ const timeText = (unixSeconds: number): string => formatter.format(new Date(unix
   inset: 0;
 }
 .proposals__sub,
-.proposals__when {
+.proposals__when,
+.proposals__tx {
   color: var(--g-text-2);
 }
 .proposals__sub {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.proposals__chip {
-  padding: 0 var(--g-s-2);
-  color: var(--g-text-2);
-  border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-pill);
-}
-.proposals__chip--warning {
-  color: var(--g-warning);
-  background: var(--g-warning-fill);
-  border-color: var(--g-warning-line);
-}
-.proposals__chip--success {
-  color: var(--g-success);
-  background: var(--g-success-fill);
-  border-color: var(--g-success-line);
-}
-.proposals__chip--error {
-  color: var(--g-error);
-  background: var(--g-error-fill);
-  border-color: var(--g-error-line);
 }
 .proposals__meter {
   display: flex;
@@ -332,6 +335,10 @@ const timeText = (unixSeconds: number): string => formatter.format(new Date(unix
 .proposals__bar--on {
   background: var(--g-accent);
 }
+/* An expired proposal's signatures count for nothing any more: its meter is grey. */
+.proposals__meter--off .proposals__bar--on {
+  background: var(--g-text-3);
+}
 .proposals__near {
   color: var(--g-warning);
 }
@@ -340,9 +347,26 @@ const timeText = (unixSeconds: number): string => formatter.format(new Date(unix
   position: relative;
   justify-self: end;
 }
-@media (max-width: 760px) {
+/* Too narrow for four columns: what it is and its action stay on the first line, the rest goes under. */
+@container (max-width: 620px) {
   .proposals__row {
     grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--g-s-2);
+  }
+  .proposals__what {
+    grid-column: 1;
+  }
+  .proposals__action {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .proposals__where,
+  .proposals__when {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--g-s-3);
   }
 }
 </style>

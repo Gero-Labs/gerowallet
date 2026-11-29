@@ -103,6 +103,8 @@ describe('the inbox', () => {
   it('tones the chip by what the state asks for', () => {
     expect([stateTone('collecting'), stateTone('ready'), stateTone('confirmed'), stateTone('conflict'), stateTone('invalid'), stateTone('expired'), stateTone('submitted')])
       .toEqual(['warning', 'warning', 'success', 'error', 'error', 'neutral', 'neutral']);
+    // Stale cannot be sent as it is: the tone of a problem, not of something that merely ended.
+    expect(stateTone('stale')).toBe('error');
   });
 
   it('summarizes what leaves: the total, the first destination, how many more', () => {

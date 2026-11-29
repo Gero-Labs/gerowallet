@@ -85,11 +85,11 @@ export function filterRows(rows: readonly ProposalRow[], filter: ProposalFilter)
   return [...rows];
 }
 
-/** The tone of a state's chip: what waits for someone, what went through, what ended. */
+/** The tone of a state's chip: what waits for someone, what went through, what can no longer be sent as it is. */
 export function stateTone(state: ProposalDisplayState): 'neutral' | 'warning' | 'success' | 'error' {
   if (state === 'ready' || state === 'collecting') return 'warning';
   if (state === 'confirmed') return 'success';
-  if (state === 'conflict' || state === 'invalid') return 'error';
+  if (state === 'conflict' || state === 'invalid' || state === 'stale') return 'error';
   return 'neutral';
 }
 

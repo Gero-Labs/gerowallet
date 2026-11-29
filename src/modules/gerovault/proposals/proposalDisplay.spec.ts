@@ -7,6 +7,8 @@ import {
   adaInputOf,
   ageText,
   countdown,
+  countdownText,
+  isUntouchedForm,
   destinationText,
   newestOpenRow,
   ownerStatuses,
@@ -50,11 +52,33 @@ describe('the action a row offers', () => {
   ] as const)('%s', (_name, patch, chain, action) => {
     expect(rowAction(row(patch as Partial<ProposalView>, chain))).toBe(action);
   });
+
+  it('never offers Sign to a wallet that cannot sign for a vault here; Submit and Rebuild stay', () => {
+    expect(rowAction(row(), false)).toBe('view');
+    expect(rowAction(row({ signed: [DANA, YUVAL] }), false)).toBe('submit');
+    expect(rowAction(row({ expiresAt: NOW / 1000 - 1 }), false)).toBe('rebuild');
+  });
+
+  it('offers Rebuild once: a proposal already rebuilt on this device is only viewed', () => {
+    expect(rowAction(row({ expiresAt: NOW / 1000 - 1, rebuilt: true }))).toBe('view');
+  });
 });
+
+/** The translator of these tests: the unit letters as English writes them. */
+const UNITS: Record<string, string> = { 'gerovault.time.days': 'd', 'gerovault.time.hours': 'h', 'gerovault.time.minutes': 'm', 'gerovault.time.seconds': 's' };
+const t = (key: string, values?: Record<string, unknown>): string => {
+  if (key === 'gerovault.time.underMinute') return '<1m';
+  if (key === 'notify.inbox.justNow') return 'now';
+  return `${String(values?.['n'])}${UNITS[key] ?? key}`;
+};
 
 describe('time on a row', () => {
   it('counts down to the expiry, in the two largest units, and warns when it is near', () => {
-    const at = (ms: number) => countdown((NOW + ms) / 1000, NOW);
+    const at = (ms: number) => {
+      const left = countdown((NOW + ms) / 1000, NOW);
+      return left ? { text: countdownText(left, t), near: left.near } : null;
+    };
+    expect(countdown((NOW + 50 * 3600_000) / 1000, NOW)).toEqual({ days: 2, hours: 2, minutes: 0, near: false });
     expect(at(100 * 60_000)).toEqual({ text: '1h 40m', near: true });
     expect(at(3 * 3600_000)).toEqual({ text: '3h 0m', near: false });
     expect(at(50 * 3600_000)).toEqual({ text: '2d 2h', near: false });
@@ -66,11 +90,11 @@ describe('time on a row', () => {
   });
 
   it('says how long ago', () => {
-    expect(ageText(NOW - 20_000, NOW)).toBe('now');
-    expect(ageText(NOW - 5 * 60_000, NOW)).toBe('5m');
-    expect(ageText(NOW - 3 * 3600_000, NOW)).toBe('3h');
-    expect(ageText(NOW - 49 * 3600_000, NOW)).toBe('2d');
-    expect(ageText(NOW + 5000, NOW)).toBe('now');
+    expect(ageText(NOW - 20_000, NOW, t)).toBe('now');
+    expect(ageText(NOW - 5 * 60_000, NOW, t)).toBe('5m');
+    expect(ageText(NOW - 3 * 3600_000, NOW, t)).toBe('3h');
+    expect(ageText(NOW - 49 * 3600_000, NOW, t)).toBe('2d');
+    expect(ageText(NOW + 5000, NOW, t)).toBe('now');
   });
 });
 
@@ -98,6 +122,10 @@ describe('the owners card', () => {
   it('shows each owner on the newest open proposal: to sign, signed, waiting', () => {
     expect(statuses([row()])).toEqual({ [ME]: 'toSign', [DANA]: 'signed', [YUVAL]: 'waiting' });
     expect(statuses([row({ signed: [ME] })])).toEqual({ [ME]: 'signed', [DANA]: 'waiting', [YUVAL]: 'waiting' });
+  });
+
+  it('never says "to sign" for a wallet that cannot sign for a vault here', () => {
+    expect(Object.fromEntries(ownerStatuses([row()], context, false))).toEqual({ [ME]: 'waiting', [DANA]: 'signed', [YUVAL]: 'waiting' });
   });
 
   it('asks nobody else once the threshold is met', () => {
@@ -138,6 +166,16 @@ describe('rebuilding a proposal', () => {
     expect(rebuildRecipients({ status: 'refused', txId: null, refusals: [] })).toBeUndefined();
     expect(rebuildRecipients(undefined)).toBeUndefined();
     expect(rebuildRecipients({ status: 'ready', outputs: [output(0, 'change', 5n)] } as unknown as SpendReview)).toBeUndefined();
+  });
+
+  it('fills by itself only a form nobody typed into', () => {
+    const empty = { address: '', ada: '', tokens: [] };
+    expect(isUntouchedForm([empty])).toBe(true);
+    expect(isUntouchedForm([{ ...empty, address: ' ' }])).toBe(true);
+    expect(isUntouchedForm([{ ...empty, ada: '7' }])).toBe(false);
+    expect(isUntouchedForm([{ ...empty, address: 'addr_test1' }])).toBe(false);
+    expect(isUntouchedForm([{ ...empty, tokens: [{}] }])).toBe(false);
+    expect(isUntouchedForm([empty, empty])).toBe(false);
   });
 
   it('writes lovelace as the amount field reads it', () => {

@@ -9,7 +9,7 @@
       {{ $t(`gerovault.detail.sync.${sync.state}`) }}
     </p>
     <p class="t-caption g-num vault-sync__ago" data-test="vault-sync-ago">
-      {{ sync.agoSeconds !== undefined ? $t('gerovault.detail.sync.ago', { time: agoText(sync.agoSeconds) }) : $t('gerovault.detail.sync.never') }}
+      {{ sync.agoSeconds !== undefined ? $t('gerovault.detail.sync.ago', { time: secondsText(sync.agoSeconds, t) }) : $t('gerovault.detail.sync.never') }}
     </p>
   </section>
 </template>
@@ -18,9 +18,13 @@
 import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
 import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
-import { agoText, vaultSyncState } from '@/modules/gerovault/detail/vaultSync';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import { vaultSyncState } from '@/modules/gerovault/detail/vaultSync';
+import { secondsText } from '@/modules/gerovault/proposals/proposalDisplay';
 
 defineOptions({ name: 'VaultSyncTile' });
+
+const { t } = useTranslation();
 
 const props = withDefaults(defineProps<{
   /** The state of the vault's own read (its UTxOs at its address). */

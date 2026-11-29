@@ -119,6 +119,8 @@ export interface StoredProposal {
   readonly submitted?: { readonly here: boolean; readonly at: number };
   /** gero-sync will never take this proposal's freeze or one of its chunks: the upload was given up, and the proposal must be built again. */
   readonly uploadFailed?: boolean;
+  /** The proposal built on this device to replace this one (its form was filled from it). Local only: never sent. */
+  readonly rebuiltAs?: string;
   readonly held: readonly HeldFrame[];
   /** Hex nonces of every frame of this proposal this device accepted. */
   readonly nonces: readonly string[];

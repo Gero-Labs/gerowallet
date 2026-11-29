@@ -200,6 +200,8 @@ export interface ProposalView {
   readonly sendError?: string;
   /** gero-sync will never take this proposal as it is: nothing more is sent for it, and it must be built again. */
   readonly uploadFailed: boolean;
+  /** A new proposal was built from this one on this device: it is not offered for rebuilding again. */
+  readonly rebuilt?: boolean;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -234,7 +236,7 @@ export interface ProposalService {
   /** Pulls the room first; a pull that fails is reported in `room.syncError`, never thrown. */
   sync(input: { walletId?: unknown; vaultId?: unknown }): Promise<ProposalListing>;
   get(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
-  propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
+  propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail>;
   /** `txId` is the transaction the user reviewed: it must be the one this device holds for the proposal. */
   sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail>;
   addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
@@ -775,6 +777,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       unsent: p.outbox.length,
       ...(p.sendError ? { sendError: p.sendError } : {}),
       uploadFailed: p.uploadFailed === true,
+      ...(p.rebuiltAs !== undefined ? { rebuilt: true } : {}),
       createdAt: p.firstSeenAt,
       updatedAt: p.updatedAt,
     };
@@ -896,8 +899,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     return detailOf((await records.proposal(p.vaultId, p.proposalId)) ?? p);
   }
 
-  async function propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown }): Promise<ProposalDetail> {
+  async function propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
+    const rebuiltFrom = input.rebuiltFrom;
+    if (rebuiltFrom !== undefined && (typeof rebuiltFrom !== 'string' || !/^[0-9a-f]{32}$/.test(rebuiltFrom))) return fail('INVALID_INPUT', { field: 'rebuiltFrom' });
     const memo = input.memo === undefined ? '' : input.memo;
     if (typeof memo !== 'string' || memo.length > MAX_MEMO_CHARS) return fail('INVALID_INPUT', { field: 'memo' });
     // The bundle as a file would be read, never as the page shaped it.
@@ -951,7 +956,14 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const own = p.witnesses.find(w => w.credential === t.binding.credential);
     if (own) queue(t, p, signFrameOf(origin, contentKey, utf8.encode(own.file), deps.random));
     await records.setBundle(p.vaultId, p.proposalId, text);
-    return answer(t, p);
+    const detail = await answer(t, p);
+    // The proposal this one replaces, when this device holds it: marked here only, so its row stops
+    // offering Rebuild. Nothing about it is sent, and a proposal of another vault is never touched.
+    if (typeof rebuiltFrom === 'string') {
+      const old = await records.proposal(t.room.vaultId, rebuiltFrom);
+      if (old && old.rebuiltAs === undefined) await records.setProposal({ ...old, rebuiltAs: p.proposalId });
+    }
+    return detail;
   }
 
   async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail> {

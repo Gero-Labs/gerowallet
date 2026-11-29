@@ -8,12 +8,21 @@ import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import VaultBalancePanel from './components/VaultBalancePanel.vue';
 import VaultSyncTile from './components/VaultSyncTile.vue';
 import type { VaultBalance } from './balance';
-import { SYNC_STALE_MS, agoText, vaultSyncState } from './vaultSync';
+import { secondsText } from '@/modules/gerovault/proposals/proposalDisplay';
+import { SYNC_STALE_MS, vaultSyncState } from './vaultSync';
 
 enableAutoUnmount(afterEach);
 
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const global = { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } };
+
+/** The translator of these tests: the unit letters as English writes them. */
+const UNITS: Record<string, string> = { 'gerovault.time.days': 'd', 'gerovault.time.hours': 'h', 'gerovault.time.minutes': 'm', 'gerovault.time.seconds': 's' };
+const t = (key: string, values?: Record<string, unknown>): string => {
+  if (key === 'gerovault.time.underMinute') return '<1m';
+  if (key === 'notify.inbox.justNow') return 'now';
+  return `${String(values?.['n'])}${UNITS[key] ?? key}`;
+};
 
 describe('your sync', () => {
   it('is fresh while the last read answered recently, stale once it is old or failed', () => {
@@ -30,7 +39,7 @@ describe('your sync', () => {
   });
 
   it('writes how long ago in one unit', () => {
-    expect([agoText(0), agoText(40), agoText(60), agoText(179), agoText(3600), agoText(7300)]).toEqual(['0s', '40s', '1m', '2m', '1h', '2h']);
+    expect([0, 40, 60, 179, 3600, 7300].map(seconds => secondsText(seconds, t))).toEqual(['0s', '40s', '1m', '2m', '1h', '2h']);
   });
 
   it('shows Fresh with the time of the last read, and Stale when a later read fails', async () => {

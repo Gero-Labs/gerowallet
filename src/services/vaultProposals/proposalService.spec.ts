@@ -693,6 +693,26 @@ describe('reading does not depend on sending', () => {
     expect((await adam.service.sync(ids(adam, two))).proposals[0].signed).toHaveLength(2);
   });
 
+  it('marks a proposal as rebuilt on the device that built its successor, and sends nothing about it', async () => {
+    const [adam, dana] = await devices(two);
+    const old = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const frames = rooms.rooms.get(roomIdOf(two))?.items.length ?? 0;
+    const bundle = JSON.parse(spend2.text) as unknown;
+    expect(await code(adam.service.propose({ ...ids(adam, two), bundle, rebuiltFrom: 'not-an-id' }))).toBe('INVALID_INPUT');
+    const next = await adam.service.propose({ ...ids(adam, two), bundle, rebuiltFrom: old.proposalId });
+    expect(next.rebuilt).toBeUndefined();
+    const mine = (await adam.service.list(ids(adam, two))).proposals;
+    expect(mine.find(p => p.proposalId === old.proposalId)?.rebuilt).toBe(true);
+    // Only the new proposal's own frames went out, and the other owner's device knows nothing of the link.
+    expect((rooms.rooms.get(roomIdOf(two))?.items.length ?? 0) - frames).toBe(2);
+    const theirs = (await dana.service.sync(ids(dana, two))).proposals;
+    expect(theirs).toHaveLength(2);
+    expect(theirs.some(p => p.rebuilt)).toBe(false);
+    // A proposal this device does not hold is named without harm.
+    await adam.service.propose({ ...ids(adam, two), bundle, rebuiltFrom: 'ab'.repeat(16) });
+  });
+
   it('gives up a proposal whose chunk gero-sync will never take, and says it must be built again', async () => {
     const [adam, dana] = await devices(three);
     // A chunk posted again after a lost answer counted twice: the last one is over the limit.

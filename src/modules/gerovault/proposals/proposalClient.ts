@@ -55,7 +55,7 @@ export interface ProposalClient {
   /** Pulls the vault's room first. A pull that failed is in `room.syncError`. */
   sync(walletId: number, vaultId: string): Promise<ProposalListing>;
   get(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
-  propose(walletId: number, vaultId: string, input: { bundle: UnsignedTxBundle; memo: string; witnessFile?: string }): Promise<ProposalDetail>;
+  propose(walletId: number, vaultId: string, input: { bundle: UnsignedTxBundle; memo: string; witnessFile?: string; rebuiltFrom?: string }): Promise<ProposalDetail>;
   /** `txId` is the transaction the approval sheet showed: the worker signs only its own copy of that one. */
   sign(walletId: number, vaultId: string, proposalId: string, txId: string, auth: ProposalSignAuth): Promise<ProposalDetail>;
   addWitness(walletId: number, vaultId: string, proposalId: string, witnessFile: string): Promise<ProposalDetail>;
@@ -77,7 +77,7 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     list: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_LIST', { walletId, vaultId }),
     sync: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_SYNC', { walletId, vaultId }),
     get: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_GET', { walletId, vaultId, proposalId }),
-    propose: (walletId, vaultId, input) => call('GEROVAULT_PROPOSAL_PROPOSE', { walletId, vaultId, bundle: input.bundle, memo: input.memo, ...(input.witnessFile ? { witnessFile: input.witnessFile } : {}) }),
+    propose: (walletId, vaultId, input) => call('GEROVAULT_PROPOSAL_PROPOSE', { walletId, vaultId, bundle: input.bundle, memo: input.memo, ...(input.witnessFile ? { witnessFile: input.witnessFile } : {}), ...(input.rebuiltFrom ? { rebuiltFrom: input.rebuiltFrom } : {}) }),
     sign: (walletId, vaultId, proposalId, txId, auth) => call('GEROVAULT_PROPOSAL_SIGN', {
       walletId,
       vaultId,

@@ -20,6 +20,7 @@
       <v-text-field
         v-if="passwordToo"
         v-model="password"
+        class="vault-sign__field"
         type="password"
         autocomplete="current-password"
         :label="$t('wallet.spendingPassword')"
@@ -30,6 +31,8 @@
         data-test="sign-passkey-password"
       />
       <PassKeyAuthButton
+        class="vault-sign__button"
+        :block="!inline"
         :disabled="disabled || busy || (passwordToo && !password)"
         :text="$t('gerovault.spend.sign.passkeyButton')"
         data-test="sign-passkey-button"
@@ -41,6 +44,7 @@
     <form v-else class="vault-sign__form" @submit.prevent="submit">
       <PassKeyPasswordField
         v-model="password"
+        class="vault-sign__field"
         outlined
         dense
         hide-details="auto"
@@ -48,12 +52,13 @@
         :disabled="disabled || busy"
         @enter="submit"
       />
-      <GButton tier="primary" type="submit" :loading="busy" :disabled="disabled || !password" data-test="sign-button">
+      <GButton class="vault-sign__button" tier="primary" type="submit" :loading="busy" :disabled="disabled || !password" data-test="sign-button">
         {{ $t('gerovault.spend.sign.button') }}
       </GButton>
     </form>
 
-    <GNote v-if="error || passKeyError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="sign-error">{{ error || passKeyError }}</GNote>
+    <!-- In one row (a dialog's foot) nothing is shown under the controls: the failure goes to the host's own message line. -->
+    <GNote v-if="!inline && (error || passKeyError)" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="sign-error">{{ error || passKeyError }}</GNote>
   </section>
 </template>
 
@@ -77,15 +82,16 @@ const props = withDefaults(defineProps<{
   error?: string | null;
   /** A PassKey wallet that also set a spending password: the background checks both. */
   passwordToo?: boolean;
-  /** The field and the button in one row (the foot of the Sign proposal dialog). */
+  /** The field and the button in one row that never wraps (the foot of the Sign proposal dialog): the field is what shrinks. */
   inline?: boolean;
 }>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false, inline: false });
 
 /**
  * `sign(password)` for a recovery-phrase wallet; `sign(password, rootKeyBytes)` for a PassKey
  * wallet (`password` empty unless it set one). The receiver owns the bytes and wipes them.
+ * `failed(text)`: the PassKey did not confirm; an inline panel shows nothing itself.
  */
-const emit = defineEmits<{ (e: 'sign', password: string, rootKeyBytes?: Uint8Array): void }>();
+const emit = defineEmits<{ (e: 'sign', password: string, rootKeyBytes?: Uint8Array): void; (e: 'failed', text: string): void }>();
 
 const { t } = useTranslation();
 const password = ref('');
@@ -112,6 +118,7 @@ function passKeySigned(rootKeyBytes: Uint8Array): void {
 
 function passKeyFailed(): void {
   passKeyError.value = t('security.passKeyAuthFailed');
+  emit('failed', passKeyError.value);
 }
 </script>
 
@@ -126,11 +133,20 @@ function passKeyFailed(): void {
   flex-direction: column;
   gap: var(--g-s-3);
 }
+/* One row that never wraps: the button keeps its place and its width, the password field takes what is left. */
 .vault-sign--inline .vault-sign__form {
   flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
-  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: var(--g-s-2);
+}
+.vault-sign--inline .vault-sign__field {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.vault-sign--inline .vault-sign__button {
+  flex: none;
 }
 .vault-sign__done {
   display: flex;

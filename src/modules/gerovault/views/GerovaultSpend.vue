@@ -33,6 +33,14 @@
         </div>
 
         <GNote v-if="rebuilt" icon="mdi-refresh" role="status" data-test="rebuild-note">{{ $t('gerovault.proposals.rebuild.note') }}</GNote>
+        <!-- A form somebody already typed into is not overwritten: the earlier proposal is offered, once. -->
+        <GNote v-else-if="rebuildOffer" icon="mdi-refresh" role="status" data-test="rebuild-offer">
+          {{ $t('gerovault.proposals.rebuild.offer') }}
+          <span class="gerovault-spend__offer">
+            <GButton tier="secondary" compact data-test="rebuild-offer-use" @click="useRebuildOffer()">{{ $t('gerovault.proposals.rebuild.use') }}</GButton>
+            <GButton tier="tertiary" compact data-test="rebuild-offer-keep" @click="dismissRebuildOffer()">{{ $t('gerovault.proposals.rebuild.keep') }}</GButton>
+          </span>
+        </GNote>
         <form class="gerovault-spend__form" novalidate @submit.prevent="build()">
           <fieldset v-for="(recipient, i) in recipients" :key="recipient.id" class="gerovault-spend__recipient" data-test="recipient">
             <legend class="t-label">{{ $t('gerovault.spend.recipient', { n: i + 1 }) }}</legend>
@@ -167,7 +175,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Cardano } from '@cardano-sdk/core';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -184,7 +192,7 @@ import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient'
 import { proposalErrorText, summarySlot } from '@/modules/gerovault/proposals/proposalModel';
 import { buildVaultSpend, parseAdaAmount, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
 import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
-import { rebuildRecipients } from '@/modules/gerovault/proposals/proposalDisplay';
+import { isUntouchedForm, rebuildRecipients, type RebuildRecipient } from '@/modules/gerovault/proposals/proposalDisplay';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
 import { errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
@@ -413,11 +421,37 @@ async function checkRoom(): Promise<void> {
 // Rebuild (`?rebuild=<proposalId>`): a stale or expired proposal's payments and note fill the form, to build a
 // fresh one. Nothing is signed or sent by this: the old proposal stays closed, the new one gets its own id.
 const rebuilt = ref(false);
+/** The proposal the form was filled from: named when the new one is sent, so the old row stops offering Rebuild. */
+const rebuiltFrom = ref<string | null>(null);
+/** What an earlier proposal would fill in, held back because the form was already typed into. */
+const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string } | null>(null);
+
+function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string): void {
+  recipients.splice(0, recipients.length, ...drafts.map(draft => ({
+    id: nextId++,
+    address: draft.address,
+    ada: draft.ada,
+    tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity })),
+  })));
+  memo.value = note;
+  fieldErrors.value = {};
+  rebuilt.value = true;
+  rebuiltFrom.value = from;
+  rebuildOffer.value = null;
+}
+function useRebuildOffer(): void {
+  const offer = rebuildOffer.value;
+  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo);
+}
+function dismissRebuildOffer(): void {
+  rebuildOffer.value = null;
+}
+
 async function prefillFromProposal(): Promise<void> {
   const current = ready.value;
   const id = walletId.value;
   const from = route.query['rebuild'];
-  if (!current || id === null || typeof from !== 'string' || !/^[0-9a-f]{32}$/.test(from) || session.value || rebuilt.value) return;
+  if (!current || id === null || typeof from !== 'string' || !/^[0-9a-f]{32}$/.test(from) || session.value || rebuilt.value || rebuildOffer.value) return;
   try {
     const old = await proposals.get(id, current.context.vaultId, from);
     if (!old.bundleText) return;
@@ -426,14 +460,10 @@ async function prefillFromProposal(): Promise<void> {
     const before = await reviewBundle(bundle, current.context, { currentSlot: summarySlot(bundleExpirySlot(bundle), null), knownVaults: current.knownVaults });
     const drafts = rebuildRecipients(before);
     if (!drafts) return;
-    recipients.splice(0, recipients.length, ...drafts.map(draft => ({
-      id: nextId++,
-      address: draft.address,
-      ada: draft.ada,
-      tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity })),
-    })));
-    memo.value = old.memo;
-    rebuilt.value = true;
+    // Only a form nobody typed into is filled by itself (the read above takes a moment, and the
+    // form is usable meanwhile); otherwise the earlier proposal is offered and the owner decides.
+    if (isUntouchedForm(recipients) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo);
+    else rebuildOffer.value = { from, drafts, memo: old.memo };
   } catch {
     // The form stays empty: the proposal is not on this device, or no longer reads.
   }
@@ -451,7 +481,7 @@ async function sendToCosigners(): Promise<void> {
     // This wallet's signature goes with the proposal, as the witness file a co-owner would import.
     const own = active.collection.signatures.find(s => s.signer.credential === current.context.self.credential);
     const witnessFile = own ? signingFileText(createWitnessFile(active.bundle, own.signer, [own.witness])) : undefined;
-    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(witnessFile ? { witnessFile } : {}) });
+    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
     clearSpendSession(key);
     memo.value = '';
     await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: current.context.vaultId, proposalId: proposed.proposalId } });
@@ -478,6 +508,12 @@ watch(ready, current => {
 </script>
 
 <style scoped>
+.gerovault-spend__offer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+  margin-top: var(--g-s-2);
+}
 .gerovault-spend {
   display: flex;
   flex-direction: column;

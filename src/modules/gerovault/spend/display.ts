@@ -170,3 +170,8 @@ export function needsPasswordToo(error: unknown): boolean {
 export function unavailableKey(reason: VaultSpendUnavailable, noReader = 'gerovault.spend.unavailable'): string {
   return reason === 'no_reader' ? noReader : UNAVAILABLE_KEYS[reason];
 }
+
+/** The first letter of a name, for an avatar: past the isolate marks a claimed label is shown between. */
+export function nameInitial(name: string): string {
+  return (name.replace(/[\u2066-\u2069]/g, '').trim()[0] ?? '?').toUpperCase();
+}

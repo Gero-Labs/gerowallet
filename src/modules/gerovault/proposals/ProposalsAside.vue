@@ -14,12 +14,7 @@
             <span class="t-body proposals-aside__name">{{ owner.self ? $t('gerovault.spend.signers.you', { name: owner.name }) : owner.name }}</span>
             <span v-if="owner.kindKey" class="t-caption proposals-aside__kind" data-test="owner-kind">{{ $t(owner.kindKey) }}</span>
           </span>
-          <span
-            v-if="owner.status"
-            class="t-caption proposals-aside__status"
-            :class="`proposals-aside__status--${owner.status}`"
-            data-test="owner-status"
-          >{{ $t(`gerovault.proposals.owners.status.${owner.status}`) }}</span>
+          <StateChip v-if="owner.status" :tone="STATUS_TONES[owner.status]" data-test="owner-status">{{ $t(STATUS_KEYS[owner.status]) }}</StateChip>
         </li>
       </ul>
     </section>
@@ -62,21 +57,32 @@ import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import RecoveryExportDialog from '@/modules/gerovault/recovery/RecoveryExportDialog.vue';
 import { readRecoveryExport, recoveryExportStaleness } from '@/modules/gerovault/recovery/exportRecord';
-import { ownLabelOf, participantName } from '@/modules/gerovault/spend/display';
+import { nameInitial, ownLabelOf, participantName } from '@/modules/gerovault/spend/display';
 import { participantByCredential, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import StateChip from './StateChip.vue';
 import { ownerStatuses, type OwnerStatus } from './proposalDisplay';
 import type { ProposalRow } from './proposalModel';
 
 defineOptions({ name: 'ProposalsAside' });
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   record: VaultRecord;
   walletId: number;
   context: VaultSpendContext;
   rows: readonly ProposalRow[];
   /** The open wallet, for the kind of key this owner signs with. */
   wallet?: Pick<Wallet, 'type' | 'encryptionMethod'> | null;
-}>();
+  /** This wallet can sign for a vault here (a recovery-phrase or PassKey wallet): otherwise it is never "your turn". */
+  canSignHere?: boolean;
+}>(), { wallet: null, canSignHere: true });
+
+/** The same words as the signers list of a transaction. */
+const STATUS_KEYS: Readonly<Record<OwnerStatus, string>> = {
+  toSign: 'gerovault.spend.signers.yourTurn',
+  signed: 'gerovault.spend.signers.signed',
+  waiting: 'gerovault.spend.signers.waiting',
+};
+const STATUS_TONES: Readonly<Record<OwnerStatus, 'neutral' | 'warning' | 'success'>> = { toSign: 'warning', signed: 'success', waiting: 'neutral' };
 
 const { t } = useTranslation();
 
@@ -96,15 +102,14 @@ interface OwnerLine { credential: string; name: string; initial: string; self: b
 
 const selfLabel = computed(() => ownLabelOf(props.record));
 const owners = computed<OwnerLine[]>(() => {
-  const statuses = ownerStatuses(props.rows, props.context);
+  const statuses = ownerStatuses(props.rows, props.context, props.canSignHere);
   return props.context.owners.map((credential, i) => {
     const participant = participantByCredential(props.context, credential);
     const fallback = t('gerovault.spend.signers.owner', { n: i + 1 });
     const self = participant?.self === true;
     const named = participant && self && participant.label === undefined && selfLabel.value !== undefined ? { label: selfLabel.value } : participant;
     const name = named ? participantName(named, fallback) : fallback;
-    // The first letter of the name itself, past the isolate marks a label is shown between.
-    const initial = (name.replace(/[⁦-⁩]/g, '').trim()[0] ?? '?').toUpperCase();
+    const initial = nameInitial(name);
     const kindKey = self ? ownKindKey(props.wallet) : undefined;
     const status = statuses.get(credential);
     return { credential, name, initial, self, ...(kindKey ? { kindKey } : {}), ...(status ? { status } : {}) };
@@ -191,23 +196,6 @@ const recovery = computed<{ key: string; date: string }>(() => {
 }
 .proposals-aside__kind {
   color: var(--g-text-2);
-}
-.proposals-aside__status {
-  flex: none;
-  padding: 0 var(--g-s-2);
-  color: var(--g-text-2);
-  border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-pill);
-}
-.proposals-aside__status--toSign {
-  color: var(--g-warning);
-  background: var(--g-warning-fill);
-  border-color: var(--g-warning-line);
-}
-.proposals-aside__status--signed {
-  color: var(--g-success);
-  background: var(--g-success-fill);
-  border-color: var(--g-success-line);
 }
 .proposals-aside__row {
   display: flex;
