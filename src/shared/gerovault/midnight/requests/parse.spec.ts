@@ -54,9 +54,15 @@ describe('parseRequestFile', () => {
     };
     const signers: Record<string, string> = { 'propose-owners': 'owners', 'cancel-recovery': 'owners', 'propose-policy': 'owners', 'propose-guardians': 'owners', 'cancel-guardians': 'owners', maintenance: 'committee' };
     for (const [kind, body] of Object.entries(bodies)) {
-      const result = parse(payoutFile({ kind, signers: signers[kind], body, ...(kind === 'maintenance' ? { maintenance: { update: 'abcd' } } : {}) }));
+      const result = parse(payoutFile({ kind, signers: signers[kind], body, ...(kind === 'propose-owners' ? { maintenance: { counter: '4' } } : {}) }));
       expect(result.ok, kind).toBe(true);
     }
+  });
+
+  it('reads the committee counter of an owner change, and nothing else in that part', () => {
+    const file = payoutFile({ kind: 'propose-owners', body: ownerSet(OWNERS, 2), maintenance: { counter: '4294967295' } });
+    const result = parse(file);
+    expect(result.ok === true && result.file.maintenance).toEqual({ counter: '4294967295' });
   });
 
   it('refuses a file above the size bound before parsing it', () => {
@@ -98,8 +104,11 @@ describe('parseRequestFile', () => {
     ['a short digest', { digest: 'ab' }],
     ['a body with an extra field', { body: { recipient: address(1), amount: '1', memo: 'x' } }],
     ['an amount that is a number', { body: { recipient: address(1), amount: 1000 } }],
-    ['a maintenance part without its update', { maintenance: {} }],
-    ['a maintenance update that is not hex', { maintenance: { update: 'xyz' } }],
+    ['a maintenance part without its counter', { maintenance: {} }],
+    ['a maintenance part with update bytes', { maintenance: { update: 'abcd' } }],
+    ['update bytes beside the committee counter', { maintenance: { counter: '1', update: 'abcd' } }],
+    ['a committee counter with a leading zero', { maintenance: { counter: '01' } }],
+    ['a committee counter that is a number', { maintenance: { counter: 1 } }],
     ['an unknown retry reason', { retry: { of: '33'.repeat(32), reason: 'bored' } }],
     ['a proposer label with a control character', { proposer: 'A\u0007' }],
     ['a createdAt that is text', { createdAt: 'now' }],

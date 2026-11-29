@@ -9,6 +9,7 @@ import {
   MidnightVerificationSet,
   compareVerificationQr,
   parseVerificationQr,
+  readVerificationSet,
   verificationDigest,
   verificationNumber,
   verificationQrPayload,
@@ -183,5 +184,41 @@ describe('verificationSet: refusals', () => {
       expect(() => verificationNumber({ ...SET, [k]: -1 })).toThrow(err);
       expect(() => verificationNumber({ ...SET, [k]: 1.5 })).toThrow(err);
     }
+  });
+});
+
+describe('verificationSet: reading a pinned set back', () => {
+  const full: MidnightVerificationSet = {
+    ...SET,
+    whitelist: [{ recipient: '33'.repeat(32), scope: 'any' }, { recipient: '44'.repeat(32), scope: 'quorumOnly' }],
+    guardians: [guardian.commitment, deriveGuardianKeys(ALICE, 'preprod', 3).commitment, deriveGuardianKeys(ALICE, 'preprod', 4).commitment],
+    guardianThreshold: 2,
+  };
+
+  it.each([['the sample set', SET], ['a fuller set', full], ['a set with nothing optional', { ...SET, whitelistEnabled: false, whitelist: [], guardians: [], guardianThreshold: 0 }]] as const)(
+    'gives back %s, field for field',
+    (_name, set) => {
+      const read = readVerificationSet(verificationSetCbor(set));
+      expect(read).toEqual(set);
+      expect(verificationDigest(read!)).toBe(verificationDigest(set));
+      expect(verificationNumber(read!)).toEqual(verificationNumber(set));
+      expect(Object.isFrozen(read)).toBe(true);
+    },
+  );
+
+  it('refuses anything that is not exactly one set, without throwing', () => {
+    const cbor = verificationSetCbor(SET);
+    for (const input of [undefined, null, 42, '', 'zz', cbor.toUpperCase(), cbor.slice(0, -2), `${cbor}00`, `${cbor.slice(0, -2)}ff`, 'a0', '80', 'f6', 'ff'.repeat(5000)]) {
+      expect(readVerificationSet(input), String(input).slice(0, 12)).toBeUndefined();
+    }
+  });
+
+  it('refuses a set that breaks a rule of the set, even in well-formed CBOR', () => {
+    // The same map with its threshold raised above the number of owners: 02 -> 05 after the key.
+    const cbor = verificationSetCbor(SET);
+    const key = toHex(utf8Bytes('threshold'));
+    const at = cbor.indexOf(`${key}02`);
+    expect(at).toBeGreaterThan(0);
+    expect(readVerificationSet(`${cbor.slice(0, at)}${key}05${cbor.slice(at + key.length + 2)}`)).toBeUndefined();
   });
 });

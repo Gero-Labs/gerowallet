@@ -21,6 +21,10 @@
  * - this seed has exactly one entry per role it holds, never both owner and guardian, each role
  *   held by some participant;
  * - verification records name an owner and the agreed configuration's digest;
+ * - the agreed configuration is replaced only through `reverify`'s checks when a change applied on
+ *   chain: an accepted vault, the configuration the caller saw (compare and swap on its digest),
+ *   another configuration than that one, and for every owner the record did not hold a card and a
+ *   verification record of the new configuration;
  * - requests belong to this vault (network, contract, build, digest) and only to an accepted one.
  *
  * A later state read is stored whatever it found (an unknown operation, a committee out of step),
@@ -65,6 +69,7 @@ import {
   type MidnightVaultNetwork,
   type MidnightVaultRecord,
   type MidnightVaultRecordPatch,
+  type MidnightVaultReverification,
   type MidnightVaultStore,
   type MidnightVaultStoreErrorCode,
   type MidnightVerificationSetPin,
@@ -84,6 +89,9 @@ export type MidnightVaultStoreRefusal =
   | 'LIFECYCLE_MISMATCH'
   | 'VAULT_INCOMPLETE'
   | 'NOT_ACCEPTED'
+  | 'NOT_VERIFIED'
+  | 'AGREED_MISMATCH'
+  | 'OWNER_UNVERIFIED'
   | 'REQUEST_MISMATCH'
   | 'TOO_MANY_REQUESTS';
 
@@ -145,6 +153,7 @@ const APPROVAL_ROLES: readonly string[] = ['owner', 'guardian', 'committee'];
 /** A vault is accepted only once it is complete on chain. */
 const ACCEPTABLE: readonly string[] = ['ready', 'temporary', 'moved'];
 const PATCH_KEYS: readonly string[] = ['name', 'lifecycle', 'self', 'participants', 'agreedConfig', 'verifications', 'deployment', 'lastCheck', 'successor'];
+const REVERIFY_KEYS: readonly string[] = ['from', 'agreedConfig', 'participants', 'verifications'];
 const TEST_BUILD_ONLY_NETWORK: MidnightVaultNetwork = 'preprod';
 const MAX_INDEX = 2 ** 31 - 1;
 const MAX_CARD = 4096;
@@ -722,6 +731,40 @@ export function createMidnightVaultStore(storeOptions: MidnightVaultStoreOptions
     });
   }
 
+  async function reverify(walletId: number, vaultId: string, input: MidnightVaultReverification): Promise<MidnightVaultRecord> {
+    assertVaultId(vaultId);
+    if (!isObject<MidnightVaultReverification>(input)) malformed('A re-verification is an object');
+    const keys = Object.keys(input);
+    if (keys.some(key => !REVERIFY_KEYS.includes(key)) || REVERIFY_KEYS.some(key => !keys.includes(key))) malformed('A re-verification has exactly the fields of MidnightVaultReverification');
+    return withTables(walletId, 'rw', async (vaults, indexes) => {
+      const row = await current(vaults, vaultId);
+      if (row.status !== 'accepted') refuse('NOT_ACCEPTED', 'Only an accepted vault is verified again');
+      if (!row.agreedConfig) refuse('NOT_VERIFIED', 'A vault never verified on this device has no configuration to verify again');
+      // Compare and swap: the configuration the user compared the chain with is still the stored one.
+      if (input.from !== row.agreedConfig.digest) refuse('AGREED_MISMATCH', 'The configuration to replace is not the one this device holds');
+      const agreedConfig = readAgreedConfig(input.agreedConfig);
+      if (!agreedConfig) malformed('A re-verification names the configuration that was verified');
+      if (agreedConfig.digest === row.agreedConfig.digest) refuse('AGREED_MISMATCH', 'The configuration is the one this device already verified');
+      const next = check({
+        ...row,
+        participants: input.participants as MidnightStoredParticipants,
+        agreedConfig,
+        verifications: input.verifications as readonly MidnightOwnerVerification[],
+        updatedAt: nextUpdatedAt(row),
+      });
+      // An owner the record did not hold is never taken on the chain's word alone.
+      const held = new Set(present(row.participants.owners).map(owner => `${owner.approvalKey}:${owner.upgradeKey}`));
+      for (const owner of present(next.participants.owners)) {
+        if (held.has(`${owner.approvalKey}:${owner.upgradeKey}`)) continue;
+        if (owner.card === undefined) refuse('OWNER_UNVERIFIED', 'A new owner comes with the key card the user verified');
+        if (!next.verifications.some(record => record.approvalKey === owner.approvalKey)) refuse('OWNER_UNVERIFIED', 'A new owner comes with a record of its verification');
+      }
+      await vaults.put(next);
+      await recordIndexes(indexes, next);
+      return next;
+    });
+  }
+
   async function putRequest(walletId: number, vaultId: string, request: MidnightStoredRequest): Promise<MidnightVaultRecord> {
     assertVaultId(vaultId);
     return withTables(walletId, 'rw', async vaults => {
@@ -787,7 +830,7 @@ export function createMidnightVaultStore(storeOptions: MidnightVaultStoreOptions
     });
   }
 
-  return Object.freeze({ list, get, addCandidate, accept, update, putRequest, allocateIndex, highestIndex, raiseIndex });
+  return Object.freeze({ list, get, addCandidate, accept, update, reverify, putRequest, allocateIndex, highestIndex, raiseIndex });
 }
 
 /** The store, over both pinned builds. The full key and card checks are wired in at integration. */

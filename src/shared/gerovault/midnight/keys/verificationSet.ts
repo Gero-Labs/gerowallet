@@ -25,10 +25,11 @@
  */
 import { blake2b } from '@noble/hashes/blake2.js';
 import { encodeCanonicalCbor } from '../../canonicalCbor';
+import { readCbor, type CborBoolean, type CborItemOf } from '../../cbor';
 import { MidnightKeyError } from './errors';
-import { concatBytes, fromHex, le32, toHex, utf8Bytes } from './bytes';
+import { concatBytes, fromHex, le2ip, le32, toHex, utf8Bytes } from './bytes';
 import { digitGroups, GROUP_BYTES } from './digits';
-import { checkJubjubPoint, encodeJubjubPoint } from './jubjub';
+import { checkJubjubPoint, decodeJubjubPoint, encodeJubjubPoint } from './jubjub';
 import { isUpgradePublicKey } from './upgradeKey';
 import { isMidnightNetwork } from './paths';
 import { FIELD_MODULUS, FieldElement, JubjubPoint, MidnightNetwork } from './types';
@@ -47,6 +48,8 @@ export const GUARDIAN_SLOTS = 5;
 const BUILD_ID = /^gvmn-(test|production)-[0-9a-f]{16}$/;
 const HEX32 = /^[0-9a-f]{64}$/;
 const QR_MAX_LENGTH = 256;
+/** A full set (5 owners, 8 whitelist entries, 5 guardians) is under 1,400 bytes. */
+const SET_MAX_BYTES = 4096;
 
 export type WhitelistScope = 'quorumOnly' | 'any';
 const SCOPE_CODE: Readonly<Record<WhitelistScope, number>> = Object.freeze({ quorumOnly: 0, any: 1 });
@@ -146,6 +149,91 @@ function setBytes(set: MidnightVerificationSet): Uint8Array {
 /** The canonical CBOR of the set, hex. Throws `MidnightKeyError('INVALID_VERIFICATION_SET')`. */
 export function verificationSetCbor(set: MidnightVerificationSet): string {
   return toHex(setBytes(set));
+}
+
+type SetItem = CborItemOf<CborBoolean>;
+
+/**
+ * Reads a pinned set back from its canonical CBOR (`verificationSetCbor`, hex): what a record
+ * keeps as `agreedConfig.cbor`. Strict: the result, encoded again, is the input byte for byte, so
+ * a set has one spelling and nothing in the bytes goes unread. `undefined` for anything else.
+ * Never throws. Used to show what differs between the set a device verified and the one on chain.
+ */
+export function readVerificationSet(cbor: unknown): MidnightVerificationSet | undefined {
+  try {
+    const bytes = fromHex(cbor);
+    if (!bytes || bytes.length === 0 || bytes.length > SET_MAX_BYTES) return undefined;
+    const root = readCbor(bytes, { maxDepth: 4, maxItems: 256, booleans: true }).value;
+    if (root.type !== 'map') return undefined;
+    const fields = new Map<string, SetItem>();
+    for (const [key, value] of root.value) {
+      if (key.value.type !== 'text') return undefined;
+      fields.set(key.value.value, value);
+    }
+    const field = (name: string): SetItem['value'] => {
+      const item = fields.get(name);
+      if (!item) throw new RangeError(name);
+      return item.value;
+    };
+    const text = (name: string): string => {
+      const v = field(name);
+      if (v.type !== 'text') throw new RangeError(name);
+      return v.value;
+    };
+    const int = (v: SetItem['value']): number => {
+      if (v.type !== 'int' || v.value < 0n || v.value > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('int');
+      return Number(v.value);
+    };
+    const bytesOf = (v: SetItem['value'], length: number): Uint8Array => {
+      if (v.type !== 'bytes' || v.value.length !== length) throw new RangeError('bytes');
+      return v.value;
+    };
+    const list = (name: string): readonly SetItem[] => {
+      const v = field(name);
+      if (v.type !== 'array') throw new RangeError(name);
+      return v.value;
+    };
+    const pair = (item: SetItem): readonly [SetItem['value'], SetItem['value']] => {
+      if (item.value.type !== 'array' || item.value.value.length !== 2) throw new RangeError('pair');
+      return [item.value.value[0].value, item.value.value[1].value];
+    };
+    const flag = field('whitelistEnabled');
+    if (flag.type !== 'bool') return undefined;
+    if (text('protocol') !== MIDNIGHT_VERIFICATION_PROTOCOL || text('chain') !== MIDNIGHT_VERIFICATION_CHAIN) return undefined;
+    const network = text('network');
+    if (!isMidnightNetwork(network)) return undefined;
+
+    const set: MidnightVerificationSet = {
+      network,
+      build: text('build'),
+      buildHash: toHex(bytesOf(field('buildHash'), 32)),
+      owners: list('owners').map(item => {
+        const [approval, upgrade] = pair(item);
+        const approvalKey = decodeJubjubPoint(bytesOf(approval, 64));
+        if (!approvalKey) throw new RangeError('approval key');
+        return { approvalKey, upgradeKey: toHex(bytesOf(upgrade, 32)) };
+      }),
+      threshold: int(field('threshold')),
+      changeDelay: int(field('changeDelay')),
+      whitelistEnabled: flag.value,
+      whitelist: list('whitelist').map(item => {
+        const [recipient, scope] = pair(item);
+        const code = int(scope);
+        const name = (Object.keys(SCOPE_CODE) as WhitelistScope[]).find(s => SCOPE_CODE[s] === code);
+        if (!name) throw new RangeError('scope');
+        return { recipient: toHex(bytesOf(recipient, 32)), scope: name };
+      }),
+      guardians: list('guardians').map(item => le2ip(bytesOf(item.value, 32)) as FieldElement),
+      guardianThreshold: int(field('guardianThreshold')),
+      recoveryDelay: int(field('recoveryDelay')),
+      cooldown: int(field('cooldown')),
+      expiryWindow: int(field('expiryWindow')),
+    };
+    // Every rule of a set, and its one spelling: the same bytes come back, or it is not a set.
+    return toHex(setBytes(set)) === cbor ? Object.freeze(set) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `BLAKE2b-256( "gero-vault/v1|midnight-verification|" || set )`, hex: the QR's value. */

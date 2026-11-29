@@ -7,8 +7,10 @@
  * Both lists are in a fixed order, so a screen lists them the same way every time.
  *
  * Each reason has copy under `gerovaultMidnight.vault.funding.reason.<code>`, each block under
- * `gerovaultMidnight.vault.funding.block.<code>`, each caution under
- * `gerovaultMidnight.vault.funding.caution.<code>`.
+ * `gerovaultMidnight.vault.funding.block.<code>`.
+ *
+ * The gate is about deposits only. A payout is the owners' own signed operation and never reads
+ * it: owners can still pay out while a recovery is pending.
  */
 import type { MidnightFundingBlock } from '../contracts';
 
@@ -32,7 +34,14 @@ import type { MidnightFundingBlock } from '../contracts';
  * - `AUTHORITY_TEMPORARY`: the upgrade authority is the old owners' after a recovery;
  * - `AUTHORITY_DRIFT`: the upgrade authority is not the owners' upgrade keys at the owner threshold;
  * - `NOT_VERIFIED`: this device never verified the vault's configuration (imported by address);
- * - `CONFIG_CHANGED`: the configuration on chain is not the one this device verified;
+ * - `CONFIG_CHANGED`: the configuration on chain is not the one this device verified; it stays
+ *   closed until this device's user has verified the new configuration (`vaultReverify.ts`);
+ * - `RECOVERY_PENDING`: guardians proposed new owners and the proposal can still apply. The
+ *   contract's `deposit` does not look at a pending recovery, and `applyRecovery` needs no further
+ *   approval between its two times: anyone can call it, and it replaces the owners. So a deposit
+ *   made now may be under other owners minutes later, in a vault that is then temporary (#1748),
+ *   which this gate already refuses to fund. Closed from the proposal until it is cancelled,
+ *   withdrawn or can no longer apply (the read model's `recoveryAlert` is `pending`);
  * - `FIRST_PAYOUT_PENDING`: the vault would hold more than `MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT`
  *   before one threshold payout has landed (only for a deposit amount, `midnightDepositGate`).
  */
@@ -57,6 +66,7 @@ export const MIDNIGHT_FUNDING_REASONS = Object.freeze([
   'AUTHORITY_DRIFT',
   'NOT_VERIFIED',
   'CONFIG_CHANGED',
+  'RECOVERY_PENDING',
   'FIRST_PAYOUT_PENDING',
 ] as const);
 export type MidnightFundingReason = (typeof MIDNIGHT_FUNDING_REASONS)[number];
@@ -69,6 +79,7 @@ export const MIDNIGHT_FUNDING_BLOCKS = Object.freeze([
   'TEMPORARY',
   'UPGRADE_KEYS_OUT_OF_STEP',
   'NOT_VERIFIED_HERE',
+  'RECOVERY_PENDING',
   'FIRST_PAYOUT_PENDING',
 ] as const satisfies readonly MidnightFundingBlock[]);
 
@@ -79,7 +90,9 @@ export const MIDNIGHT_FUNDING_BLOCKS = Object.freeze([
  * - anything that says the contract is not exactly the audited build (an undecodable state, a
  *   foreign network word, a missing build match, a mismatched or unexpected verifier key) is
  *   `UNKNOWN_BUILD`;
- * - a moved vault is `TEMPORARY`: it is the recovered vault whose funds have left.
+ * - a moved vault is `TEMPORARY`: it is the recovered vault whose funds have left;
+ * - a pending recovery has a block of its own (decided 2026-11-29): the vault is not temporary
+ *   yet, and owners who cancel in time reopen the gate.
  */
 export const MIDNIGHT_FUNDING_REASON_BLOCK: Readonly<Record<MidnightFundingReason, MidnightFundingBlock>> = Object.freeze({
   NOT_ACCEPTED: 'NOT_ACCEPTED',
@@ -102,15 +115,9 @@ export const MIDNIGHT_FUNDING_REASON_BLOCK: Readonly<Record<MidnightFundingReaso
   AUTHORITY_DRIFT: 'UPGRADE_KEYS_OUT_OF_STEP',
   NOT_VERIFIED: 'NOT_VERIFIED_HERE',
   CONFIG_CHANGED: 'NOT_VERIFIED_HERE',
+  RECOVERY_PENDING: 'RECOVERY_PENDING',
   FIRST_PAYOUT_PENDING: 'FIRST_PAYOUT_PENDING',
 });
-
-/**
- * Shown beside an open gate; none of them blocks a deposit:
- * - `RECOVERY_PENDING`: guardians proposed new owners; if it applies, they control what is deposited.
- */
-export const MIDNIGHT_FUNDING_CAUTIONS = Object.freeze(['RECOVERY_PENDING'] as const);
-export type MidnightFundingCaution = (typeof MIDNIGHT_FUNDING_CAUTIONS)[number];
 
 /** Whether this wallet funds the vault, and if not, every reason why. */
 export interface MidnightFundingGate {
@@ -120,7 +127,6 @@ export interface MidnightFundingGate {
   readonly reasons: readonly MidnightFundingReason[];
   /** The blocks of `reasons`, in `MIDNIGHT_FUNDING_BLOCKS` order, each once. */
   readonly blocks: readonly MidnightFundingBlock[];
-  readonly cautions: readonly MidnightFundingCaution[];
 }
 
 // Every member of the unions is listed.
@@ -129,16 +135,14 @@ const allBlocks: Missing<MidnightFundingBlock, (typeof MIDNIGHT_FUNDING_BLOCKS)[
 void allBlocks;
 
 /** The gate for a set of failing conditions, in the fixed orders. */
-export function fundingGate(failing: Iterable<MidnightFundingReason>, cautions: Iterable<MidnightFundingCaution> = []): MidnightFundingGate {
+export function fundingGate(failing: Iterable<MidnightFundingReason>): MidnightFundingGate {
   const found = new Set(failing);
   const reasons = MIDNIGHT_FUNDING_REASONS.filter(reason => found.has(reason));
   const blockSet = new Set(reasons.map(reason => MIDNIGHT_FUNDING_REASON_BLOCK[reason]));
-  const cautionSet = new Set(cautions);
   return Object.freeze({
     open: reasons.length === 0,
     reasons: Object.freeze(reasons),
     blocks: Object.freeze(MIDNIGHT_FUNDING_BLOCKS.filter(block => blockSet.has(block))),
-    cautions: Object.freeze(MIDNIGHT_FUNDING_CAUTIONS.filter(caution => cautionSet.has(caution))),
   });
 }
 
@@ -150,9 +154,4 @@ export function fundingReasonCopyKey(reason: MidnightFundingReason): string {
 /** `gerovaultMidnight.vault.funding.block.<code>`. */
 export function fundingBlockCopyKey(block: MidnightFundingBlock): string {
   return `gerovaultMidnight.vault.funding.block.${block}`;
-}
-
-/** `gerovaultMidnight.vault.funding.caution.<code>`. */
-export function fundingCautionCopyKey(caution: MidnightFundingCaution): string {
-  return `gerovaultMidnight.vault.funding.caution.${caution}`;
 }

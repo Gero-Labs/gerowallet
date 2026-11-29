@@ -19,6 +19,9 @@
  *   of difference (interim, temporary), and its `drift` is honoured even when the keys match here.
  * - "Verified here" is recomputed: the verification set rebuilt from the chain state must have the
  *   digest of the record's `agreedConfig`. The cached `lastCheck` is display only and never read.
+ *   After an applied owner, policy or guardian change the two differ and the gate stays closed
+ *   (`CONFIG_CHANGED`) until this device's user has verified the new configuration
+ *   (`vaultReverify.ts`): nothing here ever takes the chain's configuration as verified.
  *
  * Guardians appear as counts only (#1747: the ledger shows how many guardians a vault has, never
  * who), and so does a pending recovery's approval: no commitment, slot or key of a guardian is in
@@ -26,7 +29,9 @@
  *
  * The gate is the wallet's own: it says whether THIS wallet sends a deposit (#1747, #1748). The
  * background re-runs it on a fresh read before it builds a deposit; a view over an older read is
- * for display.
+ * for display. A pending recovery closes it (`RECOVERY_PENDING`, `vaultFunding.ts`): the contract
+ * takes a deposit whatever is pending, and anyone can apply a due recovery. It says nothing about
+ * payouts, which owners can still make.
  */
 import {
   MIDNIGHT_VAULT_CIRCUITS,
@@ -69,7 +74,7 @@ import {
   type UnixSeconds,
   type UpgradeKeyHex,
 } from '../contracts';
-import { fundingGate, type MidnightFundingCaution, type MidnightFundingGate, type MidnightFundingReason } from './vaultFunding';
+import { fundingGate, type MidnightFundingGate, type MidnightFundingReason } from './vaultFunding';
 import {
   changeTiming,
   cooldownActive,
@@ -350,9 +355,10 @@ function verifierKeysOf(state: MidnightVaultChainState, build: MidnightVaultBuil
 /**
  * The verification set the chain state describes (the keys library's `MidnightVerificationSet`),
  * or undefined when the state holds something no set can (a key or a commitment that does not
- * decode, a whitelist address of another network).
+ * decode, a whitelist address of another network). The gate compares its digest with the one this
+ * device verified; the re-verification (`vaultReverify.ts`) lists what differs between the two.
  */
-function verificationSetOf(record: MidnightVaultRecord, build: MidnightVaultBuild, ledger: MidnightVaultLedgerView): MidnightVerificationSet | undefined {
+export function midnightChainVerificationSet(record: MidnightVaultRecord, build: MidnightVaultBuild, ledger: MidnightVaultLedgerView): MidnightVerificationSet | undefined {
   const owners = present(ledger.owners).map(({ value }) => ({ approvalKey: jubjubPointFromHex(value.approvalKey), upgradeKey: value.upgradeKey }));
   const whitelist = present(ledger.policy.whitelist).map(({ value }) => ({ bytes: userAddressBytes(value.recipient, record.network), scope: value.scope }));
   const guardians = present(ledger.recovery.guardians).map(({ value }) => fieldElementFromHex(value));
@@ -377,7 +383,7 @@ function verificationSetOf(record: MidnightVaultRecord, build: MidnightVaultBuil
 
 /** The digest of the set the chain state describes, or undefined when no set can be made of it. */
 function chainVerificationDigest(record: MidnightVaultRecord, build: MidnightVaultBuild, ledger: MidnightVaultLedgerView): Hex32 | undefined {
-  const set = verificationSetOf(record, build, ledger);
+  const set = midnightChainVerificationSet(record, build, ledger);
   if (!set) return undefined;
   try {
     return verificationDigest(set);
@@ -399,7 +405,6 @@ export function midnightVaultView(input: MidnightVaultViewInput): MidnightVaultV
   const { record, now, history } = input;
   if (!isUnixSeconds(now)) throw new TypeError('now is unix seconds');
   const reasons = new Set<MidnightFundingReason>();
-  const cautions = new Set<MidnightFundingCaution>();
 
   // The record.
   if (record.status !== 'accepted') reasons.add('NOT_ACCEPTED');
@@ -455,7 +460,9 @@ export function midnightVaultView(input: MidnightVaultViewInput): MidnightVaultV
     timing: recoveryTiming(ledger.pendingRecovery.executableAfter, ledger.pendingRecovery.expiresAfter, now),
   }) : null;
   const recoveryAlert: MidnightRecoveryAlert | null = !recovery ? null : recovery.timing.phase === 'expired' ? 'expired' : 'pending';
-  if (recoveryAlert === 'pending') cautions.add('RECOVERY_PENDING');
+  // No deposit while the proposal can still apply: `deposit` does not check it, and `applyRecovery`
+  // needs nobody's approval once it is due.
+  if (recoveryAlert === 'pending') reasons.add('RECOVERY_PENDING');
 
   const balance = state && STAR.test(state.balance) ? state.balance : null;
 
@@ -504,7 +511,7 @@ export function midnightVaultView(input: MidnightVaultViewInput): MidnightVaultV
     authority,
     verifierKeys,
     firstPayoutLanded: firstPayoutLanded(record, history),
-    funding: fundingGate(reasons, cautions),
+    funding: fundingGate(reasons),
   });
 }
 
@@ -524,5 +531,5 @@ export function midnightDepositGate(view: MidnightVaultView, amount: StarAmount)
     const held = BigInt(view.balance ?? '0');
     if (held + BigInt(amount) > BigInt(MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT)) reasons.add('FIRST_PAYOUT_PENDING');
   }
-  return fundingGate(reasons, view.funding.cautions);
+  return fundingGate(reasons);
 }
