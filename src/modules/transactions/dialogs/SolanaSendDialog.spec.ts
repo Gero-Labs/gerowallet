@@ -109,3 +109,193 @@ describe('SolanaSendDialog', () => {
     expect(wrapper.find('[data-test="sol-amount-error"]').text()).toBe('solana.balanceUnknown');
   });
 });
+
+describe('SolanaSendDialog: a token', () => {
+  const MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const TOKEN_QUOTE = { mint: MINT, decimals: 6, amount: '1250000', received: '1240000', createsAccount: true, rentLamports: '2039280', feeLamports: '7000' };
+
+  beforeEach(() => {
+    walletStore.loggedWallet = { id: 1, chain: Blockchain.SOLANA, network: Network.DEVNET, publicKey: FROM, encryptionMethod: 'password' } as never;
+    (walletStore as unknown as { solana: unknown }).solana = {
+      lamports: '2000000000', tokens: [{ mint: MINT, amount: '5000000', decimals: 6, tokenAccount: TO }],
+    };
+    send.mockReset();
+    send.mockImplementation(async ({ method }: { method: string }) => {
+      if (method === MessageTypes.SOLANA_SEND_QUOTE) return { data: { success: true, result: QUOTE } };
+      if (method === MessageTypes.SOLANA_TOKEN_SEND_QUOTE) return { data: { success: true, result: TOKEN_QUOTE } };
+      return { data: { success: true, result: { signature: SIGNATURE } } };
+    });
+  });
+
+  async function chooseToken(wrapper: ReturnType<typeof render>) {
+    wrapper.findComponent({ name: 'VSelect' }).vm.$emit('update:modelValue', MINT);
+    await flushPromises();
+  }
+
+  it('checks the token balance in the token’s own decimals', async () => {
+    const wrapper = render();
+    await flushPromises();
+    await chooseToken(wrapper);
+    await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
+    await wrapper.find('[data-test="sol-amount"]').setValue('5.000001');
+    expect(wrapper.find('[data-test="sol-amount-error"]').text()).toBe('send.insufficientBalance');
+    await wrapper.find('[data-test="sol-amount"]').setValue('1.25');
+    expect(wrapper.find('[data-test="sol-amount-error"]').exists()).toBe(false);
+  });
+
+  it('reviews the worker’s plan, then sends the mint, recipient and raw amount only', async () => {
+    const wrapper = render();
+    await flushPromises();
+    await chooseToken(wrapper);
+    await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
+    await wrapper.find('[data-test="sol-amount"]').setValue('1.25');
+    await wrapper.find('[data-test="sol-continue"]').trigger('click');
+    await flushPromises();
+    const request = { mint: MINT, recipientAddress: TO, amount: '1250000', feeLevel: 'standard' };
+    expect(send).toHaveBeenCalledWith({ method: MessageTypes.SOLANA_TOKEN_SEND_QUOTE, data: request });
+    expect(wrapper.find('[data-test="sol-review-mint"]').text()).toBe(MINT);
+    const summary = wrapper.find('[data-test="sol-token-summary"]').text();
+    expect(summary).toContain('solana.token.recipientGets');
+    expect(summary).toContain('1.24');
+    expect(summary).toContain('0.00203928');
+    expect(summary).toContain('0.00204628'); // fee + deposit
+    expect(wrapper.find('[data-test="sol-new-account-hint"]').exists()).toBe(true);
+
+    await wrapper.find('[data-test="sol-password"]').setValue('pw');
+    await wrapper.find('[data-test="sol-send"]').trigger('click');
+    await flushPromises();
+    // The reviewed cost and amount received go along as limits the worker holds the send to.
+    expect(send).toHaveBeenLastCalledWith({
+      method: MessageTypes.SEND_SOLANA_TOKEN,
+      data: { ...request, maxSolCost: '2046280', minReceived: '1240000', password: 'pw' },
+    });
+    expect(wrapper.find('[data-test="sol-sent"]').exists()).toBe(true);
+  });
+
+  it('stays on the details with the worker’s refusal as text', async () => {
+    send.mockImplementation(async ({ method }: { method: string }) => (method === MessageTypes.SOLANA_SEND_QUOTE
+      ? { data: { success: true, result: QUOTE } }
+      : { data: { success: false, error: 'RECIPIENT_NOT_WALLET' } }));
+    const wrapper = render();
+    await flushPromises();
+    await chooseToken(wrapper);
+    await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
+    await wrapper.find('[data-test="sol-amount"]').setValue('1');
+    await wrapper.find('[data-test="sol-continue"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-test="sol-quote-error"]').text()).toBe('solana.token.recipientNotWallet');
+    expect(wrapper.find('[data-test="sol-password"]').exists()).toBe(false);
+  });
+});
+
+describe('SolanaSendDialog: a compressed NFT', () => {
+  const ASSET = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+  const QUOTE_ASSET = { mint: ASSET, decimals: 0, amount: '1', received: '1', createsAccount: false, rentLamports: '0', feeLamports: '5000', programmable: false, refundLamports: '0' };
+
+  beforeEach(() => {
+    walletStore.loggedWallet = { id: 1, chain: Blockchain.SOLANA, network: Network.DEVNET, publicKey: FROM, encryptionMethod: 'password' } as never;
+    const store = walletStore as unknown as { solana: unknown; solanaNfts: unknown; solanaAssets: unknown };
+    store.solana = { lamports: '2000000000', tokens: [] };
+    store.solanaNfts = {};
+    store.solanaAssets = [{ mint: ASSET, kind: 'compressed', name: 'Leaf #3', standard: null, attributes: [] }];
+    send.mockReset();
+    send.mockImplementation(async ({ method }: { method: string }) => {
+      if (method === MessageTypes.SOLANA_SEND_QUOTE) return { data: { success: true, result: QUOTE } };
+      if (method === MessageTypes.SOLANA_TOKEN_SEND_QUOTE) return { data: { success: true, result: QUOTE_ASSET } };
+      return { data: { success: true, result: { signature: SIGNATURE } } };
+    });
+  });
+
+  it('sends the asset, one unit, though it is no token account', async () => {
+    const wrapper = mount(SolanaSendDialog as unknown as Parameters<typeof mount>[0], {
+      props: { modelValue: true, nftMint: ASSET },
+      global: { plugins: [createTestVuetify()], mocks: { $t: (key: string) => key } },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-test="sol-nft"]').text()).toContain('Leaf #3');
+    await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
+    await wrapper.find('[data-test="sol-continue"]').trigger('click');
+    await flushPromises();
+    const request = { mint: ASSET, recipientAddress: TO, amount: '1', feeLevel: 'standard' };
+    expect(send).toHaveBeenCalledWith({ method: MessageTypes.SOLANA_TOKEN_SEND_QUOTE, data: request });
+    await wrapper.find('[data-test="sol-password"]').setValue('pw');
+    await wrapper.find('[data-test="sol-send"]').trigger('click');
+    await flushPromises();
+    expect(send).toHaveBeenLastCalledWith({
+      method: MessageTypes.SEND_SOLANA_TOKEN,
+      data: { ...request, maxSolCost: '5000', minReceived: '1', password: 'pw' },
+    });
+  });
+});
+
+describe('SolanaSendDialog: an NFT', () => {
+  const NFT = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+  const TOKEN = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const NFT_QUOTE = {
+    mint: NFT, decimals: 0, amount: '1', received: '1', createsAccount: false, rentLamports: '0', feeLamports: '5000',
+    programmable: true, refundLamports: '1447680',
+  };
+
+  beforeEach(() => {
+    walletStore.loggedWallet = { id: 1, chain: Blockchain.SOLANA, network: Network.DEVNET, publicKey: FROM, encryptionMethod: 'password' } as never;
+    const store = walletStore as unknown as { solana: unknown; solanaNfts: unknown };
+    store.solana = {
+      lamports: '2000000000',
+      tokens: [{ mint: NFT, amount: '1', decimals: 0, tokenAccount: TO }, { mint: TOKEN, amount: '5000000', decimals: 6, tokenAccount: TO }],
+    };
+    store.solanaNfts = { [NFT]: { mint: NFT, name: 'Mad Lad #7', standard: 'nonFungible', attributes: [] } };
+    send.mockReset();
+    send.mockImplementation(async ({ method }: { method: string }) => {
+      if (method === MessageTypes.SOLANA_SEND_QUOTE) return { data: { success: true, result: QUOTE } };
+      if (method === MessageTypes.SOLANA_TOKEN_SEND_QUOTE) return { data: { success: true, result: NFT_QUOTE } };
+      return { data: { success: true, result: { signature: SIGNATURE } } };
+    });
+  });
+
+  it('sends that NFT, one unit, with no asset or amount to choose', async () => {
+    const wrapper = mount(SolanaSendDialog as unknown as Parameters<typeof mount>[0], {
+      props: { modelValue: true, nftMint: NFT },
+      global: { plugins: [createTestVuetify()], mocks: { $t: (key: string) => key } },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-test="sol-nft"]').text()).toContain('Mad Lad #7');
+    expect(wrapper.find('[data-test="sol-asset"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="sol-amount"]').exists()).toBe(false);
+
+    await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
+    await wrapper.find('[data-test="sol-continue"]').trigger('click');
+    await flushPromises();
+    const request = { mint: NFT, recipientAddress: TO, amount: '1', feeLevel: 'standard' };
+    expect(send).toHaveBeenCalledWith({ method: MessageTypes.SOLANA_TOKEN_SEND_QUOTE, data: request });
+    // A programmable NFT's closed token record returns its rent.
+    expect(wrapper.find('[data-test="sol-refund"]').text()).toContain('0.00144768');
+    await wrapper.find('[data-test="sol-password"]').setValue('pw');
+    await wrapper.find('[data-test="sol-send"]').trigger('click');
+    await flushPromises();
+    expect(send).toHaveBeenLastCalledWith({
+      method: MessageTypes.SEND_SOLANA_TOKEN,
+      data: { ...request, maxSolCost: '5000', minReceived: '1', password: 'pw' },
+    });
+  });
+
+  it('says the NFT is gone, and sends nothing, when it is no longer held', async () => {
+    (walletStore as unknown as { solana: unknown }).solana = { lamports: '2000000000', tokens: [{ mint: TOKEN, amount: '5000000', decimals: 6 }] };
+    const wrapper = mount(SolanaSendDialog as unknown as Parameters<typeof mount>[0], {
+      props: { modelValue: true, nftMint: NFT },
+      global: { plugins: [createTestVuetify()], mocks: { $t: (key: string) => key } },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-test="sol-nft-gone"]').text()).toBe('solana.nft.gone');
+    expect(wrapper.find('[data-test="sol-asset"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="sol-amount"]').exists()).toBe(false);
+    await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
+    expect(wrapper.find('[data-test="sol-continue"]').attributes('disabled')).toBeDefined();
+  });
+
+  it('keeps NFTs out of the token picker', async () => {
+    const wrapper = render();
+    await flushPromises();
+    const items = wrapper.findComponent({ name: 'VSelect' }).props('items') as Array<{ value: string }>;
+    expect(items.map((i) => i.value)).toEqual(['SOL', TOKEN]);
+  });
+});

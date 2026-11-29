@@ -22,6 +22,8 @@ import WalletStore, {
   type SolanaWalletState,
 } from '@/stores/walletStore';
 import { mergeSolanaTransactions, parseSolanaSyncMessage, type SolanaWireMessage } from '@/chains/solana/solanaWireSync';
+import { SOLANA_NFT_BATCH, solanaNftCandidates, solanaNftMintsToRead, type SolanaNft } from '@/chains/solana/solanaNfts';
+import { SolanaApi } from '@/api/solana-api';
 import type { BitcoinTip } from '@/stores/networkStore';
 import {
   convertBtcUtxos,
@@ -631,6 +633,13 @@ export class SyncService {
       }
     }
 
+    if (snapshot.tokens) void this.syncSolanaNfts(snapshot.tokens);
+    // Compressed and Core NFTs are not token accounts: read them again when anything moved, and
+    // once per wallet the first time it syncs.
+    if (update.transactions.length > 0 || snapshot.tokens || this.solanaAssetsLoadedFor !== this.walletBg.id) {
+      void this.syncSolanaAssets();
+    }
+
     debugLog('◎ [SOL gero-sync] applied', {
       txs: update.transactions.length,
       lamports: update.lamports?.toString(),
@@ -638,6 +647,92 @@ export class SyncService {
       cursor: update.cursorSlot,
       tip: update.tipSlot,
     });
+  }
+
+  private solanaAssetsInFlight = false;
+  private solanaAssetsPending = false;
+  /** The wallet whose compressed and Core NFTs were last read. */
+  private solanaAssetsLoadedFor: number | null = null;
+
+  /**
+   * Keeps `walletStore.solanaAssets` to the account's compressed and Core NFTs, from Nexus's DAS
+   * index. Never blocks the sync: a failed read (Nexus without a DAS URL answers 503) keeps what
+   * is known. A request that arrives while one runs is read once that one ends.
+   */
+  async syncSolanaAssets(api?: Pick<SolanaApi, 'getAssets'>): Promise<void> {
+    if (this.walletBg?.chain !== Blockchain.SOLANA) return;
+    if (this.solanaAssetsInFlight) {
+      this.solanaAssetsPending = true;
+      return;
+    }
+    this.solanaAssetsInFlight = true;
+    const walletId = this.walletBg.id;
+    try {
+      const assets = await (api ?? new SolanaApi(this.walletBg.network)).getAssets(this.walletBg.publicKey);
+      if (this.walletBg?.id !== walletId) return;
+      this.solanaAssetsLoadedFor = walletId;
+      const known = walletStore.solanaAssets ?? [];
+      const same = known.length === assets.length
+        && assets.every((a, i) => JSON.stringify({ ...a, fetchedAt: 0 }) === JSON.stringify({ ...known[i], fetchedAt: 0 }));
+      if (!same) WalletStore.setSolanaAssets(assets);
+    } catch (error) {
+      debugLog('◎ [SOL assets] read failed', error instanceof Error ? error.message : String(error));
+    } finally {
+      this.solanaAssetsInFlight = false;
+    }
+    if (this.solanaAssetsPending) {
+      this.solanaAssetsPending = false;
+      if (this.walletBg?.id === walletId) await this.syncSolanaAssets(api);
+    }
+  }
+
+  private solanaNftsInFlight = false;
+  /** The newest token snapshot that arrived while a read was running: read once that one ends. */
+  private solanaNftsPending: { walletId: number; tokens: ReadonlyArray<{ mint: string; amount: string; decimals: number }> } | null = null;
+
+  /**
+   * Keeps `walletStore.solanaNfts` to the account's held NFTs (as syncAssets does for Cardano):
+   * entries for mints no longer held are dropped, and Nexus is asked only about mints Gero does
+   * not know yet (or whose JSON could not be read an hour ago). Never blocks the sync: a failed
+   * read keeps what is known and is tried again with the next token update.
+   */
+  async syncSolanaNfts(tokens: ReadonlyArray<{ mint: string; amount: string; decimals: number }>, api?: Pick<SolanaApi, 'getNftMetadata'>): Promise<void> {
+    if (this.walletBg?.chain !== Blockchain.SOLANA) return;
+    if (this.solanaNftsInFlight) {
+      this.solanaNftsPending = { walletId: this.walletBg.id, tokens };
+      return;
+    }
+    this.solanaNftsInFlight = true;
+    const walletId = this.walletBg.id;
+    try {
+      const candidates = solanaNftCandidates(tokens);
+      const known = walletStore.solanaNfts ?? {};
+      const kept: Record<string, SolanaNft | false> = {};
+      for (const mint of candidates) if (known[mint] !== undefined) kept[mint] = known[mint];
+      const toRead = solanaNftMintsToRead(candidates, kept, Date.now());
+      const client = toRead.length ? api ?? new SolanaApi(this.walletBg.network) : null;
+      for (let i = 0; client && i < toRead.length; i += SOLANA_NFT_BATCH) {
+        const batch = toRead.slice(i, i + SOLANA_NFT_BATCH);
+        try {
+          const rows = await client.getNftMetadata(batch);
+          batch.forEach((mint, j) => { if (rows[j] !== undefined) kept[mint] = rows[j] as SolanaNft | false; });
+        } catch (error) {
+          debugLog('◎ [SOL NFTs] metadata read failed', error instanceof Error ? error.message : String(error));
+          break;
+        }
+      }
+      // The wallet may have changed while Nexus answered.
+      if (this.walletBg?.id !== walletId) return;
+      const changed = Object.keys(kept).length !== Object.keys(known).length
+        || Object.entries(kept).some(([mint, entry]) => known[mint] !== entry);
+      if (changed) WalletStore.setSolanaNfts(kept);
+    } finally {
+      this.solanaNftsInFlight = false;
+    }
+    const pending = this.solanaNftsPending;
+    this.solanaNftsPending = null;
+    // Another wallet's tokens are never read into this one's NFTs.
+    if (pending && pending.walletId === this.walletBg?.id) await this.syncSolanaNfts(pending.tokens, api);
   }
 
   /**

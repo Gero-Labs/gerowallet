@@ -201,6 +201,8 @@ describe('GeroSwapEmbed', () => {
     await new Promise(resolve => setTimeout(resolve, 260));
     await wrapper.vm.$nextTick();
 
-    expect(el.getAttribute('token-out')).toBeFalsy(); // no forced re-binding by the host
+    // The host keeps echoing the user's pick, never the new GERO and never an empty value
+    // (an emptied binding reached the widget as '' and cleared the Buying side, 2026-11-29).
+    expect(el.getAttribute('token-out')).toBe('someOtherUnit');
   });
 });

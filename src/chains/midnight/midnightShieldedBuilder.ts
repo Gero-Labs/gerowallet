@@ -52,14 +52,21 @@ export interface BuildAndSignShieldedTransferOutput {
 }
 
 export interface BuildAndSignShieldedTransferArgs {
-  /** Required on Stagenet: the private-token transfer must also pay its DUST fee. */
+  /** Required on ledger 9: the private-token transfer must also pay its DUST fee. */
   readonly dustSecretSeed?: Uint8Array;
   readonly ttl?: Date;
   readonly dustRegisteredAt?: Date;
   readonly onDustSyncProgress?: (percent: number, detail: string) => void;
   /** Called once, just before the wallet-side proof starts (only with {@link proving}). */
   readonly onProving?: () => void;
-  /** SDK network ID — 'mainnet' / 'stagenet' / 'preprod' / 'testnet'. */
+  /**
+   * Ledger 9: called with the nullifiers (lower-case hex) of the private coins
+   * the built transfer spends, before its fee is paid, signed or proved. It
+   * throws to refuse the send (one that would spend a coin of an open swap
+   * offer, which cancels that offer: walletBg).
+   */
+  readonly checkSpends?: (spends: { readonly nullifiers: readonly string[] }) => void;
+  /** SDK network ID — 'mainnet' / 'preview' / 'preprod' / 'testnet'. */
   readonly sdkNetworkId: string;
   /** Indexer URLs (the BG knows these via midnightConfig). */
   readonly endpoints: MidnightNetworkEndpoints;
@@ -286,7 +293,7 @@ export type ShieldedWalletInstance = {
 };
 
 export interface StartAndSyncShieldedWalletArgs {
-  /** SDK network ID — 'mainnet' / 'stagenet' / 'preprod' / 'testnet'. */
+  /** SDK network ID — 'mainnet' / 'preview' / 'preprod' / 'testnet'. */
   readonly sdkNetworkId: string;
   /** Indexer URLs (the BG knows these via midnightConfig). */
   readonly endpoints: MidnightNetworkEndpoints;

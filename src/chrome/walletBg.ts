@@ -30,6 +30,7 @@ import {
   WalletType,
   WalletTypePurpose,
 } from '@/models/types';
+import { mergeTxRecord } from '@/chrome/txRecordMerge';
 import {
   addrToSignWith,
   classifyUtxoAddress,
@@ -120,18 +121,33 @@ import {
   midnightPrivateSessionEpoch,
   prepareMidnightPrivateSession,
 } from '@/chains/midnight/midnightPrivateSyncSession';
-import { resolveDappProvingTarget, walletProverFor, type WalletProvingRequest } from '@/chains/midnight/midnightProvingTarget';
+import {
+  resolveDappProvingTarget, sendProofServerPreference, walletProverFor, type WalletProvingRequest,
+} from '@/chains/midnight/midnightProvingTarget';
 import { localProvingOffersFor } from '@/chains/midnight/midnightProvingFlags';
 import { helperProofProcessor } from '@/chains/midnight/midnightHelperProver';
 // Static, not `await import()`: see scripts/check-bundle-tdz.mjs (the background is one iife).
 import { assertPsbtSignable, bitcoinOwnAddresses, parsePsbt, reviewBitcoinPsbt } from '@/chains/bitcoin/psbtReview';
-import { assertMidnightDustRegistrationMatches, assertMidnightTransferMatches } from '@/chains/midnight/midnightBuiltTxGuard';
+import {
+  assertMidnightDustRegistrationMatches, assertMidnightTransferMatches, assertSpendsNoReservedCoins, MIDNIGHT_SEND_SPENDS_PRIVATE_OFFER_COINS,
+} from '@/chains/midnight/midnightBuiltTxGuard';
+import { reservedSwapCoinsFor, reservedSwapNullifiersFor } from '@/chrome/midnightSwapOfferStore';
+import { withoutReservedCoins } from '@/chains/midnight/midnightSwapRecords';
 import { withUnlockThrottle } from '@/chrome/unlockGuards';
 import { balanceDappTransaction } from '@/chains/midnight/midnightDappBalancer';
 import { balanceDappTransaction9 } from '@/chains/midnight/midnightDappBalancer9';
 import { balanceSealedTransaction9 } from '@/chains/midnight/midnightSealedBalancer9';
 import { buildConnectorIntent } from '@/chains/midnight/midnightIntentBuilder';
 import { buildConnectorIntent9 } from '@/chains/midnight/midnightIntentBuilder9';
+// Static: the module keeps its heavy shielded sync lazy (midnightShieldedLedger9), and a
+// production background build with this edge passes the TDZ guard (PR 1651).
+import type { MidnightNetworkEndpoints } from '@/chains/midnight/midnightConfig';
+import { canProvePrivateSwap, MidnightSwapError } from '@/chains/midnight/midnightSwapConfig';
+import { midnightShieldedKeysHosted } from '@/chains/midnight/midnightZkKeys';
+import {
+  buildPrivateSwapOffer9, takePrivateSwapOffer9,
+  type BuildPrivateSwapOffer9Result, type PrivateSwapTakerTerms, type PrivateSwapTerms, type TakePrivateSwapOffer9Result,
+} from '@/chains/midnight/midnightPrivateSwap9';
 // Static, not `await import`: the worker is one iife, and a dynamic import of a module that is
 // in it anyway only adds a load-order hazard (scripts/check-bundle-tdz.mjs).
 import { sealTransferForStation } from '@/chains/midnight/midnightStationSeal';
@@ -1422,14 +1438,15 @@ export class WalletBg {
               const repeated = stored && this.chain === Blockchain.CARDANO ? repeatedConfirmation(stored, incoming) : undefined;
               if (repeated) {
                 updates.set(incoming.id, repeated);
-              } else if (stored?.cbor && !incoming.cbor && stored.block_hash && stored.block_hash === incoming.block_hash
+              } else if (stored?.otherConfirmations?.length && stored.cbor && !incoming.cbor && stored.block_hash && stored.block_hash === incoming.block_hash
                 && !stored.pending && !incoming.pending) {
                 // A later thin response for the same confirmed block cannot improve its signed row.
                 continue;
               } else if (!stored || stored.pending !== incoming.pending || stored.tx_timestamp !== incoming.tx_timestamp
                 || (!stored.cbor && incoming.cbor)) {
+                const merged = mergeTxRecord(stored, incoming);
                 updates.set(incoming.id, stored?.otherConfirmations && stored.block_hash === incoming.block_hash
-                  ? { ...incoming, otherConfirmations: stored.otherConfirmations } : incoming);
+                  ? { ...merged, otherConfirmations: stored.otherConfirmations } : merged);
               }
             }
             // The Dexie live query publishes committed rows to the wallet.
@@ -2332,6 +2349,15 @@ export class WalletBg {
   }
 
   /**
+   * Signs a message the worker built for Gero's own send (a token transfer, chrome/solanaSend.ts
+   * `sendSolanaToken`) or staking (chrome/solanaStake.ts `sendSolanaStake`): never a page's or a
+   * dApp's bytes.
+   */
+  async signSolanaSendMessage(message: Uint8Array, password?: string, prfSecret?: Uint8Array): Promise<Uint8Array> {
+    return this.withSolanaKeypair(password, prfSecret, (keypair) => signSolanaBytes(message, keypair.secretKey));
+  }
+
+  /**
    * Signs the message of a dApp's Solana transaction (ed25519 over the message bytes) with this
    * record's account. Only the SIGN_SOLANA_TRANSACTION handler calls it, and only after
    * consuming the allowance the worker granted when it decoded and previewed that exact message
@@ -2861,6 +2887,12 @@ export class WalletBg {
     prfSecret?: Uint8Array,
     /** `balanceSealedTransaction`: the tx is another party's sealed part (ledger 9 only). */
     sealed = false,
+    /**
+     * Progress of a sealed balance, for the swap screens: the DUST fee sync, then proving.
+     * `forSwap`: the wallet's own swap, which on preprod proves with the Local proof server
+     * only (sendProofServerPreference); a connected site's request keeps the stored choice.
+     */
+    progress?: { onDustSyncProgress?: (percent: number, detail: string) => void; onProving?: () => void; forSwap?: boolean },
   ): Promise<{ tx: string }> {
     if (this.chain !== Blockchain.MIDNIGHT) {
       throw new Error('balanceMidnightConnectorTransaction called on non-Midnight wallet');
@@ -2907,15 +2939,14 @@ export class WalletBg {
         // the DUST secret must not leave the wallet); otherwise on the proof
         // server the user chose.
         let proving: WalletProvingRequest;
-        const feeProver = walletProverFor(
-          network, midnightStore.proofServer, 'unshielded', await localProvingOffersFor(midnightStore.proofServer),
-        );
+        const ps = progress?.forSwap ? sendProofServerPreference(network, midnightStore.proofServer) : midnightStore.proofServer;
+        const feeProver = walletProverFor(network, ps, 'unshielded', await localProvingOffersFor(ps));
         if (feeProver === 'device') {
           proving = { device: true };
         } else if (feeProver === 'helper') {
           proving = { helper: true };
         } else {
-          const target = resolveDappProvingTarget(network, midnightStore.proofServer, midnightStore.shieldedProvingConsent);
+          const target = resolveDappProvingTarget(network, ps, midnightStore.shieldedProvingConsent);
           proving = { url: target.url, headers: target.headers };
         }
         // Registration lower bound for the dust snapshot bootstrap (see
@@ -2923,6 +2954,8 @@ export class WalletBg {
         // conservative 90-day lookback.
         // The chain's ledger decides the path, never the network's name.
         if (await resolveMidnightLedger(endpoints.sdkNetworkId) === 9) {
+          // The coins of the wallet's open swap offers stay out: spending one cancels that offer.
+          const selectable = withoutReservedCoins(midnightStore.utxos, await reservedSwapCoinsFor(network, this.id));
           if (sealed) {
             const sealed9 = await asBuildStep(() => balanceSealedTransaction9({
               sdkNetworkId: endpoints.sdkNetworkId,
@@ -2930,9 +2963,11 @@ export class WalletBg {
               txHex,
               unshieldedSecretKey: derived.unshieldedSecretKey,
               dustSecretSeed: derived.dustSecretKey,
-              utxos: midnightStore.utxos,
+              utxos: selectable,
               sync: midnightStore,
               proving,
+              onDustSyncProgress: progress?.onDustSyncProgress,
+              onProving: progress?.onProving,
             }));
             assertSession();
             return { tx: sealed9.txHex };
@@ -2944,7 +2979,7 @@ export class WalletBg {
             txHex,
             unshieldedSecretKey: derived.unshieldedSecretKey,
             dustSecretSeed: derived.dustSecretKey,
-            utxos: midnightStore.utxos,
+            utxos: selectable,
             proving,
           }));
           assertSession();
@@ -2988,6 +3023,18 @@ export class WalletBg {
     request: ConnectorIntentRequest,
     password?: string,
     prfSecret?: Uint8Array,
+    /**
+     * Ledger 9 only. `ttl`: the intent's expiry (default: the connector's 55
+     * minutes). `onlyCoins`: the coins to select from (`intentHash#outputNo`),
+     * in place of every synced coin not set aside for an open swap offer (a
+     * withdrawal re-spends exactly the offered coins).
+     */
+    opts: {
+      ttl?: Date;
+      onlyCoins?: ReadonlySet<string>;
+      /** The wallet's own swap: on preprod the Local proof server only (sendProofServerPreference). */
+      forSwap?: boolean;
+    } = {},
   ): Promise<{ tx: string; segmentId: number }> {
     if (this.chain !== Blockchain.MIDNIGHT) {
       throw new Error('buildMidnightConnectorIntent called on non-Midnight wallet');
@@ -3032,20 +3079,23 @@ export class WalletBg {
         // Same prover choice as the connector balance: the fee is the wallet's
         // own DUST spend, proved on this device in Gero Cloud mode.
         let proving: WalletProvingRequest;
-        const feeProver = walletProverFor(
-          network, midnightStore.proofServer, 'unshielded', await localProvingOffersFor(midnightStore.proofServer),
-        );
+        const ps = opts.forSwap ? sendProofServerPreference(network, midnightStore.proofServer) : midnightStore.proofServer;
+        const feeProver = walletProverFor(network, ps, 'unshielded', await localProvingOffersFor(ps));
         if (feeProver === 'device') {
           proving = { device: true };
         } else if (feeProver === 'helper') {
           proving = { helper: true };
         } else {
-          const target = resolveDappProvingTarget(network, midnightStore.proofServer, midnightStore.shieldedProvingConsent);
+          const target = resolveDappProvingTarget(network, ps, midnightStore.shieldedProvingConsent);
           proving = { url: target.url, headers: target.headers };
         }
         // The chain's ledger decides the path, never the network's name.
         if (await resolveMidnightLedger(endpoints.sdkNetworkId) === 9) {
           // The build itself: a failure here is the wallet's, not the user's (midnightBuildFailure.ts).
+          // The coins of the wallet's open swap offers stay out: spending one cancels that offer.
+          const coinFilter = opts.onlyCoins
+            ? { only: opts.onlyCoins }
+            : { exclude: await reservedSwapCoinsFor(network, this.id) };
           const result9 = await asBuildStep(() => buildConnectorIntent9({
             sdkNetworkId: endpoints.sdkNetworkId,
             endpoints,
@@ -3054,7 +3104,9 @@ export class WalletBg {
             dustSecretSeed: derived.dustSecretKey,
             utxos: midnightStore.utxos,
             sync: midnightStore,
+            coinFilter,
             proving,
+            ttl: opts.ttl,
           }));
           assertSession();
           return { tx: result9.txHex, segmentId: result9.segmentId };
@@ -3080,6 +3132,149 @@ export class WalletBg {
     } finally {
       mnemonic = '';
     }
+  }
+
+  /**
+   * The keys, coins and prover a private swap (midnightPrivateSwap9.ts) needs,
+   * for `use` only: every secret buffer is wiped when it settles. Same
+   * credential handling as buildMidnightConnectorIntent. The prover is chosen
+   * as for a private send, and refused (SWAP_PRIVATE_PROVER) before anything
+   * is unlocked when it cannot prove Zswap circuits: Gero Cloud proves only
+   * whole wallet-built sends, and this computer only with the hosted key set.
+   * Ledger 9 only; the coins come from the wallet's own sync, so nothing is
+   * unlocked before that sync has run.
+   */
+  private async withMidnightSwapKeys<T>(
+    password: string | undefined,
+    prfSecret: Uint8Array | undefined,
+    use: (keys: {
+      sdkNetworkId: string;
+      endpoints: MidnightNetworkEndpoints;
+      zswapSecretKeySeed: Uint8Array;
+      unshieldedSecretKey: Uint8Array;
+      dustSecretSeed: Uint8Array;
+      proving: WalletProvingRequest;
+    }) => Promise<T>,
+  ): Promise<T> {
+    if (this.chain !== Blockchain.MIDNIGHT) throw new Error('A private swap needs a Midnight wallet');
+    const network = this.network;
+    const { walletStore } = await import('@/stores/walletStore');
+    const { midnightStore } = await import('@/stores/midnightStore');
+    if (await resolveMidnightLedger(network) !== 9) throw new Error('A private swap needs a ledger 9 network');
+    if (!connectorIntentSyncReady(midnightStore)) throw new Error(MIDNIGHT_WALLET_NOT_SYNCED);
+    const keysHosted = midnightShieldedKeysHosted();
+    // On preprod a swap proves with the Local proof server only (sendProofServerPreference).
+    const ps = sendProofServerPreference(network, midnightStore.proofServer);
+    const prover = walletProverFor(network, ps, 'shielded', {
+      shieldedOnDevice: keysHosted, ...await localProvingOffersFor(ps),
+    });
+    if (!canProvePrivateSwap(prover, keysHosted)) throw new MidnightSwapError('SWAP_PRIVATE_PROVER');
+    let proving: WalletProvingRequest;
+    if (prover === 'device') {
+      proving = { device: true };
+    } else if (prover === 'helper') {
+      proving = { helper: true };
+    } else {
+      const target = resolveDappProvingTarget(network, ps, midnightStore.shieldedProvingConsent);
+      proving = { url: target.url, headers: target.headers };
+    }
+    const assertSession = captureMidnightSigningSession(this.id, network, () => ({
+      walletId: walletStore.loggedWallet?.id, network: walletStore.loggedWallet?.network,
+      locked: walletStore.isLocked, epoch: midnightPrivateSessionEpoch(),
+    }));
+
+    let mnemonic: string;
+    if (this.encryptionMethod === 'prf') {
+      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
+      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
+      if (!this.webAuthnCredentialId) throw new Error('PRF wallet missing credential ID');
+      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
+      mnemonic = await decryptMnemonicWithPrfOutput(
+        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId, this.secretsWalletId.toString(),
+      );
+    } else {
+      if (!password) throw new Error('Password is required for password wallet signing');
+      if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
+      mnemonic = await this.openMnemonicWithPassword(password);
+    }
+
+    try {
+      const { getMidnightEndpoints } = await import('@/chains/midnight/midnightConfig');
+      const derived = await this.deriveMidnightAccountKeys(mnemonic, network);
+      try {
+        assertSession();
+        const endpoints = getMidnightEndpoints(network);
+        if (!endpoints) throw new Error(`No Midnight endpoints configured for network ${network}`);
+        // The keys must be the record's: the private coins the swap spends are found by them.
+        const parsed = (() => { try { return this.publicKey ? JSON.parse(this.publicKey) : null; } catch { return null; } })();
+        if (typeof parsed?.shielded === 'string' && parsed.shielded !== derived.addresses.shielded) {
+          throw new Error('The keys derived for this swap do not match the wallet\'s private address');
+        }
+        const result = await use({
+          sdkNetworkId: endpoints.sdkNetworkId,
+          endpoints,
+          zswapSecretKeySeed: derived.zswapSecretKey,
+          unshieldedSecretKey: derived.unshieldedSecretKey,
+          dustSecretSeed: derived.dustSecretKey,
+          proving,
+        });
+        assertSession();
+        return result;
+      } finally {
+        derived.unshieldedSecretKey.fill(0); derived.dustSecretKey.fill(0);
+        derived.zswapSecretKey.fill(0); derived.seed.fill(0);
+      }
+    } finally {
+      mnemonic = '';
+    }
+  }
+
+  /**
+   * Make a swap offer with at least one private leg (midnightPrivateSwap9.ts):
+   * sealed, no fee (the taker pays it). Public coins come from the wallet's
+   * own sync minus those of its open offers; private coins skip
+   * `avoidNullifiers` (the private coins of its open offers).
+   */
+  async buildMidnightPrivateSwapOffer(
+    args: { terms: PrivateSwapTerms; ttl?: Date; avoidNullifiers: readonly string[]; onProving?: () => void },
+    password?: string,
+    prfSecret?: Uint8Array,
+  ): Promise<BuildPrivateSwapOffer9Result> {
+    return this.withMidnightSwapKeys(password, prfSecret, async (keys) => {
+      const { midnightStore } = await import('@/stores/midnightStore');
+      const utxos = withoutReservedCoins(midnightStore.utxos, await reservedSwapCoinsFor(this.network, this.id));
+      return buildPrivateSwapOffer9({
+        ...keys, utxos, sync: midnightStore, terms: args.terms, ttl: args.ttl,
+        avoidNullifiers: args.avoidNullifiers, onProving: args.onProving,
+      });
+    });
+  }
+
+  /**
+   * Take a swap offer with at least one private leg: the wallet's mirror, the
+   * DUST fee, proofs, and the completed swap (sealed hex, for submit-proven).
+   * `approved` is what the user was shown (describePrivateSwapOffer9's
+   * `taker`); anything else in the bytes is refused.
+   */
+  async takeMidnightPrivateSwapOffer(
+    args: {
+      offerHex: string;
+      approved: PrivateSwapTakerTerms;
+      avoidNullifiers: readonly string[];
+      onDustSyncProgress?: (percent: number, detail: string) => void;
+      onProving?: () => void;
+    },
+    password?: string,
+    prfSecret?: Uint8Array,
+  ): Promise<TakePrivateSwapOffer9Result> {
+    return this.withMidnightSwapKeys(password, prfSecret, async (keys) => {
+      const { midnightStore } = await import('@/stores/midnightStore');
+      const utxos = withoutReservedCoins(midnightStore.utxos, await reservedSwapCoinsFor(this.network, this.id));
+      return takePrivateSwapOffer9({
+        ...keys, utxos, sync: midnightStore, offerHex: args.offerHex, approved: args.approved,
+        avoidNullifiers: args.avoidNullifiers, onDustSyncProgress: args.onDustSyncProgress, onProving: args.onProving,
+      });
+    });
   }
 
   async startMidnightPrivateSync(password?: string, prfSecret?: Uint8Array): Promise<void> {
@@ -3171,7 +3366,7 @@ export class WalletBg {
         let networkId: string;
         switch (this.network) {
           case Network.MAINNET: networkId = 'mainnet'; break;
-          case Network.STAGENET: networkId = 'stagenet'; break;
+          case Network.PREVIEW: networkId = 'preview'; break;
           case Network.PREPROD: networkId = 'preprod'; break;
           case Network.TESTNET: networkId = 'testnet'; break;
           default: throw new Error(`Unsupported Midnight network: ${this.network}`);
@@ -3289,7 +3484,7 @@ export class WalletBg {
       let networkId: string;
       switch (this.network) {
         case Network.MAINNET: networkId = 'mainnet'; break;
-        case Network.STAGENET: networkId = 'stagenet'; break;
+        case Network.PREVIEW: networkId = 'preview'; break;
         case Network.PREPROD: networkId = 'preprod'; break;
         case Network.TESTNET: networkId = 'testnet'; break;
         default: throw new Error(`Unsupported Midnight network: ${this.network}`);
@@ -3422,7 +3617,7 @@ export class WalletBg {
         let sdkNetworkId: string;
         switch (network) {
           case Network.MAINNET: sdkNetworkId = 'mainnet'; break;
-          case Network.STAGENET: sdkNetworkId = 'stagenet'; break;
+          case Network.PREVIEW: sdkNetworkId = 'preview'; break;
           case Network.PREPROD: sdkNetworkId = 'preprod'; break;
           case Network.TESTNET: sdkNetworkId = 'testnet'; break;
           default: throw new Error(`Unsupported Midnight network: ${this.network}`);
@@ -3467,6 +3662,8 @@ export class WalletBg {
           { ownKeyHex: derived.publicKeyHex, ownAddressHex: derived.addressHex },
           intendedOutputs,
         ));
+        // Nexus picks the coins: refuse a send that would spend one set aside for an open swap offer.
+        await assertSpendsNoReservedCoins(sdkNetworkId, unprovenTxHex, await reservedSwapCoinsFor(network, this.id));
 
         // Registration lower bound for the dust snapshot bootstrap: the wallet
         // can't have registered for DUST before it was created. For restored
@@ -3600,6 +3797,8 @@ export class WalletBg {
           { ownKeyHex: derived.publicKeyHex, ownAddressHex: derived.addressHex },
           intendedOutputs,
         );
+        // Nexus picks the coins: refuse a send that would spend one set aside for an open swap offer.
+        await assertSpendsNoReservedCoins(endpoints.sdkNetworkId, unprovenTxHex, await reservedSwapCoinsFor(network, this.id));
         const sealed = await sealTransferForStation({
           sdkNetworkId: endpoints.sdkNetworkId, unprovenTxHex, unshieldedSecretKey: derived.unshieldedSecretKey,
         });
@@ -3724,7 +3923,7 @@ export class WalletBg {
       let sdkNetworkId: string;
       switch (network) {
         case Network.MAINNET: sdkNetworkId = 'mainnet'; break;
-        case Network.STAGENET: sdkNetworkId = 'stagenet'; break;
+        case Network.PREVIEW: sdkNetworkId = 'preview'; break;
         case Network.PREPROD: sdkNetworkId = 'preprod'; break;
         case Network.TESTNET: sdkNetworkId = 'testnet'; break;
         default: throw new Error(`Unsupported Midnight network: ${this.network}`);
@@ -3766,6 +3965,9 @@ export class WalletBg {
             credential: { password: sponsor.password, prfSecret: sponsor.prfSecret },
           }, this.id);
         }
+        // The private coins of the wallet's open swap offers: spending one cancels that offer, so the
+        // send is refused before its fee, signature or proof (the SDK picks the coins and cannot skip some).
+        const offered = await reservedSwapNullifiersFor(network, this.id);
         try {
           assertSession();
           built = await buildAndSignShieldedTransfer({
@@ -3783,6 +3985,9 @@ export class WalletBg {
               tokenType: o.tokenType!,
             })),
             proving,
+            checkSpends: offered.size ? ({ nullifiers }) => {
+              if (nullifiers.some(nullifier => offered.has(nullifier))) throw new Error(MIDNIGHT_SEND_SPENDS_PRIVATE_OFFER_COINS);
+            } : undefined,
           });
         } catch (err) {
           // Only LocalProvingError carries a duration worth recording — any
@@ -3976,9 +4181,8 @@ export class WalletBg {
 
       // 4. Attach the witness set and submit via the chain-agnostic submit
       // endpoint, explicitly targeting the Cardano network that mirrors the
-      // Midnight wallet's network (preprod ↔ preprod, mainnet ↔ mainnet, and
-      // stagenet ↔ preprod — stagenet has no Cardano namesake, and its cNIGHT
-      // is the preprod deployment).
+      // Midnight wallet's network (cardanoTwinNetwork: each Midnight network
+      // pairs with the Cardano network of the same name).
       const { cardanoTwinNetwork } = await import('@/chains/midnight/midnightConfig');
       const cardanoNetwork = cardanoTwinNetwork(this.network);
       const txDeserialized = Serialization.Transaction.fromCbor(HexBlob(txCborHex));

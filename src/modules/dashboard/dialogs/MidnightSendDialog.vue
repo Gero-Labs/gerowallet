@@ -410,7 +410,7 @@
               <v-btn variant="text" size="x-small" color="var(--g-accent)" @click="openProofServerSettings">
                 {{ helperFallback ? t('midnight.prover.setUpAgain') : t('midnight.proofServer.openSettings') }}
               </v-btn>
-              <v-btn variant="text" size="x-small" color="var(--g-accent)" @click="useCloudForThisTransaction">
+              <v-btn v-if="!localProvingOnly" variant="text" size="x-small" color="var(--g-accent)" @click="useCloudForThisTransaction">
                 {{ fallbackOnceLabel }}
               </v-btn>
             </div>
@@ -435,6 +435,7 @@
         <p v-if="errorMessage" role="alert" class="error--text t-caption mb-2 text-center px-3" data-test="midnight-send-error">
           {{ errorMessage }}
         </p>
+        <MidnightDustFeeRecovery v-if="errorMessage && recoverDustFee && !sending" />
 
         <div>
           <v-btn
@@ -495,6 +496,7 @@ import { computed, nextTick, onBeforeUnmount, ref, toRefs, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import MidnightDustFeeRecovery from '@/shared/components/MidnightDustFeeRecovery.vue';
 import ProofServerLedger9Notice from '@/modules/midnight/ProofServerLedger9Notice.vue';
 import { takeMidnightSendPrefill } from '@/chains/midnight/midnightSendPrefill';
 import CustomStepper from '@/shared/components/CustomStepper.vue';
@@ -522,7 +524,9 @@ import {
   midnightStore,
 } from '@/stores/midnightStore';
 import type { MidnightSendStage } from '@/services/midnight-tx.service';
-import { walletProverFor, type WalletProver } from '@/chains/midnight/midnightProvingTarget';
+import {
+  isLocalProvingOnlyNetwork, sendProofServerPreference, walletProverFor, type WalletProver,
+} from '@/chains/midnight/midnightProvingTarget';
 import type { ProofServerFallbackReason } from '@/services/midnight-tx.service';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { browserThreadsLabel, localProvingOffersHere } from '@/chains/midnight/geroProverFlag';
@@ -536,7 +540,7 @@ import { midnightLedgerOrNewest } from '@/chains/midnight/midnightLedger';
 import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
 import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
-import { blocksMidnightSendLive, mayLackDustLive, midnightFeeCapacityLive } from '@/chains/midnight/midnightFeeCapacity';
+import { blocksMidnightSendLive, mayLackDustLive, midnightFeeCapacityLive, MidnightDustFeeShortfall } from '@/chains/midnight/midnightFeeCapacity';
 import { dustBatteryPercent } from '@/chains/midnight/midnightDustBalance';
 import { historyHashForSubmittedTx } from '@/chains/midnight/midnightTxHash';
 import { useMidnightDustLive } from '@/shared/composables/useMidnightDustLive';
@@ -824,6 +828,7 @@ const amount = ref('');
 const password = ref('');
 const sending = ref(false);
 const errorMessage = ref<string | null>(null);
+const recoverDustFee = ref(false);
 /** Seconds until the automatic resubmit while Gero Cloud is busy (midnightBusyRetry.ts). */
 const busySeconds = ref<number | null>(null);
 /** Set while the send waits for Try again or Cancel after the automatic resubmits. */
@@ -889,6 +894,7 @@ const sendBlockText = ref('');
  * next open (even on another wallet or network) with a disabled CTA.
  */
 function clearSendOutcome() {
+  recoverDustFee.value = false;
   sendBlock.value = null;
   sendBlockText.value = '';
   ledgerMismatch.value = false;
@@ -984,12 +990,12 @@ const consentProvider = ref<'cloud' | 'zkpaas'>('cloud');
 // Name the server that was not found. Each ledger has its own local server
 // (different circuit families, different default ports), and the wallet
 // picks by network — so "not detected" must say WHICH one, or a user with
-// the ledger-8 server running on stagenet is told to start something that
+// the ledger-8 server running is told to start something that
 // is already up. Gero Cloud stays on offer: the sidecar proves both lines.
 const proverFallbackText = computed(() => {
   // Gero Prover is missing, not allowed or another release: nothing was sent.
   if (helperFallback.value) return t(HELPER_UNAVAILABLE_COPY[proverFallbackReason.value as HelperUnavailableReason]);
-  if (midnightStore.proofServer.mode === 'zkpaas') return t('midnight.proofServer.zkpaasNotReachableSend');
+  if (sendProofServerPreference(loggedWallet.value?.network, midnightStore.proofServer).mode === 'zkpaas') return t('midnight.proofServer.zkpaasNotReachableSend');
   if (proverFallbackReason.value === 'local-url-missing') return t('midnight.proofServer.localUrlMissingSend');
   if (proverFallbackReason.value === 'local-url-not-loopback') return t('midnight.proofServer.localUrlNotLoopbackSend');
   // The release this network's chain needs, named in both remaining cases.
@@ -1015,6 +1021,8 @@ const localProverUnavailable = ref(false);
 // stored proofServer.mode. Consumed (reset to false) the moment sendShielded
 // reads it.
 const forceRemoteForNextSend = ref(false);
+// This network proves with the Local proof server only: no one-off Gero Cloud fallback.
+const localProvingOnly = computed(() => isLocalProvingOnlyNetwork(loggedWallet.value?.network));
 let pendingAuthorization: (() => boolean) | null = null;
 
 /**
@@ -1024,9 +1032,11 @@ let pendingAuthorization: (() => boolean) | null = null;
  * `forceRemote` is the one-off fallback from a proof server that did not answer.
  */
 function sendProver(forceRemote = false): WalletProver {
+  // A send on preprod proves with the Local proof server only (sendProofServerPreference), with no fallback.
+  const ps = sendProofServerPreference(loggedWallet.value?.network, midnightStore.proofServer);
   return walletProverFor(
     loggedWallet.value?.network ?? '',
-    { mode: forceRemote ? 'remote' : midnightStore.proofServer.mode, localEngine: midnightStore.proofServer.localEngine },
+    { mode: forceRemote && !localProvingOnly.value ? 'remote' : ps.mode, localEngine: ps.localEngine },
     isShielded.value ? 'shielded' : 'unshielded',
     {
       shieldedOnDevice: featureFlagsStore.isMidnightShieldedDeviceProvingEnabled(),
@@ -1221,6 +1231,7 @@ function prevStep() {
 }
 
 function preflight(): boolean {
+  recoverDustFee.value = false;
   errorMessage.value = null;
   ledgerMismatch.value = false;
   busyCancelled.value = false;
@@ -1243,6 +1254,7 @@ async function submitWithPassword() {
 
 /** Show a failed send: a note for a state the user can't fix here, else the error's readable message. */
 function showSendError(e: unknown) {
+  recoverDustFee.value = e instanceof MidnightDustFeeShortfall && sponsorWalletId.value == null && feeSource.value !== 'station';
   // Cancel while Gero Cloud was busy: nothing was sent and nothing went wrong.
   if (isMidnightBusyCancelled(e)) {
     busyCancelled.value = true;

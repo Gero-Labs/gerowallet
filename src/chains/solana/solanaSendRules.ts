@@ -95,6 +95,26 @@ export function solanaSendErrorKey(code: string | undefined): string {
     case 'RECIPIENT_UNVERIFIED': return 'solana.recipientUnverified';
     case 'BUILD_FAILED': return 'solana.signFailed';
     case 'SUBMIT_FAILED': return 'solana.submitFailed';
+    case 'SEND_EXPIRED': return 'solana.hardware.sendExpired';
+    case 'BAD_SIGNATURE': return 'solana.hardware.badSignature';
+    case 'DEVICE_FAILED': return 'solana.hardware.signFailed';
+    case 'TOKEN_UNKNOWN': return 'solana.token.unknown';
+    case 'TOKEN_BALANCE': return 'send.insufficientBalance';
+    case 'TOKEN_FROZEN': return 'solana.token.frozen';
+    case 'TOKEN_NOT_TRANSFERABLE': return 'solana.token.notTransferable';
+    case 'RECIPIENT_NOT_WALLET': return 'solana.token.recipientNotWallet';
+    case 'RECIPIENT_WRONG_TOKEN': return 'solana.token.recipientWrongToken';
+    case 'INSUFFICIENT_SOL': return 'solana.token.insufficientSol';
+    case 'SIMULATION_FAILED': return 'solana.token.simulationFailed';
+    case 'LOOKUP_FAILED': return 'solana.token.lookupFailed';
+    case 'COST_CHANGED': return 'solana.token.costChanged';
+    case 'VALIDATOR_UNKNOWN': return 'solana.staking.error.validatorUnknown';
+    case 'VALIDATOR_DELINQUENT': return 'solana.staking.error.validatorDelinquent';
+    case 'STAKE_BELOW_MINIMUM': return 'solana.staking.error.belowMinimum';
+    case 'STAKE_KEEP_SOL': return 'solana.staking.error.keepSol';
+    case 'STAKE_UNKNOWN': return 'solana.staking.error.unknown';
+    case 'STAKE_NOT_ACTIVE': return 'solana.staking.error.notActive';
+    case 'STAKE_NOT_WITHDRAWABLE': return 'solana.staking.error.notWithdrawable';
     default: return 'solana.sendFailed';
   }
 }

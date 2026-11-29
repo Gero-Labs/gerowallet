@@ -59,7 +59,7 @@ import {
   submitTx,
   urlScan,
 } from '@/chrome/serialization';
-import { Blockchain, coin_type, Network, Paginate, purpose } from '@/models/types';
+import { Blockchain, coin_type, Paginate, purpose } from '@/models/types';
 import { canReplaceWalletKey } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import { isOnRemovedNetwork } from '@/shared/utils/supportedWallet';
@@ -135,6 +135,8 @@ import { midnightStore as midnightStoreSync } from '@/stores/midnightStore';
 import * as shieldedAddressCodecs from '@midnightntwrk/wallet-sdk-address-format';
 import { connectorShieldedAddresses } from '@/chains/midnight/midnightConnectorAddresses';
 import { connectorConfiguration } from '@/chains/midnight/midnightConnectorConfiguration';
+import { isMidnightNetworkMismatch, midnightSdkNetworkId } from '@/chains/midnight/midnightSdkNetwork';
+import { isMidnightReadOnlyNetwork } from '@/chains/midnight/midnightConfig';
 import {
   connectorBalancePrompt,
   classifyConnectorSubmission,
@@ -151,6 +153,7 @@ import {
   validateConnectorIntentRequest,
 } from '@/chains/midnight/midnightConnectorIntent';
 import { buildFailureReply } from '@/chains/midnight/midnightBuildFailure';
+import { registerMidnightSwapHandlers } from '@/chrome/midnightSwapHandlers';
 // Static, not `await import`: the worker is one iife, and a dynamic import of a module that is
 // in it anyway only adds a load-order hazard (scripts/check-bundle-tdz.mjs).
 import { MidnightStationError } from '@/chains/midnight/midnightStationConfig';
@@ -201,7 +204,19 @@ import {
 } from '@/chrome/mpcWalletHandlers';
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
-import { quoteSolanaSend, sendSolana, solanaSendErrorCode } from '@/chrome/solanaSend';
+import {
+  prepareSolanaHardwareSend,
+  prepareSolanaHardwareTokenSend,
+  quoteSolanaTokenSend,
+  sendSolanaToken,
+  quoteSolanaSend,
+  sendSolana,
+  SolanaSendError,
+  solanaSendErrorCode,
+  submitSolanaHardwareSend,
+} from '@/chrome/solanaSend';
+import { prepareSolanaHardwareStake, quoteSolanaStake, sendSolanaStake } from '@/chrome/solanaStake';
+import { isSolanaHardware } from '@/chains/solana/solanaHardwarePolicy';
 
 type WalletConnectServiceInstance = typeof walletConnectService;
 
@@ -845,6 +860,8 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 let lastFullscreenTabId = -1;
 
 const app = Messaging.createBackgroundController();
+// Midnight P2P swap (MIDNIGHT_SWAP_*, extension pages only).
+registerMidnightSwapHandlers(app);
 const cip45Authorization = new Cip45AuthorizationRegistry();
 // Invalidate in the authoritative context, synchronously, including A -> logout -> A.
 watch(() => [walletStore.loggedWallet?.id, walletStore.loggedWallet?.chain,
@@ -4080,6 +4097,94 @@ app.addToOptions(MessageTypes.SEND_SOLANA, async (request, sendResponse) => {
     sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
     console.error('Solana send failed:', solanaSendErrorCode(error));
+    sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+// SPL token send (chrome/solanaTokenSend.ts): the page names the mint, recipient, raw amount and
+// fee level; the worker picks the source, reads the chain, builds and simulates the transfer.
+app.addToOptions(MessageTypes.SOLANA_TOKEN_SEND_QUOTE, async (request, sendResponse) => {
+  try {
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    const result = await quoteSolanaTokenSend(walletManager.getWallet(), request.data ?? {});
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.SEND_SOLANA_TOKEN, async (request, sendResponse) => {
+  try {
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Solana signing');
+    const result = await sendSolanaToken(walletManager.getWallet(), request.data ?? {});
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    console.error('Solana token send failed:', solanaSendErrorCode(error));
+    sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+// Hardware Solana send (chrome/solanaSend.ts): the worker builds the message, the page has the
+// device sign it, and the worker checks that signature over its own message before submitting.
+app.addToOptions(MessageTypes.PREPARE_SOLANA_SEND, async (request, sendResponse) => {
+  try {
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    if (!isSolanaHardware(WalletStore.state.loggedWallet?.type)) throw new SolanaSendError('NOT_SOLANA');
+    // With a mint it is a token transfer (solanaTokenSend.ts), else a SOL transfer.
+    const data = request.data ?? {};
+    const result = data.mint !== undefined
+      ? await prepareSolanaHardwareTokenSend(walletManager.getWallet(), data)
+      : await prepareSolanaHardwareSend(walletManager.getWallet(), data);
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.SUBMIT_SOLANA_SEND, async (request, sendResponse) => {
+  try {
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    if (!isSolanaHardware(WalletStore.state.loggedWallet?.type)) throw new SolanaSendError('NOT_SOLANA');
+    const result = await submitSolanaHardwareSend(walletManager.getWallet(), request.data ?? {});
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    console.error('Solana hardware send failed:', solanaSendErrorCode(error));
+    sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+// Solana native staking (chrome/solanaStake.ts): the page names the action, the validator or
+// stake account, an amount (Stake) and a fee level; the worker reads, builds and simulates.
+app.addToOptions(MessageTypes.SOLANA_STAKE_QUOTE, async (request, sendResponse) => {
+  try {
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    const result = await quoteSolanaStake(walletManager.getWallet(), request.data ?? {});
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.SOLANA_STAKE, async (request, sendResponse) => {
+  try {
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Solana signing');
+    const result = await sendSolanaStake(walletManager.getWallet(), request.data ?? {});
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    console.error('Solana staking failed:', solanaSendErrorCode(error));
+    sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.PREPARE_SOLANA_STAKE, async (request, sendResponse) => {
+  try {
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    if (!isSolanaHardware(WalletStore.state.loggedWallet?.type)) throw new SolanaSendError('NOT_SOLANA');
+    const result = await prepareSolanaHardwareStake(walletManager.getWallet(), request.data ?? {});
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
     sendResponse({ id: request.id, data: { success: false, error: solanaSendErrorCode(error) }, target: TARGET, sender: SENDER.extension });
   }
 });
@@ -7631,19 +7736,16 @@ function recordMidnightPermissionDenial(tabId: number | undefined, method: strin
 }
 
 /**
- * Gero `Network` enum → Midnight SDK's lowercase networkId string. The same
- * mapping is duplicated at every other Midnight SDK call site in this
- * codebase (signMidnightSegments, balanceAndSignUnshieldedTransfer, ...) —
- * kept local here rather than centralized, matching that established pattern.
+ * A network read-only in GeroWallet (`writesSupported: false`, midnightConfig.ts):
+ * a dapp's transaction request (build, balance, intent) is answered before any
+ * prompt, as while sends are paused: InternalError with the sentence the wallet
+ * shows, since it is the wallet's state, not a request the dapp got wrong.
+ * submitTransaction gets the same answer through the write gate.
  */
-function midnightSdkNetworkId(network: string): string {
-  switch (network) {
-    case Network.MAINNET: return 'mainnet';
-    case Network.STAGENET: return 'stagenet';
-    case Network.PREPROD: return 'preprod';
-    case Network.TESTNET: return 'testnet';
-    default: throw new Error(`Unsupported Midnight network: ${network}`);
-  }
+function refuseMidnightReadOnly(network: string, reply: (opts: ReplyOpts) => void): boolean {
+  if (!isMidnightReadOnlyNetwork(network)) return false;
+  reply({ error: midnightApiError(MidnightErrorCode.InternalError, readableMidnightError('readOnly', {}, network)) });
+  return true;
 }
 
 /**
@@ -7696,15 +7798,16 @@ app.add(MIDNIGHT_METHOD.connect, (request, sendResponse) => {
   // The connector spec only formally standardizes 'mainnet' as a well-known
   // network id (SPECIFICATION.md §Initial API point 13) — non-mainnet ids
   // aren't governed by a canonical registry across dapps/wallets. But our
-  // own SDK networkId vocabulary ('mainnet'/'stagenet'/'preprod'/'testnet',
+  // own SDK networkId vocabulary ('mainnet'/'preview'/'preprod'/'testnet',
   // via midnightSdkNetworkId) is exactly what a Gero-aware dapp — or any
   // dapp using the same SDK convention — would send. Reject on ANY mismatch
   // against the active wallet's actual network, not just a mainnet-specific
-  // special case: silently accepting e.g. a 'stagenet' request while the
-  // wallet is on 'preprod' would connect the dapp to the wrong chain without
-  // it ever knowing. Better to over-reject an unusual-but-valid networkId
-  // string than to silently cross-connect networks.
-  if (networkId && networkId !== midnightSdkNetworkId(currentWallet.network)) {
+  // special case: silently accepting e.g. a 'preprod' request while the
+  // wallet is on 'preview' would connect the dapp to the wrong chain without
+  // it ever knowing. The retired 'stagenet' is no network of ours: a dapp still
+  // asking for it is refused like any other mismatch. Better to over-reject an
+  // unusual-but-valid networkId string than to silently cross-connect networks.
+  if (isMidnightNetworkMismatch(networkId, currentWallet.network)) {
     reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, `Wallet is on ${currentWallet.network}, not ${networkId}`) });
     return true;
   }
@@ -8259,6 +8362,7 @@ app.add(MIDNIGHT_METHOD.balanceUnsealedTransaction, (request, sendResponse) => {
     reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
     return true;
   }
+  if (refuseMidnightReadOnly(currentWallet.network, reply)) return true;
   // The wallet the site's permission was checked against, as in balanceSealedTransaction below:
   // the checks await, and the prompt is stamped with whichever wallet is active when it is parked.
   const { id: walletId, network: walletNetwork } = currentWallet;
@@ -8320,6 +8424,7 @@ app.add(MIDNIGHT_METHOD.balanceSealedTransaction, (request, sendResponse) => {
     reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
     return true;
   }
+  if (refuseMidnightReadOnly(currentWallet.network, reply)) return true;
   // The wallet the site's permission was checked against. The checks below
   // await, and the prompt is stamped with whichever wallet is active when it
   // is parked (sendToMiniGero), so a switch in between would show another
@@ -8618,6 +8723,7 @@ app.add(MIDNIGHT_METHOD.makeIntent, (request, sendResponse) => {
     reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
     return true;
   }
+  if (refuseMidnightReadOnly(currentWallet.network, reply)) return true;
   // Synchronous (the dapp's gesture): the chain's ledger as last read. A
   // session reads it when it starts and every few minutes; read it now too,
   // so a retry after "could not read" works.
@@ -8686,6 +8792,7 @@ app.add(MIDNIGHT_METHOD.makeTransfer, (request, sendResponse) => {
     reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
     return true;
   }
+  if (refuseMidnightReadOnly(currentWallet.network, reply)) return true;
   const validation = validateMakeTransferInputs(data, currentWallet.network);
   if (validation.ok === false) {
     reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, validation.reason) });

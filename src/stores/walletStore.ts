@@ -13,6 +13,7 @@ import { Contact, Keys } from '@/models/types';
 import { EXPLORER_CONFIG_KEY } from '@/shared/utils/explorer';
 import type { IUnifiedUtxo, IBalance } from '@/chains/common/interfaces';
 import type { SolanaTransaction } from '@/chains/solana/solanaWireSync';
+import type { SolanaNft } from '@/chains/solana/solanaNfts';
 import { listedLovelace, reviveOwnListings, type OwnListing } from '@/chrome/nftMarket/ownListings';
 
 interface WhitelistedEntry {
@@ -154,6 +155,13 @@ export interface WalletStore {
   // Cardano-shaped `transactions` / `account` so no Cardano consumer ever reads it.
   solana?: SolanaWalletState;
   solanaTransactions?: SolanaTransaction[];
+  /**
+   * Metadata of the Solana NFTs the account holds, by mint (`false`: a held mint that is not an
+   * NFT). Kept by sync.service from Nexus; third-party text, shown only as text (solanaNfts.ts).
+   */
+  solanaNfts?: Record<string, SolanaNft | false>;
+  /** The account's compressed and Core NFTs from Nexus's DAS index (sync.service `syncSolanaAssets`). */
+  solanaAssets?: SolanaNft[];
 }
 
 /**
@@ -300,6 +308,8 @@ export const walletStore = reactive<WalletStore>({
   // Solana state
   solana: emptySolanaState(),
   solanaTransactions: [],
+  solanaNfts: {},
+  solanaAssets: [],
 });
 
 const STORE_NAME = 'walletStore';
@@ -312,7 +322,7 @@ const context = getContextType();
  */
 const BULK_FIELDS: (keyof WalletStore)[] = [
   'transactions', 'utxos', 'tokens', 'collections', 'programmableTokens', 'listedListings', 'rewards', 'keys',
-  'solanaTransactions',
+  'solanaTransactions', 'solanaNfts', 'solanaAssets',
 ];
 
 /**
@@ -548,6 +558,18 @@ export default {
   setSolanaTransactions(solanaTransactions: SolanaTransaction[]) {
     walletStore.solanaTransactions = solanaTransactions;
     broadcastFromBackground({ solanaTransactions });
+  },
+
+  /** The account's compressed and Core NFTs (sync.service `syncSolanaAssets`). */
+  setSolanaAssets(solanaAssets: SolanaNft[]) {
+    walletStore.solanaAssets = solanaAssets;
+    broadcastFromBackground({ solanaAssets });
+  },
+
+  /** The held Solana NFTs' metadata (sync.service `syncSolanaNfts`). */
+  setSolanaNfts(solanaNfts: Record<string, SolanaNft | false>) {
+    walletStore.solanaNfts = solanaNfts;
+    broadcastFromBackground({ solanaNfts });
   },
 
   /** Merges what Gero Sync reported into the Solana snapshot; fields not given keep their value. */
@@ -800,6 +822,8 @@ export default {
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
       solana: emptySolanaState(),
       solanaTransactions: [],
+      solanaNfts: {},
+      solanaAssets: [],
     };
 
     // Apply to local state
@@ -839,6 +863,8 @@ export default {
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
       solana: emptySolanaState(),
       solanaTransactions: [],
+      solanaNfts: {},
+      solanaAssets: [],
     };
 
     // Apply to a local state

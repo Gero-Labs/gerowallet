@@ -12,6 +12,20 @@ export enum MessageTypes {
   SOLANA_SEND_QUOTE = 'SOLANA_SEND_QUOTE',
   /** Gero's own SOL send: the worker checks, signs and submits (chrome/solanaSend.ts). */
   SEND_SOLANA = 'SEND_SOLANA',
+  /** What an SPL token send would do (the worker plans and simulates it; nothing is held). */
+  SOLANA_TOKEN_SEND_QUOTE = 'SOLANA_TOKEN_SEND_QUOTE',
+  /** Gero's own SPL token send from a password or PassKey wallet (chrome/solanaTokenSend.ts). */
+  SEND_SOLANA_TOKEN = 'SEND_SOLANA_TOKEN',
+  /** Hardware Solana send, step 1: the worker checks and builds the transfer message for the device. */
+  PREPARE_SOLANA_SEND = 'PREPARE_SOLANA_SEND',
+  /** Hardware Solana send, step 2: the device's signature over that message; the worker submits. */
+  SUBMIT_SOLANA_SEND = 'SUBMIT_SOLANA_SEND',
+  /** What a Stake, Unstake or Withdraw would do (the worker plans and simulates it; nothing is held). */
+  SOLANA_STAKE_QUOTE = 'SOLANA_STAKE_QUOTE',
+  /** Stake, Unstake or Withdraw from a password or PassKey wallet (chrome/solanaStake.ts). */
+  SOLANA_STAKE = 'SOLANA_STAKE',
+  /** Hardware staking, step 1: the worker builds the message; step 2 is SUBMIT_SOLANA_SEND. */
+  PREPARE_SOLANA_STAKE = 'PREPARE_SOLANA_STAKE',
   /** Side panel only: sign a dApp's approved `solana:signMessage` bytes with the logged Solana account. */
   SIGN_SOLANA_MESSAGE = 'SIGN_SOLANA_MESSAGE',
   /** Side panel only: sign a dApp transaction the worker previewed (consumes its allowance). */
@@ -154,7 +168,7 @@ export enum MessageTypes {
   //   2. Derives the Cardano payment key at CIP-1852 / 1815' / account / 0 / 0.
   //   3. Signs the supplied Cardano tx CBOR with that key.
   //   4. Submits the signed tx to the Cardano network corresponding to the
-  //      Midnight wallet's network (midnight-stagenet → cardano-preprod, etc.).
+  //      Midnight wallet's network (midnight-preview → cardano-preview, etc.).
   // Returns the tx hash. Used by `DustRegistrationDialog` for native registration.
   SIGN_AND_SUBMIT_DUST_REGISTRATION_TX = 'SIGN_AND_SUBMIT_DUST_REGISTRATION_TX',
   // Midnight: force a full re-sync from block 0. Clears both halves of the warm
@@ -189,6 +203,17 @@ export enum MessageTypes {
   MIDNIGHT_STATION_STATUS = 'MIDNIGHT_STATION_STATUS',
   MIDNIGHT_STATION_SEAL = 'MIDNIGHT_STATION_SEAL',
   MIDNIGHT_STATION_REDEEM = 'MIDNIGHT_STATION_REDEEM',
+  // Direct P2P swap of public Midnight tokens (midnightSwap9.ts), extension pages only.
+  // MAKE: seal an offer from the logged wallet's coins (payFees false) and record it.
+  // INSPECT: read an offer's terms from its bytes, for the taker. TAKE: complete a reviewed
+  // offer, pay the DUST fee and submit. WITHDRAW: re-send the offered coins to the wallet
+  // itself. LIST: the wallet's own offers with their status. LISTED: note an offer as listed with Gero.
+  MIDNIGHT_SWAP_MAKE_OFFER = 'MIDNIGHT_SWAP_MAKE_OFFER',
+  MIDNIGHT_SWAP_INSPECT_OFFER = 'MIDNIGHT_SWAP_INSPECT_OFFER',
+  MIDNIGHT_SWAP_TAKE_OFFER = 'MIDNIGHT_SWAP_TAKE_OFFER',
+  MIDNIGHT_SWAP_WITHDRAW_OFFER = 'MIDNIGHT_SWAP_WITHDRAW_OFFER',
+  MIDNIGHT_SWAP_LIST_OFFERS = 'MIDNIGHT_SWAP_LIST_OFFERS',
+  MIDNIGHT_SWAP_MARK_LISTED = 'MIDNIGHT_SWAP_MARK_LISTED',
   // Sent by ChangePasswordDialog after a spending-password change. The DB
   // ciphertext is rotated, but the in-memory copies still hold the OLD blob:
   // the background WalletBg (used to sign) and walletStore.loggedWallet (used to
