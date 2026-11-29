@@ -85,9 +85,9 @@ function cardanoUtxos(): Cardano.Utxo[] {
 /**
  * The lovelace of a UTxO that holds no token, or null when it holds one or cannot be read.
  * A page's UTxOs arrive through the store broadcast with tokens as a plain object and
- * quantities as strings (provenInputs `HeldTokens`), so `assets.size` is undefined there
- * and every UTxO carrying an `assets` object, an empty one included, read as holding a
- * token: the swap never offered the wallet's own collateral and always borrowed the pool's.
+ * coins and quantities as strings (provenInputs `HeldTokens`). The worker stores an
+ * ADA-only UTxO with no token map at all (nexusUtxo.ts), so `assets.size` was never the
+ * test that decided; tokenEntries reads either shape, so it cannot become one.
  */
 function adaOnlyCoins([, txOut]: Cardano.Utxo): bigint | null {
   try {

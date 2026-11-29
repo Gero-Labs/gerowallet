@@ -341,9 +341,9 @@ describe('useNativeSwapSigner', () => {
     });
   });
 
-  // A page's UTxOs come through the store broadcast: tokens as a plain object (`{}` when
-  // there are none), quantities and coins as decimal strings. `assets.size` is undefined
-  // on that shape, so the swap never offered the wallet's own collateral.
+  // A page's UTxOs come through the store broadcast: tokens as a plain object, coins and
+  // quantities as decimal strings. The worker stores an ADA-only UTxO with no `assets`
+  // at all (nexusUtxo.ts), so these fixtures leave it out.
   describe('getCollateral', () => {
     const signerFor = () => useNativeSwapSigner({ orderBuilder: 'swapAggregator', getPassword: async () => 'pw', getPrfBytes: async () => new Uint8Array() }).signer;
     const utxo = (index: number, value: unknown) => [{ txId: TX, index }, { address: OWN, value }] as unknown as Cardano.Utxo;
@@ -354,12 +354,12 @@ describe('useNativeSwapSigner', () => {
     });
 
     it('offers the smallest ADA-only UTxO of 5 ADA or more, held as a page holds it', async () => {
-      const smallest = utxo(2, { coins: '6000000', assets: {} });
+      const smallest = utxo(2, { coins: '6000000' });
       walletState.utxos = [
-        utxo(0, { coins: '50000000', assets: { [TOKEN]: '7' } }),
-        utxo(1, { coins: '9000000', assets: {} }),
+        utxo(0, { coins: '5500000', assets: { [TOKEN]: '7' } }),
+        utxo(1, { coins: '9000000' }),
         smallest,
-        utxo(3, { coins: '4000000', assets: {} }),
+        utxo(3, { coins: '4000000' }),
       ];
       expect(await signerFor().getCollateral()).toEqual([utxoToCip30Hex(smallest)]);
       expect(lendPoolCollateral).not.toHaveBeenCalled();
@@ -374,13 +374,13 @@ describe('useNativeSwapSigner', () => {
     });
 
     it('still reads the worker shape', async () => {
-      const own = utxo(0, { coins: 6_000_000n, assets: new Map() });
+      const own = utxo(0, { coins: 6_000_000n });
       walletState.utxos = [own];
       expect(await signerFor().getCollateral()).toEqual([utxoToCip30Hex(own)]);
     });
 
     it('skips a UTxO whose value cannot be read instead of failing', async () => {
-      walletState.utxos = [utxo(0, { coins: 'not a number', assets: {} }), utxo(1, { coins: '6000000', assets: { [TOKEN]: 'x' } })];
+      walletState.utxos = [utxo(0, { coins: 'not a number' }), utxo(1, { coins: '6000000', assets: { [TOKEN]: 'x' } })];
       expect(await signerFor().getCollateral()).toEqual(['POOL']);
     });
   });
