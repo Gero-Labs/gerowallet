@@ -1,122 +1,136 @@
 <template>
-  <div class="gerovault-proposal">
-    <header class="gerovault-proposal__header">
-      <div class="gerovault-proposal__heading">
-        <GButton tier="tertiary" compact :to="{ name: GEROVAULT_TAB_ROUTES.proposals, params: { vaultId } }">
-          <v-icon size="small" start aria-hidden="true">mdi-chevron-left</v-icon>{{ $t('gerovault.tabs.proposals') }}
-        </GButton>
-        <div class="gerovault-proposal__title">
-          <h1 class="t-title">{{ $t('gerovault.proposals.title') }}</h1>
-          <span v-if="row" class="t-caption gerovault-proposal__chip" :class="`gerovault-proposal__chip--${stateTone(row.state)}`" data-test="proposal-state">
-            {{ $t(stateKey(row.state)) }}
-          </span>
-        </div>
-        <p v-if="ready && ready.context.name !== undefined" class="t-body-sm gerovault-proposal__vault-name">{{ displayLabel(ready.context.name) }}</p>
+  <!-- "Sign proposal", as the design canvas draws it: over the vault screen, one size whatever it
+       shows, the body scrolling inside and the actions fixed at the foot. A proposal that is not to
+       be signed (sent, closed, still arriving) opens in the same dialog, read-only. -->
+  <BaseDialog
+    :is-open="true"
+    size="md"
+    :min-height="0"
+    :title="$t(signable ? 'gerovault.proposals.dialog.title' : 'gerovault.proposals.title')"
+    :subtitle="subtitle"
+    :persistent="busy !== null"
+    @close="emit('close')"
+  >
+    <template #meta>
+      <div class="proposal-dialog__meta">
+        <span v-if="row" class="t-caption proposal-dialog__chip" :class="`proposal-dialog__chip--${stateTone(row.state)}`" data-test="proposal-state">
+          {{ $t(stateKey(row.state)) }}
+        </span>
+        <DetailsToggle v-if="ready" v-model="detailsOn" :peeking="peeking" />
       </div>
-      <DetailsToggle v-if="ready" v-model="detailsOn" :peeking="peeking" />
-    </header>
+    </template>
 
-    <section v-if="load.status === 'loading' || (ready && phase === 'loading')" class="glass-panel gerovault-proposal__panel" aria-busy="true">
-      <EmptyState icon="mdi-file-sign" :message="$t('gerovault.spend.loading')" />
-    </section>
-    <section v-else-if="load.status === 'unavailable'" class="glass-panel gerovault-proposal__panel" data-test="proposal-unavailable">
-      <EmptyState icon="mdi-file-sign" :message="$t(unavailableKey(load.reason, 'gerovault.spend.importSignatures.unavailable'))" />
-    </section>
-    <section v-else-if="phase === 'failed'" class="glass-panel gerovault-proposal__panel">
-      <ErrorState :message="$t('gerovault.proposals.loadFailed')" retryable @retry="refresh()" />
-    </section>
-    <section v-else-if="phase === 'missing'" class="glass-panel gerovault-proposal__panel" data-test="proposal-missing">
-      <EmptyState icon="mdi-file-question-outline" :message="$t(room && !room.available ? noRoomKey(room.reason) : 'gerovault.proposals.error.notFound')" />
-    </section>
+    <div class="proposal-dialog" data-test="proposal-dialog">
+      <div class="proposal-dialog__body">
+        <EmptyState v-if="load.status === 'loading' || (ready && phase === 'loading')" icon="mdi-file-sign" :message="$t('gerovault.spend.loading')" />
+        <div v-else-if="load.status === 'unavailable'" data-test="proposal-unavailable">
+          <EmptyState icon="mdi-file-sign" :message="$t(unavailableKey(load.reason, 'gerovault.spend.importSignatures.unavailable'))" />
+        </div>
+        <ErrorState v-else-if="phase === 'failed'" :message="$t('gerovault.proposals.loadFailed')" retryable @retry="refresh()" />
+        <div v-else-if="phase === 'missing'" data-test="proposal-missing">
+          <EmptyState icon="mdi-file-question-outline" :message="$t(room && !room.available ? noRoomKey(room.reason) : 'gerovault.proposals.error.notFound')" />
+        </div>
 
-    <template v-else-if="ready && detail && row">
-      <!-- Where it stands, in words. One note at most. -->
-      <GNote v-if="banner" :tone="banner.tone" :icon="banner.icon" role="status" data-test="proposal-banner">
-        {{ $t(banner.key, banner.values) }}
-        <ExplorerLink v-if="banner.explorer && detail.txId" type="tx" :id="detail.txId" x-small :network="explorerNetwork" />
-      </GNote>
+        <template v-else-if="ready && detail && row">
+          <!-- Where it stands, in words. One note at most. -->
+          <GNote v-if="banner" :tone="banner.tone" :icon="banner.icon" role="status" data-test="proposal-banner">
+            {{ $t(banner.key, banner.values) }}
+            <ExplorerLink v-if="banner.explorer && detail.txId" type="tx" :id="detail.txId" x-small :network="explorerNetwork" />
+          </GNote>
 
-      <section v-if="detail.memo || proposerName" class="glass-panel gerovault-proposal__panel gerovault-proposal__about" data-test="proposal-about">
-        <p v-if="proposerName" class="t-body-sm gerovault-proposal__line">{{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}</p>
-        <!-- A claim from the proposer: shown as text, isolated, never as an instruction. -->
-        <p v-if="detail.memo" class="t-body gerovault-proposal__line" data-test="proposal-memo">
-          <span class="t-label gerovault-proposal__label">{{ $t('gerovault.proposals.memoLabel') }}</span>
-          {{ displayLabel(detail.memo) }}
+          <p v-if="proposerName" class="t-body-sm proposal-dialog__line" data-test="proposal-about">
+            {{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}
+          </p>
+
+          <template v-if="review && progress">
+            <SpendApprovalSheet
+              :review="review"
+              :network="ready.context.network"
+              :payment-script-hash="ready.context.paymentScriptHash"
+              :details="detailsVisible"
+            />
+            <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
+          </template>
+
+          <section v-if="detail.rejects.length > 0" class="proposal-dialog__rejects" data-test="proposal-rejects">
+            <h3 class="t-label proposal-dialog__line">{{ $t('gerovault.proposals.rejects.title') }}</h3>
+            <ul class="proposal-dialog__list">
+              <li v-for="item in detail.rejects" :key="item.credential" class="t-body-sm">
+                {{ $t('gerovault.proposals.rejects.line', { name: ownerName(item.credential), reason: $t(rejectReasonKey(item.reason)) }) }}
+              </li>
+            </ul>
+            <p class="t-caption proposal-dialog__hint">{{ $t('gerovault.proposals.rejects.note') }}</p>
+          </section>
+
+          <GNote v-if="row.ownSigned && room && room.canPost === false" icon="mdi-information-outline" data-test="proposal-other-owner">
+            {{ $t('gerovault.proposals.otherOwnerDevice') }}
+          </GNote>
+
+          <!-- The signing file stays the second way: save the transaction or a signature, add a co-owner's file. -->
+          <div class="proposal-dialog__files" data-test="proposal-files">
+            <input
+              ref="witnessInput"
+              type="file"
+              class="g-sr-only"
+              accept=".json,application/json"
+              multiple
+              :aria-label="$t('gerovault.spend.collect.addButton')"
+              data-test="witness-input"
+              @change="addWitnessFiles"
+            >
+            <GButton v-if="bundle" tier="tertiary" compact data-test="save-bundle" @click="saveBundle()">
+              <v-icon size="small" start aria-hidden="true">mdi-download</v-icon>{{ $t('gerovault.spend.share.saveBundle') }}
+            </GButton>
+            <GButton v-if="ownWitness" tier="tertiary" compact data-test="save-signature" @click="saveOwnSignature()">
+              <v-icon size="small" start aria-hidden="true">mdi-download</v-icon>{{ $t('gerovault.spend.collect.saveSignature') }}
+            </GButton>
+            <GButton v-if="bundle && !row.closed && row.state !== 'submitted'" tier="tertiary" compact :disabled="busy !== null" data-test="add-signatures" @click="witnessInput?.click()">
+              <v-icon size="small" start aria-hidden="true">mdi-file-upload-outline</v-icon>{{ $t('gerovault.spend.collect.addButton') }}
+            </GButton>
+          </div>
+        </template>
+      </div>
+
+      <!-- The foot: the same three lines in every state, so nothing moves when a message shows. -->
+      <div class="proposal-dialog__foot">
+        <p class="t-body-sm proposal-dialog__expiry" data-test="proposal-expiry">
+          <template v-if="left">
+            <v-icon size="16" aria-hidden="true" :color="left.near ? 'var(--g-warning)' : 'var(--g-text-2)'">mdi-clock-outline</v-icon>
+            {{ $t('gerovault.proposals.dialog.expiresIn') }}
+            <span class="g-mono" :class="{ 'proposal-dialog__near': left.near }">{{ left.text }}</span>
+            <InfoTooltip :label="$t('gerovault.proposals.dialog.validityLabel')" :text="$t('gerovault.proposals.dialog.validity', { time: expiryText })" location="top" />
+          </template>
+          <template v-else-if="detail?.expiresAt !== undefined">{{ $t('gerovault.proposals.row.expired', { time: expiryText }) }}</template>
         </p>
-      </section>
-
-      <template v-if="review && progress">
-        <SpendApprovalSheet
-          :review="review"
-          :network="ready.context.network"
-          :payment-script-hash="ready.context.paymentScriptHash"
-          :details="detailsVisible"
-        />
-        <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
-      </template>
-
-      <section v-if="detail.rejects.length > 0" class="glass-panel gerovault-proposal__panel" data-test="proposal-rejects">
-        <h2 class="t-label gerovault-proposal__section-title">{{ $t('gerovault.proposals.rejects.title') }}</h2>
-        <ul class="gerovault-proposal__rejects">
-          <li v-for="item in detail.rejects" :key="item.credential" class="t-body-sm">
-            {{ $t('gerovault.proposals.rejects.line', { name: ownerName(item.credential), reason: $t(rejectReasonKey(item.reason)) }) }}
-          </li>
-        </ul>
-        <p class="t-caption gerovault-proposal__hint">{{ $t('gerovault.proposals.rejects.note') }}</p>
-      </section>
-
-      <!-- This wallet's signature. Shown while it is asked for, and afterwards as "you signed". -->
-      <section v-if="bundle && (row.ownSigned || (row.canSign && !row.canSubmit))" class="glass-panel gerovault-proposal__panel" data-test="proposal-sign">
-        <VaultSignPanel
-          :support="support"
-          :signed="row.ownSigned"
-          :disabled="review?.status !== 'ready' || busy !== null"
-          :busy="busy === 'sign'"
-          :error="signError"
-          :password-too="passwordToo"
-          @sign="sign"
-        />
-        <GNote v-if="row.ownSigned && room && room.canPost === false" icon="mdi-information-outline" data-test="proposal-other-owner">
-          {{ $t('gerovault.proposals.otherOwnerDevice') }}
-        </GNote>
-      </section>
-
-      <!-- The actions, always in this order; the main one is last. -->
-      <section class="glass-panel gerovault-proposal__panel" data-test="proposal-actions">
-        <input
-          ref="witnessInput"
-          type="file"
-          class="g-sr-only"
-          accept=".json,application/json"
-          multiple
-          :aria-label="$t('gerovault.spend.collect.addButton')"
-          data-test="witness-input"
-          @change="addWitnessFiles"
-        >
-        <p class="t-caption gerovault-proposal__hint gerovault-proposal__feedback" role="status" aria-live="polite" data-test="proposal-feedback">{{ feedback }}</p>
-        <GNote v-if="actionError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="proposal-error">
-          {{ actionError }}
-          <span v-if="detailsVisible && actionDetail" class="g-mono gerovault-proposal__detail">{{ actionDetail }}</span>
-        </GNote>
-        <div class="gerovault-proposal__actions">
-          <GButton v-if="bundle" tier="tertiary" data-test="save-bundle" @click="saveBundle()">
-            <v-icon size="small" start aria-hidden="true">mdi-download</v-icon>{{ $t('gerovault.spend.share.saveBundle') }}
+        <p class="t-caption proposal-dialog__message" :class="{ 'proposal-dialog__message--error': !!(signError || actionError) }" role="status" aria-live="polite" data-test="proposal-message">
+          {{ signError || actionError || feedback }}
+          <span v-if="detailsVisible && actionDetail" class="g-mono">{{ actionDetail }}</span>
+        </p>
+        <div class="proposal-dialog__actions">
+          <GButton v-if="canReject" tier="destructive" :disabled="busy !== null" data-test="reject-proposal" @click="openDecision('reject')">
+            {{ $t('gerovault.proposals.reject.action') }}
           </GButton>
-          <GButton v-if="ownWitness" tier="tertiary" data-test="save-signature" @click="saveOwnSignature()">
-            <v-icon size="small" start aria-hidden="true">mdi-download</v-icon>{{ $t('gerovault.spend.collect.saveSignature') }}
-          </GButton>
-          <GButton v-if="bundle && !row.closed && row.state !== 'submitted'" tier="tertiary" :disabled="busy !== null" data-test="add-signatures" @click="witnessInput?.click()">
-            <v-icon size="small" start aria-hidden="true">mdi-file-upload-outline</v-icon>{{ $t('gerovault.spend.collect.addButton') }}
-          </GButton>
-          <span class="gerovault-proposal__spacer"></span>
           <GButton v-if="canCancel" tier="secondary" :disabled="busy !== null" data-test="cancel-proposal" @click="openDecision('cancel')">
             {{ $t('gerovault.proposals.cancel.action') }}
           </GButton>
-          <GButton v-if="canReject" tier="secondary" :disabled="busy !== null" data-test="reject-proposal" @click="openDecision('reject')">
-            {{ $t('gerovault.proposals.reject.action') }}
+          <span class="proposal-dialog__spacer"></span>
+          <div v-if="showSign && row" class="proposal-dialog__sign" data-test="proposal-sign">
+            <VaultSignPanel
+              inline
+              :support="support"
+              :signed="row.ownSigned"
+              :disabled="review?.status !== 'ready' || busy !== null"
+              :busy="busy === 'sign'"
+              :password-too="passwordToo"
+              @sign="sign"
+            />
+          </div>
+          <!-- The sheet refuses: nothing is signed here. Reading the room and the chain again is the way on. -->
+          <GButton v-if="blocked" tier="primary" :loading="busy === 'check'" :disabled="busy !== null && busy !== 'check'" data-test="check-again" @click="checkAgain()">
+            {{ $t('gerovault.proposals.dialog.checkAgain') }}
           </GButton>
           <GButton
-            v-if="row.canSubmit"
+            v-else-if="row?.canSubmit"
             tier="primary"
             :disabled="review?.status !== 'ready' || (busy !== null && busy !== 'submit')"
             :loading="busy === 'submit'"
@@ -125,9 +139,13 @@
           >
             {{ $t('gerovault.spend.collect.submit') }}
           </GButton>
+          <GButton v-else-if="row && rowAction(row) === 'rebuild'" tier="primary" :to="rebuildTo" data-test="rebuild-proposal">
+            {{ $t('gerovault.proposals.action.rebuild') }}
+          </GButton>
+          <GButton v-else-if="!showSign" tier="secondary" data-test="close-proposal" @click="emit('close')">{{ $t('common.close') }}</GButton>
         </div>
-      </section>
-    </template>
+      </div>
+    </div>
 
     <ProposalDecisionDialog
       v-if="decision"
@@ -139,14 +157,15 @@
       @close="closeDecision()"
       @decide="decide"
     />
-  </div>
+  </BaseDialog>
 </template>
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { useRoute } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
+import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import GNote from '@/shared/components/GNote.vue';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
@@ -157,7 +176,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { bundleFileName, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
 import { needsPasswordToo, ownLabelOf, participantName, unavailableKey } from '@/modules/gerovault/spend/display';
@@ -181,6 +200,7 @@ import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprov
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
+import { countdown, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import { ProposalClientError, useProposalClient, type ProposalDetail, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
 import {
   noRoomKey,
@@ -196,13 +216,18 @@ import { PROPOSAL_POLL_MS, PROPOSAL_UPLOAD_POLL_MS, SUBMITTED_CHAIN_POLL_MS, use
 import { useVaultChainTick } from '@/modules/gerovault/detail/context';
 import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 
-defineOptions({ name: 'GerovaultProposal' });
+defineOptions({ name: 'ProposalDialog' });
 
-const route = useRoute();
+/**
+ * One proposal of a vault, opened over the vault screen: the approval sheet computed on this device,
+ * who signed, and what this wallet can do with it. `changed` tells the inbox behind it to read again.
+ */
+const props = defineProps<{ vaultId: string; proposalId: string }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'changed'): void }>();
 const { t } = useTranslation();
 const client = useProposalClient();
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
-const proposalId = computed(() => String(route.params['proposalId'] ?? ''));
+const vaultId = computed(() => props.vaultId);
+const proposalId = computed(() => props.proposalId);
 const { load, wallet, walletId, currentSlot } = useVaultSpend(vaultId);
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 
@@ -371,7 +396,7 @@ const banner = computed<Banner | null>(() => {
 });
 
 // Actions --------------------------------------------------------------------------------------
-const busy = ref<null | 'sign' | 'submit' | 'decision' | 'files'>(null);
+const busy = ref<null | 'sign' | 'submit' | 'decision' | 'files' | 'check'>(null);
 const signError = ref<string | null>(null);
 /** A PassKey wallet that also set a spending password: the background said so, and the panel then asks for it. */
 const passwordToo = ref(false);
@@ -574,67 +599,86 @@ watch(chainTick, (next, previous) => {
   settle = setTimeout(() => { settle = undefined; void refreshChain(); }, TIP_SETTLE_MS);
 });
 if (getCurrentScope()) onScopeDispose(() => { clearInterval(timer); clearTimeout(settle); });
+
+// The dialog's own frame: what it is called, when the proposal expires, and the one control at its foot.
+/** This wallet's signature is what the proposal waits for: the dialog is "Sign proposal". */
+const signable = computed(() => !!row.value && row.value.canSign && !row.value.canSubmit);
+const showSign = computed(() => !!bundle.value && signable.value);
+/** The sheet refuses the transaction: nothing is signed, and the way on is to read the room and the chain again. */
+const blocked = computed(() => showSign.value && review.value?.status === 'refused');
+const subtitle = computed(() => {
+  const name = ready.value?.context.name;
+  const vault = name !== undefined ? displayLabel(name) : t('gerovault.vault.title');
+  const memo = detail.value?.memo;
+  return memo ? `${displayLabel(memo)} \u00b7 ${vault}` : vault;
+});
+const left = computed(() => countdown(detail.value?.expiresAt, nowMs.value));
+const expiryText = computed(() => (detail.value?.expiresAt !== undefined ? formatter.format(new Date(detail.value.expiresAt * 1000)) : ''));
+/** New proposal, pre-filled from this one. Nothing is signed by opening it. */
+const rebuildTo = computed(() => ({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: vaultId.value }, query: { rebuild: proposalId.value } }));
+
+async function checkAgain(): Promise<void> {
+  if (busy.value) return;
+  busy.value = 'check';
+  clearMessages();
+  try {
+    await refresh();
+    await Promise.all([refreshReview(), refreshChain()]);
+  } finally {
+    busy.value = null;
+  }
+}
+
+// Whatever this dialog changed (a signature, a rejection, a cancel, a submission), the inbox behind it reads again.
+const mark = computed(() => {
+  const d = detail.value;
+  return d ? [d.signed.length, d.rejects.length, d.cancelled, d.submitted, d.unsent, d.status].join(':') : null;
+});
+watch(mark, (next, previous) => {
+  if (next !== null && previous !== null && next !== previous) emit('changed');
+});
 </script>
 
 <style scoped>
-.gerovault-proposal {
+.proposal-dialog {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-4);
-  padding: var(--g-s-4);
-  max-width: var(--g-content-max);
+  gap: var(--g-s-3);
+  /* One size in every state; the body scrolls inside it, the foot stays where it is. */
+  height: min(640px, calc(100vh - 240px));
+  min-height: 0;
 }
-.gerovault-proposal__header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--g-s-4);
-}
-.gerovault-proposal__heading {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--g-s-2);
-  min-width: 0;
-}
-.gerovault-proposal__title {
+.proposal-dialog__meta {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--g-s-3);
+  padding-top: var(--g-s-2);
 }
-.gerovault-proposal__title h1,
-.gerovault-proposal__vault-name,
-.gerovault-proposal__section-title,
-.gerovault-proposal__line,
-.gerovault-proposal__hint {
-  margin: 0;
-}
-.gerovault-proposal__vault-name,
-.gerovault-proposal__line {
-  overflow-wrap: anywhere;
-}
-.gerovault-proposal__panel {
+.proposal-dialog__body {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
-  padding: var(--g-s-4);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline-end: var(--g-s-1);
 }
-.gerovault-proposal__about {
+.proposal-dialog__line,
+.proposal-dialog__hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.proposal-dialog__hint {
+  color: var(--g-text-2);
+}
+.proposal-dialog__rejects {
+  display: flex;
+  flex-direction: column;
   gap: var(--g-s-2);
 }
-.gerovault-proposal__label {
-  margin-inline-end: var(--g-s-2);
-  color: var(--g-text-2);
-}
-.gerovault-proposal__hint {
-  color: var(--g-text-2);
-}
-.gerovault-proposal__feedback {
-  min-height: 1lh;
-}
-.gerovault-proposal__rejects {
+.proposal-dialog__list {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
@@ -642,36 +686,68 @@ if (getCurrentScope()) onScopeDispose(() => { clearInterval(timer); clearTimeout
   padding: 0;
   list-style: none;
 }
-.gerovault-proposal__detail {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.gerovault-proposal__actions {
+.proposal-dialog__files {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--g-s-2);
 }
-.gerovault-proposal__spacer {
+.proposal-dialog__foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+  flex: none;
+  padding-top: var(--g-s-3);
+  border-top: 1px solid var(--g-hairline-1);
+}
+.proposal-dialog__expiry,
+.proposal-dialog__message {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
+  min-height: 1lh;
+  margin: 0;
+  color: var(--g-text-2);
+}
+.proposal-dialog__message {
+  min-height: 2lh;
+  align-items: flex-start;
+}
+.proposal-dialog__message--error {
+  color: var(--g-error);
+}
+.proposal-dialog__near {
+  color: var(--g-warning);
+}
+.proposal-dialog__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+  min-height: var(--g-row-h-panel);
+}
+.proposal-dialog__spacer {
   flex: 1;
 }
-.gerovault-proposal__chip {
+.proposal-dialog__sign {
+  min-width: 0;
+}
+.proposal-dialog__chip {
   padding: 0 var(--g-s-2);
   color: var(--g-text-2);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-pill);
 }
-.gerovault-proposal__chip--warning {
+.proposal-dialog__chip--warning {
   color: var(--g-warning);
   background: var(--g-warning-fill);
   border-color: var(--g-warning-line);
 }
-.gerovault-proposal__chip--success {
+.proposal-dialog__chip--success {
   color: var(--g-success);
   background: var(--g-success-fill);
   border-color: var(--g-success-line);
 }
-.gerovault-proposal__chip--error {
+.proposal-dialog__chip--error {
   color: var(--g-error);
   background: var(--g-error-fill);
   border-color: var(--g-error-line);

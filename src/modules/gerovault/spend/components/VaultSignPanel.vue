@@ -2,7 +2,7 @@
   <!-- Signing this wallet's part. A recovery-phrase wallet types the spending password; a PassKey
        wallet confirms with its PassKey (and its spending password too, when it set one); every
        other kind of wallet is told plainly that it cannot sign for a vault here yet. -->
-  <section class="vault-sign" data-test="sign-panel">
+  <section class="vault-sign" :class="{ 'vault-sign--inline': inline }" data-test="sign-panel">
     <p v-if="signed" class="t-body vault-sign__done" role="status" data-test="sign-done">
       <v-icon size="16" aria-hidden="true">mdi-check-circle</v-icon>{{ $t('gerovault.spend.sign.signed') }}
     </p>
@@ -77,7 +77,9 @@ const props = withDefaults(defineProps<{
   error?: string | null;
   /** A PassKey wallet that also set a spending password: the background checks both. */
   passwordToo?: boolean;
-}>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false });
+  /** The field and the button in one row (the foot of the Sign proposal dialog). */
+  inline?: boolean;
+}>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false, inline: false });
 
 /**
  * `sign(password)` for a recovery-phrase wallet; `sign(password, rootKeyBytes)` for a PassKey
@@ -123,6 +125,12 @@ function passKeyFailed(): void {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
+}
+.vault-sign--inline .vault-sign__form {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .vault-sign__done {
   display: flex;

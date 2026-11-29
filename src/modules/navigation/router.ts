@@ -59,7 +59,6 @@ const GerovaultVault = lazyPage(() => import('@/modules/gerovault/views/Gerovaul
 const GerovaultTabPanel = lazyPage(() => import('@/modules/gerovault/views/GerovaultTabPanel.vue'));
 const GerovaultSpend = lazyPage(() => import('@/modules/gerovault/views/GerovaultSpend.vue'));
 const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/views/GerovaultImportSignatures.vue'));
-const GerovaultProposal = lazyPage(() => import('@/modules/gerovault/views/GerovaultProposal.vue'));
 
 import WalletStore from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
@@ -268,12 +267,13 @@ const routes: RouteRecordRaw[] = [
             redirect: (to: RouteLocationNormalized) => ({ name: GEROVAULT_TAB_ROUTES.proposals, params: to.params }),
           },
           ...GEROVAULT_TABS.map(tab => ({ path: tab, name: GEROVAULT_TAB_ROUTES[tab], component: GerovaultTabPanel })),
+          // One proposal: the Proposals tab with its dialog open (a deep link, a notification).
+          { path: 'proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: GerovaultTabPanel },
         ],
       },
       // Spend and import-signatures are pages of their own, outside the vault's tabs.
       { path: ':vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: GerovaultSpend },
       { path: ':vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: GerovaultImportSignatures },
-      { path: ':vaultId/proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: GerovaultProposal },
     ],
   },
   {

@@ -1,14 +1,13 @@
-// The proposal screens driven as two owners would, each on their own device: Adam builds a spend
-// and sends it to the co-owners from the Spend screen; Dana finds it in the vault's Proposals tab,
-// opens it, checks the sheet and signs; either submits at threshold. Each device's page talks to
-// its own worker service (the real one, through the real handlers) over one fake gero-sync; only
-// the messaging, the spending password and the wallet's key are stood in for. Template text shows
-// its keys; text composed in script is the English message.
+// The proposal screens driven as two owners would, each on their own device: Adam builds a new
+// proposal and sends it to the co-owners; Dana finds it in the vault's Proposals tab, opens it (a
+// dialog over the vault screen), checks the sheet and signs; either submits at threshold. Each
+// device's page talks to its own worker service (the real one, through the real handlers) over one
+// fake gero-sync; only the messaging, the spending password and the wallet's key are stood in for.
+// Template text shows its keys; text composed in script is the English message.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, ref } from 'vue';
 import { Serialization } from '@cardano-sdk/core';
-import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
@@ -18,6 +17,7 @@ import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
 import type { VaultChainReader, VaultRecord } from '@/modules/gerovault/contracts';
 import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK } from '@/modules/gerovault/detail/context';
+import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { parseWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
@@ -25,14 +25,14 @@ import { VAULT_CHAIN_READER_KEY } from '@/modules/gerovault/spend/chainReader';
 import { clearSpendSession, spendSessionKey } from '@/modules/gerovault/spend/spendSession';
 import { spendContextOf } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testReader } from '@/modules/gerovault/spend/__fixtures__/testVault';
-import GerovaultProposal from '@/modules/gerovault/views/GerovaultProposal.vue';
 import GerovaultSpend from '@/modules/gerovault/views/GerovaultSpend.vue';
 import { FakeRooms } from '@/services/vaultProposals/__fixtures__/fakeRooms';
 import { RIGHT, TIP, TIP_MS, makeDevice, witnessBy, type HarnessDevice } from '@/services/vaultProposals/__fixtures__/proposalHarness';
 import { testRoom, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
-import ProposalsInbox from './ProposalsInbox.vue';
+import ProposalsTab from './ProposalsTab.vue';
 import { GEROVAULT_PROPOSAL_CLIENT, createProposalClient } from './proposalClient';
+import { shortAddress } from './proposalDisplay';
 
 const store = vi.hoisted(() => ({ records: new Map<number, VaultRecord[]>() }));
 vi.mock('@/db/vaultStore', () => ({
@@ -70,6 +70,7 @@ enableAutoUnmount(afterEach);
 
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const blank = { render: () => null };
+const PRF = { network: 'Preprod', type: 'Normal', encryptionMethod: 'prf', prfEncryptedPrivateKey: 'sealed-by-prf', webAuthnCredentialId: 'credential' };
 
 let room: TestRoom;
 let rooms: FakeRooms;
@@ -121,15 +122,6 @@ function become(who: number): HarnessDevice {
   return d;
 }
 
-function provide(d: HarnessDevice) {
-  return {
-    [GEROVAULT_PROPOSAL_CLIENT as symbol]: clientOf(d),
-    [VAULT_CHAIN_READER_KEY as symbol]: () => reader,
-    [GEROVAULT_CHAIN_READER as symbol]: () => reader,
-    [GEROVAULT_CHAIN_TICK as symbol]: () => chainTip.value,
-  };
-}
-
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i++) {
     await flushPromises();
@@ -137,67 +129,84 @@ async function settle(): Promise<void> {
   }
 }
 
-/** Opens `path` as the wallet of owner `who`, on that owner's device. */
-async function openAs(who: number, path: string): Promise<{ wrapper: VueWrapper; router: Router }> {
+/** Everything on screen: the page and whatever dialog is open over it. */
+const screen = () => new DOMWrapper(document.body);
+const dialog = () => screen().find('[data-test="proposal-dialog"]');
+
+interface Opened { wrapper: VueWrapper; router: Router }
+
+/**
+ * Opens `path` as the wallet of owner `who`, on that owner's device. The vault's Proposals tab
+ * serves both its own route and a proposal's (the dialog over it), as the vault screen does.
+ */
+async function openAs(who: number, path: string, record?: VaultRecord): Promise<Opened> {
   const d = become(who);
+  const utxos = await reader.utxos(base);
+  const Tab = defineComponent({
+    render: () => h(ProposalsTab, { record: record ?? (d.records.get(room.id) as VaultRecord), walletId: d.walletId, utxos, utxosKnown: true }),
+  });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: blank },
       { path: '/vaults/:vaultId', name: GEROVAULT_VAULT_ROUTE, component: blank },
-      { path: '/vaults/:vaultId/proposals', name: GEROVAULT_TAB_ROUTES.proposals, component: blank },
+      { path: '/vaults/:vaultId/proposals', name: GEROVAULT_TAB_ROUTES.proposals, component: Tab },
+      { path: '/vaults/:vaultId/policy', name: GEROVAULT_TAB_ROUTES.policy, component: blank },
+      { path: '/vaults/:vaultId/proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: Tab },
       { path: '/vaults/:vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: GerovaultSpend },
       { path: '/vaults/:vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: blank },
-      { path: '/vaults/:vaultId/proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: GerovaultProposal },
     ],
   });
   await router.push(path);
   await router.isReady();
   const wrapper = mount(defineComponent({ render: () => h(RouterView) }), {
     attachTo: document.body,
-    global: { plugins: [createTestVuetify(), router], provide: provide(d), config: { globalProperties: mockGlobalProperties({ $t }) } },
+    global: {
+      plugins: [createTestVuetify(), router],
+      provide: {
+        [GEROVAULT_PROPOSAL_CLIENT as symbol]: clientOf(d),
+        [VAULT_CHAIN_READER_KEY as symbol]: () => reader,
+        [GEROVAULT_CHAIN_READER as symbol]: () => reader,
+        [GEROVAULT_CHAIN_TICK as symbol]: () => chainTip.value,
+      },
+      config: { globalProperties: mockGlobalProperties({ $t }) },
+    },
   });
   await settle();
   return { wrapper, router };
 }
 
-/** The vault's Proposals tab of owner `who`. */
-async function inboxAs(who: number, record?: VaultRecord): Promise<VueWrapper> {
-  const d = become(who);
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { path: '/', component: blank },
-      { path: '/vaults/:vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: blank },
-      { path: '/vaults/:vaultId/proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: blank },
-    ],
-  });
-  await router.push('/');
-  await router.isReady();
-  const wrapper = mount(ProposalsInbox, {
-    attachTo: document.body,
-    props: { record: record ?? (d.records.get(room.id) as VaultRecord), walletId: d.walletId, utxos: await reader.utxos(base), utxosKnown: true },
-    global: { plugins: [createTestVuetify(), router], provide: provide(d), config: { globalProperties: mockGlobalProperties({ $t }) } },
-  });
-  await settle();
-  return wrapper;
-}
+const tabOf = (who: number, record?: VaultRecord) => openAs(who, `/vaults/${room.id}/proposals`, record);
+const proposalOf = (who: number, proposalId: string) => openAs(who, `/vaults/${room.id}/proposal/${proposalId}`);
 
-async function signWith(wrapper: VueWrapper, password: string): Promise<void> {
+/** Types the spending password on the Spend screen's own sign panel. */
+async function signOnSpend(wrapper: VueWrapper, password: string): Promise<void> {
   await wrapper.get('[data-test="sign-panel"] input[type="password"]').setValue(password);
   await wrapper.get('[data-test="sign-panel"] form').trigger('submit');
   await settle();
 }
 
-/** Adam builds 25 ADA to a payee on the Spend screen, signs, and sends it to the co-owners. */
-async function proposeFromSpend(memo = 'December rent'): Promise<{ wrapper: VueWrapper; router: Router; proposalId: string }> {
+/** Types the spending password at the foot of the open proposal dialog. */
+async function signInDialog(password: string): Promise<void> {
+  await screen().get('[data-test="proposal-sign"] input[type="password"]').setValue(password);
+  await screen().get('[data-test="proposal-sign"] form').trigger('submit');
+  await settle();
+}
+
+async function click(selector: string): Promise<void> {
+  await screen().get(selector).trigger('click');
+  await settle();
+}
+
+/** Adam builds 25 ADA to a payee under New proposal, signs, and sends it to the co-owners. */
+async function proposeFromSpend(memo = 'December rent'): Promise<Opened & { proposalId: string }> {
   const { wrapper, router } = await openAs(0, `/vaults/${room.id}/spend`);
   await wrapper.get('[data-test="recipient-address"] input').setValue(payeeAddress());
   await wrapper.get('[data-test="recipient-ada"] input').setValue('25');
   await wrapper.get('[data-test="spend-form"] form').trigger('submit');
   await settle();
   expect(wrapper.find('[data-test="build-error"]').exists()).toBe(false);
-  await signWith(wrapper, 'right');
+  await signOnSpend(wrapper, 'right');
   expect(wrapper.find('[data-test="sign-done"]').exists()).toBe(true);
   // The room is the main way; the signing file stays next to it.
   expect(wrapper.get('[data-test="send-to-cosigners"]').classes()).toContain('g-btn--primary');
@@ -210,77 +219,207 @@ async function proposeFromSpend(memo = 'December rent'): Promise<{ wrapper: VueW
   return { wrapper, router, proposalId };
 }
 
+const ownerRows = () => screen().findAll('[data-test="owner-row"]').map(row => ({
+  text: row.text(),
+  status: row.find('[data-test="owner-status"]').exists() ? row.get('[data-test="owner-status"]').text() : null,
+}));
+
 describe('GeroVault proposals, two owners on two devices', () => {
-  it('sends a spend to the co-owners, shows it in their inbox, collects their signature and submits', async () => {
+  it('sends a new proposal to the co-owners, shows it in their inbox, collects their signature and submits', async () => {
     const adam = await proposeFromSpend();
+    // The proposer lands on the vault's Proposals tab with the proposal open over it.
     expect(adam.router.currentRoute.value.name).toBe(GEROVAULT_PROPOSAL_ROUTE);
     expect(adam.proposalId).toMatch(/^[0-9a-f]{32}$/);
-    expect(rooms.rooms.size).toBe(1);
+    expect(dialog().exists()).toBe(true);
+    expect(screen().find('[data-test="proposals"]').exists()).toBe(true);
     expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign']);
-    // The proposer lands on the proposal: one of two signed, nothing to submit yet.
-    expect(adam.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.collecting');
-    expect(adam.wrapper.get('[data-test="signers-progress"]').text()).toContain('"collected":1');
-    expect(adam.wrapper.find('[data-test="submit-proposal"]').exists()).toBe(false);
-    expect(adam.wrapper.find('[data-test="cancel-proposal"]').exists()).toBe(true);
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.collecting');
+    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":1');
+    expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(false);
+    expect(screen().find('[data-test="cancel-proposal"]').exists()).toBe(true);
+    // He already signed: nothing asks him again, and the dialog only closes.
+    expect(screen().find('[data-test="proposal-sign"]').exists()).toBe(false);
+    expect(screen().find('[data-test="close-proposal"]').exists()).toBe(true);
+    // Behind it, his own row waits for the other owner: View, and Dana "Waiting" in the owners card.
+    expect(screen().find('[data-test="proposal-action-view"]').exists()).toBe(true);
+    expect(ownerRows().map(o => o.status)).toEqual(['gerovault.proposals.owners.status.signed', 'gerovault.proposals.owners.status.waiting']);
     adam.wrapper.unmount();
 
-    // Dana's vault screen: the proposal is there, with what leaves, the note and the meter.
-    const inbox = await inboxAs(1);
-    const rowEl = inbox.get(`[data-test="proposal-row-${adam.proposalId}"]`);
-    expect(rowEl.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.collecting');
-    expect(rowEl.get('[data-test="proposal-meter"]').text()).toContain('"signed":1,"threshold":2');
-    expect(rowEl.get('[data-test="proposal-memo"]').text()).toContain('December rent');
-    expect(rowEl.text()).toContain(payeeAddress());
-    expect(rowEl.text()).toContain('-25');
-    expect(rowEl.attributes('href')).toContain(`/vaults/${room.id}/proposal/${adam.proposalId}`);
-    // It waits for Dana; nothing is closed.
-    expect(inbox.get('[data-test="proposals-filter-needsMe"]').text()).toContain('1');
-    await inbox.get('[data-test="proposals-filter-closed"]').trigger('click');
-    expect(inbox.find('[data-test="proposals-list"]').exists()).toBe(false);
-    expect(inbox.text()).toContain('gerovault.proposals.empty.closed');
-    await inbox.get('[data-test="proposals-filter-needsMe"]').trigger('click');
-    expect(inbox.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
-    inbox.unmount();
+    // Dana's vault screen: the row as the canvas draws it.
+    const dana = await tabOf(1);
+    expect(dialog().exists()).toBe(false);
+    const row = dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"]`);
+    expect(row.get('[data-test="proposal-title"]').text()).toContain('December rent');
+    expect(row.get('[data-test="proposal-sub"]').text()).toContain('25');
+    expect(row.get('[data-test="proposal-sub"]').text()).toContain(shortAddress(payeeAddress()));
+    expect(row.get('[data-test="proposal-sub"]').text()).not.toContain(payeeAddress());
+    expect(row.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.collecting');
+    expect(row.get('[data-test="proposal-meter"]').text()).toContain('"signed":1,"threshold":2');
+    expect(row.findAll('.proposals__bar--on')).toHaveLength(1);
+    expect(row.get('[data-test="proposal-expiry"]').text()).toMatch(/gerovault\.proposals\.row\.exp \{"time":"\dd \d+h"\}/);
+    expect(row.get('[data-test="proposal-who"]').text()).toContain('Adam');
+    // The row opens the proposal, and its one action is Sign.
+    expect(row.get('[data-test="proposal-title"]').attributes('href')).toContain(`/vaults/${room.id}/proposal/${adam.proposalId}`);
+    const action = row.get('[data-test="proposal-action-sign"]');
+    expect(action.classes()).toContain('g-btn--primary');
+    expect(action.text()).toBe('gerovault.proposals.action.sign');
+    // The filter chips, as the canvas: All and Needs me with their counts, Closed without.
+    expect(dana.wrapper.get('[data-test="proposals-filter-all"]').text()).toMatch(/gerovault\.proposals\.filter\.all\s*1/);
+    expect(dana.wrapper.get('[data-test="proposals-filter-needsMe"]').text()).toMatch(/needsMe\s*1/);
+    expect(dana.wrapper.get('[data-test="proposals-filter-closed"]').text()).toBe('gerovault.proposals.filter.closed');
+    await dana.wrapper.get('[data-test="proposals-filter-closed"]').trigger('click');
+    expect(dana.wrapper.find('[data-test="proposals-list"]').exists()).toBe(false);
+    expect(dana.wrapper.text()).toContain('gerovault.proposals.empty.closed');
+    await dana.wrapper.get('[data-test="proposals-filter-needsMe"]').trigger('click');
+    expect(dana.wrapper.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
 
-    // Dana opens it: the sheet is computed on her device from the bundle, and she signs.
-    const dana = await openAs(1, `/vaults/${room.id}/proposal/${adam.proposalId}`);
-    const sheet = dana.wrapper.get('[data-test="approval-sheet"]');
+    // Beside the list: the owners on this proposal, the policy, the recovery package.
+    const owners = ownerRows();
+    expect(owners[0].text).toContain('Adam');
+    expect(owners[0].status).toBe('gerovault.proposals.owners.status.signed');
+    expect(owners[1].text).toContain('gerovault.spend.signers.you');
+    expect(owners[1].text).toContain('gerovault.proposals.owners.kind.phrase');
+    expect(owners[1].status).toBe('gerovault.proposals.owners.status.toSign');
+    expect(dana.wrapper.findAll('[data-test="owner-kind"]')).toHaveLength(1);
+    expect(dana.wrapper.get('[data-test="policy-signatures"]').text()).toContain('"threshold":2,"owners":2');
+    expect(dana.wrapper.get('[data-test="policy-link"]').attributes('href')).toContain(`/vaults/${room.id}/policy`);
+    expect(dana.wrapper.get('[data-test="recovery-card-status"]').text()).toContain('gerovault.detail.recovery.neverExported');
+    expect(dana.wrapper.find('[data-test="recovery-card-export"]').exists()).toBe(true);
+
+    // Sign opens the proposal as a dialog over the vault screen: the sheet is computed on her device.
+    await action.trigger('click');
+    await settle();
+    expect(dana.router.currentRoute.value.name).toBe(GEROVAULT_PROPOSAL_ROUTE);
+    expect(dialog().exists()).toBe(true);
+    expect(document.body.textContent).toContain('gerovault.proposals.dialog.title');
+    expect(document.body.textContent).toContain('December rent');
+    const sheet = screen().get('[data-test="approval-sheet"]');
     expect(sheet.find('[data-test="sheet-refused"]').exists()).toBe(false);
-    expect(sheet.text()).toContain(payeeAddress().slice(0, 5));
-    expect(dana.wrapper.get('[data-test="proposal-memo"]').text()).toContain('December rent');
-    expect(dana.wrapper.find('[data-test="cancel-proposal"]').exists()).toBe(false);
-    expect(dana.wrapper.find('[data-test="reject-proposal"]').exists()).toBe(true);
-    await signWith(dana.wrapper, 'wrong');
-    expect(dana.wrapper.get('[data-test="sign-error"]').text()).toContain('The spending password was not accepted');
-    await signWith(dana.wrapper, RIGHT);
-    expect(dana.wrapper.find('[data-test="sign-done"]').exists()).toBe(true);
-    expect(dana.wrapper.get('[data-test="signers-progress"]').text()).toContain('"collected":2');
-    expect(dana.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.ready');
+    expect(sheet.get('[data-test="chunked-address"]').text()).toBe(payeeAddress());
+    expect(screen().get('[data-test="proposal-expiry"]').text()).toContain('gerovault.proposals.dialog.expiresIn');
+    expect(screen().get('[data-test="proposal-expiry"]').text()).toMatch(/\dd \d+h/);
+    // Reject on the left, in the error tier; the sign action on the right; no Cancel for a co-owner.
+    expect(screen().get('[data-test="reject-proposal"]').classes()).toContain('g-btn--destructive');
+    expect(screen().find('[data-test="cancel-proposal"]').exists()).toBe(false);
+    expect(screen().find('[data-test="check-again"]').exists()).toBe(false);
+    await signInDialog('wrong');
+    expect(screen().get('[data-test="proposal-message"]').text()).toContain('The spending password was not accepted');
+    await signInDialog(RIGHT);
+    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.ready');
+    expect(screen().find('[data-test="proposal-sign"]').exists()).toBe(false);
+    // The inbox behind the dialog followed: ready, and its action is Submit.
+    expect(screen().find('[data-test="proposal-action-submit"]').exists()).toBe(true);
 
     // At threshold either owner submits; Dana does, through the chain reader.
-    await dana.wrapper.get('[data-test="submit-proposal"]').trigger('click');
-    await settle();
-    expect(dana.wrapper.find('[data-test="proposal-error"]').exists()).toBe(false);
+    await click('[data-test="submit-proposal"]');
+    expect(screen().get('[data-test="proposal-message"]').text()).toBe('');
     expect(submitted).toHaveLength(1);
-    expect(dana.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.submitted');
-    expect(dana.wrapper.find('[data-test="submit-proposal"]').exists()).toBe(false);
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.submitted');
+    expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(false);
     expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign', 'sign', 'submitted']);
     dana.wrapper.unmount();
 
-    // Adam's inbox follows: sent, and no longer waiting for him.
-    const after = await inboxAs(0);
-    expect(after.get(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-state"]`).text()).toBe('gerovault.proposals.state.submitted');
-    expect(after.get('[data-test="proposals-filter-needsMe"]').text()).toContain('0');
+    // Adam's inbox follows: sent, View, and no longer waiting for him.
+    const after = await tabOf(0);
+    const sent = after.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"]`);
+    expect(sent.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.submitted');
+    expect(sent.get('[data-test="proposal-action-view"]').classes()).toContain('g-btn--tertiary');
+    expect(after.wrapper.get('[data-test="proposals-filter-needsMe"]').text()).toMatch(/needsMe\s*0/);
+    // Nothing is open any more: the owners card shows no status.
+    expect(ownerRows().map(o => o.status)).toEqual([null, null]);
   });
 
-  it('turns an open proposal page to Confirmed once a new block holds the transaction, without a reload', async () => {
+  it('opens a proposal from its route (a deep link, a notification) over the vault screen, and closing leads back to the tab', async () => {
     const adam = await proposeFromSpend();
     adam.wrapper.unmount();
-    const dana = await openAs(1, `/vaults/${room.id}/proposal/${adam.proposalId}`);
-    await signWith(dana.wrapper, RIGHT);
-    await dana.wrapper.get('[data-test="submit-proposal"]').trigger('click');
+    const dana = await proposalOf(1, adam.proposalId);
+    expect(dialog().exists()).toBe(true);
+    // The vault's tab is there behind it, not a page of its own.
+    expect(dana.wrapper.find(`[data-test="proposal-row-${adam.proposalId}"]`).exists()).toBe(true);
+    expect(dana.wrapper.find('[data-test="owners-card"]').exists()).toBe(true);
+    await click('.close-button');
+    expect(dana.router.currentRoute.value.name).toBe(GEROVAULT_TAB_ROUTES.proposals);
+    expect(dana.router.currentRoute.value.path).toBe(`/vaults/${room.id}/proposals`);
+    expect(dialog().exists()).toBe(false);
+  });
+
+  it('refuses to sign what the sheet refuses: the sign action is disabled and Check again is the way on', async () => {
+    const adam = await proposeFromSpend();
+    adam.wrapper.unmount();
+    // Dana's device reads a chain tip past the transaction's validity: her sheet refuses it.
+    networkStore.tip = { slot: TIP + 60 + 49 * 3600, time: 0, epoch: 1, epoch_slot: 0 } as never;
+    await proposalOf(1, adam.proposalId);
+    expect(screen().get('[data-test="approval-sheet"]').find('[data-test="sheet-refused"]').exists()).toBe(true);
+    expect(screen().get('[data-test="proposal-sign"] input[type="password"]').attributes('disabled')).toBeDefined();
+    expect(screen().get('[data-test="proposal-sign"] [data-test="sign-button"]').attributes('disabled')).toBeDefined();
+    const again = screen().get('[data-test="check-again"]');
+    expect(again.classes()).toContain('g-btn--primary');
+    // Reject stays where it is, and starts on what this device found.
+    expect(screen().get('[data-test="reject-proposal"]').classes()).toContain('g-btn--destructive');
+    expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(false);
+    expect(devices[1].signs).toBe(0);
+
+    // The tip was this device's own lag: once it reads the real one, Check again clears the refusal.
+    networkStore.tip = { slot: TIP + 60, time: 0, epoch: 1, epoch_slot: 0 } as never;
+    await click('[data-test="check-again"]');
+    expect(screen().get('[data-test="approval-sheet"]').find('[data-test="sheet-refused"]').exists()).toBe(false);
+    expect(screen().find('[data-test="check-again"]').exists()).toBe(false);
+    expect(screen().get('[data-test="proposal-sign"] input[type="password"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('rebuilds an expired proposal: New proposal opens with the same payment and note, and nothing is signed by that', async () => {
+    const adam = await proposeFromSpend('December rent');
+    adam.wrapper.unmount();
+    const { expiresAt } = await devices[0].service.get({ walletId: devices[0].walletId, vaultId: room.id, proposalId: adam.proposalId });
+    // Two days later nobody else signed: it expired.
+    vi.setSystemTime((expiresAt as number) * 1000 + 60_000);
+    networkStore.tip = { slot: TIP + 60 + 48 * 3600 + 120, time: 0, epoch: 1, epoch_slot: 0 } as never;
+    const tab = await tabOf(0);
+    const row = tab.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"]`);
+    expect(row.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.expired');
+    const rebuild = row.get('[data-test="proposal-action-rebuild"]');
+    expect(rebuild.classes()).toContain('g-btn--secondary');
+    expect(rebuild.attributes('href')).toContain(`/vaults/${room.id}/spend?rebuild=${adam.proposalId}`);
+    const frames = [...rooms.rooms.values()][0].items.length;
+    signer.requests.length = 0;
+    await rebuild.trigger('click');
     await settle();
-    expect(dana.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.submitted');
+
+    // New proposal, filled in from the old one.
+    expect(tab.router.currentRoute.value.name).toBe(GEROVAULT_SPEND_ROUTE);
+    expect(tab.wrapper.find('[data-test="rebuild-note"]').exists()).toBe(true);
+    expect((tab.wrapper.get('[data-test="recipient-address"] input').element as HTMLInputElement).value).toBe(payeeAddress());
+    expect((tab.wrapper.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('25');
+    expect(tab.wrapper.findAll('[data-test="recipient"]')).toHaveLength(1);
+    // Nothing was signed or sent by opening it.
+    expect(signer.requests).toHaveLength(0);
+    expect([...rooms.rooms.values()][0].items.length).toBe(frames);
+
+    // Built, signed and sent, it is a new proposal with the same note; the old one stays closed.
+    await tab.wrapper.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    expect(tab.wrapper.find('[data-test="build-error"]').exists()).toBe(false);
+    await signOnSpend(tab.wrapper, 'right');
+    expect((tab.wrapper.get('[data-test="proposal-memo-input"] input').element as HTMLInputElement).value).toBe('December rent');
+    await tab.wrapper.get('[data-test="send-to-cosigners"]').trigger('click');
+    await settle();
+    const rebuiltId = String(tab.router.currentRoute.value.params['proposalId'] ?? '');
+    expect(rebuiltId).toMatch(/^[0-9a-f]{32}$/);
+    expect(rebuiltId).not.toBe(adam.proposalId);
+    const listing = await devices[0].service.list({ walletId: devices[0].walletId, vaultId: room.id });
+    expect(listing.proposals.map(p => p.proposalId).sort()).toEqual([adam.proposalId, rebuiltId].sort());
+    expect(listing.proposals.find(p => p.proposalId === rebuiltId)).toMatchObject({ memo: 'December rent', status: 'open' });
+    expect(screen().find(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-action-rebuild"]`).exists()).toBe(true);
+  });
+
+  it('turns an open proposal to Confirmed once a new block holds the transaction, without a reload', async () => {
+    const adam = await proposeFromSpend();
+    adam.wrapper.unmount();
+    const dana = await proposalOf(1, adam.proposalId);
+    await signInDialog(RIGHT);
+    await click('[data-test="submit-proposal"]');
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.submitted');
 
     // The transaction lands: the chain now serves it, and the tip moves. Nothing else happens on the page.
     const sent = submitted[0];
@@ -289,78 +428,79 @@ describe('GeroVault proposals, two owners on two devices', () => {
     chainTip.value = `tip-${Date.now()}`;
     await new Promise(resolve => setTimeout(resolve, TIP_SETTLE_MS + 100));
     await settle();
-    expect(dana.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.confirmed');
-    expect(dana.wrapper.get('[data-test="proposal-banner"]').classes()).toContain('g-note--success');
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.confirmed');
+    expect(screen().get('[data-test="proposal-banner"]').classes()).toContain('g-note--success');
+    // And the row behind the dialog.
+    expect(dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-state"]`).text()).toBe('gerovault.proposals.state.confirmed');
     dana.wrapper.unmount();
   }, 20_000);
 
   it('rejects with a reason the proposer sees, which does not stop the proposal', async () => {
     const adam = await proposeFromSpend('');
     adam.wrapper.unmount();
-    const dana = await openAs(1, `/vaults/${room.id}/proposal/${adam.proposalId}`);
-    await dana.wrapper.get('[data-test="reject-proposal"]').trigger('click');
+    const dana = await proposalOf(1, adam.proposalId);
+    await click('[data-test="reject-proposal"]');
+    const sheet = document.body.querySelector('[data-test="proposal-reject-dialog"]') as HTMLElement;
+    expect(sheet).not.toBeNull();
+    expect(sheet.textContent).toContain('gerovault.proposals.reject.text');
+    (sheet.querySelector('[data-test="reject-reason-policy_violation"] input') as HTMLInputElement).click();
     await settle();
-    const dialog = document.body.querySelector('[data-test="proposal-reject-dialog"]') as HTMLElement;
-    expect(dialog).not.toBeNull();
-    expect(dialog.textContent).toContain('gerovault.proposals.reject.text');
-    (dialog.querySelector('[data-test="reject-reason-policy_violation"] input') as HTMLInputElement).click();
+    (sheet.querySelector('[data-test="proposal-decision-confirm"]') as HTMLElement).click();
     await settle();
-    (dialog.querySelector('[data-test="proposal-decision-confirm"]') as HTMLElement).click();
-    await settle();
-    expect(dana.wrapper.get('[data-test="proposal-rejects"]').text()).toContain('gerovault.proposals.reason.policy_violation');
-    expect(dana.wrapper.find('[data-test="reject-proposal"]').exists()).toBe(false);
-    // Still open: Dana can sign after all.
-    expect(dana.wrapper.find('[data-test="sign-panel"] form').exists()).toBe(true);
+    expect(screen().get('[data-test="proposal-rejects"]').text()).toContain('gerovault.proposals.reason.policy_violation');
+    expect(screen().find('[data-test="reject-proposal"]').exists()).toBe(false);
+    // Still open: Dana can sign after all. Her row no longer says it needs her.
+    expect(screen().find('[data-test="proposal-sign"] form').exists()).toBe(true);
+    expect(screen().find('[data-test="proposal-action-view"]').exists()).toBe(true);
     dana.wrapper.unmount();
 
-    const proposer = await openAs(0, `/vaults/${room.id}/proposal/${adam.proposalId}`);
-    expect(proposer.wrapper.get('[data-test="proposal-rejects"]').text()).toContain('gerovault.proposals.reason.policy_violation');
-    expect(proposer.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.collecting');
+    await proposalOf(0, adam.proposalId);
+    expect(screen().get('[data-test="proposal-rejects"]').text()).toContain('gerovault.proposals.reason.policy_violation');
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.collecting');
   });
 
   it('cancels as a request to stop: the co-owner is told signatures stay valid, and is not offered Sign', async () => {
     const adam = await proposeFromSpend('');
-    await adam.wrapper.get('[data-test="cancel-proposal"]').trigger('click');
-    await settle();
-    const dialog = document.body.querySelector('[data-test="proposal-cancel-dialog"]') as HTMLElement;
+    await click('[data-test="cancel-proposal"]');
+    const sheet = document.body.querySelector('[data-test="proposal-cancel-dialog"]') as HTMLElement;
     // Advisory wording: a request, never a revocation.
-    expect(dialog.textContent).toContain('gerovault.proposals.cancel.advisory');
-    (dialog.querySelector('[data-test="proposal-decision-confirm"]') as HTMLElement).click();
+    expect(sheet.textContent).toContain('gerovault.proposals.cancel.advisory');
+    (sheet.querySelector('[data-test="proposal-decision-confirm"]') as HTMLElement).click();
     await settle();
-    expect(adam.wrapper.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.cancelled');
-    expect(adam.wrapper.find('[data-test="cancel-proposal"]').exists()).toBe(false);
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.cancelled');
+    expect(screen().find('[data-test="cancel-proposal"]').exists()).toBe(false);
     adam.wrapper.unmount();
 
-    const dana = await openAs(1, `/vaults/${room.id}/proposal/${adam.proposalId}`);
-    expect(dana.wrapper.get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.cancelled');
-    expect(dana.wrapper.find('[data-test="proposal-sign"]').exists()).toBe(false);
-    expect(dana.wrapper.find('[data-test="submit-proposal"]').exists()).toBe(false);
-    expect(dana.wrapper.find('[data-test="reject-proposal"]').exists()).toBe(false);
-    // The sheet is still there to read, and the file can still be saved.
-    expect(dana.wrapper.find('[data-test="approval-sheet"]').exists()).toBe(true);
-    await dana.wrapper.get('[data-test="save-bundle"]').trigger('click');
+    const dana = await proposalOf(1, adam.proposalId);
+    expect(screen().get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.cancelled');
+    expect(screen().find('[data-test="proposal-sign"]').exists()).toBe(false);
+    expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(false);
+    expect(screen().find('[data-test="reject-proposal"]').exists()).toBe(false);
+    // The dialog is not "Sign proposal" any more; the sheet is still there to read, and the file can be saved.
+    expect(document.body.textContent).not.toContain('gerovault.proposals.dialog.title');
+    expect(screen().find('[data-test="approval-sheet"]').exists()).toBe(true);
+    await click('[data-test="save-bundle"]');
     expect(files.saved).toHaveLength(1);
-    dana.wrapper.unmount();
-
-    const inbox = await inboxAs(1);
-    await inbox.get('[data-test="proposals-filter-closed"]').trigger('click');
-    expect(inbox.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
+    // A cancelled proposal is closed: View, under Closed.
+    expect(dana.wrapper.find('[data-test="proposal-action-view"]').exists()).toBe(true);
+    await dana.wrapper.get('[data-test="proposals-filter-closed"]').trigger('click');
+    expect(dana.wrapper.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
   });
 
   it('counts a co-owner\'s signature file on a room proposal, and saves this wallet\'s own', async () => {
     const adam = await proposeFromSpend('');
     const detail = await devices[0].service.get({ walletId: 1, vaultId: room.id, proposalId: adam.proposalId });
     const file = signingFileText(witnessBy(room, 1, JSON.parse(detail.bundleText as string) as never));
-    const input = adam.wrapper.get('[data-test="witness-input"]').element as HTMLInputElement;
+    const input = screen().get('[data-test="witness-input"]').element as HTMLInputElement;
     Object.defineProperty(input, 'files', { configurable: true, value: [new File([file], 'dana.gvsig.json', { type: 'application/json' })] });
-    await adam.wrapper.get('[data-test="witness-input"]').trigger('change');
+    await screen().get('[data-test="witness-input"]').trigger('change');
     await settle();
-    expect(adam.wrapper.get('[data-test="proposal-feedback"]').text()).toBe('Signatures added: 1');
-    expect(adam.wrapper.get('[data-test="signers-progress"]').text()).toContain('"collected":2');
-    expect(adam.wrapper.find('[data-test="submit-proposal"]').exists()).toBe(true);
+    expect(screen().get('[data-test="proposal-message"]').text()).toBe('Signatures added: 1');
+    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(true);
     // Not posted again: the room still holds the proposer's frames only.
     expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign']);
-    await adam.wrapper.get('[data-test="save-signature"]').trigger('click');
+    await click('[data-test="save-signature"]');
     expect(files.saved.pop()?.name).toMatch(/\.gvsig\.json$/);
   });
 
@@ -369,18 +509,21 @@ describe('GeroVault proposals, two owners on two devices', () => {
     const d = devices[1];
     const record = { ...(d.records.get(room.id) as VaultRecord), manifest: null };
     d.records.set(room.id, record);
-    const inbox = await inboxAs(1, record);
-    expect(inbox.get('[data-test="proposals-no-room"]').text()).toContain('gerovault.proposals.noRoom.no_manifest');
-    expect(inbox.find('[data-test="proposals-filter-all"]').exists()).toBe(false);
+    const tab = await tabOf(1, record);
+    expect(tab.wrapper.get('[data-test="proposals-no-room"]').text()).toContain('gerovault.proposals.noRoom.no_manifest');
+    expect(tab.wrapper.find('[data-test="proposals-filter-all"]').exists()).toBe(false);
+    // The owners, the policy and the recovery package are there all the same.
+    expect(tab.wrapper.findAll('[data-test="owner-row"]')).toHaveLength(2);
+    expect(tab.wrapper.find('[data-test="policy-card"]').exists()).toBe(true);
     expect(rooms.calls).toEqual([]);
-    inbox.unmount();
+    tab.wrapper.unmount();
 
     const { wrapper } = await openAs(1, `/vaults/${room.id}/spend`);
     await wrapper.get('[data-test="recipient-address"] input').setValue(payeeAddress());
     await wrapper.get('[data-test="recipient-ada"] input').setValue('25');
     await wrapper.get('[data-test="spend-form"] form').trigger('submit');
     await settle();
-    await signWith(wrapper, 'right');
+    await signOnSpend(wrapper, 'right');
     expect(wrapper.find('[data-test="send-to-cosigners"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="collect"]').classes()).toContain('g-btn--primary');
   });
@@ -390,9 +533,9 @@ describe('GeroVault proposals, two owners on two devices', () => {
     adam.wrapper.unmount();
     await devices[1].service.sync({ walletId: devices[1].walletId, vaultId: room.id });
     rooms.enabled = false;
-    const inbox = await inboxAs(1);
-    expect(inbox.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
-    expect(inbox.get('[data-test="proposals-status"]').text()).toBe('Proposals between devices are not switched on yet. This is what this device holds.');
+    const tab = await tabOf(1);
+    expect(tab.wrapper.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
+    expect(tab.wrapper.get('[data-test="proposals-status"]').text()).toBe('Proposals between devices are not switched on yet. This is what this device holds.');
   });
 
   it('keeps the signing file as the way while gero-sync has rooms switched off', async () => {
@@ -402,7 +545,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     await wrapper.get('[data-test="recipient-ada"] input').setValue('25');
     await wrapper.get('[data-test="spend-form"] form').trigger('submit');
     await settle();
-    await signWith(wrapper, 'right');
+    await signOnSpend(wrapper, 'right');
     // The vault has a room, but it cannot be reached: nothing offers to send there.
     expect(wrapper.find('[data-test="send-to-cosigners"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="collect"]').classes()).toContain('g-btn--primary');
@@ -415,16 +558,14 @@ describe('GeroVault proposals, two owners on two devices', () => {
     // Adam's own rejection is queued while gero-sync is switched off.
     rooms.enabled = false;
     await devices[0].service.reject({ walletId: devices[0].walletId, vaultId: room.id, proposalId: adam.proposalId, reason: 'policy_violation' });
-    const page = await openAs(0, `/vaults/${room.id}/proposal/${adam.proposalId}`);
-    expect(page.wrapper.get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.notSent');
-    page.wrapper.unmount();
-    const inbox = await inboxAs(0);
-    expect(inbox.get('[data-test="proposal-sending"]').text()).toContain('gerovault.proposals.row.notSent');
+    const page = await proposalOf(0, adam.proposalId);
+    expect(screen().get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.notSent');
+    expect(page.wrapper.get('[data-test="proposal-sending"]').text()).toContain('gerovault.proposals.row.notSent');
   });
 
-  it('gives a PassKey wallet the PassKey button instead of the password field, on Spend and on a proposal', async () => {
+  it('gives a PassKey wallet the PassKey button instead of the password field, on New proposal and on a proposal', async () => {
     const passKeyWallet = (who: number) => {
-      walletStore.loggedWallet = { id: devices[who].walletId, network: 'Preprod', type: 'Normal', encryptionMethod: 'prf', prfEncryptedPrivateKey: 'sealed-by-prf', webAuthnCredentialId: 'credential' };
+      walletStore.loggedWallet = { id: devices[who].walletId, ...PRF };
     };
     // Adam's wallet is a PassKey wallet: he builds, confirms with his PassKey, and sends to the co-owners.
     const { wrapper, router } = await openAs(0, `/vaults/${room.id}/spend`);
@@ -454,16 +595,17 @@ describe('GeroVault proposals, two owners on two devices', () => {
     const proposalId = String(router.currentRoute.value.params['proposalId'] ?? '');
     wrapper.unmount();
 
-    // Dana's wallet is a PassKey wallet too: the proposal page asks for her PassKey, and the worker signs.
-    const dana = await openAs(1, `/vaults/${room.id}/proposal/${proposalId}`);
+    // Dana's wallet is a PassKey wallet too: the dialog's sign action is her PassKey, and the worker signs.
+    const dana = await proposalOf(1, proposalId);
     passKeyWallet(1);
     await settle();
-    const sign = dana.wrapper.get('[data-test="proposal-sign"]');
-    expect(sign.find('input[type="password"]').exists()).toBe(false);
+    expect(screen().find('[data-test="proposal-sign"] input[type="password"]').exists()).toBe(false);
+    // Her own line in the owners card names the kind of wallet she signs with.
+    expect(screen().get('[data-test="owner-kind"]').text()).toBe('gerovault.proposals.owners.kind.passkey');
     const danaKey = Uint8Array.from({ length: 96 }, () => 9);
-    sign.getComponent(PassKeyAuthButton).vm.$emit('success', danaKey);
+    dana.wrapper.getComponent(PassKeyAuthButton).vm.$emit('success', danaKey);
     await settle();
-    expect(dana.wrapper.get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
     expect(devices[1].signs).toBe(1);
     expect(danaKey.every(b => b === 0)).toBe(true);
   });
@@ -478,22 +620,23 @@ describe('GeroVault proposals, two owners on two devices', () => {
       if (!(input as { password?: unknown }).password && ++asked) throw Object.assign(new Error('needs password'), { code: 'wrong-password', detail: 'password-required' });
       return real(input);
     };
-    const dana = await openAs(1, `/vaults/${room.id}/proposal/${adam.proposalId}`);
-    walletStore.loggedWallet = { id: d.walletId, network: 'Preprod', type: 'Normal', encryptionMethod: 'prf', prfEncryptedPrivateKey: 'sealed-by-prf', webAuthnCredentialId: 'credential' };
+    const dana = await proposalOf(1, adam.proposalId);
+    walletStore.loggedWallet = { id: d.walletId, ...PRF };
     await settle();
-    dana.wrapper.get('[data-test="proposal-sign"]').getComponent(PassKeyAuthButton).vm.$emit('success', Uint8Array.from({ length: 96 }, () => 9));
+    dana.wrapper.getComponent(PassKeyAuthButton).vm.$emit('success', Uint8Array.from({ length: 96 }, () => 9));
     await settle();
     expect(asked).toBe(1);
-    expect(dana.wrapper.get('[data-test="sign-error"]').text()).toContain('This wallet also has a spending password');
-    // Now the panel has the password field next to the PassKey button.
-    await dana.wrapper.get('[data-test="sign-passkey-password"] input').setValue('right');
-    dana.wrapper.get('[data-test="proposal-sign"]').getComponent(PassKeyAuthButton).vm.$emit('success', Uint8Array.from({ length: 96 }, () => 9));
+    expect(screen().get('[data-test="proposal-message"]').text()).toContain('This wallet also has a spending password');
+    // Now the foot has the password field next to the PassKey button.
+    await screen().get('[data-test="sign-passkey-password"] input').setValue('right');
+    dana.wrapper.getComponent(PassKeyAuthButton).vm.$emit('success', Uint8Array.from({ length: 96 }, () => 9));
     await settle();
-    expect(dana.wrapper.get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+    expect(screen().get('[data-test="signers-progress"]').text()).toContain('"collected":2');
   });
 
   it('says a proposal is not on this device', async () => {
-    const { wrapper } = await openAs(1, `/vaults/${room.id}/proposal/${'ab'.repeat(16)}`);
-    expect(wrapper.get('[data-test="proposal-missing"]').text()).toContain('gerovault.proposals.error.notFound');
+    await proposalOf(1, 'ab'.repeat(16));
+    expect(screen().get('[data-test="proposal-missing"]').text()).toContain('gerovault.proposals.error.notFound');
+    expect(screen().find('[data-test="close-proposal"]').exists()).toBe(true);
   });
 });

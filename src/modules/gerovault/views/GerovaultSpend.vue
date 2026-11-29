@@ -32,6 +32,7 @@
           <v-progress-linear v-else indeterminate color="primary" :aria-label="$t('gerovault.spend.loading')" />
         </div>
 
+        <GNote v-if="rebuilt" icon="mdi-refresh" role="status" data-test="rebuild-note">{{ $t('gerovault.proposals.rebuild.note') }}</GNote>
         <form class="gerovault-spend__form" novalidate @submit.prevent="build()">
           <fieldset v-for="(recipient, i) in recipients" :key="recipient.id" class="gerovault-spend__recipient" data-test="recipient">
             <legend class="t-label">{{ $t('gerovault.spend.recipient', { n: i + 1 }) }}</legend>
@@ -180,9 +181,11 @@ import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
-import { proposalErrorText } from '@/modules/gerovault/proposals/proposalModel';
+import { proposalErrorText, summarySlot } from '@/modules/gerovault/proposals/proposalModel';
 import { buildVaultSpend, parseAdaAmount, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
-import { bundleFileName, createUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
+import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
+import { rebuildRecipients } from '@/modules/gerovault/proposals/proposalDisplay';
+import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
 import { errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
@@ -407,6 +410,35 @@ async function checkRoom(): Promise<void> {
   }
 }
 
+// Rebuild (`?rebuild=<proposalId>`): a stale or expired proposal's payments and note fill the form, to build a
+// fresh one. Nothing is signed or sent by this: the old proposal stays closed, the new one gets its own id.
+const rebuilt = ref(false);
+async function prefillFromProposal(): Promise<void> {
+  const current = ready.value;
+  const id = walletId.value;
+  const from = route.query['rebuild'];
+  if (!current || id === null || typeof from !== 'string' || !/^[0-9a-f]{32}$/.test(from) || session.value || rebuilt.value) return;
+  try {
+    const old = await proposals.get(id, current.context.vaultId, from);
+    if (!old.bundleText) return;
+    const bundle = parseUnsignedBundle(old.bundleText);
+    // Read at the old body's own validity, so an expired proposal still says what it paid.
+    const before = await reviewBundle(bundle, current.context, { currentSlot: summarySlot(bundleExpirySlot(bundle), null), knownVaults: current.knownVaults });
+    const drafts = rebuildRecipients(before);
+    if (!drafts) return;
+    recipients.splice(0, recipients.length, ...drafts.map(draft => ({
+      id: nextId++,
+      address: draft.address,
+      ada: draft.ada,
+      tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity })),
+    })));
+    memo.value = old.memo;
+    rebuilt.value = true;
+  } catch {
+    // The form stays empty: the proposal is not on this device, or no longer reads.
+  }
+}
+
 async function sendToCosigners(): Promise<void> {
   const key = sessionKey.value;
   const current = ready.value;
@@ -441,6 +473,7 @@ watch(ready, current => {
   void loadUtxos();
   void refreshReview();
   void checkRoom();
+  void prefillFromProposal();
 }, { immediate: true });
 </script>
 

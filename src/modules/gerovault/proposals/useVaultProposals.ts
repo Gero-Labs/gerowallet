@@ -207,5 +207,5 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   });
   if (getCurrentScope()) onScopeDispose(() => clearTimeout(settle));
 
-  return { state, syncing, room, rows, summaries, context, refresh, reload: load };
+  return { state, syncing, room, rows, summaries, context, nowMs, refresh, reload: load };
 }

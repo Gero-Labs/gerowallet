@@ -39,7 +39,7 @@
           :to="{ name: GEROVAULT_SPEND_ROUTE, params: { vaultId } }"
           data-test="vault-spend"
         >
-          <v-icon size="small" start aria-hidden="true">mdi-bank-transfer-out</v-icon>{{ $t('gerovault.detail.spend') }}
+          <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.detail.spend') }}
         </GButton>
       </div>
     </header>
@@ -94,6 +94,7 @@
           :details-visible="detailsVisible"
           @retry="chain.refresh()"
         />
+        <VaultSyncTile :state="chain.balanceState.value" :read-mark="chain.utxos.value" />
         <VaultAddressPanel :address="facts.addresses.base" />
       </div>
 
@@ -153,6 +154,7 @@ import CandidateAcceptPanel from '@/modules/gerovault/detail/components/Candidat
 import LinkDeviceDialog from '@/modules/gerovault/detail/components/LinkDeviceDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
 import VaultBalancePanel from '@/modules/gerovault/detail/components/VaultBalancePanel.vue';
+import VaultSyncTile from '@/modules/gerovault/detail/components/VaultSyncTile.vue';
 import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
 
 defineOptions({ name: 'GerovaultVault' });
@@ -323,7 +325,8 @@ async function accept(): Promise<void> {
 }
 .gerovault-vault__summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  align-items: start;
   gap: var(--g-s-4);
 }
 </style>

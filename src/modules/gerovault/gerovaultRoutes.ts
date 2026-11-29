@@ -24,7 +24,11 @@ export const GEROVAULT_VAULT_ROUTE = 'gerovaultVault';
 export const GEROVAULT_SPEND_ROUTE = 'gerovaultSpend';
 /** `/vaults/:vaultId/import-signatures`: load witness files and submit. A page of its own, outside the tabs. */
 export const GEROVAULT_IMPORT_SIGNATURES_ROUTE = 'gerovaultImportSignatures';
-/** `/vaults/:vaultId/proposal/:proposalId`: one proposal from the vault's room, to review, sign and submit. A page of its own. */
+/**
+ * `/vaults/:vaultId/proposal/:proposalId`: one proposal from the vault's room, to review, sign and
+ * submit. A child of the vault screen: it shows the Proposals tab with that proposal's dialog open,
+ * so a deep link or a notification lands on the vault with the proposal over it.
+ */
 export const GEROVAULT_PROPOSAL_ROUTE = 'gerovaultProposal';
 
 /** Every GeroVault route name: all of them share one gate. */
@@ -40,5 +44,6 @@ export const GEROVAULT_ROUTE_NAMES: readonly string[] = [
 
 /** The tab a GeroVault tab route shows, or null for any other route. */
 export function gerovaultTabOf(name: string | null | undefined): GerovaultTab | null {
+  if (name === GEROVAULT_PROPOSAL_ROUTE) return 'proposals';
   return GEROVAULT_TABS.find(tab => GEROVAULT_TAB_ROUTES[tab] === name) ?? null;
 }

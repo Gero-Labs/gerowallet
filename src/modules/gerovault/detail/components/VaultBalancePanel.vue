@@ -15,6 +15,8 @@
       <p class="t-display g-num vault-balance__ada" data-test="vault-balance-ada">{{ $t('gerovault.detail.balance.ada', { amount: formatLovelaceAsAda(balance.lovelace) }) }}</p>
       <p class="t-caption">{{ $t('gerovault.detail.balance.utxos', { count: balance.utxoCount }) }}</p>
 
+      <!-- As the canvas tile: how many other assets the vault holds. Each one is listed under it. -->
+      <p v-if="balance.assets.length > 0" class="t-caption" data-test="vault-balance-asset-count">{{ $t('gerovault.detail.balance.nativeAssets', { count: balance.assets.length }) }}</p>
       <ul v-if="balance.assets.length > 0" class="vault-balance__assets" data-test="vault-balance-assets">
         <li v-for="asset in balance.assets" :key="asset.assetId" class="vault-balance__asset">
           <span class="t-body-sm vault-balance__asset-name">{{ asset.assetName ? displayLabel(assetNameText(asset.assetName)) : $t('gerovault.detail.balance.unnamedAsset') }}</span>
@@ -24,7 +26,7 @@
           </span>
         </li>
       </ul>
-      <p v-else class="t-caption" data-test="vault-balance-ada-only">{{ $t('gerovault.detail.balance.adaOnly') }}</p>
+      <p v-if="balance.assets.length === 0" class="t-caption" data-test="vault-balance-ada-only">{{ $t('gerovault.detail.balance.adaOnly') }}</p>
 
       <GNote v-if="balance.locked.length > 0" icon="mdi-lock-outline" role="status" data-test="vault-balance-locked">
         {{ $t('gerovault.detail.balance.locked', { count: balance.locked.length, amount: formatLovelaceAsAda(lockedLovelace(balance)) }) }}
