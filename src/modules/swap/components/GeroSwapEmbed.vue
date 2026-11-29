@@ -220,13 +220,20 @@ function keepBoundToken(source: () => string | undefined) {
 
 // Explicit host config (props.tokenIn / props.tokenOut) always wins; then the user's own
 // pick; then, for Buying, the resolved GERO default (undefined until resolved).
+//
+// A pick equal to the OTHER side's host prop is not bound: a host that fixes only one side
+// (TokenDetailPanel and the Portfolio swap dialog pass tokenOut) still binds that side after
+// a flip, so binding the flipped pick too would open a re-created widget on T -> T. That
+// side keeps what it bound before (keepBoundToken), or the widget's own default.
+const pickFor = (picked: string | undefined, otherHostToken: string | undefined) =>
+  picked !== undefined && picked === otherHostToken ? undefined : picked;
 const resolvedTokenIn = keepBoundToken(() => {
   if (props.tokenIn !== undefined) return props.tokenIn;
-  return userPickedTokens.value ? pickedTokenIn.value : undefined;
+  return userPickedTokens.value ? pickFor(pickedTokenIn.value, props.tokenOut) : undefined;
 });
 const resolvedTokenOut = keepBoundToken(() => {
   if (props.tokenOut !== undefined) return props.tokenOut;
-  if (userPickedTokens.value) return pickedTokenOut.value;
+  if (userPickedTokens.value) return pickFor(pickedTokenOut.value, props.tokenIn);
   return defaultGeroTokenOut.value;
 });
 

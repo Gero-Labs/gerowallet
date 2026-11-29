@@ -183,4 +183,30 @@ describe('GeroSwapEmbed keeps the picked pair when the widget is re-created', ()
     expect(second.tokenIn).toBe(GERO);
     expect(second.tokenOut).toBe('lovelace');
   });
+
+  // TokenDetailPanel and the Portfolio swap dialog fix Buying to one token. After a flip the
+  // host still binds that token to Buying, so binding the flipped Selling pick (the same
+  // token) would open the re-created widget on T -> T.
+  it('never binds a picked side equal to the token the host fixes on the other side', async () => {
+    const wrapper = mount(GeroSwapEmbed, {
+      props: { tokenOut: NIGHT },
+      global: { mocks: { $t: (key: string) => key }, stubs: { 'v-icon': true } },
+    });
+    await wrapper.vm.$nextTick();
+    const first = wrapper.find('gero-swap').element as Recorder;
+    first.dispatchEvent(widgetEvent('token-change', { tokenIn: NIGHT, tokenOut: 'lovelace' }));
+    await wrapper.vm.$nextTick();
+    expect(first.tokenInWrites).not.toContain('');
+
+    swapFlag.state!.enabled = false;
+    await wrapper.vm.$nextTick();
+    swapFlag.state!.enabled = true;
+    await wrapper.vm.$nextTick();
+
+    const second = wrapper.find('gero-swap').element as Recorder;
+    expect(second).not.toBe(first);
+    expect(second.tokenOut).toBe(NIGHT);
+    expect(second.tokenIn).not.toBe(NIGHT);
+    expect(second.tokenInWrites).not.toContain('');
+  });
 });
