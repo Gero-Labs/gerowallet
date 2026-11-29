@@ -17,6 +17,18 @@ describe('keepGlobalUrl', () => {
     expect(fixed()).toBe('https://x.test/assets/logo128.png');
   });
 
+  // Vite 7's own emitters (node_modules/vite/dist/node/chunks/config.js, customRelativeUrlMechanisms):
+  // the asset reference is spliced into a string concatenation as `"+<expr>+"`.
+  it.each([
+    ['es', `"+new URL('../assets/logo128.png', import.meta.url).href+"`],
+    ['iife', `"+new URL('../assets/logo128.png', document.currentScript && document.currentScript.tagName.toUpperCase() === 'SCRIPT' && document.currentScript.src || document.baseURI).href+"`],
+    ['worker-iife', `"+new URL('../assets/logo128.png', self.location.href).href+"`],
+  ])("rewrites Vite's %s asset URL", (_format, emitted) => {
+    const { code, count } = keepGlobalUrl(`const logo = "${emitted}";`);
+    expect(count).toBe(1);
+    expect(code).toBe(`const logo = "${emitted.replace('new URL(', 'new globalThis.URL(')}";`);
+  });
+
   it('handles every quote style, spaces, and a lone argument', () => {
     expect(keepGlobalUrl("new URL('a.png',b)").code).toBe("new globalThis.URL('a.png',b)");
     expect(keepGlobalUrl('new URL(`a.png`,b)').code).toBe('new globalThis.URL(`a.png`,b)');
