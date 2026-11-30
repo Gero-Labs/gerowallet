@@ -17,7 +17,7 @@ vi.mock('@ledgerhq/hw-transport-web-ble', () => ({ default: ble }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { setText: vi.fn(), setLoading: vi.fn() } }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess: vi.fn() } }));
 
-import ledger from './ledger';
+import ledger, { LEDGER_TRANSPORT_SUPERSEDED } from './ledger';
 import i18n from '@/plugins/i18n';
 
 type Listener = () => void;
@@ -199,6 +199,42 @@ describe('ledger.connectViaUSB', () => {
     await expect(early).resolves.toBe(transport);
     await expect(signing).resolves.toBe(transport);
     expect(ble.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a slow Bluetooth connect that lands after a newer USB connection, keeping the USB one', async () => {
+    const bluetooth = fakeTransport();
+    const usb = fakeTransport();
+    let link: (t: unknown) => void = () => {};
+    ble.create.mockReturnValue(new Promise((r) => { link = r; }));
+    webusb.openConnected.mockResolvedValue(usb);
+
+    const slow = ledger.connectViaBT();
+    await new Promise((r) => setTimeout(r, 0));
+    await expect(ledger.connectViaUSB()).resolves.toBe(usb); // the retry, over USB
+    link(bluetooth);
+
+    await expect(slow).rejects.toThrow(LEDGER_TRANSPORT_SUPERSEDED);
+    expect(bluetooth.close).toHaveBeenCalledTimes(1);
+    expect(usb.close).not.toHaveBeenCalled();
+    expect(ledger._transport).toBe(usb);
+  });
+
+  it('closes a USB connect that lands after a newer Bluetooth connection, keeping the Bluetooth one', async () => {
+    const bluetooth = fakeTransport();
+    const usb = fakeTransport();
+    let pick: (t: unknown) => void = () => {};
+    webusb.openConnected.mockResolvedValue(null);
+    webusb.request.mockReturnValue(new Promise((r) => { pick = r; }));
+    ble.create.mockResolvedValue(bluetooth);
+
+    const picker = ledger.connectViaUSB();
+    await new Promise((r) => setTimeout(r, 0));
+    await expect(ledger.connectViaBT()).resolves.toBe(bluetooth);
+    pick(usb);
+
+    await expect(picker).rejects.toThrow(LEDGER_TRANSPORT_SUPERSEDED);
+    expect(usb.close).toHaveBeenCalledTimes(1);
+    expect(ledger._transport).toBe(bluetooth);
   });
 
   it('lets only a transport\'s own disconnect clear it', async () => {

@@ -50,6 +50,9 @@ const timeout = (ms: number, message: string) => {
   });
 };
 
+/** A connect that landed after a newer connection of the other kind: it closed itself (stepAsideForNewer). */
+export const LEDGER_TRANSPORT_SUPERSEDED = 'Ledger connection replaced by a newer one';
+
 export default {
   _transport: null,
   _transportType: null,
@@ -165,6 +168,7 @@ export default {
       if (this._usbConnecting) return this._usbConnecting;
       this._usbConnecting = (async (): Promise<Transport> => {
         const transport: Transport = (await TransportWebUSB.openConnected()) ?? (await TransportWebUSB.request());
+        await this.stepAsideForNewer(transport, 'WebUSB');
         transport.on('disconnect', () => {
           // Only this transport's own disconnect clears it, never a newer one's.
           if (this._transport === transport) this.setActiveTransport(null, null);
@@ -204,6 +208,7 @@ export default {
         try {
           const transport: Transport = await BluetoothTransport.create(12e3);
           console.log('[LEDGER-BT] Bluetooth transport created successfully:', transport);
+          await this.stepAsideForNewer(transport, 'WebBLE');
 
           transport.on('disconnect', () => {
             console.log('[LEDGER-BT] Bluetooth transport disconnected');
@@ -246,6 +251,17 @@ export default {
     this._transportClose = closing;
     await closing;
     if (this._transportClose === closing) this._transportClose = null;
+  },
+  /**
+   * A connect that lands after a connection of the other kind was opened meanwhile (a slow
+   * Bluetooth connect, a USB picker left open, while the user retried the other way) closes
+   * itself and throws, instead of replacing the newer connection a signature may be using and
+   * leaving it open unreferenced.
+   */
+  async stepAsideForNewer(transport: Transport, type: 'WebUSB' | 'WebBLE'): Promise<void> {
+    if (!this._transport || this._transportType === type) return;
+    await transport.close().catch((e: unknown) => debugLog('Ledger: closing a superseded transport failed', e));
+    throw new Error(LEDGER_TRANSPORT_SUPERSEDED);
   },
   async whileInUse<T>(run: () => Promise<T>): Promise<T> {
     this._inUse += 1;
