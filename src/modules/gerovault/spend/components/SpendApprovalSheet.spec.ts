@@ -21,6 +21,7 @@ const review = (invalidBefore: number | null): SpendReviewReady => ({
   invalidHereafter: 140_000_000,
   invalidBefore,
   warnings: [],
+  stake: { certificates: [], withdrawnLovelace: 0n, depositPaidLovelace: 0n, depositRefundedLovelace: 0n },
   summary: {} as SpendReviewReady['summary'],
 });
 

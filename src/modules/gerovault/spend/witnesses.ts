@@ -9,8 +9,10 @@
  *
  * The final transaction is `[body, witnesses, true, null]` with the body bytes exactly as signed:
  * the witness set holds the collected vkey witnesses (exactly the threshold, so the fee sized for
- * them covers it) and the vault's payment script from this device's record. The stake script is
- * left out: a plain spend does not need it, and the ledger refuses a script witness it does not need.
+ * them covers it) and the vault's payment script from this device's record. When the body acts on
+ * the vault's stake credential (`stakeWitness.ts`), each owner's file also carries their stake
+ * witness, and the stake script goes in too; otherwise both are left out, as the ledger refuses a
+ * witness it does not need.
  */
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { Ed25519KeyHashHex, Ed25519PublicKey, Ed25519PublicKeyHex, Ed25519SignatureHex, ready } from '@cardano-sdk/crypto';
@@ -28,6 +30,7 @@ import {
 import { MAX_WITNESS_FILE_BYTES } from './constants';
 import { spendError } from './errors';
 import { transactionIdOf } from './bundle';
+import { stakeWitnessNeeded } from './stakeWitness';
 import { participantByCredential, type VaultSpendContext, type VaultSpendParticipant } from './vaultSpendContext';
 
 const HEX28 = /^[0-9a-f]{56}$/;
@@ -47,7 +50,8 @@ const MAX_WITNESSES = 2;
  * - `signer_not_owner`: the signer is a backup holder; this spend counts owners only.
  * - `key_not_in_script`: a witness key is not a key of this vault's payment script.
  * - `key_not_signer`: a witness key belongs to another participant than the signer named.
- * - `not_needed`: a stake key witness, which a plain spend does not use.
+ * - `not_needed`: a stake key witness for a transaction that does not act on the vault's stake.
+ * - `stake_missing`: the transaction acts on the vault's stake, and the file has no stake witness.
  * - `bad_signature`: a signature does not verify over the transaction id.
  */
 export type WitnessRefusalReason =
@@ -60,6 +64,7 @@ export type WitnessRefusalReason =
   | 'key_not_in_script'
   | 'key_not_signer'
   | 'not_needed'
+  | 'stake_missing'
   | 'bad_signature';
 
 function refuse(reason: WitnessRefusalReason): never {
@@ -130,10 +135,11 @@ export function parseWitnessFile(text: string): VaultWitnessFile {
   });
 }
 
-/** One owner's verified payment witness over one bundle's transaction. */
+/** One owner's verified witnesses over one bundle's transaction: always the payment one, and the stake one when the body needs it. */
 export interface VerifiedSignature {
   readonly signer: VaultSpendParticipant;
   readonly witness: VaultVkeyWitness;
+  readonly stakeWitness?: VaultVkeyWitness;
 }
 
 async function keyHashOf(vkey: string): Promise<string> {
@@ -157,23 +163,33 @@ export async function verifyWitnessFile(
   if (!signer) refuse('signer_unknown');
   if (signer.role !== 'owner' || !context.owners.includes(signer.credential)) refuse('signer_not_owner');
 
+  const needsStake = stakeWitnessNeeded(bundle.bodyCbor, context);
   let payment: VaultVkeyWitness | undefined;
+  let stake: VaultVkeyWitness | undefined;
   for (const witness of file.vkeyWitnesses) {
     const hash = await keyHashOf(witness.vkey).catch(() => refuse('malformed'));
-    if (hash === signer.stakeKeyHash) refuse('not_needed');
-    if (!context.owners.includes(hash)) refuse('key_not_in_script');
-    if (hash !== signer.credential || witness.vkey !== signer.paymentKey) refuse('key_not_signer');
+    const isStake = hash === signer.stakeKeyHash;
+    if (isStake) {
+      if (!needsStake) refuse('not_needed');
+      if (witness.vkey !== signer.stakeKey || stake) refuse('key_not_signer');
+    } else {
+      if (!context.owners.includes(hash)) refuse('key_not_in_script');
+      if (hash !== signer.credential || witness.vkey !== signer.paymentKey || payment) refuse('key_not_signer');
+    }
     const valid = await verifyEd25519(hexToBytes(witness.vkey) ?? new Uint8Array(), hexToBytes(witness.signature) ?? new Uint8Array(), hexToBytes(bundle.txId) ?? new Uint8Array());
     if (!valid) refuse('bad_signature');
-    payment = witness;
+    if (isStake) stake = witness;
+    else payment = witness;
   }
   if (!payment) return refuse('malformed');
-  return Object.freeze({ signer, witness: payment });
+  if (needsStake && !stake) return refuse('stake_missing');
+  return Object.freeze({ signer, witness: payment, ...(stake ? { stakeWitness: stake } : {}) });
 }
 
-/** Verifies this wallet's own fresh witness the same way a cosigner's file is verified. */
-export async function verifyOwnWitness(witness: VaultVkeyWitness, bundle: UnsignedTxBundle, context: VaultSpendContext): Promise<VerifiedSignature> {
-  return verifyWitnessFile(createWitnessFile(bundle, context.self, [witness]), bundle, context);
+/** Verifies this wallet's own fresh witnesses (payment, and stake when needed) the same way a cosigner's file is verified. */
+export async function verifyOwnWitness(witness: VaultVkeyWitness | readonly VaultVkeyWitness[], bundle: UnsignedTxBundle, context: VaultSpendContext): Promise<VerifiedSignature> {
+  const witnesses = Array.isArray(witness) ? witness : [witness as VaultVkeyWitness];
+  return verifyWitnessFile(createWitnessFile(bundle, context.self, witnesses), bundle, context);
 }
 
 /** The signatures collected for one bundle, one per owner, in the order they arrived. */
@@ -220,10 +236,15 @@ export function assembleTransaction(bundle: UnsignedTxBundle, context: VaultSpen
   const owners = collection.signatures.filter(s => s.signer.role === 'owner' && context.owners.includes(s.signer.credential));
   if (owners.length < context.threshold) spendError('NOT_AT_THRESHOLD', 'Not enough owners have signed yet');
   const chosen = owners.slice(0, context.threshold);
+  const needsStake = stakeWitnessNeeded(bundle.bodyCbor, context);
+  if (needsStake && chosen.some(s => !s.stakeWitness)) spendError('NOT_AT_THRESHOLD', 'A signature has no stake witness');
   const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>(
-    chosen.map(s => [Ed25519PublicKeyHex(s.witness.vkey), Ed25519SignatureHex(s.witness.signature)]),
+    chosen.flatMap(s => [
+      [Ed25519PublicKeyHex(s.witness.vkey), Ed25519SignatureHex(s.witness.signature)] as const,
+      ...(needsStake && s.stakeWitness ? [[Ed25519PublicKeyHex(s.stakeWitness.vkey), Ed25519SignatureHex(s.stakeWitness.signature)] as const] : []),
+    ]),
   );
-  const witness: Cardano.Witness = { signatures, scripts: [context.paymentScript] };
+  const witness: Cardano.Witness = { signatures, scripts: needsStake ? [context.paymentScript, context.stakeScript] : [context.paymentScript] };
   const witnessSet = Serialization.TransactionWitnessSet.fromCore(witness).toCbor();
   // `[body, witness_set, true, null]`, with the body bytes untouched.
   const tx = `84${bundle.bodyCbor}${witnessSet}f5f6`;

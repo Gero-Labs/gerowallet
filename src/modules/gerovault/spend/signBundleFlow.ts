@@ -27,12 +27,13 @@ import {
   type VaultRecord,
   type VaultWitnessFile,
 } from '@/modules/gerovault/contracts';
-import { backupPathOpensAtMs, type VaultNetwork } from '@/shared/gerovault';
+import { backupPathOpensAtMs, ROLE, type VaultNetwork } from '@/shared/gerovault';
 import { parseUnsignedBundle, checkBundleForVault, signingFileText } from './bundle';
 import { VaultSpendError } from './errors';
 import { knownVaultsOf, reviewBundle } from './review';
 import { signerSupport, signWithRootKey, type SignerWallet } from './signer';
 import { spendContextOf } from './vaultSpendContext';
+import { stakeWitnessNeeded } from './stakeWitness';
 import { createWitnessFile, verifyOwnWitness } from './witnesses';
 
 /**
@@ -203,8 +204,13 @@ export async function signVaultBundleFlow(
     }
     // The key at the record's index must be the vault's: a root key that is not this wallet's ends here.
     const witness = await signWithRootKey(rootKey, context.ownIndex, context.self.credential, bundle.txId).catch(asSpendFailure);
-    await verifyOwnWitness(witness, bundle, context).catch(asSpendFailure);
-    return createWitnessFile(bundle, context.self, [witness], deps.now?.() ?? Date.now());
+    // A transaction acting on the vault's stake credential: the stake key at the same index signs too.
+    const witnesses = [witness];
+    if (stakeWitnessNeeded(bundle.bodyCbor, context)) {
+      witnesses.push(await signWithRootKey(rootKey, context.ownIndex, context.self.stakeKeyHash, bundle.txId, ROLE.STAKE).catch(asSpendFailure));
+    }
+    await verifyOwnWitness(witnesses, bundle, context).catch(asSpendFailure);
+    return createWitnessFile(bundle, context.self, witnesses, deps.now?.() ?? Date.now());
   } finally {
     // On every path: the worker's own copy, and the bytes the request carried.
     rootKey?.fill(0);

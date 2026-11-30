@@ -8,8 +8,10 @@
  * vault record:
  *
  * - every input is locked by the vault's payment script;
- * - the transaction is a plain spend: no certificates, withdrawals, collateral, reference inputs
- *   or required signers (each needs its own rule before it is signed);
+ * - certificates and reward withdrawals act on the vault's own stake credential only (its stake
+ *   script; GV-17, GV-31), and are shown with the deposit they pay, the refund they return and the
+ *   rewards they withdraw;
+ * - no collateral, reference inputs or required signers (each needs its own rule before it is signed);
  * - change is only an output to the vault's full address, as derived here, and it carries no
  *   datum and no reference script; the same holds for an output to another vault this wallet has
  *   accepted, shown as moving to that vault;
@@ -23,7 +25,7 @@
  * The result is either a complete review or every refusal found: never a partial sheet.
  */
 import { decodeVaultTransaction } from '@/shared/gerovault/decode';
-import type { OutputView, Refusal, RefusalCode, TokenAmount, ValueView, VaultTxSummary } from '@/shared/gerovault/decode';
+import type { CertificateView, CredentialView, OutputView, Refusal, RefusalCode, TokenAmount, ValueView, VaultTxSummary } from '@/shared/gerovault/decode';
 import type { UnsignedTxBundle, VaultRecord } from '@/modules/gerovault/contracts';
 import { MAX_VALIDITY_SLOTS, NATIVE_FEE_MAX_LOVELACE, NATIVE_FEE_WARN_LOVELACE, VALIDITY_START_TOLERANCE_SLOTS } from './constants';
 import { bundleTxSource, unsignedTransaction } from './bundle';
@@ -35,8 +37,10 @@ export type VaultSpendRefusalCode =
   | 'bundle_other_vault'
   /** An input is not locked by this vault's payment script. */
   | 'input_not_vault'
-  /** Certificates, withdrawals, collateral, reference inputs or required signers: not a plain spend. */
+  /** Collateral, reference inputs or required signers: not a plain spend. */
   | 'not_a_plain_spend'
+  /** A certificate or withdrawal for a stake credential other than the vault's own stake script. */
+  | 'stake_other_credential'
   /** Change to the vault (or an output to another accepted vault) that carries a datum. */
   | 'vault_output_datum'
   /** Change to the vault (or an output to another accepted vault) that carries a reference script. */
@@ -97,6 +101,17 @@ export interface ReviewOutput {
   readonly hasReferenceScript: boolean;
 }
 
+/** What the transaction does with the vault's stake credential. Empty for a plain spend. */
+export interface ReviewStake {
+  /** Registration, pool delegation and deregistration of the vault's stake script, in body order. */
+  readonly certificates: readonly CertificateView[];
+  /** Rewards withdrawn from the vault's reward account, into the transaction. */
+  readonly withdrawnLovelace: bigint;
+  /** Deposit the certificates pay, and refund they return. */
+  readonly depositPaidLovelace: bigint;
+  readonly depositRefundedLovelace: bigint;
+}
+
 export interface SpendReviewReady {
   readonly status: 'ready';
   readonly txId: string;
@@ -111,6 +126,8 @@ export interface SpendReviewReady {
   readonly invalidHereafter: number;
   readonly invalidBefore: number | null;
   readonly warnings: readonly SpendWarning[];
+  /** The vault's own staking actions in this transaction. */
+  readonly stake: ReviewStake;
   readonly summary: VaultTxSummary;
 }
 
@@ -184,8 +201,14 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
     const payment = input.output.address.payment;
     if (payment.kind !== 'script' || payment.hash !== context.paymentScriptHash) refuse('input_not_vault', `body.0[${i}]`);
   });
-  if (summary.certificates.length > 0) refuse('not_a_plain_spend', 'body.4', 'certificates');
-  if (summary.withdrawals.length > 0) refuse('not_a_plain_spend', 'body.5', 'withdrawals');
+  // Staking acts on the vault's own stake script only; anything else is refused by position.
+  const ownStake = (credential: CredentialView): boolean => credential.kind === 'script' && credential.hash === context.stakeScriptHash;
+  summary.certificates.forEach((certificate, i) => {
+    if (!ownStake(certificate.credential)) refuse('stake_other_credential', `body.4[${i}]`);
+  });
+  summary.withdrawals.forEach((withdrawal, i) => {
+    if (!ownStake(withdrawal.rewardAccount.credential)) refuse('stake_other_credential', `body.5[${i}]`);
+  });
   if (summary.collateral) refuse('not_a_plain_spend', 'body.13', 'collateral');
   if (summary.referenceInputs.length > 0) refuse('not_a_plain_spend', 'body.18', 'reference_inputs');
   if (summary.requiredSigners.length > 0) refuse('not_a_plain_spend', 'body.14', 'required_signers');
@@ -221,9 +244,13 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
 
   if (refusals.length > 0) return { status: 'refused', txId: summary.txId, refusals };
 
+  // What leaves the vault: what it spends, plus the rewards and refunds the transaction brings in,
+  // less what returns as change. That is every outgoing output, the fee and any deposit paid.
+  const withdrawnLovelace = summary.withdrawals.reduce((sum, w) => sum + w.lovelace, 0n);
   const leaves = new TokenSum();
   const change = new TokenSum();
   for (const input of summary.inputs) leaves.add(input.output.value);
+  leaves.add({ lovelace: withdrawnLovelace + summary.deposits.refundedLovelace, tokens: [] });
   for (const output of outputs) {
     if (output.kind !== 'change') continue;
     leaves.add(output.value, -1n);
@@ -240,6 +267,12 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
     invalidHereafter: Number(expiry),
     invalidBefore: summary.validity.invalidBefore === null ? null : Number(summary.validity.invalidBefore),
     warnings,
+    stake: {
+      certificates: summary.certificates,
+      withdrawnLovelace,
+      depositPaidLovelace: summary.deposits.paidLovelace,
+      depositRefundedLovelace: summary.deposits.refundedLovelace,
+    },
     summary,
   };
 }

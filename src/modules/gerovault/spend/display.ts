@@ -66,6 +66,7 @@ const ERROR_KEYS: Readonly<Record<VaultSpendErrorCode, string>> = {
   INVALID_AMOUNT: 'gerovault.spend.error.invalidAmount',
   BELOW_MIN_ADA: 'gerovault.spend.error.belowMinAda',
   INSUFFICIENT_FUNDS: 'gerovault.spend.error.insufficientFunds',
+  INVALID_STAKE_ACTION: 'gerovault.spend.error.invalidStakeAction',
   NOTHING_TO_REVOKE: 'gerovault.spend.error.nothingToRevoke',
   FEE_TOO_HIGH: 'gerovault.spend.error.feeTooHigh',
   PARAMS_UNAVAILABLE: 'gerovault.spend.error.paramsUnavailable',
@@ -88,6 +89,7 @@ const REFUSAL_KEYS: Partial<Record<SpendRefusalCode, string>> = {
   input_unresolved: 'gerovault.spend.refusal.inputUnresolved',
   input_not_vault: 'gerovault.spend.refusal.inputNotVault',
   not_a_plain_spend: 'gerovault.spend.refusal.notAPlainSpend',
+  stake_other_credential: 'gerovault.spend.refusal.stakeOtherCredential',
   vault_output_datum: 'gerovault.spend.refusal.vaultOutputDatum',
   vault_output_script: 'gerovault.spend.refusal.vaultOutputScript',
   no_expiry: 'gerovault.spend.refusal.noExpiry',
@@ -130,6 +132,7 @@ const WITNESS_KEYS: Readonly<Record<WitnessRefusalReason, string>> = {
   key_not_in_script: 'gerovault.spend.witness.keyNotInScript',
   key_not_signer: 'gerovault.spend.witness.keyNotSigner',
   not_needed: 'gerovault.spend.witness.notNeeded',
+  stake_missing: 'gerovault.spend.witness.stakeMissing',
   bad_signature: 'gerovault.spend.witness.badSignature',
 };
 

@@ -52,12 +52,14 @@ export async function signWithRootKey(
   ownIndex: number,
   expectedCredential: string,
   txId: string,
+  /** `ROLE.PAYMENT` (`0/i`), or `ROLE.STAKE` (`2/i`) for a transaction acting on the vault's stake credential. */
+  role: typeof ROLE.PAYMENT | typeof ROLE.STAKE = ROLE.PAYMENT,
 ): Promise<VaultVkeyWitness> {
   if (!TX_ID.test(txId)) spendError('KEY_MISMATCH', 'A transaction id is 32 bytes of lowercase hex');
   if (!Number.isInteger(ownIndex) || ownIndex < 0 || ownIndex >= HARDENED) spendError('KEY_MISMATCH', 'Not a vault index');
   await ready();
   const root = Bip32PrivateKey.fromBytes(rootKeyBytes);
-  const path = [HARDENED + CIP1854_PURPOSE, HARDENED + CARDANO_COIN_TYPE, HARDENED + CIP146_ACCOUNT, ROLE.PAYMENT, ownIndex];
+  const path = [HARDENED + CIP1854_PURPOSE, HARDENED + CARDANO_COIN_TYPE, HARDENED + CIP146_ACCOUNT, role, ownIndex];
   return withDerivedKey(root, path, bip32 => {
     const key = bip32.toRawKey();
     try {
