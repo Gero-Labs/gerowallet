@@ -382,8 +382,9 @@ describe('useNativeSwapSigner', () => {
 
     it('reports a refusal over Bluetooth at once, and frees the Ledger once the slow connect settles', async () => {
       walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      const link = { id: 'this attempt' };
       let connected: () => void = () => {};
-      vi.mocked(ledger.connectViaBT).mockReturnValueOnce(new Promise((r) => { connected = () => r({} as never); }));
+      vi.mocked(ledger.connectViaBT).mockReturnValueOnce(new Promise((r) => { connected = () => r(link as never); }));
       vi.mocked(ledger.releaseTransport).mockClear();
       vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => withFee(1_200_000n, minswapV2Datum(THIEF)) } as never);
       const signer = useNativeSwapSigner({
@@ -399,7 +400,8 @@ describe('useNativeSwapSigner', () => {
 
       connected();
       await new Promise((r) => setTimeout(r, 0));
-      expect(ledger.releaseTransport).toHaveBeenCalledTimes(1);
+      // Only this attempt's connection, so a retry's newer one is left alone.
+      expect(ledger.releaseTransport).toHaveBeenCalledWith(link);
     });
 
     it('reports an unreachable Ledger with a message to act on, once the order passes its checks', async () => {

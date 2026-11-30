@@ -11,6 +11,7 @@ import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { createKeystoneSignRequest, keystoneTxWitnessSet } from '@/shared/utils/keystone';
 import networks from '@/utils/networks';
 import i18n from '@/plugins/i18n';
+import type Transport from '@ledgerhq/hw-transport';
 
 /**
  * Signs exact transaction bytes on the logged wallet's hardware device and returns the
@@ -184,22 +185,25 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
    * checks the transaction before signing calls this first: Chrome shows its device picker
    * (needed when it forgot the Ledger) only within a few seconds of a click, so the device is
    * reached before the checks' round trips. Signs nothing. Other wallets need no connection.
-   * A failure is thrown as a DeviceConnectError.
+   * A failure is thrown as a DeviceConnectError. Resolves to the connection, for `release`,
+   * or null for a wallet that needs none.
    */
-  async function connect(): Promise<void> {
-    if (walletStore.loggedWallet?.type !== WalletType.Ledger) return;
+  async function connect(): Promise<Transport | null> {
+    if (walletStore.loggedWallet?.type !== WalletType.Ledger) return null;
     try {
-      if (opts.getIsBT?.() ?? false) await ledgerUtils.connectViaBT();
-      else await ledgerUtils.connectViaUSB();
+      return (opts.getIsBT?.() ?? false) ? await ledgerUtils.connectViaBT() : await ledgerUtils.connectViaUSB();
     } catch (e) {
       throw deviceConnectError(e);
     }
   }
 
-  /** Close the logged Ledger's connection unless a signature is using it. Other wallets hold none. */
-  async function release(): Promise<void> {
+  /**
+   * Close the logged Ledger's connection unless a signature is using it. Given the connection
+   * `connect` opened, closes only that one, never a newer one. Other wallets hold none.
+   */
+  async function release(only?: Transport | null): Promise<void> {
     if (walletStore.loggedWallet?.type !== WalletType.Ledger) return;
-    await ledgerUtils.releaseTransport();
+    await ledgerUtils.releaseTransport(only ?? undefined);
   }
 
   /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */

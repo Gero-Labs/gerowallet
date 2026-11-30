@@ -12,6 +12,8 @@ const webusb = vi.hoisted(() => ({
   create: vi.fn(),
 }));
 vi.mock('@ledgerhq/hw-transport-webusb', () => ({ default: webusb }));
+const ble = vi.hoisted(() => ({ isSupported: vi.fn(), create: vi.fn() }));
+vi.mock('@ledgerhq/hw-transport-web-ble', () => ({ default: ble }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { setText: vi.fn(), setLoading: vi.fn() } }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess: vi.fn() } }));
 
@@ -37,6 +39,8 @@ beforeEach(() => {
   webusb.openConnected.mockReset();
   webusb.request.mockReset();
   webusb.create.mockReset();
+  ble.isSupported.mockReset().mockResolvedValue(true);
+  ble.create.mockReset();
   ledger.setActiveTransport(null as never, null as never);
 });
 
@@ -164,6 +168,37 @@ describe('ledger.connectViaUSB', () => {
     await ledger.whileInUse(() => ledger.connectViaUSB());
     expect(bluetooth.close).toHaveBeenCalledTimes(1);
     expect(ledger._transport).toBe(usb);
+  });
+
+  it('frees the connection a caller names only while it is still the open one', async () => {
+    const first = fakeTransport();
+    const second = fakeTransport();
+    webusb.openConnected.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    await ledger.connectViaUSB();
+    await ledger.closeTransport();
+    await ledger.connectViaUSB();
+
+    await ledger.releaseTransport(first as never);
+    expect(second.close).not.toHaveBeenCalled();
+    expect(ledger._transport).toBe(second);
+
+    await ledger.releaseTransport(second as never);
+    expect(second.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares a Bluetooth connect in progress, so two callers open one link', async () => {
+    const transport = fakeTransport();
+    let link: (t: unknown) => void = () => {};
+    ble.create.mockReturnValue(new Promise((r) => { link = r; }));
+
+    const early = ledger.connectViaBT();
+    const signing = ledger.connectViaBT();
+    await new Promise((r) => setTimeout(r, 0));
+    link(transport);
+
+    await expect(early).resolves.toBe(transport);
+    await expect(signing).resolves.toBe(transport);
+    expect(ble.create).toHaveBeenCalledTimes(1);
   });
 
   it('lets only a transport\'s own disconnect clear it', async () => {

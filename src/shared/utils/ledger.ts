@@ -56,6 +56,8 @@ export default {
   _transportClose: null,
   /** A USB connect in progress: a second caller waits for it instead of opening a second picker. */
   _usbConnecting: null as Promise<Transport> | null,
+  /** A Bluetooth connect in progress, shared the same way: two connects would open two GATT links. */
+  _btConnecting: null as Promise<Transport> | null,
   /** Device calls in progress (a signature waiting on the device): releaseTransport leaves the connection open. */
   _inUse: 0,
   _ledger: null,
@@ -196,22 +198,28 @@ export default {
       // signature switching transports is the one using the device.
       if (this._transport) await this.closeTransport();
 
-      console.log('[LEDGER-BT] Creating new Bluetooth transport...');
-      try {
-        const transport: Transport = await BluetoothTransport.create(12e3);
-        console.log('[LEDGER-BT] Bluetooth transport created successfully:', transport);
+      if (this._btConnecting) return this._btConnecting;
+      this._btConnecting = (async (): Promise<Transport> => {
+        console.log('[LEDGER-BT] Creating new Bluetooth transport...');
+        try {
+          const transport: Transport = await BluetoothTransport.create(12e3);
+          console.log('[LEDGER-BT] Bluetooth transport created successfully:', transport);
 
-        transport.on('disconnect', () => {
-          console.log('[LEDGER-BT] Bluetooth transport disconnected');
-          if (this._transport === transport) this.setActiveTransport(null, null);
-        });
+          transport.on('disconnect', () => {
+            console.log('[LEDGER-BT] Bluetooth transport disconnected');
+            if (this._transport === transport) this.setActiveTransport(null, null);
+          });
 
-        this.setActiveTransport(transport, 'WebBLE');
-        return transport;
-      } catch (error) {
-        console.error('[LEDGER-BT] Bluetooth transport creation failed:', error);
-        throw error;
-      }
+          this.setActiveTransport(transport, 'WebBLE');
+          return transport;
+        } catch (error) {
+          console.error('[LEDGER-BT] Bluetooth transport creation failed:', error);
+          throw error;
+        }
+      })().finally(() => {
+        this._btConnecting = null;
+      });
+      return this._btConnecting;
       } else {
         throw new Error(i18n.t('wallet.ledgerBluetoothNotSupported') as string);
       }
@@ -219,11 +227,14 @@ export default {
   /**
    * Close the open connection, if any, so the Ledger is free for Ledger Live or another
    * wallet. The next connect waits for the close and reopens it (without the device picker
-   * when Chrome still permits the Ledger).
+   * when Chrome still permits the Ledger). With `only`, closes it only when it is still that
+   * connection.
    */
-  async releaseTransport(): Promise<void> {
+  async releaseTransport(only?: Transport): Promise<void> {
     // A signature still waiting on the device keeps its connection.
     if (this._inUse > 0) return;
+    // A caller freeing the connection it opened leaves a newer one (a retry's) alone.
+    if (only && this._transport !== only) return;
     await this.closeTransport();
   },
   /** Close the open connection whoever is using it. releaseTransport is the guarded one. */

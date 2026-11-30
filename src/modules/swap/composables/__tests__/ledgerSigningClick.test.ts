@@ -138,8 +138,9 @@ describe('createLedgerSigningClick', () => {
   });
 
   it('closes an untaken Ledger when the widget goes away, after a picker still open is answered', async () => {
+    const picked = { id: 'picked' };
     let pick: () => void = () => {};
-    connectViaUSB.mockReturnValue(new Promise<void>((r) => { pick = r; }));
+    connectViaUSB.mockReturnValue(new Promise((r) => { pick = () => r(picked); }));
     const controller = createLedgerSigningClick();
     widget(controller, 'gs-swap-btn').click();
     controller.release();
@@ -147,7 +148,26 @@ describe('createLedgerSigningClick', () => {
     expect(releaseTransport).not.toHaveBeenCalled();
     pick();
     await new Promise((r) => setTimeout(r, 0));
+    expect(releaseTransport).toHaveBeenCalledWith(picked);
+  });
+
+  it('frees only the connection its own click opened, never a newer click\'s', async () => {
+    const first = { id: 'first' };
+    const second = { id: 'second' };
+    let pickFirst: () => void = () => {};
+    connectViaUSB
+      .mockReturnValueOnce(new Promise((r) => { pickFirst = () => r(first); }))
+      .mockResolvedValueOnce(second);
+    const controller = createLedgerSigningClick();
+    const button = widget(controller, 'gs-swap-btn');
+    button.click();
+    controller.release(); // the first click's swap failed while its picker was still open
+    button.click(); // a new click, a new connection
+    pickFirst();
+    await new Promise((r) => setTimeout(r, 0));
     expect(releaseTransport).toHaveBeenCalledTimes(1);
+    expect(releaseTransport).toHaveBeenCalledWith(first);
+    await expect(controller.take()).resolves.toBeNull();
   });
 
   it('does not close anything after a failed connect', async () => {

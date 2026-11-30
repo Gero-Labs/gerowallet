@@ -255,15 +255,20 @@ export function useNativeSwapSigner(opts: NativeSwapSignerOptions) {
     // even when the Ledger could not be reached. Opening the device signs nothing.
     const clicked = opts.takeDeviceConnect?.() ?? null;
     const viaBluetooth = clicked === null && (opts.getIsBT?.() ?? false);
+    let opened: Awaited<ReturnType<typeof hardware.connect>> = null;
     const connecting: Promise<Error | null> = clicked
-      ?? hardware.connect().then(() => null, (e: unknown) => (e instanceof Error ? e : new Error(String(e))));
+      ?? hardware.connect().then(
+        (transport) => { opened = transport; return null; },
+        (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+      );
     try {
       await assertWithinBound(unsignedTxCbor, bound ?? (await opts.getSpendBound?.()) ?? DEFAULT_ORDER_SPEND_BOUND);
     } catch (e) {
       if (viaBluetooth) {
         // A Bluetooth connect can take up to 12 s to give up on a Ledger that is off: report
-        // the refusal now and free the Ledger once the connect settles.
-        void connecting.then((failed) => (failed ? undefined : hardware.release()));
+        // the refusal now and free the Ledger once the connect settles: only the connection
+        // this attempt opened, never one a retry has opened since.
+        void connecting.then((failed) => (failed ? undefined : hardware.release(opened)));
       } else {
         // Settle the connect first (a USB device picker may still be open), so a host that
         // frees the Ledger on a refusal frees the one the user picks too.

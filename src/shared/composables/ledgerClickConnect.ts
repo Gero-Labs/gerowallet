@@ -23,6 +23,7 @@ import ledgerUtils from '@/shared/utils/ledger';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { deviceConnectError } from '@/shared/composables/useHardwareTxSigner';
+import type Transport from '@ledgerhq/hw-transport';
 
 /**
  * How long a click's connection waits for its signature before it is closed. A build takes
@@ -37,9 +38,14 @@ function isUsbOnlyLedger(): boolean {
   return wallet?.type === WalletType.Ledger && !wallet.btSupported;
 }
 
+/** One click's connect: its outcome (null when the Ledger opened) and the connection it opened. */
+interface ClickConnect {
+  outcome: Promise<Error | null>;
+  opened: Transport | null;
+}
+
 export function createLedgerClickConnect() {
-  /** This click's connect, settled: null when the Ledger opened, the DeviceConnectError when not. */
-  let pending: Promise<Error | null> | null = null;
+  let pending: ClickConnect | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   function clearTimer(): void {
@@ -47,14 +53,17 @@ export function createLedgerClickConnect() {
     timer = null;
   }
 
-  /** Close the connection a click opened and no signature took. */
+  /** Close the connection a click opened and no signature took, and no other. */
   function release(): void {
-    const opened = pending;
+    const click = pending;
     pending = null;
     clearTimer();
-    if (!opened) return;
+    if (!click) return;
     // After a picker still open has been answered, so the Ledger picked is closed too.
-    void opened.then((failed) => (failed ? undefined : ledgerUtils.releaseTransport()));
+    void click.outcome.then((failed) => {
+      if (failed || !click.opened) return undefined;
+      return ledgerUtils.releaseTransport(click.opened);
+    });
   }
 
   /**
@@ -64,18 +73,23 @@ export function createLedgerClickConnect() {
   function start(): void {
     if (!isUsbOnlyLedger()) return;
     clearTimer();
+    const click: ClickConnect = { outcome: Promise.resolve(null), opened: null };
     // Settled here, never rejected: the click does not wait for the device and leaves no
     // unhandled rejection; the signature reports the failure.
-    pending = ledgerUtils.connectViaUSB().then(() => null, (e: unknown) => deviceConnectError(e));
+    click.outcome = ledgerUtils.connectViaUSB().then(
+      (transport) => { click.opened = transport; return null; },
+      (e: unknown) => deviceConnectError(e),
+    );
+    pending = click;
     timer = setTimeout(release, UNCLAIMED_MS);
   }
 
   /** The signature's share: this click's outcome, once, or null when no click started one. */
   function take(): Promise<Error | null> | null {
-    const opened = pending;
+    const click = pending;
     pending = null;
     clearTimer();
-    return opened;
+    return click?.outcome ?? null;
   }
 
   return { start, take, release };

@@ -140,11 +140,15 @@ describe('useHardwareTxSigner', () => {
     const signer = useHardwareTxSigner();
     await signer.release();
     expect(releaseTransport).toHaveBeenCalledTimes(1);
+    const link = { id: 'opened' };
+    await signer.release(link as never);
+    expect(releaseTransport).toHaveBeenLastCalledWith(link);
+    releaseTransport.mockClear();
     for (const type of ['Normal', 'Trezor', 'Keystone']) {
       walletState.loggedWallet = { type, chain: 'Cardano', network: 'Preprod' };
       await signer.release();
     }
-    expect(releaseTransport).toHaveBeenCalledTimes(1);
+    expect(releaseTransport).not.toHaveBeenCalled();
   });
 
   it('passes a closed Bluetooth picker through as the cancel it is', async () => {
