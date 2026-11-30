@@ -13,9 +13,11 @@ import { VECTOR_REVISED_AT, removalBy } from '@/shared/gerovault/__fixtures__/ma
 import {
   cancelFrameOf,
   encodeFrame,
+  envelopeKeyOfFirstManifest,
   newProposalFrames,
   roomContext,
   roomOfFirstManifest,
+  sealEnvelope,
   signFrame,
   signFrameOf,
   submittedFrameOf,
@@ -27,7 +29,8 @@ import {
 import { fixedBytes, fixedRandom, roomDevice, testRoom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
 import { RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
-import { PROPOSAL_PREFIX, ROOM_PREFIX } from './proposalRecords';
+import { CHUNK_PREFIX, PROPOSAL_PREFIX, ROOM_PREFIX } from './proposalRecords';
+import type { RoomTransport } from './proposalApi';
 import { MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, ProposalServiceError, type ProposalDetail } from './proposalService';
 
 let clock = TIP_MS + 60_000;
@@ -88,7 +91,9 @@ async function signIn(d: HarnessDevice, room: TestRoom, proposalId: string, pass
 function frameBy(room: TestRoom, device: RoomDevice, proposalId: string, make: (origin: FrameOrigin) => UnsignedFrame, ctx = room.ctx): { kind: string; proposalId: string; frame: string; signed: Frame } {
   const origin: FrameOrigin = { network: ctx.network, vaultId: ctx.vaultId, manifestHash: ctx.manifestHash, proposalId: Uint8Array.from(Buffer.from(proposalId, 'hex')), from: device.deviceId };
   const signed = signFrame(make(origin), device.sign);
-  return { kind: signed.type, proposalId, frame: toBase64Url(encodeFrame(signed)), signed };
+  // Sealed for the room as every client posts it (envelope.ts); what it carries is the test's frame.
+  const sealed = sealEnvelope(encodeFrame(signed), envelopeKeyOfFirstManifest(room.manifest), roomIdOf(room), crypto.getRandomValues(new Uint8Array(24)));
+  return { kind: signed.type, proposalId, frame: toBase64Url(sealed), signed };
 }
 
 function contentKeyOf(d: HarnessDevice, room: TestRoom, proposalId: string): Uint8Array {
@@ -798,5 +803,73 @@ describe('bounds', () => {
     await dana.service.sync(ids(dana, two));
     expect(cursor().cursor).toBe(MAX_PAGES_PER_PULL + 8);
     expect(cursor().syncedAt).toBe(clock);
+  });
+});
+
+describe('a worker stopped part way (review findings)', () => {
+  /** A promise that never settles: the worker stopped at this await. */
+  const stop = () => new Promise<never>(() => undefined);
+  async function until(condition: () => boolean, what: string): Promise<void> {
+    for (let i = 0; i < 5000; i++) {
+      if (condition()) return;
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    throw new Error(`never: ${what}`);
+  }
+
+  it('resumes an upload from the next frame, posting none twice', async () => {
+    // The worker stops while gero-sync takes the proposer's own signature, after the freeze and
+    // every chunk were taken; a restart goes on from there.
+    const original = rooms.transport.bind(rooms);
+    let stopAtSign = true;
+    let stopped = false;
+    rooms.transport = device => {
+      const t = original(device);
+      return {
+        send: (method, path, body) => {
+          if (!(stopAtSign && method === 'POST' && (body as { kind?: string } | undefined)?.kind === 'sign')) return t.send(method, path, body);
+          stopped = true;
+          return stop();
+        },
+      } as RoomTransport;
+    };
+    const [adam] = await devices(three);
+    void proposeBy(adam, three, big3);
+    const items = () => rooms.rooms.get(roomIdOf(three))?.items ?? [];
+    await until(() => stopped, 'the upload reached the signature');
+    const chunks = items().filter(i => i.kind === 'chunk').length;
+    expect(chunks).toBeGreaterThan(1);
+
+    stopAtSign = false;
+    adam.restart();
+    await adam.service.sync(ids(adam, three));
+    const kinds = items().map(i => i.kind);
+    expect(kinds.filter(k => k === 'freeze')).toHaveLength(1);
+    expect(kinds.filter(k => k === 'chunk')).toHaveLength(chunks);
+    expect(kinds.filter(k => k === 'sign')).toHaveLength(1);
+  });
+
+  it('keeps a downloaded proposal readable when it stops right after its chunks were let go', async () => {
+    const [adam, dana] = await devices(three);
+    await proposeBy(adam, three, big3);
+    // Dana's worker stops at the first proposal write that follows her device deleting the chunks.
+    const kv = dana.kv;
+    const { remove, set } = kv;
+    let chunksGone = false;
+    kv.remove = async key => {
+      await remove(key);
+      if (key.startsWith(CHUNK_PREFIX)) chunksGone = true;
+    };
+    kv.set = async (key, value) => (chunksGone && key.startsWith(PROPOSAL_PREFIX) ? stop() : set(key, value));
+    void dana.service.sync(ids(dana, three));
+    await until(() => chunksGone, 'the chunks were let go');
+    kv.remove = remove;
+    kv.set = set;
+
+    dana.restart();
+    const [p] = (await dana.service.sync(ids(dana, three))).proposals;
+    expect(p).toMatchObject({ status: 'open', txId: big3.bundle.txId });
+    const detail = await dana.service.get({ ...ids(dana, three), proposalId: p.proposalId });
+    expect(detail.bundleText).toBe(big3.text);
   });
 });

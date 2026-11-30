@@ -91,6 +91,7 @@ export type InviteErrorCode =
   | 'INVALID_NAME'
   | 'LOCKED'
   | 'WRONG_PASSWORD'
+  | 'THROTTLED'
   | 'WALLET_LOCKED'
   | 'NOT_SUPPORTED'
   | 'WRONG_NETWORK'
@@ -324,6 +325,7 @@ function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
   if (error instanceof InviteServiceError) throw error;
   if (error instanceof OwnAccountKeyError) {
     if (error.code === 'wrong-password' || error.code === 'cancelled') return fail('WRONG_PASSWORD');
+    if (error.code === 'throttled') return fail('THROTTLED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);
     if (error.code === 'locked') return fail('WALLET_LOCKED');
     if (error.code === 'not-found') return fail('NOT_FOUND');
     return fail('NOT_SUPPORTED');

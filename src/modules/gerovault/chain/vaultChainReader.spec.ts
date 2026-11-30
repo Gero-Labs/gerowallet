@@ -232,3 +232,23 @@ describe('the transaction lookup behind the reader', () => {
     expect((await ask(notFoundTolerantFetch(impl), ['aa'.repeat(32), 'cc'.repeat(32)])).status).toBe(503);
   });
 });
+
+describe('vault chain reader: whole answers (review findings)', () => {
+  it('fails a UTxO read with a row it cannot read, rather than answer a smaller set', async () => {
+    const bad = { ...row(2), value: 'not lovelace' };
+    await expect(createVaultChainReader('preprod', { http: httpAnswering([row(1), bad]) }).utxos(VAULT)).rejects.toThrow(/cannot read/);
+  });
+
+  it('tells how many rows a history page held, though entries are merged by transaction', async () => {
+    // One transaction with an input and an output at the vault is two rows: a full page of three rows makes two entries.
+    const http = httpAnswering([
+      { txHash: 'aa'.repeat(32), blockHeight: 120, blockTime: 1_800_000_000, output: true },
+      { txHash: 'aa'.repeat(32), blockHeight: 120, blockTime: 1_800_000_000 },
+      { txHash: 'bb'.repeat(32), blockHeight: 119, blockTime: 1_799_999_000 },
+    ]);
+    const onPage = vi.fn();
+    const history = await createVaultChainReader('preprod', { http }).history(VAULT, { pageSize: 3, onPage });
+    expect(history).toHaveLength(2);
+    expect(onPage).toHaveBeenCalledWith(3);
+  });
+});

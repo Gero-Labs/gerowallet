@@ -9,7 +9,7 @@
  *
  * Runs in the background worker only.
  */
-import { FRAME_TYPES, MAX_FRAME_BYTES, type FrameType } from '@/shared/gerovault/proposals/constants';
+import { FRAME_TYPES, MAX_ENVELOPE_BYTES, type FrameType } from '@/shared/gerovault/proposals/constants';
 
 export type RoomMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
 
@@ -76,7 +76,7 @@ const HEX16 = /^[0-9a-f]{32}$/;
 const HEX32 = /^[0-9a-f]{64}$/;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 /** A frame's 65,536 bytes as base64url characters. */
-const MAX_FRAME_CHARS = Math.ceil((MAX_FRAME_BYTES * 4) / 3);
+const MAX_FRAME_CHARS = Math.ceil((MAX_ENVELOPE_BYTES * 4) / 3);
 /** A page holds at most 100 items; anything past that is not read. */
 const MAX_PAGE_ITEMS = 100;
 const MAX_ROOMS = 200;

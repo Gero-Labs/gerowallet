@@ -28,13 +28,17 @@ import { withDerivedKey } from '@/modules/gerovault/keyWipe';
  * - `unavailable`: the background has no handler for this request in this build.
  * - `cancelled`: the PassKey prompt was dismissed.
  */
-export type OwnAccountKeyErrorCode = 'not-found' | 'not-supported' | 'wrong-password' | 'locked' | 'unavailable' | 'cancelled';
+export type OwnAccountKeyErrorCode = 'not-found' | 'not-supported' | 'wrong-password' | 'throttled' | 'locked' | 'unavailable' | 'cancelled';
 
-const CODES: readonly string[] = ['not-found', 'not-supported', 'wrong-password', 'locked', 'unavailable', 'cancelled'];
+const CODES: readonly string[] = ['not-found', 'not-supported', 'wrong-password', 'throttled', 'locked', 'unavailable', 'cancelled'];
 
 export class OwnAccountKeyError extends Error {
-  constructor(readonly code: OwnAccountKeyErrorCode) {
+  /** For `throttled`: how long the wallet's unlock back-off still refuses, in milliseconds. */
+  readonly retryAfterMs?: number;
+
+  constructor(readonly code: OwnAccountKeyErrorCode, retryAfterMs?: number) {
     super(`Could not derive the vault account key: ${code}`);
+    if (code === 'throttled' && typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) this.retryAfterMs = retryAfterMs;
     this.name = 'OwnAccountKeyError';
   }
 }
@@ -82,6 +86,45 @@ export interface DeriveMultisigAccountKeyDeps {
   sessionRootKey(walletId: number): Uint8Array | undefined;
   /** The single reader for a stored root key (decryptPrivateKey); throws on a wrong password. */
   decryptRootKey(encryptedPrivateKey: string, password: string): Uint8Array;
+  /**
+   * The wallet's unlock back-off (`withUnlockThrottle`), keyed by the record that holds the secret:
+   * a wrong password counts toward it, and during a wait it throws `UnlockThrottledError` before
+   * anything is decrypted. The background always passes it.
+   */
+  throttle?<T>(walletId: number, attempt: () => Promise<T>, outcome: { rejected: (result: T) => boolean }): Promise<T>;
+}
+
+/**
+ * Opens a password wallet's stored root key behind the wallet's unlock back-off, the same one the
+ * unlock screen and vault signing use. Throws `OwnAccountKeyError`: `wrong-password`, or
+ * `throttled` (with `retryAfterMs`) while the back-off refuses. The caller wipes the bytes.
+ */
+export async function openStoredRootKey(
+  wallet: Pick<Wallet, 'id' | 'encryptedPrivateKey'>,
+  password: unknown,
+  deps: Pick<DeriveMultisigAccountKeyDeps, 'decryptRootKey' | 'throttle'>,
+): Promise<Uint8Array> {
+  if (!wallet.encryptedPrivateKey) throw new OwnAccountKeyError('not-supported');
+  if (typeof password !== 'string' || !password) throw new OwnAccountKeyError('wrong-password');
+  const encrypted = wallet.encryptedPrivateKey;
+  const attempt = async (): Promise<Uint8Array | null> => {
+    try {
+      return deps.decryptRootKey(encrypted, password);
+    } catch {
+      return null;
+    }
+  };
+  let opened: Uint8Array | null;
+  try {
+    opened = deps.throttle ? await deps.throttle(wallet.id as number, attempt, { rejected: result => result === null }) : await attempt();
+  } catch (error) {
+    // `UnlockThrottledError` lives with the worker's guards; matched by shape so pages can import this file.
+    const e = error as { name?: unknown; retryAfterMs?: unknown } | null;
+    if (e?.name === 'UnlockThrottledError') throw new OwnAccountKeyError('throttled', typeof e.retryAfterMs === 'number' ? e.retryAfterMs : undefined);
+    throw error;
+  }
+  if (!opened) throw new OwnAccountKeyError('wrong-password');
+  return opened;
 }
 
 /**
@@ -104,13 +147,7 @@ export async function deriveMultisigAccountKeyFlow(
     if (!cached) throw new OwnAccountKeyError('locked');
     rootKeyBytes = Uint8Array.from(cached);
   } else if (wallet.encryptionMethod !== 'prf' && wallet.encryptedPrivateKey) {
-    if (typeof input.password !== 'string' || !input.password) throw new OwnAccountKeyError('wrong-password');
-    let decrypted: Uint8Array;
-    try {
-      decrypted = deps.decryptRootKey(wallet.encryptedPrivateKey, input.password);
-    } catch {
-      throw new OwnAccountKeyError('wrong-password');
-    }
+    const decrypted = await openStoredRootKey(wallet, input.password, deps);
     rootKeyBytes = Uint8Array.from(decrypted);
     decrypted.fill(0);
   } else {

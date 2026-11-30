@@ -30,7 +30,22 @@ type StoreSubscribeMessage = {
   storeName: string;
 };
 
-type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMessage;
+/** The worker's answer to a subscription. */
+type StoreSubscribedMessage = {
+  type: 'STORE_SUBSCRIBED';
+  storeName: string;
+};
+
+type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMessage | StoreSubscribedMessage;
+
+/**
+ * How long a page waits, after subscribing, for anything at all on its port. The worker answers every
+ * subscription at once. Its port listeners are added after the worker bundle's first top-level await,
+ * so a page that connects while the worker is still starting can get a port that never reaches them:
+ * it is not closed, and nothing ever arrives on it. Without this the page then never received another
+ * store update until it was reloaded (seen on preprod: a vault screen that stopped following blocks).
+ */
+export const SUBSCRIBE_ACK_MS = 4000;
 
 type ChunkBuffer = {
   storeName: string;
@@ -41,7 +56,7 @@ type ChunkBuffer = {
 
 type StoreSubscriber = (updates: Record<string, unknown>) => void;
 
-class StoreMessagingService {
+export class StoreMessagingService {
   private port: chrome.runtime.Port | null = null;
   private subscribers = new Map<string, Set<StoreSubscriber>>();
   private subscribedStores = new Set<string>(); // Track which stores we're subscribed to
@@ -51,6 +66,9 @@ class StoreMessagingService {
   private reconnectTimeouts = new Set<NodeJS.Timeout>(); // Track reconnect timeouts
   private chunkBuffers = new Map<string, ChunkBuffer>();
   private destroyed = false;
+  /** Ports something arrived on: the worker's handler has them. */
+  private heard = new WeakSet<chrome.runtime.Port>();
+  private ackTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     // Auto-initialize on construction - don't await to avoid blocking
@@ -101,6 +119,7 @@ class StoreMessagingService {
 
         // Handle incoming messages
         port.onMessage.addListener((message: Message) => {
+          this.heard.add(port);
           if (this.port === port && !this.destroyed) this.handleMessage(message);
         });
 
@@ -276,6 +295,7 @@ class StoreMessagingService {
     if (this.port) {
       try {
         this.port.postMessage(message);
+        if (message.type === 'STORE_SUBSCRIBE') this.expectAnswer(this.port);
       } catch (error) {
         console.error('Failed to send message through port:', error);
         // Attempt to reconnect
@@ -283,6 +303,27 @@ class StoreMessagingService {
         this.scheduleReconnect();
       }
     }
+  }
+
+  /**
+   * After a subscription: if nothing arrives on `port` within `SUBSCRIBE_ACK_MS`, the port never
+   * reached the worker's handler. It is dropped and the page connects again.
+   */
+  private expectAnswer(port: chrome.runtime.Port): void {
+    if (this.heard.has(port) || this.ackTimer) return;
+    this.ackTimer = setTimeout(() => {
+      this.ackTimer = null;
+      if (this.destroyed || this.port !== port || this.heard.has(port)) return;
+      debugLog('📡 Store messaging port never answered; connecting again');
+      this.port = null;
+      this.chunkBuffers.clear();
+      try {
+        port.disconnect();
+      } catch {
+        // Already gone.
+      }
+      this.scheduleReconnect();
+    }, SUBSCRIBE_ACK_MS);
   }
 
   /**
@@ -310,6 +351,8 @@ class StoreMessagingService {
     // Clear all reconnect timeouts
     this.reconnectTimeouts.forEach(timeoutId => clearTimeout(timeoutId));
     this.reconnectTimeouts.clear();
+    if (this.ackTimer) clearTimeout(this.ackTimer);
+    this.ackTimer = null;
 
     // Disconnect port if connected
     if (this.port) {

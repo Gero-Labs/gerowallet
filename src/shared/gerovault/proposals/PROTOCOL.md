@@ -90,7 +90,29 @@ Frame = {
 frameDigest = BLAKE2b-256("gero-vault/v1|frame|" || canonicalCBOR(Frame without sig))
 ```
 
-`sig` is over `frameDigest`. One frame per item; a frame is at most 65,536 bytes.
+`sig` is over `frameDigest`. One frame per item, sealed in its envelope (4.0); a frame is at
+most 65,472 bytes, so its envelope fits gero-sync's 65,536.
+
+### 4.0 Envelope (decided 30 Nov 2026, review of #1800)
+
+gero-sync never receives a frame as it is: every item's `frame` is an **envelope**, sealed under a
+key only the owners' devices compute. Without it the frame's readable fields (`network`, `vaultId`,
+`manifestHash`, `from`, and in a `freeze` every recipient device id) were stored by the relay as
+sent, which tied its records to one vault on chain, and `manifestHash` of a first manifest is all
+the room token needs (section 3).
+
+```
+envelopeKey = BLAKE2b-256("gero-vault/v1|room-envelope|" || manifestHash(first accepted manifest))
+Envelope    = { v: 2, n: bstr 24, ct: bstr }            ; canonical CBOR, at most 65,536 bytes
+ct          = XChaCha20-Poly1305(envelopeKey, n, "gero-vault/v1|envelope|" || roomId, Frame)
+```
+
+`n` is 24 random bytes per envelope; `roomId` is the room's 16 bytes. The room token is the same
+hash under another tag and gero-sync reads it when a device joins: it does not give this key. A
+receiver opens the envelope before anything else (`BAD_FRAME`/`DECRYPT_FAILED`, detail `envelope`),
+then reads and checks the frame inside exactly as below. What travels beside it (`proposalId`,
+`kind`) stays a routing hint, refused when it disagrees with the frame (4.5). Reference:
+`envelope.ts`.
 
 ### 4.1 Encryption
 
@@ -224,7 +246,7 @@ The caller's rooms: `{ rooms: [{ roomId, lastSeq, createdAt }], serverTime }`. A
 Members only (`not_found` otherwise). Body
 `{ "proposalId": hex16, "kind": "freeze"|"chunk"|"sign"|"reject"|"submitted"|"cancel", "frame": base64url }`.
 The server checks shapes and sizes only (frame 1 .. 65,536 bytes decoded); it never decodes the
-frame. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `chunk`, 64 `sign`,
+frame, which is an envelope (4.0) it cannot open. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `chunk`, 64 `sign`,
 64 `reject`, 8 `submitted`, 8 `cancel` (`limit_exceeded`, `details.limit = "<kind>PerProposal"`).
 201 `{ seq, serverTime }`; `seq` grows by one per room. Then a push (5.6) to every other member.
 
@@ -264,7 +286,8 @@ proposal").
 ### 5.8 What gero-sync sees
 
 Which relay devices share a room, when items arrive, their kinds and sizes, and how many owners
-sign. Never the vault id, a manifest, a key, an address, an amount or a memo. It can drop, delay,
+sign. Never the vault id, a manifest or its hash, a device id of the vault, a key, an address, an
+amount or a memo: those are inside the envelope (4.0). It can drop, delay,
 reorder or repeat items: a missing chunk leaves a proposal incomplete, a missing sign leaves it
 collecting, a repeat is ignored by nonce. It cannot forge a frame (device signatures), read one
 (wraps), move one to another vault or proposal (AAD binds vault, proposal, type and seq), or make a

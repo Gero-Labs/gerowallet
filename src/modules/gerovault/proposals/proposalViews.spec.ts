@@ -576,11 +576,46 @@ describe('GeroVault proposals, two owners on two devices', () => {
 
     // On chain the funds moved: the first proposal says the revoke spent them, and offers nothing more.
     reader.utxos = vi.fn(async () => []);
+    // The revoke is on chain: the chain serves its transaction (user-approved 30 Nov 2026, review finding M8).
+    const revokeTx = submitted[0];
+    const revokeId = String(Serialization.Transaction.fromCbor(revokeTx as Serialization.TxCBOR).getId());
+    vi.mocked(reader.txCbor).mockImplementation(async (ids: string[]) => new Map(ids.includes(revokeId) ? [[revokeId, revokeTx]] : []));
     await proposalOf(1, original);
     expect(screen().get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.spentBy');
     expect(screen().get('[data-test="proposal-banner"]').text()).toContain('Revoke: December rent');
     expect(screen().find('[data-test="revoke-proposal"]').exists()).toBe(false);
     expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(false);
+  });
+
+  it('names the proposal that spent the funds only once its transaction is on chain, not on a claim', async () => {
+    const adam = await proposeFromSpend('December rent', true);
+    const original = adam.proposalId;
+    await click('[data-test="revoke-proposal"]');
+    await signOnSpend(adam.wrapper, 'right');
+    await adam.wrapper.get('[data-test="send-to-cosigners"]').trigger('click');
+    await settle();
+    const revoke = String(adam.router.currentRoute.value.params['proposalId'] ?? '');
+    adam.wrapper.unmount();
+    const dana = await proposalOf(1, revoke);
+    await signInDialog(RIGHT);
+    await click('[data-test="submit-proposal"]');
+    dana.wrapper.unmount();
+
+    // The funds moved, but the chain does not serve the revoke's transaction: its "sent" is only a claim.
+    reader.utxos = vi.fn(async () => []);
+    await proposalOf(1, original);
+    expect(screen().get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.stale');
+    expect(screen().get('[data-test="proposal-banner"]').text()).not.toContain('Revoke: December rent');
+  });
+
+  it('does not ask the chain about a proposal whose inputs are all still in the vault', async () => {
+    const adam = await proposeFromSpend();
+    adam.wrapper.unmount();
+    const txId = (await devices[0].service.get({ walletId: devices[0].walletId, vaultId: room.id, proposalId: adam.proposalId })).txId as string;
+    vi.mocked(reader.txCbor).mockClear();
+    await tabOf(1);
+    const asked = vi.mocked(reader.txCbor).mock.calls.flatMap(([ids]) => ids);
+    expect(asked).not.toContain(txId);
   });
 
   it('counts a co-owner\'s signature file on a room proposal, and saves this wallet\'s own', async () => {

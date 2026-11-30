@@ -2,11 +2,13 @@
   <section class="vault-address glass-panel" data-test="vault-address">
     <div class="vault-address__head">
       <h2 class="t-label">{{ $t('gerovault.detail.address.title') }}</h2>
-      <GButton tier="tertiary" compact aria-haspopup="dialog" data-test="vault-address-qr-toggle" @click="qrOpen = true">
+      <!-- Paying in (QR, copy) only once deposits are open, as Deposit is; before, the address is shown to check. -->
+      <GButton v-if="receiving" tier="tertiary" compact aria-haspopup="dialog" data-test="vault-address-qr-toggle" @click="qrOpen = true">
         <v-icon size="small" start aria-hidden="true">mdi-qrcode</v-icon>{{ $t('gerovault.detail.address.showQr') }}
       </GButton>
     </div>
-    <ChunkedValue :value="address" bech32 copy :copy-label="$t('gerovault.detail.address.copy')" testid="vault-address-value" />
+    <ChunkedValue :value="address" bech32 :copy="receiving" :copy-label="$t('gerovault.detail.address.copy')" testid="vault-address-value" />
+    <p v-if="!receiving" class="t-caption vault-address__closed" data-test="vault-address-closed">{{ $t('gerovault.detail.address.notOpen') }}</p>
 
     <!-- The QR opens in a dialog, so the summary row never changes height. Mounted only while open,
          as the vault's other dialogs are: a mounted v-dialog adds a router guard to every navigation. -->
@@ -29,7 +31,11 @@ import VaultQr from './VaultQr.vue';
 
 defineOptions({ name: 'VaultAddressPanel' });
 
-defineProps<{ address: string }>();
+withDefaults(defineProps<{
+  address: string;
+  /** Deposits are open (the funding check passed): offer the QR and Copy. */
+  receiving?: boolean;
+}>(), { receiving: true });
 const qrOpen = ref(false);
 </script>
 
@@ -41,6 +47,10 @@ const qrOpen = ref(false);
   padding: var(--g-s-4);
   border-radius: var(--g-r-card);
   min-width: 0;
+}
+.vault-address__closed {
+  margin: 0;
+  color: var(--g-text-2);
 }
 .vault-address__head {
   display: flex;

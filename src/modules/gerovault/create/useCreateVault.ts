@@ -129,6 +129,7 @@ export interface DraftRow extends CosignerDraft {
 function unlockProblemOf(code: InviteClientCode): UnlockProblem {
   switch (code) {
     case 'WRONG_PASSWORD': return 'wrong-password';
+    case 'THROTTLED': return 'throttled';
     case 'WALLET_LOCKED': return 'locked';
     case 'CANCELLED': return 'cancelled';
     case 'NOT_FOUND': return 'not-found';

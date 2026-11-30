@@ -16,6 +16,12 @@ export const HISTORY_PAGE_SIZE = 20;
 
 /** How long after a new block the vault is read again: Nexus indexes the block a little after the tip moves. */
 export const TIP_SETTLE_MS = 3000;
+/**
+ * And once more this long after the block reached the page: Nexus may not have indexed it at the first
+ * read (seen on preprod: the first read 3 s after the tip still answered the old outputs, the new ones
+ * were there 18 to 19 s after the block). Without it the page waited for the next block.
+ */
+export const TIP_RECHECK_MS = 20_000;
 
 export interface VaultChainTarget {
   readonly network: VaultNetwork;
@@ -66,11 +72,12 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
   async function loadHistory(r: VaultChainReader, address: string, signal: AbortSignal, quiet = false): Promise<void> {
     if (!quiet) historyState.value = 'loading';
     try {
-      const rows = await r.history(address, { signal, page: 1, pageSize: HISTORY_PAGE_SIZE });
+      let rowsRead = -1;
+      const rows = await r.history(address, { signal, page: 1, pageSize: HISTORY_PAGE_SIZE, onPage: n => { rowsRead = n; } });
       if (signal.aborted) return;
       history.value = rows;
       historyPage.value = 1;
-      historyMore.value = rows.length >= HISTORY_PAGE_SIZE;
+      historyMore.value = fullPage(rowsRead, rows.length);
       historyState.value = 'ready';
     } catch {
       if (signal.aborted || quiet) return;
@@ -109,6 +116,12 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
     await Promise.all([loadBalance(r, t.address, own.signal, quiet), readHistory ? loadHistory(r, t.address, own.signal, quiet) : Promise.resolve()]);
   }
 
+  /**
+   * Whether a page may have a next one: by the provider's rows when the reader told them (entries are
+   * merged by transaction, so a full page of rows can make fewer entries), else by the entries.
+   */
+  const fullPage = (rowsRead: number, entries: number): boolean => (rowsRead >= 0 ? rowsRead : entries) >= HISTORY_PAGE_SIZE;
+
   /** The next page of history, appended. Entries already shown are not repeated. */
   async function loadMoreHistory(): Promise<void> {
     const t = target.value;
@@ -118,12 +131,13 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
     loadingMore.value = true;
     try {
       const next = historyPage.value + 1;
-      const rows = await r.history(t.address, { signal, page: next, pageSize: HISTORY_PAGE_SIZE });
+      let rowsRead = -1;
+      const rows = await r.history(t.address, { signal, page: next, pageSize: HISTORY_PAGE_SIZE, onPage: n => { rowsRead = n; } });
       if (signal.aborted) return;
       const seen = new Set(history.value.map(h => h.txHash));
       history.value = [...history.value, ...rows.filter(h => !seen.has(h.txHash))];
       historyPage.value = next;
-      historyMore.value = rows.length >= HISTORY_PAGE_SIZE;
+      historyMore.value = fullPage(rowsRead, rows.length);
     } catch {
       if (!signal.aborted) historyMore.value = false;
     } finally {
@@ -133,22 +147,33 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
 
   watch(() => (target.value ? `${target.value.network}|${target.value.address}` : ''), () => void refresh(), { immediate: true });
 
-  // A new block: read again, quietly, once Nexus has had a moment to index it.
+  // A new block: read again, quietly, once Nexus has had a moment to index it, and once more later in
+  // case it had not yet. The next block replaces both.
   const tick = useVaultChainTick();
   let settle: ReturnType<typeof setTimeout> | undefined;
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  const quietRead = () => {
+    // A first read still running is left to finish; it reads after this block anyway.
+    if (balanceState.value === 'loading' || historyState.value === 'loading') return;
+    void refresh({ quiet: true });
+  };
   watch(tick, (next, previous) => {
     if (!next || next === previous || previous === undefined) return;
     clearTimeout(settle);
+    clearTimeout(recheck);
     settle = setTimeout(() => {
       settle = undefined;
-      // A first read still running is left to finish; it reads after this block anyway.
-      if (balanceState.value === 'loading' || historyState.value === 'loading') return;
-      void refresh({ quiet: true });
+      quietRead();
     }, TIP_SETTLE_MS);
+    recheck = setTimeout(() => {
+      recheck = undefined;
+      quietRead();
+    }, TIP_RECHECK_MS);
   });
 
   if (getCurrentScope()) onScopeDispose(() => {
     clearTimeout(settle);
+    clearTimeout(recheck);
     abort();
   });
 

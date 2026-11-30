@@ -244,7 +244,7 @@ import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import { countdown, countdownText, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
-import { canRevoke, liveInputs, liveSharing, movesNothing, proposalLabel, spentBy } from '@/modules/gerovault/proposals/revokeModel';
+import { canRevoke, liveInputs, liveSharing, movesNothing, proposalLabel, sharingInputs, spentBy } from '@/modules/gerovault/proposals/revokeModel';
 import { ProposalClientError, useProposalClient, type ProposalDetail, type ProposalView, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
 import {
   chainFactsOf,
@@ -366,6 +366,12 @@ async function refreshCollection(): Promise<void> {
 
 // The chain: are the inputs still in the vault, is the transaction on chain ------------------------
 const chain = shallowRef<VaultChainFacts>({});
+/**
+ * Of the proposals spending the same funds, those whose transaction this device found on chain. Only
+ * such a proposal is named as the one that spent them: a `submitted` frame is an owner's claim, and the
+ * funds may have moved by another transaction (review finding).
+ */
+const sharersOnChain = shallowRef<readonly ProposalView[]>([]);
 let chainGeneration = 0;
 let lastChainCheck = 0;
 async function refreshChain(): Promise<void> {
@@ -389,9 +395,27 @@ async function refreshChain(): Promise<void> {
       // Not known.
     }
   }
+  // Its funds moved: which proposal sharing them is on chain, if any. Asked only then.
+  let onChain: ProposalView[] = [];
+  const view = detail.value;
+  if (view && facts.utxoRefs && !(view.inputs ?? []).every(ref => (facts.utxoRefs as ReadonlySet<string>).has(`${ref.txId}#${ref.index}`))) {
+    const sharers = sharingInputs(view, others.value).filter(other => typeof other.txId === 'string');
+    if (sharers.length > 0) {
+      try {
+        const served = await current.reader.txCbor(sharers.map(other => other.txId as string));
+        onChain = sharers.filter(other => {
+          const cbor = served.get(other.txId as string);
+          return typeof cbor === 'string' && transactionIdOf(cbor.toLowerCase()) === other.txId;
+        });
+      } catch {
+        // Not known: nobody is named.
+      }
+    }
+  }
   // An older read that answers late does not replace a newer one.
   if (mine !== chainGeneration) return;
   chain.value = facts;
+  sharersOnChain.value = onChain;
 }
 
 const row = computed(() => (detail.value && ready.value ? proposalRow(detail.value, ready.value.context, nowMs.value, chain.value) : null));
@@ -442,9 +466,9 @@ function ownerName(credential: string): string {
 const proposerName = computed(() => (detail.value?.proposer ? ownerName(detail.value.proposer) : ''));
 
 interface Banner { key: string; values?: Record<string, unknown>; tone?: 'warning' | 'error' | 'success'; icon: string; explorer?: boolean }
-/** The funds moved: by another proposal of the vault when this device knows which, else some other way. */
+/** The funds moved: by another proposal of the vault whose transaction is on chain, else some other way. */
 function movedBanner(view: ProposalView): Banner {
-  const by = spentBy(view, others.value);
+  const by = spentBy(view, sharersOnChain.value);
   return by
     ? { key: 'gerovault.proposals.banner.spentBy', values: { name: proposalLabel(by) }, icon: 'mdi-link-variant-off' }
     : { key: 'gerovault.proposals.banner.spent', icon: 'mdi-link-variant-off' };
@@ -474,7 +498,7 @@ const banner = computed<Banner | null>(() => {
       if (fundsMoved.value) return movedBanner(view);
       return { key: 'gerovault.proposals.banner.cancelled', values: { time }, icon: 'mdi-hand-back-left-outline' };
     case 'expired': return { key: 'gerovault.proposals.banner.expired', values: { time }, icon: 'mdi-timer-off-outline' };
-    case 'stale': return spentBy(view, others.value) ? movedBanner(view) : { key: 'gerovault.proposals.banner.stale', icon: 'mdi-timer-off-outline' };
+    case 'stale': return spentBy(view, sharersOnChain.value) ? movedBanner(view) : { key: 'gerovault.proposals.banner.stale', icon: 'mdi-timer-off-outline' };
     case 'submitted': return { key: 'gerovault.proposals.banner.submitted', icon: 'mdi-timer-sand' };
     case 'confirmed': return { key: 'gerovault.proposals.banner.confirmed', tone: 'success', icon: 'mdi-check-circle-outline', explorer: true };
     case 'ready': return { key: 'gerovault.proposals.banner.ready', icon: 'mdi-check-circle-outline' };

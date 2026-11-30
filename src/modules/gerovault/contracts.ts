@@ -209,6 +209,12 @@ export interface VaultHistoryOptions extends VaultReadOptions {
   readonly page?: number;
   /** At most 100. */
   readonly pageSize?: number;
+  /**
+   * Told how many rows the provider's page held before entries were merged by transaction (a
+   * transaction with an input and an output at the address is two rows). A full page of rows means
+   * there may be more, however few entries it made.
+   */
+  readonly onPage?: (rowsRead: number) => void;
 }
 
 /** One transaction that touched a vault address. */

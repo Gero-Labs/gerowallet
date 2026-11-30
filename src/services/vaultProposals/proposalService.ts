@@ -49,6 +49,10 @@ import {
   rejectFrameOf,
   roomContext,
   roomOfFirstManifest,
+  envelopeKeyOfFirstManifest,
+  openEnvelope,
+  SEAL_NONCE_BYTES,
+  sealEnvelope,
   signFrame,
   signFrameOf,
   submittedFrameOf,
@@ -259,6 +263,8 @@ interface Target {
   readonly own: OwnDevice;
   readonly context: VaultSpendContext;
   readonly canPost: boolean;
+  /** The room's envelope key (hex, `envelope.ts`): every frame is sealed under it, so gero-sync reads none. */
+  readonly envelopeKey: string;
   room: StoredRoom;
 }
 
@@ -362,7 +368,14 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (!room) {
       // A later revision keeps the first manifest's room, which this device must have kept.
       if (!first) return no('unsupported');
-      room = { vaultId, network: record.network, ...first, cursor: 0 };
+      room = { vaultId, network: record.network, ...first, envelopeKey: envelopeKeyOfFirstManifest(manifest), cursor: 0 };
+      await records.setRoom(room);
+    }
+    // From the first manifest like the room; a room stored before envelopes existed gets it now.
+    const envelopeKey = manifest.version === 1 ? envelopeKeyOfFirstManifest(manifest) : room.envelopeKey;
+    if (!envelopeKey) return no('unsupported');
+    if (room.envelopeKey !== envelopeKey) {
+      room = { ...room, envelopeKey };
       await records.setRoom(room);
     }
     return {
@@ -377,6 +390,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         own: { deviceId: hexToBytes(standing.binding.deviceId) as Uint8Array, x25519Secret: inviteKey.secret },
         context,
         canPost: standing.binding.credential === context.self.credential,
+        envelopeKey,
         room,
       },
     };
@@ -494,6 +508,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       p.held = [];
       log(`proposal refused: ${refusal.code}`);
     }
+    // The outcome (the bundle written above, or the refusal) is saved before the chunks it came from
+    // are deleted: a worker stopped in between must never wake to a proposal that still waits for
+    // chunks it no longer has, whose frames the cursor has already passed (review finding).
+    await save(p);
     await records.removeChunks(p.vaultId, p.proposalId);
     p.chunksHeld = [];
     if (p.complete) await drain(t, p, events);
@@ -607,15 +625,19 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   async function applyItem(t: Target, item: RoomItem, events: RoomEvent[]): Promise<Outcome> {
     const bytes = fromBase64Url(item.frame);
-    const decoded = bytes ? decodeFrame(bytes) : undefined;
-    if (!decoded) return { code: 'BAD_FRAME', detail: 'base64' };
+    if (!bytes) return { code: 'BAD_FRAME', detail: 'base64' };
+    // Opened first: only a frame sealed for this room under this vault's key is read at all.
+    const opened = openEnvelope(bytes, t.envelopeKey, t.room.roomId);
+    if (opened.ok === false) return opened;
+    const decoded = decodeFrame(opened.value);
     if (decoded.ok === false) return decoded;
     const frame = decoded.value;
     // What the relay says beside the frame is a routing hint; a hint that disagrees is refused.
     if (bytesToHex(frame.proposalId) !== item.proposalId || frame.type !== item.kind) return { code: 'BAD_FRAME', detail: 'item' };
     const p = draftOf((await records.proposal(t.room.vaultId, item.proposalId)) ?? blank(t.room.vaultId, item.proposalId));
     const before = JSON.stringify(p);
-    const outcome = await take(t, p, frame, item.frame, events).catch(refusalOf);
+    // Held frames keep the frame itself (opened), as the drain reads them.
+    const outcome = await take(t, p, frame, toBase64Url(opened.value), events).catch(refusalOf);
     if (JSON.stringify(p) !== before) await save(p);
     return outcome;
   }
@@ -680,6 +702,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           }
           p.outbox.shift();
           delete p.sendError;
+          // Saved as soon as gero-sync took it: a worker stopped mid-upload resumes from the next
+          // frame instead of posting taken ones again (a chunk posted twice counts twice toward the
+          // room's per-proposal limit). Review finding.
+          await save(p);
         }
       } finally {
         if (p.outbox.length !== stored.outbox.length || p.sendError !== stored.sendError) await save(p);
@@ -850,7 +876,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   function queue(t: Target, p: Draft, frame: UnsignedFrame): void {
     const done = signed(t, frame);
     p.nonces.push(bytesToHex(done.nonce));
-    p.outbox.push({ kind: done.type, frame: toBase64Url(encodeFrame(done)) });
+    // Sealed whole for the room: gero-sync keeps the envelope, never the frame's fields.
+    p.outbox.push({ kind: done.type, frame: toBase64Url(sealEnvelope(encodeFrame(done), t.envelopeKey, t.room.roomId, deps.random(SEAL_NONCE_BYTES))) });
   }
 
   // gero-sync limits requests per device and per address (PROTOCOL 5.7): a large proposal is paced.
