@@ -47,7 +47,7 @@ type Unproven = 'not_served' | 'source_failed' | ProvenOutputFailure;
 
 /**
  * The output each reference names, proven against its transaction id. Sources are asked in
- * order for what is still missing; a source that throws is skipped. References that stay
+ * order for what is still missing; a source that throws, or answers anything but a Map, is skipped. References that stay
  * unproven, and proven outputs this decoder refuses to render (a Byron address, say), are
  * recorded in `ctx.refusals` and left out of the map.
  */
@@ -65,6 +65,8 @@ export async function proveInputs(
     let served: Map<string, string>;
     try {
       served = await source([...new Set(missing.map((ref) => ref.txId))]);
+      // A source that answers anything but a Map has failed like one that throws.
+      if (!(served instanceof Map)) throw new TypeError('The source did not answer a Map');
     } catch {
       for (const ref of missing) if (!why.has(outputRef(ref))) why.set(outputRef(ref), 'source_failed');
       continue;

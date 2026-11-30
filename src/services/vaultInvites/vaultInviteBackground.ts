@@ -23,6 +23,7 @@ import { createInviteRecords, type InviteKv } from './inviteRecords';
 import { createInviteService, type InviteService } from './inviteService';
 import { stakeCredentialOfAddress } from './resolveCosigner';
 import { vaultInviteHooks } from './vaultInviteHooks';
+import { joiningRooms } from '@/services/vaultProposals/vaultProposalHooks';
 
 export const privateInviteKv: InviteKv = {
   get: async <T>(key: string) => (await getPrivate<T>(key)) ?? undefined,
@@ -119,7 +120,8 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
         },
       },
       vaultIndexes: walletId => vaultStore.list(walletId),
-      vaults: vaultStore,
+      // Saving, storing or finishing a vault joins its room (services/vaultProposals).
+      vaults: joiningRooms(vaultStore),
       async resolveHandle(handle) {
         try {
           const res = await adaHandleApi.resolve(handle);

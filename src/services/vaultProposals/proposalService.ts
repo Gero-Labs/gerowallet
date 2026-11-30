@@ -1,0 +1,1181 @@
+/**
+ * Vault proposals in the service worker (`src/shared/gerovault/proposals/PROTOCOL.md`): this
+ * device's side of every vault room. It joins the room of each vault whose manifest binds this
+ * device (and every owner), pulls items from its own cursor, checks each frame with the pure core
+ * against the manifest THIS device accepted, opens it with the device's own keys, and keeps what
+ * it verified in the private store. It posts this device's own frames: a new proposal, its
+ * owner's signature, a rejection, a cancel, a submitted note.
+ *
+ * gero-sync is untrusted (PROTOCOL 5.8): it can drop, delay, reorder and repeat items, so chunks
+ * and signatures that arrive early are held, a repeat is ignored by nonce, and nothing an item
+ * says outside its signed frame is believed.
+ *
+ * Pages get views without secrets: no room token, no content key, no device key. A page sends
+ * only what the user chose (a bundle to propose, a password, a reason); every argument is checked
+ * again here. Never log an input: it may hold the spending password.
+ *
+ * Runs in the background worker only. Every dependency is injected, so the whole service runs in
+ * a test against a fake gero-sync.
+ */
+import type { UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
+import { SIGNING_FILE_VERSION, UNSIGNED_BUNDLE_TYPE, signingBundleHash } from '@/modules/gerovault/contracts';
+import { parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
+import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
+import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import { decodeManifest, deviceStanding, type OwnerDeviceBinding, type VaultManifest } from '@/shared/gerovault';
+import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
+import { fromBase64Url, toBase64Url } from '@/shared/gerovault/invite/codec';
+import {
+  HELD_TTL_MS,
+  MAX_HELD_CHUNKS,
+  MAX_HELD_SIGNS,
+  MAX_MEMO_CHARS,
+  MAX_PLAINTEXT_BYTES,
+  PROPOSAL_ID_BYTES,
+  ProposalRefusal,
+  REJECT_REASONS,
+  assemblePlaintext,
+  cancelFrameOf,
+  checkSender,
+  decodeFrame,
+  encodeFrame,
+  manifestHasRoom,
+  newProposalFrames,
+  openChunk,
+  openFreeze,
+  openReject,
+  openSign,
+  openSubmitted,
+  rejectFrameOf,
+  roomContext,
+  roomOfFirstManifest,
+  signFrame,
+  signFrameOf,
+  submittedFrameOf,
+  wrapRecipientsOf,
+  type Frame,
+  type FrameOrigin,
+  type FrameType,
+  type OwnDevice,
+  type ProposalRefusalCode,
+  type RejectReason,
+  type RoomContext,
+  type UnsignedFrame,
+} from '@/shared/gerovault/proposals';
+import type { InviteKv } from '@/services/vaultInvites/inviteRecords';
+import { ProposalApiError, type ProposalApi, type RoomItem } from './proposalApi';
+import { bundleExpiresAt, readProposalBundle, readProposalWitness } from './proposalChecks';
+import { createProposalRecords, type HeldFrame, type PendingEvent, type StoredProposal, type StoredRoom } from './proposalRecords';
+
+/**
+ * Why a vault has no room on this device (it keeps the signing-file path):
+ * - `no_vault`, `not_accepted`: this wallet does not hold the vault, or holds it as a candidate;
+ * - `no_manifest`: the vault was made from pasted keys, or its manifest does not read;
+ * - `no_device`, `device_not_bound`: this device has no vault device key, or the manifest does not
+ *   bind it under an owner;
+ * - `owners_without_device`: an owner has no bound device (or is an external cosigner);
+ * - `not_verified`: this device has not checked the manifest (the funding gate);
+ * - `unsupported`: a later manifest revision whose first room this device never kept, or a record
+ *   that does not read back.
+ */
+export type RoomUnavailable = 'no_vault' | 'not_accepted' | 'no_manifest' | 'no_device' | 'device_not_bound' | 'owners_without_device' | 'not_verified' | 'unsupported';
+
+/**
+ * - `INVALID_INPUT`: an argument that is not what the request takes;
+ * - `NOT_FOUND`: no such proposal on this device;
+ * - `NO_ROOM`: the vault has no room here (`details.reason`);
+ * - `NOT_READY`: the proposal's bundle has not fully arrived, or did not check out;
+ * - `CLOSED`: cancelled by its proposer, or in conflict: nothing more is signed or sent for it;
+ * - `EXPIRED`: past its validity bound on this device's clock;
+ * - `NOT_OWN_DEVICE`: this device is bound under another owner than the open wallet;
+ * - `NOT_PROPOSER`: a cancel from an owner who did not propose;
+ * - `NOT_AT_THRESHOLD`: fewer valid signatures than the vault needs;
+ * - `BUNDLE_INVALID`, `WITNESS_INVALID`: what the page handed over does not check out (`details`).
+ */
+export type ProposalErrorCode =
+  | 'INVALID_INPUT'
+  | 'NOT_FOUND'
+  | 'NO_ROOM'
+  | 'NOT_READY'
+  | 'CLOSED'
+  | 'EXPIRED'
+  | 'NOT_OWN_DEVICE'
+  | 'NOT_PROPOSER'
+  | 'NOT_AT_THRESHOLD'
+  | 'BUNDLE_INVALID'
+  | 'WITNESS_INVALID';
+
+export class ProposalServiceError extends Error {
+  constructor(readonly code: ProposalErrorCode, readonly details?: Record<string, unknown>) {
+    super(`vault proposal: ${code}`);
+    this.name = 'ProposalServiceError';
+  }
+}
+
+const fail = (code: ProposalErrorCode, details?: Record<string, unknown>): never => {
+  throw new ProposalServiceError(code, details);
+};
+
+/** A device key pair as the invitation service keeps it (`deviceVaultKey.ts`, `deviceInviteKey.ts`). */
+export interface DeviceKeyPair {
+  readonly secret: Uint8Array;
+  readonly publicKey: Uint8Array;
+}
+
+export interface ProposalServiceDeps {
+  readonly api: ProposalApi;
+  readonly kv: InviteKv;
+  readonly device: {
+    /** This device's vault device key (Ed25519), or null when it has none. Never made here. */
+    vaultKey(): Promise<DeviceKeyPair | null>;
+    /** This device's invite key (X25519), or null. */
+    inviteKey(): Promise<DeviceKeyPair | null>;
+    /** Ed25519 by the vault device key over a 32-byte digest. */
+    sign(key: DeviceKeyPair, digest: Uint8Array): Uint8Array;
+  };
+  readonly vaults: {
+    /** The ids of every wallet of this device. Throws when the wallet list cannot be read. */
+    walletIds(): Promise<number[]>;
+    list(walletId: number): Promise<readonly VaultRecord[]>;
+    get(walletId: number, vaultId: string): Promise<VaultRecord | undefined>;
+  };
+  /** This device's own check of the stored manifest (the funding gate). False on any doubt. */
+  manifestVerified(walletId: number, vaultId: string): Promise<boolean>;
+  /** This wallet's own witness file for a bundle, made behind its spending password (`signVaultBundleFlow`). */
+  /** `privateKeyBytes` is a PassKey wallet's root key, opened in the page; the flow checks and wipes it. */
+  signBundle(input: { walletId: number; vaultId: string; bundle: UnsignedTxBundle; password?: unknown; privateKeyBytes?: unknown }): Promise<VaultWitnessFile>;
+  random(bytes: number): Uint8Array;
+  now(): number;
+  /** Runs `work` after `ms` (the worker's timer): how an upload gero-sync rate-limited goes on. Absent: the next pull resumes it. */
+  later?(ms: number, work: () => void): void;
+  log?(message: string): void;
+}
+
+export interface RoomView {
+  readonly available: boolean;
+  readonly reason?: RoomUnavailable;
+  /** The owner this device is bound under. */
+  readonly deviceCredential?: string;
+  /** This device can post the open wallet's own signature (it is bound under that wallet's owner). */
+  readonly canPost?: boolean;
+  /** When the room was last read to its end (ms). */
+  readonly syncedAt?: number;
+  /** Why the last pull or send did not go through (an api code), when it did not. */
+  readonly syncError?: string;
+  /** After a rate limit: how long gero-sync asked this device to wait (ms). The upload goes on by itself. */
+  readonly retryAfterMs?: number;
+}
+
+export interface ProposalView {
+  readonly vaultId: string;
+  readonly proposalId: string;
+  /**
+   * - `incomplete`: the freeze arrived, a chunk is still missing;
+   * - `open`: the bundle is whole and verified;
+   * - `invalid`: the freeze or the bundle did not check out (`code`);
+   * - `conflict`: two different freezes for one id.
+   */
+  readonly status: 'incomplete' | 'open' | 'invalid' | 'conflict';
+  readonly code?: ProposalRefusalCode;
+  readonly txId?: string;
+  /** Unix seconds. */
+  readonly expiresAt?: number;
+  /** The proposer's note: a claim. Show it only through `displayLabel`. */
+  readonly memo: string;
+  readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
+  /** The proposer's owner, by payment key hash. */
+  readonly proposer?: string;
+  readonly proposedHere: boolean;
+  /** Owners whose valid witness this device holds. */
+  readonly signed: readonly string[];
+  readonly rejects: readonly { readonly credential: string; readonly reason: RejectReason }[];
+  readonly cancelled: boolean;
+  readonly submitted: boolean;
+  readonly submittedHere: boolean;
+  /** When this device submitted, or the first `submitted` frame arrived (ms). */
+  readonly submittedAt?: number;
+  readonly chunks: { readonly have: number; readonly of: number };
+  /** Frames of this device not yet taken by gero-sync. */
+  readonly unsent: number;
+  readonly sendError?: string;
+  /** gero-sync will never take this proposal as it is: nothing more is sent for it, and it must be built again. */
+  readonly uploadFailed: boolean;
+  /** A new proposal was built from this one on this device: it is not offered for rebuilding again. */
+  readonly rebuilt?: boolean;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface ProposalDetail extends ProposalView {
+  /** The bundle file text, once whole: the page reviews it exactly as a bundle file. */
+  readonly bundleText?: string;
+  /** The witness files held, as the spend-by-file path writes them. */
+  readonly witnessFiles: readonly { readonly credential: string; readonly text: string; readonly via: 'own' | 'room' | 'file' }[];
+}
+
+export interface ProposalListing {
+  readonly room: RoomView;
+  readonly proposals: readonly ProposalView[];
+}
+
+/** What a `vault_proposal` push pointed at, once the room was pulled and opened. */
+export interface ProposalPushLookup {
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled';
+  readonly vaultId: string;
+  readonly proposalId: string;
+  /** The vault's local name, or empty. */
+  readonly vault: string;
+  /** The label of the owner who acted (a claim), or empty. */
+  readonly who: string;
+  /** This device's owner has not signed a proposal that still collects signatures. */
+  readonly needsMe: boolean;
+}
+
+export interface ProposalService {
+  list(input: { walletId?: unknown; vaultId?: unknown }): Promise<ProposalListing>;
+  /** Pulls the room first; a pull that fails is reported in `room.syncError`, never thrown. */
+  sync(input: { walletId?: unknown; vaultId?: unknown }): Promise<ProposalListing>;
+  get(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
+  propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail>;
+  /** `txId` is the transaction the user reviewed: it must be the one this device holds for the proposal. */
+  sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail>;
+  addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
+  reject(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; reason?: unknown }): Promise<ProposalDetail>;
+  cancel(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
+  markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
+  /** Joins and pulls every room of this device, leaves the rooms of vaults it no longer holds. Never throws. */
+  syncAll(): Promise<void>;
+  /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
+  forPush(roomId: string, seq: number): Promise<ProposalPushLookup | null>;
+}
+
+interface Target {
+  readonly walletId: number;
+  readonly record: VaultRecord;
+  readonly manifest: VaultManifest;
+  readonly ctx: RoomContext;
+  readonly binding: OwnerDeviceBinding;
+  readonly deviceKey: DeviceKeyPair;
+  readonly own: OwnDevice;
+  readonly context: VaultSpendContext;
+  readonly canPost: boolean;
+  room: StoredRoom;
+}
+
+type Resolved = { readonly ok: true; readonly target: Target } | { readonly ok: false; readonly reason: RoomUnavailable };
+
+type Draft = { -readonly [K in keyof StoredProposal]: StoredProposal[K] extends readonly (infer U)[] ? U[] : StoredProposal[K] };
+
+interface RoomEvent {
+  readonly proposalId: string;
+  readonly type: FrameType;
+  /** The acting owner. */
+  readonly credential: string;
+}
+
+interface Outcome {
+  readonly code: 'ok' | 'held' | 'dropped' | ProposalRefusalCode;
+  readonly detail?: string;
+}
+
+const HEX32 = /^[0-9a-f]{64}$/;
+const HEX16 = /^[0-9a-f]{32}$/;
+const utf8 = new TextEncoder();
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A closed proposal's record is dropped this long after its last change. */
+export const PROPOSAL_RETENTION_MS = 45 * DAY_MS;
+/** Frames held per proposal for the kinds PROTOCOL 4.5 does not name (the server's own per-proposal limits). */
+const MAX_HELD_OTHER = 8;
+/** The wait before a rate-limited upload goes on, when gero-sync named none, and the longest one honoured in a timer. */
+const RESUME_DEFAULT_MS = 60_000;
+const RESUME_MAX_MS = 15 * 60_000;
+/** Every frame a proposal can have (1 freeze, 96 chunks, 64 signs, 64 rejects, 8 submitted, 8 cancels): no more nonces are kept. */
+export const MAX_PROPOSAL_NONCES = 1 + 96 + 64 + 64 + 8 + 8;
+/** Pages read in one pull; a longer log goes on with the next pull. */
+export const MAX_PAGES_PER_PULL = 50;
+/** Un-notified events kept per room, and how old one may be when a push takes it. */
+const MAX_PENDING_EVENTS = 20;
+const PENDING_EVENT_TTL_MS = 30 * 60_000;
+
+const isWalletId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+function refusalOf(error: unknown): Outcome {
+  if (error instanceof ProposalRefusal) return error.detail ? { code: error.code, detail: error.detail } : { code: error.code };
+  throw error;
+}
+
+function apiCode(error: unknown): string {
+  if (error instanceof ProposalApiError) return error.code;
+  if (error instanceof ProposalServiceError) return error.code;
+  return 'error';
+}
+
+export function createProposalService(deps: ProposalServiceDeps): ProposalService {
+  const records = createProposalRecords(deps.kv);
+  const log = deps.log ?? (() => undefined);
+  const now = deps.now;
+
+  // One operation at a time: a pull and a page request must not interleave their reads and writes.
+  let chain: Promise<unknown> = Promise.resolve();
+  function serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = chain.then(work, work);
+    chain = run.catch(() => undefined);
+    return run;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Which vault, and whether it has a room here
+
+  async function resolve(walletId: number, vaultId: string): Promise<Resolved> {
+    const no = (reason: RoomUnavailable): Resolved => ({ ok: false, reason });
+    const record = await deps.vaults.get(walletId, vaultId);
+    if (!record) return no('no_vault');
+    if (record.status !== 'accepted') return no('not_accepted');
+    if (!record.manifest) return no('no_manifest');
+    const decoded = decodeManifest(record.manifest.cbor);
+    if (decoded.ok === false || decoded.manifest.vaultId !== vaultId || decoded.manifest.network !== record.network) return no('no_manifest');
+    const manifest = decoded.manifest;
+    const [deviceKey, inviteKey] = await Promise.all([deps.device.vaultKey(), deps.device.inviteKey()]);
+    if (!deviceKey || !inviteKey) return no('no_device');
+    const standing = deviceStanding(manifest, bytesToHex(deviceKey.publicKey));
+    if (standing.status !== 'bound' || standing.binding.role !== 'owner' || !standing.binding.credential) return no('device_not_bound');
+    // The wraps are sealed to the binding's X25519 key: this device must still hold its secret.
+    if (standing.binding.x25519Pub !== bytesToHex(inviteKey.publicKey)) return no('device_not_bound');
+    if (!manifestHasRoom(manifest)) return no('owners_without_device');
+    if (!(await deps.manifestVerified(walletId, vaultId))) return no('not_verified');
+    let context: VaultSpendContext;
+    try {
+      context = await spendContextOf(record);
+    } catch {
+      return no('unsupported');
+    }
+    let room = await records.room(vaultId);
+    // Phase 1 manifests have version 1 only, and the room is that manifest's. A vault deleted and
+    // set up again with the same owners keeps its vault id but has another manifest, so another
+    // room: the stored one is checked on every resolve, never taken on trust.
+    const first = manifest.version === 1 ? roomOfFirstManifest(manifest) : undefined;
+    if (room && first && room.roomId !== first.roomId) {
+      if (room.joinedAt !== undefined) await deps.api.leave(room.roomId).catch(() => undefined);
+      for (const p of await records.proposals(vaultId)) await records.removeProposal(p.vaultId, p.proposalId);
+      room = undefined;
+    }
+    if (!room) {
+      // A later revision keeps the first manifest's room, which this device must have kept.
+      if (!first) return no('unsupported');
+      room = { vaultId, network: record.network, ...first, cursor: 0 };
+      await records.setRoom(room);
+    }
+    return {
+      ok: true,
+      target: {
+        walletId,
+        record,
+        manifest,
+        ctx: roomContext(manifest),
+        binding: standing.binding,
+        deviceKey,
+        own: { deviceId: hexToBytes(standing.binding.deviceId) as Uint8Array, x25519Secret: inviteKey.secret },
+        context,
+        canPost: standing.binding.credential === context.self.credential,
+        room,
+      },
+    };
+  }
+
+  function ids(input: { walletId?: unknown; vaultId?: unknown }): { walletId: number; vaultId: string } {
+    const { walletId, vaultId } = input ?? {};
+    if (!isWalletId(walletId) || typeof vaultId !== 'string' || !HEX32.test(vaultId)) return fail('INVALID_INPUT');
+    return { walletId, vaultId };
+  }
+
+  async function need(input: { walletId?: unknown; vaultId?: unknown }): Promise<Target> {
+    const { walletId, vaultId } = ids(input);
+    const found = await resolve(walletId, vaultId);
+    if (found.ok === false) return fail('NO_ROOM', { reason: found.reason });
+    return found.target;
+  }
+
+  const originOf = (t: Target, proposalId: string): FrameOrigin => ({
+    network: t.ctx.network,
+    vaultId: t.ctx.vaultId,
+    manifestHash: t.ctx.manifestHash,
+    proposalId: hexToBytes(proposalId) as Uint8Array,
+    from: t.own.deviceId,
+  });
+
+  const signed = (t: Target, frame: UnsignedFrame): Frame => signFrame(frame, digest => deps.device.sign(t.deviceKey, digest));
+
+  // ---------------------------------------------------------------------------------------------
+  // Records
+
+  const blank = (vaultId: string, proposalId: string): Draft => ({
+    vaultId,
+    proposalId,
+    chunksHeld: [],
+    complete: false,
+    conflict: false,
+    witnesses: [],
+    rejects: [],
+    held: [],
+    nonces: [],
+    outbox: [],
+    proposedHere: false,
+    firstSeenAt: now(),
+    updatedAt: now(),
+  });
+
+  const draftOf = (p: StoredProposal): Draft => ({
+    ...p,
+    chunksHeld: [...p.chunksHeld],
+    witnesses: [...p.witnesses],
+    rejects: [...p.rejects],
+    held: [...p.held],
+    nonces: [...p.nonces],
+    outbox: [...p.outbox],
+    inputs: p.inputs ? [...p.inputs] : undefined,
+  });
+
+  async function save(p: Draft): Promise<void> {
+    p.updatedAt = now();
+    await records.setProposal(p);
+  }
+
+  async function storedBundle(p: Pick<StoredProposal, 'vaultId' | 'proposalId'>): Promise<UnsignedTxBundle> {
+    const text = await records.bundle(p.vaultId, p.proposalId);
+    if (!text) return fail('NOT_READY');
+    return parseUnsignedBundle(text);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Receiving (PROTOCOL 4.2 to 4.5)
+
+  function hold(p: Draft, frame: Frame, encoded: string): Outcome {
+    const same = p.held.filter(h => h.type === frame.type).length;
+    const cap = frame.type === 'chunk' ? MAX_HELD_CHUNKS : frame.type === 'sign' || frame.type === 'reject' ? MAX_HELD_SIGNS : MAX_HELD_OTHER;
+    if (same >= cap) return { code: 'dropped', detail: 'held_full' };
+    p.held.push({ type: frame.type, frame: encoded, nonce: bytesToHex(frame.nonce), at: now() });
+    return { code: 'held' };
+  }
+
+  /** Runs the held frames again, chunks first: each is checked from the start, as if it had just arrived. */
+  async function drain(t: Target, p: Draft, events: RoomEvent[]): Promise<void> {
+    const held: HeldFrame[] = [...p.held].sort((a, b) => Number(b.type === 'chunk') - Number(a.type === 'chunk'));
+    p.held = [];
+    for (const h of held) {
+      const bytes = fromBase64Url(h.frame);
+      const decoded = bytes ? decodeFrame(bytes) : undefined;
+      if (!decoded?.ok || now() - h.at > HELD_TTL_MS) continue;
+      const outcome = await take(t, p, decoded.value, h.frame, events).catch(refusalOf);
+      if (outcome.code !== 'ok' && outcome.code !== 'held') log(`held ${decoded.value.type} refused: ${outcome.code}`);
+    }
+  }
+
+  async function complete(t: Target, p: Draft, events: RoomEvent[]): Promise<void> {
+    const freeze = p.freeze;
+    if (!freeze || p.complete || p.invalid || p.chunksHeld.length < freeze.chunks) return;
+    const parts = new Map<number, Uint8Array>();
+    for (const seq of p.chunksHeld) {
+      const bytes = fromBase64Url(await records.chunk(p.vaultId, p.proposalId, seq));
+      if (bytes) parts.set(seq, bytes);
+    }
+    try {
+      const plaintext = assemblePlaintext({ chunks: freeze.chunks, size: freeze.size, plainHash: hexToBytes(freeze.plainHash) as Uint8Array }, parts);
+      if (!plaintext) return;
+      const read = readProposalBundle(plaintext, { vaultId: p.vaultId, network: t.record.network, head: freeze.head });
+      await records.setBundle(p.vaultId, p.proposalId, read.text);
+      p.complete = true;
+      p.txId = read.bundle.txId;
+      p.expiresAt = read.expiresAt;
+      p.inputs = read.bundle.inputs.map(ref => ({ txId: ref.txId, index: ref.index }));
+      events.push({ proposalId: p.proposalId, type: 'freeze', credential: freeze.proposerCredential });
+    } catch (error) {
+      const refusal = refusalOf(error);
+      p.invalid = { code: refusal.code as ProposalRefusalCode, ...(refusal.detail ? { detail: refusal.detail } : {}) };
+      p.held = [];
+      log(`proposal refused: ${refusal.code}`);
+    }
+    await records.removeChunks(p.vaultId, p.proposalId);
+    p.chunksHeld = [];
+    if (p.complete) await drain(t, p, events);
+  }
+
+  /** One frame for one proposal, from its sender check on. Mutates `p`; the caller saves it. */
+  async function take(t: Target, p: Draft, frame: Frame, encoded: string, events: RoomEvent[]): Promise<Outcome> {
+    const nonce = bytesToHex(frame.nonce);
+    if (p.nonces.includes(nonce) || p.held.some(h => h.nonce === nonce)) return { code: 'REPLAY' };
+    // More frames than a proposal can have: nothing further is taken for it.
+    if (p.nonces.length >= MAX_PROPOSAL_NONCES) return { code: 'dropped', detail: 'nonces_full' };
+    const sender = await checkSender(frame, t.ctx);
+    const credential = sender.credential as string;
+    const accept = () => { p.nonces.push(nonce); };
+
+    if (frame.type === 'freeze') {
+      // One freeze per proposal id: a second, different one refuses both.
+      if (p.freeze || p.conflict || p.invalid) {
+        accept();
+        p.conflict = true;
+        p.held = [];
+        return { code: 'CONFLICT' };
+      }
+      accept();
+      try {
+        const opened = openFreeze(frame, t.ctx, t.own);
+        p.freeze = {
+          from: bytesToHex(frame.from),
+          proposerCredential: credential,
+          contentKey: bytesToHex(opened.contentKey),
+          head: opened.head,
+          chunks: opened.chunks,
+          size: opened.size,
+          plainHash: bytesToHex(opened.plainHash),
+        };
+        // Until the bundle is whole the head's expiry is shown; the body's own then replaces it.
+        p.txId = opened.head.txId;
+        p.expiresAt = opened.head.expiresAt;
+      } catch (error) {
+        const refusal = refusalOf(error);
+        p.invalid = { code: refusal.code as ProposalRefusalCode, ...(refusal.detail ? { detail: refusal.detail } : {}) };
+        p.held = [];
+        return refusal;
+      }
+      await drain(t, p, events);
+      await complete(t, p, events);
+      return { code: 'ok' };
+    }
+
+    if (p.conflict) return { code: 'CONFLICT' };
+    if (p.invalid) return { code: p.invalid.code };
+    const freeze = p.freeze;
+    // Before its freeze nothing can be opened; a signature also waits for the whole bundle.
+    if (!freeze || (frame.type === 'sign' && !p.complete)) return hold(p, frame, encoded);
+    const contentKey = hexToBytes(freeze.contentKey) as Uint8Array;
+
+    switch (frame.type) {
+      case 'chunk': {
+        if (bytesToHex(frame.from) !== freeze.from) return { code: 'BAD_FRAME', detail: 'chunk_sender' };
+        if (p.complete || p.chunksHeld.includes(frame.body.seq)) {
+          accept();
+          return { code: 'ok' };
+        }
+        const bytes = openChunk(frame, contentKey, freeze.chunks);
+        await records.setChunk(p.vaultId, p.proposalId, frame.body.seq, toBase64Url(bytes));
+        p.chunksHeld.push(frame.body.seq);
+        accept();
+        await complete(t, p, events);
+        return { code: 'ok' };
+      }
+      case 'sign': {
+        const read = await readProposalWitness(openSign(frame, contentKey), await storedBundle(p), t.context, credential);
+        accept();
+        // A later valid signature of the same owner changes nothing: the first counts.
+        if (!p.witnesses.some(w => w.credential === credential)) {
+          p.witnesses.push({ credential, file: read.text, via: 'room', at: now() });
+          events.push({ proposalId: p.proposalId, type: 'sign', credential });
+        }
+        return { code: 'ok' };
+      }
+      case 'reject': {
+        const reason = openReject(frame, contentKey);
+        accept();
+        if (!p.rejects.some(r => r.credential === credential)) {
+          p.rejects.push({ credential, reason, at: now() });
+          events.push({ proposalId: p.proposalId, type: 'reject', credential });
+        }
+        return { code: 'ok' };
+      }
+      case 'submitted': {
+        if (openSubmitted(frame, contentKey) !== freeze.head.txId) return { code: 'DIGEST_MISMATCH', detail: 'submitted' };
+        accept();
+        if (!p.submitted) {
+          p.submitted = { here: false, at: now() };
+          events.push({ proposalId: p.proposalId, type: 'submitted', credential });
+        }
+        return { code: 'ok' };
+      }
+      default: {
+        // cancel: only from a device of the owner whose device sent the freeze.
+        if (credential !== freeze.proposerCredential) return { code: 'NOT_BOUND', detail: 'not_proposer' };
+        accept();
+        if (!p.cancelled) {
+          p.cancelled = { credential, at: now() };
+          events.push({ proposalId: p.proposalId, type: 'cancel', credential });
+        }
+        return { code: 'ok' };
+      }
+    }
+  }
+
+  async function applyItem(t: Target, item: RoomItem, events: RoomEvent[]): Promise<Outcome> {
+    const bytes = fromBase64Url(item.frame);
+    const decoded = bytes ? decodeFrame(bytes) : undefined;
+    if (!decoded) return { code: 'BAD_FRAME', detail: 'base64' };
+    if (decoded.ok === false) return decoded;
+    const frame = decoded.value;
+    // What the relay says beside the frame is a routing hint; a hint that disagrees is refused.
+    if (bytesToHex(frame.proposalId) !== item.proposalId || frame.type !== item.kind) return { code: 'BAD_FRAME', detail: 'item' };
+    const p = draftOf((await records.proposal(t.room.vaultId, item.proposalId)) ?? blank(t.room.vaultId, item.proposalId));
+    const before = JSON.stringify(p);
+    const outcome = await take(t, p, frame, item.frame, events).catch(refusalOf);
+    if (JSON.stringify(p) !== before) await save(p);
+    return outcome;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // gero-sync: membership, sending, pulling
+
+  /**
+   * The room as gero-sync has it now. A room that lost every member was deleted with its items, and
+   * joined again it is a new room whose `seq` starts at 1: another `createdAt` (or, from a server
+   * that sends none, a log shorter than the cursor) starts this device's cursor again. What it
+   * already accepted is not taken twice: the nonces are kept.
+   */
+  async function sameRoom(t: Target, seen: { readonly lastSeq: number; readonly createdAt?: number }, joined: boolean): Promise<void> {
+    const renewed = (seen.createdAt !== undefined && t.room.createdAt !== undefined && seen.createdAt !== t.room.createdAt) || seen.lastSeq < t.room.cursor;
+    const createdAt = seen.createdAt ?? t.room.createdAt;
+    if (!renewed && !joined && createdAt === t.room.createdAt) return;
+    const { createdAt: _createdAt, ...rest } = t.room;
+    t.room = { ...rest, ...(createdAt !== undefined ? { createdAt } : {}), ...(joined ? { joinedAt: now() } : {}), cursor: renewed ? 0 : t.room.cursor };
+    await records.setRoom(t.room);
+  }
+
+  async function join(t: Target): Promise<void> {
+    if (t.room.joinedAt !== undefined) return;
+    await sameRoom(t, await deps.api.join(t.room.roomId, t.room.roomToken), true);
+  }
+
+  /** Posts what this device still owes the room, in order. Stops at the first frame gero-sync cannot take now. */
+  async function flush(t: Target): Promise<void> {
+    for (const stored of await records.proposals(t.room.vaultId)) {
+      if (stored.outbox.length === 0) continue;
+      const p = draftOf(stored);
+      try {
+        while (p.outbox.length > 0) {
+          const item = p.outbox[0];
+          try {
+            await deps.api.post(t.room.roomId, { proposalId: p.proposalId, kind: item.kind, frame: item.frame });
+          } catch (error) {
+            const code = apiCode(error);
+            // The freeze is already there (an answer lost on the way back): go on with the rest.
+            if (code === 'freeze_exists') {
+              p.outbox.shift();
+              continue;
+            }
+            // Anything else gero-sync refuses for good (a 4xx that is neither a rate limit nor "not a
+            // member") is not sent again. Without its freeze or one of its chunks nobody can read the
+            // proposal, so its whole upload stops and it says so: it must be built again. (A chunk
+            // posted twice after a lost answer counts twice toward gero-sync's 96, so the last chunk
+            // of a very large proposal can hit `limit_exceeded`.) Any other frame is dropped alone.
+            const status = error instanceof ProposalApiError ? error.status : 0;
+            if (status >= 400 && status < 500 && code !== 'rate_limited' && code !== 'not_found') {
+              p.sendError = code;
+              if (item.kind === 'freeze' || item.kind === 'chunk') {
+                p.outbox = [];
+                p.uploadFailed = true;
+                break;
+              }
+              p.outbox.shift();
+              continue;
+            }
+            throw error;
+          }
+          p.outbox.shift();
+          delete p.sendError;
+        }
+      } finally {
+        if (p.outbox.length !== stored.outbox.length || p.sendError !== stored.sendError) await save(p);
+      }
+    }
+  }
+
+  /**
+   * Joins, sends and pulls one room (at most `MAX_PAGES_PER_PULL` pages; the next pull goes on).
+   * Reading does not depend on sending: when gero-sync cannot take this device's frames now, the
+   * room is still read, and the send failure is thrown afterwards. Throws a `ProposalApiError`.
+   * What other devices did is also kept with the room (`pending`) for a push to tell.
+   */
+  async function pull(t: Target): Promise<RoomEvent[]> {
+    const events: RoomEvent[] = [];
+    let kept = 0;
+    const keep = async (): Promise<void> => {
+      if (events.length === kept) return;
+      const fresh: PendingEvent[] = events.slice(kept).map(e => ({ ...e, at: now() }));
+      kept = events.length;
+      t.room = { ...t.room, pending: [...(t.room.pending ?? []), ...fresh].slice(-MAX_PENDING_EVENTS) };
+      await records.setRoom(t.room);
+    };
+    let rejoined = false;
+    for (;;) {
+      try {
+        await join(t);
+        let sendFailure: unknown;
+        try {
+          await flush(t);
+        } catch (error) {
+          // "Not a member" is for the rejoin below; anything else waits until the room was read.
+          if (error instanceof ProposalApiError && error.code === 'not_found') throw error;
+          sendFailure = error;
+        }
+        let more = false;
+        for (let pages = 0; pages < MAX_PAGES_PER_PULL; pages++) {
+          const page = await deps.api.after(t.room.roomId, t.room.cursor);
+          for (const item of page.items) {
+            const outcome = await applyItem(t, item, events);
+            if (outcome.code !== 'ok' && outcome.code !== 'held' && outcome.code !== 'REPLAY') log(`room item refused: ${outcome.code}${outcome.detail ? ` (${outcome.detail})` : ''}`);
+          }
+          // The cursor moves past the whole page at once: items may come in any order within it.
+          if (page.items.length > 0) {
+            t.room = { ...t.room, cursor: Math.max(t.room.cursor, ...page.items.map(item => item.seq)) };
+            await records.setRoom(t.room);
+          }
+          await keep();
+          more = page.more;
+          if (!more) break;
+        }
+        if (!more) {
+          t.room = { ...t.room, syncedAt: now() };
+          await records.setRoom(t.room);
+        }
+        if (sendFailure) throw sendFailure;
+        return events;
+      } catch (error) {
+        // Not a member any more (the room was emptied, or this device was dropped): join once more.
+        if (!rejoined && error instanceof ProposalApiError && error.code === 'not_found' && t.room.joinedAt !== undefined) {
+          rejoined = true;
+          const { joinedAt: _joinedAt, ...rest } = t.room;
+          t.room = rest;
+          await records.setRoom(t.room);
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Views
+
+  function viewOf(p: StoredProposal): ProposalView {
+    const status = p.conflict ? 'conflict' : p.invalid ? 'invalid' : p.complete ? 'open' : 'incomplete';
+    return {
+      vaultId: p.vaultId,
+      proposalId: p.proposalId,
+      status,
+      ...(p.invalid && !p.conflict ? { code: p.invalid.code } : {}),
+      ...(p.txId ? { txId: p.txId } : {}),
+      ...(p.expiresAt !== undefined ? { expiresAt: p.expiresAt } : {}),
+      memo: p.freeze?.head.memo ?? '',
+      ...(p.inputs ? { inputs: p.inputs } : {}),
+      ...(p.freeze ? { proposer: p.freeze.proposerCredential } : {}),
+      proposedHere: p.proposedHere,
+      signed: p.witnesses.map(w => w.credential),
+      rejects: p.rejects.map(r => ({ credential: r.credential, reason: r.reason })),
+      cancelled: !!p.cancelled,
+      submitted: !!p.submitted,
+      submittedHere: p.submitted?.here === true,
+      ...(p.submitted ? { submittedAt: p.submitted.at } : {}),
+      chunks: { have: p.complete ? p.freeze?.chunks ?? 0 : p.chunksHeld.length, of: p.freeze?.chunks ?? 0 },
+      unsent: p.outbox.length,
+      ...(p.sendError ? { sendError: p.sendError } : {}),
+      uploadFailed: p.uploadFailed === true,
+      ...(p.rebuiltAs !== undefined ? { rebuilt: true } : {}),
+      createdAt: p.firstSeenAt,
+      updatedAt: p.updatedAt,
+    };
+  }
+
+  /** A proposal a page is shown: one whose freeze arrived (held frames alone are nothing yet). */
+  const shown = (p: StoredProposal): boolean => !!p.freeze || !!p.invalid || p.conflict;
+
+  async function detailOf(p: StoredProposal): Promise<ProposalDetail> {
+    const bundleText = p.complete ? await records.bundle(p.vaultId, p.proposalId) : undefined;
+    return {
+      ...viewOf(p),
+      ...(bundleText ? { bundleText } : {}),
+      witnessFiles: p.witnesses.map(w => ({ credential: w.credential, text: w.file, via: w.via })),
+    };
+  }
+
+  function roomView(t: Target, syncError?: string): RoomView {
+    return {
+      available: true,
+      deviceCredential: t.binding.credential as string,
+      canPost: t.canPost,
+      ...(t.room.syncedAt !== undefined ? { syncedAt: t.room.syncedAt } : {}),
+      ...(syncError ? { syncError } : {}),
+    };
+  }
+
+  async function listing(input: { walletId?: unknown; vaultId?: unknown }, withPull: boolean): Promise<ProposalListing> {
+    const { walletId, vaultId } = ids(input);
+    const found = await resolve(walletId, vaultId);
+    if (found.ok === false) return { room: { available: false, reason: found.reason }, proposals: [] };
+    const t = found.target;
+    let syncError: string | undefined;
+    let retryAfterMs: number | undefined;
+    if (withPull) {
+      try {
+        await pull(t);
+      } catch (error) {
+        syncError = apiCode(error);
+        if (error instanceof ProposalApiError && error.code === 'rate_limited') retryAfterMs = error.retryAfterMs ?? RESUME_DEFAULT_MS;
+        log(`room pull: ${syncError}`);
+        resumeLater(t, error);
+      }
+    }
+    const proposals = (await records.proposals(vaultId)).filter(shown).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(viewOf);
+    return { room: { ...roomView(t, syncError), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) }, proposals };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // This device's own frames
+
+  async function loaded(t: Target, proposalId: unknown): Promise<Draft> {
+    if (typeof proposalId !== 'string' || !HEX16.test(proposalId)) return fail('INVALID_INPUT');
+    const stored = await records.proposal(t.room.vaultId, proposalId);
+    if (!stored || !shown(stored)) return fail('NOT_FOUND');
+    return draftOf(stored);
+  }
+
+  /** A proposal this device may still act on: whole, verified, not in conflict. */
+  function usable(p: Draft): NonNullable<StoredProposal['freeze']> {
+    if (p.conflict) return fail('CLOSED', { reason: 'conflict' });
+    if (!p.freeze || !p.complete || p.invalid) return fail('NOT_READY');
+    return p.freeze;
+  }
+
+  function notExpired(p: Draft): void {
+    if (p.expiresAt !== undefined && now() >= p.expiresAt * 1000) fail('EXPIRED');
+  }
+
+  function queue(t: Target, p: Draft, frame: UnsignedFrame): void {
+    const done = signed(t, frame);
+    p.nonces.push(bytesToHex(done.nonce));
+    p.outbox.push({ kind: done.type, frame: toBase64Url(encodeFrame(done)) });
+  }
+
+  // gero-sync limits requests per device and per address (PROTOCOL 5.7): a large proposal is paced.
+  // After a 429 the upload stops where it is, waits what `Retry-After` asked, and goes on from the
+  // next frame; nothing already taken is posted again.
+  const waiting = new Set<string>();
+  function resumeLater(t: Target, error: unknown): void {
+    if (!deps.later || !(error instanceof ProposalApiError) || error.code !== 'rate_limited' || waiting.has(t.room.vaultId)) return;
+    waiting.add(t.room.vaultId);
+    const { walletId } = t;
+    const { vaultId } = t.room;
+    deps.later(Math.min(error.retryAfterMs ?? RESUME_DEFAULT_MS, RESUME_MAX_MS) + 250, () => {
+      waiting.delete(vaultId);
+      void serial(async () => {
+        const found = await resolve(walletId, vaultId);
+        if (found.ok) await send(found.target);
+      }).catch(() => undefined);
+    });
+  }
+
+  /** Sends what is queued; a failure leaves it queued (the view counts it) and is not an error of the request. */
+  async function send(t: Target): Promise<void> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await join(t);
+        await flush(t);
+        return;
+      } catch (error) {
+        log(`room send: ${apiCode(error)}`);
+        // Not a member any more (the room was emptied and deleted): join once more, then send.
+        if (attempt === 0 && error instanceof ProposalApiError && error.code === 'not_found' && t.room.joinedAt !== undefined) {
+          const { joinedAt: _joinedAt, ...rest } = t.room;
+          t.room = rest;
+          await records.setRoom(t.room);
+          continue;
+        }
+        resumeLater(t, error);
+        return;
+      }
+    }
+  }
+
+  async function answer(t: Target, p: Draft): Promise<ProposalDetail> {
+    await save(p);
+    await send(t);
+    return detailOf((await records.proposal(p.vaultId, p.proposalId)) ?? p);
+  }
+
+  async function propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail> {
+    const t = await need(input);
+    const rebuiltFrom = input.rebuiltFrom;
+    if (rebuiltFrom !== undefined && (typeof rebuiltFrom !== 'string' || !/^[0-9a-f]{32}$/.test(rebuiltFrom))) return fail('INVALID_INPUT', { field: 'rebuiltFrom' });
+    const memo = input.memo === undefined ? '' : input.memo;
+    if (typeof memo !== 'string' || memo.length > MAX_MEMO_CHARS) return fail('INVALID_INPUT', { field: 'memo' });
+    // The bundle as a file would be read, never as the page shaped it.
+    const raw = input.bundle as { type?: unknown; version?: unknown } | null | undefined;
+    if (!raw || typeof raw !== 'object' || raw.type !== UNSIGNED_BUNDLE_TYPE || raw.version !== SIGNING_FILE_VERSION) return fail('BUNDLE_INVALID', { reason: 'shape' });
+    let text: string;
+    let bundle: UnsignedTxBundle;
+    try {
+      text = signingFileText(raw);
+      bundle = parseUnsignedBundle(text);
+    } catch (error) {
+      return fail('BUNDLE_INVALID', { reason: (error as { detail?: string } | null)?.detail ?? 'unreadable' });
+    }
+    if (bundle.vaultId !== t.room.vaultId || bundle.network !== t.record.network) return fail('BUNDLE_INVALID', { reason: 'other_vault' });
+    const plaintext = utf8.encode(text);
+    if (plaintext.length > MAX_PLAINTEXT_BYTES) return fail('BUNDLE_INVALID', { reason: 'size' });
+    const expiresAt = bundleExpiresAt(bundle);
+    if (expiresAt === undefined) return fail('BUNDLE_INVALID', { reason: 'no_expiry' });
+    if (now() >= expiresAt * 1000) return fail('EXPIRED');
+
+    const proposalId = bytesToHex(deps.random(PROPOSAL_ID_BYTES));
+    const p = blank(t.room.vaultId, proposalId);
+    if (input.witnessFile !== undefined) {
+      if (typeof input.witnessFile !== 'string' || input.witnessFile.length > MAX_WITNESS_FILE_BYTES) return fail('WITNESS_INVALID', { reason: 'malformed' });
+      const read = await readProposalWitness(input.witnessFile, bundle, t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
+      p.witnesses.push({ credential: read.file.signerKeyHash, file: read.text, via: 'own', at: now() });
+    }
+
+    const contentKey = deps.random(32);
+    const head = { txId: bundle.txId, bundleHash: signingBundleHash(bundle.vaultId, bundle.bodyCbor), expiresAt, memo };
+    const origin = originOf(t, proposalId);
+    const frames = newProposalFrames({ origin, recipients: wrapRecipientsOf(t.manifest), plaintext, head, contentKey, random: deps.random });
+    const [freeze] = frames;
+    if (freeze.type !== 'freeze') throw new TypeError('The first frame of a proposal is its freeze');
+    p.freeze = {
+      from: bytesToHex(t.own.deviceId),
+      proposerCredential: t.binding.credential as string,
+      contentKey: bytesToHex(contentKey),
+      head,
+      chunks: freeze.body.chunks,
+      size: freeze.body.size,
+      plainHash: bytesToHex(freeze.body.plainHash),
+    };
+    p.complete = true;
+    p.txId = bundle.txId;
+    p.expiresAt = expiresAt;
+    p.inputs = bundle.inputs.map(ref => ({ txId: ref.txId, index: ref.index }));
+    p.proposedHere = true;
+    for (const frame of frames) queue(t, p, frame);
+    // The proposer's own witness follows as a `sign`, when this device speaks for that owner.
+    const own = p.witnesses.find(w => w.credential === t.binding.credential);
+    if (own) queue(t, p, signFrameOf(origin, contentKey, utf8.encode(own.file), deps.random));
+    await records.setBundle(p.vaultId, p.proposalId, text);
+    const detail = await answer(t, p);
+    // The proposal this one replaces, when this device holds it: marked here only, so its row stops
+    // offering Rebuild. Nothing about it is sent, and a proposal of another vault is never touched.
+    if (typeof rebuiltFrom === 'string') {
+      const old = await records.proposal(t.room.vaultId, rebuiltFrom);
+      if (old && old.rebuiltAs === undefined) await records.setProposal({ ...old, rebuiltAs: p.proposalId });
+    }
+    return detail;
+  }
+
+  async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail> {
+    const t = await need(input);
+    const p = await loaded(t, input.proposalId);
+    const freeze = usable(p);
+    // The page names the transaction its sheet showed: it is the one this device holds, or nothing is signed.
+    if (typeof input.txId !== 'string' || input.txId !== p.txId) return fail('INVALID_INPUT', { field: 'txId' });
+    // A cancel is advisory, and honest devices stop signing once they saw it.
+    if (p.cancelled) return fail('CLOSED', { reason: 'cancelled' });
+    notExpired(p);
+    const self = t.context.self.credential;
+    if (p.witnesses.some(w => w.credential === self)) return detailOf(p);
+    // A spending password, or a PassKey wallet's root key bytes: one of them, and the flow says which it needs.
+    if ((typeof input.password !== 'string' || !input.password) && input.privateKeyBytes === undefined) return fail('INVALID_INPUT', { field: 'password' });
+    const bundle = await storedBundle(p);
+    // The wallet's own signing flow checks the credential, the vault, the sheet and the key again.
+    const file = await deps.signBundle({
+      walletId: t.walletId,
+      vaultId: t.room.vaultId,
+      bundle,
+      ...(input.password !== undefined ? { password: input.password } : {}),
+      ...(input.privateKeyBytes !== undefined ? { privateKeyBytes: input.privateKeyBytes } : {}),
+    });
+    const read = await readProposalWitness(signingFileText(file), bundle, t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
+    if (read.file.signerKeyHash !== self) return fail('WITNESS_INVALID', { reason: 'key_not_signer' });
+    p.witnesses.push({ credential: self, file: read.text, via: 'own', at: now() });
+    // A device posts only its own owner's witness; another owner's stays here, for a signature file.
+    if (t.canPost) queue(t, p, signFrameOf(originOf(t, p.proposalId), hexToBytes(freeze.contentKey) as Uint8Array, utf8.encode(read.text), deps.random));
+    return answer(t, p);
+  }
+
+  async function addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail> {
+    const t = await need(input);
+    const p = await loaded(t, input.proposalId);
+    usable(p);
+    if (typeof input.witnessFile !== 'string' || input.witnessFile.length > MAX_WITNESS_FILE_BYTES) return fail('WITNESS_INVALID', { reason: 'malformed' });
+    const read = await readProposalWitness(input.witnessFile, await storedBundle(p), t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
+    // A file imported for a room proposal counts here, and is not posted again.
+    if (!p.witnesses.some(w => w.credential === read.file.signerKeyHash)) {
+      p.witnesses.push({ credential: read.file.signerKeyHash, file: read.text, via: 'file', at: now() });
+      await save(p);
+    }
+    return detailOf(p);
+  }
+
+  async function reject(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; reason?: unknown }): Promise<ProposalDetail> {
+    const t = await need(input);
+    const p = await loaded(t, input.proposalId);
+    if (p.conflict || !p.freeze || p.invalid) return fail('NOT_READY');
+    const reason = input.reason;
+    if (typeof reason !== 'string' || !(REJECT_REASONS as readonly string[]).includes(reason)) return fail('INVALID_INPUT', { field: 'reason' });
+    // The frame speaks for the owner this device is bound under: only that owner's wallet rejects here.
+    if (!t.canPost) return fail('NOT_OWN_DEVICE');
+    const credential = t.binding.credential as string;
+    if (p.rejects.some(r => r.credential === credential)) return detailOf(p);
+    p.rejects.push({ credential, reason: reason as RejectReason, at: now() });
+    queue(t, p, rejectFrameOf(originOf(t, p.proposalId), hexToBytes(p.freeze.contentKey) as Uint8Array, reason as RejectReason, deps.random));
+    return answer(t, p);
+  }
+
+  async function cancel(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
+    const t = await need(input);
+    const p = await loaded(t, input.proposalId);
+    if (p.conflict || !p.freeze || p.invalid) return fail('NOT_READY');
+    if (!t.canPost) return fail('NOT_OWN_DEVICE');
+    const credential = t.binding.credential as string;
+    if (credential !== p.freeze.proposerCredential) return fail('NOT_PROPOSER');
+    if (p.cancelled) return detailOf(p);
+    p.cancelled = { credential, at: now() };
+    queue(t, p, cancelFrameOf(originOf(t, p.proposalId), deps.random));
+    return answer(t, p);
+  }
+
+  async function markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
+    const t = await need(input);
+    const p = await loaded(t, input.proposalId);
+    const freeze = usable(p);
+    const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
+    if (owners.size < t.context.threshold) return fail('NOT_AT_THRESHOLD');
+    if (p.submitted?.here) return detailOf(p);
+    // This device's own submission starts the wait for the chain again.
+    p.submitted = { here: true, at: now() };
+    queue(t, p, submittedFrameOf(originOf(t, p.proposalId), hexToBytes(freeze.contentKey) as Uint8Array, freeze.head.txId, deps.random));
+    return answer(t, p);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Every room of the device
+
+  /** Every vault some wallet of this device holds, and the first wallet a room resolves for. */
+  async function holdings(): Promise<{ held: Set<string>; targets: Target[] }> {
+    const held = new Set<string>();
+    const targets = new Map<string, Target>();
+    for (const walletId of await deps.vaults.walletIds()) {
+      for (const record of await deps.vaults.list(walletId)) {
+        held.add(record.vaultId);
+        if (targets.has(record.vaultId) || record.status !== 'accepted' || !record.manifest) continue;
+        const found = await resolve(walletId, record.vaultId).catch(() => undefined);
+        if (found?.ok) targets.set(record.vaultId, found.target);
+      }
+    }
+    return { held, targets: [...targets.values()] };
+  }
+
+  async function prune(vaultId: string): Promise<void> {
+    for (const p of await records.proposals(vaultId)) {
+      const age = now() - p.updatedAt;
+      const heldOnly = !shown(p);
+      const over = p.expiresAt !== undefined && now() >= p.expiresAt * 1000;
+      if ((heldOnly && age > HELD_TTL_MS) || (age > PROPOSAL_RETENTION_MS && (over || p.conflict || !!p.invalid || !p.complete))) {
+        await records.removeProposal(p.vaultId, p.proposalId);
+      }
+    }
+  }
+
+  async function syncAll(): Promise<void> {
+    try {
+      const { held, targets } = await holdings();
+      let moved: Map<string, { readonly lastSeq: number; readonly createdAt?: number }> | undefined;
+      for (const t of targets) {
+        try {
+          await join(t);
+          // One listing tells which rooms moved; without it every room is pulled.
+          moved ??= new Map((await deps.api.rooms()).map(r => [r.roomId, r]));
+          const listed = moved.get(t.room.roomId);
+          if (listed) await sameRoom(t, listed, false);
+          const owes = (await records.proposals(t.room.vaultId)).some(p => p.outbox.length > 0);
+          if (owes || !listed || listed.lastSeq > t.room.cursor) await pull(t);
+          await prune(t.room.vaultId);
+        } catch (error) {
+          const code = apiCode(error);
+          log(`vault room sync: ${code}`);
+          // Rooms switched off, no connection or a rate limit: the other rooms would fail the same way.
+          if (code === 'not_found' || code === 'network' || code === 'rate_limited' || code === 'deferred') break;
+        }
+      }
+      // A vault deleted from every wallet of the device: leave its room and forget what it held.
+      for (const room of await records.rooms()) {
+        if (held.has(room.vaultId)) continue;
+        if (room.joinedAt !== undefined) await deps.api.leave(room.roomId).catch(() => undefined);
+        for (const p of await records.proposals(room.vaultId)) await records.removeProposal(p.vaultId, p.proposalId);
+        await records.removeRoom(room.vaultId);
+      }
+    } catch (error) {
+      log(`vault rooms: ${String((error as Error | null)?.name ?? 'error')}`);
+    }
+  }
+
+  const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 5, submitted: 4, sign: 3, reject: 2, cancel: 1, chunk: 0 };
+
+  async function forPush(roomId: string, _seq: number): Promise<ProposalPushLookup | null> {
+    try {
+      if (typeof roomId !== 'string' || !HEX16.test(roomId)) return null;
+      let room = (await records.rooms()).find(r => r.roomId === roomId);
+      // A room this device has not computed yet (a vault saved a moment ago): work the rooms out first.
+      const { targets } = await holdings();
+      room ??= targets.find(t => t.room.roomId === roomId)?.room;
+      const t = room ? targets.find(x => x.room.vaultId === (room as StoredRoom).vaultId) : undefined;
+      if (!t) return null;
+      // Whoever pulled first (a worker start, an open tab's timer) kept what moved with the room:
+      // the push tells it. A pull that fails now still leaves what an earlier one kept.
+      await pull(t).catch(error => { log(`vault proposal push pull: ${apiCode(error)}`); });
+      const stored = await records.room(t.room.vaultId);
+      const pending = (stored?.pending ?? []).filter(e => now() - e.at <= PENDING_EVENT_TTL_MS);
+      if (stored?.pending?.length) {
+        const { pending: _pending, ...rest } = stored;
+        t.room = rest;
+        await records.setRoom(rest);
+      }
+      // Only frames of other devices make events: this device's own come back as repeats.
+      const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
+      if (!event) return null;
+      const p = await records.proposal(t.room.vaultId, event.proposalId);
+      if (!p || !shown(p)) return null;
+      const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
+      const ready = owners.size >= t.context.threshold;
+      const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
+      const kind: ProposalPushLookup['kind'] = event.type === 'freeze' ? 'proposed'
+        : event.type === 'sign' ? (ready ? 'ready' : 'signed')
+          : event.type === 'submitted' ? 'submitted'
+            : event.type === 'reject' ? 'rejected' : 'cancelled';
+      return {
+        kind,
+        vaultId: t.room.vaultId,
+        proposalId: p.proposalId,
+        vault: t.record.name ?? '',
+        who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
+        // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
+        needsMe: open && event.type !== 'submitted' && !p.submitted && (ready || !owners.has(t.binding.credential as string)),
+      };
+    } catch (error) {
+      log(`vault proposal push: ${apiCode(error)}`);
+      return null;
+    }
+  }
+
+  return {
+    list: input => serial(() => listing(input, false)),
+    sync: input => serial(() => listing(input, true)),
+    get: input => serial(async () => detailOf(await loaded(await need(input), input.proposalId))),
+    propose: input => serial(() => propose(input)),
+    // A PassKey wallet's root key bytes never outlive the request, whichever way it ends.
+    sign: input => serial(() => sign(input)).finally(() => {
+      const bytes = (input as { privateKeyBytes?: unknown } | null)?.privateKeyBytes;
+      if (Array.isArray(bytes) || bytes instanceof Uint8Array) bytes.fill(0);
+    }),
+    addWitness: input => serial(() => addWitness(input)),
+    reject: input => serial(() => reject(input)),
+    cancel: input => serial(() => cancel(input)),
+    markSubmitted: input => serial(() => markSubmitted(input)),
+    syncAll: () => serial(syncAll),
+    forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
+  };
+}

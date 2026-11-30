@@ -1,0 +1,103 @@
+/**
+ * Page side of GeroVault proposals: typed calls to the background (`GEROVAULT_PROPOSAL_*`,
+ * `src/chrome/vaultProposalHandlers.ts`). Pages hold views only: no room token, content key or
+ * device key is ever answered to a page, and a page sends only what the user chose (a bundle to
+ * propose, the spending password, a reason). The background checks every argument again.
+ *
+ * The client comes from provide/inject, so a test hands in its own. Never log `password`.
+ */
+import { inject, type InjectionKey } from 'vue';
+import { Messaging } from '@/chrome/messaging';
+import type { VaultProposalMessage } from '@/chrome/vaultProposalMessages';
+import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
+import type { ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
+import type { RejectReason } from '@/shared/gerovault/proposals/constants';
+
+export type { ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
+
+/**
+ * A background code (`ProposalErrorCode`), a code of the wallet's signing flow (`wrong-password`,
+ * `throttled`, `bundle-refused`, ...), `UNAVAILABLE` (no handler answered) or `SERVER`.
+ */
+export type ProposalClientCode = ProposalErrorCode | 'UNAVAILABLE' | 'SERVER' | (string & {});
+
+export class ProposalClientError extends Error {
+  constructor(
+    readonly code: ProposalClientCode,
+    readonly details?: Record<string, unknown>,
+    /** The signing flow's own detail (the sheet's refusal codes, a witness reason). */
+    readonly detail?: string,
+  ) {
+    super(`vault proposal: ${code}`);
+    this.name = 'ProposalClientError';
+  }
+}
+
+interface Answer<T> {
+  data?: { success?: boolean; result?: T; error?: unknown; details?: unknown; detail?: unknown };
+}
+
+/**
+ * How this wallet proves itself for one signature: its spending password, or (a PassKey wallet)
+ * the root key bytes its PassKey just opened in this page, with the password too when the wallet
+ * set one. The caller wipes the bytes once the request answered or failed.
+ */
+export interface ProposalSignAuth {
+  readonly password?: string;
+  readonly privateKeyBytes?: number[];
+}
+
+export type SendToBackground = (request: { method: string; data: unknown }) => Promise<unknown>;
+
+export interface ProposalClient {
+  /** What this device holds, without asking gero-sync. */
+  list(walletId: number, vaultId: string): Promise<ProposalListing>;
+  /** Pulls the vault's room first. A pull that failed is in `room.syncError`. */
+  sync(walletId: number, vaultId: string): Promise<ProposalListing>;
+  get(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
+  propose(walletId: number, vaultId: string, input: { bundle: UnsignedTxBundle; memo: string; witnessFile?: string; rebuiltFrom?: string }): Promise<ProposalDetail>;
+  /** `txId` is the transaction the approval sheet showed: the worker signs only its own copy of that one. */
+  sign(walletId: number, vaultId: string, proposalId: string, txId: string, auth: ProposalSignAuth): Promise<ProposalDetail>;
+  addWitness(walletId: number, vaultId: string, proposalId: string, witnessFile: string): Promise<ProposalDetail>;
+  reject(walletId: number, vaultId: string, proposalId: string, reason: RejectReason): Promise<ProposalDetail>;
+  cancel(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
+  markSubmitted(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
+}
+
+export function createProposalClient(send: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request)): ProposalClient {
+  async function call<T>(method: VaultProposalMessage, data: Record<string, unknown>): Promise<T> {
+    const response = await send({ method, data }).catch(() => undefined) as Answer<T> | undefined;
+    const answer = response?.data;
+    if (!answer || typeof answer.success !== 'boolean') throw new ProposalClientError('UNAVAILABLE');
+    if (answer.success) return answer.result as T;
+    const details = answer.details && typeof answer.details === 'object' ? answer.details as Record<string, unknown> : undefined;
+    throw new ProposalClientError(typeof answer.error === 'string' ? answer.error : 'SERVER', details, typeof answer.detail === 'string' ? answer.detail : undefined);
+  }
+  return {
+    list: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_LIST', { walletId, vaultId }),
+    sync: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_SYNC', { walletId, vaultId }),
+    get: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_GET', { walletId, vaultId, proposalId }),
+    propose: (walletId, vaultId, input) => call('GEROVAULT_PROPOSAL_PROPOSE', { walletId, vaultId, bundle: input.bundle, memo: input.memo, ...(input.witnessFile ? { witnessFile: input.witnessFile } : {}), ...(input.rebuiltFrom ? { rebuiltFrom: input.rebuiltFrom } : {}) }),
+    sign: (walletId, vaultId, proposalId, txId, auth) => call('GEROVAULT_PROPOSAL_SIGN', {
+      walletId,
+      vaultId,
+      proposalId,
+      txId,
+      ...(auth.password ? { password: auth.password } : {}),
+      ...(auth.privateKeyBytes ? { privateKeyBytes: auth.privateKeyBytes } : {}),
+    }),
+    addWitness: (walletId, vaultId, proposalId, witnessFile) => call('GEROVAULT_PROPOSAL_ADD_WITNESS', { walletId, vaultId, proposalId, witnessFile }),
+    reject: (walletId, vaultId, proposalId, reason) => call('GEROVAULT_PROPOSAL_REJECT', { walletId, vaultId, proposalId, reason }),
+    cancel: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_CANCEL', { walletId, vaultId, proposalId }),
+    markSubmitted: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_SUBMITTED', { walletId, vaultId, proposalId }),
+  };
+}
+
+export const proposalClient: ProposalClient = createProposalClient();
+
+export const GEROVAULT_PROPOSAL_CLIENT: InjectionKey<ProposalClient> = Symbol('gerovault.proposalClient');
+
+/** The client in effect for the calling component. Call it in `setup`. */
+export function useProposalClient(): ProposalClient {
+  return inject(GEROVAULT_PROPOSAL_CLIENT, null) ?? proposalClient;
+}

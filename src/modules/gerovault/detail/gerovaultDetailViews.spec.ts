@@ -172,7 +172,7 @@ describe('vault screen', () => {
     expect(wrapper.get('[data-test="vault-name"]').text()).toBe(displayLabel('Treasury'));
     expect(wrapper.get('[data-test="vault-threshold-chip"]').text()).toContain('"threshold":2,"owners":3');
     expect(wrapper.get('[data-test="vault-address-value"]').text().replace(/\s/g, '')).toBe(f.address);
-    expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"5"');
+    expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"5.00"'); // (2 decimals, user-approved 29 Nov 2026)
     expect(wrapper.get('[data-test="vault-balance-locked"]').text()).toContain('"count":1,"amount":"9"');
     expect(wrapper.get('[data-test="vault-balance-assets"]').text()).toContain('HOSKY');
     expect(wrapper.get('[data-test="vault-funding-blocked"]').text()).toContain('gerovault.detail.funding.NO_MANIFEST');
@@ -213,7 +213,7 @@ describe('vault screen', () => {
     const tip = ref('block-1');
     const reader = mockReader({ utxos: [] });
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([f.record]), reader, tick: () => tip.value });
-    expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"0"');
+    expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"0.00"'); // (2 decimals, user-approved 29 Nov 2026)
     expect(reader.utxos).toHaveBeenCalledTimes(1);
 
     vi.useFakeTimers();
@@ -226,7 +226,7 @@ describe('vault screen', () => {
       await vi.advanceTimersByTimeAsync(1000);
       await flushPromises();
       expect(reader.utxos).toHaveBeenCalledTimes(2);
-      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1,000"');
+      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1,000.00"'); // (2 decimals, user-approved 29 Nov 2026)
 
       // A read that fails after a block keeps the last balance on screen.
       reader.utxos.mockRejectedValue(new Error('nexus down'));
@@ -234,17 +234,22 @@ describe('vault screen', () => {
       await nextTick();
       await vi.advanceTimersByTimeAsync(3000);
       await flushPromises();
-      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1,000"');
+      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1,000.00"'); // (2 decimals, user-approved 29 Nov 2026)
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('opens the QR on request', async () => {
+    // The QR opens in a dialog, rendered outside the vault page (user-approved 30 Nov 2026).
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([f.record]) });
-    expect(wrapper.find('[data-test="vault-qr"]').exists()).toBe(false);
+    expect(document.body.querySelector('[data-test="vault-qr"]')).toBeNull();
     await wrapper.get('[data-test="vault-address-qr-toggle"]').trigger('click');
-    expect(wrapper.find('[data-test="vault-qr"]').exists()).toBe(true);
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="vault-qr"]')).not.toBeNull();
+    (document.body.querySelector('[data-test="vault-address-qr-done"]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="vault-address-qr-dialog"]')).toBeNull();
   });
 
   it('shows the scripts and the vault id only in the Details layer', async () => {
@@ -300,7 +305,7 @@ describe('vault screen', () => {
     reader.utxos.mockResolvedValue([utxo(f.address, 1, 1_000_000n)]);
     await wrapper.get('[data-test="vault-balance-error"] button').trigger('click');
     await flushPromises();
-    expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1"');
+    expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"1.00"'); // (2 decimals, user-approved 29 Nov 2026)
   });
 
   it('accepts a restored candidate only after the user confirms, and blocks Spend until then', async () => {

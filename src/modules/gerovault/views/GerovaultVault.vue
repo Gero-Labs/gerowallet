@@ -15,14 +15,12 @@
             <v-chip v-if="record.status === 'candidate'" size="small" variant="outlined" color="var(--g-warning)" data-test="vault-candidate-chip">
               {{ $t('gerovault.detail.candidate.chip') }}
             </v-chip>
+            <!-- "Your sync": is what this device shows of the vault fresh. One icon, the words in its tooltip. -->
+            <VaultSyncIcon :state="chain.balanceState.value" :read-mark="chain.utxos.value" />
           </template>
         </div>
-        <!-- Technical layer: the vault's identifier as the route names it. -->
-        <p v-if="detailsVisible" class="t-caption gerovault-vault__id">
-          {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
-        </p>
       </div>
-      <div class="gerovault-vault__actions">
+      <div class="gerovault-vault__actions" data-test="vault-header-actions">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
         <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
         <GButton
@@ -39,10 +37,16 @@
           :to="{ name: GEROVAULT_SPEND_ROUTE, params: { vaultId } }"
           data-test="vault-spend"
         >
-          <v-icon size="small" start aria-hidden="true">mdi-bank-transfer-out</v-icon>{{ $t('gerovault.detail.spend') }}
+          <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.detail.spend') }}
         </GButton>
       </div>
     </header>
+
+    <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
+         it: the title, the chips and the buttons stay exactly where they are when Details turns on. -->
+    <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
+      {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
+    </p>
 
     <div v-if="state === 'loading'" class="g-skeleton gerovault-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>
     <section v-else-if="state === 'noWallet'" class="glass-panel">
@@ -94,6 +98,7 @@
           :details-visible="detailsVisible"
           @retry="chain.refresh()"
         />
+        <VaultLastActivityTile v-if="last" :vault-id="vaultId" :item="last.item" :entry="last.entry" />
         <VaultAddressPanel :address="facts.addresses.base" />
       </div>
 
@@ -127,6 +132,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -153,6 +159,9 @@ import CandidateAcceptPanel from '@/modules/gerovault/detail/components/Candidat
 import LinkDeviceDialog from '@/modules/gerovault/detail/components/LinkDeviceDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
 import VaultBalancePanel from '@/modules/gerovault/detail/components/VaultBalancePanel.vue';
+import VaultLastActivityTile from '@/modules/gerovault/detail/components/VaultLastActivityTile.vue';
+import VaultSyncIcon from '@/modules/gerovault/detail/components/VaultSyncIcon.vue';
+import { lastActivity } from '@/modules/gerovault/history/historyDisplay';
 import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
 
 defineOptions({ name: 'GerovaultVault' });
@@ -166,13 +175,17 @@ const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
 
 const route = useRoute();
 
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
+// Keeps its last value once the user leaves this kept-alive page (useRouteVaultId).
+const vaultId = useRouteVaultId();
 const activeTab = computed(() => gerovaultTabOf(typeof route.name === 'string' ? route.name : null));
 
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.vault');
 
 const store = useGerovaultStore();
-const { state, record, facts, funding, linking, chain, reload, replace, walletId, checks } = provideVaultView(vaultId);
+const { state, record, facts, funding, linking, chain, ledger, reload, replace, walletId, checks } = provideVaultView(vaultId);
+
+/** The newest transaction of the vault, once this device has read what it did. Nothing is shown before that. */
+const last = computed(() => lastActivity(chain.history.value, ledger.entries.value));
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
 /** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
@@ -275,6 +288,7 @@ async function accept(): Promise<void> {
 .gerovault-vault__header {
   display: flex;
   align-items: flex-end;
+  /* Nothing in this row changes size with the Details layer, so nothing in it ever moves. */
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--g-s-4);
@@ -323,7 +337,9 @@ async function accept(): Promise<void> {
 }
 .gerovault-vault__summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  /* Every card takes the row's height, so the row reads as one band. */
+  align-items: stretch;
   gap: var(--g-s-4);
 }
 </style>

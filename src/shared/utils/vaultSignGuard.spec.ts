@@ -275,3 +275,125 @@ describe('rule 1 with a stored vault at index 0', () => {
     await expect(assertMultisigPathsAllowed(["m/1854'/1815'/0'/0/0"])).rejects.toThrow('vault store unreadable');
   });
 });
+
+describe('rule 1: a text path is judged by the purpose a signer would derive from it', () => {
+  it.each([
+    ['an empty level after the root', "m//1854'/1815'/0'/2/0"],
+    ['an empty level after the root, payment key 1', "m//1854'/1815'/0'/0/1"],
+    ['a leading zero', "m/01854'/1815'/0'/2/0"],
+    ['leading zeros, unhardened', 'm/0001854/1815/0/2/0'],
+    ['an upper-case root', "M/1854'/1815'/0'/2/0"],
+    ['no root and a leading slash', "/1854'/1815'/0'/2/0"],
+    ['spaces around the purpose', "m/ 1854' /1815'/0'/2/0"],
+    ['trailing characters parseInt drops', "m/1854x'/1815'/0'/2/0"],
+    ['a doubled hardened mark', "m/1854''/1815'/0'/2/0"],
+    ['a hexadecimal purpose', "m/0x73e'/1815'/0'/2/0"],
+    ['a decimal point', "m/1854.0'/1815'/0'/2/0"],
+    ['a plus sign', "m/+1854'/1815'/0'/2/0"],
+  ])('refuses a vault key spelled with %s', (_, path) => {
+    expect(isGenericSigningPath(path)).toBe(false);
+    expect(() => assertGenericSigningPaths([path])).toThrow(VAULT_SIGN_REFUSAL_MESSAGE);
+  });
+
+  it('allows the 0/0 key only in its plain spelling', () => {
+    expect(isGenericSigningPath("m/1854'/1815'/0'/0/0")).toBe(true);
+    // Leading zeros change no level's number: still that key, for every parser.
+    expect(isGenericSigningPath("m/01854'/1815'/0'/0/0")).toBe(true);
+    for (const path of ["m//1854'/1815'/0'/0/0", "M/1854'/1815'/0'/0/0", "m/1854'/1815'/0'/0/0/", "m/1854x'/1815'/0'/0/0"]) {
+      expect(isGenericSigningPath(path)).toBe(false);
+    }
+  });
+
+  it.each([
+    "m/1852'/1815'/0'/0/0",
+    "m//1852'/1815'/0'/2/0",
+    "M/1852'/1815'/0'/0/3",
+    "m/18540'/1815'/0'/0/1",
+    "m/185'/1815'/0'/0/1",
+    "m/44'/1815'/0'/0/1854",
+    "m/1852'/1854'/0'/0/1",
+    'm',
+    'not a path',
+  ])('still leaves every other purpose to the signers: %j', (path) => {
+    expect(isGenericSigningPath(path)).toBe(true);
+  });
+
+  it('names the 0/0 key of account 0\' in any spelling a signer derives it from', () => {
+    for (const path of ["m//1854'/1815'/0'/0/0", "M/1854'/1815'/0'/0/0", "m/01854'/1815'/00'/0/0", "/1854'/1815'/0'/0/0"]) {
+      expect(isVaultIndexZeroPath(path)).toBe(true);
+    }
+    for (const path of ["m//1854'/1815'/1'/0/0", "m//1852'/1815'/0'/0/0", "m//1854'/1815'/0'/0/1", 'm', '']) {
+      expect(isVaultIndexZeroPath(path)).toBe(false);
+    }
+  });
+});
+
+describe('rule 2: governance votes and mints under a vault script', () => {
+  const OTHER_SCRIPT = 'cc'.repeat(28);
+  const actionId = { id: Cardano.TransactionId('d1'.repeat(32)), actionIndex: 0 };
+  const votes = [{ actionId, votingProcedure: { vote: Cardano.Vote.yes, anchor: null } }];
+  const vote = (voter: Cardano.Voter): Cardano.VotingProcedures[number] => ({ voter, votes });
+  const dRepScript = (hash: string): Cardano.Voter => ({ __typename: Cardano.VoterType.dRepScriptHash, credential: script(hash) }) as Cardano.Voter;
+  const dRepKey = (hash: string): Cardano.Voter => ({ __typename: Cardano.VoterType.dRepKeyHash, credential: key(hash) }) as Cardano.Voter;
+  const committeeScript = (hash: string): Cardano.Voter => ({ __typename: Cardano.VoterType.ccHotScriptHash, credential: script(hash) }) as Cardano.Voter;
+  const asset = (policy: string, name = '474f4c44') => Cardano.AssetId(`${policy}${name}`);
+  const walletUtxos = [utxo(WALLET_IN, WALLET_ADDRESS)];
+
+  it('a vote cast by the vault’s stake script as a DRep', () => {
+    const voting = tx({ votingProcedures: [vote(dRepKey(WALLET_STAKE)), vote(dRepScript(VAULT_STAKE))] });
+    expect(findVaultTouch(voting, VAULTS, walletUtxos)).toEqual(['votes:1']);
+  });
+
+  it('a vote cast by either vault script, as a DRep or a committee member, whatever the case of the hash', () => {
+    expect(findVaultTouch(tx({ votingProcedures: [vote(dRepScript(VAULT_PAYMENT))] }), VAULTS, walletUtxos)).toEqual(['votes:0']);
+    expect(findVaultTouch(tx({ votingProcedures: [vote(committeeScript(VAULT_STAKE))] }), VAULTS, walletUtxos)).toEqual(['votes:0']);
+    const upper = { payment: new Set<string>(), stake: new Set([VAULT_STAKE.toUpperCase()]) };
+    expect(findVaultTouch(tx({ votingProcedures: [vote(dRepScript(VAULT_STAKE))] }), upper, walletUtxos)).toEqual(['votes:0']);
+  });
+
+  it('nothing for a key voter with the same hash, another script, or the wallet’s own vote', () => {
+    const voting = tx({ votingProcedures: [vote(dRepKey(VAULT_STAKE)), vote(dRepScript(OTHER_SCRIPT)), vote(dRepKey(WALLET_STAKE))] });
+    expect(findVaultTouch(voting, VAULTS, walletUtxos)).toEqual([]);
+  });
+
+  it('a mint or a burn under a policy that is a vault script, each policy once', () => {
+    const mint = new Map([[asset(VAULT_PAYMENT), 5n], [asset(VAULT_PAYMENT, '4e4654'), -1n], [asset(OTHER_SCRIPT), 1n], [asset(VAULT_STAKE), -3n]]);
+    expect(findVaultTouch(tx({ mint }), VAULTS, walletUtxos)).toEqual([`mints:${VAULT_PAYMENT}`, `mints:${VAULT_STAKE}`]);
+    // A policy with no asset name, and a mint that arrived as a plain object.
+    expect(findVaultTouch(tx({ mint: new Map([[asset(VAULT_STAKE, ''), 1n]]) }), VAULTS, walletUtxos)).toEqual([`mints:${VAULT_STAKE}`]);
+    const plain = { [asset(VAULT_PAYMENT)]: 1n } as unknown as Cardano.TokenMap;
+    expect(findVaultTouch(tx({ mint: plain }), VAULTS, walletUtxos)).toEqual([`mints:${VAULT_PAYMENT}`]);
+  });
+
+  it('nothing for a mint under another policy, or for tokens of a vault-named policy merely paid out', () => {
+    expect(findVaultTouch(tx({ mint: new Map([[asset(OTHER_SCRIPT), 1n]]) }), VAULTS, walletUtxos)).toEqual([]);
+    const pay = tx({ outputs: [{ address: WALLET_ADDRESS, value: { coins: 2_000_000n, assets: new Map([[asset(VAULT_PAYMENT), 1n]]) } }] });
+    expect(findVaultTouch(pay, VAULTS, walletUtxos)).toEqual([]);
+  });
+
+  it('with no vault known, votes and mints are not looked at at all', () => {
+    const body = { votingProcedures: [vote(dRepScript(VAULT_STAKE))], mint: new Map([[asset(VAULT_PAYMENT), 1n]]) };
+    expect(findVaultTouch(tx(body), NO_VAULTS, walletUtxos)).toEqual([]);
+    // Fields of a shape the guard does not know cannot make it throw, with or without vaults.
+    const odd = tx({ votingProcedures: 'votes' as never, mint: 7 as never });
+    expect(findVaultTouch(odd, NO_VAULTS, walletUtxos)).toEqual([]);
+    expect(findVaultTouch(odd, VAULTS, walletUtxos)).toEqual([]);
+  });
+
+  it('assertNoVaultSignature refuses both once the vault is known, and signs them before', async () => {
+    const keys: Keys = {
+      payment: [{ address: WALLET_ADDRESS, cred: WALLET_PAYMENT, path: "m/1852'/1815'/0'/0/0" }],
+      change: [], stake: [], script: [], ccCold: [], ccHot: [], drep105: [], drep129: [],
+    };
+    const voting = tx({ votingProcedures: [vote(dRepScript(VAULT_STAKE))] });
+    const minting = tx({ mint: new Map([[asset(VAULT_PAYMENT), 1n]]) });
+    knownVaults.mockReset();
+    knownVaults.mockResolvedValue(NO_VAULTS);
+    await expect(assertNoVaultSignature(voting, keys, walletUtxos)).resolves.toBeUndefined();
+    await expect(assertNoVaultSignature(minting, keys, walletUtxos)).resolves.toBeUndefined();
+    knownVaults.mockResolvedValue(VAULTS);
+    await expect(assertNoVaultSignature(voting, keys, walletUtxos)).rejects.toThrow(VAULT_SIGN_REFUSAL_MESSAGE);
+    await expect(assertNoVaultSignature(minting, keys, walletUtxos)).rejects.toThrow(VAULT_SIGN_REFUSAL_MESSAGE);
+    await expect(assertNoVaultSignature(tx({ mint: new Map([[asset(OTHER_SCRIPT), 1n]]) }), keys, walletUtxos)).resolves.toBeUndefined();
+  });
+});

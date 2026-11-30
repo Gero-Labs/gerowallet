@@ -4,6 +4,11 @@
  */
 import { computed, inject, provide, ref, watch, type ComputedRef, type InjectionKey, type Ref, type ShallowRef } from 'vue';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
+import { walletStore } from '@/stores/walletStore';
+import type { HistoryProposal } from '@/modules/gerovault/history/historyDisplay';
+import { stakeKeyHashOf, type LedgerContext } from '@/modules/gerovault/history/ledger';
+import { useHistoryProposals } from '@/modules/gerovault/history/useHistoryProposals';
+import { useVaultLedger, type VaultLedger } from '@/modules/gerovault/history/useVaultLedger';
 import { useFundingVerifier, useVaultLinking } from './context';
 import { useVaultChain, type VaultChainTarget } from './useVaultChain';
 import { useVaultRecord, type VaultReadState } from './useVaults';
@@ -23,6 +28,10 @@ export interface VaultView {
   /** Where the owners' devices stand, for the wording of a blocked deposit banner. */
   readonly linking: Ref<VaultLinking>;
   readonly chain: ReturnType<typeof useVaultChain>;
+  /** What each transaction of the history did to the vault, worked out on this device. */
+  readonly ledger: VaultLedger;
+  /** The proposals this device holds for the vault, by the id of their transaction. */
+  readonly proposalsByTx: ShallowRef<ReadonlyMap<string, HistoryProposal>>;
   readonly reload: () => Promise<void>;
   /** Takes a record the store just returned (after accept or update). */
   readonly replace: (next: VaultRecord) => void;
@@ -38,6 +47,14 @@ export function provideVaultView(vaultId: Ref<string>): VaultView {
   const target = computed<VaultChainTarget | undefined>(() =>
     record.value && facts.value ? { network: record.value.network, address: facts.value.addresses.base } : undefined);
   const chain = useVaultChain(target);
+  const ledgerContext = computed<LedgerContext | undefined>(() => {
+    if (!facts.value) return undefined;
+    const own = (walletStore.loggedWallet as { baseAddress?: unknown } | null | undefined)?.baseAddress;
+    const ownStakeKeyHash = typeof own === 'string' ? stakeKeyHashOf(own) : undefined;
+    return { vaultAddress: facts.value.addresses.base, ...(ownStakeKeyHash ? { ownStakeKeyHash } : {}) };
+  });
+  const ledger = useVaultLedger(chain.history, chain.reader, ledgerContext);
+  const proposalsByTx = useHistoryProposals(walletId, computed(() => (record.value?.status === 'accepted' ? record.value.vaultId : undefined)), chain.history);
   const verifier = useFundingVerifier();
   const linkingOf = useVaultLinking();
   const funding = ref<FundingState | undefined>(undefined);
@@ -55,7 +72,7 @@ export function provideVaultView(vaultId: Ref<string>): VaultView {
     linking.value = devices;
   }, { immediate: true });
 
-  const view: VaultView = { vaultId, walletId, state, record, facts, checks, funding, linking, chain, reload, replace };
+  const view: VaultView = { vaultId, walletId, state, record, facts, checks, funding, linking, chain, ledger, proposalsByTx, reload, replace };
   provide(GEROVAULT_VAULT_VIEW, view);
   return view;
 }

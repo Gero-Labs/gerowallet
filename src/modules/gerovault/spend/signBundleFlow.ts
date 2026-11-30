@@ -3,7 +3,9 @@
  * made where the root key is, so no extension page ever holds it.
  *
  * In order:
- * 1. the spending password, checked under the wallet's back-off (`verifySpendingPassword`);
+ * 1. the spending password, checked under the wallet's back-off (`verifySpendingPassword`); for a
+ *    PassKey (PRF) wallet instead the root key bytes its PassKey opened in the page (96 bytes, or
+ *    the request is refused), and the spending password too when the wallet set one;
  * 2. the vault, read again from this wallet's own store, accepted, on a network the slice opens and
  *    the wallet's own, and this wallet one of its owners;
  * 3. the bundle, parsed again as a file would be, and held to the same sheet the screen showed
@@ -13,7 +15,8 @@
  * 5. a signature over the transaction id only, after which the opened root key bytes are
  *    overwritten.
  *
- * Only the `VaultWitnessFile` goes back. Never log `input`: it holds the spending password.
+ * Only the `VaultWitnessFile` goes back. Never log `input`: it holds the spending password or the
+ * root key bytes. Those bytes are overwritten here on every path, the request's own copy too.
  * Kept free of page-only imports: the background imports this file.
  */
 import {
@@ -34,8 +37,11 @@ import { createWitnessFile, verifyOwnWitness } from './witnesses';
 
 /**
  * - `not-found`: no logged-in wallet, another wallet than the request names, or no such vault.
- * - `not-supported`: a wallet that cannot sign a vault spend here (hardware, PassKey, Google, watch).
- * - `wrong-password`: the spending password was refused, or did not open the stored key.
+ * - `not-supported`: a wallet that cannot sign a vault spend here (hardware, Google, watch), or a
+ *   PassKey wallet's request that carries no root key bytes.
+ * - `wrong-password`: the spending password was refused, or did not open the stored key; for a
+ *   PassKey wallet, bytes that are not a root key, or a missing spending password where the wallet
+ *   set one (`detail: 'password-required'`).
  * - `not-accepted`: a candidate vault is never signed for.
  * - `network-closed`: the vault is on a network the slice keeps closed, or not on the wallet's own.
  * - `vault-invalid`: the stored record does not give the scripts and keys it claims.
@@ -116,55 +122,92 @@ function asSpendFailure(error: unknown): never {
   return fail('vault-invalid');
 }
 
+/** A Bip32 root key: 96 bytes. */
+export const ROOT_KEY_BYTES = 96;
+
+/** The root key bytes a page handed over (a byte array, as a message carries them), or undefined for anything else. */
+function readRootKeyBytes(value: unknown): Uint8Array | undefined {
+  if (value instanceof Uint8Array) return value.length === ROOT_KEY_BYTES ? Uint8Array.from(value) : undefined;
+  if (!Array.isArray(value) || value.length !== ROOT_KEY_BYTES) return undefined;
+  if (!value.every(b => typeof b === 'number' && Number.isInteger(b) && b >= 0 && b <= 255)) return undefined;
+  return Uint8Array.from(value as number[]);
+}
+
+/** Overwrites what the request carried: the worker keeps no copy of a root key past the request. */
+function wipeHanded(value: unknown): void {
+  if (value instanceof Uint8Array) value.fill(0);
+  else if (Array.isArray(value)) value.fill(0);
+}
+
 export async function signVaultBundleFlow(
-  input: { readonly walletId?: unknown; readonly vaultId?: unknown; readonly bundle?: unknown; readonly password?: unknown },
+  input: { readonly walletId?: unknown; readonly vaultId?: unknown; readonly bundle?: unknown; readonly password?: unknown; readonly privateKeyBytes?: unknown },
   deps: SignVaultBundleDeps,
 ): Promise<VaultWitnessFile> {
-  const wallet = deps.wallet();
-  if (!wallet || typeof input?.walletId !== 'number' || wallet.id !== input.walletId) return fail('not-found');
-  if (signerSupport(wallet) !== 'software' || !wallet.encryptedPrivateKey) return fail('not-supported');
-  const password = input.password;
-  if (typeof password !== 'string' || !password) return fail('wrong-password');
-  if (!(await deps.verifyPassword(password))) return fail('wrong-password');
-
-  const vaultId = input.vaultId;
-  if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return fail('not-found');
-  const record = await deps.getVault(wallet.id, vaultId);
-  if (!record) return fail('not-found');
-  if (record.status !== 'accepted') return fail('not-accepted');
-  if (!SLICE_NETWORKS.includes(record.network) || vaultNetworkOf(wallet.network) !== record.network) return fail('network-closed');
-  const context = await spendContextOf(record).catch(asSpendFailure);
-
-  // The bundle as a file would be read, never as the page shaped it.
-  const raw = input.bundle as { type?: unknown; version?: unknown } | null | undefined;
-  if (!raw || typeof raw !== 'object' || raw.type !== UNSIGNED_BUNDLE_TYPE || raw.version !== SIGNING_FILE_VERSION) return fail('bundle-invalid', 'shape');
-  let bundle: ReturnType<typeof parseUnsignedBundle>;
-  try {
-    bundle = parseUnsignedBundle(signingFileText(raw));
-    checkBundleForVault(bundle, context);
-  } catch (error) {
-    return asSpendFailure(error);
-  }
-  const review = await reviewBundle(bundle, context, {
-    currentSlot: deps.currentSlot(record.network),
-    knownVaults: knownVaultsOf(await deps.acceptedVaults(wallet.id, record.network), record.vaultId),
-  });
-  if (review.status !== 'ready') return fail('bundle-refused', review.refusals.map(refusal => refusal.code).join(','));
-
   let rootKey: Uint8Array | undefined;
   try {
-    let opened: Uint8Array;
-    try {
-      opened = deps.decryptRootKey(wallet.encryptedPrivateKey, password);
-    } catch {
-      return fail('wrong-password');
+    const wallet = deps.wallet();
+    if (!wallet || typeof input?.walletId !== 'number' || wallet.id !== input.walletId) return fail('not-found');
+    const support = signerSupport(wallet);
+    const password = input.password;
+    if (support === 'passkey') {
+      // A PassKey wallet's root key was opened by its PassKey in the page (WebAuthn cannot run here),
+      // as for an ordinary send. A request without it is not one this wallet can sign.
+      if (input.privateKeyBytes === undefined || input.privateKeyBytes === null) return fail('not-supported');
+      rootKey = readRootKeyBytes(input.privateKeyBytes);
+      if (!rootKey) return fail('wrong-password');
+      // The same check `WalletBg.decryptRootPrivateKey` makes: a PassKey wallet that also set a
+      // spending password proves both.
+      if (wallet.prfSpendingPassword) {
+        if (typeof password !== 'string' || !password) return fail('wrong-password', 'password-required');
+        if (!(await deps.verifyPassword(password))) return fail('wrong-password');
+      }
+    } else {
+      if (support !== 'software' || !wallet.encryptedPrivateKey) return fail('not-supported');
+      if (typeof password !== 'string' || !password) return fail('wrong-password');
+      if (!(await deps.verifyPassword(password))) return fail('wrong-password');
     }
-    rootKey = Uint8Array.from(opened);
-    opened.fill(0);
+
+    const vaultId = input.vaultId;
+    if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return fail('not-found');
+    const record = await deps.getVault(wallet.id, vaultId);
+    if (!record) return fail('not-found');
+    if (record.status !== 'accepted') return fail('not-accepted');
+    if (!SLICE_NETWORKS.includes(record.network) || vaultNetworkOf(wallet.network) !== record.network) return fail('network-closed');
+    const context = await spendContextOf(record).catch(asSpendFailure);
+
+    // The bundle as a file would be read, never as the page shaped it.
+    const raw = input.bundle as { type?: unknown; version?: unknown } | null | undefined;
+    if (!raw || typeof raw !== 'object' || raw.type !== UNSIGNED_BUNDLE_TYPE || raw.version !== SIGNING_FILE_VERSION) return fail('bundle-invalid', 'shape');
+    let bundle: ReturnType<typeof parseUnsignedBundle>;
+    try {
+      bundle = parseUnsignedBundle(signingFileText(raw));
+      checkBundleForVault(bundle, context);
+    } catch (error) {
+      return asSpendFailure(error);
+    }
+    const review = await reviewBundle(bundle, context, {
+      currentSlot: deps.currentSlot(record.network),
+      knownVaults: knownVaultsOf(await deps.acceptedVaults(wallet.id, record.network), record.vaultId),
+    });
+    if (review.status !== 'ready') return fail('bundle-refused', review.refusals.map(refusal => refusal.code).join(','));
+
+    if (!rootKey) {
+      let opened: Uint8Array;
+      try {
+        opened = deps.decryptRootKey(wallet.encryptedPrivateKey as string, password as string);
+      } catch {
+        return fail('wrong-password');
+      }
+      rootKey = Uint8Array.from(opened);
+      opened.fill(0);
+    }
+    // The key at the record's index must be the vault's: a root key that is not this wallet's ends here.
     const witness = await signWithRootKey(rootKey, context.ownIndex, context.self.credential, bundle.txId).catch(asSpendFailure);
     await verifyOwnWitness(witness, bundle, context).catch(asSpendFailure);
     return createWitnessFile(bundle, context.self, [witness], deps.now?.() ?? Date.now());
   } finally {
+    // On every path: the worker's own copy, and the bytes the request carried.
     rootKey?.fill(0);
+    wipeHanded(input?.privateKeyBytes);
   }
 }

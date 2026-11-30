@@ -160,6 +160,19 @@ export function formatLovelaceAsAda(lovelace: bigint): string {
   return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
 }
 
+/**
+ * Lovelace as ADA with exactly two decimals, grouped: 1200489603n -> "1,200.48". For a balance or
+ * a row where the figure is read at a glance and the exact one is a click away. Cut, never rounded
+ * up, so it does not show more than there is; bigint end to end like formatLovelaceAsAda.
+ */
+export function formatLovelaceAsAda2(lovelace: bigint): string {
+  const negative = lovelace < 0n;
+  const absolute = negative ? -lovelace : lovelace;
+  const whole = (absolute / 1_000_000n).toLocaleString('en-US');
+  const cents = ((absolute % 1_000_000n) / 10_000n).toString().padStart(2, '0');
+  return `${negative && absolute >= 10_000n ? '-' : ''}${whole}.${cents}`;
+}
+
 /** Format a percentage change (absolute value + %) */
 export function formatChange(change: number): string {
   return Math.abs(change).toFixed(1) + '%';

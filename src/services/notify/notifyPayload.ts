@@ -43,6 +43,9 @@ export interface PushDetails {
   setupId?: string;
   /** The opened invitation a vault_invite led to (the worker's own reference, never the push's). */
   ref?: string;
+  /** The vault and proposal a vault_proposal led to (the worker's own references, never the push's). */
+  vaultId?: string;
+  proposalId?: string;
 }
 
 export interface PushPayload {

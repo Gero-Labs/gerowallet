@@ -57,7 +57,7 @@
           :payment-script-hash="ready.context.paymentScriptHash"
           :details="detailsVisible"
         />
-        <SpendSignersCard :progress="progress" :details="detailsVisible" />
+        <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
 
         <template v-if="!session.submittedTxId">
           <!-- This wallet's own signature, and its file for whoever collects. -->
@@ -68,6 +68,7 @@
               :disabled="review.status !== 'ready'"
               :busy="signing"
               :error="signError"
+              :password-too="passwordToo"
               @sign="sign"
             />
             <template v-if="ownSignature">
@@ -127,7 +128,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -140,7 +141,7 @@ import { displayLabel } from '@/shared/gerovault';
 import { GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { checkBundleForVault, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { MAX_BUNDLE_FILE_BYTES, MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
-import { errorText, participantName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { errorText, needsPasswordToo, ownLabelOf, participantName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { readTextFile, saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
@@ -163,9 +164,9 @@ import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.
 
 defineOptions({ name: 'GerovaultImportSignatures' });
 
-const route = useRoute();
 const { t } = useTranslation();
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
+// Keeps its last value once the user leaves this kept-alive page (useRouteVaultId).
+const vaultId = useRouteVaultId();
 const { load, wallet, walletId, currentSlot } = useVaultSpend(vaultId);
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 
@@ -184,6 +185,9 @@ const opening = ref(false);
 const openError = ref<string | null>(null);
 const signing = ref(false);
 const signError = ref<string | null>(null);
+/** A PassKey wallet that also set a spending password: the background said so, and the panel then asks for it. */
+const passwordToo = ref(false);
+const selfLabel = computed(() => ownLabelOf(ready.value?.record));
 const submitting = ref(false);
 const submitError = ref<string | null>(null);
 const submitDetail = ref<string | null>(null);
@@ -226,23 +230,37 @@ async function openBundle(event: Event): Promise<void> {
   }
 }
 
-async function sign(password: string): Promise<void> {
-  const key = sessionKey.value;
-  const current = ready.value;
-  const active = session.value;
-  if (!key || !current || !active || signing.value || review.value?.status !== 'ready') return;
-  signing.value = true;
-  signError.value = null;
+/** `rootKeyBytes`: a PassKey wallet's root key, opened by its PassKey in this page. Wiped here whatever happens. */
+async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> {
+  const keyBytes = rootKeyBytes ? Array.from(rootKeyBytes) : undefined;
+  rootKeyBytes?.fill(0);
   try {
-    if (walletId.value === null) throw new VaultSpendError('UNSUPPORTED_WALLET', 'No wallet');
-    // Signed in the background worker, where the root key is; only the witness file comes back.
-    const file = await requestVaultWitnessFile({ walletId: walletId.value, vaultId: current.context.vaultId, bundle: active.bundle, password });
-    const verified = await verifyWitnessFile(file, active.bundle, current.context);
-    updateSpendSession(key, { collection: addSignature(active.collection, verified).collection });
-  } catch (error) {
-    signError.value = describe(error);
+    const key = sessionKey.value;
+    const current = ready.value;
+    const active = session.value;
+    if (!key || !current || !active || signing.value || review.value?.status !== 'ready') return;
+    signing.value = true;
+    signError.value = null;
+    try {
+      if (walletId.value === null) throw new VaultSpendError('UNSUPPORTED_WALLET', 'No wallet');
+      // Signed in the background worker; only the witness file comes back.
+      const file = await requestVaultWitnessFile({
+        walletId: walletId.value,
+        vaultId: current.context.vaultId,
+        bundle: active.bundle,
+        ...(password ? { password } : {}),
+        ...(keyBytes ? { privateKeyBytes: keyBytes } : {}),
+      });
+      const verified = await verifyWitnessFile(file, active.bundle, current.context);
+      updateSpendSession(key, { collection: addSignature(active.collection, verified).collection });
+    } catch (error) {
+      passwordToo.value = passwordToo.value || needsPasswordToo(error);
+      signError.value = needsPasswordToo(error) ? t('gerovault.spend.sign.passkeyPasswordToo') : describe(error);
+    } finally {
+      signing.value = false;
+    }
   } finally {
-    signing.value = false;
+    keyBytes?.fill(0);
   }
 }
 

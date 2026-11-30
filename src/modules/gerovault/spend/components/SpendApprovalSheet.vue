@@ -1,6 +1,6 @@
 <template>
-  <section class="glass-panel approval-sheet" :aria-label="$t('gerovault.spend.sheet.title')" data-test="approval-sheet">
-    <h2 class="t-heading approval-sheet__title">{{ $t('gerovault.spend.sheet.title') }}</h2>
+  <section class="approval-sheet" :class="nested ? 'glass-tier approval-sheet--nested' : 'glass-panel'" :aria-label="$t('gerovault.spend.sheet.title')" data-test="approval-sheet">
+    <h2 v-if="!nested" class="t-heading approval-sheet__title">{{ $t('gerovault.spend.sheet.title') }}</h2>
 
     <template v-if="review.status === 'refused'">
       <GNote tone="error" icon="mdi-alert-outline" role="alert" data-test="sheet-refused">
@@ -15,7 +15,7 @@
     </template>
 
     <template v-else>
-      <div class="approval-sheet__proven t-caption" role="status" data-test="sheet-proven">
+      <div v-if="!nested" class="approval-sheet__proven t-caption" role="status" data-test="sheet-proven">
         <v-icon size="14" aria-hidden="true">mdi-check</v-icon>
         <span>{{ $t('gerovault.spend.sheet.proven', { count: review.inputCount }) }}</span>
       </div>
@@ -48,7 +48,7 @@
           <dd class="t-body g-num approval-sheet__value">{{ $t('gerovault.spend.ada', { amount: adaText(review.fee) }) }}</dd>
         </div>
 
-        <div class="approval-sheet__row">
+        <div v-if="!nested || details" class="approval-sheet__row" data-test="sheet-change">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.change') }}</dt>
           <dd>
             <VaultValue v-if="hasChange" :value="review.change" :details="details" align-end />
@@ -56,7 +56,7 @@
           </dd>
         </div>
 
-        <div v-if="review.invalidBefore !== null" class="approval-sheet__row" data-test="sheet-valid-from">
+        <div v-if="review.invalidBefore !== null && (!nested || details)" class="approval-sheet__row" data-test="sheet-valid-from">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.validFrom') }}</dt>
           <dd class="t-body approval-sheet__value">
             {{ slotText(review.invalidBefore) }}
@@ -64,7 +64,7 @@
           </dd>
         </div>
 
-        <div class="approval-sheet__row">
+        <div v-if="!nested || details" class="approval-sheet__row" data-test="sheet-expires">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.expires') }}</dt>
           <dd class="t-body approval-sheet__value">
             {{ expiresText }}
@@ -111,7 +111,13 @@ const props = withDefaults(defineProps<{
   paymentScriptHash: string;
   /** The Details layer is on. */
   details?: boolean;
-}>(), { details: false });
+  /**
+   * Inside another glass surface (the Sign proposal dialog), as the design canvas draws it there:
+   * the nested material and no heading; the host shows "checked on this device" above the sheet
+   * and the countdown at its foot, so the change and the validity window are Details here.
+   */
+  nested?: boolean;
+}>(), { details: false, nested: false });
 
 const txId = computed(() => props.review.txId);
 const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' ? props.review.outputs.filter(o => o.kind !== 'change') : []));
@@ -134,6 +140,9 @@ const expiresText = computed(() => (props.review.status === 'ready' ? slotText(p
   flex-direction: column;
   gap: var(--g-s-3);
   padding: var(--g-s-4);
+}
+.approval-sheet--nested {
+  border-radius: var(--g-r-card);
 }
 .approval-sheet__title {
   margin: 0;

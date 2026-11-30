@@ -1,7 +1,8 @@
 /**
  * Page side of `GEROVAULT_SIGN_VAULT_BUNDLE` (`signBundleFlow.ts`): this wallet's own signature on
  * a vault spend, made in the background worker. The page sends the bundle, the vault id and the
- * spending password, and gets back a witness file, never a key. The answer is read again as any
+ * spending password (a PassKey wallet: the root key bytes its PassKey just opened here, which the
+ * caller wipes), and gets back a witness file, never a key. The answer is read again as any
  * witness file is, and the screen verifies it against the vault before it counts.
  *
  * Never log `password`.
@@ -37,12 +38,19 @@ const defaultSend: SendToBackground = request => Messaging.sendToBackgroundFromO
 
 /** Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`, and the rest of `CODES`. */
 export async function requestVaultWitnessFile(
-  input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle; readonly password: string },
+  input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle; readonly password?: string; readonly privateKeyBytes?: number[] },
   send: SendToBackground = defaultSend,
 ): Promise<VaultWitnessFile> {
   const reply = await send({
     method: MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE,
-    data: { walletId: input.walletId, vaultId: input.vaultId, bundle: input.bundle, password: input.password },
+    data: {
+      walletId: input.walletId,
+      vaultId: input.vaultId,
+      bundle: input.bundle,
+      ...(input.password ? { password: input.password } : {}),
+      // A PassKey wallet: the root key its PassKey opened in this page, for this one request. The caller wipes it.
+      ...(input.privateKeyBytes ? { privateKeyBytes: input.privateKeyBytes } : {}),
+    },
   }).catch(() => undefined) as SignReply | null | undefined;
   const data = reply?.data;
   if (!data) throw new VaultSpendError('UNSUPPORTED_WALLET', 'The background did not answer', 'unavailable');

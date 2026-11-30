@@ -10,6 +10,11 @@ export const REFUSAL_CODES = [
   'tx_marked_invalid',
   /** Auxiliary data (metadata) or its hash: no rule renders it yet. */
   'auxiliary_data_unsupported',
+  /**
+   * A witness set entry other than vkey witnesses (key 0) and native scripts (key 1): bootstrap
+   * witnesses, Plutus scripts, datums, redeemers, a key no era names, or a key given twice.
+   */
+  'witness_unsupported',
 
   // ── the body map ──
   /** A body key no rule names: a later era's field, or not a field at all. */
@@ -72,6 +77,8 @@ export const REFUSAL_CODES = [
   'value_not_balanced',
   /** The fee is above the limit the caller set. */
   'fee_above_limit',
+  /** A validity interval no slot is in: it starts (body key 8) at or after the slot it ends in (body key 3). */
+  'validity_interval_empty',
   /** A collateral input locked by a script. */
   'collateral_input_script_locked',
   /** Collateral inputs locked by more than one payment credential: no single wallet bears the loss. */

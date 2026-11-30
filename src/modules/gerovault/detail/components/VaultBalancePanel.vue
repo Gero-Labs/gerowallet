@@ -12,9 +12,13 @@
       <GButton tier="secondary" compact @click="$emit('retry')">{{ $t('common.retry') }}</GButton>
     </div>
     <template v-else-if="balance">
-      <p class="t-display g-num vault-balance__ada" data-test="vault-balance-ada">{{ $t('gerovault.detail.balance.ada', { amount: formatLovelaceAsAda(balance.lovelace) }) }}</p>
+      <!-- Two decimals at a glance (cut, never rounded up); the exact figure is in the Details layer. -->
+      <p class="t-display g-num vault-balance__ada" data-test="vault-balance-ada">{{ $t('gerovault.detail.balance.ada', { amount: formatLovelaceAsAda2(balance.lovelace) }) }}</p>
+      <p v-if="detailsVisible" class="t-caption g-num" data-test="vault-balance-exact">{{ $t('gerovault.detail.balance.ada', { amount: formatLovelaceAsAda(balance.lovelace) }) }}</p>
       <p class="t-caption">{{ $t('gerovault.detail.balance.utxos', { count: balance.utxoCount }) }}</p>
 
+      <!-- As the canvas tile: how many other assets the vault holds. Each one is listed under it. -->
+      <p v-if="balance.assets.length > 0" class="t-caption" data-test="vault-balance-asset-count">{{ $t('gerovault.detail.balance.nativeAssets', { count: balance.assets.length }) }}</p>
       <ul v-if="balance.assets.length > 0" class="vault-balance__assets" data-test="vault-balance-assets">
         <li v-for="asset in balance.assets" :key="asset.assetId" class="vault-balance__asset">
           <span class="t-body-sm vault-balance__asset-name">{{ asset.assetName ? displayLabel(assetNameText(asset.assetName)) : $t('gerovault.detail.balance.unnamedAsset') }}</span>
@@ -24,7 +28,7 @@
           </span>
         </li>
       </ul>
-      <p v-else class="t-caption" data-test="vault-balance-ada-only">{{ $t('gerovault.detail.balance.adaOnly') }}</p>
+      <p v-if="balance.assets.length === 0" class="t-caption" data-test="vault-balance-ada-only">{{ $t('gerovault.detail.balance.adaOnly') }}</p>
 
       <GNote v-if="balance.locked.length > 0" icon="mdi-lock-outline" role="status" data-test="vault-balance-locked">
         {{ $t('gerovault.detail.balance.locked', { count: balance.locked.length, amount: formatLovelaceAsAda(lockedLovelace(balance)) }) }}
@@ -43,7 +47,7 @@
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import InfoTooltip from '@/shared/components/InfoTooltip.vue';
-import { formatLovelaceAsAda } from '@/shared/utils/format';
+import { formatLovelaceAsAda, formatLovelaceAsAda2 } from '@/shared/utils/format';
 import { displayLabel } from '@/shared/gerovault';
 import { assetNameText, lockedLovelace, type VaultBalance } from '@/modules/gerovault/detail/balance';
 import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
@@ -68,6 +72,8 @@ defineEmits<{ (e: 'retry'): void }>();
   display: flex;
   align-items: center;
   gap: var(--g-s-1);
+  /* Same head height as the address card, whose head holds a compact button. */
+  min-height: var(--g-btn-h-compact);
 }
 .vault-balance__head h2,
 .vault-balance p {

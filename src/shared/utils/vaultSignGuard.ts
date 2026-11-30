@@ -13,7 +13,9 @@
  *    key too, and is refused as well (`assertMultisigPathsAllowed`), whatever the transaction: its
  *    inputs cannot always be resolved here, so rule 2 alone could miss a spend.
  * 2. They never sign a transaction that touches a known vault (knownVaults.ts): an input whose UTxO
- *    sits at a vault's payment script, or a withdrawal or certificate under a vault's stake script.
+ *    sits at a vault's payment script, a withdrawal or certificate under a vault's stake script, a
+ *    governance vote cast by one of a vault's scripts (as a DRep or a committee member), or a mint
+ *    or burn under a policy that is one of a vault's scripts.
  *    Matched by credential, never by whole address, so a spend from the vault's payment script
  *    under another stake part is caught too. Paying to a vault touches nothing.
  *
@@ -47,16 +49,48 @@ const level = (part: string): number => {
 const withoutRoot = (path: string): string => path.replace(/^m\//, '');
 
 /**
+ * The levels of a text path as the signers' own parsers split it, which are more forgiving than
+ * `level`: an `m` root in either case, empty levels dropped (`m//1854'`), spaces around a level
+ * (Keystone's parsePathString, Trezor Connect, resolver.parseDerivationPath).
+ */
+const tolerantParts = (path: string): string[] => {
+  const parts = path.split('/').map(part => part.trim()).filter(part => part.length > 0);
+  return parts[0]?.toLowerCase() === 'm' ? parts.slice(1) : parts;
+};
+
+/**
+ * Every number one of those parsers could read a level as, the hardened mark aside: `parseInt`
+ * in base 10 (`01854`, `1854x`), `parseInt` choosing the base itself (`0x73e`), and `Number`.
+ */
+const tolerantNumbers = (part: string): number[] => {
+  const digits = part.replace(/'/g, '');
+  return [parseInt(digits, 10), Number(digits), /^[+-]?0x/i.test(digits) ? parseInt(digits, 16) : Number.NaN];
+};
+
+/** The levels of a text path read forgivingly, base 10, hardened wherever a level carries a `'`. */
+const tolerantLevels = (path: string): number[] =>
+  tolerantParts(path).map(part => tolerantNumbers(part)[0] + (part.includes("'") ? HARDENED : 0));
+
+/**
+ * Whether a path is under CIP-1854, by the number of its first level. A text path is judged by
+ * every reading a signer's parser could give that level, so no spelling a signer would derive
+ * 1854 from (`m//1854'/...`, `m/01854'/...`, `M/1854'/...`) counts as another purpose here.
+ */
+const isMultisigPurpose = (path: SigningKeyPath): boolean => {
+  if (typeof path !== 'string') return path[0] === MULTISIG_PURPOSE || path[0] === purpose.multisig;
+  const [first] = tolerantParts(path);
+  return first !== undefined && tolerantNumbers(first).includes(purpose.multisig);
+};
+
+/**
  * Rule 1: whether the generic signing path may sign with the key at `path`. Any key outside
  * CIP-1854 may (each signer's own checks decide those). Of CIP-1854 (purpose 1854, hardened or
- * not, so a malformed one is caught too) only the payment key 0 of an account may.
+ * not, so a malformed one is caught too) only the payment key 0 of an account may, and as text
+ * only in its plain spelling: the purpose is read forgivingly, the permission strictly.
  */
 export function isGenericSigningPath(path: SigningKeyPath): boolean {
+  if (!isMultisigPurpose(path)) return true;
   const levels = typeof path === 'string' ? withoutRoot(path).split('/').map(level) : [...path];
-  const multisig = typeof path === 'string'
-    ? /^1854(?!\d)/.test(withoutRoot(path))
-    : levels[0] === MULTISIG_PURPOSE || levels[0] === purpose.multisig;
-  if (!multisig) return true;
   const [purposeLevel, coin, account, role, index] = levels;
   return levels.length === 5
     && purposeLevel === MULTISIG_PURPOSE
@@ -79,7 +113,9 @@ export function assertGenericSigningPaths(paths: Iterable<SigningKeyPath | null 
 
 /** Whether `path` is the CIP-1854 payment key 0 of account 0', the key a vault at index 0 uses. */
 export function isVaultIndexZeroPath(path: SigningKeyPath): boolean {
-  const levels = typeof path === 'string' ? withoutRoot(path).split('/').map(level) : [...path];
+  // A text path is read forgivingly, as a signer would derive from it. (Rule 1 already refuses
+  // every spelling of a CIP-1854 key but the plain one; this does not rely on it.)
+  const levels = typeof path === 'string' ? tolerantLevels(path) : [...path];
   return levels.length === 5
     && levels[0] === MULTISIG_PURPOSE
     && levels[1] === CARDANO_COIN
@@ -138,6 +174,22 @@ const certificateCredentials = (cert: Cardano.Certificate): Cardano.Credential[]
 
 const lowercase = (hashes: ReadonlySet<string>): ReadonlySet<string> => new Set([...hashes].map((hash) => hash.toLowerCase()));
 
+/** The script hash a governance voter votes with: a DRep's or a committee member's script, else none. */
+const voterScriptHash = (voter: Cardano.Voter | undefined): string | undefined => {
+  const byName = voter?.__typename === Cardano.VoterType.dRepScriptHash || voter?.__typename === Cardano.VoterType.ccHotScriptHash;
+  const hash = voter?.credential?.hash;
+  return scriptHash(voter?.credential) ?? (byName && typeof hash === 'string' ? hash.toLowerCase() : undefined);
+};
+
+/**
+ * The policy ids a transaction mints or burns under, lowercase, each once. The mint is a Map of
+ * asset ids; one that crossed a message boundary as a plain object is read by its keys.
+ */
+const mintedPolicies = (mint: Cardano.TokenMap | undefined): string[] => {
+  const assetIds: unknown[] = mint instanceof Map ? [...mint.keys()] : mint && typeof mint === 'object' ? Object.keys(mint) : [];
+  return [...new Set(assetIds.map((assetId) => String(assetId).slice(0, 56).toLowerCase()))];
+};
+
 /**
  * Rule 2: what of a transaction touches a known vault.
  * - `spends:<txId>#<index>`: an input whose UTxO's payment credential is a vault's payment script,
@@ -145,7 +197,10 @@ const lowercase = (hashes: ReadonlySet<string>): ReadonlySet<string> => new Set(
  *   given; an input it does not hold is not resolved here.
  * - `withdraws:<reward account>`: a withdrawal whose credential is a vault's stake script.
  * - `certificate:<index>`: a certificate witnessed by a vault's stake script.
- * An output paying to a vault touches nothing.
+ * - `votes:<index>`: a voting procedure whose voter (a DRep or a committee member) is a script
+ *   that is one of a vault's, payment or stake: either way the vault's owners would be signing.
+ * - `mints:<policy id>`: tokens minted or burnt under a policy that is one of a vault's scripts.
+ * An output paying to a vault touches nothing. With no vault known nothing is looked at.
  */
 export function findVaultTouch(tx: Cardano.Tx, vaults: KnownVaultScriptHashes, utxos: Utxos): string[] {
   const payment = lowercase(vaults.payment);
@@ -168,6 +223,16 @@ export function findVaultTouch(tx: Cardano.Tx, vaults: KnownVaultScriptHashes, u
       const hashes = certificateCredentials(cert).map(scriptHash);
       if (hashes.some((hash) => !!hash && stake.has(hash))) hits.push(`certificate:${index}`);
     });
+  }
+  if (payment.size > 0 || stake.size > 0) {
+    const isVaultScript = (hash: string | undefined): boolean => !!hash && (payment.has(hash) || stake.has(hash));
+    const procedures = tx.body.votingProcedures;
+    (Array.isArray(procedures) ? procedures : []).forEach((procedure, index) => {
+      if (isVaultScript(voterScriptHash(procedure?.voter))) hits.push(`votes:${index}`);
+    });
+    for (const policy of mintedPolicies(tx.body.mint)) {
+      if (isVaultScript(policy)) hits.push(`mints:${policy}`);
+    }
   }
   return hits;
 }
