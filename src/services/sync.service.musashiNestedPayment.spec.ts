@@ -42,7 +42,7 @@ it('keeps a supplied nested payment under the child outpoint across withdrawal a
     expect(await db.table('transactions').count()).toBe(2);
     expect(await db.table('transactions').get(child.txHash)).toMatchObject({ cbor: child.cbor, block_hash: block.hash });
     expect(await db.table('utxos').count()).toBe(1);
-    const payment = WalletStore.state.utxos.find(([input]) => input.txId === child.txHash && input.index === 0);
+    const payment = WalletStore.state.utxos.find(utxo => utxo?.[0]?.txId === child.txHash && utxo[0].index === 0);
     expect(payment?.[1].value.coins).toBe(74000000n);
     expect(payment?.[1].value.assets).toEqual(new Map(child.assetList.map(asset => [asset.policyId + asset.assetName, 1n])));
     expect((await wallet.getAccountInfo()).controlled_amount).toBe('74000000');
