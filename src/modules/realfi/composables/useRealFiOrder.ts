@@ -17,6 +17,7 @@ import { submittedTxId, UnconfirmedTxSubmission } from '@/shared/utils/submitTxR
 import { MessageTypes } from '@/models/MessageTypes';
 import { walletStore } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
+import { DeviceConnectError } from '@/shared/composables/useHardwareTxSigner';
 import { utxoToCip30Hex } from '@/modules/swap/composables/utxoToCip30Hex';
 import type { SpendBound } from '@/shared/utils/txIntentGuard';
 import { REALFI_ASSETS } from '../assets';
@@ -123,6 +124,8 @@ export function useRealFiOrder(signer: RealFiOrderSigner) {
         reset();
         return null;
       }
+      // Its message is already one the user can act on (classifyLedgerError), never raw text.
+      if (err instanceof DeviceConnectError) return fail(new RealFiOrderError('device-unreachable', null, message));
       const reason = message === 'Invalid spending password' ? 'wrong-password' : 'sign-failed';
       return fail(new RealFiOrderError(reason, null, message));
     }
