@@ -114,6 +114,8 @@ export interface VaultRecord {
 
 export interface StoredVaultDRep {
   readonly keys: Readonly<Record<string, string>>;
+  /** Each key's signed announcement (`drepKeys.ts`), canonical CBOR hex, by the same credential: kept to share it again. */
+  readonly announcements?: Readonly<Record<string, string>>;
 }
 
 /** A participant as the caller gives it. */
@@ -163,6 +165,12 @@ export interface VaultRecordPatch {
   readonly manifest?: string;
   /** Replaces the stored verification records. */
   readonly verifications?: readonly CosignerVerification[];
+  /**
+   * An owner's DRep key announcement (`drepKeys.ts`, GV-93), canonical CBOR hex. Verified against
+   * this vault before it is stored. The first key of each owner counts: a different one is refused
+   * (`DREP_KEY_CONFLICT`), since it would change the vault's DRep id.
+   */
+  readonly drepKey?: string;
 }
 
 export interface VaultListFilter {
@@ -189,7 +197,9 @@ export type VaultStoreErrorCode =
   | 'NOT_FOUND'
   | 'NOT_A_CANDIDATE'
   | 'MANIFEST_INVALID'
-  | 'MANIFEST_ROLLBACK';
+  | 'MANIFEST_ROLLBACK'
+  | 'DREP_KEY_INVALID'
+  | 'DREP_KEY_CONFLICT';
 
 /**
  * Persistence of the vaults one wallet holds (`walletId` is the wallet's id, as

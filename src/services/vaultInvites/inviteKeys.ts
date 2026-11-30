@@ -40,6 +40,7 @@ import {
 import { encodeCanonicalCbor, type CborWritable } from '@/shared/gerovault/canonicalCbor';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
+import { DREP_ROLE } from '@/shared/gerovault/drep';
 import { OwnAccountKeyError, canHoldVaultKeys, multisigAccountKeyOfRoot, openStoredRootKey, type DeriveMultisigAccountKeyDeps } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { secretsWallet } from '@/shared/utils/walletAccount';
 
@@ -64,6 +65,10 @@ export interface VaultKeyPublic {
 export interface VaultKeyMaterial extends VaultKeyPublic {
   /** Attests `subject` with the vault payment key, in the stored CIP-8 form, verified. */
   attest(subject: AttestedDigest): Promise<OwnerAttestation>;
+  /** The DRep key (role 3) at the same index (GV-93), 32 bytes of lowercase hex. */
+  readonly drepKey: string;
+  /** Signs a 32-byte digest (hex) with the DRep key: the possession signature of an announcement. */
+  signWithDRepKey(digest: string): string;
   /** Overwrites the signing key. Every later `attest` throws. */
   wipe(): void;
 }
@@ -131,6 +136,8 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
   if (!canHoldVaultKeys(record)) throw new OwnAccountKeyError('not-supported');
   const { bytes: rootBytes, wallet } = await rootKeyOf(record, wallets, auth ?? {}, deps);
   let signing: Uint8Array;
+  let drepSigning: Uint8Array;
+  let drepKey: string;
   let accountKey: string;
   let keys: VaultPublicKeys;
   try {
@@ -153,6 +160,14 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
         raw.bytes().fill(0);
       }
     });
+    ({ drepSigning, drepKey } = withDerivedKey(root, [...CIP1854_ACCOUNT_PATH, DREP_ROLE, index], bip32 => {
+      const raw = bip32.toRawKey();
+      try {
+        return { drepSigning: Uint8Array.from(raw.bytes()), drepKey: raw.toPublic().hex() };
+      } finally {
+        raw.bytes().fill(0);
+      }
+    }));
   } finally {
     rootBytes.fill(0);
   }
@@ -179,9 +194,20 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
       if (check.ok === false) throw new OwnAccountKeyError('not-supported');
       return stored.attestation;
     },
+    drepKey,
+    signWithDRepKey(digest) {
+      if (wiped) throw new OwnAccountKeyError('locked');
+      const key = Ed25519PrivateKey.fromExtendedBytes(Uint8Array.from(drepSigning));
+      try {
+        return key.sign(HexBlob(digest)).hex();
+      } finally {
+        key.bytes().fill(0);
+      }
+    },
     wipe() {
       wiped = true;
       signing.fill(0);
+      drepSigning.fill(0);
     },
   };
 }

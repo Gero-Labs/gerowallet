@@ -49,6 +49,8 @@ export enum MessageTypes {
   GEROVAULT_DERIVE_ACCOUNT_KEY = 'GEROVAULT_DERIVE_ACCOUNT_KEY',
   /** GeroVault: the wallet's own witness file for a vault spend, signed in the background. */
   GEROVAULT_SIGN_VAULT_BUNDLE = 'GEROVAULT_SIGN_VAULT_BUNDLE',
+  /** GeroVault: this wallet's DRep key announcement for a vault (GV-93), signed in the background. */
+  GEROVAULT_ANNOUNCE_DREP_KEY = 'GEROVAULT_ANNOUNCE_DREP_KEY',
   // Live support chat: one-time-per-wallet identity handshake. BG asks Nexus for a
   // nonce, CIP-8 signs the challenge subject with the wallet's STAKE key (same
   // machinery as PRODUCE_DEVICE_REGISTER_PROOF), and returns the pseudonymous

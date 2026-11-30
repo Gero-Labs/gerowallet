@@ -158,3 +158,16 @@ export type {
   RestoredNativeCandidate,
 } from './recoveryPackage';
 export { DREP_ROLE, drepScriptId, vaultDRepScript, type VaultDRepScript } from './drep';
+export {
+  DREP_KEY_TEXT_PREFIX,
+  decodeDRepKeyAnnouncement,
+  drepKeyDigest,
+  drepKeyFromText,
+  drepKeyText,
+  encodeDRepKeyAnnouncement,
+  verifyDRepKeyAnnouncement,
+  type DRepKeyAnnouncement,
+  type DRepKeyBody,
+  type DRepKeyCheck,
+  type DRepKeyRefusal,
+} from './drepKeys';

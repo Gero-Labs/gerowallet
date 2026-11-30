@@ -11,13 +11,18 @@
  *   `{ success: false, error, detail? }`, and `error: 'throttled'` with `retryAfterMs` during a
  *   back-off wait.
  *
- * Neither ever logs `request.data`: it holds the spending password. Only a public key or a witness
- * file leaves.
+ * - `GEROVAULT_ANNOUNCE_DREP_KEY`: the wallet's DRep key announcement for a vault (GV-93,
+ *   `announceDRepKeyFlow`). Answers `{ success: true, announcement, text }` or
+ *   `{ success: false, error }`, and `error: 'throttled'` with `retryAfterMs` during a back-off wait.
+ *
+ * None ever logs `request.data`: it holds the spending password. Only a public key, a witness file
+ * or an announcement (public keys and signatures) leaves.
  */
 import { SENDER, TARGET } from '@/chrome/config';
 import { UnlockThrottledError } from '@/chrome/unlockGuards';
 import { deriveMultisigAccountKeyFlow, type DeriveMultisigAccountKeyDeps } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { signVaultBundleFlow, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
+import { announceDRepKeyFlow, type AnnounceDRepKeyDeps } from '@/modules/gerovault/governance/drepKeyFlow';
 
 interface Request {
   readonly id?: unknown;
@@ -58,6 +63,30 @@ export function gerovaultSignVaultBundleHandler(deps: () => Promise<SignVaultBun
       } else {
         const detail = (error as { detail?: unknown } | null)?.detail;
         reply(request, sendResponse, { success: false, error: codeOf(error), ...(typeof detail === 'string' ? { detail } : {}) });
+      }
+    }
+    return true;
+  };
+}
+
+export function gerovaultAnnounceDRepKeyHandler(deps: () => Promise<AnnounceDRepKeyDeps>) {
+  return async (request: Request, sendResponse: SendResponse): Promise<true> => {
+    try {
+      const data = (request.data ?? {}) as Record<string, unknown>;
+      // A PassKey wallet's root key arrives as a byte array, as for a vault signature.
+      const bytes = Array.isArray(data['privateKeyBytes']) ? Uint8Array.from(data['privateKeyBytes'] as number[]) : undefined;
+      try {
+        const { announcement, text } = await announceDRepKeyFlow({ ...data, ...(bytes ? { privateKeyBytes: bytes } : {}) }, await deps());
+        reply(request, sendResponse, { success: true, announcement, text });
+      } finally {
+        bytes?.fill(0);
+        if (Array.isArray(data['privateKeyBytes'])) (data['privateKeyBytes'] as number[]).fill(0);
+      }
+    } catch (error) {
+      if (error instanceof UnlockThrottledError) {
+        reply(request, sendResponse, { success: false, error: 'throttled', retryAfterMs: error.retryAfterMs });
+      } else {
+        reply(request, sendResponse, { success: false, error: codeOf(error) });
       }
     }
     return true;

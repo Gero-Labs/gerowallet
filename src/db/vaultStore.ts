@@ -14,6 +14,7 @@
  * `VaultStoreError`, and a database that cannot be read throws, never answers "no vaults". The dApp
  * signing guard reads these rows (knownVaults.ts), so a stored vault, at any index, is refused there.
  */
+import { verifyDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import { Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import type Dexie from 'dexie';
@@ -71,7 +72,7 @@ const VERIFICATION_METHODS: readonly string[] = ['number', 'qr', 'external', 'en
 const MAX_SCRIPT_HEX = 16384;
 const MAX_PARTICIPANTS = MAX_OWNERS + MAX_BACKUP_KEYS;
 const MAX_VERIFICATIONS = 256;
-const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications'];
+const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey'];
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type VaultIdentity = Pick<VaultRecord, 'vaultId' | 'network' | 'paymentScriptCbor' | 'stakeScriptCbor'>;
@@ -318,7 +319,18 @@ async function accept(walletId: number, vaultId: string, input: VaultAcceptInput
 async function update(walletId: number, vaultId: string, patch: VaultRecordPatch): Promise<VaultRecord> {
   assertVaultId(vaultId);
   if (!patch || typeof patch !== 'object') invalid('A patch is an object');
-  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest and verification records change');
+  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records and DRep keys change');
+  // A DRep key announcement is checked before the transaction: its signatures are verified with
+  // await, which an IndexedDB transaction does not outlive. Its vault is then held to the stored one.
+  let drep: { credential: string; drepKey: string; announcement: string } | undefined;
+  if (patch.drepKey !== undefined) {
+    const stored = await withVaults(walletId, 'r', table => table.get(vaultId));
+    if (!stored) throw new VaultStoreError('NOT_FOUND', 'This wallet does not hold this vault');
+    const owners = stored.participants.filter(p => p.role === 'owner').map(p => p.credential);
+    const check = await verifyDRepKeyAnnouncement(patch.drepKey, { vaultId: stored.vaultId, network: stored.network, owners });
+    if (check.ok === false) throw new VaultStoreError('DREP_KEY_INVALID', `This DRep key announcement is not this vault's: ${check.code}`);
+    drep = { credential: check.announcement.credential, drepKey: check.announcement.drepKey, announcement: patch.drepKey };
+  }
   return withVaults(walletId, 'rw', async table => {
     const current = await table.get(vaultId);
     if (!current) throw new VaultStoreError('NOT_FOUND', 'This wallet does not hold this vault');
@@ -344,6 +356,17 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
       next.manifest = manifest;
     }
     if (patch.verifications !== undefined) next.verifications = readVerifications(patch.verifications, current.participants);
+    if (drep) {
+      const keys = current.drep?.keys ?? {};
+      const held = keys[drep.credential];
+      if (held !== undefined && held !== drep.drepKey) throw new VaultStoreError('DREP_KEY_CONFLICT', 'This owner already named another DRep key');
+      if (held === undefined) {
+        next.drep = {
+          keys: { ...keys, [drep.credential]: drep.drepKey },
+          announcements: { ...(current.drep?.announcements ?? {}), [drep.credential]: drep.announcement },
+        };
+      }
+    }
     next.updatedAt = Date.now();
     await table.put(next);
     return next;

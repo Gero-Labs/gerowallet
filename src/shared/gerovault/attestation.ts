@@ -22,7 +22,8 @@
  *   hardware wallet can show the network of a transaction with no outputs), its witness set is exactly one vkey witness by the vault payment
  *   key, and its auxiliary data is exactly `{ 18541: { k: digest } }`, where `k` names what is
  *   attested: 0 a binding, 1 a verification digest, 2 a device removal, 3 an external import,
- *   4 an endorsement, 5 a cosigner invitation and 6 its acceptance (`invite/PROTOCOL.md`).
+ *   4 an endorsement, 5 a cosigner invitation, 6 its acceptance (`invite/PROTOCOL.md`) and 7 a
+ *   DRep key announcement (`drepKeys.ts`, GV-93).
  *   Label 1854 is never used, because CIP-0146 wallets scan it for vault
  *   registrations. The body stays byte for byte as signed, so a wallet that tags the input set
  *   and the signer set with 258, or orders the keys its own way, still verifies; its meaning is
@@ -84,7 +85,7 @@ export interface OwnerAttestation {
  * cosigner invitation and its acceptance (`invite/PROTOCOL.md`).
  */
 export interface AttestedDigest {
-  readonly kind: 'binding' | 'verification' | 'removal' | 'import' | 'endorsement' | 'invite' | 'inviteAccept';
+  readonly kind: 'binding' | 'verification' | 'removal' | 'import' | 'endorsement' | 'invite' | 'inviteAccept' | 'drepKey';
   /** 32 bytes, lowercase hex. */
   readonly digest: string;
   /** The vault's network, which an expired transaction names (`network_id`); CIP-8 does not use it. */
@@ -92,7 +93,7 @@ export interface AttestedDigest {
 }
 
 /** The metadatum key of each kind in the expired transaction. */
-const DIGEST_KEY = { binding: 0, verification: 1, removal: 2, import: 3, endorsement: 4, invite: 5, inviteAccept: 6 } as const;
+const DIGEST_KEY = { binding: 0, verification: 1, removal: 2, import: 3, endorsement: 4, invite: 5, inviteAccept: 6, drepKey: 7 } as const;
 
 export type AttestationRefusalCode =
   | 'INVALID_INPUT'

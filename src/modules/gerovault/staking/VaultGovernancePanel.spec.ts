@@ -12,7 +12,7 @@ import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { clearSpendSession, spendSession, spendSessionKey } from '@/modules/gerovault/spend/spendSession';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, testOwner, testReader, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
-import type { VaultChainReader } from '@/modules/gerovault/contracts';
+import type { VaultChainReader, VaultRecord } from '@/modules/gerovault/contracts';
 
 const POOL = 'pool12yscr8j3zs34ewxrwlk0p2w5uvgcnrzywpp78ddjsj8kxd530f9';
 const TIP = 70_000_000;
@@ -41,11 +41,13 @@ import VaultGovernancePanel from './VaultGovernancePanel.vue';
 enableAutoUnmount(afterEach);
 
 let context: VaultSpendContext;
+let record: VaultRecord;
 let reader: VaultChainReader;
 
 beforeAll(async () => {
   const owners = [await testOwner(1), await testOwner(2), await testOwner(3)];
-  context = await spendContextOf(await testVaultRecord(owners, 2, 0));
+  record = await testVaultRecord(owners, 2, 0);
+  context = await spendContextOf(record);
   ({ reader } = testReader([fundingTransaction([lovelaceOutput(context.baseAddress, 30_000_000n)])]));
 });
 
@@ -54,7 +56,7 @@ afterEach(() => clearSpendSession(spendSessionKey(WALLET_ID, context.vaultId)));
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 
 async function mountPanel(account: unknown) {
-  spend.load = ref({ status: 'ready', record: {}, context, reader, knownVaults: [] });
+  spend.load = ref({ status: 'ready', record, context, reader, knownVaults: [] });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
