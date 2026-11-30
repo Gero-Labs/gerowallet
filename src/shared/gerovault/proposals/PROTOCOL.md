@@ -77,7 +77,7 @@ roomId    = hex( SHA-256("gero-vault/v1|room-id|" || roomToken)[0:16] )
 ```
 Frame = {
   v: 1,
-  type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel",
+  type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel" | "announce",
   network: tstr,              ; WIRE_NETWORK value of the vault
   vaultId: bstr 32,
   manifestHash: bstr 32,      ; of the manifest the sender holds and accepted
@@ -212,6 +212,28 @@ Side exits: `expired` (now past `expiresAt`), `stale` (an input is no longer in 
 set and the transaction is not on chain), `cancelled`, `conflict`. Signatures are bound to the body
 (`txId`); a rebuilt spend is a new proposal.
 
+### 4.7 `announce` (any owner → all; GV-93)
+
+A vault announcement that belongs to no proposal: today an owner's DRep key announcement
+(`src/shared/gerovault/drepKeys.ts`). `body = { announcement: bstr 1..4096 }`, in the clear inside
+the frame (the envelope, 4.0, seals the whole frame). `proposalId` is fresh and random per
+announcement and names no proposal; nothing of 4.2 to 4.6 applies to it, and no nonce is kept.
+
+A receiver checks the frame as any other (4.0, 4.5's sender rules: bound, as an owner), then:
+
+- the announcement decodes and names the **sender device's owner** as its credential (a device
+  speaks only for its own owner: `NOT_BOUND`, detail `announce_other_owner`, otherwise);
+- the vault store verifies it again against the vault (vault id, network, owner, the owner's
+  CIP-8 attestation by the vault payment key, the DRep key's own signature) and keeps each owner's
+  FIRST key: a different later key for the same owner is dropped (`DREP_KEY_CONFLICT`), one that
+  does not verify too (`DREP_KEY_INVALID`);
+- a repeat (the key the device already holds for that owner) changes nothing and tells nobody.
+
+A co-owner's new key is told as `drepKey` ("{name} shared their DRep key for {vault}"), a "Needs
+you" row while this device's owner has not shared theirs, opening the vault's Governance tab. The
+copy-and-paste text (`gerovault-drep-key:`) remains for an owner whose device has no room or did
+not read it within the room's retention (5.7).
+
 ## 5. gero-sync API
 
 All routes under `/api/notify/v1`, signed and checked exactly like INVITE-PROTOCOL 7.1 (relay-key
@@ -244,10 +266,11 @@ The caller's rooms: `{ rooms: [{ roomId, lastSeq, createdAt }], serverTime }`. A
 ### 5.4 `POST /vault-rooms/{roomId}/items`
 
 Members only (`not_found` otherwise). Body
-`{ "proposalId": hex16, "kind": "freeze"|"chunk"|"sign"|"reject"|"submitted"|"cancel", "frame": base64url }`.
+`{ "proposalId": hex16, "kind": "freeze"|"chunk"|"sign"|"reject"|"submitted"|"cancel"|"announce", "frame": base64url }`.
 The server checks shapes and sizes only (frame 1 .. 65,536 bytes decoded); it never decodes the
 frame, which is an envelope (4.0) it cannot open. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `chunk`, 64 `sign`,
-64 `reject`, 8 `submitted`, 8 `cancel` (`limit_exceeded`, `details.limit = "<kind>PerProposal"`).
+64 `reject`, 8 `submitted`, 8 `cancel`, 1 `announce` (each announcement has its own proposal id)
+(`limit_exceeded`, `details.limit = "<kind>PerProposal"`).
 201 `{ seq, serverTime }`; `seq` grows by one per room. Then a push (5.6) to every other member.
 
 ### 5.5 `GET /vault-rooms/{roomId}/items/after/{seq}`
@@ -314,3 +337,4 @@ Which code for the cases the sections above do not name:
 | `recipientSetHash` does not recompute | `SUBSET_MISMATCH` |
 | The sender is bound, but not as an owner (a backup holder, a viewer) | `NOT_BOUND` |
 | A `cancel` from an owner other than the proposer's | `NOT_BOUND` |
+| An `announce` whose announcement names another owner than the sender device's | `NOT_BOUND` |

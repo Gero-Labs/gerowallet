@@ -39,7 +39,7 @@ import {
 import type { Sealed, Wrap } from './frame';
 
 /** The types whose body (or head) is sealed under the content key. */
-export type SealedType = Exclude<FrameType, 'cancel'>;
+export type SealedType = Exclude<FrameType, 'cancel' | 'announce'>;
 
 /** What binds a wrap or a sealed part to one proposal of one vault. */
 export interface ProposalRef {

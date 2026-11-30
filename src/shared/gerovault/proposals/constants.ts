@@ -17,7 +17,11 @@ export const WRAP_TAG = `${PROPOSAL_PROTOCOL}|wrap|`;
 export const RECIPIENTS_TAG = `${PROPOSAL_PROTOCOL}|recipients|`;
 export const PLAINTEXT_TAG = `${PROPOSAL_PROTOCOL}|proposal|`;
 
-export const FRAME_TYPES = ['freeze', 'chunk', 'sign', 'reject', 'submitted', 'cancel'] as const;
+/**
+ * The six proposal kinds, and `announce`: a vault announcement (an owner's DRep key, GV-93) that
+ * travels in the room under its own random proposal id and belongs to no proposal (PROTOCOL 4.7).
+ */
+export const FRAME_TYPES = ['freeze', 'chunk', 'sign', 'reject', 'submitted', 'cancel', 'announce'] as const;
 export type FrameType = (typeof FRAME_TYPES)[number];
 
 export const VAULT_ID_BYTES = 32;
@@ -54,6 +58,8 @@ export const MAX_HEAD_BYTES = 2048;
 export const MAX_SIGN_BYTES = 8192;
 export const MAX_REJECT_BYTES = 64;
 export const MAX_SUBMITTED_BYTES = 64;
+/** An `announce` body: one signed announcement, at most as large as `drepKeys.ts` reads one. */
+export const MAX_ANNOUNCE_BYTES = 4096;
 
 /** What a device holds for a proposal whose freeze has not arrived (PROTOCOL 4.5). */
 export const MAX_HELD_CHUNKS = 96;

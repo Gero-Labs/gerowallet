@@ -48,6 +48,7 @@ describe('vault proposal handlers', () => {
       reject: { walletId: 3, vaultId: 'v', proposalId: 'p', reason: 'expired' },
       cancel: { walletId: 3, vaultId: 'v', proposalId: 'p' },
       markSubmitted: { walletId: 3, vaultId: 'v', proposalId: 'p' },
+      announceDRepKey: { walletId: 3, vaultId: 'v' },
     });
   });
 

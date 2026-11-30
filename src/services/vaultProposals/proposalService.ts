@@ -4,7 +4,8 @@
  * device (and every owner), pulls items from its own cursor, checks each frame with the pure core
  * against the manifest THIS device accepted, opens it with the device's own keys, and keeps what
  * it verified in the private store. It posts this device's own frames: a new proposal, its
- * owner's signature, a rejection, a cancel, a submitted note.
+ * owner's signature, a rejection, a cancel, a submitted note, and its owner's DRep key
+ * announcement (GV-93), which belongs to no proposal.
  *
  * gero-sync is untrusted (PROTOCOL 5.8): it can drop, delay, reorder and repeat items, so chunks
  * and signatures that arrive early are held, a repeat is ignored by nonce, and nothing an item
@@ -24,6 +25,7 @@ import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { decodeManifest, deviceStanding, type OwnerDeviceBinding, type VaultManifest } from '@/shared/gerovault';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
+import { decodeDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import { fromBase64Url, toBase64Url } from '@/shared/gerovault/invite/codec';
 import {
   HELD_TTL_MS,
@@ -34,6 +36,7 @@ import {
   PROPOSAL_ID_BYTES,
   ProposalRefusal,
   REJECT_REASONS,
+  announceFrameOf,
   assemblePlaintext,
   cancelFrameOf,
   checkSender,
@@ -58,6 +61,7 @@ import {
   submittedFrameOf,
   wrapRecipientsOf,
   type Frame,
+  type FrameOf,
   type FrameOrigin,
   type FrameType,
   type OwnDevice,
@@ -142,6 +146,8 @@ export interface ProposalServiceDeps {
     walletIds(): Promise<number[]>;
     list(walletId: number): Promise<readonly VaultRecord[]>;
     get(walletId: number, vaultId: string): Promise<VaultRecord | undefined>;
+    /** Keeps a co-owner's DRep key announcement (`vaultStore.update`): verified there again, the first key per owner counts. */
+    update(walletId: number, vaultId: string, patch: { readonly drepKey: string }): Promise<unknown>;
   };
   /** This device's own check of the stored manifest (the funding gate). False on any doubt. */
   manifestVerified(walletId: number, vaultId: string): Promise<boolean>;
@@ -224,7 +230,8 @@ export interface ProposalListing {
 
 /** What a `vault_proposal` push pointed at, once the room was pulled and opened. */
 export interface ProposalPushLookup {
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled';
+  /** `drepKey`: a co-owner shared their DRep key (no proposal: `proposalId` is empty). */
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -247,6 +254,8 @@ export interface ProposalService {
   reject(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; reason?: unknown }): Promise<ProposalDetail>;
   cancel(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
   markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
+  /** Posts this owner's stored DRep key announcement to the vault's room (PROTOCOL 4.7). `NOT_READY` when it has none. */
+  announceDRepKey(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly posted: true }>;
   /** Joins and pulls every room of this device, leaves the rooms of vaults it no longer holds. Never throws. */
   syncAll(): Promise<void>;
   /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
@@ -623,6 +632,38 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
   }
 
+  /**
+   * An `announce` (PROTOCOL 4.7): an owner's DRep key announcement. It belongs to no proposal and
+   * keeps no nonce: it is checked and handed to the vault store, which verifies it against the vault
+   * again and keeps each owner's first key. A device speaks only for its own owner, so another
+   * owner's announcement relayed by it is refused. A repeat changes nothing and tells nobody.
+   */
+  async function announced(t: Target, frame: FrameOf<'announce'>, events: RoomEvent[]): Promise<Outcome> {
+    const sender = await checkSender(frame, t.ctx);
+    const credential = sender.credential as string;
+    if (!t.context.owners.includes(credential)) return { code: 'NOT_BOUND', detail: 'announce_not_owner' };
+    const hex = bytesToHex(frame.body.announcement);
+    let drepKey: string;
+    try {
+      const decoded = decodeDRepKeyAnnouncement(hex);
+      if (decoded.credential !== credential) return { code: 'NOT_BOUND', detail: 'announce_other_owner' };
+      drepKey = decoded.drepKey;
+    } catch {
+      return { code: 'BAD_FRAME', detail: 'announcement' };
+    }
+    const record = await deps.vaults.get(t.walletId, t.room.vaultId);
+    if (record?.drep?.keys[credential] === drepKey) return { code: 'ok' };
+    try {
+      await deps.vaults.update(t.walletId, t.room.vaultId, { drepKey: hex });
+    } catch (error) {
+      // DREP_KEY_INVALID (it does not verify for this vault) or DREP_KEY_CONFLICT (another key came first).
+      const code = (error as { code?: unknown } | null)?.code;
+      return { code: 'dropped', detail: typeof code === 'string' ? code : 'store' };
+    }
+    if (credential !== t.binding.credential) events.push({ proposalId: bytesToHex(frame.proposalId), type: 'announce', credential });
+    return { code: 'ok' };
+  }
+
   async function applyItem(t: Target, item: RoomItem, events: RoomEvent[]): Promise<Outcome> {
     const bytes = fromBase64Url(item.frame);
     if (!bytes) return { code: 'BAD_FRAME', detail: 'base64' };
@@ -634,6 +675,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const frame = decoded.value;
     // What the relay says beside the frame is a routing hint; a hint that disagrees is refused.
     if (bytesToHex(frame.proposalId) !== item.proposalId || frame.type !== item.kind) return { code: 'BAD_FRAME', detail: 'item' };
+    if (frame.type === 'announce') return announced(t, frame, events).catch(refusalOf);
     const p = draftOf((await records.proposal(t.room.vaultId, item.proposalId)) ?? blank(t.room.vaultId, item.proposalId));
     const before = JSON.stringify(p);
     // Held frames keep the frame itself (opened), as the drain reads them.
@@ -1065,6 +1107,23 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     return answer(t, p);
   }
 
+  /**
+   * This owner's DRep key announcement, as the wallet stored it when it was made, posted once to the
+   * room under a fresh proposal id. Posting it again is harmless: every device keeps the first key.
+   */
+  async function announceDRepKey(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly posted: true }> {
+    const t = await need(input);
+    if (!t.canPost) return fail('NOT_OWN_DEVICE');
+    const announcement = t.record.drep?.announcements?.[t.context.self.credential];
+    const bytes = typeof announcement === 'string' ? hexToBytes(announcement) : undefined;
+    if (!bytes) return fail('NOT_READY');
+    await join(t);
+    const frame = signed(t, announceFrameOf(originOf(t, bytesToHex(deps.random(PROPOSAL_ID_BYTES))), bytes, deps.random));
+    const sealed = sealEnvelope(encodeFrame(frame), t.envelopeKey, t.room.roomId, deps.random(SEAL_NONCE_BYTES));
+    await deps.api.post(t.room.roomId, { proposalId: bytesToHex(frame.proposalId), kind: 'announce', frame: toBase64Url(sealed) });
+    return { posted: true };
+  }
+
   async function markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
     const p = await loaded(t, input.proposalId);
@@ -1140,7 +1199,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
   }
 
-  const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 5, submitted: 4, sign: 3, reject: 2, cancel: 1, chunk: 0 };
+  const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 5, submitted: 4, sign: 3, reject: 2, cancel: 1, announce: 0, chunk: 0 };
 
   async function forPush(roomId: string, _seq: number): Promise<ProposalPushLookup | null> {
     try {
@@ -1164,6 +1223,18 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       // Only frames of other devices make events: this device's own come back as repeats.
       const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
       if (!event) return null;
+      if (event.type === 'announce') {
+        // A co-owner's DRep key: this owner is asked for theirs until it is in.
+        const record = await deps.vaults.get(t.walletId, t.room.vaultId);
+        return {
+          kind: 'drepKey',
+          vaultId: t.room.vaultId,
+          proposalId: '',
+          vault: t.record.name ?? '',
+          who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
+          needsMe: record?.drep?.keys[t.binding.credential as string] === undefined,
+        };
+      }
       const p = await records.proposal(t.room.vaultId, event.proposalId);
       if (!p || !shown(p)) return null;
       const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
@@ -1202,6 +1273,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     reject: input => serial(() => reject(input)),
     cancel: input => serial(() => cancel(input)),
     markSubmitted: input => serial(() => markSubmitted(input)),
+    announceDRepKey: input => serial(() => announceDRepKey(input)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
   };

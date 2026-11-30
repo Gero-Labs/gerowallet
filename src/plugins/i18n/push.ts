@@ -36,6 +36,7 @@ export type PushStringKey =
   // is shown when it could not. `{name}` and `{vault}` fall back to the two words below.
   | 'PUSH_VAULT_PROPOSAL_TITLE' | 'PUSH_VAULT_PROPOSAL_BODY' | 'PUSH_VAULT_PROPOSAL_NEW' | 'PUSH_VAULT_PROPOSAL_SIGNED' | 'PUSH_VAULT_PROPOSAL_READY'
   | 'PUSH_VAULT_PROPOSAL_SENT' | 'PUSH_VAULT_PROPOSAL_REJECTED' | 'PUSH_VAULT_PROPOSAL_CANCELLED' | 'PUSH_VAULT_PROPOSAL_COOWNER' | 'PUSH_VAULT_PROPOSAL_VAULT'
+  | 'PUSH_VAULT_DREP_KEY'
   | 'PUSH_AMOUNT_ADA' | 'PUSH_AMOUNT_OTHER_ONE' | 'PUSH_AMOUNT_OTHER' | 'PUSH_AMOUNT_JOIN'
   | 'PUSH_TOAST_VIEW' | 'PUSH_TOAST_DISMISS';
 
@@ -106,6 +107,7 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSAL_CANCELLED: '{name} asked the owners to stop a proposal from {vault}',
     PUSH_VAULT_PROPOSAL_COOWNER: 'A co-owner',
     PUSH_VAULT_PROPOSAL_VAULT: 'your vault',
+    PUSH_VAULT_DREP_KEY: '{name} shared their DRep key for {vault}',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 other token',
     PUSH_AMOUNT_OTHER: '{n} other tokens',
@@ -179,6 +181,7 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSAL_CANCELLED: '{name} bittet die Eigentümer, einen Vorschlag aus {vault} nicht weiterzuführen',
     PUSH_VAULT_PROPOSAL_COOWNER: 'Ein Miteigentümer',
     PUSH_VAULT_PROPOSAL_VAULT: 'deinem Tresor',
+    PUSH_VAULT_DREP_KEY: '{name} hat den DRep-Schlüssel für {vault} geteilt',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 weiterer Token',
     PUSH_AMOUNT_OTHER: '{n} weitere Token',
@@ -252,6 +255,7 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSAL_CANCELLED: '{name} pidió a los propietarios detener una propuesta desde {vault}',
     PUSH_VAULT_PROPOSAL_COOWNER: 'Un copropietario',
     PUSH_VAULT_PROPOSAL_VAULT: 'tu bóveda',
+    PUSH_VAULT_DREP_KEY: '{name} compartió su clave de DRep para {vault}',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 token más',
     PUSH_AMOUNT_OTHER: '{n} tokens más',

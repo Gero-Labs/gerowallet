@@ -7,9 +7,11 @@ import { manifestHash, newManifest, nextRevisionRemovingDevice } from '../manife
 import { VECTOR_REVISED_AT, removalBy, signedBinding, vectorFixture } from '../__fixtures__/manifest';
 import {
   CHUNK_BYTES,
+  MAX_ANNOUNCE_BYTES,
   MAX_MEMO_CHARS,
   ProposalRefusal,
   assemblePlaintext,
+  announceFrameOf,
   attemptProposalAsync,
   cancelFrameOf,
   checkSender,
@@ -136,14 +138,23 @@ describe('frames', () => {
       signed(rejectFrameOf(origin, CONTENT_KEY, 'declined_by_owner', random), adam),
       signed(submittedFrameOf(origin, CONTENT_KEY, HEAD.txId, random), adam),
       signed(cancelFrameOf(origin, random), adam),
+      signed(announceFrameOf(origin, utf8('an announcement'), random), adam),
     ];
-    expect(frames.map(f => f.type)).toEqual(['freeze', 'chunk', 'sign', 'reject', 'submitted', 'cancel']);
+    expect(frames.map(f => f.type)).toEqual(['freeze', 'chunk', 'sign', 'reject', 'submitted', 'cancel', 'announce']);
     for (const frame of frames) {
       const bytes = encodeFrame(frame);
       const decoded = decodeFrame(bytes);
       expect(decoded.ok).toBe(true);
       if (decoded.ok === true) expect(bytesToHex(encodeFrame(decoded.value))).toBe(bytesToHex(bytes));
     }
+  });
+
+  it('holds an announcement to 1 to MAX_ANNOUNCE_BYTES bytes', () => {
+    const origin = room.origin(adam, PROPOSAL_ID);
+    const random = fixedRandom('announce size');
+    expect(reencoded(signed(announceFrameOf(origin, new Uint8Array(MAX_ANNOUNCE_BYTES).fill(7), random), adam)).type).toBe('announce');
+    expect(() => signed(announceFrameOf(origin, new Uint8Array(0), random), adam)).toThrow(TypeError);
+    expect(() => signed(announceFrameOf(origin, new Uint8Array(MAX_ANNOUNCE_BYTES + 1), random), adam)).toThrow(TypeError);
   });
 
   it('refuses anything that is not the one canonical encoding', () => {

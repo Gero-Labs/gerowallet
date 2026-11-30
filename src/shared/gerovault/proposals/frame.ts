@@ -23,6 +23,7 @@ import {
   FRAME_VERSION,
   HASH_BYTES,
   KEY_BYTES,
+  MAX_ANNOUNCE_BYTES,
   MAX_CHUNKS,
   MAX_FRAME_BYTES,
   MAX_HEAD_BYTES,
@@ -83,6 +84,11 @@ export interface PartBody {
 
 export type EmptyBody = Readonly<Record<string, never>>;
 
+/** A vault announcement in the clear (the envelope seals the whole frame): its own signatures make it what it is. */
+export interface AnnounceBody {
+  readonly announcement: Uint8Array;
+}
+
 export interface FrameBase {
   /** The wire name of the vault's network. */
   readonly network: InviteNetwork;
@@ -102,7 +108,8 @@ export type FrameContent =
   | { readonly type: 'sign'; readonly body: PartBody }
   | { readonly type: 'reject'; readonly body: PartBody }
   | { readonly type: 'submitted'; readonly body: PartBody }
-  | { readonly type: 'cancel'; readonly body: EmptyBody };
+  | { readonly type: 'cancel'; readonly body: EmptyBody }
+  | { readonly type: 'announce'; readonly body: AnnounceBody };
 
 export type UnsignedFrame = FrameBase & FrameContent;
 export type Frame = UnsignedFrame & { readonly sig: Uint8Array };
@@ -125,6 +132,8 @@ function bodyWritable(frame: FrameContent): CborWritableMap {
       return { seq: frame.body.seq, part: sealedWritable(frame.body.part) };
     case 'cancel':
       return {};
+    case 'announce':
+      return { announcement: frame.body.announcement };
     default:
       return { part: sealedWritable(frame.body.part) };
   }
@@ -148,7 +157,7 @@ function writable(frame: UnsignedFrame, sig?: Uint8Array): CborWritable {
 const isBytes = (v: unknown, length: number): v is Uint8Array => v instanceof Uint8Array && v.length === length;
 
 /** The largest plaintext each sealed part may hold. */
-function partLimit(type: Exclude<FrameType, 'freeze' | 'cancel'>): number {
+function partLimit(type: Exclude<FrameType, 'freeze' | 'cancel' | 'announce'>): number {
   return type === 'chunk' ? CHUNK_BYTES : type === 'sign' ? MAX_SIGN_BYTES : type === 'reject' ? MAX_REJECT_BYTES : MAX_SUBMITTED_BYTES;
 }
 
@@ -173,6 +182,10 @@ function shapeProblem(frame: UnsignedFrame): string | null {
   if (!isBytes(frame.from, DEVICE_ID_BYTES)) return 'from';
   if (!isBytes(frame.nonce, FRAME_NONCE_BYTES)) return 'nonce';
   if (frame.type === 'cancel') return frame.body && Object.keys(frame.body).length === 0 ? null : 'body';
+  if (frame.type === 'announce') {
+    const a = frame.body?.announcement;
+    return a instanceof Uint8Array && a.length >= 1 && a.length <= MAX_ANNOUNCE_BYTES ? null : 'body.announcement';
+  }
   if (frame.type === 'freeze') {
     const b = frame.body;
     if (!Array.isArray(b?.wraps) || b.wraps.length === 0 || b.wraps.length > MAX_WRAPS) return 'body.wraps';
@@ -260,6 +273,8 @@ function readContent(type: FrameType, f: Fields): FrameContent {
     case 'cancel':
       f.record('body', []);
       return { type, body: {} };
+    case 'announce':
+      return { type, body: { announcement: f.record('body', ['announcement']).boundedBytes('announcement', MAX_ANNOUNCE_BYTES) } };
     default:
       return { type, body: { part: readSealed(f.record('body', ['part']), 'part', partLimit(type)) } };
   }

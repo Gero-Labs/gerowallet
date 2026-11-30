@@ -31,6 +31,10 @@
           <CopyButton :value="ownText" x-small />
         </div>
         <span class="t-caption">{{ $t('gerovault.drepKeys.yourKeyHint') }}</span>
+        <!-- Sent again to the vault's room: the co-owners' devices keep it as they pull. -->
+        <GButton tier="secondary" :disabled="sending" :loading="sending" data-test="drep-keys-send-room" @click="sendToRoom()">
+          {{ $t('gerovault.drepKeys.sendRoom') }}
+        </GButton>
       </template>
       <template v-else>
         <v-text-field
@@ -80,6 +84,7 @@ import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
 import type { VaultStore } from '@/modules/gerovault/contracts';
 import { errorText, ownLabelOf, participantName } from '@/modules/gerovault/spend/display';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
+import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { requestDRepKeyAnnouncement, type SendToBackground } from './drepKeyClient';
 
 defineOptions({ name: 'VaultDRepKeysCard' });
@@ -95,6 +100,7 @@ const { t } = useTranslation();
 const vaultId = computed(() => props.vaultId);
 const store = props.store ?? defaultVaultStore;
 const { load, walletId, reload } = useVaultSpend(vaultId, store);
+const proposals = useProposalClient();
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 
 const owners = computed(() => {
@@ -121,6 +127,7 @@ const password = ref('');
 const busy = ref(false);
 const pasted = ref('');
 const adding = ref(false);
+const sending = ref(false);
 const message = ref('');
 const messageTone = ref<'error' | 'success'>('success');
 
@@ -139,14 +146,38 @@ async function share(): Promise<void> {
     await requestDRepKeyAnnouncement({ walletId: id, vaultId: current.context.vaultId, password: password.value }, props.send);
     password.value = '';
     await reload();
+    // Also to the vault's room; without one (or when it cannot be reached) the text is still there to copy.
+    const sent = await post(id, current.context.vaultId);
     messageTone.value = 'success';
-    message.value = t('gerovault.drepKeys.sharedYours');
+    message.value = t(sent === 'sent' ? 'gerovault.drepKeys.sentRoom' : 'gerovault.drepKeys.sharedYours');
   } catch (error) {
     messageTone.value = 'error';
     message.value = errorText(error, t);
   } finally {
     busy.value = false;
   }
+}
+
+/** Posts this owner's stored announcement to the vault's room. Never throws. */
+async function post(id: number, vault: string): Promise<'sent' | 'no_room' | 'failed'> {
+  try {
+    await proposals.announceDRepKey(id, vault);
+    return 'sent';
+  } catch (error) {
+    return (error as { code?: unknown } | null)?.code === 'NO_ROOM' ? 'no_room' : 'failed';
+  }
+}
+
+async function sendToRoom(): Promise<void> {
+  const current = ready.value;
+  const id = walletId.value;
+  if (!current || id === null || sending.value) return;
+  sending.value = true;
+  message.value = '';
+  const sent = await post(id, current.context.vaultId);
+  sending.value = false;
+  messageTone.value = sent === 'sent' ? 'success' : 'error';
+  message.value = t(sent === 'sent' ? 'gerovault.drepKeys.sentRoom' : sent === 'no_room' ? 'gerovault.drepKeys.noRoom' : 'gerovault.drepKeys.roomFailed');
 }
 
 async function add(): Promise<void> {
