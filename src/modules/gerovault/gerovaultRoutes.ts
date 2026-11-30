@@ -5,12 +5,13 @@
  */
 
 /** The vault screen's tabs, in display order. */
-export const GEROVAULT_TABS = ['proposals', 'policy', 'history', 'settings'] as const;
+export const GEROVAULT_TABS = ['proposals', 'staking', 'policy', 'history', 'settings'] as const;
 export type GerovaultTab = (typeof GEROVAULT_TABS)[number];
 
 /** Route name of each tab, a child of `/vaults/:vaultId`. */
 export const GEROVAULT_TAB_ROUTES: Readonly<Record<GerovaultTab, string>> = {
   proposals: 'gerovaultProposals',
+  staking: 'gerovaultStaking',
   policy: 'gerovaultPolicy',
   history: 'gerovaultHistory',
   settings: 'gerovaultSettings',

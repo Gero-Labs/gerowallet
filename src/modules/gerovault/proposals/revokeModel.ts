@@ -62,9 +62,16 @@ export function proposalLabel(view: Pick<ProposalView, 'memo' | 'txId' | 'propos
   return view.memo ? displayLabel(view.memo) : shortTxId(view.txId ?? view.proposalId);
 }
 
-/** The sheet's own reading: every output returns to the vault, so only the fee leaves it. */
+/**
+ * The sheet's own reading: every output returns to the vault and the body does nothing with its
+ * stake, so only the fee leaves it. A staking proposal also sends everything back as change, and is
+ * not a revoke (GV-31).
+ */
 export function movesNothing(review: SpendReview | null | undefined): boolean {
-  return review?.status === 'ready' && review.outputs.length > 0 && review.outputs.every(output => output.kind === 'change');
+  if (review?.status !== 'ready' || review.outputs.length === 0 || !review.outputs.every(output => output.kind === 'change')) return false;
+  // A review read before staking existed has no `stake`: it stakes nothing.
+  const stake = review.stake as typeof review.stake | undefined;
+  return !stake || (stake.certificates.length === 0 && stake.withdrawnLovelace === 0n);
 }
 
 /**

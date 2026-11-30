@@ -168,6 +168,7 @@ defineOptions({ name: 'GerovaultVault' });
 
 const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
   proposals: 'gerovault.tabs.proposals',
+  staking: 'gerovault.tabs.staking',
   policy: 'gerovault.tabs.policy',
   history: 'gerovault.tabs.history',
   settings: 'common.settings',
