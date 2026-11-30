@@ -26,6 +26,7 @@ function fakeTransport() {
     on: vi.fn((event: string, listener: Listener) => {
       if (event === 'disconnect') listeners.push(listener);
     }),
+    close: vi.fn().mockResolvedValue(undefined),
     unplug: () => listeners.forEach((listener) => listener()),
   };
 }
@@ -109,5 +110,49 @@ describe('ledger.connectViaUSB', () => {
     first.unplug();
     await expect(ledger.connectViaUSB()).resolves.toBe(second);
     expect(webusb.openConnected).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes the Ledger on release, and the next connect opens it again', async () => {
+    const first = fakeTransport();
+    const second = fakeTransport();
+    webusb.openConnected.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+
+    await ledger.connectViaUSB();
+    await ledger.releaseTransport();
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(ledger._transport).toBeNull();
+    await expect(ledger.connectViaUSB()).resolves.toBe(second);
+  });
+
+  it('closes an open Bluetooth connection before connecting over USB', async () => {
+    const bluetooth = fakeTransport();
+    const usb = fakeTransport();
+    ledger.setActiveTransport(bluetooth as never, 'WebBLE');
+    webusb.openConnected.mockResolvedValue(usb);
+
+    await expect(ledger.connectViaUSB()).resolves.toBe(usb);
+    expect(bluetooth.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets only a transport\'s own disconnect clear it', async () => {
+    const first = fakeTransport();
+    const second = fakeTransport();
+    webusb.openConnected.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+
+    await ledger.connectViaUSB();
+    await ledger.releaseTransport();
+    await ledger.connectViaUSB();
+    first.unplug();
+    expect(ledger._transport).toBe(second);
+  });
+});
+
+describe('ledger.classifyLedgerError', () => {
+  it('reads a device picker Chrome would not show without a click as no device, to try again', () => {
+    const { recognized, message } = ledger.classifyLedgerError(
+      new DOMException("Failed to execute 'requestDevice' on 'USB': Must be handling a user gesture to show a permission request.", 'SecurityError'),
+    );
+    expect(recognized).toBe(true);
+    expect(message).toBe(ledger.classifyLedgerError(new Error('No device selected.')).message);
   });
 });

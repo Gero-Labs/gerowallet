@@ -1,71 +1,162 @@
 // A USB Ledger is opened on the widget click that starts a signature (Swap, Cancel order), so
 // Chrome can still show its device picker: by the time the order is built and checked, the
-// click is too old for it.
+// click is too old for it. The signature takes that click's outcome instead of asking again,
+// and a connection no signature takes is closed.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cwd } from 'node:process';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import process, { cwd } from 'node:process';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { walletState, connectViaUSB } = vi.hoisted(() => ({
+const { walletState, connectViaUSB, releaseTransport } = vi.hoisted(() => ({
   walletState: { loggedWallet: null as Record<string, unknown> | null },
   connectViaUSB: vi.fn(),
+  releaseTransport: vi.fn(),
 }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: walletState }));
-vi.mock('@/shared/utils/ledger', () => ({ default: { connectViaUSB: (...a: unknown[]) => connectViaUSB(...a) } }));
-vi.mock('@/models/types', () => ({ WalletType: { Ledger: 'Ledger' } }));
+vi.mock('@/shared/utils/ledger', () => ({
+  default: {
+    connectViaUSB: (...a: unknown[]) => connectViaUSB(...a),
+    releaseTransport: (...a: unknown[]) => releaseTransport(...a),
+    classifyLedgerError: (e: { message?: string }) =>
+      e?.message?.includes('No device selected')
+        ? { message: 'No Ledger device found.', recognized: true }
+        : { message: e?.message ?? '', recognized: false },
+  },
+}));
+vi.mock('@/plugins/i18n', () => ({ default: { t: (key: string) => key } }));
+vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: vi.fn() }));
+vi.mock('@/shared/utils/keystone', () => ({ createKeystoneSignRequest: vi.fn(), keystoneTxWitnessSet: vi.fn() }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { state: { flags: {} } } }));
+vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 
-import { WIDGET_SIGNING_BUTTONS, openLedgerOnSigningClick } from '../ledgerSigningClick';
+import { UNCLAIMED_MS, WIDGET_SIGNING_BUTTONS, createLedgerSigningClick } from '../ledgerSigningClick';
+import { DeviceConnectError } from '@/shared/composables/useHardwareTxSigner';
+
+type Controller = ReturnType<typeof createLedgerSigningClick>;
 
 /** The widget: a host element whose buttons live in an open shadow root, as `<gero-swap>`'s do. */
-function widget(buttonClass: string) {
+function widget(controller: Controller, buttonClass: string) {
   const host = document.createElement('div');
   const button = document.createElement('button');
   button.className = buttonClass;
   host.attachShadow({ mode: 'open' }).appendChild(button);
   document.body.appendChild(host);
-  host.addEventListener('click', openLedgerOnSigningClick, true);
+  host.addEventListener('click', controller.onClick, true);
   return { click: () => button.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true })) };
 }
 
 beforeEach(() => {
   document.body.replaceChildren();
   connectViaUSB.mockReset().mockResolvedValue({});
+  releaseTransport.mockReset().mockResolvedValue(undefined);
   walletState.loggedWallet = { type: 'Ledger', btSupported: false };
 });
 
-describe('openLedgerOnSigningClick', () => {
-  it.each(WIDGET_SIGNING_BUTTONS)('opens a USB Ledger on the %s click', (name) => {
-    widget(name).click();
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('createLedgerSigningClick', () => {
+  it.each(WIDGET_SIGNING_BUTTONS)('opens a USB Ledger on the %s click and hands the signature its outcome', async (name) => {
+    const controller = createLedgerSigningClick();
+    widget(controller, name).click();
     expect(connectViaUSB).toHaveBeenCalledTimes(1);
+    await expect(controller.take()).resolves.toBeNull();
+    expect(controller.take()).toBeNull(); // taken once
   });
 
   it('opens nothing on any other click in the widget', () => {
-    widget('gs-max-chip').click();
-    widget('gs-hist-keep').click();
+    const controller = createLedgerSigningClick();
+    widget(controller, 'gs-max-chip').click();
+    widget(controller, 'gs-hist-keep').click();
     expect(connectViaUSB).not.toHaveBeenCalled();
+    expect(controller.take()).toBeNull();
   });
 
   it('leaves a Ledger that can use Bluetooth to the USB or Bluetooth question', () => {
     walletState.loggedWallet = { type: 'Ledger', btSupported: true };
-    widget('gs-swap-btn').click();
+    const controller = createLedgerSigningClick();
+    widget(controller, 'gs-swap-btn').click();
     expect(connectViaUSB).not.toHaveBeenCalled();
   });
 
   it('opens nothing for any other wallet', () => {
+    const controller = createLedgerSigningClick();
     for (const type of ['Normal', 'Trezor', 'Keystone']) {
       walletState.loggedWallet = { type };
-      widget('gs-swap-btn').click();
+      widget(controller, 'gs-swap-btn').click();
     }
     walletState.loggedWallet = null;
-    widget('gs-swap-btn').click();
+    widget(controller, 'gs-swap-btn').click();
     expect(connectViaUSB).not.toHaveBeenCalled();
   });
 
-  it('keeps a failed connect to itself: the signature connects again and reports it', async () => {
-    connectViaUSB.mockRejectedValue(new Error('No device selected.'));
-    expect(() => widget('gs-swap-btn').click()).not.toThrow();
+  it('hands a closed picker to the signature as a message to act on, with no unhandled rejection', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      connectViaUSB.mockRejectedValue(new DOMException("Failed to execute 'requestDevice' on 'USB': No device selected.", 'NotFoundError'));
+      const controller = createLedgerSigningClick();
+      widget(controller, 'gs-swap-btn').click();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+
+      const failed = await controller.take();
+      expect(failed).toBeInstanceOf(DeviceConnectError);
+      expect(failed?.message).toBe('No Ledger device found.');
+      expect(connectViaUSB).toHaveBeenCalledTimes(1); // the signature does not ask again
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('never shows a raw transport error', async () => {
+    connectViaUSB.mockRejectedValue(new Error('at chrome-extension://abc/assets/index.js:1:2'));
+    const controller = createLedgerSigningClick();
+    widget(controller, 'gs-swap-btn').click();
+    expect((await controller.take())?.message).toBe('wallet.ledgerConnectionError');
+  });
+
+  it('closes the Ledger when no signature takes it in time', async () => {
+    vi.useFakeTimers();
+    const controller = createLedgerSigningClick();
+    widget(controller, 'gs-swap-btn').click();
+    await vi.advanceTimersByTimeAsync(UNCLAIMED_MS);
+    expect(releaseTransport).toHaveBeenCalledTimes(1);
+    expect(controller.take()).toBeNull();
+  });
+
+  it('keeps the Ledger a signature took', async () => {
+    vi.useFakeTimers();
+    const controller = createLedgerSigningClick();
+    widget(controller, 'gs-swap-btn').click();
+    await controller.take();
+    await vi.advanceTimersByTimeAsync(UNCLAIMED_MS);
+    controller.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(releaseTransport).not.toHaveBeenCalled();
+  });
+
+  it('closes an untaken Ledger when the widget goes away, after a picker still open is answered', async () => {
+    let pick: () => void = () => {};
+    connectViaUSB.mockReturnValue(new Promise<void>((r) => { pick = r; }));
+    const controller = createLedgerSigningClick();
+    widget(controller, 'gs-swap-btn').click();
+    controller.release();
     await Promise.resolve();
-    expect(connectViaUSB).toHaveBeenCalledTimes(1);
+    expect(releaseTransport).not.toHaveBeenCalled();
+    pick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(releaseTransport).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not close anything after a failed connect', async () => {
+    connectViaUSB.mockRejectedValue(new Error('No device selected.'));
+    const controller = createLedgerSigningClick();
+    widget(controller, 'gs-swap-btn').click();
+    controller.release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(releaseTransport).not.toHaveBeenCalled();
   });
 
   it('names buttons the vendored widget still has', () => {

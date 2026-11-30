@@ -148,6 +148,8 @@ export default {
       if (this._transport && this._transportType === 'WebUSB') {
         return this._transport;
       }
+      // A Bluetooth connection left open is closed first, not dropped open.
+      if (this._transport) await this.releaseTransport();
       // A Ledger this page already has permission for opens without Chrome's device picker,
       // so it needs no click. Only when none is permitted (first use, or Chrome forgot it after
       // a reboot or a replug) is the picker shown: Chrome draws it only right after a click.
@@ -159,7 +161,8 @@ export default {
       this._usbConnecting = (async (): Promise<Transport> => {
         const transport: Transport = (await TransportWebUSB.openConnected()) ?? (await TransportWebUSB.request());
         transport.on('disconnect', () => {
-          this.setActiveTransport(null, null);
+          // Only this transport's own disconnect clears it, never a newer one's.
+          if (this._transport === transport) this.setActiveTransport(null, null);
         });
         this.setActiveTransport(transport, 'WebUSB');
         return transport;
@@ -186,6 +189,8 @@ export default {
         console.log('[LEDGER-BT] Reusing existing Bluetooth transport');
         return this._transport;
       }
+      // A USB connection left open is closed first, not dropped open.
+      if (this._transport) await this.releaseTransport();
 
       console.log('[LEDGER-BT] Creating new Bluetooth transport...');
       try {
@@ -194,7 +199,7 @@ export default {
 
         transport.on('disconnect', () => {
           console.log('[LEDGER-BT] Bluetooth transport disconnected');
-          this.setActiveTransport(null, null);
+          if (this._transport === transport) this.setActiveTransport(null, null);
         });
 
         this.setActiveTransport(transport, 'WebBLE');
@@ -206,6 +211,20 @@ export default {
       } else {
         throw new Error(i18n.t('wallet.ledgerBluetoothNotSupported') as string);
       }
+  },
+  /**
+   * Close the open connection, if any, so the Ledger is free for Ledger Live or another
+   * wallet. The next connect waits for the close and reopens it (without the device picker
+   * when Chrome still permits the Ledger).
+   */
+  async releaseTransport(): Promise<void> {
+    const transport: Transport | null = this._transport;
+    if (!transport) return;
+    this.setActiveTransport(null, null);
+    const closing: Promise<void> = transport.close().catch((e: unknown) => debugLog('Ledger: closing the transport failed', e));
+    this._transportClose = closing;
+    await closing;
+    if (this._transportClose === closing) this._transportClose = null;
   },
   setActiveTransport(transport: Transport, type: string) {
     this._transportClose = null;
@@ -570,7 +589,9 @@ export default {
     if (message?.includes('NetworkError') || message?.includes('Unable to reset the device')) {
       return { message: t('wallet.ledgerConnectionError'), recognized: true };
     }
-    if (message?.includes('No device selected') || message?.includes('device not found')) {
+    // "Must be handling a user gesture to show a permission request": Chrome forgot the Ledger
+    // and the device picker was asked for too long after a click. Trying again starts with one.
+    if (message?.includes('No device selected') || message?.includes('device not found') || message?.includes('user gesture')) {
       return { message: t('wallet.ledgerNoDevice'), recognized: true };
     }
     if (message?.includes('Failed to Retrieve Cardano App Version')) {

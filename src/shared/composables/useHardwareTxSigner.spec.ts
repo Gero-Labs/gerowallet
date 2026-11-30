@@ -28,6 +28,10 @@ vi.mock('@/shared/utils/ledger', () => ({
     txToLedger: (...args: unknown[]) => txToLedger(...args),
     connectViaUSB: (...args: unknown[]) => connectViaUSB(...args),
     connectViaBT: (...args: unknown[]) => connectViaBT(...args),
+    classifyLedgerError: (e: { message?: string }) =>
+      e?.message?.includes('No device selected')
+        ? { message: 'No Ledger device found.', recognized: true }
+        : { message: e?.message ?? '', recognized: false },
   },
 }));
 vi.mock('@/shared/utils/keystone', () => ({
@@ -48,7 +52,7 @@ vi.mock('@cardano-sdk/core', async () => {
   };
 });
 
-import { signsOnDevice, useHardwareTxSigner } from './useHardwareTxSigner';
+import { DeviceConnectError, signsOnDevice, useHardwareTxSigner } from './useHardwareTxSigner';
 import { MessageTypes } from '@/models/MessageTypes';
 import { CIP113_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
 
@@ -114,6 +118,19 @@ describe('useHardwareTxSigner', () => {
     expect(connectViaUSB).toHaveBeenCalledTimes(1);
     expect(connectViaBT).toHaveBeenCalledTimes(1);
     expect(txToLedger).not.toHaveBeenCalled();
+  });
+
+  it('reports a Ledger it could not reach as a DeviceConnectError, never with the raw transport text', async () => {
+    walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
+    const signer = useHardwareTxSigner();
+
+    connectViaUSB.mockReset().mockRejectedValueOnce(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));
+    await expect(signer.connect()).rejects.toMatchObject({ name: 'DeviceConnectError', message: 'No Ledger device found.' });
+
+    connectViaUSB.mockRejectedValueOnce(new Error('TypeError at chrome-extension://abc/assets/ledger.js:10:4'));
+    const raw = await signer.connect().catch((e: unknown) => e);
+    expect(raw).toBeInstanceOf(DeviceConnectError);
+    expect((raw as Error).message).not.toContain('chrome-extension');
   });
 
   it('passes a Ledger refusal through unchanged', async () => {

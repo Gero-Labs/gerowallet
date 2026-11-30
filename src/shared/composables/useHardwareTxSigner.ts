@@ -10,6 +10,7 @@ import ledgerUtils from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { createKeystoneSignRequest, keystoneTxWitnessSet } from '@/shared/utils/keystone';
 import networks from '@/utils/networks';
+import i18n from '@/plugins/i18n';
 
 /**
  * Signs exact transaction bytes on the logged wallet's hardware device and returns the
@@ -41,6 +42,25 @@ const HARDWARE_TYPES: readonly string[] = [WalletType.Ledger, WalletType.Trezor,
 /** Whether this wallet type signs on a device (Ledger, Trezor, Keystone). */
 export function signsOnDevice(type: string | null | undefined): boolean {
   return typeof type === 'string' && HARDWARE_TYPES.includes(type);
+}
+
+/**
+ * The Ledger could not be reached (picker closed, not plugged in, busy, Chrome needing a
+ * click). Its message is the one a user can act on; a raw transport error never reaches a
+ * page (classifyLedgerError). Nothing was signed.
+ */
+export class DeviceConnectError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeviceConnectError';
+  }
+}
+
+/** A failure to reach the Ledger, as a DeviceConnectError with a message a user can act on. */
+export function deviceConnectError(e: unknown): DeviceConnectError {
+  if (e instanceof DeviceConnectError) return e;
+  const { message, recognized } = ledgerUtils.classifyLedgerError(e);
+  return new DeviceConnectError(recognized ? message : String(i18n.t('wallet.ledgerConnectionError')));
 }
 
 function cardanoUtxos(): Cardano.Utxo[] {
@@ -152,11 +172,16 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
    * checks the transaction before signing calls this first: Chrome shows its device picker
    * (needed when it forgot the Ledger) only within a few seconds of a click, so the device is
    * reached before the checks' round trips. Signs nothing. Other wallets need no connection.
+   * A failure is thrown as a DeviceConnectError.
    */
   async function connect(): Promise<void> {
     if (walletStore.loggedWallet?.type !== WalletType.Ledger) return;
-    if (opts.getIsBT?.() ?? false) await ledgerUtils.connectViaBT();
-    else await ledgerUtils.connectViaUSB();
+    try {
+      if (opts.getIsBT?.() ?? false) await ledgerUtils.connectViaBT();
+      else await ledgerUtils.connectViaUSB();
+    } catch (e) {
+      throw deviceConnectError(e);
+    }
   }
 
   /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */

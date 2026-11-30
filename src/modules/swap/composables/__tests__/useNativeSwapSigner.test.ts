@@ -61,6 +61,10 @@ vi.mock('@/shared/utils/ledger', () => ({
     txToLedger: vi.fn().mockResolvedValue(new Map()),
     connectViaUSB: vi.fn().mockResolvedValue({}),
     connectViaBT: vi.fn().mockResolvedValue({}),
+    classifyLedgerError: vi.fn((e: { message?: string }) =>
+      e?.message?.includes('No device selected')
+        ? { message: 'No Ledger device found.', recognized: true }
+        : { message: e?.message ?? '', recognized: false }),
   },
 }));
 vi.mock('@/shared/utils/keystone', () => ({
@@ -343,6 +347,40 @@ describe('useNativeSwapSigner', () => {
       walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
       vi.mocked(ledger.txToLedger).mockClear();
       await expect(sign(withFee(1_200_000n, minswapV2Datum(THIEF)))).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+      expect(ledger.txToLedger).not.toHaveBeenCalled();
+    });
+
+    it('reports a refused order as refused, even when the Ledger could not be reached', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      vi.mocked(ledger.connectViaUSB).mockRejectedValueOnce(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));
+      vi.mocked(ledger.txToLedger).mockClear();
+      await expect(sign(withFee(1_200_000n, minswapV2Datum(THIEF)))).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+      expect(ledger.txToLedger).not.toHaveBeenCalled();
+    });
+
+    it('reports an unreachable Ledger with a message to act on, once the order passes its checks', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      vi.mocked(ledger.connectViaUSB).mockRejectedValueOnce(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));
+      vi.mocked(ledger.txToLedger).mockClear();
+      await expect(sign(withFee(1_200_000n))).rejects.toMatchObject({ name: 'DeviceConnectError', message: 'No Ledger device found.' });
+      expect(ledger.txToLedger).not.toHaveBeenCalled();
+    });
+
+    it('uses the connect the host started on the click instead of asking the device again', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      vi.mocked(ledger.connectViaUSB).mockClear();
+      vi.mocked(ledger.txToLedger).mockClear();
+      const closedPicker = Object.assign(new Error('No Ledger device found.'), { name: 'DeviceConnectError' });
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => withFee(1_200_000n) } as never);
+      const signer = useNativeSwapSigner({
+        orderBuilder: 'swapAggregator',
+        getPassword: async () => 'pw',
+        getPrfBytes: async () => new Uint8Array(),
+        getSpendBound: () => bound,
+        takeDeviceConnect: () => Promise.resolve(closedPicker),
+      }).signer;
+      await expect(signer.signTx('CBOR')).rejects.toBe(closedPicker);
+      expect(ledger.connectViaUSB).not.toHaveBeenCalled();
       expect(ledger.txToLedger).not.toHaveBeenCalled();
     });
   });
