@@ -1,0 +1,134 @@
+// Remove from this wallet (GV-90), mounted: what the vault holds decides whether the owner types the
+// vault's name and is offered to move the funds out; the worker's refusal to remove while a cancel
+// is unsent is shown, and nothing is removed then. Text set in the script renders in English,
+// template text as keys.
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { createTestVuetify } from '@test/helpers/vuetify';
+import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
+import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_PROPOSAL_CLIENT, ProposalClientError, type ProposalClient } from '@/modules/gerovault/proposals/proposalClient';
+import { testOwner, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
+import VaultRemoveDialog from './VaultRemoveDialog.vue';
+
+enableAutoUnmount(afterEach);
+
+let record: VaultRecord;
+beforeAll(async () => {
+  record = await testVaultRecord([await testOwner(1), await testOwner(2)], 2, 0, { name: 'Ops treasury' });
+});
+
+const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
+const SELF = 'ab'.repeat(28);
+
+interface Setup {
+  lovelace?: bigint;
+  stake?: { registered: boolean; rewards: string } | Error;
+  leave?: () => Promise<unknown>;
+  mineOpen?: number;
+}
+
+async function mountDialog(setup: Setup = {}) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { render: () => null } },
+      { path: '/vaults/:vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: { render: () => null } },
+    ],
+  });
+  await router.push('/');
+  const proposals = Array.from({ length: setup.mineOpen ?? 0 }, (_, i) => ({
+    vaultId: record.vaultId, proposalId: `${i}`.repeat(32), status: 'open', memo: '', proposer: SELF, proposedHere: true,
+    signed: [], rejects: [], cancelled: false, submitted: false, submittedHere: false, chunks: { have: 1, of: 1 }, unsent: 0, uploadFailed: false, createdAt: 0, updatedAt: 0,
+  }));
+  const client = {
+    list: vi.fn(async () => ({ room: { available: true, deviceCredential: SELF }, proposals })),
+    leave: vi.fn(setup.leave ?? (async () => ({ cancelled: setup.mineOpen ?? 0, left: true }))),
+  };
+  const stake = setup.stake ?? { registered: false, rewards: '0' };
+  const stakeSource = vi.fn(async () => {
+    if (stake instanceof Error) throw stake;
+    return { active: stake.registered, pool_id: null, drep_id: null, withdrawable_amount: stake.rewards };
+  });
+  const wrapper = mount(VaultRemoveDialog, {
+    props: { isOpen: true, record, walletId: 7, balance: { lovelace: setup.lovelace ?? 0n, assets: [] }, stakeSource },
+    global: {
+      plugins: [createTestVuetify(), router],
+      provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient },
+      config: { globalProperties: mockGlobalProperties({ $t }) },
+    },
+    attachTo: document.body,
+  });
+  await flushPromises();
+  return { wrapper, client, router };
+}
+
+const byTest = (test: string) => document.body.querySelector(`[data-test="${test}"]`);
+const confirmButton = () => byTest('vault-remove-confirm') as HTMLButtonElement;
+async function type(value: string): Promise<void> {
+  const field = document.body.querySelector('[data-test="vault-remove-typed"] input') as HTMLInputElement;
+  field.value = value;
+  field.dispatchEvent(new Event('input'));
+  await flushPromises();
+}
+
+describe('removing a vault from this wallet', () => {
+  it('asks for the vault’s name typed while it holds funds, and offers to move them out first', async () => {
+    const { wrapper, client } = await mountDialog({ lovelace: 18_104_370_000n });
+    expect(byTest('vault-remove-holds')).not.toBeNull();
+    expect(confirmButton().disabled).toBe(true);
+    await type('Ops treas');
+    expect(confirmButton().disabled).toBe(true);
+    await type('Ops treasury ');
+    expect(confirmButton().disabled).toBe(false);
+
+    confirmButton().click();
+    await flushPromises();
+    expect(client.leave).toHaveBeenCalledWith(7, record.vaultId);
+    expect(wrapper.emitted('removed')).toHaveLength(1);
+  });
+
+  it('takes the owner to the vault’s Send to move the funds out first', async () => {
+    const { wrapper, router } = await mountDialog({ lovelace: 5_000_000n });
+    (byTest('vault-remove-move') as HTMLButtonElement).click();
+    await flushPromises();
+    await new Promise(r => setTimeout(r, 0));
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    expect(router.currentRoute.value.name).toBe(GEROVAULT_SPEND_ROUTE);
+  });
+
+  it('asks for it too while the vault is registered for staking, or its stake cannot be read', async () => {
+    await mountDialog({ stake: { registered: true, rewards: '0' } });
+    expect(byTest('vault-remove-typed')).not.toBeNull();
+    document.body.innerHTML = '';
+    await mountDialog({ stake: new Error('offline') });
+    expect(byTest('vault-remove-typed')).not.toBeNull();
+    expect(byTest('vault-remove-stake')?.textContent).toContain("Couldn't read");
+  });
+
+  it('removes an empty vault without the typed name', async () => {
+    const { wrapper } = await mountDialog();
+    expect(byTest('vault-remove-holds')).toBeNull();
+    expect(byTest('vault-remove-typed')).toBeNull();
+    expect(byTest('vault-remove-move')).toBeNull();
+    confirmButton().click();
+    await flushPromises();
+    expect(wrapper.emitted('removed')).toHaveLength(1);
+  });
+
+  it('says which of the open proposals are this owner’s, cancelled by removing', async () => {
+    await mountDialog({ mineOpen: 2 });
+    expect(byTest('vault-remove-proposals')?.textContent?.trim()).toBe('2');
+    expect(byTest('vault-remove-cancels')?.textContent).toContain('gerovault.remove.what.cancel');
+  });
+
+  it('removes nothing when a cancel could not reach the room, and says so', async () => {
+    const { wrapper } = await mountDialog({ leave: async () => { throw new ProposalClientError('UNSENT'); } });
+    confirmButton().click();
+    await flushPromises();
+    expect(byTest('vault-remove-problem')?.textContent).toContain("Your proposals couldn't be cancelled");
+    expect(wrapper.emitted('removed')).toBeUndefined();
+  });
+});

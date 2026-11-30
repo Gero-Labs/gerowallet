@@ -117,6 +117,10 @@ export async function makeDevice(rooms: FakeRooms, now: () => number, room: Test
             if (held !== undefined && held !== drepKey) throw Object.assign(new Error('conflict'), { code: 'DREP_KEY_CONFLICT' });
             records.set(vaultId, { ...record, drep: { keys: { ...record.drep?.keys, [credential]: drepKey }, announcements: { ...record.drep?.announcements, [credential]: patch.drepKey } } });
           },
+          // A removed vault is no longer listed (its tombstone is the store's business).
+          remove: async (id, vaultId) => {
+            if (id !== walletId || !records.delete(vaultId)) throw Object.assign(new Error('no vault'), { code: 'NOT_FOUND' });
+          },
         },
         manifestVerified: async () => options.verified !== false,
         signBundle: async input => {

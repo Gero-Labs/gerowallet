@@ -70,7 +70,7 @@ function mountReview(view: ReceivedView, client: Record<string, unknown> = {}) {
   };
   const auth = vi.fn(async (password: string) => ({ password }));
   const w = mount(InviteReviewDialog, {
-    props: { isOpen: true, invite: view, loggedWalletId: 7, keySource: 'password', client: c as never, auth, store: { list: async () => [] } },
+    props: { isOpen: true, invite: view, loggedWalletId: 7, keySource: 'password', client: c as never, auth, store: { indexes: async () => [] } },
     global: global(),
     attachTo: document.body,
   });

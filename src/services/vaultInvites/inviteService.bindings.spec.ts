@@ -112,7 +112,7 @@ function device(walletId: number, more: readonly number[] = []): Device {
       backedUp: async () => true,
       contactCredentials: async () => new Set<string>(),
     },
-    vaultIndexes: id => vaultStore.list(id),
+    vaultIndexes: id => vaultStore.indexes(id),
     vaults: vaultStore,
     resolveHandle: async () => null,
     random: n => fixed(`${name} random ${++seed}`, n),

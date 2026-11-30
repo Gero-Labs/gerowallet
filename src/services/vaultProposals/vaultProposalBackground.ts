@@ -36,6 +36,7 @@ export interface VaultProposalBackgroundDeps {
     list(walletId: number): Promise<readonly VaultRecord[]>;
     get(walletId: number, vaultId: string): Promise<VaultRecord | undefined>;
     update(walletId: number, vaultId: string, patch: { readonly drepKey: string }): Promise<unknown>;
+    remove(walletId: number, vaultId: string): Promise<unknown>;
   };
   /** The funding gate of the invitation service: this device's own check of the stored manifest. */
   readonly manifestVerified: (walletId: number, vaultId: string) => Promise<boolean>;
@@ -56,7 +57,7 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
         inviteKey: () => readDeviceInviteKey(deps.inviteRecords),
         sign: (key, digest) => ed25519.sign(digest, key.secret),
       },
-      vaults: { walletIds: deps.walletIds, list: deps.vaults.list, get: deps.vaults.get, update: deps.vaults.update },
+      vaults: { walletIds: deps.walletIds, list: deps.vaults.list, get: deps.vaults.get, update: deps.vaults.update, remove: deps.vaults.remove },
       manifestVerified: deps.manifestVerified,
       signBundle: deps.signBundle,
       random: n => globalThis.crypto.getRandomValues(new Uint8Array(n)),

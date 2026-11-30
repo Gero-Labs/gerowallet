@@ -116,6 +116,38 @@ export interface VaultRecord {
   readonly labelsNamedHere?: readonly string[];
 }
 
+/**
+ * What a wallet keeps of a vault it removed (GV-90), in the same `vaults` table: enough for the
+ * signing guard to keep refusing the vault (`knownVaults.ts` reads the two script hashes and
+ * `ownIndex`) and for index allocation to keep the index taken, so no later vault gets the same
+ * keys. Nothing else of the vault stays. `list` and `get` never return it; adding the vault again
+ * (its recovery package, an invitation, a scan) replaces it with the full record.
+ */
+export interface RemovedVaultRecord {
+  readonly recordVersion: 1;
+  readonly kind: 'native';
+  readonly vaultId: string;
+  readonly network: VaultNetwork;
+  readonly status: 'removed';
+  readonly paymentScriptHash: string;
+  readonly stakeScriptHash: string;
+  readonly ownIndex: number;
+  /** This wallet's role in the vault. */
+  readonly ownRole: VaultParticipantRole;
+  /** What the vault was here when it was removed: a dismissed candidate or an accepted vault. */
+  readonly removedFrom: VaultStatus;
+  /** When the vault was first stored, and when it was removed (ms). */
+  readonly createdAt: number;
+  readonly removedAt: number;
+}
+
+/** One index this wallet holds in the vaults table, removed vaults included (`VaultStore.indexes`). */
+export interface VaultIndexRow {
+  readonly vaultId: string;
+  readonly ownIndex: number;
+  readonly status: VaultStatus | 'removed';
+}
+
 /** The vault events a push can be about (GV-35), each switched on or off per vault, on this device. */
 export const VAULT_NOTIFY_GROUPS = ['proposed', 'signed', 'ready', 'sent', 'governance'] as const;
 export type VaultNotifyGroup = (typeof VAULT_NOTIFY_GROUPS)[number];
@@ -218,10 +250,24 @@ export type VaultStoreErrorCode =
  * when the database cannot be read.
  */
 export interface VaultStore {
-  /** The wallet's vaults, oldest first. */
+  /** The wallet's vaults, oldest first. Removed vaults are not among them. */
   list(walletId: number, filter?: VaultListFilter): Promise<readonly VaultRecord[]>;
+  /** Undefined for a vault this wallet does not hold, or removed. */
   get(walletId: number, vaultId: string): Promise<VaultRecord | undefined>;
-  /** Checks the input against the scripts and stores it as a candidate. */
+  /**
+   * Every index the wallet's vaults hold, removed vaults included: what index allocation reads, so
+   * a removed vault's keys are never given to another vault.
+   */
+  indexes(walletId: number): Promise<readonly VaultIndexRow[]>;
+  /** The vaults removed from this wallet, oldest first. A scan must not bring these back by itself. */
+  removed(walletId: number): Promise<readonly RemovedVaultRecord[]>;
+  /**
+   * Removes a vault or dismisses a candidate (GV-90): the record becomes a `RemovedVaultRecord`.
+   * Leaving its room and cancelling this owner's proposals come first (`proposalService.leave`).
+   * Removing a vault already removed answers the stored tombstone.
+   */
+  remove(walletId: number, vaultId: string): Promise<RemovedVaultRecord>;
+  /** Checks the input against the scripts and stores it as a candidate, in place of a removed vault's tombstone. */
   addCandidate(walletId: number, input: VaultCandidateInput): Promise<VaultRecord>;
   /** Moves a candidate to accepted. Funding and signing gates stay the caller's (`fundingVerified`). */
   accept(walletId: number, vaultId: string, input?: VaultAcceptInput): Promise<VaultRecord>;

@@ -47,6 +47,7 @@
     v-else-if="tab === 'settings' && record && walletId !== undefined"
     :record="record"
     :wallet-id="walletId"
+    :balance="view?.chain.balanceState.value === 'ready' ? view.chain.balance.value : undefined"
     @saved="view?.reload()"
   />
 

@@ -16,6 +16,7 @@ import {
 } from '@/shared/gerovault';
 import { vectorFixture, type TestParticipant } from '@/shared/gerovault/__fixtures__/manifest';
 import type {
+  RemovedVaultRecord,
   StoredVaultParticipant,
   VaultChainReader,
   VaultHistoryEntry,
@@ -134,12 +135,29 @@ export function mockReader(options: {
   };
 }
 
-/** A vault store over a list of records, with `accept` and `addCandidate` that change it. */
-export function memoryStore(records: VaultRecord[], options: { failList?: boolean } = {}): VaultStore & { rows: VaultRecord[] } {
+/** A vault store over a list of records, with `accept`, `addCandidate` and `remove` that change it. */
+export function memoryStore(records: VaultRecord[], options: { failList?: boolean } = {}): VaultStore & { rows: VaultRecord[]; tombstones: RemovedVaultRecord[] } {
   const rows = [...records];
+  const tombstones: RemovedVaultRecord[] = [];
   const find = (vaultId: string) => rows.find(r => r.vaultId === vaultId);
   return {
     rows,
+    tombstones,
+    indexes: vi.fn(async () => [...rows, ...tombstones].map(r => ({ vaultId: r.vaultId, ownIndex: r.ownIndex, status: r.status }))),
+    removed: vi.fn(async () => [...tombstones]),
+    remove: vi.fn(async (_w: number, vaultId: string) => {
+      const row = find(vaultId);
+      if (!row) throw Object.assign(new Error('missing'), { code: 'NOT_FOUND' });
+      const self = row.participants.find(p => p.self);
+      const tombstone: RemovedVaultRecord = {
+        recordVersion: 1, kind: 'native', vaultId, network: row.network, status: 'removed',
+        paymentScriptHash: row.paymentScriptHash, stakeScriptHash: row.stakeScriptHash, ownIndex: row.ownIndex,
+        ownRole: self?.role ?? 'owner', removedFrom: row.status, createdAt: row.createdAt, removedAt: 1_800_000_200_000,
+      };
+      rows.splice(rows.indexOf(row), 1);
+      tombstones.push(tombstone);
+      return tombstone;
+    }),
     list: vi.fn(async () => {
       if (options.failList) throw Object.assign(new Error('unavailable'), { code: 'STORE_UNAVAILABLE' });
       return [...rows];

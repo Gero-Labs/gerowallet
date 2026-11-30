@@ -85,7 +85,28 @@
         </dl>
         <p class="t-caption vault-settings__text">{{ $t('gerovault.settings.settle.note') }}</p>
       </section>
+
+      <!-- Leaving or winding down: Remove from this wallet (GV-90). Close out (GV-91) joins it. -->
+      <section class="glass-panel vault-settings__card vault-settings__card--tight" aria-labelledby="vault-settings-leave" data-test="vault-settings-leave">
+        <h2 id="vault-settings-leave" class="t-body-lg">{{ $t('gerovault.settings.leave.title') }}</h2>
+        <div class="glass-tier vault-settings__danger">
+          <span class="t-body vault-settings__danger-title">{{ $t('gerovault.remove.confirm') }}</span>
+          <span class="t-caption vault-settings__text">{{ $t('gerovault.settings.leave.removeHint') }}</span>
+          <GButton tier="destructive" compact class="vault-settings__danger-button" data-test="vault-settings-remove" @click="removeOpen = true">
+            {{ $t('gerovault.settings.leave.removeButton') }}
+          </GButton>
+        </div>
+      </section>
     </aside>
+
+    <VaultRemoveDialog
+      :is-open="removeOpen"
+      :record="record"
+      :wallet-id="walletId"
+      :balance="balance"
+      @close="removeOpen = false"
+      @removed="onRemoved()"
+    />
   </div>
 </template>
 
@@ -98,6 +119,7 @@
  * co-owners. The phase 2 parts of the issue (the viewer setting, Retire) are out of scope.
  */
 import { computed, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -106,6 +128,9 @@ import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
 import { VAULT_NOTIFY_GROUPS, type VaultNotifyGroup, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import { ownLabelOf } from '@/modules/gerovault/spend/display';
 import RecoveryPackagePanel from '@/modules/gerovault/recovery/RecoveryPackagePanel.vue';
+import type { VaultBalance } from '@/modules/gerovault/detail/balance';
+import { GEROVAULT_OVERVIEW_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import VaultRemoveDialog from './VaultRemoveDialog.vue';
 
 defineOptions({ name: 'VaultSettingsTab' });
 
@@ -114,8 +139,18 @@ const props = defineProps<{
   walletId: number;
   /** A test passes its own store. */
   store?: VaultStore;
+  /** The vault's balance as the vault page read it, for the Remove dialog; undefined while unknown. */
+  balance?: Pick<VaultBalance, 'lovelace' | 'assets'>;
 }>();
 const emit = defineEmits<{ saved: [record: VaultRecord] }>();
+
+// Remove from this wallet (GV-90): once removed, the vault has no page here any more.
+const router = useRouter();
+const removeOpen = ref(false);
+function onRemoved(): void {
+  removeOpen.value = false;
+  void router?.push({ name: GEROVAULT_OVERVIEW_ROUTE });
+}
 
 /** A name is at most this many characters, as the vault list shows it. */
 const MAX_NAME = 64;
@@ -213,6 +248,9 @@ async function setNotify(group: VaultNotifyGroup, on: boolean): Promise<void> {
 .vault-settings__card h2 { margin: 0; }
 .vault-settings__head { display: flex; flex-direction: column; gap: 2px; }
 .vault-settings__text { margin: 0; color: var(--g-text-2); }
+.vault-settings__danger { display: flex; flex-direction: column; gap: var(--g-s-2); padding: var(--g-s-4); }
+.vault-settings__danger-title { color: var(--g-text-1); }
+.vault-settings__danger-button { align-self: flex-start; }
 .vault-settings__strong { color: var(--g-text-1); }
 .vault-settings__owners { display: flex; flex-direction: column; gap: var(--g-s-2); }
 .vault-settings__owner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--g-s-3); align-items: center; padding: var(--g-s-2) var(--g-s-4); }

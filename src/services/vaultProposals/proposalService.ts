@@ -111,7 +111,8 @@ export type ProposalErrorCode =
   | 'NOT_PROPOSER'
   | 'NOT_AT_THRESHOLD'
   | 'BUNDLE_INVALID'
-  | 'WITNESS_INVALID';
+  | 'WITNESS_INVALID'
+  | 'UNSENT';
 
 export class ProposalServiceError extends Error {
   constructor(readonly code: ProposalErrorCode, readonly details?: Record<string, unknown>) {
@@ -148,6 +149,8 @@ export interface ProposalServiceDeps {
     get(walletId: number, vaultId: string): Promise<VaultRecord | undefined>;
     /** Keeps a co-owner's DRep key announcement (`vaultStore.update`): verified there again, the first key per owner counts. */
     update(walletId: number, vaultId: string, patch: { readonly drepKey: string }): Promise<unknown>;
+    /** Removes the vault from the wallet (`vaultStore.remove`): a tombstone that keeps the signing guard and the index. */
+    remove(walletId: number, vaultId: string): Promise<unknown>;
   };
   /** This device's own check of the stored manifest (the funding gate). False on any doubt. */
   manifestVerified(walletId: number, vaultId: string): Promise<boolean>;
@@ -228,6 +231,14 @@ export interface ProposalListing {
   readonly proposals: readonly ProposalView[];
 }
 
+/** What removing a vault from a wallet did (`ProposalService.leave`, GV-90). */
+export interface LeaveResult {
+  /** This owner's open proposals cancelled for every owner. */
+  readonly cancelled: number;
+  /** This device left the vault's room. False while another wallet of the device still holds the vault, or gero-sync could not be told (the next sync tries again). */
+  readonly left: boolean;
+}
+
 /** What a `vault_proposal` push pointed at, once the room was pulled and opened. */
 export interface ProposalPushLookup {
   /** `drepKey`: a co-owner shared their DRep key (no proposal: `proposalId` is empty). */
@@ -258,6 +269,14 @@ export interface ProposalService {
   markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
   /** Posts this owner's stored DRep key announcement to the vault's room (PROTOCOL 4.7). `NOT_READY` when it has none. */
   announceDRepKey(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly posted: true }>;
+  /**
+   * Removes a vault from a wallet (GV-90): cancels this owner's open proposals for every owner, then
+   * removes the vault (a tombstone, `vaultStore.remove`), then leaves its room and forgets what the
+   * room held. `UNSENT` when a cancel could not reach the room: nothing is removed then, so no
+   * co-owner keeps signing a proposal its proposer gave up. A candidate or a vault without a room
+   * here has nothing to cancel.
+   */
+  leave(input: { walletId?: unknown; vaultId?: unknown }): Promise<LeaveResult>;
   /** Joins and pulls every room of this device, leaves the rooms of vaults it no longer holds. Never throws. */
   syncAll(): Promise<void>;
   /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
@@ -1168,6 +1187,63 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
   }
 
+  /**
+   * Leaves a vault's room and drops what it held. When gero-sync could not be told, the room record
+   * stays (its proposals go) so the next sync leaves it: until then pushes for it find no vault.
+   */
+  async function forget(vaultId: string): Promise<boolean> {
+    const room = await records.room(vaultId);
+    for (const p of await records.proposals(vaultId)) await records.removeProposal(p.vaultId, p.proposalId);
+    if (!room) return true;
+    if (room.joinedAt !== undefined) {
+      try {
+        await deps.api.leave(room.roomId);
+      } catch (error) {
+        // Not a member any more is as good as leaving.
+        if (apiCode(error) !== 'not_found') {
+          log(`vault room leave: ${apiCode(error)}`);
+          return false;
+        }
+      }
+    }
+    await records.removeRoom(vaultId);
+    return true;
+  }
+
+  async function leave(input: { walletId?: unknown; vaultId?: unknown }): Promise<LeaveResult> {
+    const { walletId, vaultId } = ids(input);
+    let cancelled = 0;
+    const found = await resolve(walletId, vaultId);
+    if (found.ok && found.target.canPost) {
+      const t = found.target;
+      const credential = t.binding.credential as string;
+      const open = (await records.proposals(vaultId)).filter(p => p.freeze?.proposerCredential === credential
+        && !p.cancelled && !p.submitted && !p.conflict && !p.invalid
+        && !(p.expiresAt !== undefined && now() >= p.expiresAt * 1000));
+      for (const stored of open) {
+        const p = draftOf(stored);
+        p.cancelled = { credential, at: now() };
+        queue(t, p, cancelFrameOf(originOf(t, p.proposalId), deps.random));
+        await save(p);
+      }
+      // Every cancel still owed goes out now, a retry's included: forgetting the room drops the outbox.
+      const owesCancel = (p: StoredProposal) => p.outbox.some(item => item.kind === 'cancel');
+      const owed = (await records.proposals(vaultId)).filter(owesCancel).length;
+      if (owed > 0) {
+        await send(t);
+        const unsent = (await records.proposals(vaultId)).filter(owesCancel).length;
+        if (unsent > 0) return fail('UNSENT', { proposals: unsent });
+        cancelled = owed;
+      }
+    }
+    // The tombstone first, so no sync joins the room again while it is being left.
+    await deps.vaults.remove(walletId, vaultId);
+    // Another wallet of this device may hold the vault too: the room is then still that wallet's.
+    const { held } = await holdings();
+    const left = held.has(vaultId) ? false : await forget(vaultId);
+    return { cancelled, left };
+  }
+
   async function syncAll(): Promise<void> {
     try {
       const { held, targets } = await holdings();
@@ -1189,12 +1265,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           if (code === 'not_found' || code === 'network' || code === 'rate_limited' || code === 'deferred') break;
         }
       }
-      // A vault deleted from every wallet of the device: leave its room and forget what it held.
+      // A vault removed from every wallet of the device: leave its room and forget what it held.
       for (const room of await records.rooms()) {
-        if (held.has(room.vaultId)) continue;
-        if (room.joinedAt !== undefined) await deps.api.leave(room.roomId).catch(() => undefined);
-        for (const p of await records.proposals(room.vaultId)) await records.removeProposal(p.vaultId, p.proposalId);
-        await records.removeRoom(room.vaultId);
+        if (!held.has(room.vaultId)) await forget(room.vaultId);
       }
     } catch (error) {
       log(`vault rooms: ${String((error as Error | null)?.name ?? 'error')}`);
@@ -1279,6 +1352,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     cancel: input => serial(() => cancel(input)),
     markSubmitted: input => serial(() => markSubmitted(input)),
     announceDRepKey: input => serial(() => announceDRepKey(input)),
+    leave: input => serial(() => leave(input)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
   };

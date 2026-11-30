@@ -110,6 +110,10 @@ describe('own index and keys', () => {
     expect(allocateOwnIndex([{ ownIndex: 2, status: 'accepted' }])).toEqual({ ok: true, index: 1, reused: false });
   });
 
+  it('never gives out the index of a vault removed from this wallet (GV-90)', () => {
+    expect(allocateOwnIndex([{ ownIndex: 1, status: 'removed' }])).toEqual({ ok: true, index: 2, reused: false });
+  });
+
   it('derives the vault keys at the index, with both paths and the text to share', async () => {
     const own = await ownVaultKeys(publicAccounts[1], { index: 4, reused: false });
     expect(own.paths).toEqual({ payment: "m/1854'/1815'/0'/0/4", stake: "m/1854'/1815'/0'/2/4" });
@@ -364,6 +368,16 @@ describe('save', () => {
     await saveCreatedVault(vaultStore, wallet, candidateInput(first, ''), []);
     await expect(saveCreatedVault(vaultStore, wallet, candidateInput(second, ''), [])).rejects.toMatchObject({ code: 'INDEX_TAKEN' });
     expect((await vaultStore.list(wallet)).map(v => v.vaultId)).toEqual([first.vaultId]);
+  });
+
+  it('refuses to save a vault at the index of a vault removed from this wallet (GV-90)', async () => {
+    const [first] = await eachDeviceBuilds(false);
+    const [second] = await eachDeviceBuilds(true);
+    const wallet = walletId();
+    await saveCreatedVault(vaultStore, wallet, candidateInput(first, ''), []);
+    await vaultStore.remove(wallet, first.vaultId);
+    expect(allocateOwnIndex(await vaultStore.indexes(wallet))).toEqual({ ok: true, index: 2, reused: false });
+    await expect(saveCreatedVault(vaultStore, wallet, candidateInput(second, ''), [])).rejects.toMatchObject({ code: 'INDEX_TAKEN' });
   });
 
   it('never takes over a restored or imported candidate of the same vault', async () => {
