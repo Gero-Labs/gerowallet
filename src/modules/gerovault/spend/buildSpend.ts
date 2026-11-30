@@ -70,7 +70,7 @@ export interface BuiltSpend {
 }
 
 /** Allowance for encoding variations, as `BrowserTxConstruction.minFee` adds for unsigned transactions. */
-const FEE_PADDING_BYTES = 80n;
+export const FEE_PADDING_BYTES = 80n;
 const DECIMAL_ADA = /^(0|[1-9][0-9]{0,10})(?:\.([0-9]{1,6}))?$/;
 const TOKEN_QUANTITY = /^[1-9][0-9]{0,19}$/;
 const MAX_U64 = 18446744073709551615n;
@@ -134,7 +134,7 @@ export function utxoTotal(utxos: readonly Cardano.Utxo[]): { lovelace: bigint; a
 }
 
 /** The witness set the transaction will carry, with placeholder signatures for sizing. */
-function estimatedWitness(context: VaultSpendContext): Cardano.Witness {
+export function estimatedWitness(context: VaultSpendContext): Cardano.Witness {
   const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>();
   for (let i = 0; i < context.threshold; i++) {
     signatures.set(Ed25519PublicKeyHex(i.toString(16).padStart(64, '0')), Ed25519SignatureHex('0'.repeat(128)));
@@ -142,7 +142,7 @@ function estimatedWitness(context: VaultSpendContext): Cardano.Witness {
   return { signatures, scripts: [context.paymentScript] };
 }
 
-function normalizedUtxo([input, output]: Cardano.Utxo): Cardano.Utxo {
+export function normalizedUtxo([input, output]: Cardano.Utxo): Cardano.Utxo {
   const assets = new Map<Cardano.AssetId, bigint>();
   for (const [id, quantity] of output.value.assets ?? []) assets.set(id, BigInt(quantity));
   return [input, { ...output, value: { coins: BigInt(output.value.coins), assets } }];

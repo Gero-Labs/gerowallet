@@ -54,6 +54,11 @@
             </p>
           </div>
 
+          <!-- What this proposal does to the vault's other proposals, read from their inputs here. -->
+          <GNote v-if="inputsNote" :tone="inputsNote.tone" :icon="inputsNote.icon" data-test="proposal-inputs-note">
+            {{ $t(inputsNote.key, { names: inputsNote.names }) }}
+          </GNote>
+
           <template v-if="review && progress">
             <!-- What this device worked out by itself, above the sheet: green when every input is proven, red when it refuses. -->
             <p
@@ -143,6 +148,10 @@
           <GButton v-if="canCancel" tier="secondary" :disabled="busy !== null" data-test="cancel-proposal" @click="openDecision('cancel')">
             {{ $t('gerovault.proposals.cancel.action') }}
           </GButton>
+          <!-- Cancel asks devices to stop; this makes the signed transaction impossible, as a new vault proposal. -->
+          <GButton v-if="revocable" tier="secondary" :loading="busy === 'revoke'" :disabled="busy !== null && busy !== 'revoke'" data-test="revoke-proposal" @click="revoke()">
+            {{ $t('gerovault.proposals.revoke.action') }}
+          </GButton>
           <span class="proposal-dialog__spacer"></span>
           <div v-if="showSign && row" class="proposal-dialog__sign" data-test="proposal-sign">
             <VaultSignPanel
@@ -192,6 +201,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -207,7 +217,9 @@ import { displayLabel } from '@/shared/gerovault';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
-import { bundleFileName, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
+import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
+import { buildVaultRevoke } from '@/modules/gerovault/spend/buildRevoke';
+import { spendSessionKey, startSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
 import { needsPasswordToo, ownLabelOf, participantName, slotTimeMs, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
@@ -232,8 +244,10 @@ import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import { countdown, countdownText, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
-import { ProposalClientError, useProposalClient, type ProposalDetail, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
+import { canRevoke, liveInputs, liveSharing, movesNothing, proposalLabel, spentBy } from '@/modules/gerovault/proposals/revokeModel';
+import { ProposalClientError, useProposalClient, type ProposalDetail, type ProposalView, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
 import {
+  chainFactsOf,
   noRoomKey,
   proposalErrorText,
   proposalRow,
@@ -259,7 +273,8 @@ const { t } = useTranslation();
 const client = useProposalClient();
 const vaultId = computed(() => props.vaultId);
 const proposalId = computed(() => props.proposalId);
-const { load, wallet, walletId, currentSlot } = useVaultSpend(vaultId);
+const { load, wallet, walletId, currentSlot, protocolParameters } = useVaultSpend(vaultId);
+const router = useRouter();
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
@@ -272,6 +287,8 @@ const describe = (error: unknown) => proposalErrorText(error, t);
 const phase = ref<'loading' | 'ready' | 'missing' | 'failed'>('loading');
 const detail = shallowRef<ProposalDetail | null>(null);
 const room = shallowRef<RoomView | null>(null);
+/** Every proposal of the vault this device holds, for what spends the same funds. */
+const others = shallowRef<readonly ProposalView[]>([]);
 const nowMs = ref(Date.now());
 
 let generation = 0;
@@ -284,6 +301,7 @@ async function refresh(pull = true): Promise<void> {
     const listing = pull ? await client.sync(id, current.context.vaultId) : await client.list(id, current.context.vaultId);
     if (mine !== generation) return;
     room.value = listing.room;
+    others.value = listing.proposals;
     if (!listing.room.available) {
       detail.value = null;
       phase.value = 'missing';
@@ -377,6 +395,33 @@ async function refreshChain(): Promise<void> {
 }
 
 const row = computed(() => (detail.value && ready.value ? proposalRow(detail.value, ready.value.context, nowMs.value, chain.value) : null));
+const otherRows = computed(() => {
+  const context = ready.value?.context;
+  return context ? others.value.filter(view => view.proposalId !== proposalId.value).map(view => proposalRow(view, context, nowMs.value, chain.value)) : [];
+});
+
+interface InputsNote { key: string; names: string; tone?: 'warning'; icon: string }
+/**
+ * A revoke names what it ends: it moves nothing out of the vault and spends an input of live
+ * proposals. Any other open proposal that shares an input warns that it would end them.
+ */
+const inputsNote = computed<InputsNote | null>(() => {
+  const view = detail.value;
+  const current = row.value;
+  if (!view || !current || current.closed) return null;
+  const sharing = liveSharing(view, otherRows.value);
+  if (sharing.length === 0) return null;
+  const names = sharing.map(other => proposalLabel(other.view)).join(', ');
+  if (movesNothing(review.value)) return { key: 'gerovault.proposals.revoke.note', names, icon: 'mdi-link-variant-off' };
+  return { key: sharing.length === 1 ? 'gerovault.proposals.shared.one' : 'gerovault.proposals.shared.many', names, tone: 'warning', icon: 'mdi-alert-outline' };
+});
+
+/** Its funds moved while it was still open, and not by itself: it can never go through, whatever was signed. */
+const fundsMoved = computed(() => {
+  const view = detail.value;
+  return !!view && !!view.txId && chainFactsOf(view, chain.value).inputsUnspent === false && chain.value.confirmed?.has(view.txId) === false;
+});
+
 
 const explorerNetwork = computed(() => {
   const network = ready.value?.context.network ?? '';
@@ -397,6 +442,13 @@ function ownerName(credential: string): string {
 const proposerName = computed(() => (detail.value?.proposer ? ownerName(detail.value.proposer) : ''));
 
 interface Banner { key: string; values?: Record<string, unknown>; tone?: 'warning' | 'error' | 'success'; icon: string; explorer?: boolean }
+/** The funds moved: by another proposal of the vault when this device knows which, else some other way. */
+function movedBanner(view: ProposalView): Banner {
+  const by = spentBy(view, others.value);
+  return by
+    ? { key: 'gerovault.proposals.banner.spentBy', values: { name: proposalLabel(by) }, icon: 'mdi-link-variant-off' }
+    : { key: 'gerovault.proposals.banner.spent', icon: 'mdi-link-variant-off' };
+}
 const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const banner = computed<Banner | null>(() => {
   const current = row.value;
@@ -418,9 +470,11 @@ const banner = computed<Banner | null>(() => {
     case 'receiving': return { key: 'gerovault.proposals.banner.receiving', values: { have: view.chunks.have, of: view.chunks.of }, icon: 'mdi-progress-download' };
     case 'invalid': return { key: 'gerovault.proposals.banner.invalid', values: { code: view.code ?? '' }, tone: 'error', icon: 'mdi-alert-outline' };
     case 'conflict': return { key: 'gerovault.proposals.banner.conflict', tone: 'error', icon: 'mdi-alert-outline' };
-    case 'cancelled': return { key: 'gerovault.proposals.banner.cancelled', values: { time }, icon: 'mdi-hand-back-left-outline' };
+    case 'cancelled':
+      if (fundsMoved.value) return movedBanner(view);
+      return { key: 'gerovault.proposals.banner.cancelled', values: { time }, icon: 'mdi-hand-back-left-outline' };
     case 'expired': return { key: 'gerovault.proposals.banner.expired', values: { time }, icon: 'mdi-timer-off-outline' };
-    case 'stale': return { key: 'gerovault.proposals.banner.stale', icon: 'mdi-timer-off-outline' };
+    case 'stale': return spentBy(view, others.value) ? movedBanner(view) : { key: 'gerovault.proposals.banner.stale', icon: 'mdi-timer-off-outline' };
     case 'submitted': return { key: 'gerovault.proposals.banner.submitted', icon: 'mdi-timer-sand' };
     case 'confirmed': return { key: 'gerovault.proposals.banner.confirmed', tone: 'success', icon: 'mdi-check-circle-outline', explorer: true };
     case 'ready': return { key: 'gerovault.proposals.banner.ready', icon: 'mdi-check-circle-outline' };
@@ -429,7 +483,7 @@ const banner = computed<Banner | null>(() => {
 });
 
 // Actions --------------------------------------------------------------------------------------
-const busy = ref<null | 'sign' | 'submit' | 'decision' | 'files' | 'check'>(null);
+const busy = ref<null | 'sign' | 'submit' | 'decision' | 'files' | 'check' | 'revoke'>(null);
 const signError = ref<string | null>(null);
 /** A PassKey wallet that also set a spending password: the background said so, and the panel then asks for it. */
 const passwordToo = ref(false);
@@ -569,6 +623,41 @@ async function submit(): Promise<void> {
       actionError.value = t('gerovault.spend.error.submit');
       actionDetail.value = error instanceof Error ? error.message : null;
     }
+  } finally {
+    busy.value = null;
+  }
+}
+
+// Revoke on chain (GV-27) -----------------------------------------------------------------------
+/** Any owner may: it could still confirm, and its funds are all still in the vault. */
+const revocable = computed(() => !!row.value && !!ready.value && canRevoke(row.value, chain.value));
+
+/**
+ * Builds the revoke as a new vault proposal and opens it on the spend screen, where it is reviewed,
+ * signed and sent to the other owners like any spend. Nothing is signed or sent here.
+ */
+async function revoke(): Promise<void> {
+  const current = ready.value;
+  const id = walletId.value;
+  const view = detail.value;
+  if (!current || id === null || !view?.inputs || busy.value) return;
+  busy.value = 'revoke';
+  clearMessages();
+  try {
+    if (!protocolParameters.value || currentSlot.value === null) throw new VaultSpendError('PARAMS_UNAVAILABLE', 'Not synced');
+    const built = buildVaultRevoke({
+      context: current.context,
+      utxos: await current.reader.utxos(current.context.baseAddress),
+      target: view.inputs,
+      others: liveInputs(otherRows.value, view.proposalId),
+      protocolParameters: protocolParameters.value,
+      currentSlot: currentSlot.value,
+    });
+    const revokeBundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
+    startSpendSession(spendSessionKey(id, current.context.vaultId), revokeBundle);
+    await router.push({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: current.context.vaultId }, query: { revokes: view.proposalId } });
+  } catch (error) {
+    actionError.value = describe(error);
   } finally {
     busy.value = null;
   }

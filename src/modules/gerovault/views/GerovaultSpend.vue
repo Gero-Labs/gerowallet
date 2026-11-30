@@ -113,6 +113,10 @@
 
       <!-- 2 to 4. The approval sheet, this wallet's signature, and the file for the other owners. -->
       <template v-else-if="session && review && progress">
+        <!-- A revoke built from a proposal's dialog: what it ends, said before the sheet that shows only the fee leaving. -->
+        <GNote v-if="revokeName" icon="mdi-link-variant-off" role="status" data-test="revoke-note">
+          {{ $t('gerovault.spend.revoke.note', { name: revokeName }) }}
+        </GNote>
         <SpendApprovalSheet
           :review="review"
           :network="ready.context.network"
@@ -189,7 +193,8 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
-import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
+import { useProposalClient, type ProposalView } from '@/modules/gerovault/proposals/proposalClient';
+import { movesNothing, proposalLabel, sharingInputs } from '@/modules/gerovault/proposals/revokeModel';
 import { proposalErrorText, summarySlot } from '@/modules/gerovault/proposals/proposalModel';
 import { buildVaultSpend, parseAdaAmount, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
 import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
@@ -494,6 +499,34 @@ async function sendToCosigners(): Promise<void> {
   }
 }
 
+// Revoke (`?revokes=<proposalId>`): the proposal's dialog built a revoke of it into this session. Said
+// only while the session's transaction is one: nothing leaves but the fee, and it spends that proposal's funds.
+const revokeTarget = shallowRef<ProposalView | null>(null);
+const revokeName = computed(() => {
+  const target = revokeTarget.value;
+  const active = session.value;
+  if (!target || !active || !movesNothing(review.value)) return '';
+  return sharingInputs({ proposalId: '', inputs: active.bundle.inputs }, [target]).length > 0 ? proposalLabel(target) : '';
+});
+
+async function loadRevokeTarget(): Promise<void> {
+  const current = ready.value;
+  const id = walletId.value;
+  const from = route.query['revokes'];
+  revokeTarget.value = null;
+  if (!current || id === null || typeof from !== 'string' || !/^[0-9a-f]{32}$/.test(from)) return;
+  try {
+    const target = await proposals.get(id, current.context.vaultId, from);
+    revokeTarget.value = target;
+    // The other owners read the note first: it says what this proposal is for, in the proposer's words.
+    if (memo.value.trim() === '') {
+      memo.value = t('gerovault.spend.revoke.memo', { name: target.memo || (target.txId ?? target.proposalId).slice(0, 8) }).slice(0, MAX_MEMO_CHARS);
+    }
+  } catch {
+    // Not on this device: the sheet still shows that only the fee leaves.
+  }
+}
+
 function discard(): void {
   if (sessionKey.value) clearSpendSession(sessionKey.value);
   review.value = null;
@@ -506,7 +539,9 @@ watch(ready, current => {
   void refreshReview();
   void checkRoom();
   void prefillFromProposal();
+  void loadRevokeTarget();
 }, { immediate: true });
+watch(() => route.query['revokes'], () => { void loadRevokeTarget(); });
 </script>
 
 <style scoped>
