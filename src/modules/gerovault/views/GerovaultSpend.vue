@@ -547,6 +547,10 @@ const STAKE_MEMO_KEYS = {
   deregister: 'gerovault.staking.memo.deregister',
   vote_delegate: 'gerovault.staking.memo.vote',
   register_vote: 'gerovault.staking.memo.vote',
+  drep_register: 'gerovault.drep.memo.register',
+  drep_update: 'gerovault.drep.memo.update',
+  drep_retire: 'gerovault.drep.memo.retire',
+  vote: 'gerovault.drep.memo.vote',
 } as const;
 function prefillStakeMemo(): void {
   const kind = route.query['stake'];

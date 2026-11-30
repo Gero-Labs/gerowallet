@@ -64,8 +64,9 @@
       <GNote v-if="proposeError" tone="error" role="alert" data-test="vault-gov-propose-error">{{ proposeError }}</GNote>
     </section>
 
-    <!-- The vault as a DRep (GV-93): the owners' DRep keys, shared first. -->
+    <!-- The vault as a DRep (GV-93): the owners' DRep keys, shared first; then registering, voting, retiring. -->
     <VaultDRepKeysCard :vault-id="vaultId" />
+    <VaultDRepPanel :vault-id="vaultId" />
   </div>
 </template>
 
@@ -83,6 +84,7 @@ import GNote from '@/shared/components/GNote.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import VaultDRepKeysCard from '@/modules/gerovault/governance/VaultDRepKeysCard.vue';
+import VaultDRepPanel from '@/modules/gerovault/governance/VaultDRepPanel.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
