@@ -3549,7 +3549,7 @@ export default {
   'gerovault.invite.qr.joinedHere': 'Se unieron desde esta pantalla',
   'gerovault.invite.qr.subtitle': 'Pide al cofirmante que abra Gero, elija ¿Tienes una invitación? y Escanear. Cada escaneo agrega a una persona y luego el código cambia.',
   'gerovault.invite.qr.terms': '{threshold} de {owners} · {network}',
-  'gerovault.invite.qr.textAlternative': '¿No puedes escanear? El mismo código como enlace:',
+  'gerovault.invite.qr.linkInstead': '¿No puedes escanear? Envía un enlace en su lugar. Un enlace no verifica a nadie: después de que se una, lean juntos el número de verificación.',
   'gerovault.invite.qr.title': 'Invitar en persona',
   'gerovault.invite.qr.vault': 'Bóveda',
   'gerovault.invite.qr.waitingNext': 'Esperando el siguiente escaneo',

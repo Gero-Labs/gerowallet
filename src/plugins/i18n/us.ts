@@ -3613,7 +3613,7 @@ export default {
   'gerovault.invite.qr.joinedHere': 'Joined from this screen',
   'gerovault.invite.qr.subtitle': 'Ask the cosigner to open Gero, choose Have an invite? and Scan. Each scan adds one person, then the code changes.',
   'gerovault.invite.qr.terms': '{threshold} of {owners} · {network}',
-  'gerovault.invite.qr.textAlternative': 'Can\'t scan? The same code as a link:',
+  'gerovault.invite.qr.linkInstead': 'Can\'t scan? Send a link instead. A link doesn\'t verify anyone: after they join, read the verification number together.',
   'gerovault.invite.qr.title': 'Invite in person',
   'gerovault.invite.qr.vault': 'Vault',
   'gerovault.invite.qr.waitingNext': 'Waiting for the next scan',

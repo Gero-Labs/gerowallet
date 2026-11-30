@@ -17,13 +17,19 @@
             {{ $t('gerovault.invite.qr.worksOnce', { left: countdown(current.expiresAt, now) }) }}
           </figcaption>
         </figure>
-        <!-- A QR always has a text alternative (UX rule 11). -->
+        <!-- A QR always has a text alternative (UX rule 11). Never this code's own URL: a join through
+             it counts as verified in person in a two-owner vault, so a copy sent away would verify
+             whoever received it. "Can't scan" gets a separate one-time link, which never verifies. -->
         <div class="invite-qr__alt">
-          <span class="t-caption gvc-faint">{{ $t('gerovault.invite.qr.textAlternative') }}</span>
-          <div class="invite-qr__url">
-            <span class="t-caption g-mono">{{ current.url }}</span>
-            <CopyButton :value="current.url" x-small />
+          <span class="t-caption gvc-faint">{{ $t('gerovault.invite.qr.linkInstead') }}</span>
+          <div>
+            <GButton tier="secondary" compact :loading="copying" data-test="invite-qr-copy-link" @click="copyLink()">
+              <v-icon size="small" start aria-hidden="true">mdi-link-variant</v-icon>{{ $t('gerovault.invite.card.copyLink') }}
+            </GButton>
           </div>
+          <GNote v-if="copied" icon="mdi-check" role="status" data-test="invite-qr-link-copied">
+            {{ $t('gerovault.invite.card.linkCopied', { left: copiedLeft }) }}
+          </GNote>
         </div>
         <p class="t-caption gvc-muted">{{ $t('gerovault.invite.qr.afterJoin') }}</p>
       </template>
@@ -52,7 +58,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import CopyButton from '@/shared/components/CopyButton.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { displayLabel } from '@/shared/gerovault';
@@ -60,7 +65,8 @@ import { drawVerificationQr } from '@/modules/gerovault/create/verificationQr';
 import type { CreateVaultFlow } from '@/modules/gerovault/create/useCreateVault';
 import type { LinkAnswer } from './inviteClient';
 import InviteBusyNote from './InviteBusyNote.vue';
-import { countdown } from './inviteTime';
+import { countdown, timeLeft } from './inviteTime';
+import { useTranslation } from '@/shared/composables/useTranslation';
 import { inviteProblemKey } from './messages';
 
 /**
@@ -88,6 +94,29 @@ const now = ref(Date.now());
 const joined = ref<{ n: number; label: string }[]>([]);
 let baseline = new Set<number>();
 let ticker: ReturnType<typeof setInterval> | undefined;
+const { t } = useTranslation();
+
+// "Can't scan?": a separate one-time link (kind `link`), never this QR's URL. A join through it is
+// Unverified until the number is read together, whatever the vault's size.
+const copying = ref(false);
+const copied = ref<number | null>(null);
+const copiedLeft = computed(() => {
+  if (copied.value === null) return '';
+  const left = timeLeft(copied.value, now.value);
+  return t(left.key, { n: left.n });
+});
+async function copyLink(): Promise<void> {
+  if (copying.value) return;
+  copying.value = true;
+  try {
+    const link = await props.flow.makeLink('link');
+    if (!link) return;
+    await navigator.clipboard?.writeText(link.url);
+    copied.value = link.expiresAt;
+  } finally {
+    copying.value = false;
+  }
+}
 
 async function draw(): Promise<void> {
   await nextTick();
@@ -197,12 +226,6 @@ function close(): void {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
-}
-.invite-qr__url {
-  display: flex;
-  align-items: center;
-  gap: var(--g-s-1);
-  overflow-wrap: anywhere;
 }
 .invite-qr__joined ul {
   margin: 0;

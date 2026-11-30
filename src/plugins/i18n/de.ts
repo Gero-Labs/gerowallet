@@ -3870,7 +3870,7 @@ export default {
   'gerovault.invite.qr.joinedHere': 'Über diesen Bildschirm beigetreten',
   'gerovault.invite.qr.subtitle': 'Bitten Sie den Mitunterzeichner, Gero zu öffnen und „Haben Sie eine Einladung?“ und dann Scannen zu wählen. Jeder Scan fügt eine Person hinzu, danach ändert sich der Code.',
   'gerovault.invite.qr.terms': '{threshold} von {owners} · {network}',
-  'gerovault.invite.qr.textAlternative': 'Scannen nicht möglich? Derselbe Code als Link:',
+  'gerovault.invite.qr.linkInstead': 'Scannen nicht möglich? Senden Sie stattdessen einen Link. Ein Link bestätigt niemanden: Lesen Sie nach dem Beitritt gemeinsam die Prüfnummer vor.',
   'gerovault.invite.qr.title': 'Persönlich einladen',
   'gerovault.invite.qr.vault': 'Tresor',
   'gerovault.invite.qr.waitingNext': 'Warten auf den nächsten Scan',
