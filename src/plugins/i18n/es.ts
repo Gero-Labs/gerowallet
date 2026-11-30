@@ -3020,6 +3020,7 @@ export default {
   'gerovault.history.title.migratedIn': 'Dirección migrada',
   'gerovault.history.title.migratedOut': 'Migrada a {name}',
   'gerovault.history.legacyAddress': 'Dirección anterior',
+  'gerovault.spend.sheet.closeOutKeepsHint': 'Todo lo que tienen estas entradas sale de la bóveda, salvo {amount} ADA que vuelven a ella como cambio.',
   'gerovault.closed.inboxTitle': 'Llegaron fondos a una bóveda cerrada ({count})',
   'gerovault.closed.inboxBody': 'Retíralos a la dirección del cierre con otra propuesta.',
   'gerovault.closeOut.title': 'Cerrar la bóveda',

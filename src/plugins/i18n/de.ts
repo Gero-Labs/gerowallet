@@ -3341,6 +3341,7 @@ export default {
   'gerovault.history.title.migratedIn': 'Adresse umgezogen',
   'gerovault.history.title.migratedOut': 'Umgezogen nach {name}',
   'gerovault.history.legacyAddress': 'Alte Adresse',
+  'gerovault.spend.sheet.closeOutKeepsHint': 'Alles, was diese Eingaben enthalten, verlässt den Tresor, außer {amount} ADA, die als Wechselgeld zurückkommen.',
   'gerovault.closed.inboxTitle': 'Guthaben in einem aufgelösten Tresor eingegangen ({count})',
   'gerovault.closed.inboxBody': 'Heben Sie es mit einem weiteren Vorschlag an die Auflösungsadresse ab.',
   'gerovault.closeOut.title': 'Tresor auflösen',

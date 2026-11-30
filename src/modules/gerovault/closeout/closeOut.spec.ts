@@ -106,6 +106,30 @@ describe('a close-out sweep', () => {
     expect(plan.batches.flatMap(b => b.built.inputs).map(i => i.index).sort()).toEqual([0, 2]);
   });
 
+  it('returns 2 ADA to the vault when no small UTxO can be kept for ending staking, and the sheet says so', async () => {
+    const funding = fundingTransaction([lovelaceOutput(context.baseAddress, 2_111_423_240n), lovelaceOutput(context.baseAddress, 2_898_346_548n)]);
+    const { reader } = testReader([funding]);
+    const plan = await planSweep({ context, utxos: funding.utxos, destination: payeeAddress(), protocolParameters: TEST_PARAMS, currentSlot: SLOT, txCbor: reader.txCbor, keepForStaking: true });
+    if (plan.ok === false) throw new Error(plan.reason);
+    expect(plan.kept).toBeUndefined();
+    expect(plan.keptLovelace).toBe(2_000_000n);
+    const outs = outputsOf(plan.batches[0].built.bodyCbor);
+    expect(outs.map(o => o.value.coins)).toEqual([2_111_423_240n + 2_898_346_548n - 2_000_000n - plan.batches[0].built.fee, 2_000_000n]);
+    const review = await reviewBundle(plan.batches[0].bundle, context, { currentSlot: SLOT, knownVaults: [] });
+    if (review.status !== 'ready') throw new Error('refused');
+    expect(review).toMatchObject({ sweep: true, sweepKeeps: 2_000_000n });
+  });
+
+  it('labels nothing a close-out that returns more than a little to the vault', async () => {
+    const funding = fundingTransaction([lovelaceOutput(context.baseAddress, 90_000_000n)]);
+    const { reader } = testReader([funding]);
+    const plan = await planSweep({ context, utxos: funding.utxos, destination: payeeAddress(), protocolParameters: TEST_PARAMS, currentSlot: SLOT, txCbor: reader.txCbor });
+    if (plan.ok === false) throw new Error(plan.reason);
+    expect(plan.keptLovelace).toBe(0n);
+    const review = await reviewBundle(plan.batches[0].bundle, context, { currentSlot: SLOT, knownVaults: [] });
+    expect(review.status === 'ready' && review.sweepKeeps).toBeFalsy();
+  });
+
   it('builds nothing over UTxOs that are not the vault’s', () => {
     const funding = fundingTransaction([lovelaceOutput(payeeAddress('b2'), 9_000_000n)]);
     expect(() => buildVaultSweep({ context, utxos: funding.utxos, destination: payeeAddress(), protocolParameters: TEST_PARAMS, currentSlot: SLOT })).toThrow();
@@ -148,7 +172,9 @@ describe('where a close-out stands', () => {
 
   it('sweeps, then waits, then ends staking, then is closed', () => {
     expect(closeOutStage({ ...base, utxoCount: 5, stakeRegistered: true, startedAt: at })).toBe('sweep');
-    expect(closeOutStage({ ...base, utxoCount: 1, stakeRegistered: true, startedAt: at })).toBe('waiting');
+    expect(closeOutStage({ ...base, utxoCount: 1, onlyKept: true, stakeRegistered: true, startedAt: at })).toBe('waiting');
+    // One large UTxO is swept, not left waiting.
+    expect(closeOutStage({ ...base, utxoCount: 1, onlyKept: false, stakeRegistered: true, startedAt: at })).toBe('sweep');
     const later = endStakingFrom(at, 'preprod');
     expect(later - at).toBe(3 * EPOCH_MS.preprod);
     expect(closeOutStage({ ...base, now: later, utxoCount: 1, stakeRegistered: true, startedAt: at })).toBe('end_staking');
