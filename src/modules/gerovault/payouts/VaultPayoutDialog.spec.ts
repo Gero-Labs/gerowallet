@@ -95,6 +95,9 @@ describe('paying contributors from a vault', () => {
     await settle();
     expect(byTest('payout-problem')?.textContent).toContain('2');
     expect(byTest('payout-receipt')).toBeNull();
+    expect(byTest('payout-sheets')).toBeNull();
+    // Only the row to fix is listed, never a payable row with a shortened address.
+    expect(document.body.querySelectorAll('[data-test="payout-table"] tbody tr')).toHaveLength(1);
     expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(false);
   });
 
@@ -104,6 +107,10 @@ describe('paying contributors from a vault', () => {
     await setField('payout-memo', 'Guild payroll · November');
     await settle();
     expect(byTest('payout-receipt')?.textContent).toContain('30.5');
+    // Every destination in full, from this device's review, before the signature (GV-62).
+    const shown = Array.from(document.body.querySelectorAll('[data-test="payout-sheets"] [data-test="chunked-address"]')).map(e => e.textContent?.replace(/\s+/g, ''));
+    expect(shown).toEqual([payeeAddress('a1'), payeeAddress('a2')]);
+    expect(byTest('payout-table')).toBeNull();
     wrapper.findComponent(VaultSignPanel).vm.$emit('sign', 'right');
     await flushPromises();
     await flushPromises();

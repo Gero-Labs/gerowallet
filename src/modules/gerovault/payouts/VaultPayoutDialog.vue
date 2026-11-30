@@ -44,6 +44,7 @@
       <GNote v-else-if="splitError" tone="error" role="alert" data-test="payout-split-error">{{ splitError }}</GNote>
       <GNote v-if="list && list.truncated" role="status">{{ $t('gerovault.payout.truncated', { max: MAX_PAYOUT_ROWS }) }}</GNote>
 
+      <!-- The rows to fix, as typed: never built, never signed. -->
       <div v-if="tableRows.length > 0" class="glass-tier payout__table-wrap">
         <table class="payout__table" data-test="payout-table">
           <thead>
@@ -88,6 +89,15 @@
         </div>
       </div>
       <div v-else-if="splitting" class="payout__loading" aria-busy="true"><div class="g-skeleton payout__skeleton" /></div>
+
+      <!-- Every payment as this device decoded it, each destination in full, before anything is signed (GV-62). -->
+      <section v-if="receipt && ready" class="payout__sheets" :aria-label="$t('gerovault.payout.everyPayment')" data-test="payout-sheets">
+        <h3 class="t-label payout__sheets-title">{{ $t('gerovault.payout.everyPayment') }}</h3>
+        <div v-for="(part, k) in parts" :key="part.bundle.txId" class="payout__sheet">
+          <span v-if="parts.length > 1" class="t-caption">{{ $t('gerovault.payout.partHeading', { k: k + 1, n: parts.length, range: `${part.rows[0].line}–${part.rows[part.rows.length - 1].line}` }) }}</span>
+          <SpendApprovalSheet nested :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
+        </div>
+      </section>
 
       <v-text-field
         v-model="memo"
@@ -142,6 +152,7 @@ import { adaText, tokenName } from '@/modules/gerovault/spend/display';
 import type { SpendReview } from '@/modules/gerovault/spend/review';
 import { reviewBundle } from '@/modules/gerovault/spend/review';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
+import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
 import type { Cardano } from '@cardano-sdk/core';
 import { MAX_PAYOUT_ROWS, parsePayoutList, type PayoutList, type PayoutRowProblem } from './payoutList';
@@ -266,17 +277,14 @@ const shortfallText = computed(() => {
     : t('gerovault.payout.shortToken', { token: tokenLabel(first.unit), need: first.need.toString(), have: first.have.toString() });
 });
 
-/** The table the canvas draws: the first rows, every row to fix, and the last one. */
+/** The rows to fix (at most ten), with what is wrong with each. */
 const tableRows = computed(() => {
   const l = list.value;
   if (!l) return [];
   type Line = { line: number; to: string; ada: string; tokens: string; bad: boolean };
   const lines = new Map<number, Line>();
-  const ok = l.rows;
-  for (const row of [...ok.slice(0, 3), ...ok.slice(-1)]) {
-    const tokens = [...(row.recipient.assets ?? [])].map(([id, q]) => `${q.toString()} ${tokenLabel(String(id))}`).join(', ');
-    lines.set(row.line, { line: row.line, to: shortAddress(row.recipient.address), ada: adaOf(row.recipient.lovelace), tokens: tokens || '—', bad: false });
-  }
+  // Payable rows are not listed here: once built, each proposal's sheet shows every payment with its
+  // full address (GV-62). A shortened address is never what an owner signs from.
   for (const problem of l.problems.slice(0, 10)) {
     const first = problem.text.split(/[,;\t]/)[0]?.trim() ?? '';
     lines.set(problem.line, { line: problem.line, to: shortAddress(first), ada: '', tokens: problemText(problem), bad: true });
@@ -409,6 +417,9 @@ function close(): void {
 .payout__rk small { color: var(--g-text-3); }
 .payout__rv { color: var(--g-text-1); text-align: right; }
 .payout__loading { display: flex; }
+.payout__sheets { display: flex; flex-direction: column; gap: var(--g-s-3); max-height: 420px; overflow-y: auto; }
+.payout__sheets-title { margin: 0; }
+.payout__sheet { display: flex; flex-direction: column; gap: var(--g-s-1); }
 .payout__skeleton { height: 120px; width: 100%; border-radius: var(--g-r-card); }
 .payout__foot { display: flex; justify-content: space-between; align-items: center; gap: var(--g-s-3); flex-wrap: wrap; }
 </style>

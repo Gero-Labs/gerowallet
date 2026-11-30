@@ -43,3 +43,33 @@ describe('the approval sheet\'s validity start', () => {
     expect(mountSheet(null).find('[data-test="sheet-valid-from"]').exists()).toBe(false);
   });
 });
+
+describe('the approval sheet\u2019s destinations (GV-62)', () => {
+  const LONG = `addr_test1qz${'x'.repeat(90)}abc123`;
+  const VAULT = `addr_test1xr${'y'.repeat(90)}def456`;
+  const withOutputs = (): SpendReviewReady => ({
+    ...review(null),
+    outputs: [
+      { index: 0, kind: 'external', address: LONG, value: { lovelace: 5_000_000n, tokens: [] }, hasDatum: false, hasReferenceScript: false },
+      { index: 1, kind: 'other_vault', address: VAULT, value: { lovelace: 7_000_000n, tokens: [] }, vault: { vaultId: 'ef'.repeat(32), name: 'Ops treasury' }, hasDatum: false, hasReferenceScript: false },
+    ] as SpendReviewReady['outputs'],
+  });
+  const mountWith = (nested: boolean) => mount(SpendApprovalSheet, {
+    props: { review: withOutputs(), network: 'preprod', paymentScriptHash: 'cd'.repeat(28), nested },
+    global: { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } },
+  });
+
+  it.each([false, true])('shows every destination address in full (nested: %s)', nested => {
+    const shown = mountWith(nested).findAll('[data-test="chunked-address"]').map(a => a.text().replace(/\s+/g, ''));
+    expect(shown).toEqual([LONG, VAULT]);
+  });
+
+  it('shows a vault\u2019s name beside its address, and where the name came from', () => {
+    const rows = mountWith(false).findAll('[data-test="sheet-output"]');
+    expect(rows[0].find('[data-test="sheet-label-source"]').exists()).toBe(false);
+    // The name is a claim, isolated against bidi spoofing (displayLabel): compared without the marks.
+    expect(rows[1].text().replace(/[⁦-⁩]/g, '')).toContain('gerovault.spend.sheet.toVault {"name":"Ops treasury"}');
+    expect(rows[1].get('[data-test="sheet-label-source"]').text()).toBe('gerovault.spend.sheet.labelSource');
+    expect(rows[1].get('[data-test="chunked-address"]').text().replace(/\s+/g, '')).toBe(VAULT);
+  });
+});
