@@ -110,6 +110,8 @@ describe('removing a vault from this wallet', () => {
 
   it('removes an empty vault without the typed name', async () => {
     const { wrapper } = await mountDialog();
+    // Amounts carry their unit, an empty vault's too (seen without it on preprod).
+    expect(byTest('vault-remove-balance')?.textContent?.trim()).toBe('0 ADA');
     expect(byTest('vault-remove-holds')).toBeNull();
     expect(byTest('vault-remove-typed')).toBeNull();
     expect(byTest('vault-remove-move')).toBeNull();

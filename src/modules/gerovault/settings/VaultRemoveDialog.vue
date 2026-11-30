@@ -145,7 +145,7 @@ const canMoveFunds = computed(() => props.record.status === 'accepted');
 const balanceText = computed(() => {
   const b = facts.value.balance;
   if (!b.known) return t('gerovault.remove.unknown');
-  const ada = adaText(b.value.lovelace);
+  const ada = `${adaText(b.value.lovelace)} ADA`;
   return b.value.assets.length > 0 ? t('gerovault.remove.balanceTokens', { ada, n: b.value.assets.length }) : ada;
 });
 const stakeText = computed(() => {
@@ -155,7 +155,7 @@ const stakeText = computed(() => {
 });
 const stakeHint = computed(() => {
   const s = facts.value.stake;
-  return s.known && s.value.rewardsLovelace > 0n ? t('gerovault.remove.rewards', { amount: adaText(s.value.rewardsLovelace) }) : '';
+  return s.known && s.value.rewardsLovelace > 0n ? t('gerovault.remove.rewards', { amount: `${adaText(s.value.rewardsLovelace)} ADA` }) : '';
 });
 const proposalsText = computed(() => {
   const p = facts.value.proposals;
