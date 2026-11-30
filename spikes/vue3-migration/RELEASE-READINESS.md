@@ -184,8 +184,9 @@ the full isolated gerowallet-e2e-tests suites (post-v2.7 and legacy) against
 that extracted ZIP. Any failure, or a pass on retry, blocks the release. Only
 after a reviewer approves the `chrome-web-store-<channel>` environment does it
 create `v<version>` on that exact SHA, then upload that ZIP through the store
-API v2 and submit it (published as soon as approved, by default). It refuses a `v<version>` tag on any
-other commit. It neither bumps versions after testing nor commits to `main`,
+API v2 and submit it (by default it goes live as soon as Google approves it).
+It refuses a `v<version>` tag on any other commit. It neither bumps versions
+after testing nor commits to `main`,
 and it never rebuilds the package after the first job. Setup and recovery are
 in the [store runbook](../../.github/runbooks/chrome-web-store.md).
 
