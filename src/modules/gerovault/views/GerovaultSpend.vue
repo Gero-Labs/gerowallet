@@ -208,7 +208,7 @@ import { signerSupport } from '@/modules/gerovault/spend/signer';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
-import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile } from '@/modules/gerovault/spend/witnesses';
+import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile, witnessesOf } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
@@ -498,7 +498,7 @@ async function sendToCosigners(): Promise<void> {
   try {
     // This wallet's signature goes with the proposal, as the witness file a co-owner would import.
     const own = active.collection.signatures.find(s => s.signer.credential === current.context.self.credential);
-    const witnessFile = own ? signingFileText(createWitnessFile(active.bundle, own.signer, [own.witness])) : undefined;
+    const witnessFile = own ? signingFileText(createWitnessFile(active.bundle, own.signer, witnessesOf(own))) : undefined;
     const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
     clearSpendSession(key);
     memo.value = '';
@@ -538,6 +538,22 @@ async function loadRevokeTarget(): Promise<void> {
   }
 }
 
+// Staking (`?stake=<action>&pool=<name>`): the Staking tab built the proposal into this session. The
+// other owners read the note first, so it says what the proposal does, unless the owner wrote one.
+const STAKE_MEMO_KEYS = {
+  register_delegate: 'gerovault.staking.memo.registerDelegate',
+  delegate: 'gerovault.staking.memo.delegate',
+  withdraw: 'gerovault.staking.memo.withdraw',
+  deregister: 'gerovault.staking.memo.deregister',
+} as const;
+function prefillStakeMemo(): void {
+  const kind = route.query['stake'];
+  const pool = route.query['pool'];
+  if (typeof kind !== 'string' || !Object.hasOwn(STAKE_MEMO_KEYS, kind) || memo.value.trim() !== '') return;
+  const name = typeof pool === 'string' ? pool.slice(0, 60) : '';
+  memo.value = t(STAKE_MEMO_KEYS[kind as keyof typeof STAKE_MEMO_KEYS], { pool: name }).slice(0, MAX_MEMO_CHARS);
+}
+
 function discard(): void {
   if (sessionKey.value) clearSpendSession(sessionKey.value);
   review.value = null;
@@ -551,8 +567,10 @@ watch(ready, current => {
   void checkRoom();
   void prefillFromProposal();
   void loadRevokeTarget();
+  prefillStakeMemo();
 }, { immediate: true });
 watch(() => route.query['revokes'], () => { void loadRevokeTarget(); });
+watch(() => route.query['stake'], () => { prefillStakeMemo(); });
 </script>
 
 <style scoped>

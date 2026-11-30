@@ -186,6 +186,15 @@ export async function verifyWitnessFile(
   return Object.freeze({ signer, witness: payment, ...(stake ? { stakeWitness: stake } : {}) });
 }
 
+/**
+ * Every witness one verified signature holds, as a witness file lists them: the payment witness, then
+ * the stake witness when the body acts on the vault's stake. A file made from a signature must carry
+ * both, or a co-owner's device refuses it (`stake_missing`).
+ */
+export function witnessesOf(signature: VerifiedSignature): VaultVkeyWitness[] {
+  return signature.stakeWitness ? [signature.witness, signature.stakeWitness] : [signature.witness];
+}
+
 /** Verifies this wallet's own fresh witnesses (payment, and stake when needed) the same way a cosigner's file is verified. */
 export async function verifyOwnWitness(witness: VaultVkeyWitness | readonly VaultVkeyWitness[], bundle: UnsignedTxBundle, context: VaultSpendContext): Promise<VerifiedSignature> {
   const witnesses = Array.isArray(witness) ? witness : [witness as VaultVkeyWitness];

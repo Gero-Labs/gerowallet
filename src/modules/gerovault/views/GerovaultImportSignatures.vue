@@ -157,6 +157,7 @@ import {
   signingProgress,
   verifyWitnessFile,
   witnessFileName,
+  witnessesOf,
 } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
@@ -284,7 +285,7 @@ function saveOwnSignature(): void {
   const active = session.value;
   const own = ownSignature.value;
   if (!active || !own) return;
-  const file = createWitnessFile(active.bundle, own.signer, [own.witness]);
+  const file = createWitnessFile(active.bundle, own.signer, witnessesOf(own));
   saveTextFile(witnessFileName(file), signingFileText(file));
 }
 
