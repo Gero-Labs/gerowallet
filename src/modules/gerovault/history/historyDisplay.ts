@@ -28,6 +28,10 @@ export interface HistoryNames {
   readonly vault: string;
   /** The open wallet's name, already safe to show. */
   readonly wallet: string;
+  /** Old vaults that migrated to this one (GV-32): their full address (bech32) to their name, safe to show. */
+  readonly migratedFrom?: ReadonlyMap<string, string>;
+  /** The vault this one migrated to: its full address and name. */
+  readonly migratedTo?: { readonly address: string; readonly name: string };
 }
 
 export interface HistoryRowView {
@@ -45,6 +49,8 @@ export interface HistoryRowView {
   /** The other side: a name when it is the vault or this wallet, else a shortened address; empty when not known. */
   readonly counterparty: string;
   readonly proposalId?: string;
+  /** A tag beside the chip: "Legacy address" for a move in from a migrated vault. */
+  readonly tag?: string;
 }
 
 const KIND_KEYS: Readonly<Record<LedgerKind, string>> = {
@@ -95,9 +101,14 @@ export function historyRow(
     return { ...base, kindText: '', tone: 'neutral', amountText: '', assetsText: '', counterparty: '' };
   }
   const tokens = entry.amount.tokens.length;
-  const first = entry.counterparty ? partyName(entry.counterparty.address, entry.counterparty.party, names) : '';
+  // A migration (GV-32): a move in from the legacy address, or the move out to the new vault.
+  const from = entry.kind === 'received' && entry.counterparty ? names.migratedFrom?.get(entry.counterparty.address) : undefined;
+  const to = entry.kind === 'sent' && entry.counterparty && names.migratedTo?.address === entry.counterparty.address && entry.more === 0 ? names.migratedTo.name : undefined;
+  const first = from ?? to ?? (entry.counterparty ? partyName(entry.counterparty.address, entry.counterparty.party, names) : '');
   return {
     ...base,
+    ...(from !== undefined ? { title: memo || t('gerovault.history.title.migratedIn'), tag: t('gerovault.history.legacyAddress') } : {}),
+    ...(to !== undefined ? { title: memo || t('gerovault.history.title.migratedOut', { name: to }) } : {}),
     kindText: t(KIND_KEYS[entry.kind]),
     tone: entry.kind === 'received' ? 'success' : entry.kind === 'sent' ? 'error' : 'neutral',
     amountText: adaAmount(entry.amount.lovelace, t, signOf(entry.kind)),

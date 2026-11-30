@@ -112,7 +112,8 @@ describe('closing out a vault', () => {
     await flushPromises();
     expect(client.propose).toHaveBeenCalledWith(WALLET_ID, context.vaultId, expect.objectContaining({ memo: 'Close-out' }));
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(GEROVAULT_PROPOSAL_ROUTE));
-    expect(update).toHaveBeenCalledWith(WALLET_ID, context.vaultId, { closeOut: { destination: payeeAddress('a1'), startedAt: NOW } });
+    const bundle = sign.request.mock.calls[0][0].bundle as UnsignedTxBundle;
+    expect(update).toHaveBeenCalledWith(WALLET_ID, context.vaultId, { closeOut: { destination: payeeAddress('a1'), startedAt: NOW, batchTxIds: [bundle.txId] } });
   });
 
   it('keeps one UTxO while the vault stakes, and says from when staking can end', async () => {

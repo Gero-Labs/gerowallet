@@ -107,6 +107,8 @@
         :record="record"
         :balance="chain.balance.value"
         :balance-known="chain.balanceState.value === 'ready'"
+        :history="chain.history.value"
+        :vaults="walletVaults"
       />
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
@@ -161,6 +163,7 @@ import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialog
 import { createEligibility } from '@/modules/gerovault/create/eligibility';
 import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
 import CandidateAcceptPanel from '@/modules/gerovault/detail/components/CandidateAcceptPanel.vue';
 import LinkDeviceDialog from '@/modules/gerovault/detail/components/LinkDeviceDialog.vue';
@@ -202,6 +205,12 @@ const last = computed(() => lastActivity(chain.history.value, ledger.entries.val
 const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true);
 // A closed-out vault is read-only here (GV-91): no Send and no Deposit; a later deposit is swept from its notice.
 const closedOut = computed(() => record.value?.closeOut?.closedAt !== undefined);
+// The wallet's vaults, read once a migration needs to name the vault it moves to (GV-32).
+const walletVaults = ref<readonly VaultRecord[]>([]);
+watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async ([id, to]) => {
+  if (id === undefined || !to) return;
+  walletVaults.value = await store.list(id).catch(() => []);
+}, { immediate: true });
 const { openSendDialog } = useQuickActionDialogs();
 function deposit(): void {
   const address = facts.value?.addresses.base;

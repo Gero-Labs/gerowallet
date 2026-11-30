@@ -89,7 +89,7 @@ describe('the closed vault’s notice', () => {
 
   it('leads back to a close-out still under way', async () => {
     const { wrapper } = await mountBanner(closing, { lovelace: 1_840_000n, utxoCount: 1 });
-    expect(wrapper.text()).toContain('gerovault.closed.closingTitle');
+    expect(wrapper.text()).toContain('This vault is being closed out');
     expect(wrapper.find('[data-test="vault-closed-continue"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="vault-closed-deposit"]').exists()).toBe(false);
   });

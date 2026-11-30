@@ -81,18 +81,30 @@ const MAX_SCRIPT_HEX = 16384;
 const MAX_PARTICIPANTS = MAX_OWNERS + MAX_BACKUP_KEYS;
 const MAX_VERIFICATIONS = 256;
 const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications', 'closeOut'];
+/** A close-out of the largest vault is a handful of proposals; a list longer than this is not one. */
+const MAX_CLOSE_OUT_BATCHES = 64;
 /** A Shelley address in bech32, as a close-out destination is kept (checked again where it is used). */
 const BECH32_ADDRESS = /^addr(?:_test)?1[02-9ac-hj-np-z]{20,200}$/;
 
 function readCloseOut(value: unknown): VaultCloseOut | null {
   if (value === null) return null;
   const c = value as Record<string, unknown> | undefined;
-  if (!c || typeof c !== 'object' || Object.keys(c).some(k => !['destination', 'startedAt', 'closedAt'].includes(k))) invalid('A close-out is a destination and its times');
-  const { destination, startedAt, closedAt } = c;
+  if (!c || typeof c !== 'object' || Object.keys(c).some(k => !['destination', 'startedAt', 'closedAt', 'toVaultId', 'batchTxIds'].includes(k))) invalid('A close-out is a destination and its times');
+  const { destination, startedAt, closedAt, toVaultId, batchTxIds } = c;
+  if (toVaultId !== undefined && (typeof toVaultId !== 'string' || !HEX32.test(toVaultId))) invalid('A migration names the vault it moves to');
+  if (batchTxIds !== undefined && (!Array.isArray(batchTxIds) || batchTxIds.length > MAX_CLOSE_OUT_BATCHES || batchTxIds.some(id => typeof id !== 'string' || !HEX32.test(id)))) {
+    invalid('A close-out lists the transactions of its proposals');
+  }
   if (typeof destination !== 'string' || !BECH32_ADDRESS.test(destination)) invalid('A close-out destination is a bech32 address');
   if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt <= 0) invalid('A close-out start is a time');
   if (closedAt !== undefined && (typeof closedAt !== 'number' || !Number.isSafeInteger(closedAt) || closedAt < startedAt)) invalid('A vault is closed after its close-out starts');
-  return { destination, startedAt, ...(typeof closedAt === 'number' ? { closedAt } : {}) };
+  return {
+    destination,
+    startedAt,
+    ...(typeof closedAt === 'number' ? { closedAt } : {}),
+    ...(typeof toVaultId === 'string' ? { toVaultId } : {}),
+    ...(Array.isArray(batchTxIds) ? { batchTxIds: [...(batchTxIds as string[])] } : {}),
+  };
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };

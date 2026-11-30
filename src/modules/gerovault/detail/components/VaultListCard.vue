@@ -16,6 +16,8 @@
           {{ $t('gerovault.detail.candidate.chip') }}
         </v-chip>
         <v-chip v-if="otherNetwork" size="x-small" variant="outlined">{{ record.network }}</v-chip>
+        <!-- A close-out (GV-91) or a migration (GV-32) under way, or done. -->
+        <v-chip v-if="windDownKey" size="x-small" variant="outlined" data-test="vault-card-wind-down">{{ $t(windDownKey) }}</v-chip>
       </div>
       <span v-if="detailsVisible && facts" class="t-caption vault-card__address">
         <ChunkedValue :value="facts.addresses.base" bech32 />
@@ -52,6 +54,12 @@ import ChunkedValue from './ChunkedValue.vue';
 defineOptions({ name: 'VaultListCard' });
 
 const props = defineProps<{ record: VaultRecord; walletNetwork: string | undefined; detailsVisible: boolean }>();
+const windDownKey = computed(() => {
+  const c = props.record.closeOut;
+  if (!c) return '';
+  if (c.toVaultId) return c.closedAt !== undefined ? 'gerovault.migrated.chip' : 'gerovault.migrated.chipMigrating';
+  return c.closedAt !== undefined ? 'gerovault.closed.chip' : 'gerovault.closed.chipClosing';
+});
 
 const facts = computed(() => vaultFacts(props.record));
 const otherNetwork = computed(() => props.walletNetwork !== undefined && props.walletNetwork !== props.record.network);

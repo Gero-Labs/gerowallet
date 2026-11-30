@@ -5,15 +5,37 @@
     size="md"
     :min-height="0"
     :persistent="signing"
-    :title="$t('gerovault.closeOut.title')"
+    :title="$t(migrate ? 'gerovault.migrate.title' : 'gerovault.closeOut.title')"
     :subtitle="vaultName"
     @close="close()"
   >
     <div class="close-out" data-test="close-out">
-      <p class="t-body-sm close-out__text">{{ $t('gerovault.closeOut.lead') }}</p>
+      <p class="t-body-sm close-out__text">{{ $t(migrate ? 'gerovault.migrate.lead' : 'gerovault.closeOut.lead') }}</p>
+
+      <!-- A migration (GV-32) goes to a vault this wallet accepted, picked from the list: never typed. -->
+      <div v-if="migrate" class="close-out__field" role="radiogroup" :aria-label="$t('gerovault.migrate.newVault')" data-test="migrate-vaults">
+        <span class="t-body-sm close-out__strong">{{ $t('gerovault.migrate.newVault') }}</span>
+        <button
+          v-for="vault in otherVaults"
+          :key="vault.vaultId"
+          type="button"
+          role="radio"
+          :aria-checked="destinationText === vault.address"
+          class="close-out__vault"
+          :class="{ 'close-out__vault--on': destinationText === vault.address }"
+          data-test="migrate-vault"
+          @click="destinationText = vault.address"
+        >
+          <span class="close-out__radio" aria-hidden="true"></span>
+          <span class="t-body close-out__strong">{{ vault.label }}</span>
+        </button>
+        <GNote v-if="otherVaults.length === 0" role="status" data-test="migrate-none">{{ $t('gerovault.migrate.none') }}</GNote>
+        <router-link :to="{ name: GEROVAULT_CREATE_ROUTE }" class="t-body-sm" data-test="migrate-create">{{ $t('gerovault.migrate.createFirst') }}</router-link>
+        <ChunkedAddress v-if="destination?.ok" :address="destination.address" class="glass-tier close-out__address" data-test="close-out-address" />
+      </div>
 
       <!-- The destination: typed or picked, then shown in full (GV-62). -->
-      <div class="close-out__field">
+      <div v-else class="close-out__field">
         <v-text-field
           v-model="destinationText"
           :label="$t('gerovault.closeOut.destination')"
@@ -61,7 +83,7 @@
       <GNote v-if="stage === 'needs_input'" role="status" data-test="close-out-needs-input">{{ $t('gerovault.closeOut.needsInput') }}</GNote>
       <GNote v-if="stage === 'closed'" tone="success" role="status" data-test="close-out-closed">{{ $t('gerovault.closeOut.closed') }}</GNote>
       <GNote v-if="planError" tone="error" role="alert" data-test="close-out-plan-error">{{ planError }}</GNote>
-      <GNote role="status" data-test="close-out-disclosure">{{ $t('gerovault.closeOut.disclosure') }}</GNote>
+      <GNote role="status" data-test="close-out-disclosure">{{ $t(migrate ? 'gerovault.migrate.disclosure' : 'gerovault.closeOut.disclosure') }}</GNote>
 
       <!-- Every proposal as this device decoded it, each destination in full, before anything is signed (GV-62). -->
       <section v-if="receipt && ready" class="close-out__sheets" :aria-label="$t('gerovault.closeOut.everySheet')" data-test="close-out-sheets">
@@ -130,7 +152,7 @@ import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
 import { walletStore } from '@/stores/walletStore';
 import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
 import type { VaultStore } from '@/modules/gerovault/contracts';
-import { GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_CREATE_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
 import { vaultRewardAccount } from '@/modules/gerovault/spend/buildStake';
@@ -156,6 +178,8 @@ const props = defineProps<{
   accountSource?: StakeAccountSource;
   store?: VaultStore;
   now?: () => number;
+  /** `migrate`: move everything to another vault this wallet accepted (GV-32). */
+  mode?: 'closeOut' | 'migrate';
 }>();
 const emit = defineEmits<{ close: []; remove: []; changed: [] }>();
 
@@ -172,6 +196,7 @@ const threshold = computed(() => ready.value?.context.threshold ?? 0);
 const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
 const vaultName = computed(() => (record.value?.name ? displayLabel(record.value.name) : t('gerovault.vault.title')));
 const startedAt = computed(() => record.value?.closeOut?.startedAt);
+const migrate = computed(() => props.mode === 'migrate');
 
 const destinationText = ref('');
 const utxos = shallowRef<Cardano.Utxo[]>([]);
@@ -199,6 +224,11 @@ const destination = computed(() => {
   return readCloseOutDestination(destinationText.value, current.context, current.knownVaults);
 });
 const destinationProblem = computed(() => (destination.value && destination.value.ok === false ? t(`gerovault.closeOut.problem.${destination.value.problem}`) : ''));
+/** The name of the vault a migration moves to, for the note: plain, since every reader shows a note through `displayLabel`. */
+const targetMemoName = computed(() => {
+  const dest = destination.value;
+  return dest?.ok && dest.vault ? dest.vault.name ?? t('gerovault.closeOut.pickVault') : '';
+});
 
 const stage = computed<CloseOutStage | null>(() => {
   const current = ready.value;
@@ -268,6 +298,7 @@ async function plan(): Promise<void> {
   planError.value = null;
   const dest = destination.value;
   if (!current || !dest?.ok || !account.value || (stage.value !== 'sweep' && stage.value !== 'end_staking')) return;
+  if (migrate.value && dest.kind !== 'other_vault') return;
   const params = spend.protocolParameters.value as Parameters<typeof planSweep>[0]['protocolParameters'] & { stakeKeyDeposit?: number | string } | null;
   const slot = spend.currentSlot.value;
   if (!params || slot === null) {
@@ -311,13 +342,26 @@ const receipt = computed(() => {
   return { fees: adaText(fees), leaves: `${adaText(leaves)} ADA` };
 });
 
-/** Remembers the destination and, the first time, when the close-out started. */
-async function remember(): Promise<void> {
+/**
+ * Remembers the destination, when the close-out started (the first time), the vault a migration
+ * moves to, and the transactions proposed for it (kept across runs to the same destination).
+ */
+async function remember(txIds: readonly string[] = []): Promise<void> {
   const current = ready.value;
   const id = spend.walletId.value;
   const dest = destination.value;
   if (!current || id === null || !dest?.ok) return;
-  await store.update(id, current.context.vaultId, { closeOut: { destination: dest.address, startedAt: startedAt.value ?? now() } });
+  const previous = current.record.closeOut;
+  const earlier = previous?.destination === dest.address ? previous.batchTxIds ?? [] : [];
+  const batchTxIds = [...new Set([...earlier, ...txIds])].slice(-64);
+  await store.update(id, current.context.vaultId, {
+    closeOut: {
+      destination: dest.address,
+      startedAt: startedAt.value ?? now(),
+      ...(migrate.value && dest.vault ? { toVaultId: dest.vault.vaultId } : {}),
+      ...(batchTxIds.length > 0 ? { batchTxIds } : {}),
+    },
+  });
   emit('changed');
 }
 
@@ -348,9 +392,11 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
     }
     for (let i = 0; i < all.length; i++) {
       progress.value = all.length > 1 ? t('gerovault.payout.progress', { done: i, total: all.length }) : '';
-      const memo = all[i].endsStaking
-        ? t('gerovault.closeOut.memoStaking')
-        : all.length > 1 ? t('gerovault.closeOut.memoPart', { k: i + 1, n: all.length }) : t('gerovault.closeOut.memo');
+      const memo = migrate.value
+        ? (all.length > 1 ? t('gerovault.migrate.memoPart', { name: targetMemoName.value, k: i + 1, n: all.length }) : t('gerovault.migrate.memo', { name: targetMemoName.value }))
+        : all[i].endsStaking
+          ? t('gerovault.closeOut.memoStaking')
+          : all.length > 1 ? t('gerovault.closeOut.memoPart', { k: i + 1, n: all.length }) : t('gerovault.closeOut.memo');
       if (!(await gov.prepareBundle(all[i].bundle, memo.slice(0, MAX_MEMO_CHARS)))) {
         signError.value = gov.error.value;
         return;
@@ -362,7 +408,7 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
         return;
       }
       proposed.push(detail.proposalId);
-      if (proposed.length === 1) await remember();
+      await remember(all.slice(0, proposed.length).map(b => b.bundle.txId));
     }
     progress.value = '';
     const vaultId = current.context.vaultId;
@@ -420,6 +466,10 @@ function close(): void {
 .close-out__pick { height: 30px; padding: 0 var(--g-s-3); border-radius: var(--g-r-pill); border: 1px solid var(--g-hairline-2); background: var(--g-raised); color: var(--g-text-1); font-size: 13px; cursor: pointer; }
 .close-out__pick:hover { border-color: var(--g-hairline-3); }
 .close-out__address { padding: var(--g-s-3) var(--g-s-4); }
+.close-out__vault { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--g-s-3); align-items: center; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-control); border: 1px solid var(--g-hairline-2); background: transparent; text-align: left; cursor: pointer; }
+.close-out__vault--on { border-color: var(--g-accent); }
+.close-out__radio { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--g-hairline-3); }
+.close-out__vault--on .close-out__radio { border: 5px solid var(--g-accent); }
 .close-out__steps { margin: 0; padding: var(--g-s-1) 0; list-style: none; display: flex; flex-direction: column; }
 .close-out__step { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: var(--g-s-3); align-items: start; padding: var(--g-s-3) var(--g-s-4); border-bottom: 1px solid var(--g-hairline-1); }
 .close-out__step:last-child { border-bottom: 0; }

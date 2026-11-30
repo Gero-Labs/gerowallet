@@ -127,6 +127,10 @@ export interface VaultCloseOut {
   readonly destination: string;
   readonly startedAt: number;
   readonly closedAt?: number;
+  /** A migration (GV-32): the accepted vault everything moves to. Absent for a close-out. */
+  readonly toVaultId?: string;
+  /** The transactions of the proposals made for it (lowercase hex), for "k of N". */
+  readonly batchTxIds?: readonly string[];
 }
 
 /**

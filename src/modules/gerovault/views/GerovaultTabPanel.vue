@@ -67,7 +67,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
@@ -77,6 +77,10 @@ import { walletStore } from '@/stores/walletStore';
 import { ownLabelOf, participantName } from '@/modules/gerovault/spend/display';
 import { gerovaultTabOf, type GerovaultTab } from '@/modules/gerovault/gerovaultRoutes';
 import { useVaultView } from '@/modules/gerovault/detail/vaultView';
+import { useGerovaultStore } from '@/modules/gerovault/detail/context';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
+import type { HistoryNames } from '@/modules/gerovault/history/historyDisplay';
+import { vaultBaseAddress } from '@/modules/gerovault/spend/vaultSpendContext';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
 import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
@@ -115,8 +119,29 @@ const historyNames = computed(() => {
   return {
     vault: record.value?.name ? displayLabel(record.value.name) : t('gerovault.vault.title'),
     wallet: typeof wallet === 'string' && wallet.trim() !== '' ? wallet : t('gerovault.history.thisWallet'),
+    ...migrationNames.value,
   };
 });
+
+// A migration (GV-32): the vaults that moved to this one, and the one this one moved to, by address.
+const gerovaultStore = useGerovaultStore();
+const migrationNames = ref<Pick<HistoryNames, 'migratedFrom' | 'migratedTo'>>({});
+watch([walletId, () => record.value?.vaultId, () => record.value?.closeOut?.toVaultId], async ([id, vaultId, to]) => {
+  if (id === undefined || !vaultId) return;
+  try {
+    const vaults = await gerovaultStore.list(id);
+    const nameOf = (v: VaultRecord): string => (v.name ? displayLabel(v.name) : t('gerovault.vault.title'));
+    const addressOf = (v: VaultRecord): string => vaultBaseAddress(v.network, v.paymentScriptHash, v.stakeScriptHash).bech32;
+    const from = new Map(vaults.filter(v => v.closeOut?.toVaultId === vaultId).map(v => [addressOf(v), nameOf(v)]));
+    const target = to ? vaults.find(v => v.vaultId === to) : undefined;
+    migrationNames.value = {
+      ...(from.size > 0 ? { migratedFrom: from } : {}),
+      ...(target ? { migratedTo: { address: addressOf(target), name: nameOf(target) } } : {}),
+    };
+  } catch {
+    migrationNames.value = {};
+  }
+}, { immediate: true });
 function ownerName(credential: string): string {
   const participants = facts.value?.participants ?? [];
   const index = participants.findIndex(p => p.credential === credential);
