@@ -6,6 +6,10 @@
     <div class="vault-history__head">
       <h2 class="t-heading">{{ $t('gerovault.tabs.history') }}</h2>
       <InfoTooltip :label="$t('gerovault.detail.history.aboutLabel')" :text="$t('gerovault.detail.history.about')" />
+      <!-- The ledger export (GV-45). -->
+      <GButton v-if="state === 'ready' && entries.length > 0" tier="tertiary" compact class="vault-history__export" data-test="vault-history-export" @click="$emit('export')">
+        <v-icon size="small" start aria-hidden="true">mdi-download</v-icon>{{ $t('gerovault.export.open') }}
+      </GButton>
     </div>
 
     <div v-if="state === 'loading' || state === 'idle'" class="g-skeleton vault-history__skeleton" role="status" :aria-label="$t('common.loading')"></div>
@@ -202,7 +206,7 @@ const props = withDefaults(defineProps<{
   detailsVisible: false,
   now: () => Date.now(),
 });
-defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void }>();
+defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void; (e: 'export'): void }>();
 
 const { t } = useTranslation();
 const panelId = useId();
@@ -271,6 +275,9 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
   display: flex;
   align-items: center;
   gap: var(--g-s-1);
+}
+.vault-history__export {
+  margin-left: auto;
 }
 .vault-history__head h2,
 .vault-history p,
