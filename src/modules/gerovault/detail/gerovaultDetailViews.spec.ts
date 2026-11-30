@@ -1,6 +1,7 @@
 // The vault list and the vault screen over an in-memory store and a mock chain reader: what each
 // state shows, the Create and Spend links, the locked UTxOs, the funding banner, the Details layer,
 // the tabs, and accepting a restored candidate.
+import { TIP_RECHECK_MS, TIP_SETTLE_MS } from './useVaultChain';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
@@ -375,5 +376,31 @@ describe('a restored vault (review finding)', () => {
     expect(wrapper.find('[data-test="vault-funding-owners"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="vault-funding-link"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="vault-deposit"]').exists()).toBe(false);
+  });
+});
+
+describe('a new block Nexus has not indexed yet (live check of #1802)', () => {
+  it('reads once more later, so the balance follows without waiting for the next block', async () => {
+    const tip = ref('block-1');
+    const reader = mockReader({ utxos: [] });
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([f.record]), reader, tick: () => tip.value });
+    expect(reader.utxos).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      // The read 3 s after the block still sees the old outputs; Nexus has them by the second read.
+      tip.value = 'block-2';
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(TIP_SETTLE_MS);
+      await flushPromises();
+      expect(reader.utxos).toHaveBeenCalledTimes(2);
+      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"0.00"');
+      reader.utxos.mockResolvedValue([utxo(f.address, 1, 5_000_000n)]);
+      await vi.advanceTimersByTimeAsync(TIP_RECHECK_MS - TIP_SETTLE_MS);
+      await flushPromises();
+      expect(reader.utxos).toHaveBeenCalledTimes(3);
+      expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"5.00"');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

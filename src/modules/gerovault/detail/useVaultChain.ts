@@ -16,6 +16,12 @@ export const HISTORY_PAGE_SIZE = 20;
 
 /** How long after a new block the vault is read again: Nexus indexes the block a little after the tip moves. */
 export const TIP_SETTLE_MS = 3000;
+/**
+ * And once more this long after the block reached the page: Nexus may not have indexed it at the first
+ * read (seen on preprod: the first read 3 s after the tip still answered the old outputs, the new ones
+ * were there 18 to 19 s after the block). Without it the page waited for the next block.
+ */
+export const TIP_RECHECK_MS = 20_000;
 
 export interface VaultChainTarget {
   readonly network: VaultNetwork;
@@ -141,22 +147,33 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
 
   watch(() => (target.value ? `${target.value.network}|${target.value.address}` : ''), () => void refresh(), { immediate: true });
 
-  // A new block: read again, quietly, once Nexus has had a moment to index it.
+  // A new block: read again, quietly, once Nexus has had a moment to index it, and once more later in
+  // case it had not yet. The next block replaces both.
   const tick = useVaultChainTick();
   let settle: ReturnType<typeof setTimeout> | undefined;
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  const quietRead = () => {
+    // A first read still running is left to finish; it reads after this block anyway.
+    if (balanceState.value === 'loading' || historyState.value === 'loading') return;
+    void refresh({ quiet: true });
+  };
   watch(tick, (next, previous) => {
     if (!next || next === previous || previous === undefined) return;
     clearTimeout(settle);
+    clearTimeout(recheck);
     settle = setTimeout(() => {
       settle = undefined;
-      // A first read still running is left to finish; it reads after this block anyway.
-      if (balanceState.value === 'loading' || historyState.value === 'loading') return;
-      void refresh({ quiet: true });
+      quietRead();
     }, TIP_SETTLE_MS);
+    recheck = setTimeout(() => {
+      recheck = undefined;
+      quietRead();
+    }, TIP_RECHECK_MS);
   });
 
   if (getCurrentScope()) onScopeDispose(() => {
     clearTimeout(settle);
+    clearTimeout(recheck);
     abort();
   });
 
