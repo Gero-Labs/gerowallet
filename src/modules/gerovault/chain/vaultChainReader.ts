@@ -4,7 +4,9 @@
  *
  * - UTxOs and history: Nexus's address reads, with the device token, as `MidnightApi` already
  *   reads Cardano addresses (`getCardanoAssetUtxos`). Rows are converted by `convertNexusUtxos`.
- * - Creating transactions: `backendSource`, the source the decoders take.
+ * - Creating transactions: `backendSource`, the source the decoders take, through
+ *   `notFoundTolerantFetch` (gero-backend answers 404 for a whole batch when it holds one of its
+ *   transactions but not another).
  * - Submit: the background's `SUBMIT_TX`, so the submit router (and a wallet's own Submit API
  *   setting) decides where the transaction goes.
  *
@@ -122,6 +124,38 @@ function localTxId(txCbor: string): string {
   }
 }
 
+/**
+ * gero-backend's `POST /api/transactions/cbor` answers 404 for the whole request as soon as one id
+ * is not on chain, which would hide the ones that are. A 404 for several ids is asked again one id
+ * at a time; a 404 for one id means the chain does not hold it, so it is left out of the answer.
+ * Any other failure stays a failure: "not known" is never turned into "not on chain".
+ */
+export function notFoundTolerantFetch(fetchImpl: typeof fetch = (input, init) => fetch(input, init)): typeof fetch {
+  const found = (rows: unknown[]): Response => new Response(JSON.stringify(rows), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  return async (input, init) => {
+    const response = await fetchImpl(input, init);
+    if (response.status !== 404) return response;
+    let ids: unknown;
+    try {
+      ids = JSON.parse(typeof init?.body === 'string' ? init.body : '');
+    } catch {
+      return response;
+    }
+    if (!Array.isArray(ids)) return response;
+    const rows: unknown[] = [];
+    if (ids.length > 1) {
+      for (const id of ids) {
+        const single = await fetchImpl(input, { ...init, body: JSON.stringify([id]) });
+        if (single.status === 404) continue;
+        if (!single.ok) return single;
+        const data = (await single.json()) as unknown;
+        if (Array.isArray(data)) rows.push(...data);
+      }
+    }
+    return found(rows);
+  };
+}
+
 /** The chain reader of one vault network. */
 export function createVaultChainReader(network: VaultNetwork, options: VaultChainReaderOptions = {}): VaultChainReader {
   const walletNetwork = WALLET_NETWORK[network];
@@ -203,7 +237,7 @@ export function createVaultChainReader(network: VaultNetwork, options: VaultChai
     network,
     utxos,
     history,
-    txCbor: options.txCbor ?? backendSource(walletNetwork),
+    txCbor: options.txCbor ?? backendSource(walletNetwork, notFoundTolerantFetch()),
     submit,
   });
 }

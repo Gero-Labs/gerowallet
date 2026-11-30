@@ -629,8 +629,8 @@ async function submit(): Promise<void> {
 }
 
 // Revoke on chain (GV-27) -----------------------------------------------------------------------
-/** Any owner may: it could still confirm, and its funds are all still in the vault. */
-const revocable = computed(() => !!row.value && !!ready.value && canRevoke(row.value, chain.value));
+/** Any owner may: it could still confirm, and its funds are all still in the vault. Not a revoke itself: it moves nothing, and not signing it is enough. */
+const revocable = computed(() => !!row.value && !!ready.value && canRevoke(row.value, chain.value) && !movesNothing(review.value));
 
 /**
  * Builds the revoke as a new vault proposal and opens it on the spend screen, where it is reviewed,

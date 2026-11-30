@@ -559,6 +559,8 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(revoke).toMatch(/^[0-9a-f]{32}$/);
     expect(revoke).not.toBe(original);
     expect(screen().get('[data-test="proposal-inputs-note"]').text()).toContain('gerovault.proposals.revoke.note');
+    // A revoke moves nothing: it is not offered for revoking in turn.
+    expect(screen().find('[data-test="revoke-proposal"]').exists()).toBe(false);
     adam.wrapper.unmount();
 
     // Dana: the revoke names what it ends, and once signed either owner sends it.
