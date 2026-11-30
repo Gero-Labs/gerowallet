@@ -121,6 +121,13 @@ class BackgroundStoreMessaging {
       this.storeSubscriptions.set(storeName, new Set());
     }
     this.storeSubscriptions.get(storeName)!.add(port);
+    // Answered at once: a page that hears nothing on its port knows the port never reached this
+    // handler (storeMessaging.service.ts, SUBSCRIBE_ACK_MS).
+    try {
+      port.postMessage({ type: 'STORE_SUBSCRIBED', storeName });
+    } catch {
+      // The page is gone; its disconnect cleans up.
+    }
     this.sendSnapshot(storeName, port);
   }
 
