@@ -99,7 +99,7 @@
           @retry="chain.refresh()"
         />
         <VaultLastActivityTile v-if="last" :vault-id="vaultId" :item="last.item" :entry="last.entry" />
-        <VaultAddressPanel :address="facts.addresses.base" />
+        <VaultAddressPanel :address="facts.addresses.base" :receiving="canDeposit" />
       </div>
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />

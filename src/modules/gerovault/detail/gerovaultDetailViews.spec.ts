@@ -242,7 +242,8 @@ describe('vault screen', () => {
 
   it('opens the QR on request', async () => {
     // The QR opens in a dialog, rendered outside the vault page (user-approved 30 Nov 2026).
-    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([f.record]) });
+    // Offered once deposits are open (review finding M3; fundingVerified added, user-approved 30 Nov 2026).
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(f.record, f.manifest)]), fundingVerified: true });
     expect(document.body.querySelector('[data-test="vault-qr"]')).toBeNull();
     await wrapper.get('[data-test="vault-address-qr-toggle"]').trigger('click');
     await flushPromises();
@@ -250,6 +251,14 @@ describe('vault screen', () => {
     (document.body.querySelector('[data-test="vault-address-qr-done"]') as HTMLElement).click();
     await flushPromises();
     expect(document.body.querySelector('[data-test="vault-address-qr-dialog"]')).toBeNull();
+  });
+
+  it('offers no QR and no Copy before deposits open, and says not to send funds yet', async () => {
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(f.record, f.manifest)]), fundingVerified: false });
+    expect(wrapper.get('[data-test="vault-address-value"]').text().replace(/\s/g, '')).toBe(f.address);
+    expect(wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="vault-address"]').find('.chunked-value__copy').exists()).toBe(false);
+    expect(wrapper.get('[data-test="vault-address-closed"]').text()).toBe('gerovault.detail.address.notOpen');
   });
 
   it('shows the scripts and the vault id only in the Details layer', async () => {
