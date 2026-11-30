@@ -66,11 +66,12 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
   async function loadHistory(r: VaultChainReader, address: string, signal: AbortSignal, quiet = false): Promise<void> {
     if (!quiet) historyState.value = 'loading';
     try {
-      const rows = await r.history(address, { signal, page: 1, pageSize: HISTORY_PAGE_SIZE });
+      let rowsRead = -1;
+      const rows = await r.history(address, { signal, page: 1, pageSize: HISTORY_PAGE_SIZE, onPage: n => { rowsRead = n; } });
       if (signal.aborted) return;
       history.value = rows;
       historyPage.value = 1;
-      historyMore.value = rows.length >= HISTORY_PAGE_SIZE;
+      historyMore.value = fullPage(rowsRead, rows.length);
       historyState.value = 'ready';
     } catch {
       if (signal.aborted || quiet) return;
@@ -109,6 +110,12 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
     await Promise.all([loadBalance(r, t.address, own.signal, quiet), readHistory ? loadHistory(r, t.address, own.signal, quiet) : Promise.resolve()]);
   }
 
+  /**
+   * Whether a page may have a next one: by the provider's rows when the reader told them (entries are
+   * merged by transaction, so a full page of rows can make fewer entries), else by the entries.
+   */
+  const fullPage = (rowsRead: number, entries: number): boolean => (rowsRead >= 0 ? rowsRead : entries) >= HISTORY_PAGE_SIZE;
+
   /** The next page of history, appended. Entries already shown are not repeated. */
   async function loadMoreHistory(): Promise<void> {
     const t = target.value;
@@ -118,12 +125,13 @@ export function useVaultChain(target: Ref<VaultChainTarget | undefined>, options
     loadingMore.value = true;
     try {
       const next = historyPage.value + 1;
-      const rows = await r.history(t.address, { signal, page: next, pageSize: HISTORY_PAGE_SIZE });
+      let rowsRead = -1;
+      const rows = await r.history(t.address, { signal, page: next, pageSize: HISTORY_PAGE_SIZE, onPage: n => { rowsRead = n; } });
       if (signal.aborted) return;
       const seen = new Set(history.value.map(h => h.txHash));
       history.value = [...history.value, ...rows.filter(h => !seen.has(h.txHash))];
       historyPage.value = next;
-      historyMore.value = rows.length >= HISTORY_PAGE_SIZE;
+      historyMore.value = fullPage(rowsRead, rows.length);
     } catch {
       if (!signal.aborted) historyMore.value = false;
     } finally {

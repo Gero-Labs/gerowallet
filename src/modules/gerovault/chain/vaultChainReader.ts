@@ -181,7 +181,11 @@ export function createVaultChainReader(network: VaultNetwork, options: VaultChai
         throw error;
       }
       if (!Array.isArray(rows)) throw new Error('Nexus answered the UTxO read with something other than a list');
-      for (const utxo of convertNexusUtxos(rows)) {
+      const converted = convertNexusUtxos(rows);
+      // The converter skips a row it cannot read; for a vault that would read as a smaller balance and
+      // as a proposal input spent. A read is whole or it fails (review finding).
+      if (converted.length !== rows.length) throw new Error('Nexus answered with a UTxO row the wallet cannot read');
+      for (const utxo of converted) {
         if (String(utxo[1].address) !== address) throw new Error('Nexus answered with an output at another address');
         found.set(`${utxo[0].txId}#${utxo[0].index}`, utxo);
       }
@@ -207,6 +211,7 @@ export function createVaultChainReader(network: VaultNetwork, options: VaultChai
       throw error;
     }
     if (!Array.isArray(rows)) throw new Error('Nexus answered the history read with something other than a list');
+    read.onPage?.(rows.length);
     // One row per input or output the address has in a transaction: keep each transaction once.
     const seen = new Set<string>();
     const entries: VaultHistoryEntry[] = [];

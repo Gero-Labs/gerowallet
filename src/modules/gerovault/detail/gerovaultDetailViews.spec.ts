@@ -350,3 +350,18 @@ describe('vault screen', () => {
     expect(malformed.wrapper.find('[data-test="vault-not-found"]').exists()).toBe(true);
   });
 });
+
+describe('vault history pages (review finding)', () => {
+  it('keeps "Load more" when a full page of rows merges into fewer transactions', async () => {
+    // 20 provider rows, one transaction listed twice (an input and an output at the vault): 19 entries.
+    const reader = mockReader({ history: historyEntries(19) });
+    reader.history.mockImplementation(async (_address, read) => {
+      read?.onPage?.(20);
+      return historyEntries(19);
+    });
+    const { wrapper } = await mountAt(`/vaults/${f.id}/history`, { store: memoryStore([f.record]), reader });
+    await flushPromises();
+    expect(wrapper.findAll('[data-test="vault-history-row"]')).toHaveLength(19);
+    expect(wrapper.find('[data-test="vault-history-more"]').exists()).toBe(true);
+  });
+});
