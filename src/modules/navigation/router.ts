@@ -73,6 +73,7 @@ import {
   GEROVAULT_TAB_ROUTES,
   GEROVAULT_TABS,
   GEROVAULT_VAULT_ROUTE,
+  GEROVAULT_VOTE_ROUTE,
 } from '@/modules/gerovault/gerovaultRoutes';
 
 const routes: RouteRecordRaw[] = [
@@ -273,6 +274,13 @@ const routes: RouteRecordRaw[] = [
       },
       // Spend and import-signatures are pages of their own, outside the vault's tabs.
       { path: ':vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: GerovaultSpend },
+      // One governance action, voted on by the vault as its DRep: the action page with the vault's vote card.
+      {
+        path: ':vaultId/vote/:txHash/:index',
+        name: GEROVAULT_VOTE_ROUTE,
+        component: GovernanceActionDetail,
+        props: (to: RouteLocationNormalized) => ({ vaultId: String(to.params['vaultId'] ?? '') }),
+      },
       { path: ':vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: GerovaultImportSignatures },
     ],
   },
