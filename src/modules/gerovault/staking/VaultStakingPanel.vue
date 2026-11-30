@@ -46,6 +46,9 @@
             <div v-if="account.registered" class="glass-tier vault-staking__vote" data-test="vault-staking-vote">
               <span class="t-body vault-staking__vote-title">{{ voteText }}</span>
               <span class="t-caption">{{ $t(account.drepId ? 'gerovault.staking.voteSeparate' : 'gerovault.staking.voteMissing') }}</span>
+              <router-link class="vault-staking__vote-link" :to="{ name: GEROVAULT_TAB_ROUTES.governance, params: { vaultId } }" data-test="vault-staking-set-vote">
+                {{ $t(account.drepId ? 'gerovault.staking.changeVote' : 'gerovault.staking.setVote') }}
+              </router-link>
             </div>
 
             <div class="vault-staking__actions">
@@ -157,7 +160,7 @@ import GNote from '@/shared/components/GNote.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
 import { buildVaultStake, vaultRewardAccount, type VaultStakeAction } from '@/modules/gerovault/spend/buildStake';
 import { createUnsignedBundle } from '@/modules/gerovault/spend/bundle';
@@ -358,6 +361,7 @@ async function propose(kind: VaultStakeAction['kind'], pool?: PoolRow): Promise<
 .vault-staking__tile dd.vault-staking__accent { color: var(--g-accent); }
 .vault-staking__vote { padding: var(--g-s-3) var(--g-s-4); display: flex; flex-direction: column; gap: var(--g-s-1); }
 .vault-staking__vote-title { color: var(--g-text-1); }
+.vault-staking__vote-link { align-self: flex-start; font-size: 13px; font-weight: 600; color: var(--g-accent); text-decoration: underline; }
 .vault-staking__actions { display: flex; flex-wrap: wrap; gap: var(--g-s-3); }
 .vault-staking__stop { --g-btn-fg: var(--g-error); }
 .vault-staking__block { margin: 0; }

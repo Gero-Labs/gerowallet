@@ -5,6 +5,7 @@ import { fromHex } from './cbor';
 import type { DecodeContext } from './context';
 import { FieldRefusal, Refusals } from './refusals';
 import { array, bytes, POOL_KEY_HASH, uint, VAULT_SCRIPT_HASH } from './__fixtures__/vaultTxs';
+import { toCip129 } from '@/shared/utils/drepId';
 
 const ctx = (stakeKeyDepositLovelace: bigint | null = 2_000_000n): DecodeContext => ({
   networkId: 0,
@@ -57,15 +58,42 @@ describe('decodeCertificate: rendered', () => {
   });
 });
 
+// GV-92: the vote delegation of the vault's stake, alone or with its registration.
+describe('decodeCertificate: vote delegation', () => {
+  const DREP_KEY = 'cd'.repeat(28);
+
+  it.each([
+    ['always abstain', array(uint(2)), { kind: 'always_abstain' }],
+    ['always no confidence', array(uint(3)), { kind: 'always_no_confidence' }],
+    ['a key DRep, named by its CIP-129 id', array(uint(0), bytes(DREP_KEY)), { kind: 'key', hash: DREP_KEY, drepId: toCip129(DREP_KEY, 'keyHash') }],
+    ['a script DRep', array(uint(1), bytes(DREP_KEY)), { kind: 'script', hash: DREP_KEY, drepId: toCip129(DREP_KEY, 'scriptHash') }],
+  ])('tag 9 renders %s', (_, drep, view) => {
+    expect(decode(array(uint(9), cred, drep))).toEqual({ kind: 'vote_delegation', credential, drep: view });
+  });
+
+  it('tag 12 renders the registration with its stated deposit, counted as paid', () => {
+    const view = decode(array(uint(12), cred, array(uint(2)), uint(2_000_000)));
+    expect(view).toEqual({ kind: 'vote_registration_delegation', credential, drep: { kind: 'always_abstain' }, deposit: { lovelace: 2_000_000n, source: 'body' } });
+    expect(certificateDeposits([view])).toEqual({ paid: 2_000_000n, refunded: 0n });
+  });
+
+  it.each([
+    ['a DRep tag that does not exist', array(uint(9), cred, array(uint(4)))],
+    ['a key DRep without its hash', array(uint(9), cred, array(uint(0)))],
+    ['always abstain with a hash', array(uint(9), cred, array(uint(2), bytes(DREP_KEY)))],
+    ['a vote registration without its deposit', array(uint(12), cred, array(uint(2)))],
+  ])('refuses %s', (_, hex) => {
+    expect(refusalOf(hex)).toMatchObject({ code: 'field_malformed' });
+  });
+});
+
 describe('decodeCertificate: refused', () => {
   it.each([
     [3, 'certificate_pool_unsupported'],
     [4, 'certificate_pool_unsupported'],
     [5, 'certificate_unknown'],
     [6, 'certificate_unknown'],
-    [9, 'certificate_vote_delegation_unsupported'],
     [10, 'certificate_vote_delegation_unsupported'],
-    [12, 'certificate_vote_delegation_unsupported'],
     [13, 'certificate_vote_delegation_unsupported'],
     [14, 'certificate_governance_unsupported'],
     [15, 'certificate_governance_unsupported'],
@@ -108,11 +136,11 @@ describe('decodeCertificate: refused', () => {
 describe('decodeCertificates', () => {
   it('records a refusal per certificate and renders the rest', () => {
     const c = ctx();
-    const views = decodeCertificates(fromHex(array(array(uint(2), cred, bytes(POOL_KEY_HASH)), array(uint(3)), array(uint(9), cred, array(uint(2))))), 'body.4', c);
+    const views = decodeCertificates(fromHex(array(array(uint(2), cred, bytes(POOL_KEY_HASH)), array(uint(3)), array(uint(10), cred, bytes(POOL_KEY_HASH), array(uint(2))))), 'body.4', c);
     expect(views).toHaveLength(1);
     expect(c.refusals.list).toEqual([
       { code: 'certificate_pool_unsupported', path: 'body.4[1]', detail: 'tag_3' },
-      { code: 'certificate_vote_delegation_unsupported', path: 'body.4[2]', detail: 'tag_9' },
+      { code: 'certificate_vote_delegation_unsupported', path: 'body.4[2]', detail: 'tag_10' },
     ]);
   });
 

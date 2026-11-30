@@ -358,7 +358,7 @@ describe('decodeVaultTransaction: refusals', () => {
     const cases: Array<[string, string]> = [
       [array(uint(3), bytes(POOL_KEY_HASH)), 'certificate_pool_unsupported'],
       [array(uint(4), bytes(POOL_KEY_HASH), uint(300)), 'certificate_pool_unsupported'],
-      [array(uint(9), cred, array(uint(2))), 'certificate_vote_delegation_unsupported'],
+      [array(uint(10), cred, bytes(POOL_KEY_HASH), array(uint(2))), 'certificate_vote_delegation_unsupported'],
       [array(uint(16), cred, uint(500_000_000), 'f6'), 'certificate_governance_unsupported'],
       [array(uint(6), array()), 'certificate_unknown'],
     ];

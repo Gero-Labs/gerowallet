@@ -7,7 +7,8 @@ import { Ed25519KeyHashHex, Ed25519PublicKey, Ed25519Signature, ready } from '@c
 import { HexBlob } from '@cardano-sdk/util';
 import { ROLE } from '@/shared/gerovault';
 import { buildVaultSpend } from './buildSpend';
-import { buildVaultStake, vaultRewardAccount, type VaultStakeAction } from './buildStake';
+import { buildVaultStake, readDRep, vaultRewardAccount, type VaultStakeAction } from './buildStake';
+import { toCip129 } from '@/shared/utils/drepId';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { createUnsignedBundle } from './bundle';
 import { reviewBundle } from './review';
@@ -169,5 +170,60 @@ describe('a vault staking action', () => {
     await expect(propose({ kind: 'register_delegate', poolId: POOL, depositLovelace: 0n })).rejects.toMatchObject({ code: 'INVALID_STAKE_ACTION', detail: 'deposit' });
     await expect(propose({ kind: 'withdraw', rewardsLovelace: 0n })).rejects.toMatchObject({ code: 'INVALID_STAKE_ACTION', detail: 'rewards' });
     await expect(propose({ kind: 'deregister', depositLovelace: DEPOSIT, rewardsLovelace: -1n })).rejects.toMatchObject({ code: 'INVALID_STAKE_ACTION', detail: 'rewards' });
+  });
+});
+
+// GV-92: the vault's vote delegate, its own proposal.
+describe('a vault vote delegation', () => {
+  const DREP_KEY = 'cd'.repeat(28);
+
+  it('delegates a registered vault\u2019s vote to Always abstain, signed with both keys of each owner', async () => {
+    const { bundle, fee } = await propose({ kind: 'vote_delegate', drep: 'drep_always_abstain' });
+    const body = bodyOf(bundle.bodyCbor);
+    expect(body.certificates).toEqual([{
+      __typename: Cardano.CertificateType.VoteDelegation,
+      stakeCredential: { type: Cardano.CredentialType.ScriptHash, hash: alice.stakeScriptHash },
+      dRep: { __typename: 'AlwaysAbstain' },
+    }]);
+    expect(stakeWitnessNeeded(bundle.bodyCbor, alice)).toBe(true);
+    const review = await reviewBundle(bundle, bob, { currentSlot: TIP });
+    if (review.status !== 'ready') throw new Error(JSON.stringify(review.refusals));
+    expect(review.stake.certificates[0]).toMatchObject({ kind: 'vote_delegation', drep: { kind: 'always_abstain' } });
+    expect(review.leaves.lovelace).toBe(fee);
+    const txCbor = await assembled(bundle);
+    expect((await witnessKeyHashes(txCbor)).sort()).toEqual([owners[0].credential, owners[1].credential, owners[0].stakeKeyHash, owners[1].stakeKeyHash].sort());
+  });
+
+  it('names a DRep by its id, and the sheet shows the same id', async () => {
+    const drepId = toCip129(DREP_KEY, 'keyHash') as string;
+    const { bundle } = await propose({ kind: 'vote_delegate', drep: drepId });
+    expect(bodyOf(bundle.bodyCbor).certificates?.[0]).toMatchObject({ dRep: { type: Cardano.CredentialType.KeyHash, hash: DREP_KEY } });
+    const review = await reviewBundle(bundle, bob, { currentSlot: TIP });
+    if (review.status !== 'ready') throw new Error(JSON.stringify(review.refusals));
+    expect(review.stake.certificates[0]).toMatchObject({ drep: { kind: 'key', hash: DREP_KEY, drepId } });
+  });
+
+  it('registers an unregistered vault with its vote delegation, paying the deposit', async () => {
+    const { bundle, fee } = await propose({ kind: 'register_vote', drep: 'drep_always_no_confidence', depositLovelace: DEPOSIT });
+    expect(bodyOf(bundle.bodyCbor).certificates?.map(c => c.__typename)).toEqual([Cardano.CertificateType.VoteRegistrationDelegation]);
+    const review = await reviewBundle(bundle, bob, { currentSlot: TIP });
+    if (review.status !== 'ready') throw new Error(JSON.stringify(review.refusals));
+    expect(review.stake.certificates[0]).toMatchObject({ kind: 'vote_registration_delegation', drep: { kind: 'always_no_confidence' }, deposit: { lovelace: DEPOSIT } });
+    expect(review.leaves.lovelace).toBe(fee + DEPOSIT);
+    await expect(assembled(bundle)).resolves.toMatch(/^[0-9a-f]+$/);
+  });
+
+  it.each([
+    ['text that is no DRep id', 'not a drep'],
+    ['a bare credential in hex, which does not say key or script', DREP_KEY],
+    ['nothing', ''],
+  ])('refuses %s', async (_, drep) => {
+    await expect(propose({ kind: 'vote_delegate', drep })).rejects.toMatchObject({ code: 'INVALID_STAKE_ACTION', detail: 'drep' });
+  });
+
+  it('reads the two predefined options and both DRep id forms', () => {
+    expect(readDRep('drep_always_abstain')).toEqual({ __typename: 'AlwaysAbstain' });
+    expect(readDRep(' drep_always_no_confidence ')).toEqual({ __typename: 'AlwaysNoConfidence' });
+    expect(readDRep(toCip129(DREP_KEY, 'scriptHash') as string)).toEqual({ type: Cardano.CredentialType.ScriptHash, hash: DREP_KEY });
   });
 });
