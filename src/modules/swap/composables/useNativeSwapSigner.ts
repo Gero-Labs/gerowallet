@@ -253,14 +253,22 @@ export function useNativeSwapSigner(opts: NativeSwapSignerOptions) {
     // over the network, and by then Chrome would no longer show its device picker. The connect
     // starts first and is awaited after the check, so a refused order is reported as refused
     // even when the Ledger could not be reached. Opening the device signs nothing.
-    const connecting: Promise<Error | null> = opts.takeDeviceConnect?.()
+    const clicked = opts.takeDeviceConnect?.() ?? null;
+    const viaBluetooth = clicked === null && (opts.getIsBT?.() ?? false);
+    const connecting: Promise<Error | null> = clicked
       ?? hardware.connect().then(() => null, (e: unknown) => (e instanceof Error ? e : new Error(String(e))));
     try {
       await assertWithinBound(unsignedTxCbor, bound ?? (await opts.getSpendBound?.()) ?? DEFAULT_ORDER_SPEND_BOUND);
     } catch (e) {
-      // Settle the connect first (a device picker may still be open), so a host that frees
-      // the Ledger on a refusal frees the one the user picks too.
-      await connecting;
+      if (viaBluetooth) {
+        // A Bluetooth connect can take up to 12 s to give up on a Ledger that is off: report
+        // the refusal now and free the Ledger once the connect settles.
+        void connecting.then((failed) => (failed ? undefined : hardware.release()));
+      } else {
+        // Settle the connect first (a USB device picker may still be open), so a host that
+        // frees the Ledger on a refusal frees the one the user picks too.
+        await connecting;
+      }
       throw e;
     }
     const unreachable = await connecting;

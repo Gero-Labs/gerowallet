@@ -150,8 +150,9 @@ export default {
       if (this._transport && this._transportType === 'WebUSB') {
         return this._transport;
       }
-      // A Bluetooth connection left open is closed first, not dropped open.
-      if (this._transport) await this.releaseTransport();
+      // A Bluetooth connection left open is closed first, not dropped open. Unconditional: the
+      // signature switching transports is the one using the device.
+      if (this._transport) await this.closeTransport();
       // A Ledger this page already has permission for opens without Chrome's device picker,
       // so it needs no click. Only when none is permitted (first use, or Chrome forgot it after
       // a reboot or a replug) is the picker shown: Chrome draws it only right after a click.
@@ -191,8 +192,9 @@ export default {
         console.log('[LEDGER-BT] Reusing existing Bluetooth transport');
         return this._transport;
       }
-      // A USB connection left open is closed first, not dropped open.
-      if (this._transport) await this.releaseTransport();
+      // A USB connection left open is closed first, not dropped open. Unconditional: the
+      // signature switching transports is the one using the device.
+      if (this._transport) await this.closeTransport();
 
       console.log('[LEDGER-BT] Creating new Bluetooth transport...');
       try {
@@ -220,9 +222,14 @@ export default {
    * when Chrome still permits the Ledger).
    */
   async releaseTransport(): Promise<void> {
-    const transport: Transport | null = this._transport;
     // A signature still waiting on the device keeps its connection.
-    if (!transport || this._inUse > 0) return;
+    if (this._inUse > 0) return;
+    await this.closeTransport();
+  },
+  /** Close the open connection whoever is using it. releaseTransport is the guarded one. */
+  async closeTransport(): Promise<void> {
+    const transport: Transport | null = this._transport;
+    if (!transport) return;
     this.setActiveTransport(null, null);
     const closing: Promise<void> = transport.close().catch((e: unknown) => debugLog('Ledger: closing the transport failed', e));
     this._transportClose = closing;

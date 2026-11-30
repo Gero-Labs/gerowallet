@@ -155,6 +155,17 @@ describe('ledger.connectViaUSB', () => {
     expect(transport.close).toHaveBeenCalledTimes(1);
   });
 
+  it('closes a Bluetooth connection when a signature switches to USB', async () => {
+    const bluetooth = fakeTransport();
+    const usb = fakeTransport();
+    ledger.setActiveTransport(bluetooth as never, 'WebBLE');
+    webusb.openConnected.mockResolvedValue(usb);
+
+    await ledger.whileInUse(() => ledger.connectViaUSB());
+    expect(bluetooth.close).toHaveBeenCalledTimes(1);
+    expect(ledger._transport).toBe(usb);
+  });
+
   it('lets only a transport\'s own disconnect clear it', async () => {
     const first = fakeTransport();
     const second = fakeTransport();

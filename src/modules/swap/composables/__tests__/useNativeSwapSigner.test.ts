@@ -61,6 +61,7 @@ vi.mock('@/shared/utils/ledger', () => ({
     txToLedger: vi.fn().mockResolvedValue(new Map()),
     connectViaUSB: vi.fn().mockResolvedValue({}),
     connectViaBT: vi.fn().mockResolvedValue({}),
+    releaseTransport: vi.fn().mockResolvedValue(undefined),
     classifyLedgerError: vi.fn((e: { message?: string }) =>
       e?.message?.includes('No device selected')
         ? { message: 'No Ledger device found.', recognized: true }
@@ -377,6 +378,28 @@ describe('useNativeSwapSigner', () => {
 
       pick(null);
       await expect(signing).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+    });
+
+    it('reports a refusal over Bluetooth at once, and frees the Ledger once the slow connect settles', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      let connected: () => void = () => {};
+      vi.mocked(ledger.connectViaBT).mockReturnValueOnce(new Promise((r) => { connected = () => r({} as never); }));
+      vi.mocked(ledger.releaseTransport).mockClear();
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => withFee(1_200_000n, minswapV2Datum(THIEF)) } as never);
+      const signer = useNativeSwapSigner({
+        orderBuilder: 'swapAggregator',
+        getPassword: async () => 'pw',
+        getPrfBytes: async () => new Uint8Array(),
+        getSpendBound: () => bound,
+        getIsBT: () => true,
+      }).signer;
+
+      await expect(signer.signTx('CBOR')).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+      expect(ledger.releaseTransport).not.toHaveBeenCalled();
+
+      connected();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(ledger.releaseTransport).toHaveBeenCalledTimes(1);
     });
 
     it('reports an unreachable Ledger with a message to act on, once the order passes its checks', async () => {

@@ -196,6 +196,12 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
     }
   }
 
+  /** Close the logged Ledger's connection unless a signature is using it. Other wallets hold none. */
+  async function release(): Promise<void> {
+    if (walletStore.loggedWallet?.type !== WalletType.Ledger) return;
+    await ledgerUtils.releaseTransport();
+  }
+
   /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */
   function sign(cbor: string): Promise<string> {
     switch (walletStore.loggedWallet?.type) {
@@ -209,6 +215,7 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
   return {
     sign,
     connect,
+    release,
     keystone: { keystoneType, keystoneCbor, keystoneShow, onKeystoneScan, cancelKeystone, failKeystone },
   };
 }
