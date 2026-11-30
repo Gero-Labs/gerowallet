@@ -50,6 +50,7 @@ import type {
   VaultStore,
   VaultStoreErrorCode,
 } from '@/modules/gerovault/contracts';
+import { VAULT_NOTIFY_GROUPS } from '@/modules/gerovault/contracts';
 
 export class VaultStoreError extends Error {
   readonly code: VaultStoreErrorCode;
@@ -72,7 +73,7 @@ const VERIFICATION_METHODS: readonly string[] = ['number', 'qr', 'external', 'en
 const MAX_SCRIPT_HEX = 16384;
 const MAX_PARTICIPANTS = MAX_OWNERS + MAX_BACKUP_KEYS;
 const MAX_VERIFICATIONS = 256;
-const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey'];
+const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications'];
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type VaultIdentity = Pick<VaultRecord, 'vaultId' | 'network' | 'paymentScriptCbor' | 'stakeScriptCbor'>;
@@ -319,7 +320,13 @@ async function accept(walletId: number, vaultId: string, input: VaultAcceptInput
 async function update(walletId: number, vaultId: string, patch: VaultRecordPatch): Promise<VaultRecord> {
   assertVaultId(vaultId);
   if (!patch || typeof patch !== 'object') invalid('A patch is an object');
-  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records and DRep keys change');
+  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records, DRep keys and notifications change');
+  if (patch.notifications !== undefined) {
+    const prefs = patch.notifications as Record<string, unknown> | null;
+    if (!prefs || typeof prefs !== 'object' || Object.entries(prefs).some(([k, v]) => !(VAULT_NOTIFY_GROUPS as readonly string[]).includes(k) || typeof v !== 'boolean')) {
+      invalid('Notifications are vault events switched on or off');
+    }
+  }
   // A DRep key announcement is checked before the transaction: its signatures are verified with
   // await, which an IndexedDB transaction does not outlive. Its vault is then held to the stored one.
   let drep: { credential: string; drepKey: string; announcement: string } | undefined;
@@ -349,6 +356,13 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
         const label = labels[participant.credential];
         return label === null ? rest : { ...rest, label: optionalLabel(label, 'participant label') };
       });
+      // A name written here is this device's own; one removed here is no longer.
+      const namedHere = new Set(current.labelsNamedHere ?? []);
+      for (const [credential, label] of Object.entries(labels)) {
+        if (label === null) namedHere.delete(credential);
+        else namedHere.add(credential);
+      }
+      next.labelsNamedHere = [...namedHere].sort();
     }
     if (patch.manifest !== undefined) {
       const manifest = readManifest(patch.manifest, current);
@@ -356,6 +370,7 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
       next.manifest = manifest;
     }
     if (patch.verifications !== undefined) next.verifications = readVerifications(patch.verifications, current.participants);
+    if (patch.notifications !== undefined) next.notifications = { ...(current.notifications ?? {}), ...patch.notifications };
     if (drep) {
       const keys = current.drep?.keys ?? {};
       const held = keys[drep.credential];

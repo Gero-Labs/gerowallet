@@ -951,3 +951,25 @@ describe('DRep key announcements (GV-93)', () => {
     expect(rooms.rooms.get(roomIdOf(two))?.items ?? []).toEqual([]);
   });
 });
+
+describe('notifications switched off for a vault (GV-35)', () => {
+  it('still answers a push, quietly, for an event this owner switched off', async () => {
+    const [adam, dana] = await devices(two);
+    const record = dana.records.get(two.id);
+    if (!record) throw new Error('no record');
+    dana.records.set(two.id, { ...record, notifications: { proposed: false } });
+    await proposeBy(adam, two, spend2);
+    expect(await dana.service.forPush(roomIdOf(two), 1)).toMatchObject({ kind: 'proposed', muted: true });
+  });
+
+  it('keeps every other event loud', async () => {
+    const [adam, dana] = await devices(two);
+    const record = dana.records.get(two.id);
+    if (!record) throw new Error('no record');
+    dana.records.set(two.id, { ...record, notifications: { sent: false } });
+    await proposeBy(adam, two, spend2);
+    const lookup = await dana.service.forPush(roomIdOf(two), 1);
+    expect(lookup?.kind).toBe('proposed');
+    expect(lookup?.muted).toBeUndefined();
+  });
+});

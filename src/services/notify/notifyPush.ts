@@ -44,6 +44,8 @@ export type VaultPushLookup =
 export interface VaultProposalPushLookup {
   /** `drepKey`: a co-owner shared their DRep key (GV-93); it names no proposal. */
   readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
+  /** This owner switched this kind of event off for the vault (GV-35). */
+  readonly muted?: boolean;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -253,6 +255,17 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     }
     const title = strings.PUSH_VAULT_PROPOSAL_TITLE;
     let body = strings.PUSH_VAULT_PROPOSAL_BODY;
+    if (found?.muted) {
+      // Switched off for this vault: the subscription is userVisibleOnly, so a push cannot be dropped.
+      // The fixed line, silent, with no row in the bell and no snackbar (as for a blocked inviter).
+      const tag = p.e;
+      const timestamp = p.ts || now();
+      const data: NotificationData = { v: p.v, t: p.t, c: p.c || VAULT_PROPOSAL_PUSH_TYPE, w: '', e: tag, d: 'vault', x: {}, walletId: null, degraded: 'generic' };
+      await deps.store.markSeen(tag, now());
+      await deps.showNotification(title, { body, icon: deps.iconUrl, tag, silent: true, renotify: false, requireInteraction: false, timestamp, data });
+      log('vault proposal push shown: switched off for this vault, quiet');
+      return { title, body, tag, requireInteraction: false, timestamp, data, route: routeFor('vault', {}, true), unknownWalletTag: null };
+    }
     if (found) {
       const template = found.kind === 'proposed' ? strings.PUSH_VAULT_PROPOSAL_NEW
         : found.kind === 'signed' ? strings.PUSH_VAULT_PROPOSAL_SIGNED

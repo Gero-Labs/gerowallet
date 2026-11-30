@@ -75,6 +75,16 @@ describe('vault proposal push', () => {
     expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: true, x: { vaultId: VAULT, vaultTab: 'governance' } });
   });
 
+  it('shows an event switched off for the vault silently, with the fixed line and no row in the bell', async () => {
+    const h = harness(found({ muted: true }));
+    const r = await h.handlers.handlePush(push());
+    expect(r.body).toBe('A vault has a new proposal');
+    expect(r.data.degraded).toBe('generic');
+    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault proposal', expect.objectContaining({ silent: true }));
+    expect(h.deps.presentToPages).not.toHaveBeenCalled();
+    expect(await h.store.getInbox()).toEqual([]);
+  });
+
   it('falls back to plain words for a participant or a vault without a name', async () => {
     const h = harness(found({ who: '', vault: '' }));
     expect((await h.handlers.handlePush(push())).body).toBe('A co-owner proposed a payment from your vault');

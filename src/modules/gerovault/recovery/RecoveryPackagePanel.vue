@@ -1,7 +1,10 @@
 <template>
   <section class="recovery-panel glass-panel" data-test="recovery-panel">
     <div class="recovery-panel__text">
-      <h2 class="t-heading">{{ $t('gerovault.detail.recovery.title') }}</h2>
+      <div class="recovery-panel__head">
+        <h2 class="t-heading">{{ $t('gerovault.detail.recovery.title') }}</h2>
+        <span class="recovery-panel__pill" :class="`recovery-panel__pill--${pill.tone}`" data-test="recovery-panel-pill">{{ $t(pill.key) }}</span>
+      </div>
       <p class="t-body-sm">{{ $t('gerovault.detail.recovery.summary') }}</p>
       <p class="t-caption" data-test="recovery-panel-status">{{ $t(status.key, { date: status.date }) }}</p>
     </div>
@@ -41,6 +44,13 @@ const status = computed<{ key: string; date: string }>(() => {
   return { key: 'gerovault.detail.recovery.stale', date: formatDate(s.exportedAt) };
 });
 
+/** The state at a glance: up to date, out of date, or never exported on this device. */
+const pill = computed<{ key: string; tone: 'ok' | 'warn' }>(() => {
+  const s = staleness.value;
+  if (s.stale === false) return { key: 'gerovault.detail.recovery.pillCurrent', tone: 'ok' };
+  return { key: s.reason === 'NEVER_EXPORTED' ? 'gerovault.detail.recovery.pillNever' : 'gerovault.detail.recovery.pillStale', tone: 'warn' };
+});
+
 function refresh(): void {
   tick.value++;
 }
@@ -75,4 +85,9 @@ function formatDate(ms: number): string {
 .recovery-panel__why {
   flex-basis: 100%;
 }
+.recovery-panel__head { display: flex; align-items: center; gap: var(--g-s-3); flex-wrap: wrap; }
+.recovery-panel__head h2 { margin: 0; }
+.recovery-panel__pill { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--g-s-3); border-radius: var(--g-r-pill); font-size: 12px; border: 1px solid var(--g-hairline-2); }
+.recovery-panel__pill--ok { background: var(--g-success-fill); border-color: var(--g-success-line); color: var(--g-success); }
+.recovery-panel__pill--warn { background: var(--g-warning-fill); border-color: var(--g-warning-line); color: var(--g-warning); }
 </style>
