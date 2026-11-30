@@ -13,7 +13,7 @@
  */
 import { Bip32PrivateKey, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
-import { CARDANO_COIN_TYPE, CIP146_ACCOUNT, CIP1854_PURPOSE, ROLE } from '@/shared/gerovault';
+import { CARDANO_COIN_TYPE, CIP146_ACCOUNT, CIP1854_PURPOSE, DREP_ROLE, ROLE } from '@/shared/gerovault';
 import type { VaultVkeyWitness } from '@/modules/gerovault/contracts';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
 import { WalletType, type Wallet } from '@/models/types';
@@ -52,8 +52,11 @@ export async function signWithRootKey(
   ownIndex: number,
   expectedCredential: string,
   txId: string,
-  /** `ROLE.PAYMENT` (`0/i`), or `ROLE.STAKE` (`2/i`) for a transaction acting on the vault's stake credential. */
-  role: typeof ROLE.PAYMENT | typeof ROLE.STAKE = ROLE.PAYMENT,
+  /**
+   * `ROLE.PAYMENT` (`0/i`); `ROLE.STAKE` (`2/i`) for a transaction acting on the vault's stake
+   * credential; `DREP_ROLE` (`3/i`) for one acting as the vault's DRep (GV-93).
+   */
+  role: typeof ROLE.PAYMENT | typeof ROLE.STAKE | typeof DREP_ROLE = ROLE.PAYMENT,
 ): Promise<VaultVkeyWitness> {
   if (!TX_ID.test(txId)) spendError('KEY_MISMATCH', 'A transaction id is 32 bytes of lowercase hex');
   if (!Number.isInteger(ownIndex) || ownIndex < 0 || ownIndex >= HARDENED) spendError('KEY_MISMATCH', 'Not a vault index');

@@ -30,7 +30,7 @@ import {
 import { MAX_WITNESS_FILE_BYTES } from './constants';
 import { spendError } from './errors';
 import { transactionIdOf } from './bundle';
-import { stakeWitnessNeeded } from './stakeWitness';
+import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
 import { participantByCredential, type VaultSpendContext, type VaultSpendParticipant } from './vaultSpendContext';
 
 const HEX28 = /^[0-9a-f]{56}$/;
@@ -52,6 +52,7 @@ const MAX_WITNESSES = 2;
  * - `key_not_signer`: a witness key belongs to another participant than the signer named.
  * - `not_needed`: a stake key witness for a transaction that does not act on the vault's stake.
  * - `stake_missing`: the transaction acts on the vault's stake, and the file has no stake witness.
+ * - `drep_missing`: the transaction acts as the vault's DRep, and the file has no DRep witness.
  * - `bad_signature`: a signature does not verify over the transaction id.
  */
 export type WitnessRefusalReason =
@@ -65,6 +66,7 @@ export type WitnessRefusalReason =
   | 'key_not_signer'
   | 'not_needed'
   | 'stake_missing'
+  | 'drep_missing'
   | 'bad_signature';
 
 function refuse(reason: WitnessRefusalReason): never {
@@ -140,6 +142,8 @@ export interface VerifiedSignature {
   readonly signer: VaultSpendParticipant;
   readonly witness: VaultVkeyWitness;
   readonly stakeWitness?: VaultVkeyWitness;
+  /** The owner's DRep witness (role 3), when the body acts as the vault's DRep (GV-93). */
+  readonly drepWitness?: VaultVkeyWitness;
 }
 
 async function keyHashOf(vkey: string): Promise<string> {
@@ -164,14 +168,20 @@ export async function verifyWitnessFile(
   if (signer.role !== 'owner' || !context.owners.includes(signer.credential)) refuse('signer_not_owner');
 
   const needsStake = stakeWitnessNeeded(bundle.bodyCbor, context);
+  const needsDRep = drepWitnessNeeded(bundle.bodyCbor, context);
   let payment: VaultVkeyWitness | undefined;
   let stake: VaultVkeyWitness | undefined;
+  let drep: VaultVkeyWitness | undefined;
   for (const witness of file.vkeyWitnesses) {
     const hash = await keyHashOf(witness.vkey).catch(() => refuse('malformed'));
     const isStake = hash === signer.stakeKeyHash;
+    const isDRep = signer.drepKeyHash !== undefined && hash === signer.drepKeyHash;
     if (isStake) {
       if (!needsStake) refuse('not_needed');
       if (witness.vkey !== signer.stakeKey || stake) refuse('key_not_signer');
+    } else if (isDRep) {
+      if (!needsDRep) refuse('not_needed');
+      if (witness.vkey !== signer.drepKey || drep) refuse('key_not_signer');
     } else {
       if (!context.owners.includes(hash)) refuse('key_not_in_script');
       if (hash !== signer.credential || witness.vkey !== signer.paymentKey || payment) refuse('key_not_signer');
@@ -179,11 +189,13 @@ export async function verifyWitnessFile(
     const valid = await verifyEd25519(hexToBytes(witness.vkey) ?? new Uint8Array(), hexToBytes(witness.signature) ?? new Uint8Array(), hexToBytes(bundle.txId) ?? new Uint8Array());
     if (!valid) refuse('bad_signature');
     if (isStake) stake = witness;
+    else if (isDRep) drep = witness;
     else payment = witness;
   }
   if (!payment) return refuse('malformed');
   if (needsStake && !stake) return refuse('stake_missing');
-  return Object.freeze({ signer, witness: payment, ...(stake ? { stakeWitness: stake } : {}) });
+  if (needsDRep && !drep) return refuse('drep_missing');
+  return Object.freeze({ signer, witness: payment, ...(stake ? { stakeWitness: stake } : {}), ...(drep ? { drepWitness: drep } : {}) });
 }
 
 /**
@@ -192,7 +204,7 @@ export async function verifyWitnessFile(
  * both, or a co-owner's device refuses it (`stake_missing`).
  */
 export function witnessesOf(signature: VerifiedSignature): VaultVkeyWitness[] {
-  return signature.stakeWitness ? [signature.witness, signature.stakeWitness] : [signature.witness];
+  return [signature.witness, ...(signature.stakeWitness ? [signature.stakeWitness] : []), ...(signature.drepWitness ? [signature.drepWitness] : [])];
 }
 
 /** Verifies this wallet's own fresh witnesses (payment, and stake when needed) the same way a cosigner's file is verified. */
@@ -247,13 +259,18 @@ export function assembleTransaction(bundle: UnsignedTxBundle, context: VaultSpen
   const chosen = owners.slice(0, context.threshold);
   const needsStake = stakeWitnessNeeded(bundle.bodyCbor, context);
   if (needsStake && chosen.some(s => !s.stakeWitness)) spendError('NOT_AT_THRESHOLD', 'A signature has no stake witness');
+  const needsDRep = drepWitnessNeeded(bundle.bodyCbor, context);
+  if (needsDRep && (!context.drep || chosen.some(s => !s.drepWitness))) spendError('NOT_AT_THRESHOLD', 'A signature has no DRep witness');
+  const pair = (w: VaultVkeyWitness) => [Ed25519PublicKeyHex(w.vkey), Ed25519SignatureHex(w.signature)] as const;
   const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>(
     chosen.flatMap(s => [
-      [Ed25519PublicKeyHex(s.witness.vkey), Ed25519SignatureHex(s.witness.signature)] as const,
-      ...(needsStake && s.stakeWitness ? [[Ed25519PublicKeyHex(s.stakeWitness.vkey), Ed25519SignatureHex(s.stakeWitness.signature)] as const] : []),
+      pair(s.witness),
+      ...(needsStake && s.stakeWitness ? [pair(s.stakeWitness)] : []),
+      ...(needsDRep && s.drepWitness ? [pair(s.drepWitness)] : []),
     ]),
   );
-  const witness: Cardano.Witness = { signatures, scripts: needsStake ? [context.paymentScript, context.stakeScript] : [context.paymentScript] };
+  const scripts = [context.paymentScript, ...(needsStake ? [context.stakeScript] : []), ...(needsDRep && context.drep ? [context.drep.script] : [])];
+  const witness: Cardano.Witness = { signatures, scripts };
   const witnessSet = Serialization.TransactionWitnessSet.fromCore(witness).toCbor();
   // `[body, witness_set, true, null]`, with the body bytes untouched.
   const tx = `84${bundle.bodyCbor}${witnessSet}f5f6`;

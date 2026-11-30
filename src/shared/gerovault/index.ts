@@ -157,3 +157,4 @@ export type {
   RestoreResult,
   RestoredNativeCandidate,
 } from './recoveryPackage';
+export { DREP_ROLE, drepScriptId, vaultDRepScript, type VaultDRepScript } from './drep';

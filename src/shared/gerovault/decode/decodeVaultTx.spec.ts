@@ -234,7 +234,6 @@ describe('decodeVaultTransaction: refusals', () => {
     [7, 'auxiliary_data_unsupported', 'auxiliary_data_hash'],
     [9, 'mint_unsupported', 'mint'],
     [11, 'plutus_transition_unsupported', 'script_data_hash'],
-    [19, 'governance_vote_unsupported', 'voting_procedures'],
     [20, 'governance_proposal_unsupported', 'proposal_procedures'],
     [21, 'treasury_unsupported', 'current_treasury_value'],
     [22, 'treasury_unsupported', 'donation'],
@@ -359,7 +358,7 @@ describe('decodeVaultTransaction: refusals', () => {
       [array(uint(3), bytes(POOL_KEY_HASH)), 'certificate_pool_unsupported'],
       [array(uint(4), bytes(POOL_KEY_HASH), uint(300)), 'certificate_pool_unsupported'],
       [array(uint(10), cred, bytes(POOL_KEY_HASH), array(uint(2))), 'certificate_vote_delegation_unsupported'],
-      [array(uint(16), cred, uint(500_000_000), 'f6'), 'certificate_governance_unsupported'],
+      [array(uint(14), cred, cred), 'certificate_governance_unsupported'],
       [array(uint(6), array()), 'certificate_unknown'],
     ];
     for (const [cert, code] of cases) {

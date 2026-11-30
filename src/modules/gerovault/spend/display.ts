@@ -90,6 +90,8 @@ const REFUSAL_KEYS: Partial<Record<SpendRefusalCode, string>> = {
   input_not_vault: 'gerovault.spend.refusal.inputNotVault',
   not_a_plain_spend: 'gerovault.spend.refusal.notAPlainSpend',
   stake_other_credential: 'gerovault.spend.refusal.stakeOtherCredential',
+  drep_other_credential: 'gerovault.spend.refusal.drepOtherCredential',
+  vote_other_voter: 'gerovault.spend.refusal.voteOtherVoter',
   vault_output_datum: 'gerovault.spend.refusal.vaultOutputDatum',
   vault_output_script: 'gerovault.spend.refusal.vaultOutputScript',
   no_expiry: 'gerovault.spend.refusal.noExpiry',
@@ -133,6 +135,7 @@ const WITNESS_KEYS: Readonly<Record<WitnessRefusalReason, string>> = {
   key_not_signer: 'gerovault.spend.witness.keyNotSigner',
   not_needed: 'gerovault.spend.witness.notNeeded',
   stake_missing: 'gerovault.spend.witness.stakeMissing',
+  drep_missing: 'gerovault.spend.witness.drepMissing',
   bad_signature: 'gerovault.spend.witness.badSignature',
 };
 

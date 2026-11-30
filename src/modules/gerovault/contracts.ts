@@ -104,6 +104,16 @@ export interface VaultRecord {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly acceptedAt: number | null;
+  /**
+   * The owners' DRep keys (GV-93), once exchanged: each owner's role-3 public key at
+   * `m/1854'/1815'/0'/3/i`, 32 bytes of lowercase hex, by the owner's payment credential. The vault
+   * has a DRep script only when every owner's key is here.
+   */
+  readonly drep?: StoredVaultDRep;
+}
+
+export interface StoredVaultDRep {
+  readonly keys: Readonly<Record<string, string>>;
 }
 
 /** A participant as the caller gives it. */

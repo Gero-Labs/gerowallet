@@ -1,3 +1,4 @@
+import { decodeVotingProcedures, type VoteView } from './governance';
 import { Serialization } from '@cardano-sdk/core';
 import { blake2b } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
@@ -64,6 +65,8 @@ export interface VaultTxSummary {
   collateral: CollateralView | null;
   /** UTxOs the transaction reads without spending, each proven from its creating transaction. */
   referenceInputs: ProvenInputView[];
+  /** Votes on governance actions (body key 19), one per voter and action. */
+  votes: VoteView[];
 }
 
 /** `decoded`: the complete summary. `refused`: every refusal found, and no summary at all. */
@@ -225,6 +228,7 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
   const collateralReturn = field('collateral_return', (item, path) => decodeOutput(item, path, ctx.networkId)) ?? null;
   const totalCollateral = field('total_collateral', decodeFee) ?? null;
   const referenceInputs = field('reference_inputs', inputSet) ?? [];
+  const votes = field('voting_procedures', (item, path) => decodeVotingProcedures(item, path, ctx)) ?? [];
 
   const spent = new Set(inputs.map(outputRef));
   for (const ref of referenceInputs) if (spent.has(outputRef(ref))) refusals.add('reference_input_spent', ref.path);
@@ -281,6 +285,7 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
       deposits: { paidLovelace: deposits.paid, refundedLovelace: deposits.refunded },
       collateral,
       referenceInputs: provenViews(referenceInputs, proven),
+      votes,
     },
   };
 }

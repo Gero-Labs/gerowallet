@@ -6,7 +6,7 @@
  * never against anything a bundle or a witness file says.
  */
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
+import { Ed25519PublicKey, Hash28ByteBase16, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import {
   ROLE,
@@ -18,6 +18,7 @@ import {
   type ParsedVaultScript,
   type VaultNetwork,
 } from '@/shared/gerovault';
+import { vaultDRepScript, type VaultDRepScript } from '@/shared/gerovault/drep';
 import type { VaultParticipantRole, VaultRecord } from '@/modules/gerovault/contracts';
 import { spendError } from './errors';
 
@@ -31,6 +32,9 @@ export interface VaultSpendParticipant {
   readonly paymentKey: string;
   /** The raw Ed25519 stake public key, 32 bytes of lowercase hex. */
   readonly stakeKey: string;
+  /** The owner's DRep key (role 3) and its hash, once exchanged (GV-93). */
+  readonly drepKey?: string;
+  readonly drepKeyHash?: string;
   /** A claim from whoever named the participant. Show it only through `displayLabel`. */
   readonly label?: string;
   readonly self: boolean;
@@ -48,6 +52,8 @@ export interface VaultSpendContext {
   /** The stake script, as the witness set carries it when a transaction acts on the vault's stake credential. */
   readonly stakeScript: Cardano.NativeScript;
   readonly stakeScriptHash: string;
+  /** The vault's DRep script (GV-93), present once every owner's DRep key is known. */
+  readonly drep?: VaultDRepScript;
   readonly template: ParsedVaultScript;
   /** Signatures the owners' branch needs. */
   readonly threshold: number;
@@ -89,6 +95,13 @@ export function vaultBaseAddress(network: VaultNetwork, paymentScriptHash: strin
 }
 
 /** Reads a stored vault record into a spend context. Throws `VaultSpendError` (`VAULT_INVALID`, `NOT_AN_OWNER`). */
+/** The blake2b-224 hash of an Ed25519 public key (32 bytes of hex). */
+async function keyHashOfPublicKey(hex: string): Promise<string> {
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error('not a public key');
+  await ready();
+  return Ed25519PublicKey.fromHex(hex as Parameters<typeof Ed25519PublicKey.fromHex>[0]).hash().hex();
+}
+
 export async function spendContextOf(record: VaultRecord): Promise<VaultSpendContext> {
   if (!record || record.kind !== 'native' || !Object.prototype.hasOwnProperty.call(NETWORK_ID, record.network)) {
     spendError('VAULT_INVALID', 'Not a native vault record');
@@ -112,12 +125,22 @@ export async function spendContextOf(record: VaultRecord): Promise<VaultSpendCon
     } catch {
       return spendError('VAULT_INVALID', 'A participant\'s keys do not give their stored hashes');
     }
+    const drepKey = record.drep?.keys[stored.credential];
+    let drepKeyHash: string | undefined;
+    if (drepKey !== undefined) {
+      try {
+        drepKeyHash = await keyHashOfPublicKey(drepKey);
+      } catch {
+        return spendError('VAULT_INVALID', 'A participant\'s DRep key does not read');
+      }
+    }
     participants.push(Object.freeze({
       role: stored.role,
       credential: stored.credential,
       stakeKeyHash: stored.stakeKeyHash,
       paymentKey,
       stakeKey,
+      ...(drepKey !== undefined && drepKeyHash !== undefined ? { drepKey, drepKeyHash } : {}),
       ...(stored.label !== undefined ? { label: stored.label } : {}),
       self: stored.self === true,
     }));
@@ -134,6 +157,15 @@ export async function spendContextOf(record: VaultRecord): Promise<VaultSpendCon
   }
 
   const address = vaultBaseAddress(record.network, payment.script.hash, stake.script.hash);
+  // The DRep script once every owner's DRep key is here; a key for anyone else is not the vault's.
+  const ownerParticipants = owners.map(owner => participants.find(p => p.role === 'owner' && p.credential === owner));
+  const drepHashes = ownerParticipants.map(p => p?.drepKeyHash);
+  if (record.drep && Object.keys(record.drep.keys).some(credential => !owners.includes(credential))) {
+    spendError('VAULT_INVALID', 'A DRep key is not an owner\'s');
+  }
+  const drep = drepHashes.every((h): h is string => typeof h === 'string')
+    ? vaultDRepScript(payment.parsed.threshold, drepHashes)
+    : undefined;
   return Object.freeze({
     vaultId: record.vaultId,
     network: record.network,
@@ -143,6 +175,7 @@ export async function spendContextOf(record: VaultRecord): Promise<VaultSpendCon
     paymentScriptHash: payment.script.hash,
     stakeScript: stake.script.script,
     stakeScriptHash: stake.script.hash,
+    ...(drep ? { drep } : {}),
     template: payment.parsed,
     threshold: payment.parsed.threshold,
     owners: Object.freeze(owners),

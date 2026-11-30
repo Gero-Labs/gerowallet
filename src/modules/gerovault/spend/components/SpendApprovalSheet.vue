@@ -56,9 +56,18 @@
             <span v-if="'deposit' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-deposit">
               {{ $t('gerovault.spend.sheet.stake.deposit', { amount: adaText(certificate.deposit.lovelace) }) }}
             </span>
+            <span v-if="'anchor' in certificate && certificate.anchor" class="t-caption approval-sheet__pool" data-test="sheet-drep-anchor">{{ certificate.anchor.url }}</span>
             <span v-if="'refund' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-refund">
               {{ $t('gerovault.spend.sheet.stake.refund', { amount: adaText(certificate.refund.lovelace) }) }}
             </span>
+          </dd>
+        </div>
+        <!-- Votes the vault casts as a DRep (GV-93): the action by its id, and the vote. -->
+        <div v-for="(vote, i) in review.votes" :key="`vote-${i}`" class="approval-sheet__row approval-sheet__row--stack" data-test="sheet-vote">
+          <dt class="t-body">{{ $t(VOTE_KEYS[vote.vote]) }}</dt>
+          <dd class="approval-sheet__destination">
+            <span class="g-mono t-caption approval-sheet__pool">{{ vote.actionTxId }}#{{ vote.actionIndex }}</span>
+            <span v-if="vote.anchor" class="t-caption approval-sheet__pool">{{ $t('gerovault.spend.sheet.rationale', { url: vote.anchor.url }) }}</span>
           </dd>
         </div>
         <div v-if="review.stake.withdrawnLovelace > 0n" class="approval-sheet__row" data-test="sheet-rewards">
@@ -165,7 +174,11 @@ const STAKE_KEYS: Readonly<Record<CertificateView['kind'], string>> = {
   stake_deregistration: 'gerovault.spend.sheet.stake.deregister',
   vote_delegation: 'gerovault.spend.sheet.stake.vote',
   vote_registration_delegation: 'gerovault.spend.sheet.stake.registerVote',
+  drep_registration: 'gerovault.spend.sheet.drep.register',
+  drep_retirement: 'gerovault.spend.sheet.drep.retire',
+  drep_update: 'gerovault.spend.sheet.drep.update',
 };
+const VOTE_KEYS = { yes: 'gerovault.spend.sheet.vote.yes', no: 'gerovault.spend.sheet.vote.no', abstain: 'gerovault.spend.sheet.vote.abstain' } as const;
 const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificate.kind];
 </script>
 
