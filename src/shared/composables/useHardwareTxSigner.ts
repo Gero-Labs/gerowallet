@@ -56,9 +56,21 @@ export class DeviceConnectError extends Error {
   }
 }
 
-/** A failure to reach the Ledger, as a DeviceConnectError with a message a user can act on. */
-export function deviceConnectError(e: unknown): DeviceConnectError {
-  if (e instanceof DeviceConnectError) return e;
+/**
+ * Chrome's "User cancelled the requestDevice() chooser": the user closed the Bluetooth device
+ * picker. Passed through as it is, so the flows that read it as a change of mind still do
+ * (the swap widget matches /cancel/). Closing the USB picker reads "No device selected".
+ */
+function isChooserCancel(e: unknown): e is Error {
+  return e instanceof Error && e.name === 'NotFoundError' && /cancel/i.test(e.message);
+}
+
+/**
+ * A failure to reach the Ledger, as a DeviceConnectError with a message a user can act on.
+ * A closed Bluetooth picker is returned unchanged: it is a cancel, not a failure.
+ */
+export function deviceConnectError(e: unknown): Error {
+  if (e instanceof DeviceConnectError || isChooserCancel(e)) return e;
   const { message, recognized } = ledgerUtils.classifyLedgerError(e);
   return new DeviceConnectError(recognized ? message : String(i18n.t('wallet.ledgerConnectionError')));
 }

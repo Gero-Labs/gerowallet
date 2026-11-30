@@ -3622,6 +3622,7 @@ export default {
   'wallet.ledgerInvalidState': 'Estado de Ledger no válido. Vuelve a conectar tu dispositivo Ledger.',
   'wallet.ledgerInvalidStateRestart': 'El dispositivo Ledger está en un estado no válido. Reinicia la app de Cardano.',
   'wallet.ledgerNoDevice': 'No se encontró ningún dispositivo Ledger. Conecta tu dispositivo Ledger e inténtalo de nuevo.',
+  'wallet.ledgerPickAgain': 'Chrome necesita que vuelvas a elegir tu Ledger. Inténtalo de nuevo y elígelo cuando Chrome te lo pida.',
   'wallet.ledgerPleaseConfirmDevice': 'Confirma la transacción en tu dispositivo Ledger.',
   'wallet.ledgerPreparingTransaction': 'Preparando la transacción...',
   'wallet.ledgerOpenCardanoApp': 'Abre la app de Cardano en tu dispositivo Ledger e inténtalo de nuevo.',

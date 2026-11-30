@@ -701,6 +701,8 @@ const SWAP_ERROR_CODE_TO_I18N_KEY: Record<string, string> = {
 };
 
 function onSwapError(e: Event) {
+  // The swap ended: a Ledger its click opened and no signature took (a failed build) is freed.
+  ledgerClick.release();
   const detail = widgetPayload(e) as { code?: string; message?: string } | undefined;
   emit('swap-error', detail);
 

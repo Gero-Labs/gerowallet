@@ -64,7 +64,8 @@ const DISMISSED = new Set([
 
 const REALFI_ASSET_IDS = Object.values(REALFI_ASSETS).flatMap((n) => [n.usdr, n.susdr]);
 
-const BUSY: readonly RealFiOrderStage[] = ['building', 'signing', 'submitting'];
+/** Stages in which `run` places no new order. */
+export const BUSY: readonly RealFiOrderStage[] = ['building', 'signing', 'submitting'];
 
 export function useRealFiOrder(signer: RealFiOrderSigner) {
   const stage = ref<RealFiOrderStage>('idle');

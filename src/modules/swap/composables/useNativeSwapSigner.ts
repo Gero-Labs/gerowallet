@@ -255,7 +255,14 @@ export function useNativeSwapSigner(opts: NativeSwapSignerOptions) {
     // even when the Ledger could not be reached. Opening the device signs nothing.
     const connecting: Promise<Error | null> = opts.takeDeviceConnect?.()
       ?? hardware.connect().then(() => null, (e: unknown) => (e instanceof Error ? e : new Error(String(e))));
-    await assertWithinBound(unsignedTxCbor, bound ?? (await opts.getSpendBound?.()) ?? DEFAULT_ORDER_SPEND_BOUND);
+    try {
+      await assertWithinBound(unsignedTxCbor, bound ?? (await opts.getSpendBound?.()) ?? DEFAULT_ORDER_SPEND_BOUND);
+    } catch (e) {
+      // Settle the connect first (a device picker may still be open), so a host that frees
+      // the Ledger on a refusal frees the one the user picks too.
+      await connecting;
+      throw e;
+    }
     const unreachable = await connecting;
     if (unreachable) throw unreachable;
     // Hardware wallets sign in the page, so a collateral input borrowed from the Nexus pool

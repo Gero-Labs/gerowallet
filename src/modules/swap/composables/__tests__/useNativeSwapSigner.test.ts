@@ -358,6 +358,27 @@ describe('useNativeSwapSigner', () => {
       expect(ledger.txToLedger).not.toHaveBeenCalled();
     });
 
+    it('reports a refusal only once the connect has settled, so the host frees the Ledger the user picks', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      let pick: (v: Error | null) => void = () => {};
+      const picker = new Promise<Error | null>((r) => { pick = r; });
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => withFee(1_200_000n, minswapV2Datum(THIEF)) } as never);
+      const signer = useNativeSwapSigner({
+        orderBuilder: 'swapAggregator',
+        getPassword: async () => 'pw',
+        getPrfBytes: async () => new Uint8Array(),
+        getSpendBound: () => bound,
+        takeDeviceConnect: () => picker,
+      }).signer;
+      let settled = false;
+      const signing = signer.signTx('CBOR').finally(() => { settled = true; });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(settled).toBe(false); // the picker is still open
+
+      pick(null);
+      await expect(signing).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+    });
+
     it('reports an unreachable Ledger with a message to act on, once the order passes its checks', async () => {
       walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
       vi.mocked(ledger.connectViaUSB).mockRejectedValueOnce(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));

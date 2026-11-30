@@ -16,6 +16,7 @@ vi.mock('@/plugins/hardwareLoading', () => ({ default: { setText: vi.fn(), setLo
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess: vi.fn() } }));
 
 import ledger from './ledger';
+import i18n from '@/plugins/i18n';
 
 type Listener = () => void;
 
@@ -134,6 +135,26 @@ describe('ledger.connectViaUSB', () => {
     expect(bluetooth.close).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves the connection open while a signature is using the device', async () => {
+    const transport = fakeTransport();
+    webusb.openConnected.mockResolvedValue(transport);
+    let finish: () => void = () => {};
+    const signing = ledger.whileInUse(async () => {
+      await ledger.connectViaUSB();
+      await new Promise<void>((r) => { finish = r; });
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    await ledger.releaseTransport();
+    expect(transport.close).not.toHaveBeenCalled();
+    expect(ledger._transport).toBe(transport);
+
+    finish();
+    await signing;
+    await ledger.releaseTransport();
+    expect(transport.close).toHaveBeenCalledTimes(1);
+  });
+
   it('lets only a transport\'s own disconnect clear it', async () => {
     const first = fakeTransport();
     const second = fakeTransport();
@@ -148,11 +169,19 @@ describe('ledger.connectViaUSB', () => {
 });
 
 describe('ledger.classifyLedgerError', () => {
-  it('reads a device picker Chrome would not show without a click as no device, to try again', () => {
+  it('asks to pick the Ledger again when Chrome would not show its picker without a click', () => {
     const { recognized, message } = ledger.classifyLedgerError(
       new DOMException("Failed to execute 'requestDevice' on 'USB': Must be handling a user gesture to show a permission request.", 'SecurityError'),
     );
     expect(recognized).toBe(true);
-    expect(message).toBe(ledger.classifyLedgerError(new Error('No device selected.')).message);
+    expect(message).toBe(i18n.t('wallet.ledgerPickAgain'));
+    expect(message).not.toBe(ledger.classifyLedgerError(new Error('No device selected.')).message);
+  });
+
+  it('keeps its own translated "not supported" messages', () => {
+    for (const key of ['wallet.ledgerWebUSBNotSupported', 'wallet.ledgerBluetoothNotSupported']) {
+      const text = String(i18n.t(key));
+      expect(ledger.classifyLedgerError(new Error(text))).toEqual({ message: text, recognized: true });
+    }
   });
 });

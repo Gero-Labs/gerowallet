@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // The flow's own logic around the shared signer: which Ledger transport it asks for.
 // The signer and the order runner are stubbed; each is covered by its own spec.
 
-const { signerOpts, sharedSignTx, flowSigner, wallet, clickConnect, runOrder, orderError, releaseTransport } = vi.hoisted(() => ({
+const { signerOpts, sharedSignTx, flowSigner, wallet, clickConnect, runOrder, orderError, orderStage, releaseTransport } = vi.hoisted(() => ({
   signerOpts: { current: null as null | { getIsBT(): boolean; orderBuilder?: string; takeDeviceConnect?: unknown } },
   sharedSignTx: vi.fn(),
   flowSigner: { current: null as null | { signTx(cbor: string): Promise<string> } },
@@ -15,6 +15,7 @@ const { signerOpts, sharedSignTx, flowSigner, wallet, clickConnect, runOrder, or
   clickConnect: { start: vi.fn(), take: vi.fn(), release: vi.fn() },
   runOrder: vi.fn(),
   orderError: { current: null as null | { reason: string; message: string; correlationId: string | null } },
+  orderStage: { current: 'idle' },
   releaseTransport: vi.fn(),
 }));
 
@@ -42,7 +43,7 @@ vi.mock('../composables/useRealFiOrder', async (importOriginal) => ({
   useRealFiOrder: (signer: { signTx(cbor: string): Promise<string> }) => {
     flowSigner.current = signer;
     const failed = orderError.current;
-    return { stage: ref(failed ? 'error' : 'idle'), kind: ref(null), error: ref(failed), run: runOrder, reset: vi.fn() };
+    return { stage: ref(failed ? 'error' : orderStage.current), kind: ref(null), error: ref(failed), run: runOrder, reset: vi.fn() };
   },
 }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: wallet }));
@@ -171,6 +172,7 @@ describe('RealFiOrderFlow Ledger click', () => {
     releaseTransport.mockReset().mockResolvedValue(undefined);
     runOrder.mockReset().mockResolvedValue(null);
     orderError.current = null;
+    orderStage.current = 'idle';
   });
 
   it('opens a USB Ledger on the click that places the order, before the order is built', async () => {
@@ -184,6 +186,23 @@ describe('RealFiOrderFlow Ledger click', () => {
     await placing;
   });
 
+  it('frees the click\'s Ledger once the order attempt ends (a no-op when a signature took it)', async () => {
+    wallet.loggedWallet = { type: 'Ledger', btSupported: false };
+    const w = mountFlow();
+    await (w.vm as unknown as { run(req: unknown): Promise<void> }).run({ kind: 'stake', amount: '1' });
+    expect(clickConnect.release).toHaveBeenCalledTimes(1);
+    expect(clickConnect.release.mock.invocationCallOrder[0]).toBeGreaterThan(runOrder.mock.invocationCallOrder[0]);
+  });
+
+  it('opens and frees nothing on a click made while an order is in progress', async () => {
+    wallet.loggedWallet = { type: 'Ledger', btSupported: false };
+    orderStage.current = 'signing';
+    const w = mountFlow();
+    await (w.vm as unknown as { run(req: unknown): Promise<void> }).run({ kind: 'claim' });
+    expect(clickConnect.start).not.toHaveBeenCalled();
+    expect(clickConnect.release).not.toHaveBeenCalled();
+  });
+
   it('frees the Ledger when the signer refuses the order, and when the flow goes away', async () => {
     wallet.loggedWallet = { type: 'Ledger', btSupported: false };
     const { TxIntentMismatchError } = await import('@/shared/utils/txIntentGuard');
@@ -193,6 +212,7 @@ describe('RealFiOrderFlow Ledger click', () => {
     await expect(flowSigner.current!.signTx('84a0')).rejects.toBeInstanceOf(TxIntentMismatchError);
     expect(releaseTransport).toHaveBeenCalledTimes(1);
 
+    clickConnect.release.mockClear();
     w.unmount();
     expect(clickConnect.release).toHaveBeenCalledTimes(1);
   });

@@ -133,6 +133,13 @@ describe('useHardwareTxSigner', () => {
     expect((raw as Error).message).not.toContain('chrome-extension');
   });
 
+  it('passes a closed Bluetooth picker through as the cancel it is', async () => {
+    walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
+    const cancel = new DOMException('User cancelled the requestDevice() chooser.', 'NotFoundError');
+    connectViaBT.mockReset().mockRejectedValueOnce(cancel);
+    await expect(useHardwareTxSigner({ getIsBT: () => true }).connect()).rejects.toBe(cancel);
+  });
+
   it('passes a Ledger refusal through unchanged', async () => {
     walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
     txToLedger.mockRejectedValue(new Error(CIP113_SIGN_REFUSAL_MESSAGE));

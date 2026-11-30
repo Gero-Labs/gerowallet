@@ -133,7 +133,7 @@ import { walletStore } from '@/stores/walletStore';
 import { WalletType } from '@/models/types';
 import snackbar from '@/plugins/snackbar';
 import i18n from '@/plugins/i18n';
-import { SigningCancelled, useRealFiOrder } from '../composables/useRealFiOrder';
+import { BUSY, SigningCancelled, useRealFiOrder } from '../composables/useRealFiOrder';
 import type { RealFiBuildRequest, RealFiOrderKind } from '../services/realfiOrders';
 
 /**
@@ -344,8 +344,15 @@ const PLACED_KEYS: Record<RealFiOrderKind, string> = {
 async function run(req: RealFiBuildRequest): Promise<void> {
   // Called from the click that places the order: opens a USB-only Ledger while Chrome may
   // still show its device picker. The signature takes the outcome; nothing else waits on it.
-  ledgerClick.start();
+  // Not while an order is in progress: that click places nothing, and its connect would be
+  // left for the timer to close under the order still signing.
+  const places = !BUSY.includes(stage.value);
+  if (places) ledgerClick.start();
   const txId = await runOrder(req);
+  // Whatever happened, this click's connect is done with: freed when no signature took it (a
+  // refused or failed build), a no-op once one did. A click that placed nothing leaves the
+  // order in progress its connection.
+  if (places) ledgerClick.release();
   if (!txId) return;
   const placedKind = kind.value ?? req.kind;
   snackbar.fireSuccess(t(PLACED_KEYS[placedKind]));

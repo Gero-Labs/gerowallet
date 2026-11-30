@@ -56,6 +56,8 @@ export default {
   _transportClose: null,
   /** A USB connect in progress: a second caller waits for it instead of opening a second picker. */
   _usbConnecting: null as Promise<Transport> | null,
+  /** Device calls in progress (a signature waiting on the device): releaseTransport leaves the connection open. */
+  _inUse: 0,
   _ledger: null,
   usbDevice: undefined,
   async initLedger(isBluetooth: boolean, path: string): Promise<{
@@ -219,12 +221,21 @@ export default {
    */
   async releaseTransport(): Promise<void> {
     const transport: Transport | null = this._transport;
-    if (!transport) return;
+    // A signature still waiting on the device keeps its connection.
+    if (!transport || this._inUse > 0) return;
     this.setActiveTransport(null, null);
     const closing: Promise<void> = transport.close().catch((e: unknown) => debugLog('Ledger: closing the transport failed', e));
     this._transportClose = closing;
     await closing;
     if (this._transportClose === closing) this._transportClose = null;
+  },
+  async whileInUse<T>(run: () => Promise<T>): Promise<T> {
+    this._inUse += 1;
+    try {
+      return await run();
+    } finally {
+      this._inUse -= 1;
+    }
   },
   setActiveTransport(transport: Transport, type: string) {
     this._transportClose = null;
@@ -235,7 +246,18 @@ export default {
     }
   },
 
-  async txToLedger(
+  /** Sign on the Ledger. The connection stays open while it runs (releaseTransport waits). */
+  txToLedger(
+    tx: Cardano.Tx,
+    keys: Keys,
+    utxos: Cardano.Utxo[],
+    isUsb: boolean,
+    network: NetworkInfo,
+    originalTxCbor?: string,
+  ): Promise<Cardano.Signatures> {
+    return this.whileInUse(() => this._txToLedger(tx, keys, utxos, isUsb, network, originalTxCbor));
+  },
+  async _txToLedger(
     tx: Cardano.Tx,
     keys: Keys,
     utxos: Cardano.Utxo[],
@@ -313,7 +335,12 @@ export default {
    * owner mode, `txInKeyPathMap` may need the hot input present with an
    * explicit third-party/no-path marker instead of being omitted — adjust here.
    */
-  async poolOwnerWitness(
+  poolOwnerWitness(
+    tx: Cardano.Tx, keys: Keys, utxos: Cardano.Utxo[], isUsb: boolean, network: NetworkInfo,
+  ): Promise<Cardano.Signatures> {
+    return this.whileInUse(() => this._poolOwnerWitness(tx, keys, utxos, isUsb, network));
+  },
+  async _poolOwnerWitness(
     tx: Cardano.Tx, keys: Keys, utxos: Cardano.Utxo[], isUsb: boolean, network: NetworkInfo,
   ): Promise<Cardano.Signatures> {
     const deserializedTx: Serialization.Transaction = Serialization.Transaction.fromCore(tx);
@@ -351,7 +378,12 @@ export default {
     const version: GetVersionResponse = await ledger.getVersion();
     if (!version) throw new Error(i18n.t('wallet.ledgerAppClosed') as string);
   },
-  async signData(address: string, payload: string, network: NetworkInfo, accountIndex: number, isUsb: boolean, knownAddresses?: GroupedAddress[]): Promise<{signatureHex: string; signingPublicKeyHex: string; addressFieldHex: string}> {
+  signData(
+    address: string, payload: string, network: NetworkInfo, accountIndex: number, isUsb: boolean, knownAddresses?: GroupedAddress[],
+  ): Promise<{signatureHex: string; signingPublicKeyHex: string; addressFieldHex: string}> {
+    return this.whileInUse(() => this._signData(address, payload, network, accountIndex, isUsb, knownAddresses));
+  },
+  async _signData(address: string, payload: string, network: NetworkInfo, accountIndex: number, isUsb: boolean, knownAddresses?: GroupedAddress[]): Promise<{signatureHex: string; signingPublicKeyHex: string; addressFieldHex: string}> {
     const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
     const ledger: Ada = new Ada(transport);
     await this.ensureLedgerVersion(ledger);
@@ -589,10 +621,18 @@ export default {
     if (message?.includes('NetworkError') || message?.includes('Unable to reset the device')) {
       return { message: t('wallet.ledgerConnectionError'), recognized: true };
     }
-    // "Must be handling a user gesture to show a permission request": Chrome forgot the Ledger
-    // and the device picker was asked for too long after a click. Trying again starts with one.
-    if (message?.includes('No device selected') || message?.includes('device not found') || message?.includes('user gesture')) {
+    if (message?.includes('No device selected') || message?.includes('device not found')) {
       return { message: t('wallet.ledgerNoDevice'), recognized: true };
+    }
+    // "Must be handling a user gesture to show a permission request": the Ledger may well be
+    // plugged in, but Chrome forgot it and the device picker was asked for too long after a
+    // click. Trying again asks right after the click.
+    if (message?.includes('user gesture')) {
+      return { message: t('wallet.ledgerPickAgain'), recognized: true };
+    }
+    // connectViaUSB and connectViaBT throw these already translated.
+    if (message === t('wallet.ledgerWebUSBNotSupported') || message === t('wallet.ledgerBluetoothNotSupported')) {
+      return { message, recognized: true };
     }
     if (message?.includes('Failed to Retrieve Cardano App Version')) {
       return { message: t('wallet.ledgerCannotConnectApp'), recognized: true };
