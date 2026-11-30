@@ -3316,6 +3316,7 @@ export default {
   'gerovault.settings.settle.final': 'Endgültig',
   'gerovault.settings.settle.finalValue': 'Nach 2.160 Blöcken · etwa 12 Stunden',
   'gerovault.settings.settle.note': 'Für jeden Tresor gleich. Das ist keine Einstellung.',
+  'gerovault.spend.sheet.closeOutKeepsHint': 'Alles, was diese Eingaben enthalten, verlässt den Tresor, außer {amount} ADA, die als Wechselgeld zurückkommen.',
   'gerovault.closed.inboxTitle': 'Guthaben in einem aufgelösten Tresor eingegangen ({count})',
   'gerovault.closed.inboxBody': 'Heben Sie es mit einem weiteren Vorschlag an die Auflösungsadresse ab.',
   'gerovault.closeOut.title': 'Tresor auflösen',

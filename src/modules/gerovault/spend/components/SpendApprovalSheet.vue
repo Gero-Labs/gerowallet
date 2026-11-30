@@ -23,7 +23,7 @@
       <!-- A close-out sweep (GV-91): labelled from the transaction itself, never from the note. -->
       <div v-if="review.sweep" class="approval-sheet__close-out" data-test="sheet-close-out">
         <span class="approval-sheet__close-out-pill">{{ $t('gerovault.spend.sheet.closeOut') }}</span>
-        <span class="t-caption">{{ $t('gerovault.spend.sheet.closeOutHint') }}</span>
+        <span class="t-caption">{{ review.sweepKeeps ? $t('gerovault.spend.sheet.closeOutKeepsHint', { amount: adaText(review.sweepKeeps) }) : $t('gerovault.spend.sheet.closeOutHint') }}</span>
       </div>
 
       <dl class="approval-sheet__rows">

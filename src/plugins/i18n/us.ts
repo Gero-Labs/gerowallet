@@ -3059,6 +3059,7 @@ export default {
   'gerovault.settings.settle.final': 'Final',
   'gerovault.settings.settle.finalValue': 'After 2,160 blocks · about 12 hours',
   'gerovault.settings.settle.note': 'The same for every vault. It is not a setting.',
+  'gerovault.spend.sheet.closeOutKeepsHint': 'Everything these inputs hold leaves the vault, except {amount} ADA that returns to it as change.',
   'gerovault.closed.inboxTitle': 'Funds arrived at a closed vault ({count})',
   'gerovault.closed.inboxBody': 'Sweep them to the close-out address with another proposal.',
   'gerovault.closeOut.title': 'Close out the vault',

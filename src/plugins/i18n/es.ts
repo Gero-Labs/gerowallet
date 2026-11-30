@@ -2995,6 +2995,7 @@ export default {
   'gerovault.settings.settle.final': 'Definitivo',
   'gerovault.settings.settle.finalValue': 'Tras 2160 bloques · unas 12 horas',
   'gerovault.settings.settle.note': 'Es igual para todas las bóvedas. No es un ajuste.',
+  'gerovault.spend.sheet.closeOutKeepsHint': 'Todo lo que tienen estas entradas sale de la bóveda, salvo {amount} ADA que vuelven a ella como cambio.',
   'gerovault.closed.inboxTitle': 'Llegaron fondos a una bóveda cerrada ({count})',
   'gerovault.closed.inboxBody': 'Retíralos a la dirección del cierre con otra propuesta.',
   'gerovault.closeOut.title': 'Cerrar la bóveda',

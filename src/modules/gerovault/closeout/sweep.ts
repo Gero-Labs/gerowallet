@@ -24,6 +24,13 @@ import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendCont
 
 /** A batch uses at most this share of each per-transaction limit. */
 export const SWEEP_LIMIT_SHARE = 0.8;
+/**
+ * While staking runs, the UTxO left to pay for ending it must be small: an existing token-free UTxO
+ * of at most this much, or else the last batch returns `KEEP_FOR_STAKING_LOVELACE` to the vault. A
+ * large one would sit at the vault for the whole waiting period (seen on preprod: 2,111 ADA).
+ */
+export const KEEP_FOR_STAKING_MAX = 10_000_000n;
+export const KEEP_FOR_STAKING_LOVELACE = 2_000_000n;
 
 /** End the vault's staking in this transaction: withdraw the rewards and get the deposit back. */
 export interface EndStaking {
@@ -41,6 +48,8 @@ export interface SweepInput {
   readonly currentSlot: number;
   readonly validitySlots?: number;
   readonly endStaking?: EndStaking;
+  /** Return this much to the vault's full address, no token: what pays for ending staking later. */
+  readonly keepLovelace?: bigint;
 }
 
 export interface BuiltSweep extends BuiltSpend {
@@ -87,9 +96,11 @@ export function buildVaultSweep(input: SweepInput): BuiltSweep {
   const address = Cardano.PaymentAddress(input.destination);
   const invalidHereafter = input.currentSlot + validitySlots;
 
+  const keep = input.keepLovelace ?? 0n;
+  const back = keep > 0n ? [{ address: Cardano.PaymentAddress(context.baseAddress), value: { coins: keep } }] : [];
   const body = (fee: bigint): Cardano.TxBody => ({
     inputs: utxos.map(([txIn]) => ({ txId: txIn.txId, index: txIn.index })),
-    outputs: [{ address, value: { coins: available - fee, assets: total.assets } }],
+    outputs: [{ address, value: { coins: available - fee - keep, assets: total.assets } }, ...back],
     fee,
     validityInterval: { invalidHereafter: Cardano.Slot(invalidHereafter) },
     ...(parts.certificates.length > 0 ? { certificates: parts.certificates } : {}),
@@ -158,15 +169,21 @@ export type SweepPlan =
   | {
       readonly ok: true;
       readonly batches: readonly SweepBatch[];
-      /** The UTxO left at the vault to pay for ending staking. */
+      /** The UTxO left at the vault to pay for ending staking, when one small enough was there. */
       readonly kept?: Cardano.Utxo;
+      /** What stays at the vault for ending staking: the kept UTxO's ADA, or what the last batch returns. 0 when nothing stays. */
+      readonly keptLovelace: bigint;
     }
   | { readonly ok: false; readonly reason: 'nothing' | 'funds' | 'fee' | 'build'; readonly error?: unknown };
 
-/** The UTxO that stays while staking is not ended: the smallest holding no token, else the smallest. */
+/**
+ * The UTxO that stays while staking is not ended: the smallest holding no token, when it is small
+ * (`KEEP_FOR_STAKING_MAX`). Undefined otherwise: the last batch then returns a small one.
+ */
 export function keptForStaking(utxos: readonly Cardano.Utxo[]): Cardano.Utxo | undefined {
   const bySize = [...utxos].sort(([, a], [, b]) => (BigInt(a.value.coins) < BigInt(b.value.coins) ? -1 : BigInt(a.value.coins) > BigInt(b.value.coins) ? 1 : 0));
-  return bySize.find(([, o]) => (o.value.assets?.size ?? 0) === 0) ?? bySize[0];
+  const small = bySize.find(([, o]) => (o.value.assets?.size ?? 0) === 0);
+  return small && BigInt(small[1].value.coins) <= KEEP_FOR_STAKING_MAX ? small : undefined;
 }
 
 const refOf = ([txIn]: Cardano.Utxo): string => `${String(txIn.txId)}#${txIn.index}`;
@@ -178,13 +195,16 @@ const codeOf = (error: unknown): string | undefined => (error instanceof VaultSp
  */
 export async function planSweep(input: SweepPlanInput): Promise<SweepPlan> {
   const all = vaultUtxos(input.utxos, input.context);
-  const kept = input.keepForStaking && !input.endStaking ? keptForStaking(all) : undefined;
+  const keeping = !!input.keepForStaking && !input.endStaking;
+  const kept = keeping ? keptForStaking(all) : undefined;
+  // No small UTxO to keep: the last batch returns one.
+  const keepLovelace = keeping && !kept ? KEEP_FOR_STAKING_LOVELACE : 0n;
   const pool = all
     .filter(u => !kept || refOf(u) !== refOf(kept))
     .sort(([, a], [, b]) => (BigInt(a.value.coins) > BigInt(b.value.coins) ? -1 : BigInt(a.value.coins) < BigInt(b.value.coins) ? 1 : 0));
   if (pool.length === 0) return { ok: false, reason: 'nothing' };
 
-  const build = (utxos: readonly Cardano.Utxo[], endStaking?: EndStaking): BuiltSweep => buildVaultSweep({
+  const build = (utxos: readonly Cardano.Utxo[], endStaking?: EndStaking, keep = 0n): BuiltSweep => buildVaultSweep({
     context: input.context,
     utxos,
     destination: input.destination,
@@ -192,6 +212,7 @@ export async function planSweep(input: SweepPlanInput): Promise<SweepPlan> {
     currentSlot: input.currentSlot,
     ...(input.validitySlots !== undefined ? { validitySlots: input.validitySlots } : {}),
     ...(endStaking ? { endStaking } : {}),
+    ...(keep > 0n ? { keepLovelace: keep } : {}),
   });
 
   const groups: Cardano.Utxo[][] = [];
@@ -218,12 +239,12 @@ export async function planSweep(input: SweepPlanInput): Promise<SweepPlan> {
     for (let i = 0; i < groups.length; i++) {
       const last = i === groups.length - 1;
       const endStaking = last ? input.endStaking : undefined;
-      const built = build(groups[i], endStaking);
+      const built = build(groups[i], endStaking, last ? keepLovelace : 0n);
       if (!withinBatchLimits(built, input.protocolParameters)) return { ok: false, reason: 'fee' };
       const bundle = await createUnsignedBundle(input.context, built, input.txCbor);
       batches.push(Object.freeze({ utxos: groups[i], built, bundle, endsStaking: !!endStaking }));
     }
-    return { ok: true, batches, ...(kept ? { kept } : {}) };
+    return { ok: true, batches, ...(kept ? { kept } : {}), keptLovelace: kept ? BigInt(kept[1].value.coins) : keepLovelace };
   } catch (error) {
     if (codeOf(error) === 'INSUFFICIENT_FUNDS') return { ok: false, reason: 'funds', error };
     if (codeOf(error) === 'FEE_TOO_HIGH') return { ok: false, reason: 'fee', error };
