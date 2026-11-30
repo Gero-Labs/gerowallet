@@ -20,10 +20,30 @@ import type { VaultAnchor } from '@/modules/gerovault/spend/buildStake';
 
 export type VaultVote = 'yes' | 'no' | 'abstain';
 
+/** How the vote delegate dialog opens: a DRep to name, or one of the two predefined options. */
+export type DelegateMode = 'drep' | 'abstain' | 'noConfidence';
+
+/** One of the vault's votes, as the record lists it: newest first in `recentVotes`. */
+export interface VaultVoteRecord {
+  /** The action's ids as the record gives them (CIP-129, and `<txHash>#<index>` when known). */
+  readonly ids: readonly string[];
+  readonly vote: VaultVote;
+  readonly rationale: boolean;
+}
+
 export interface VaultDRepStatus {
   readonly registered: boolean;
   /** The deposit the registration paid, as the record says, or null when it does not. */
   readonly depositLovelace: bigint | null;
+  /** The record says the DRep is active (it voted recently enough), or null when it does not say. */
+  readonly active: boolean | null;
+  /** The epoch after which an inactive DRep stops counting, or null. */
+  readonly expiresEpoch: number | null;
+  /** Governance actions the vault voted on, and how many of those votes carried a rationale. */
+  readonly voteCount: number;
+  readonly rationaleCount: number;
+  /** The vault's latest vote on each action, newest first, at most `RECENT_VOTES`. */
+  readonly recentVotes: readonly VaultVoteRecord[];
   /** The vault's votes by governance action id (`<txHash>#<index>` and the CIP-129 id both map). */
   readonly votes: ReadonlyMap<string, VaultVote>;
 }
@@ -33,6 +53,8 @@ export type AnchorRead =
   | { readonly ok: false; readonly problem: 'incomplete' | 'url' | 'hash' };
 
 const HASH = /^[0-9a-f]{64}$/;
+/** How many of the vault's votes the Governance tab lists. */
+export const RECENT_VOTES = 5;
 
 /** An anchor as typed: both fields empty is none; one alone, a URL that is not https, or a hash that is not 32 bytes of hex is refused. */
 export function readAnchorInput(url: string, hash: string): AnchorRead {
@@ -52,18 +74,39 @@ function voteOfText(value: unknown): VaultVote | null {
 
 /** gero-backend's DRep record (null: none) as the vault's DRep status. */
 export function vaultDRepStatusOf(record: unknown): VaultDRepStatus {
-  const row = record && typeof record === 'object' ? record as { registered?: boolean | null; deposit?: unknown; votes?: unknown } : null;
+  const row = record && typeof record === 'object'
+    ? record as { registered?: boolean | null; deposit?: unknown; votes?: unknown; active?: unknown; expires_epoch_no?: unknown }
+    : null;
   const votes = new Map<string, VaultVote>();
+  /** Per action (its first id), the vote kept. */
+  const actions = new Map<string, VaultVoteRecord>();
   // Oldest first where the record says when, so the latest vote on an action is the one kept.
-  const rows = Array.isArray(row?.votes) ? [...row.votes as { proposal_id?: unknown; vote?: unknown; block_time?: unknown }[]] : [];
+  type VoteRow = { proposal_id?: unknown; proposal_ref?: unknown; vote?: unknown; block_time?: unknown; meta_url?: unknown };
+  const rows = Array.isArray(row?.votes) ? [...row.votes as VoteRow[]] : [];
   rows.sort((a, b) => (typeof a?.block_time === 'number' ? a.block_time : 0) - (typeof b?.block_time === 'number' ? b.block_time : 0));
   for (const vote of rows) {
-    const id = typeof vote?.proposal_id === 'string' ? vote.proposal_id.trim().toLowerCase() : '';
+    const ids = [vote?.proposal_id, vote?.proposal_ref]
+      .map(id => (typeof id === 'string' ? id.trim().toLowerCase() : ''))
+      .filter(id => id !== '');
     const choice = voteOfText(vote?.vote);
-    if (id && choice) votes.set(id, choice);
+    if (ids.length === 0 || !choice) continue;
+    for (const id of ids) votes.set(id, choice);
+    // Deleted first, so the action's place in the map is its latest vote's.
+    actions.delete(ids[0]);
+    actions.set(ids[0], { ids, vote: choice, rationale: typeof vote?.meta_url === 'string' && vote.meta_url.trim() !== '' });
   }
   const deposit = drepDepositOf({ dRepDeposit: row?.deposit });
-  return Object.freeze({ registered: isRegisteredDRep(row), depositLovelace: deposit > 0n ? deposit : null, votes });
+  const expires = row?.expires_epoch_no;
+  return Object.freeze({
+    registered: isRegisteredDRep(row),
+    depositLovelace: deposit > 0n ? deposit : null,
+    active: typeof row?.active === 'boolean' ? row.active : null,
+    expiresEpoch: typeof expires === 'number' && Number.isSafeInteger(expires) && expires >= 0 ? expires : null,
+    voteCount: actions.size,
+    rationaleCount: [...actions.values()].filter(a => a.rationale).length,
+    recentVotes: [...actions.values()].reverse().slice(0, RECENT_VOTES),
+    votes,
+  });
 }
 
 /** The vault's vote on an action, as its DRep record lists it, or null. */

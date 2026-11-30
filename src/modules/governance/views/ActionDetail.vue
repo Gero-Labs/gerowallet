@@ -51,7 +51,7 @@
           </span>
           <ExplorerLink type="govAction" :id="govActionId" x-small />
         </div>
-        <div class="d-flex flex-wrap align-center ga-3">
+        <div v-if="!vaultId" class="d-flex flex-wrap align-center ga-3">
           <VoteCta :action="action" @vote="dialogMode = 'vote'" />
           <GButton v-if="canAnswer && mayAnswerAction(action, currentEpoch)" @click="dialogMode = 'answer'">
             {{ $t('governance.holderAnswer') }}
@@ -95,6 +95,8 @@
           :class="{ 'action-detail__overview-grid--single': !hasRail }"
         >
           <div class="action-detail__prose-col">
+            <!-- Opened for a vault (GV-93): its vote is a proposal the owners sign, made here. -->
+            <VaultVoteCard v-if="vaultId" :vault-id="vaultId" :action="action" />
             <!-- What a treasury withdrawal pays and to whom, read from the
                  on-chain payload rather than the metadata document, so it is
                  there even when that document could not be read. -->
@@ -270,6 +272,7 @@
       </div>
 
       <CastVoteDialog
+        v-if="!vaultId"
         :is-open="dialogMode !== null"
         :mode="dialogMode || 'vote'"
         :actions="action ? [action] : []"
@@ -309,6 +312,8 @@ import AsOf from '@/modules/governance/components/actions/AsOf.vue';
 import BodyTallyCard from '@/modules/governance/components/actions/BodyTallyCard.vue';
 import VoteCta from '@/modules/governance/components/actions/VoteCta.vue';
 import PositionsPanel from '@/modules/governance/components/actions/PositionsPanel.vue';
+import VaultVoteCard from '@/modules/gerovault/governance/VaultVoteCard.vue';
+import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { committeeNameIndex } from '@/modules/governance/components/actions/positions';
 import type { PositionIdentity } from '@/modules/governance/components/actions/positions';
 import {
@@ -341,6 +346,9 @@ const state = governanceActionsStore.state;
 const network = computed(() => String(walletStore.loggedWallet?.network ?? ''));
 const chain = computed(() => String(walletStore.loggedWallet?.chain ?? ''));
 const currentEpoch = computed(() => NetworkStore.getCurrentEpoch());
+
+/** Opened for a vault (`/vaults/:vaultId/vote/...`): its vote card replaces the single-key vote. */
+const props = defineProps<{ vaultId?: string }>();
 
 const govActionId = computed(() =>
   toDisplayGovActionId({
@@ -736,7 +744,8 @@ function reload(): void {
 }
 
 function goBack(): void {
-  router.push({ name: 'governanceActions' });
+  if (props.vaultId) router.push({ name: GEROVAULT_TAB_ROUTES.governance, params: { vaultId: props.vaultId } });
+  else router.push({ name: 'governanceActions' });
 }
 
 function loadVotes(): void {

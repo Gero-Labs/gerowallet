@@ -32,6 +32,11 @@ export const GEROVAULT_IMPORT_SIGNATURES_ROUTE = 'gerovaultImportSignatures';
  * so a deep link or a notification lands on the vault with the proposal over it.
  */
 export const GEROVAULT_PROPOSAL_ROUTE = 'gerovaultProposal';
+/**
+ * `/vaults/:vaultId/vote/:txHash/:index`: one governance action, with the vault's vote card in place of
+ * the single-key vote (GV-93). The governance action page itself, opened for the vault.
+ */
+export const GEROVAULT_VOTE_ROUTE = 'gerovaultVote';
 
 /** Every GeroVault route name: all of them share one gate. */
 export const GEROVAULT_ROUTE_NAMES: readonly string[] = [
@@ -42,6 +47,7 @@ export const GEROVAULT_ROUTE_NAMES: readonly string[] = [
   GEROVAULT_SPEND_ROUTE,
   GEROVAULT_IMPORT_SIGNATURES_ROUTE,
   GEROVAULT_PROPOSAL_ROUTE,
+  GEROVAULT_VOTE_ROUTE,
 ];
 
 /** The tab a GeroVault tab route shows, or null for any other route. */

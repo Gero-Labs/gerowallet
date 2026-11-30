@@ -53,6 +53,25 @@ describe('the DRep record', () => {
   });
 });
 
+describe('the vault’s voting record', () => {
+  it('counts each action once, with its rationale, newest first, and reads activity and expiry', () => {
+    const status = vaultDRepStatusOf({
+      registered: true,
+      active: false,
+      expires_epoch_no: 340,
+      votes: [
+        { proposal_id: 'gov_action1a', proposal_ref: `${TX}#0`, vote: 'Yes', block_time: 10, meta_url: 'https://example.org/a' },
+        { proposal_id: 'gov_action1b', proposal_ref: `${TX}#1`, vote: 'No', block_time: 30 },
+        { proposal_id: 'gov_action1a', proposal_ref: `${TX}#0`, vote: 'Abstain', block_time: 40 },
+      ],
+    });
+    expect(status).toMatchObject({ active: false, expiresEpoch: 340, voteCount: 2, rationaleCount: 0 });
+    expect(status.recentVotes.map(v => [v.ids[0], v.vote])).toEqual([['gov_action1a', 'abstain'], ['gov_action1b', 'no']]);
+    expect(vaultVoteOn(status, { govActionId: 'x', txHash: TX, index: 0 })).toBe('abstain');
+    expect(vaultDRepStatusOf({ registered: true }).recentVotes).toEqual([]);
+  });
+});
+
 describe('the DRep deposit', () => {
   it('reads the protocol parameter, and gives 0 for one that is missing or does not read', () => {
     expect(drepDepositOf({ dRepDeposit: 500_000_000 })).toBe(500_000_000n);
