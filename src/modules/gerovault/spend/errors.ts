@@ -7,6 +7,7 @@
  * - `NOT_AN_OWNER`: this wallet holds no owner key of the vault (a backup holder's path comes later).
  * - `NO_RECIPIENT`, `INVALID_RECIPIENT`, `INVALID_AMOUNT`, `BELOW_MIN_ADA`: the form.
  * - `INSUFFICIENT_FUNDS`: the vault's UTxOs do not cover the outputs and the fee.
+ * - `NOTHING_TO_REVOKE`: none of the proposal's inputs is still in the vault, so it can no longer go through.
  * - `FEE_TOO_HIGH`: the fee would be above the native vault bound.
  * - `PARAMS_UNAVAILABLE`: no protocol parameters or chain tip to build with.
  * - `SOURCE_UNAVAILABLE`: a creating transaction could not be fetched or does not hash to its id.
@@ -27,6 +28,7 @@ export type VaultSpendErrorCode =
   | 'INVALID_AMOUNT'
   | 'BELOW_MIN_ADA'
   | 'INSUFFICIENT_FUNDS'
+  | 'NOTHING_TO_REVOKE'
   | 'FEE_TOO_HIGH'
   | 'PARAMS_UNAVAILABLE'
   | 'SOURCE_UNAVAILABLE'

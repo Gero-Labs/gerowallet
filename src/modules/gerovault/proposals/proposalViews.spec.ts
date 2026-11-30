@@ -6,7 +6,7 @@
 // Template text shows its keys; text composed in script is the English message.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, KeepAlive, ref, type VNode } from 'vue';
 import { Serialization } from '@cardano-sdk/core';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
@@ -139,7 +139,7 @@ interface Opened { wrapper: VueWrapper; router: Router }
  * Opens `path` as the wallet of owner `who`, on that owner's device. The vault's Proposals tab
  * serves both its own route and a proposal's (the dialog over it), as the vault screen does.
  */
-async function openAs(who: number, path: string, record?: VaultRecord): Promise<Opened> {
+async function openAs(who: number, path: string, record?: VaultRecord, keepAlive = false): Promise<Opened> {
   const d = become(who);
   const utxos = await reader.utxos(base);
   const Tab = defineComponent({
@@ -160,7 +160,11 @@ async function openAs(who: number, path: string, record?: VaultRecord): Promise<
   });
   await router.push(path);
   await router.isReady();
-  const wrapper = mount(defineComponent({ render: () => h(RouterView) }), {
+  // `keepAlive`: pages stay mounted when left, as the extension keeps them.
+  const view = keepAlive
+    ? () => h(RouterView, null, { default: ({ Component }: { Component?: VNode }) => h(KeepAlive, null, { default: () => Component }) })
+    : () => h(RouterView);
+  const wrapper = mount(defineComponent({ render: view }), {
     attachTo: document.body,
     global: {
       plugins: [createTestVuetify(), router],
@@ -200,8 +204,8 @@ async function click(selector: string): Promise<void> {
 }
 
 /** Adam builds 25 ADA to a payee under New proposal, signs, and sends it to the co-owners. */
-async function proposeFromSpend(memo = 'December rent'): Promise<Opened & { proposalId: string }> {
-  const { wrapper, router } = await openAs(0, `/vaults/${room.id}/spend`);
+async function proposeFromSpend(memo = 'December rent', keepAlive = false): Promise<Opened & { proposalId: string }> {
+  const { wrapper, router } = await openAs(0, `/vaults/${room.id}/spend`, undefined, keepAlive);
   await wrapper.get('[data-test="recipient-address"] input').setValue(payeeAddress());
   await wrapper.get('[data-test="recipient-ada"] input').setValue('25');
   await wrapper.get('[data-test="spend-form"] form').trigger('submit');
@@ -523,6 +527,60 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(dana.wrapper.find('[data-test="proposal-action-view"]').exists()).toBe(true);
     await dana.wrapper.get('[data-test="proposals-filter-closed"]').trigger('click');
     expect(dana.wrapper.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
+  });
+
+  it('revokes a cancelled proposal on chain: a new proposal where only the fee leaves, which its co-owner sees end the old one', async () => {
+    // The Spend screen stays mounted behind the dialog, as in the extension: the revoke it opens must
+    // show the revoke's own sheet, not the one it showed for the first proposal.
+    const adam = await proposeFromSpend('December rent', true);
+    const original = adam.proposalId;
+    await click('[data-test="cancel-proposal"]');
+    (document.body.querySelector('[data-test="proposal-decision-confirm"]') as HTMLElement).click();
+    await settle();
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.cancelled');
+    // Cancelled, yet its signature stays valid: Revoke on chain is offered, next to nothing else to act on.
+    expect(screen().find('[data-test="revoke-proposal"]').exists()).toBe(true);
+
+    await click('[data-test="revoke-proposal"]');
+    expect(adam.router.currentRoute.value.name).toBe(GEROVAULT_SPEND_ROUTE);
+    expect(adam.router.currentRoute.value.query['revokes']).toBe(original);
+    const page = adam.wrapper;
+    expect(page.get('[data-test="revoke-note"]').text()).toContain('gerovault.spend.revoke.note');
+    expect(page.get('[data-test="revoke-note"]').text()).toContain('December rent');
+    // The sheet is the revoke's: nothing goes to the payee, and no signature is counted yet.
+    const sheet = page.get('[data-test="approval-sheet"]');
+    expect(sheet.text()).not.toContain(payeeAddress());
+    expect(page.get('[data-test="signers-progress"]').text()).toContain('"collected":0');
+    await signOnSpend(page, 'right');
+    expect(page.get('[data-test="proposal-memo-input"] input').element as HTMLInputElement).toHaveProperty('value', 'Revoke: December rent');
+    await page.get('[data-test="send-to-cosigners"]').trigger('click');
+    await settle();
+    const revoke = String(adam.router.currentRoute.value.params['proposalId'] ?? '');
+    expect(revoke).toMatch(/^[0-9a-f]{32}$/);
+    expect(revoke).not.toBe(original);
+    expect(screen().get('[data-test="proposal-inputs-note"]').text()).toContain('gerovault.proposals.revoke.note');
+    // A revoke moves nothing: it is not offered for revoking in turn.
+    expect(screen().find('[data-test="revoke-proposal"]').exists()).toBe(false);
+    adam.wrapper.unmount();
+
+    // Dana: the revoke names what it ends, and once signed either owner sends it.
+    const dana = await proposalOf(1, revoke);
+    expect(screen().get('[data-test="proposal-inputs-note"]').text()).toContain('gerovault.proposals.revoke.note');
+    expect(screen().get('[data-test="proposal-inputs-note"]').text()).toContain('December rent');
+    expect(screen().get('[data-test="approval-sheet"]').text()).not.toContain(payeeAddress());
+    await signInDialog(RIGHT);
+    expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.ready');
+    await click('[data-test="submit-proposal"]');
+    expect(submitted).toHaveLength(1);
+    dana.wrapper.unmount();
+
+    // On chain the funds moved: the first proposal says the revoke spent them, and offers nothing more.
+    reader.utxos = vi.fn(async () => []);
+    await proposalOf(1, original);
+    expect(screen().get('[data-test="proposal-banner"]').text()).toContain('gerovault.proposals.banner.spentBy');
+    expect(screen().get('[data-test="proposal-banner"]').text()).toContain('Revoke: December rent');
+    expect(screen().find('[data-test="revoke-proposal"]').exists()).toBe(false);
+    expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(false);
   });
 
   it('counts a co-owner\'s signature file on a room proposal, and saves this wallet\'s own', async () => {

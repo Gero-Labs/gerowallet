@@ -66,6 +66,7 @@ const ERROR_KEYS: Readonly<Record<VaultSpendErrorCode, string>> = {
   INVALID_AMOUNT: 'gerovault.spend.error.invalidAmount',
   BELOW_MIN_ADA: 'gerovault.spend.error.belowMinAda',
   INSUFFICIENT_FUNDS: 'gerovault.spend.error.insufficientFunds',
+  NOTHING_TO_REVOKE: 'gerovault.spend.error.nothingToRevoke',
   FEE_TOO_HIGH: 'gerovault.spend.error.feeTooHigh',
   PARAMS_UNAVAILABLE: 'gerovault.spend.error.paramsUnavailable',
   SOURCE_UNAVAILABLE: 'gerovault.spend.error.sourceUnavailable',

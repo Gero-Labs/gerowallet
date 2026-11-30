@@ -8,7 +8,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 const { token, reauth } = vi.hoisted(() => ({ token: vi.fn(), reauth: vi.fn() }));
 vi.mock('@/services/nexusDevice.service', () => ({ getNexusAccessToken: token, reauthenticateNexus: reauth }));
 
-import { MAX_UTXO_PAGES, UTXO_PAGE_SIZE, createNexusReadClient, createVaultChainReader, type VaultReadHttp } from './vaultChainReader';
+import { notFoundTolerantFetch, MAX_UTXO_PAGES, UTXO_PAGE_SIZE, createNexusReadClient, createVaultChainReader, type VaultReadHttp } from './vaultChainReader';
 
 // A synthetic vault address: script payment and script stake hashes that are no real vault's.
 const script = (hash: string) => ({ type: Cardano.CredentialType.ScriptHash, hash: Hash28ByteBase16(hash) });
@@ -191,5 +191,44 @@ describe('Nexus read client', () => {
     });
     await expect(createNexusReadClient({ adapter }).get('/x')).rejects.toMatchObject({ response: { status: 403 } });
     expect(adapter).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the transaction lookup behind the reader', () => {
+  const URL_ = 'https://backend.test/api/transactions/cbor?chain=CARDANO&network=PREPROD';
+  const ON_CHAIN = new Map([['aa'.repeat(32), 'cbor-a'], ['bb'.repeat(32), 'cbor-b']]);
+  const json = (rows: unknown[], status = 200) => new Response(JSON.stringify(rows), { status, headers: { 'Content-Type': 'application/json' } });
+  /** gero-backend as it answers: 404 for the whole request when any id is not on chain. */
+  function backend(fail?: number) {
+    const calls: string[][] = [];
+    const impl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const ids = JSON.parse(String(init?.body)) as string[];
+      calls.push(ids);
+      if (fail) return new Response('', { status: fail });
+      if (ids.some(id => !ON_CHAIN.has(id))) return new Response('', { status: 404 });
+      return json(ids.map(id => ({ tx_hash: id, cbor: ON_CHAIN.get(id) })));
+    });
+    return { impl: impl as unknown as typeof fetch, calls };
+  }
+  const ask = (f: typeof fetch, ids: string[]) => f(URL_, { method: 'POST', body: JSON.stringify(ids) });
+
+  it('keeps the transactions on chain when one of the batch is not', async () => {
+    const { impl, calls } = backend();
+    const response = await ask(notFoundTolerantFetch(impl), ['aa'.repeat(32), 'cc'.repeat(32), 'bb'.repeat(32)]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([{ tx_hash: 'aa'.repeat(32), cbor: 'cbor-a' }, { tx_hash: 'bb'.repeat(32), cbor: 'cbor-b' }]);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('answers "not on chain" for one id the backend does not hold, and passes a whole batch through', async () => {
+    const { impl, calls } = backend();
+    expect(await (await ask(notFoundTolerantFetch(impl), ['cc'.repeat(32)])).json()).toEqual([]);
+    expect(await (await ask(notFoundTolerantFetch(impl), ['aa'.repeat(32)])).json()).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('never turns another failure into "not on chain"', async () => {
+    const { impl } = backend(503);
+    expect((await ask(notFoundTolerantFetch(impl), ['aa'.repeat(32), 'cc'.repeat(32)])).status).toBe(503);
   });
 });
