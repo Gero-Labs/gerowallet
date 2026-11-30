@@ -87,6 +87,7 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   // spending password and open the root key in the worker (gerovaultHandlers.ts).
   'GEROVAULT_DERIVE_ACCOUNT_KEY',
   'GEROVAULT_SIGN_VAULT_BUNDLE',
+  'GEROVAULT_ANNOUNCE_DREP_KEY',
   // GeroVault invitations: the device invite secret, the vault key behind the spending password,
   // and this device's voice on gero-sync (vaultInviteHandlers.ts).
   ...VAULT_INVITE_MESSAGES,

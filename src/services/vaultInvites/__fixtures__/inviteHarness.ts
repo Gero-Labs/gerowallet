@@ -52,6 +52,9 @@ export async function material(walletId: number, index: number): Promise<VaultKe
       if (wiped) throw new OwnAccountKeyError('locked');
       return cip8AttestationOf(signer, credential, subject);
     },
+    // The DRep key (GV-93) is not used by invitations.
+    drepKey: '00'.repeat(32),
+    signWithDRepKey: () => '00'.repeat(64),
     wipe: () => { wiped = true; },
   };
 }

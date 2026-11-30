@@ -117,7 +117,8 @@ import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/u
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
-import { gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
+import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
@@ -3109,6 +3110,24 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
   };
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
+
+// GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
+// key's attestation, from the same key material as invitations. Never log request.data.
+app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRepKeyHandler(async () => {
+  const { getAllWallets } = await import('@/db/gero-db');
+  const { decryptPrivateKey } = await import('@/shared/utils/crypto');
+  return {
+    getVault: (walletId, vaultId) => vaultStore.get(walletId, vaultId),
+    openKey: (walletId, auth, index) => openVaultKey(walletId, auth, index, {
+      getWallets: getAllWallets,
+      sessionRootKey: (id) => mpcSessionCache.get(id),
+      decryptRootKey: decryptPrivateKey,
+      // A wrong password counts toward the wallet's unlock back-off, and a wait refuses.
+      throttle: (id, attempt, outcome) => withUnlockThrottle(id, attempt, outcome),
+    }),
+    storeDRepKey: (walletId, vaultId, announcement) => vaultStore.update(walletId, vaultId, { drepKey: announcement }),
+  };
+}));
 
 // GeroVault cosigner invitations (services/vaultInvites): the device invite key, gero-sync's
 // invitation routes, and this wallet's vault key behind its credential, all in the worker. Pages
