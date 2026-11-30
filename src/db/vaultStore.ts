@@ -13,6 +13,10 @@
  * This wallet's own index cannot be checked here (it needs the account key). Every failure is a
  * `VaultStoreError`, and a database that cannot be read throws, never answers "no vaults". The dApp
  * signing guard reads these rows (knownVaults.ts), so a stored vault, at any index, is refused there.
+ *
+ * A removed vault (GV-90) stays as a tombstone row (`RemovedVaultRecord`): its script hashes and
+ * this wallet's index, so the guard keeps refusing it and allocation keeps the index. `list` and
+ * `get` skip tombstones; `addCandidate` replaces one.
  */
 import { verifyDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import { Serialization } from '@cardano-sdk/core';
@@ -39,10 +43,12 @@ import {
   type VaultScript,
 } from '@/shared/gerovault';
 import type {
+  RemovedVaultRecord,
   StoredManifest,
   StoredVaultParticipant,
   VaultAcceptInput,
   VaultCandidateInput,
+  VaultIndexRow,
   VaultListFilter,
   VaultParticipantInput,
   VaultRecord,
@@ -76,6 +82,17 @@ const MAX_VERIFICATIONS = 256;
 const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications'];
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+/** A row of the table: a vault, or a removed vault's tombstone. */
+type StoredRow = VaultRecord | RemovedVaultRecord;
+
+function isRemoved(row: StoredRow | undefined): row is RemovedVaultRecord {
+  return row?.status === 'removed';
+}
+
+/** The row as a vault, or undefined for none or a tombstone. */
+function held(row: StoredRow | undefined): VaultRecord | undefined {
+  return row && !isRemoved(row) ? row : undefined;
+}
 type VaultIdentity = Pick<VaultRecord, 'vaultId' | 'network' | 'paymentScriptCbor' | 'stakeScriptCbor'>;
 
 function invalid(message: string): never {
@@ -102,10 +119,10 @@ async function database(walletId: number): Promise<Dexie> {
  * Runs `work` in one transaction on the vaults table. Only Dexie calls and synchronous checks may
  * run inside it: awaiting anything else would end the transaction early.
  */
-async function withVaults<T>(walletId: number, mode: 'r' | 'rw', work: (table: Table<VaultRecord, string>) => Promise<T>): Promise<T> {
+async function withVaults<T>(walletId: number, mode: 'r' | 'rw', work: (table: Table<StoredRow, string>) => Promise<T>): Promise<T> {
   const db = await database(walletId);
   try {
-    return await db.transaction(mode, TABLE, () => work(db.table<VaultRecord, string>(TABLE)));
+    return await db.transaction(mode, TABLE, () => work(db.table<StoredRow, string>(TABLE)));
   } catch (error) {
     if (error instanceof VaultStoreError) throw error;
     throw new VaultStoreError('STORE_UNAVAILABLE', 'The vaults of this wallet could not be read or written', { cause: error });
@@ -291,8 +308,10 @@ async function addCandidate(walletId: number, input: VaultCandidateInput): Promi
     acceptedAt: null,
   };
   return withVaults(walletId, 'rw', async table => {
-    if (await table.get(record.vaultId)) throw new VaultStoreError('VAULT_EXISTS', 'This wallet already holds this vault');
-    await table.add(record);
+    const existing = await table.get(record.vaultId);
+    if (existing && !isRemoved(existing)) throw new VaultStoreError('VAULT_EXISTS', 'This wallet already holds this vault');
+    // A removed vault comes back as a new one: the tombstone gives way to the full record.
+    await table.put(record);
     return record;
   });
 }
@@ -301,7 +320,7 @@ async function accept(walletId: number, vaultId: string, input: VaultAcceptInput
   assertVaultId(vaultId);
   if (!input || typeof input !== 'object') invalid('Acceptance input is an object');
   return withVaults(walletId, 'rw', async table => {
-    const current = await table.get(vaultId);
+    const current = held(await table.get(vaultId));
     if (!current) throw new VaultStoreError('NOT_FOUND', 'This wallet does not hold this vault');
     if (current.status !== 'candidate') throw new VaultStoreError('NOT_A_CANDIDATE', 'This vault is already accepted');
     let manifest = current.manifest;
@@ -331,7 +350,7 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
   // await, which an IndexedDB transaction does not outlive. Its vault is then held to the stored one.
   let drep: { credential: string; drepKey: string; announcement: string } | undefined;
   if (patch.drepKey !== undefined) {
-    const stored = await withVaults(walletId, 'r', table => table.get(vaultId));
+    const stored = held(await withVaults(walletId, 'r', table => table.get(vaultId)));
     if (!stored) throw new VaultStoreError('NOT_FOUND', 'This wallet does not hold this vault');
     const owners = stored.participants.filter(p => p.role === 'owner').map(p => p.credential);
     const check = await verifyDRepKeyAnnouncement(patch.drepKey, { vaultId: stored.vaultId, network: stored.network, owners });
@@ -339,7 +358,7 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
     drep = { credential: check.announcement.credential, drepKey: check.announcement.drepKey, announcement: patch.drepKey };
   }
   return withVaults(walletId, 'rw', async table => {
-    const current = await table.get(vaultId);
+    const current = held(await table.get(vaultId));
     if (!current) throw new VaultStoreError('NOT_FOUND', 'This wallet does not hold this vault');
     const next: Mutable<VaultRecord> = { ...current };
     if (patch.name === null) delete next.name;
@@ -388,16 +407,60 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
   });
 }
 
+function oldestFirst(a: StoredRow, b: StoredRow): number {
+  return a.createdAt - b.createdAt || (a.vaultId < b.vaultId ? -1 : a.vaultId > b.vaultId ? 1 : 0);
+}
+
 async function list(walletId: number, filter: VaultListFilter = {}): Promise<readonly VaultRecord[]> {
   const rows = await withVaults(walletId, 'r', table => table.toArray());
   return rows
+    .filter((row): row is VaultRecord => !isRemoved(row))
     .filter(row => (filter.status === undefined || row.status === filter.status) && (filter.network === undefined || row.network === filter.network))
-    .sort((a, b) => a.createdAt - b.createdAt || (a.vaultId < b.vaultId ? -1 : a.vaultId > b.vaultId ? 1 : 0));
+    .sort(oldestFirst);
 }
 
 async function get(walletId: number, vaultId: string): Promise<VaultRecord | undefined> {
   assertVaultId(vaultId);
-  return withVaults(walletId, 'r', table => table.get(vaultId));
+  return held(await withVaults(walletId, 'r', table => table.get(vaultId)));
 }
 
-export const vaultStore: VaultStore = Object.freeze({ list, get, addCandidate, accept, update });
+async function indexes(walletId: number): Promise<readonly VaultIndexRow[]> {
+  const rows = await withVaults(walletId, 'r', table => table.toArray());
+  return rows.sort(oldestFirst).map(row => ({ vaultId: row.vaultId, ownIndex: row.ownIndex, status: row.status }));
+}
+
+async function removed(walletId: number): Promise<readonly RemovedVaultRecord[]> {
+  const rows = await withVaults(walletId, 'r', table => table.toArray());
+  return rows.filter(isRemoved).sort(oldestFirst);
+}
+
+async function remove(walletId: number, vaultId: string): Promise<RemovedVaultRecord> {
+  assertVaultId(vaultId);
+  return withVaults(walletId, 'rw', async table => {
+    const current = await table.get(vaultId);
+    if (!current) throw new VaultStoreError('NOT_FOUND', 'This wallet does not hold this vault');
+    if (isRemoved(current)) return current;
+    const self = current.participants.find(p => p.self);
+    if (!self) throw new VaultStoreError('INVALID_INPUT', 'A stored vault names no participant for this wallet');
+    // Only what the signing guard and index allocation read stays: manifest, participants, names,
+    // verifications, DRep keys and settings go.
+    const tombstone: RemovedVaultRecord = {
+      recordVersion: 1,
+      kind: 'native',
+      vaultId: current.vaultId,
+      network: current.network,
+      status: 'removed',
+      paymentScriptHash: current.paymentScriptHash,
+      stakeScriptHash: current.stakeScriptHash,
+      ownIndex: current.ownIndex,
+      ownRole: self.role,
+      removedFrom: current.status,
+      createdAt: current.createdAt,
+      removedAt: Date.now(),
+    };
+    await table.put(tombstone);
+    return tombstone;
+  });
+}
+
+export const vaultStore: VaultStore = Object.freeze({ list, get, indexes, removed, remove, addCandidate, accept, update });

@@ -183,7 +183,7 @@ const props = defineProps<{
   client: Pick<InviteClient, 'accept' | 'decline' | 'block' | 'getInvite' | 'holds'> & Partial<Pick<InviteClient, 'unblock'>>;
   /** The credential of the accept from what was typed (`passKeyAuth` for a PassKey wallet). */
   auth: (password: string) => Promise<InviteAuth>;
-  store: Pick<VaultStore, 'list'>;
+  store: Pick<VaultStore, 'indexes'>;
 }>();
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void; (e: 'verify', view: ReceivedView): void }>();
@@ -235,7 +235,7 @@ const preview = ref<{ index: number; payment: string; stake: string } | null>(nu
 watch([detailsVisible, answering], async ([visible, wallet]) => {
   if (!visible || !wallet || preview.value) return;
   try {
-    const [records, holds] = await Promise.all([props.store.list(wallet.walletId), props.client.holds(wallet.walletId)]);
+    const [records, holds] = await Promise.all([props.store.indexes(wallet.walletId), props.client.holds(wallet.walletId)]);
     const allocation = allocateOwnIndex(records, holds);
     if (allocation.ok) preview.value = { index: allocation.index, payment: formatVaultKeyPath(ROLE.PAYMENT, allocation.index), stake: formatVaultKeyPath(ROLE.STAKE, allocation.index) };
   } catch {

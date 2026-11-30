@@ -272,7 +272,7 @@ export interface InviteServiceDeps {
   readonly records: InviteRecords;
   readonly keys: { open(walletId: number, auth: VaultKeyAuth, index: number): Promise<VaultKeyMaterial> };
   readonly wallets: InviteWallets;
-  /** The wallet's vault records: their indexes are taken (`vaultStore.list`). */
+  /** The indexes of the wallet's vaults, removed ones included: all are taken (`vaultStore.indexes`). */
   vaultIndexes(walletId: number): Promise<readonly { readonly ownIndex: number; readonly status: string }[]>;
   /**
    * The wallets' vault records: the final manifest is stored with the vault, a joined cosigner's
@@ -454,7 +454,8 @@ export function createInviteService(deps: InviteServiceDeps) {
     const holds = await inviteHolds(walletId);
     const history: ParticipantIndexHistory = {
       onChain: [],
-      held: [...vaults.map(v => ({ index: v.ownIndex, kind: v.status === 'accepted' ? 'vault' as const : 'candidate' as const })), ...holds.held],
+      // A removed vault's index stays taken (GV-90).
+      held: [...vaults.map(v => ({ index: v.ownIndex, kind: v.status === 'candidate' ? 'candidate' as const : 'vault' as const })), ...holds.held],
       released: holds.released,
     };
     const allocation = nextVaultIndex(history);

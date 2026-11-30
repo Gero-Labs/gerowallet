@@ -113,7 +113,7 @@ describe('unlocking this wallet\'s keys', () => {
 
   it('refuses before asking for the credential when the store cannot be read', async () => {
     const { flow, unlockAccountKey } = start({
-      store: { ...vaultStore, list: async () => { throw new Error('broken'); } },
+      store: { ...vaultStore, indexes: async () => { throw new Error('broken'); } },
     });
     await flow.unlock('right');
     expect(flow.unlockProblem.value).toBe('STORE_UNAVAILABLE');

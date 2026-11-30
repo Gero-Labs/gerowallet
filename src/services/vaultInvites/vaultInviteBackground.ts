@@ -119,7 +119,7 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
           return out;
         },
       },
-      vaultIndexes: walletId => vaultStore.list(walletId),
+      vaultIndexes: walletId => vaultStore.indexes(walletId),
       // Saving, storing or finishing a vault joins its room (services/vaultProposals).
       vaults: joiningRooms(vaultStore),
       async resolveHandle(handle) {

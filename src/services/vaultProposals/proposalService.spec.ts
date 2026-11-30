@@ -973,3 +973,51 @@ describe('notifications switched off for a vault (GV-35)', () => {
     expect(lookup?.muted).toBeUndefined();
   });
 });
+
+describe('removing a vault from a wallet (GV-90)', () => {
+  const memberOf = (d: HarnessDevice, room: TestRoom) => rooms.rooms.get(roomIdOf(room))?.members.has(d.name) ?? false;
+
+  it('cancels this owner\u2019s open proposals for every owner, removes the vault, then leaves the room', async () => {
+    const [adam, dana] = await devices(two);
+    await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    expect(memberOf(adam, two)).toBe(true);
+
+    expect(await adam.service.leave(ids(adam, two))).toEqual({ cancelled: 1, left: true });
+    expect(adam.records.has(two.id)).toBe(false);
+    expect(memberOf(adam, two)).toBe(false);
+    expect((await dana.service.sync(ids(dana, two))).proposals[0].cancelled).toBe(true);
+
+    // A later sync of the device never joins the room again, so no push reaches it.
+    await adam.service.syncAll();
+    expect(memberOf(adam, two)).toBe(false);
+  });
+
+  it('cancels nothing of a co-owner\u2019s proposal', async () => {
+    const [adam, dana] = await devices(two);
+    await proposeBy(dana, two, spend2);
+    await adam.service.sync(ids(adam, two));
+    expect(await adam.service.leave(ids(adam, two))).toEqual({ cancelled: 0, left: true });
+    expect((await dana.service.sync(ids(dana, two))).proposals[0].cancelled).toBe(false);
+  });
+
+  it('removes nothing while a cancel cannot reach the room, and sends it on the next try', async () => {
+    const [adam, dana] = await devices(two);
+    await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    rooms.fault = (_device, method) => (method === 'POST' ? new FakeRoomsError(503, 'unavailable') : undefined);
+    expect(await code(adam.service.leave(ids(adam, two)))).toBe('UNSENT');
+    expect(adam.records.has(two.id)).toBe(true);
+    expect(memberOf(adam, two)).toBe(true);
+
+    rooms.fault = undefined;
+    expect(await adam.service.leave(ids(adam, two))).toEqual({ cancelled: 1, left: true });
+    expect((await dana.service.sync(ids(dana, two))).proposals[0].cancelled).toBe(true);
+  });
+
+  it('removes a vault with no room here, with nothing to cancel', async () => {
+    const adam = await makeDevice(rooms, now, two, 0, two.devices[0], { manifest: null });
+    expect(await adam.service.leave(ids(adam, two))).toEqual({ cancelled: 0, left: true });
+    expect(adam.records.has(two.id)).toBe(false);
+  });
+});

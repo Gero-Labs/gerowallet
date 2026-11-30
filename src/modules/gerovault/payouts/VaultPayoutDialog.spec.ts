@@ -119,7 +119,6 @@ describe('paying contributors from a vault', () => {
     expect(outputs.slice(0, 2).map(o => o.value.coins)).toEqual([10_000_000n, 20_500_000n]);
     expect(client.propose).toHaveBeenCalledWith(WALLET_ID, context.vaultId, expect.objectContaining({ memo: 'Guild payroll · November' }));
     expect(client.sync).not.toHaveBeenCalled();
-    await flushPromises();
-    expect(router.currentRoute.value.name).toBe(GEROVAULT_PROPOSAL_ROUTE);
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(GEROVAULT_PROPOSAL_ROUTE));
   });
 });

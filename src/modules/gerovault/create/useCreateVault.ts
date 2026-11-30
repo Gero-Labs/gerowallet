@@ -12,7 +12,7 @@ import { InviteClientError, type InviteAuth, type InviteClient, type InviteClien
 import { createPoller, pauseWhileHidden, type Poller } from '@/modules/gerovault/invites/poller';
 import { vaultKeysFromRaw } from '@/modules/gerovault/invites/rawKeys';
 import type { VaultPushEvent } from '@/modules/gerovault/invites/useVaultPush';
-import type { VaultChainReader, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
+import type { VaultChainReader, VaultIndexRow, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import {
   DEFAULT_TEMPLATE,
   EMPTY_COSIGNER,
@@ -458,9 +458,9 @@ export function useCreateVault(deps: CreateVaultDeps) {
         await unlockByInvitation(deps.invites, password);
         return;
       }
-      let records: readonly VaultRecord[];
+      let records: readonly VaultIndexRow[];
       try {
-        records = await deps.store.list(deps.walletId);
+        records = await deps.store.indexes(deps.walletId);
       } catch {
         unlockProblem.value = 'STORE_UNAVAILABLE';
         return;

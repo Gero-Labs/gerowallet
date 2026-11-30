@@ -49,6 +49,7 @@ describe('vault proposal handlers', () => {
       cancel: { walletId: 3, vaultId: 'v', proposalId: 'p' },
       markSubmitted: { walletId: 3, vaultId: 'v', proposalId: 'p' },
       announceDRepKey: { walletId: 3, vaultId: 'v' },
+      leave: { walletId: 3, vaultId: 'v' },
     });
   });
 

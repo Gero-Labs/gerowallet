@@ -32,7 +32,10 @@ function mountTab() {
     props: { record, walletId: 7, store },
     global: {
       plugins: [createTestVuetify()],
-      stubs: { RecoveryPackagePanel: { template: '<div data-test="recovery-panel" />' } },
+      stubs: {
+        RecoveryPackagePanel: { template: '<div data-test="recovery-panel" />' },
+        VaultRemoveDialog: { name: 'VaultRemoveDialog', props: ['isOpen', 'record', 'walletId', 'balance'], template: '<div data-test="remove-dialog" :data-open="String(isOpen)" />' },
+      },
       config: { globalProperties: mockGlobalProperties({ $t }) },
     },
   });
@@ -84,5 +87,12 @@ describe('the vault Settings tab', () => {
     const { wrapper } = mountTab();
     expect(wrapper.get('[data-test="vault-settings-settle"]').text()).toContain('gerovault.settings.settle.receivedValue');
     expect(wrapper.find('[data-test="recovery-panel"]').exists()).toBe(true);
+  });
+
+  it('opens Remove from this wallet from the Leave or wind down card (GV-90)', async () => {
+    const { wrapper } = mountTab();
+    expect(wrapper.get('[data-test="remove-dialog"]').attributes('data-open')).toBe('false');
+    await wrapper.get('[data-test="vault-settings-remove"]').trigger('click');
+    expect(wrapper.get('[data-test="remove-dialog"]').attributes('data-open')).toBe('true');
   });
 });

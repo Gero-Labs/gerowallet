@@ -61,7 +61,7 @@ import {
   type VaultScripts,
   type VaultWarning,
 } from '@/shared/gerovault';
-import type { VaultCandidateInput, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
+import type { VaultCandidateInput, VaultIndexRow, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 
 // -------------------------------------------------------------------------------------------------
 // 1. Name and threshold
@@ -135,12 +135,13 @@ export function templateProblem(choice: TemplateChoice): TemplateProblem | undef
  * recovery phrase is not seen (a later discovery scan fills `onChain`).
  */
 export function ownIndexHistory(
-  records: readonly Pick<VaultRecord, 'ownIndex' | 'status'>[],
+  records: readonly Pick<VaultIndexRow, 'ownIndex' | 'status'>[],
   invites: Pick<ParticipantIndexHistory, 'held' | 'released'> = { held: [], released: [] },
 ): ParticipantIndexHistory {
   return {
     onChain: [],
-    held: [...records.map(r => ({ index: r.ownIndex, kind: r.status === 'accepted' ? 'vault' as const : 'candidate' as const })), ...invites.held],
+    // A removed vault's index stays taken (GV-90): its keys are the removed vault's.
+    held: [...records.map(r => ({ index: r.ownIndex, kind: r.status === 'candidate' ? 'candidate' as const : 'vault' as const })), ...invites.held],
     released: [...invites.released],
   };
 }
@@ -150,7 +151,7 @@ export function ownIndexHistory(
  * are the indexes its invitation setups and joined invitations hold (`GEROVAULT_INVITE_HOLDS`).
  */
 export function allocateOwnIndex(
-  records: readonly Pick<VaultRecord, 'ownIndex' | 'status'>[],
+  records: readonly Pick<VaultIndexRow, 'ownIndex' | 'status'>[],
   invites?: Pick<ParticipantIndexHistory, 'held' | 'released'>,
 ): VaultIndexAllocation {
   return nextVaultIndex(ownIndexHistory(records, invites));
@@ -599,7 +600,7 @@ export async function saveCreatedVault(
   input: VaultCandidateInput,
   verifications: readonly CosignerVerification[],
 ): Promise<VaultRecord> {
-  const held = await store.list(walletId);
+  const held = await store.indexes(walletId);
   if (held.some(record => record.vaultId !== input.vaultId && record.ownIndex === input.ownIndex)) throw new IndexTakenError();
   try {
     await store.addCandidate(walletId, input);

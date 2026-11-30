@@ -21,6 +21,7 @@ import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
 import { createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
 import { InviteServiceError, createInviteService, type InviteService } from './inviteService';
+import type { VaultIndexRow } from '@/modules/gerovault/contracts';
 
 const NETWORK = 'cardano-preprod';
 const fixed = (label: string, n = 32) => blake2b(new TextEncoder().encode(`invite spec|${label}`), { dkLen: n });
@@ -77,7 +78,7 @@ const now = () => clock;
 let sync: FakeSync;
 let seed = 0;
 
-function device(name: string, walletIds: number[]): Device {
+function device(name: string, walletIds: number[], vaultIndexes: readonly VaultIndexRow[] = []): Device {
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
   const wallets: Record<number, Wallet> = Object.fromEntries(walletIds.map(id => [id, wallet(id)]));
@@ -101,7 +102,7 @@ function device(name: string, walletIds: number[]): Device {
       backedUp: async id => d.backedUp.has(id),
       contactCredentials: async () => new Set([credentialOf('Adam')]),
     },
-    vaultIndexes: async () => [],
+    vaultIndexes: async () => vaultIndexes,
     resolveHandle: async () => null,
     random: n => fixed(`${name} random ${++seed}`, n),
     now,
@@ -130,6 +131,19 @@ async function code(p: Promise<unknown>): Promise<string> {
 beforeEach(() => {
   clock = 1_790_000_000_000;
   sync = new FakeSync(now);
+});
+
+describe('index allocation and removed vaults (GV-90)', () => {
+  it('never joins an invitation at the index of a vault removed from the wallet', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2], [{ vaultId: 'ab'.repeat(32), ownIndex: 1, status: 'removed' }]);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana'), label: 'Dana' });
+    const { invites } = await dana.service.refreshInvites();
+    const joined = await dana.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' });
+    expect(joined.join?.ownIndex).toBe(2);
+  });
 });
 
 describe('remote invitation, end to end', () => {

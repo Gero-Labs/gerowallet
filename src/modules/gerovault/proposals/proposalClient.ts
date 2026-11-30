@@ -10,10 +10,10 @@ import { inject, type InjectionKey } from 'vue';
 import { Messaging } from '@/chrome/messaging';
 import type { VaultProposalMessage } from '@/chrome/vaultProposalMessages';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import type { ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
+import type { LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 
-export type { ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
+export type { LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
 
 /**
  * A background code (`ProposalErrorCode`), a code of the wallet's signing flow (`wrong-password`,
@@ -64,6 +64,8 @@ export interface ProposalClient {
   markSubmitted(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
   /** Posts this owner's stored DRep key announcement to the vault's room, for the co-owners' devices. */
   announceDRepKey(walletId: number, vaultId: string): Promise<{ readonly posted: true }>;
+  /** Removes the vault from this wallet (GV-90): this owner's proposals cancelled, the room left, a tombstone kept. */
+  leave(walletId: number, vaultId: string): Promise<LeaveResult>;
 }
 
 export function createProposalClient(send: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request)): ProposalClient {
@@ -93,6 +95,7 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     cancel: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_CANCEL', { walletId, vaultId, proposalId }),
     markSubmitted: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_SUBMITTED', { walletId, vaultId, proposalId }),
     announceDRepKey: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ANNOUNCE_DREP_KEY', { walletId, vaultId }),
+    leave: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_LEAVE', { walletId, vaultId }),
   };
 }
 

@@ -267,4 +267,69 @@ describe('vault store', () => {
       expect(await refusal(vaultStore.update(wallet, id, { notifications } as never))).toBe('INVALID_INPUT');
     }
   });
+
+  describe('removing a vault (GV-90)', () => {
+    it('keeps only a tombstone: the scripts\u2019 hashes, the index and the role', async () => {
+      const wallet = walletId();
+      const added = await vaultStore.addCandidate(wallet, candidate({ manifest: encodeManifest(manifest) }));
+      await vaultStore.accept(wallet, id);
+      vi.spyOn(Date, 'now').mockReturnValue(1_800_000_500_000);
+      const tombstone = await vaultStore.remove(wallet, id);
+      expect(tombstone).toEqual({
+        recordVersion: 1,
+        kind: 'native',
+        vaultId: id,
+        network: 'preprod',
+        status: 'removed',
+        paymentScriptHash: vault.payment.hash,
+        stakeScriptHash: vault.stake.hash,
+        ownIndex: 1,
+        ownRole: 'owner',
+        removedFrom: 'accepted',
+        createdAt: added.createdAt,
+        removedAt: 1_800_000_500_000,
+      });
+      expect(await vaultStore.removed(wallet)).toEqual([tombstone]);
+      // Removing it again answers the same tombstone.
+      expect(await vaultStore.remove(wallet, id)).toEqual(tombstone);
+    });
+
+    it('never lists or gets a removed vault, and changes nothing of it', async () => {
+      const wallet = walletId();
+      await vaultStore.addCandidate(wallet, candidate());
+      await vaultStore.remove(wallet, id);
+      expect(await vaultStore.list(wallet)).toEqual([]);
+      expect(await vaultStore.get(wallet, id)).toBeUndefined();
+      expect(await refusal(vaultStore.update(wallet, id, { name: 'Back' }))).toBe('NOT_FOUND');
+      expect(await refusal(vaultStore.accept(wallet, id))).toBe('NOT_FOUND');
+      expect(await refusal(vaultStore.remove(wallet, other.id))).toBe('NOT_FOUND');
+    });
+
+    it('keeps a removed vault\u2019s index among the wallet\u2019s indexes', async () => {
+      const wallet = walletId();
+      await vaultStore.addCandidate(wallet, candidate());
+      await vaultStore.addCandidate(wallet, candidate({
+        vaultId: other.id,
+        paymentScriptCbor: other.vault.payment.cbor,
+        stakeScriptCbor: other.vault.stake.cbor,
+        participants: people.slice(1, 4).map((p, i) => ({ role: 'owner', vaultKeys: p.vaultKeys, self: i === 0 })),
+        ownIndex: 2,
+      }));
+      await vaultStore.remove(wallet, id);
+      expect(await vaultStore.indexes(wallet)).toEqual([
+        { vaultId: id, ownIndex: 1, status: 'removed' },
+        { vaultId: other.id, ownIndex: 2, status: 'candidate' },
+      ]);
+    });
+
+    it('takes the vault back as a new one: the full record replaces the tombstone', async () => {
+      const wallet = walletId();
+      await vaultStore.addCandidate(wallet, candidate());
+      await vaultStore.remove(wallet, id);
+      const back = await vaultStore.addCandidate(wallet, candidate({ origin: 'restored', name: 'Restored' }));
+      expect(back).toMatchObject({ status: 'candidate', origin: 'restored', name: 'Restored' });
+      expect(await vaultStore.get(wallet, id)).toEqual(back);
+      expect(await vaultStore.removed(wallet)).toEqual([]);
+    });
+  });
 });
