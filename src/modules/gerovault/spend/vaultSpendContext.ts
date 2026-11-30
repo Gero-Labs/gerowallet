@@ -29,6 +29,8 @@ export interface VaultSpendParticipant {
   readonly stakeKeyHash: string;
   /** The raw Ed25519 payment public key, 32 bytes of lowercase hex. */
   readonly paymentKey: string;
+  /** The raw Ed25519 stake public key, 32 bytes of lowercase hex. */
+  readonly stakeKey: string;
   /** A claim from whoever named the participant. Show it only through `displayLabel`. */
   readonly label?: string;
   readonly self: boolean;
@@ -43,6 +45,8 @@ export interface VaultSpendContext {
   /** The payment script, as the transaction's witness set carries it. */
   readonly paymentScript: Cardano.NativeScript;
   readonly paymentScriptHash: string;
+  /** The stake script, as the witness set carries it when a transaction acts on the vault's stake credential. */
+  readonly stakeScript: Cardano.NativeScript;
   readonly stakeScriptHash: string;
   readonly template: ParsedVaultScript;
   /** Signatures the owners' branch needs. */
@@ -98,11 +102,13 @@ export async function spendContextOf(record: VaultRecord): Promise<VaultSpendCon
   const participants: VaultSpendParticipant[] = [];
   for (const stored of record.participants) {
     let paymentKey: string;
+    let stakeKey: string;
     try {
       const keys = parseVaultPublicKeys(stored.vaultKeys);
       const hashes = await vaultKeyHashes(keys);
       if (hashes.payment !== stored.credential || hashes.stake !== stored.stakeKeyHash) throw new Error('hash');
       paymentKey = keys.payment;
+      stakeKey = keys.stake;
     } catch {
       return spendError('VAULT_INVALID', 'A participant\'s keys do not give their stored hashes');
     }
@@ -111,6 +117,7 @@ export async function spendContextOf(record: VaultRecord): Promise<VaultSpendCon
       credential: stored.credential,
       stakeKeyHash: stored.stakeKeyHash,
       paymentKey,
+      stakeKey,
       ...(stored.label !== undefined ? { label: stored.label } : {}),
       self: stored.self === true,
     }));
@@ -134,6 +141,7 @@ export async function spendContextOf(record: VaultRecord): Promise<VaultSpendCon
     ...(record.name !== undefined ? { name: record.name } : {}),
     paymentScript: payment.script.script,
     paymentScriptHash: payment.script.hash,
+    stakeScript: stake.script.script,
     stakeScriptHash: stake.script.hash,
     template: payment.parsed,
     threshold: payment.parsed.threshold,

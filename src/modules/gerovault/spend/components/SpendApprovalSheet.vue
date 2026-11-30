@@ -43,6 +43,24 @@
           </dd>
         </div>
 
+        <!-- The vault's own staking (GV-17, GV-31): each certificate in body order, with its pool and deposit. -->
+        <div v-for="(certificate, i) in review.stake.certificates" :key="`stake-${i}`" class="approval-sheet__row approval-sheet__row--stack" data-test="sheet-stake">
+          <dt class="t-body">{{ $t(stakeKey(certificate)) }}</dt>
+          <dd class="approval-sheet__destination">
+            <span v-if="'pool' in certificate" class="g-mono t-caption approval-sheet__pool" data-test="sheet-stake-pool">{{ certificate.pool.poolId }}</span>
+            <span v-if="'deposit' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-deposit">
+              {{ $t('gerovault.spend.sheet.stake.deposit', { amount: adaText(certificate.deposit.lovelace) }) }}
+            </span>
+            <span v-if="'refund' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-refund">
+              {{ $t('gerovault.spend.sheet.stake.refund', { amount: adaText(certificate.refund.lovelace) }) }}
+            </span>
+          </dd>
+        </div>
+        <div v-if="review.stake.withdrawnLovelace > 0n" class="approval-sheet__row" data-test="sheet-rewards">
+          <dt class="t-body">{{ $t('gerovault.spend.sheet.stake.rewards') }}</dt>
+          <dd class="t-body g-num approval-sheet__value">{{ $t('gerovault.spend.ada', { amount: adaText(review.stake.withdrawnLovelace) }) }}</dd>
+        </div>
+
         <div class="approval-sheet__row">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.fee') }}</dt>
           <dd class="t-body g-num approval-sheet__value">{{ $t('gerovault.spend.ada', { amount: adaText(review.fee) }) }}</dd>
@@ -98,6 +116,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import type { CertificateView } from '@/shared/gerovault/decode';
 import GNote from '@/shared/components/GNote.vue';
 import { displayLabel, type VaultNetwork } from '@/shared/gerovault';
 import type { ReviewOutput, SpendReview, SpendWarning } from '../review';
@@ -132,6 +151,15 @@ const slotText = (slot: number): string => {
   return ms === undefined ? String(slot) : new Date(ms).toLocaleString();
 };
 const expiresText = computed(() => (props.review.status === 'ready' ? slotText(props.review.invalidHereafter) : ''));
+
+/** The sheet's line for one staking certificate of the vault. */
+const STAKE_KEYS: Readonly<Record<CertificateView['kind'], string>> = {
+  stake_registration: 'gerovault.spend.sheet.stake.register',
+  stake_registration_delegation: 'gerovault.spend.sheet.stake.registerDelegate',
+  stake_delegation: 'gerovault.spend.sheet.stake.delegate',
+  stake_deregistration: 'gerovault.spend.sheet.stake.deregister',
+};
+const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificate.kind];
 </script>
 
 <style scoped>
@@ -204,6 +232,10 @@ const expiresText = computed(() => (props.review.status === 'ready' ? slotText(p
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
+}
+.approval-sheet__pool {
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 .approval-sheet__value {
   color: var(--g-text-1);
