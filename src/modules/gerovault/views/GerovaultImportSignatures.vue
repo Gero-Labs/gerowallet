@@ -196,10 +196,25 @@ const importResults = ref<{ tone: 'ok' | 'refused'; text: string }[]>([]);
 async function refreshReview(): Promise<void> {
   const current = ready.value;
   const active = session.value;
-  review.value = current && active
-    ? await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults })
-    : null;
+  if (!current || !active) {
+    review.value = null;
+    return;
+  }
+  const next = await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults });
+  // Kept only while the session still holds the transaction it describes.
+  if (session.value?.bundle.txId === active.bundle.txId) review.value = next;
 }
+
+/** The sheet on screen describes the transaction the session would sign or submit. */
+const reviewMatches = (): boolean => !!review.value && review.value.status === 'ready' && review.value.txId === session.value?.bundle.txId;
+
+// This kept-alive page's session can change while it is away (another spend or a revoke built for
+// the same vault): the sheet is computed again for the new transaction, and nothing older is shown.
+watch(() => session.value?.bundle.txId, (next, previous) => {
+  if (next === previous) return;
+  if (review.value && review.value.txId !== next) review.value = null;
+  void refreshReview();
+});
 
 function takeFiles(event: Event): File[] {
   const input = event.target as HTMLInputElement;
@@ -238,7 +253,8 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     const key = sessionKey.value;
     const current = ready.value;
     const active = session.value;
-    if (!key || !current || !active || signing.value || review.value?.status !== 'ready') return;
+    // Signs only the transaction the sheet on screen describes.
+    if (!key || !current || !active || signing.value || !reviewMatches()) return;
     signing.value = true;
     signError.value = null;
     try {
@@ -276,7 +292,7 @@ async function addWitnessFiles(event: Event): Promise<void> {
   const key = sessionKey.value;
   const current = ready.value;
   const files = takeFiles(event);
-  if (!key || !current || files.length === 0 || review.value?.status !== 'ready') return;
+  if (!key || !current || files.length === 0 || !reviewMatches()) return;
   const results: { tone: 'ok' | 'refused'; text: string }[] = [];
   for (const file of files) {
     const active = spendSession(key);
@@ -310,7 +326,7 @@ async function submit(): Promise<void> {
   try {
     // The sheet is computed again first: an expired proposal is not submitted.
     await refreshReview();
-    if (review.value?.status !== 'ready') return;
+    if (!reviewMatches()) return;
     const txCbor = assembleTransaction(active.bundle, current.context, active.collection);
     const txId = await current.reader.submit(txCbor);
     updateSpendSession(key, { submittedTxId: txId || active.bundle.txId });

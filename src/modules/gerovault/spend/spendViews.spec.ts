@@ -17,7 +17,10 @@ import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_SPEND_ROUTE, GEROVAULT_VAU
 import GerovaultSpend from '@/modules/gerovault/views/GerovaultSpend.vue';
 import GerovaultImportSignatures from '@/modules/gerovault/views/GerovaultImportSignatures.vue';
 import { VAULT_CHAIN_READER_KEY } from './chainReader';
-import { clearSpendSession, spendSession, spendSessionKey } from './spendSession';
+import { clearSpendSession, spendSession, spendSessionKey, startSpendSession } from './spendSession';
+import { buildVaultSpend } from './buildSpend';
+import { createUnsignedBundle } from './bundle';
+import { spendContextOf } from './vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
 
 const files = vi.hoisted(() => ({ saved: [] as { name: string; text: string }[] }));
@@ -190,6 +193,36 @@ describe('GeroVault spend screens', () => {
     expect(reader.submit).toHaveBeenCalledTimes(1);
     expect(submitted).toHaveLength(1);
     expect(collect.get('[data-test="submitted"]').text()).toContain(proposerSession!.bundle.txId);
+  });
+
+  it('shows and signs only the transaction the session holds, when another replaces it while the screen is open', async () => {
+    const context = await spendContextOf(records[0]);
+    const build = async (payee: string) => createUnsignedBundle(context, await buildVaultSpend({
+      context,
+      utxos: await reader.utxos(context.baseAddress),
+      recipients: [{ address: payee, lovelace: 5_000_000n }],
+      protocolParameters: TEST_PARAMS,
+      currentSlot: TIP,
+    }), reader.txCbor);
+    const first = await build(payeeAddress());
+    const second = await build(payeeAddress('b2'));
+    const key = spendSessionKey(10, records[0].vaultId);
+    const addresses = (page: VueWrapper) => page.get('[data-test="approval-sheet"]').findAll('[data-test="chunked-address"]').map(a => a.text().replace(/\s+/g, ''));
+
+    startSpendSession(key, first);
+    const page = await openAs(0, `/vaults/${records[0].vaultId}/import-signatures`);
+    expect(addresses(page)).toContain(payeeAddress());
+
+    // Another transaction takes the session (a new spend or a revoke built elsewhere): the sheet follows it.
+    startSpendSession(key, second);
+    await settle();
+    expect(addresses(page)).toContain(payeeAddress('b2'));
+    expect(addresses(page)).not.toContain(payeeAddress());
+    await signWith(page, 'right');
+    const signed = spendSession(key);
+    expect(signed?.bundle.txId).toBe(second.txId);
+    expect(signed?.collection.txId).toBe(second.txId);
+    expect(signed?.collection.signatures).toHaveLength(1);
   });
 
   it('refuses a file that is not a vault transaction', async () => {
