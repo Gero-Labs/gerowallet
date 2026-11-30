@@ -508,6 +508,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       p.held = [];
       log(`proposal refused: ${refusal.code}`);
     }
+    // The outcome (the bundle written above, or the refusal) is saved before the chunks it came from
+    // are deleted: a worker stopped in between must never wake to a proposal that still waits for
+    // chunks it no longer has, whose frames the cursor has already passed (review finding).
+    await save(p);
     await records.removeChunks(p.vaultId, p.proposalId);
     p.chunksHeld = [];
     if (p.complete) await drain(t, p, events);
@@ -698,6 +702,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           }
           p.outbox.shift();
           delete p.sendError;
+          // Saved as soon as gero-sync took it: a worker stopped mid-upload resumes from the next
+          // frame instead of posting taken ones again (a chunk posted twice counts twice toward the
+          // room's per-proposal limit). Review finding.
+          await save(p);
         }
       } finally {
         if (p.outbox.length !== stored.outbox.length || p.sendError !== stored.sendError) await save(p);
