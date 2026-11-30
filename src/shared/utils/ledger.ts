@@ -205,22 +205,24 @@ export default {
       if (this._btConnecting) return this._btConnecting;
       this._btConnecting = (async (): Promise<Transport> => {
         console.log('[LEDGER-BT] Creating new Bluetooth transport...');
+        let transport: Transport;
         try {
-          const transport: Transport = await BluetoothTransport.create(12e3);
+          transport = await BluetoothTransport.create(12e3);
           console.log('[LEDGER-BT] Bluetooth transport created successfully:', transport);
-          await this.stepAsideForNewer(transport, 'WebBLE');
-
-          transport.on('disconnect', () => {
-            console.log('[LEDGER-BT] Bluetooth transport disconnected');
-            if (this._transport === transport) this.setActiveTransport(null, null);
-          });
-
-          this.setActiveTransport(transport, 'WebBLE');
-          return transport;
         } catch (error) {
           console.error('[LEDGER-BT] Bluetooth transport creation failed:', error);
           throw error;
         }
+        // Outside the try: stepping aside for a newer connection is not a failed connect.
+        await this.stepAsideForNewer(transport, 'WebBLE');
+
+        transport.on('disconnect', () => {
+          console.log('[LEDGER-BT] Bluetooth transport disconnected');
+          if (this._transport === transport) this.setActiveTransport(null, null);
+        });
+
+        this.setActiveTransport(transport, 'WebBLE');
+        return transport;
       })().finally(() => {
         this._btConnecting = null;
       });
@@ -260,6 +262,7 @@ export default {
    */
   async stepAsideForNewer(transport: Transport, type: 'WebUSB' | 'WebBLE'): Promise<void> {
     if (!this._transport || this._transportType === type) return;
+    debugLog(`Ledger: a ${type} connect landed after a newer ${this._transportType} connection; closing it`);
     await transport.close().catch((e: unknown) => debugLog('Ledger: closing a superseded transport failed', e));
     throw new Error(LEDGER_TRANSPORT_SUPERSEDED);
   },
