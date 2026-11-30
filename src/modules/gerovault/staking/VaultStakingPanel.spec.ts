@@ -8,7 +8,7 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
-import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { clearSpendSession, spendSession, spendSessionKey } from '@/modules/gerovault/spend/spendSession';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, testOwner, testReader, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
@@ -60,6 +60,7 @@ async function mountPanel(account: unknown) {
     routes: [
       { path: '/', component: { render: () => null } },
       { path: '/vaults/:vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: { render: () => null } },
+      { path: '/vaults/:vaultId/governance', name: GEROVAULT_TAB_ROUTES.governance, component: { render: () => null } },
     ],
   });
   await router.push('/');

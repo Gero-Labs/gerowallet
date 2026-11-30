@@ -1,10 +1,11 @@
 /**
  * Proposing a staking action of the vault itself (GV-17, GV-31): register its stake script and
  * delegate to a pool, move the delegation, withdraw its rewards, or stop staking and get the
- * deposit back. Each is a vault transaction like a spend: the vault's own UTxOs pay the fee (and
+ * deposit back. And, as its own proposal, delegating the vault's vote (GV-92): to a DRep, Always
+ * abstain or No confidence, with the registration when the vault is not registered yet. Each is a vault transaction like a spend: the vault's own UTxOs pay the fee (and
  * the deposit), change goes back to the vault's full address, and the threshold of owners signs.
  *
- * Every certificate is in its Conway form, which states its deposit (tags 11, 2 and 8), so the
+ * Every certificate is in its Conway form, which states its deposit (tags 11, 2, 8, 9 and 12), so the
  * approval sheet shows the amount from the body itself. Each acts on the vault's stake script, so
  * each owner signs with their stake key too, and the stake script goes in the witness set
  * (`stakeWitness.ts`); the fee is sized for that witness set.
@@ -23,6 +24,7 @@ import {
 } from '@cardano-sdk/input-selection';
 import { computeMinimumCoinQuantity, computeSelectionLimit, minFee, tokenBundleSizeExceedsLimit } from '@cardano-sdk/tx-construction';
 import { HexBlob } from '@cardano-sdk/util';
+import { parseDRepId } from '@/shared/utils/drepId';
 import { estimatedWitness, FEE_PADDING_BYTES, normalizedUtxo, vaultUtxos, type BuiltSpend, type SpendProtocolParameters } from './buildSpend';
 import { DEFAULT_VALIDITY_SLOTS, MAX_VALIDITY_SLOTS, NATIVE_FEE_MAX_LOVELACE } from './constants';
 import { spendError, VaultSpendError } from './errors';
@@ -37,7 +39,11 @@ export type VaultStakeAction =
   /** Withdraw the whole reward balance into the vault. */
   | { readonly kind: 'withdraw'; readonly rewardsLovelace: bigint }
   /** Withdraw the whole reward balance and deregister, getting back the deposit paid. */
-  | { readonly kind: 'deregister'; readonly depositLovelace: bigint; readonly rewardsLovelace: bigint };
+  | { readonly kind: 'deregister'; readonly depositLovelace: bigint; readonly rewardsLovelace: bigint }
+  /** Delegate the vote of a registered vault: a DRep id, or `drep_always_abstain` / `drep_always_no_confidence`. */
+  | { readonly kind: 'vote_delegate'; readonly drep: string }
+  /** Register the vault and delegate its vote, in one certificate (an unregistered vault). */
+  | { readonly kind: 'register_vote'; readonly drep: string; readonly depositLovelace: bigint };
 
 export interface BuildStakeInput {
   readonly context: VaultSpendContext;
@@ -70,6 +76,23 @@ export function readPoolId(text: string): Cardano.PoolId {
   } catch {
     return spendError('INVALID_STAKE_ACTION', 'Not a pool id', 'pool');
   }
+}
+
+/**
+ * A vote delegate as typed: one of the two predefined options, or a DRep id (CIP-129, or CIP-105
+ * `drep1` / `drep_vkh1` / `drep_script1`). Raw hex is refused: it does not say whether it is a key
+ * or a script. Throws `INVALID_STAKE_ACTION` with `drep` as the detail.
+ */
+export function readDRep(text: string): Cardano.DelegateRepresentative {
+  const parsed = parseDRepId(typeof text === 'string' ? text.trim() : '');
+  if (!parsed || parsed.form === 'hex') return spendError('INVALID_STAKE_ACTION', 'Not a DRep id', 'drep');
+  if (parsed.form === 'keyword') {
+    return parsed.credentialHex === 'drep_always_abstain' ? { __typename: 'AlwaysAbstain' } : { __typename: 'AlwaysNoConfidence' };
+  }
+  return {
+    type: parsed.credentialType === 'scriptHash' ? Cardano.CredentialType.ScriptHash : Cardano.CredentialType.KeyHash,
+    hash: Hash28ByteBase16(parsed.credentialHex),
+  };
 }
 
 const positive = (value: unknown, field: string): bigint => {
@@ -117,6 +140,20 @@ function stakeParts(action: VaultStakeAction, context: VaultSpendContext): Stake
         certificates: [{ __typename: Cardano.CertificateType.Unregistration, stakeCredential, deposit }],
         withdrawals: withdraw(rewards),
         coin: { deposit: 0n, reclaimDeposit: deposit, withdrawals: rewards },
+      };
+    }
+    case 'vote_delegate':
+      return {
+        certificates: [{ __typename: Cardano.CertificateType.VoteDelegation, stakeCredential, dRep: readDRep(action.drep) }],
+        withdrawals: [],
+        coin: { deposit: 0n, reclaimDeposit: 0n, withdrawals: 0n },
+      };
+    case 'register_vote': {
+      const deposit = positive(action.depositLovelace, 'deposit');
+      return {
+        certificates: [{ __typename: Cardano.CertificateType.VoteRegistrationDelegation, stakeCredential, dRep: readDRep(action.drep), deposit }],
+        withdrawals: [],
+        coin: { deposit, reclaimDeposit: 0n, withdrawals: 0n },
       };
     }
     default:

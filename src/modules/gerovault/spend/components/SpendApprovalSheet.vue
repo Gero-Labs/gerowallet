@@ -48,6 +48,11 @@
           <dt class="t-body">{{ $t(stakeKey(certificate)) }}</dt>
           <dd class="approval-sheet__destination">
             <span v-if="'pool' in certificate" class="g-mono t-caption approval-sheet__pool" data-test="sheet-stake-pool">{{ certificate.pool.poolId }}</span>
+            <span v-if="'drep' in certificate" :class="certificate.drep.kind === 'key' || certificate.drep.kind === 'script' ? 'g-mono t-caption approval-sheet__pool' : 't-body approval-sheet__value'" data-test="sheet-stake-drep">
+              {{ certificate.drep.kind === 'always_abstain'
+                ? $t('governance.status.abstaining.title')
+                : certificate.drep.kind === 'always_no_confidence' ? $t('governance.status.noConfidence.title') : certificate.drep.drepId }}
+            </span>
             <span v-if="'deposit' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-deposit">
               {{ $t('gerovault.spend.sheet.stake.deposit', { amount: adaText(certificate.deposit.lovelace) }) }}
             </span>
@@ -158,6 +163,8 @@ const STAKE_KEYS: Readonly<Record<CertificateView['kind'], string>> = {
   stake_registration_delegation: 'gerovault.spend.sheet.stake.registerDelegate',
   stake_delegation: 'gerovault.spend.sheet.stake.delegate',
   stake_deregistration: 'gerovault.spend.sheet.stake.deregister',
+  vote_delegation: 'gerovault.spend.sheet.stake.vote',
+  vote_registration_delegation: 'gerovault.spend.sheet.stake.registerVote',
 };
 const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificate.kind];
 </script>

@@ -1,4 +1,5 @@
 import { Cardano } from '@cardano-sdk/core';
+import { bech32 } from 'bech32';
 import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { decodeCredential, decodeHash28, type CredentialView } from './address';
 import { readArray, readSet, readUint, type Bytes } from './cbor';
@@ -8,7 +9,9 @@ import { FieldRefusal, type RefusalCode } from './refusals';
 /**
  * Certificates (body key 4). Rendered: stake registration, stake pool delegation, the two
  * together, and deregistration, in their Shelley and Conway encodings, each with the deposit it
- * pays or the refund it returns. Every other tag refuses by name. Tags are the Conway CDDL's
+ * pays or the refund it returns; and vote delegation, alone or with the registration (GV-92).
+ * Pool and vote delegation in one certificate (tags 10 and 13) stay refused: they are separate
+ * actions, each its own proposal. Every other tag refuses by name. Tags are the Conway CDDL's
  * (the SDK's internal `CertificateKind` uses the same numbers, which is not exported).
  *
  * Deposits: a Conway certificate states its amount; a Shelley one does not, and pays (or
@@ -29,11 +32,19 @@ export interface PoolView {
   keyHash: string;
 }
 
+/** Who a vote delegation names: a DRep by its credential, or one of the two predefined options. */
+export type DRepView =
+  | { kind: 'key' | 'script'; hash: string; drepId: string }
+  | { kind: 'always_abstain' }
+  | { kind: 'always_no_confidence' };
+
 export type CertificateView =
   | { kind: 'stake_registration'; form: 'shelley' | 'conway'; credential: CredentialView; deposit: DepositView }
   | { kind: 'stake_deregistration'; form: 'shelley' | 'conway'; credential: CredentialView; refund: DepositView }
   | { kind: 'stake_delegation'; credential: CredentialView; pool: PoolView }
-  | { kind: 'stake_registration_delegation'; credential: CredentialView; pool: PoolView; deposit: DepositView };
+  | { kind: 'stake_registration_delegation'; credential: CredentialView; pool: PoolView; deposit: DepositView }
+  | { kind: 'vote_delegation'; credential: CredentialView; drep: DRepView }
+  | { kind: 'vote_registration_delegation'; credential: CredentialView; drep: DRepView; deposit: DepositView };
 
 /** Certificate tags of the Conway CDDL. */
 export const Kind = {
@@ -62,9 +73,7 @@ export const Kind = {
 const REFUSED_TAGS: ReadonlyMap<number, RefusalCode> = new Map<number, RefusalCode>([
   [Kind.PoolRegistration, 'certificate_pool_unsupported'],
   [Kind.PoolRetirement, 'certificate_pool_unsupported'],
-  [Kind.VoteDelegation, 'certificate_vote_delegation_unsupported'],
   [Kind.StakeVoteDelegation, 'certificate_vote_delegation_unsupported'],
-  [Kind.VoteRegistrationDelegation, 'certificate_vote_delegation_unsupported'],
   [Kind.StakeVoteRegistrationDelegation, 'certificate_vote_delegation_unsupported'],
   [Kind.AuthCommitteeHot, 'certificate_governance_unsupported'],
   [Kind.ResignCommitteeCold, 'certificate_governance_unsupported'],
@@ -84,6 +93,8 @@ export const RENDERED_CERTIFICATE_TAGS: readonly number[] = [
   Kind.Registration,
   Kind.Unregistration,
   Kind.StakeRegistrationDelegation,
+  Kind.VoteDelegation,
+  Kind.VoteRegistrationDelegation,
 ];
 
 /** The code a certificate tag refuses with, or null when it is rendered. */
@@ -95,6 +106,25 @@ export function certificateTagRefusal(tag: number): RefusalCode | null {
 function pool(item: Bytes, path: string): PoolView {
   const keyHash = decodeHash28(item, path);
   return { keyHash, poolId: String(Cardano.PoolId.fromKeyHash(Ed25519KeyHashHex(keyHash))) };
+}
+
+/** CIP-129 header bytes of a DRep id: key hash 0x22, script hash 0x23. */
+const DREP_HEADER = { key: 0x22, script: 0x23 } as const;
+
+/** The `drep` field: [0, key hash] / [1, script hash] / [2] always abstain / [3] always no confidence. */
+function drep(item: Bytes, path: string): DRepView {
+  const parts = readArray(item, path);
+  if (parts.length === 0) throw new FieldRefusal('field_malformed', path, 'drep');
+  const tag = readUint(parts[0], path);
+  if (tag === 0n || tag === 1n) {
+    if (parts.length !== 2) throw new FieldRefusal('field_malformed', path, 'drep');
+    const kind = tag === 0n ? 'key' : 'script';
+    const hash = decodeHash28(parts[1], path);
+    const bytes = [DREP_HEADER[kind], ...(hash.match(/../g) ?? []).map(byte => parseInt(byte, 16))];
+    return { kind, hash, drepId: bech32.encode('drep', bech32.toWords(bytes), 1023) };
+  }
+  if ((tag === 2n || tag === 3n) && parts.length === 1) return { kind: tag === 2n ? 'always_abstain' : 'always_no_confidence' };
+  throw new FieldRefusal('field_malformed', path, 'drep');
 }
 
 function protocolDeposit(ctx: DecodeContext, path: string): DepositView {
@@ -138,6 +168,17 @@ export function decodeCertificate(item: Bytes, path: string, ctx: DecodeContext)
         pool: pool(parts[2], `${path}.pool`),
         deposit: { lovelace: readUint(parts[3], path), source: 'body' },
       };
+    case Kind.VoteDelegation:
+      arity(parts, 3, path);
+      return { kind: 'vote_delegation', credential: credential(), drep: drep(parts[2], `${path}.drep`) };
+    case Kind.VoteRegistrationDelegation:
+      arity(parts, 4, path);
+      return {
+        kind: 'vote_registration_delegation',
+        credential: credential(),
+        drep: drep(parts[2], `${path}.drep`),
+        deposit: { lovelace: readUint(parts[3], path), source: 'body' },
+      };
     default:
       throw new FieldRefusal('certificate_unknown', path, `tag_${tag}`);
   }
@@ -170,7 +211,7 @@ export function certificateDeposits(certificates: readonly CertificateView[]): {
   let paid = 0n;
   let refunded = 0n;
   for (const cert of certificates) {
-    if (cert.kind === 'stake_registration' || cert.kind === 'stake_registration_delegation') paid += cert.deposit.lovelace;
+    if (cert.kind === 'stake_registration' || cert.kind === 'stake_registration_delegation' || cert.kind === 'vote_registration_delegation') paid += cert.deposit.lovelace;
     if (cert.kind === 'stake_deregistration') refunded += cert.refund.lovelace;
   }
   return { paid, refunded };

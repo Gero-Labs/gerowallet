@@ -15,6 +15,12 @@
     :balance-lovelace="view.chain.balance.value?.lovelace"
   />
 
+  <!-- Governance: the vault's vote delegate (GV-92). -->
+  <VaultGovernancePanel
+    v-else-if="tab === 'governance' && record && view && record.status === 'accepted'"
+    :vault-id="record.vaultId"
+  />
+
   <!-- History: transactions that touched the vault address, from the chain reader. -->
   <VaultHistoryList
     v-else-if="tab === 'history' && record && view"
@@ -74,12 +80,14 @@ import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyP
 import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
 import RecoveryPackagePanel from '@/modules/gerovault/recovery/RecoveryPackagePanel.vue';
 import VaultStakingPanel from '@/modules/gerovault/staking/VaultStakingPanel.vue';
+import VaultGovernancePanel from '@/modules/gerovault/staking/VaultGovernancePanel.vue';
 
 defineOptions({ name: 'GerovaultTabPanel' });
 
 const TAB_EMPTY: Readonly<Record<GerovaultTab, { icon: string; messageKey: string }>> = {
   proposals: { icon: 'mdi-file-sign', messageKey: 'gerovault.tabEmpty.proposals' },
   staking: { icon: 'mdi-sprout-outline', messageKey: 'gerovault.tabEmpty.staking' },
+  governance: { icon: 'mdi-vote-outline', messageKey: 'gerovault.tabEmpty.governance' },
   policy: { icon: 'mdi-account-group-outline', messageKey: 'gerovault.tabEmpty.policy' },
   history: { icon: 'mdi-history', messageKey: 'gerovault.tabEmpty.history' },
   settings: { icon: 'mdi-cog-outline', messageKey: 'gerovault.tabEmpty.settings' },

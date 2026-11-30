@@ -42,7 +42,7 @@ export function stakingOptions(account: VaultStakeAccount): StakingOptions {
 export function stakeActionFor(
   kind: VaultStakeAction['kind'],
   account: VaultStakeAccount,
-  { poolId, depositLovelace }: { poolId?: string; depositLovelace: bigint },
+  { poolId, drep, depositLovelace }: { poolId?: string; drep?: string; depositLovelace: bigint },
 ): VaultStakeAction {
   switch (kind) {
     case 'register_delegate':
@@ -53,5 +53,17 @@ export function stakeActionFor(
       return { kind, rewardsLovelace: account.rewardsLovelace };
     case 'deregister':
       return { kind, depositLovelace, rewardsLovelace: account.rewardsLovelace };
+    case 'vote_delegate':
+      return { kind, drep: drep ?? '' };
+    case 'register_vote':
+      return { kind, drep: drep ?? '', depositLovelace };
   }
+}
+
+/**
+ * The proposal that sets the vault's vote delegate (GV-92): a vote delegation for a registered
+ * vault, with the registration (and its deposit) for one that is not.
+ */
+export function voteActionFor(account: VaultStakeAccount, drep: string, depositLovelace: bigint): VaultStakeAction {
+  return account.registered ? { kind: 'vote_delegate', drep } : { kind: 'register_vote', drep, depositLovelace };
 }
