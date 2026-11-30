@@ -83,23 +83,43 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   });
 
   let generation = 0;
+  /** Transactions this page found on chain for the current vault: never asked about again. */
+  let found = new Set<string>();
+  /** One lookup at a time: a block, a push and the timer asking together make one request. */
+  let lookingUp = false;
 
-  /** Which of the proposals' transactions the chain holds: one batched lookup, kept only when the bytes hash to the id. */
+  /**
+   * Which of the proposals' transactions the chain holds, kept only when the bytes hash to the id.
+   * Asked only where the answer can change what is shown (review finding: a lookup for every proposal,
+   * every 15 seconds, became one request per id once one of them was not on chain): a proposal said to
+   * be sent, or one whose inputs are no longer all in the vault. While every input is still there its
+   * transaction cannot be on chain. A transaction found once is not asked about again on this page.
+   */
   async function lookUpConfirmed(views: readonly ProposalView[], mine: number): Promise<void> {
     const record = options.record.value;
-    const ids = [...new Set(views.map(v => v.txId).filter((id): id is string => typeof id === 'string'))];
-    if (!record || ids.length === 0) return;
+    if (!record || lookingUp) return;
+    const refs = options.utxosKnown.value ? new Set(options.utxos.value.map(([input]) => `${String(input.txId)}#${input.index}`)) : undefined;
+    const mayBeOnChain = (v: ProposalView): boolean => v.submitted || !refs || !(v.inputs ?? []).every(ref => refs.has(`${ref.txId}#${ref.index}`));
+    const ids = [...new Set(views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id)))];
+    if (ids.length === 0) {
+      if (!confirmed.value) confirmed.value = new Set(found);
+      return;
+    }
     const reader = readerFactory(record.network);
     if (!reader) return;
+    lookingUp = true;
     try {
       const served = await reader.txCbor(ids);
       if (mine !== generation) return;
-      confirmed.value = new Set(ids.filter(id => {
+      for (const id of ids) {
         const cbor = served.get(id);
-        return typeof cbor === 'string' && transactionIdOf(cbor.toLowerCase()) === id;
-      }));
+        if (typeof cbor === 'string' && transactionIdOf(cbor.toLowerCase()) === id) found.add(id);
+      }
+      confirmed.value = new Set(found);
     } catch {
       // Not known: a proposal then shows what its frames say, never "confirmed".
+    } finally {
+      lookingUp = false;
     }
   }
 
@@ -152,6 +172,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     listing.value = undefined;
     context.value = undefined;
     confirmed.value = undefined;
+    found = new Set();
     summaries.value = new Map();
     state.value = 'loading';
     if (walletId === undefined || !record) return;
