@@ -365,3 +365,15 @@ describe('vault history pages (review finding)', () => {
     expect(wrapper.find('[data-test="vault-history-more"]').exists()).toBe(true);
   });
 });
+
+describe('a restored vault (review finding)', () => {
+  it('says deposits stay closed on this device and offers no step that leads nowhere', async () => {
+    const restored = { ...withManifest(f.record, f.manifest), origin: 'restored' as const };
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([restored]), fundingVerified: false });
+    const banner = wrapper.get('[data-test="vault-funding-blocked"]');
+    expect(banner.text()).toContain('gerovault.detail.funding.RESTORED');
+    expect(wrapper.find('[data-test="vault-funding-owners"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="vault-funding-link"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="vault-deposit"]').exists()).toBe(false);
+  });
+});

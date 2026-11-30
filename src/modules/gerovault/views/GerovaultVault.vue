@@ -200,6 +200,11 @@ const fundingNote = computed(() => {
   const state = funding.value;
   const reason = state && state.verified === false ? state.reason : undefined;
   if (reason !== 'NOT_VERIFIED') return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.title', text: `gerovault.detail.funding.${reason ?? 'NOT_VERIFIED'}`, params: {}, action: false };
+  // Restored from a recovery package: this device kept nothing to check the other owners with, and
+  // checking a restored vault again is not built yet. Said plainly, with no button that leads nowhere.
+  if (record.value?.origin === 'restored' && linking.value === 'none') {
+    return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.RESTORED', params: {}, action: false };
+  }
   // This wallet started the vault and its key closed before this device was linked: one approval, here.
   if (linking.value === 'locked') {
     return { icon: 'mdi-lock-outline', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_THIS_DEVICE', params: {}, action: 'link' };
