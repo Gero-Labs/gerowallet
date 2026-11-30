@@ -146,16 +146,12 @@ export default {
       if (this._transport && this._transportType === 'WebUSB') {
         return this._transport;
       }
-      let transport: Transport;
-      try {
-        transport = await TransportWebUSB.create();
-      } catch (e) {
-        const usbDevice = await navigator.usb.requestDevice({
-          filters: [{ vendorId: 11415 }],
-        });
-        transport = await TransportWebUSB.open(usbDevice);
-        throw e;
-      }
+      // A Ledger this page already has permission for opens without Chrome's device picker,
+      // so it needs no click. Only when none is permitted (first use, or Chrome forgot it after
+      // a reboot or a replug) is the picker shown: Chrome draws it only right after a click.
+      // An error opening a permitted device (locked, busy in Ledger Live) is thrown as it is:
+      // showing the picker for it would only end in "No device selected".
+      const transport: Transport = (await TransportWebUSB.openConnected()) ?? (await TransportWebUSB.request());
       transport.on('disconnect', () => {
         this.setActiveTransport(null, null);
       });
