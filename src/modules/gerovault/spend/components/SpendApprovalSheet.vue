@@ -54,7 +54,7 @@
                 : certificate.drep.kind === 'always_no_confidence' ? $t('governance.status.noConfidence.title') : certificate.drep.drepId }}
             </span>
             <span v-if="'deposit' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-deposit">
-              {{ $t('gerovault.spend.sheet.stake.deposit', { amount: adaText(certificate.deposit.lovelace) }) }}
+              {{ $t(certificate.kind === 'drep_registration' ? 'gerovault.spend.sheet.drep.deposit' : 'gerovault.spend.sheet.stake.deposit', { amount: adaText(certificate.deposit.lovelace) }) }}
             </span>
             <span v-if="'anchor' in certificate && certificate.anchor" class="t-caption approval-sheet__pool" data-test="sheet-drep-anchor">{{ certificate.anchor.url }}</span>
             <span v-if="'refund' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-refund">

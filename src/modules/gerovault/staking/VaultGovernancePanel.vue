@@ -64,8 +64,10 @@
       <GNote v-if="proposeError" tone="error" role="alert" data-test="vault-gov-propose-error">{{ proposeError }}</GNote>
     </section>
 
-    <!-- The vault as a DRep (GV-93): the owners' DRep keys, shared first. -->
-    <VaultDRepKeysCard :vault-id="vaultId" />
+    <!-- The vault as a DRep (GV-93): the owners' DRep keys, shared first; then registering, voting, retiring. -->
+    <VaultDRepKeysCard :vault-id="vaultId" @changed="drepRevision++" />
+    <!-- Mounted again when a key comes in, so it reads the vault with its new DRep script. -->
+    <VaultDRepPanel :key="drepRevision" :vault-id="vaultId" />
   </div>
 </template>
 
@@ -83,6 +85,7 @@ import GNote from '@/shared/components/GNote.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import VaultDRepKeysCard from '@/modules/gerovault/governance/VaultDRepKeysCard.vue';
+import VaultDRepPanel from '@/modules/gerovault/governance/VaultDRepPanel.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
@@ -118,6 +121,8 @@ const { load, wallet, walletId, currentSlot, protocolParameters } = useVaultSpen
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const threshold = computed(() => ready.value?.context.threshold ?? 0);
 const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
+
+const drepRevision = ref(0);
 
 const account = ref<VaultStakeAccount | null>(null);
 const accountState = ref<'loading' | 'ready' | 'error'>('loading');
