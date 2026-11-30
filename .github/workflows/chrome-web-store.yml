@@ -32,10 +32,10 @@ on:
         options: [production, beta]
         default: production
       submission:
-        description: 'staged = submit, then publish by hand once approved; publish = goes live as soon as approved; upload-only = draft, no review'
+        description: 'publish = goes live as soon as Google approves it; staged = submit, then publish by hand from the Developer Dashboard once approved; upload-only = draft, no review'
         type: choice
-        options: [staged, publish, upload-only]
-        default: staged
+        options: [publish, staged, upload-only]
+        default: publish
       deploy_percentage:
         description: 'Optional rollout percentage, 1-100 (the store allows it only above 10,000 weekly users). Empty = everyone'
         type: string
