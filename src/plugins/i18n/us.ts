@@ -2895,7 +2895,7 @@ export default {
   'gerovault.proposals.cancel.action': 'Cancel proposal',
   'gerovault.proposals.cancel.title': 'Cancel this proposal?',
   'gerovault.proposals.cancel.text': 'The devices of the other owners stop offering to sign or send it.',
-  'gerovault.proposals.cancel.advisory': 'Cancelling is a request to stop. Signatures already given stay valid until the transaction expires, so an owner who holds enough of them could still send it.',
+  'gerovault.proposals.cancel.advisory': 'Cancelling is a request to stop. Signatures already given stay valid until the transaction expires, so an owner who holds enough of them could still send it. To make sure it never goes through, revoke it on chain.',
   'gerovault.proposals.cancel.confirm': 'Cancel proposal',
   'gerovault.proposals.revoke.action': 'Revoke on chain',
   'gerovault.proposals.revoke.note': 'This revokes {names} on chain. Only the fee leaves the vault, and once this is on chain the revoked proposal can never go through, whatever was signed for it.',

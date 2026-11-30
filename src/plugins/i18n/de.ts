@@ -3152,7 +3152,7 @@ export default {
   'gerovault.proposals.cancel.action': 'Vorschlag abbrechen',
   'gerovault.proposals.cancel.title': 'Diesen Vorschlag abbrechen?',
   'gerovault.proposals.cancel.text': 'Die Geräte der anderen Eigentümer bieten nicht mehr an, ihn zu signieren oder zu senden.',
-  'gerovault.proposals.cancel.advisory': 'Abbrechen ist eine Bitte aufzuhören. Bereits gegebene Signaturen bleiben gültig, bis die Transaktion abläuft. Ein Eigentümer, der genug davon hat, könnte sie also weiterhin senden.',
+  'gerovault.proposals.cancel.advisory': 'Abbrechen ist eine Bitte aufzuhören. Bereits gegebene Signaturen bleiben gültig, bis die Transaktion abläuft. Ein Eigentümer, der genug davon hat, könnte sie also weiterhin senden. Damit er sicher nie durchgeht, widerrufen Sie ihn in der Chain.',
   'gerovault.proposals.cancel.confirm': 'Vorschlag abbrechen',
   'gerovault.proposals.revoke.action': 'In der Chain widerrufen',
   'gerovault.proposals.revoke.note': 'Dies widerruft {names} in der Chain. Nur die Gebühr verlässt den Tresor, und sobald dies in der Chain ist, kann der widerrufene Vorschlag nie mehr durchgehen, egal was dafür signiert wurde.',

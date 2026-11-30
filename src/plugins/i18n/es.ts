@@ -2831,7 +2831,7 @@ export default {
   'gerovault.proposals.cancel.action': 'Cancelar propuesta',
   'gerovault.proposals.cancel.title': '¿Cancelar esta propuesta?',
   'gerovault.proposals.cancel.text': 'Los dispositivos de los demás propietarios dejan de ofrecer firmarla o enviarla.',
-  'gerovault.proposals.cancel.advisory': 'Cancelar es pedir que se detenga. Las firmas ya dadas siguen siendo válidas hasta que la transacción venza, así que un propietario que tenga suficientes aún podría enviarla.',
+  'gerovault.proposals.cancel.advisory': 'Cancelar es pedir que se detenga. Las firmas ya dadas siguen siendo válidas hasta que la transacción venza, así que un propietario que tenga suficientes aún podría enviarla. Para asegurarte de que nunca se envíe, revócala en la cadena.',
   'gerovault.proposals.cancel.confirm': 'Cancelar propuesta',
   'gerovault.proposals.revoke.action': 'Revocar en la cadena',
   'gerovault.proposals.revoke.note': 'Esto revoca {names} en la cadena. Solo la comisión sale de la bóveda, y cuando esto esté en la cadena la propuesta revocada ya no podrá enviarse, sin importar lo que se haya firmado.',

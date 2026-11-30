@@ -335,8 +335,18 @@ async function refreshReview(): Promise<void> {
     review.value = null;
     return;
   }
-  review.value = await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults });
+  const next = await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults });
+  // Kept only while the session still holds the transaction it describes.
+  if (session.value?.bundle.txId === active.bundle.txId) review.value = next;
 }
+
+// The session can change while this kept-alive page is away (the proposal dialog puts a revoke in it):
+// the sheet is computed again for the new transaction, and nothing older is shown meanwhile.
+watch(() => session.value?.bundle.txId, (next, previous) => {
+  if (next === previous) return;
+  if (review.value && review.value.txId !== next) review.value = null;
+  void refreshReview();
+});
 
 async function build(): Promise<void> {
   const key = sessionKey.value;
@@ -373,7 +383,8 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     const key = sessionKey.value;
     const current = ready.value;
     const active = session.value;
-    if (!key || !current || !active || signing.value || review.value?.status !== 'ready') return;
+    // Signs only the transaction the sheet on screen describes.
+    if (!key || !current || !active || signing.value || review.value?.status !== 'ready' || review.value.txId !== active.bundle.txId) return;
     signing.value = true;
     signError.value = null;
     try {
