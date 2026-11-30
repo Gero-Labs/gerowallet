@@ -2954,6 +2954,7 @@ export default {
   'gerovault.create.own.stakePath': 'Ruta de la clave de stake',
   'gerovault.create.own.keyHash': 'Hash de la clave de pago',
   'gerovault.create.own.problem.wrongPassword': 'Contraseña de gasto incorrecta.',
+  'gerovault.create.own.problem.throttled': 'Demasiadas contraseñas incorrectas. Espera un momento y vuelve a intentarlo.',
   'gerovault.create.own.problem.locked': 'Vuelve a desbloquear esta billetera y luego inténtalo de nuevo.',
   'gerovault.create.own.problem.unavailable': 'Esta versión de la billetera aún no puede desbloquear las claves de bóveda de esta billetera.',
   'gerovault.create.own.problem.cancelled': 'Se cerró la solicitud de PassKey. Inténtalo de nuevo.',

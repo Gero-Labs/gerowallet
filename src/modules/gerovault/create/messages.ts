@@ -32,6 +32,7 @@ export const TEMPLATE_PROBLEM_KEYS: Readonly<Record<TemplateProblem, string>> = 
 
 export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   'wrong-password': 'gerovault.create.own.problem.wrongPassword',
+  throttled: 'gerovault.create.own.problem.throttled',
   locked: 'gerovault.create.own.problem.locked',
   unavailable: 'gerovault.create.own.problem.unavailable',
   cancelled: 'gerovault.create.own.problem.cancelled',

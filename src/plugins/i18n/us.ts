@@ -3018,6 +3018,7 @@ export default {
   'gerovault.create.own.stakePath': 'Stake key path',
   'gerovault.create.own.keyHash': 'Payment key hash',
   'gerovault.create.own.problem.wrongPassword': 'Incorrect spending password.',
+  'gerovault.create.own.problem.throttled': 'Too many incorrect passwords. Wait a moment, then try again.',
   'gerovault.create.own.problem.locked': 'Unlock this wallet again, then try once more.',
   'gerovault.create.own.problem.unavailable': 'This version of the wallet cannot unlock vault keys for this wallet yet.',
   'gerovault.create.own.problem.cancelled': 'The PassKey prompt was closed. Try again.',

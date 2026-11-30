@@ -23,7 +23,7 @@ import { OwnAccountKeyError, multisigAccountKeyOfRoot, ownAccountKeyErrorCode } 
 export const GEROVAULT_DERIVE_ACCOUNT_KEY = MessageTypes.GEROVAULT_DERIVE_ACCOUNT_KEY;
 
 interface DeriveResponse {
-  data?: { success?: boolean; publicKey?: unknown; error?: unknown };
+  data?: { success?: boolean; publicKey?: unknown; error?: unknown; retryAfterMs?: unknown };
   error?: string;
 }
 
@@ -36,7 +36,9 @@ export async function requestMultisigAccountKey(walletId: number, password?: str
   const data = response?.data;
   // No handler answered: an older background, or this build does not wire the request yet.
   if (!data) throw new OwnAccountKeyError('unavailable');
-  if (data.success !== true || typeof data.publicKey !== 'string') throw new OwnAccountKeyError(ownAccountKeyErrorCode(data.error));
+  if (data.success !== true || typeof data.publicKey !== 'string') {
+    throw new OwnAccountKeyError(ownAccountKeyErrorCode(data.error), typeof data.retryAfterMs === 'number' ? data.retryAfterMs : undefined);
+  }
   return multisigAccountPublicKey(data.publicKey);
 }
 

@@ -12,6 +12,7 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   INVALID_NAME: 'gerovault.create.labelRule',
   LOCKED: 'gerovault.invite.problem.LOCKED',
   WRONG_PASSWORD: 'gerovault.create.own.problem.wrongPassword',
+  THROTTLED: 'gerovault.create.own.problem.throttled',
   WALLET_LOCKED: 'gerovault.create.own.problem.locked',
   NOT_SUPPORTED: 'gerovault.create.own.problem.notSupported',
   WRONG_NETWORK: 'gerovault.invite.problem.WRONG_NETWORK',

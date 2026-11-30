@@ -3085,6 +3085,8 @@ app.addToOptions(MessageTypes.GEROVAULT_DERIVE_ACCOUNT_KEY, gerovaultDeriveAccou
     getWallets: getAllWallets,
     sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
     decryptRootKey: decryptPrivateKey,
+    // A wrong password counts toward the wallet's unlock back-off, and a wait refuses (review P1).
+    throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
   };
 }));
 
@@ -3120,6 +3122,7 @@ const vaultInvites = createVaultInviteBackground({
       getWallets: getAllWallets,
       sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
       decryptRootKey: decryptPrivateKey,
+      throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
     };
   },
   publishDevice: () => { void notifyReassert('settings'); },

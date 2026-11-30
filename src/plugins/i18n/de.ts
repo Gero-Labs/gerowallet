@@ -3275,6 +3275,7 @@ export default {
   'gerovault.create.own.stakePath': 'Pfad des Stake-Schlüssels',
   'gerovault.create.own.keyHash': 'Hash des Zahlungsschlüssels',
   'gerovault.create.own.problem.wrongPassword': 'Falsches Ausgabepasswort.',
+  'gerovault.create.own.problem.throttled': 'Zu viele falsche Passwörter. Warten Sie einen Moment und versuchen Sie es dann erneut.',
   'gerovault.create.own.problem.locked': 'Entsperren Sie diese Wallet erneut und versuchen Sie es dann noch einmal.',
   'gerovault.create.own.problem.unavailable': 'Diese Version der Wallet kann die Tresorschlüssel dieser Wallet noch nicht entsperren.',
   'gerovault.create.own.problem.cancelled': 'Die PassKey-Abfrage wurde geschlossen. Versuchen Sie es erneut.',

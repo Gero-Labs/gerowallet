@@ -40,7 +40,7 @@ import {
 import { encodeCanonicalCbor, type CborWritable } from '@/shared/gerovault/canonicalCbor';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
-import { OwnAccountKeyError, canHoldVaultKeys, multisigAccountKeyOfRoot, type DeriveMultisigAccountKeyDeps } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { OwnAccountKeyError, canHoldVaultKeys, multisigAccountKeyOfRoot, openStoredRootKey, type DeriveMultisigAccountKeyDeps } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { secretsWallet } from '@/shared/utils/walletAccount';
 
 /** The credential a page may send: the spending password, or a PassKey wallet's root key bytes. */
@@ -77,7 +77,7 @@ function bytesOf(hex: string): Uint8Array {
   return bytes;
 }
 
-function rootKeyOf(record: Wallet, wallets: Record<number, Wallet>, auth: VaultKeyAuth, deps: VaultKeyDeps): { bytes: Uint8Array; wallet: Wallet } {
+async function rootKeyOf(record: Wallet, wallets: Record<number, Wallet>, auth: VaultKeyAuth, deps: VaultKeyDeps): Promise<{ bytes: Uint8Array; wallet: Wallet }> {
   const wallet = secretsWallet(record, wallets);
   if (wallet.encryptionMethod === 'mpc') {
     const cached = deps.sessionRootKey(wallet.id);
@@ -89,14 +89,8 @@ function rootKeyOf(record: Wallet, wallets: Record<number, Wallet>, auth: VaultK
     if (!(auth.privateKeyBytes instanceof Uint8Array) || auth.privateKeyBytes.length === 0) throw new OwnAccountKeyError('wrong-password');
     return { bytes: Uint8Array.from(auth.privateKeyBytes), wallet };
   }
-  if (!wallet.encryptedPrivateKey) throw new OwnAccountKeyError('not-supported');
-  if (typeof auth.password !== 'string' || !auth.password) throw new OwnAccountKeyError('wrong-password');
-  let opened: Uint8Array;
-  try {
-    opened = deps.decryptRootKey(wallet.encryptedPrivateKey, auth.password);
-  } catch {
-    throw new OwnAccountKeyError('wrong-password');
-  }
+  // Behind the wallet's unlock back-off, as the unlock screen and vault signing are.
+  const opened = await openStoredRootKey(wallet, auth.password, deps);
   const bytes = Uint8Array.from(opened);
   opened.fill(0);
   return { bytes, wallet };
@@ -135,7 +129,7 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
   const record = wallets[walletId];
   if (!record) throw new OwnAccountKeyError('not-found');
   if (!canHoldVaultKeys(record)) throw new OwnAccountKeyError('not-supported');
-  const { bytes: rootBytes, wallet } = rootKeyOf(record, wallets, auth ?? {}, deps);
+  const { bytes: rootBytes, wallet } = await rootKeyOf(record, wallets, auth ?? {}, deps);
   let signing: Uint8Array;
   let accountKey: string;
   let keys: VaultPublicKeys;

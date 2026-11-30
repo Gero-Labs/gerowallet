@@ -40,7 +40,8 @@ export function gerovaultDeriveAccountKeyHandler(deps: () => Promise<DeriveMulti
       const publicKey = await deriveMultisigAccountKeyFlow((request.data ?? {}) as Parameters<typeof deriveMultisigAccountKeyFlow>[0], await deps());
       reply(request, sendResponse, { success: true, publicKey });
     } catch (error) {
-      reply(request, sendResponse, { success: false, error: codeOf(error) });
+      const retryAfterMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+      reply(request, sendResponse, { success: false, error: codeOf(error), ...(typeof retryAfterMs === 'number' ? { retryAfterMs } : {}) });
     }
     return true;
   };
