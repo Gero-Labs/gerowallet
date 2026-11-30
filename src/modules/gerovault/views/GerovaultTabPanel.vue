@@ -42,11 +42,12 @@
     @open="openHistoryRow"
   />
 
-  <!-- Settings: the recovery package. -->
-  <RecoveryPackagePanel
+  <!-- Settings (GV-35): names, notifications, the recovery package, when a payment counts. -->
+  <VaultSettingsTab
     v-else-if="tab === 'settings' && record && walletId !== undefined"
     :record="record"
     :wallet-id="walletId"
+    @saved="view?.reload()"
   />
 
   <!-- Proposals: the inbox, the owners, policy and recovery cards beside it, and a proposal's dialog. -->
@@ -78,7 +79,7 @@ import { useVaultView } from '@/modules/gerovault/detail/vaultView';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
 import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
-import RecoveryPackagePanel from '@/modules/gerovault/recovery/RecoveryPackagePanel.vue';
+import VaultSettingsTab from '@/modules/gerovault/settings/VaultSettingsTab.vue';
 import VaultStakingPanel from '@/modules/gerovault/staking/VaultStakingPanel.vue';
 import VaultGovernancePanel from '@/modules/gerovault/staking/VaultGovernancePanel.vue';
 

@@ -110,7 +110,16 @@ export interface VaultRecord {
    * has a DRep script only when every owner's key is here.
    */
   readonly drep?: StoredVaultDRep;
+  /** Notifications for this vault on this device (GV-35): an event set to false is not announced. Absent or true: on. */
+  readonly notifications?: VaultNotifyPrefs;
+  /** The participants this device named itself (credentials), so the Settings tab says where a name came from. */
+  readonly labelsNamedHere?: readonly string[];
 }
+
+/** The vault events a push can be about (GV-35), each switched on or off per vault, on this device. */
+export const VAULT_NOTIFY_GROUPS = ['proposed', 'signed', 'ready', 'sent', 'governance'] as const;
+export type VaultNotifyGroup = (typeof VAULT_NOTIFY_GROUPS)[number];
+export type VaultNotifyPrefs = Readonly<Partial<Record<VaultNotifyGroup, boolean>>>;
 
 export interface StoredVaultDRep {
   readonly keys: Readonly<Record<string, string>>;
@@ -171,6 +180,8 @@ export interface VaultRecordPatch {
    * (`DREP_KEY_CONFLICT`), since it would change the vault's DRep id.
    */
   readonly drepKey?: string;
+  /** Switches some of this vault's notifications on this device (GV-35); the others keep theirs. */
+  readonly notifications?: VaultNotifyPrefs;
 }
 
 export interface VaultListFilter {

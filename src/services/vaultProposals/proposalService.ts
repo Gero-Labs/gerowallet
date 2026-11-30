@@ -232,6 +232,8 @@ export interface ProposalListing {
 export interface ProposalPushLookup {
   /** `drepKey`: a co-owner shared their DRep key (no proposal: `proposalId` is empty). */
   readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
+  /** This owner switched this kind of event off for this vault (GV-35): shown quietly, as a generic line. */
+  readonly muted?: boolean;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -1227,6 +1229,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         // A co-owner's DRep key: this owner is asked for theirs until it is in.
         const record = await deps.vaults.get(t.walletId, t.room.vaultId);
         return {
+          ...(t.record.notifications?.governance === false ? { muted: true } : {}),
           kind: 'drepKey',
           vaultId: t.room.vaultId,
           proposalId: '',
@@ -1244,7 +1247,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         : event.type === 'sign' ? (ready ? 'ready' : 'signed')
           : event.type === 'submitted' ? 'submitted'
             : event.type === 'reject' ? 'rejected' : 'cancelled';
+      const group = kind === 'proposed' || kind === 'cancelled' ? 'proposed' : kind === 'ready' ? 'ready' : kind === 'submitted' ? 'sent' : 'signed';
       return {
+        ...(t.record.notifications?.[group] === false ? { muted: true } : {}),
         kind,
         vaultId: t.room.vaultId,
         proposalId: p.proposalId,

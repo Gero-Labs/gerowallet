@@ -251,4 +251,20 @@ describe('vault store', () => {
     const swapped = newManifest({ vault, network: 'preprod', owners: [{ ...owners[0], devices: [other] }, owners[1], owners[2]], revisedAt: 1_800_000_500 });
     expect(await refusal(vaultStore.update(wallet, id, { manifest: encodeManifest(swapped) }))).toBe('MANIFEST_ROLLBACK');
   });
+
+  it('keeps which names this device gave, and this vault\u2019s notifications (GV-35)', async () => {
+    const wallet = walletId();
+    await vaultStore.addCandidate(wallet, candidate());
+    let updated = await vaultStore.update(wallet, id, { labels: { [people[1].credential]: 'Bob', [people[2].credential]: 'Carol' } });
+    expect(updated.labelsNamedHere).toEqual([people[1].credential, people[2].credential].sort());
+    updated = await vaultStore.update(wallet, id, { labels: { [people[2].credential]: null } });
+    expect(updated.labelsNamedHere).toEqual([people[1].credential]);
+
+    updated = await vaultStore.update(wallet, id, { notifications: { signed: false } });
+    updated = await vaultStore.update(wallet, id, { notifications: { governance: false, signed: true } });
+    expect(updated.notifications).toEqual({ signed: true, governance: false });
+    for (const notifications of [{ deposits: false }, { signed: 'no' }, null]) {
+      expect(await refusal(vaultStore.update(wallet, id, { notifications } as never))).toBe('INVALID_INPUT');
+    }
+  });
 });
