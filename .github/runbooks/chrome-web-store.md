@@ -9,7 +9,7 @@ Workflow: [`chrome-web-store.yml`](../workflows/chrome-web-store.yml) (Actions â
 1. Commit the reviewed version to `package.json` and `package-lock.json`.
 2. Run **Chrome Web Store release** with that version and `dry_run=true`. Its first job is **Chrome Extension CI/CD** (`ci-cd.yml`), which builds the commit, runs the unit suite and archives the package with its checksums. The run then re-checks that package and runs the e2e suites against it. Nothing is tagged, and nothing is sent to the store.
 3. Run it again with `dry_run=false`. Everything in step 2 runs again, on a fresh build. The upload job then waits until an environment reviewer approves it. After approval it tags the commit `v<version>`, and the tag message names the run. It then uploads and submits the ZIP.
-4. Google reviews the submission. With `submission=staged`, publish it from the Developer Dashboard once it is approved. With `publish`, it goes live as soon as it is approved.
+4. Google reviews the submission. With `submission=publish` (the default), it goes live as soon as it is approved. With `staged`, publish it from the Developer Dashboard once it is approved.
 
 The upload job uses the package built at the start of the same run, so approve it before that package expires (see [Artifact retention](#artifact-retention)). Running **Chrome Extension CI/CD** on its own still builds, tests and archives a package, but it no longer tags or releases anything.
 
@@ -110,7 +110,7 @@ The channel is fixed when the package is built. `ci-cd.yml` builds for the listi
 |---|---|
 | `version` | The tagged version, for example `2.8.0` |
 | `channel` | `production` or `beta`. This picks the environment, and so the listing and credentials |
-| `submission` | `staged` (default): submit for review, then publish by hand once approved. `publish`: goes live as soon as approved. `upload-only`: replace the draft, submit nothing |
+| `submission` | `publish` (default): goes live as soon as approved. `staged`: submit for review, then publish by hand once approved. `upload-only`: replace the draft, submit nothing |
 | `deploy_percentage` | Optional, 1 to 100. Rolls out to that share of users. The store accepts it only for items above 10,000 weekly users. Empty means everyone |
 | `dry_run` | `true` (default) builds, tests and e2e-tests the package, then stops. `false` also tags and uploads it after approval |
 
