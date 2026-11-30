@@ -159,6 +159,13 @@
           <span class="t-caption">{{ $t('gerovault.drep.retireHint', { amount: refundText }) }}</span>
         </section>
 
+        <!-- The vault as a DAO treasury (GV-94): many payments from one list, as proposals. -->
+        <section class="glass-panel vault-gov__card vault-gov__card--tight" aria-labelledby="vault-gov-payout" data-test="vault-gov-payout">
+          <h2 id="vault-gov-payout" class="t-body-lg">{{ $t('gerovault.payout.cardTitle') }}</h2>
+          <p class="t-body-sm vault-gov__text">{{ $t('gerovault.payout.cardText') }}</p>
+          <GButton tier="secondary" compact data-test="vault-gov-pay" @click="payoutOpen = true">{{ $t('gerovault.payout.title') }}</GButton>
+        </section>
+
         <section class="glass-panel vault-gov__card vault-gov__card--tight" aria-labelledby="vault-gov-how">
           <h2 id="vault-gov-how" class="t-body-lg">{{ $t('gerovault.gov.how.title') }}</h2>
           <div v-for="item in HOW" :key="item.key" class="vault-gov__legend">
@@ -189,6 +196,13 @@
       :vault-name="vaultName"
       :stake-lovelace="stakeLovelace"
       @close="delegateMode = null"
+    />
+    <VaultPayoutDialog
+      v-if="payoutOpen"
+      :is-open="payoutOpen"
+      :spend="spend"
+      :vault-name="vaultName"
+      @close="payoutOpen = false"
     />
     <VaultDRepRetireDialog
       v-if="retireOpen"
@@ -230,6 +244,7 @@ import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import VaultDRepKeysCard from '@/modules/gerovault/governance/VaultDRepKeysCard.vue';
 import VaultDRepRetireDialog from '@/modules/gerovault/governance/VaultDRepRetireDialog.vue';
 import VaultVoteDelegateDialog from '@/modules/gerovault/governance/VaultVoteDelegateDialog.vue';
+import VaultPayoutDialog from '@/modules/gerovault/payouts/VaultPayoutDialog.vue';
 import { drepDepositOf, vaultDRepStatusOf, vaultVoteOn, type DelegateMode, type VaultDRepStatus, type VaultVote } from '@/modules/gerovault/governance/drepModel';
 import { pendingGovProposals, pendingVoteOn, type PendingGovProposal } from '@/modules/gerovault/governance/govProposals';
 import { koiosDRepSource, type DRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
@@ -467,6 +482,7 @@ function openDelegate(mode: DelegateMode): void {
   delegateMode.value = mode;
 }
 const retireOpen = ref(false);
+const payoutOpen = ref(false);
 
 function openBecomeDRep(update = false): void {
   void router.push({ name: 'governanceRegister', query: { vault: props.vaultId, ...(update ? { update: '1' } : {}) } });

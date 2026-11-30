@@ -46,7 +46,8 @@ export interface GovProposalSpend {
 export type GovProposalPhase = 'idle' | 'building' | 'ready' | 'signing' | 'proposed';
 
 export interface PreparedGovProposal {
-  readonly action: VaultStakeAction;
+  /** The governance action built here; absent for a bundle built elsewhere (a payout part). */
+  readonly action?: VaultStakeAction;
   readonly bundle: UnsignedTxBundle;
   readonly review: SpendReview;
   /** The memo the proposal carries, and the spend page's `?pool=` name. */
@@ -104,6 +105,26 @@ export function useVaultGovProposal(spend: GovProposalSpend) {
     }
   }
 
+  /** A bundle built elsewhere (a payout part), reviewed here as `prepare` reviews its own. */
+  async function prepareBundle(bundle: UnsignedTxBundle, memo: string): Promise<boolean> {
+    const current = ready.value;
+    if (!current || phase.value === 'building' || phase.value === 'signing') return false;
+    phase.value = 'building';
+    prepared.value = null;
+    proposed.value = null;
+    error.value = null;
+    try {
+      const review = await reviewBundle(bundle, current.context, { currentSlot: spend.currentSlot.value, knownVaults: current.knownVaults });
+      prepared.value = Object.freeze({ bundle, review, memo });
+      phase.value = 'ready';
+      return true;
+    } catch (e) {
+      error.value = errorText(e, t);
+      phase.value = 'idle';
+      return false;
+    }
+  }
+
   /** The prepared transaction on the spend page, this owner's signature kept when given. */
   async function openOnSpendPage(file?: VaultWitnessFile): Promise<void> {
     const current = ready.value;
@@ -117,7 +138,7 @@ export function useVaultGovProposal(spend: GovProposalSpend) {
       const session = spendSession(key);
       if (session) updateSpendSession(key, { collection: addSignature(session.collection, verified).collection });
     }
-    await router.push({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: current.context.vaultId }, query: { stake: p.action.kind, pool: p.memo } });
+    await router.push({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: current.context.vaultId }, query: p.action ? { stake: p.action.kind, pool: p.memo } : {} });
   }
 
   /**
@@ -178,5 +199,5 @@ export function useVaultGovProposal(spend: GovProposalSpend) {
     if (current && detail) await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: current.context.vaultId, proposalId: detail.proposalId } });
   }
 
-  return { phase, prepared, proposed, error, passwordToo, support, signsHere, prepare, signAndPropose, openOnSpendPage, openProposal, reset };
+  return { phase, prepared, proposed, error, passwordToo, support, signsHere, prepare, prepareBundle, signAndPropose, openOnSpendPage, openProposal, reset };
 }
