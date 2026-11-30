@@ -19,7 +19,8 @@ export type BodyField =
   | 'network_id'
   | 'collateral_return'
   | 'total_collateral'
-  | 'reference_inputs';
+  | 'reference_inputs'
+  | 'voting_procedures';
 
 export type BodyKeyRule =
   | { key: number; name: string; decode: BodyField }
@@ -43,7 +44,7 @@ export const BODY_KEY_RULES: readonly BodyKeyRule[] = [
   { key: 16, name: 'collateral_return', decode: 'collateral_return' },
   { key: 17, name: 'total_collateral', decode: 'total_collateral' },
   { key: 18, name: 'reference_inputs', decode: 'reference_inputs' },
-  { key: 19, name: 'voting_procedures', refuse: 'governance_vote_unsupported' },
+  { key: 19, name: 'voting_procedures', decode: 'voting_procedures' },
   { key: 20, name: 'proposal_procedures', refuse: 'governance_proposal_unsupported' },
   { key: 21, name: 'current_treasury_value', refuse: 'treasury_unsupported' },
   { key: 22, name: 'donation', refuse: 'treasury_unsupported' },

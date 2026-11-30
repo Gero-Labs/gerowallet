@@ -15,7 +15,8 @@
  * withdrawal must be the whole balance, and a refund must be the deposit paid.
  */
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
+import { Hash28ByteBase16, Hash32ByteBase16 } from '@cardano-sdk/crypto';
+import { MAX_ANCHOR_URL_LENGTH } from '@/shared/gerovault/decode/governance';
 import {
   InputSelectionError,
   roundRobinRandomImprove,
@@ -43,7 +44,21 @@ export type VaultStakeAction =
   /** Delegate the vote of a registered vault: a DRep id, or `drep_always_abstain` / `drep_always_no_confidence`. */
   | { readonly kind: 'vote_delegate'; readonly drep: string }
   /** Register the vault and delegate its vote, in one certificate (an unregistered vault). */
-  | { readonly kind: 'register_vote'; readonly drep: string; readonly depositLovelace: bigint };
+  | { readonly kind: 'register_vote'; readonly drep: string; readonly depositLovelace: bigint }
+  /** Register the vault as a DRep (GV-93), paying the protocol's DRep deposit, with an optional anchor. */
+  | { readonly kind: 'drep_register'; readonly depositLovelace: bigint; readonly anchor?: VaultAnchor }
+  /** Point the vault's DRep registration at a new anchor, or none. */
+  | { readonly kind: 'drep_update'; readonly anchor?: VaultAnchor }
+  /** Retire the vault as a DRep, getting back the deposit it paid. */
+  | { readonly kind: 'drep_retire'; readonly depositLovelace: bigint }
+  /** The vault votes, as its DRep, on one governance action. */
+  | { readonly kind: 'vote'; readonly actionTxId: string; readonly actionIndex: number; readonly vote: 'yes' | 'no' | 'abstain'; readonly anchor?: VaultAnchor };
+
+/** An anchor: where a document lives, and the blake2b-256 of its bytes. */
+export interface VaultAnchor {
+  readonly url: string;
+  readonly dataHash: string;
+}
 
 export interface BuildStakeInput {
   readonly context: VaultSpendContext;
@@ -95,6 +110,23 @@ export function readDRep(text: string): Cardano.DelegateRepresentative {
   };
 }
 
+const VOTES: Readonly<Record<string, Cardano.Vote>> = { no: Cardano.Vote.no, yes: Cardano.Vote.yes, abstain: Cardano.Vote.abstain };
+
+/** The vault's DRep credential, or `INVALID_STAKE_ACTION` (`drep`) before every owner's DRep key is known. */
+function vaultDRepCredential(context: VaultSpendContext): Cardano.Credential {
+  if (!context.drep) return spendError('INVALID_STAKE_ACTION', 'The vault has no DRep script yet', 'drep');
+  return { type: Cardano.CredentialType.ScriptHash, hash: Hash28ByteBase16(context.drep.hash) };
+}
+
+/** An anchor as given, or null for none. Throws `INVALID_STAKE_ACTION` (`anchor`) for one the ledger would refuse. */
+function readAnchor(anchor: VaultAnchor | undefined): Cardano.Anchor | null {
+  if (anchor === undefined) return null;
+  const url = typeof anchor.url === 'string' ? anchor.url.trim() : '';
+  if (!url || url.length > MAX_ANCHOR_URL_LENGTH || !/^https:\/\//.test(url)) spendError('INVALID_STAKE_ACTION', 'An anchor is an https URL of at most 128 characters', 'anchor');
+  if (typeof anchor.dataHash !== 'string' || !/^[0-9a-f]{64}$/.test(anchor.dataHash)) spendError('INVALID_STAKE_ACTION', 'An anchor hash is 32 bytes of hex', 'anchor');
+  return { url, dataHash: Hash32ByteBase16(anchor.dataHash) };
+}
+
 const positive = (value: unknown, field: string): bigint => {
   if (typeof value !== 'bigint' || value <= 0n) spendError('INVALID_STAKE_ACTION', 'An amount is positive', field);
   return value;
@@ -107,6 +139,7 @@ const notNegative = (value: unknown, field: string): bigint => {
 interface StakeParts {
   readonly certificates: Cardano.Certificate[];
   readonly withdrawals: Cardano.Withdrawal[];
+  readonly votingProcedures?: Cardano.VotingProcedures;
   readonly coin: { readonly deposit: bigint; readonly reclaimDeposit: bigint; readonly withdrawals: bigint };
 }
 
@@ -156,6 +189,44 @@ function stakeParts(action: VaultStakeAction, context: VaultSpendContext): Stake
         coin: { deposit, reclaimDeposit: 0n, withdrawals: 0n },
       };
     }
+    case 'drep_register': {
+      const deposit = positive(action.depositLovelace, 'deposit');
+      return {
+        certificates: [{ __typename: Cardano.CertificateType.RegisterDelegateRepresentative, dRepCredential: vaultDRepCredential(context), deposit, anchor: readAnchor(action.anchor) }],
+        withdrawals: [],
+        coin: { deposit, reclaimDeposit: 0n, withdrawals: 0n },
+      };
+    }
+    case 'drep_update':
+      return {
+        certificates: [{ __typename: Cardano.CertificateType.UpdateDelegateRepresentative, dRepCredential: vaultDRepCredential(context), anchor: readAnchor(action.anchor) }],
+        withdrawals: [],
+        coin: { deposit: 0n, reclaimDeposit: 0n, withdrawals: 0n },
+      };
+    case 'drep_retire': {
+      const deposit = positive(action.depositLovelace, 'deposit');
+      return {
+        certificates: [{ __typename: Cardano.CertificateType.UnregisterDelegateRepresentative, dRepCredential: vaultDRepCredential(context), deposit }],
+        withdrawals: [],
+        coin: { deposit: 0n, reclaimDeposit: deposit, withdrawals: 0n },
+      };
+    }
+    case 'vote': {
+      const credential = vaultDRepCredential(context);
+      if (typeof action.actionTxId !== 'string' || !/^[0-9a-f]{64}$/.test(action.actionTxId)) spendError('INVALID_STAKE_ACTION', 'Not a governance action id', 'action');
+      if (!Number.isSafeInteger(action.actionIndex) || action.actionIndex < 0 || action.actionIndex > 0xffff) spendError('INVALID_STAKE_ACTION', 'Not a governance action index', 'action');
+      const vote = VOTES[action.vote];
+      if (vote === undefined) spendError('INVALID_STAKE_ACTION', 'A vote is yes, no or abstain', 'vote');
+      return {
+        certificates: [],
+        withdrawals: [],
+        votingProcedures: [{
+          voter: { __typename: Cardano.VoterType.dRepScriptHash, credential: { type: Cardano.CredentialType.ScriptHash, hash: credential.hash } },
+          votes: [{ actionId: { id: Cardano.TransactionId(action.actionTxId), actionIndex: action.actionIndex }, votingProcedure: { vote, anchor: readAnchor(action.anchor) } }],
+        }],
+        coin: { deposit: 0n, reclaimDeposit: 0n, withdrawals: 0n },
+      };
+    }
     default:
       return spendError('INVALID_STAKE_ACTION', 'Unknown staking action', 'kind');
   }
@@ -194,9 +265,11 @@ export async function buildVaultStake(input: BuildStakeInput): Promise<BuiltSpen
     validityInterval: { invalidHereafter: Cardano.Slot(invalidHereafter) },
     ...(parts.certificates.length > 0 ? { certificates: parts.certificates } : {}),
     ...(parts.withdrawals.length > 0 ? { withdrawals: parts.withdrawals } : {}),
+    ...(parts.votingProcedures ? { votingProcedures: parts.votingProcedures } : {}),
   });
-  // Sized with both witnesses of each signing owner and both scripts, as it will be submitted.
-  const witness = estimatedWitness(context, { stake: true });
+  // Sized with the witnesses each signing owner gives and the scripts it needs, as it will be submitted.
+  const acting = { stake: parts.certificates.some(c => 'stakeCredential' in c) || parts.withdrawals.length > 0, drep: !!parts.votingProcedures || parts.certificates.some(c => 'dRepCredential' in c) };
+  const witness = estimatedWitness(context, acting);
   const estimated = async (selection: SelectionSkeleton): Promise<Cardano.Tx> => ({
     id: Cardano.TransactionId('0'.repeat(64)),
     body: body(selection, await changeAddressResolver.resolve(selection)),

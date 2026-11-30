@@ -25,7 +25,10 @@
  * The result is either a complete review or every refusal found: never a partial sheet.
  */
 import { decodeVaultTransaction } from '@/shared/gerovault/decode';
-import type { CertificateView, CredentialView, OutputView, Refusal, RefusalCode, TokenAmount, ValueView, VaultTxSummary } from '@/shared/gerovault/decode';
+import type { CertificateView, CredentialView, OutputView, Refusal, RefusalCode, TokenAmount, ValueView, VaultTxSummary, VoteView } from '@/shared/gerovault/decode';
+
+/** Certificates of a DRep credential, as opposed to a stake credential. */
+const DREP_CERTIFICATE_KINDS: readonly CertificateView['kind'][] = ['drep_registration', 'drep_retirement', 'drep_update'];
 import type { UnsignedTxBundle, VaultRecord } from '@/modules/gerovault/contracts';
 import { MAX_VALIDITY_SLOTS, NATIVE_FEE_MAX_LOVELACE, NATIVE_FEE_WARN_LOVELACE, VALIDITY_START_TOLERANCE_SLOTS } from './constants';
 import { bundleTxSource, unsignedTransaction } from './bundle';
@@ -41,6 +44,10 @@ export type VaultSpendRefusalCode =
   | 'not_a_plain_spend'
   /** A certificate or withdrawal for a stake credential other than the vault's own stake script. */
   | 'stake_other_credential'
+  /** A DRep certificate for a credential other than the vault's own DRep script, or before it has one. */
+  | 'drep_other_credential'
+  /** A vote cast by any voter other than the vault's own DRep script. */
+  | 'vote_other_voter'
   /** Change to the vault (or an output to another accepted vault) that carries a datum. */
   | 'vault_output_datum'
   /** Change to the vault (or an output to another accepted vault) that carries a reference script. */
@@ -128,6 +135,8 @@ export interface SpendReviewReady {
   readonly warnings: readonly SpendWarning[];
   /** The vault's own staking actions in this transaction. */
   readonly stake: ReviewStake;
+  /** The votes the vault casts as a DRep (GV-93), in body order. */
+  readonly votes: readonly VoteView[];
   readonly summary: VaultTxSummary;
 }
 
@@ -201,10 +210,19 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
     const payment = input.output.address.payment;
     if (payment.kind !== 'script' || payment.hash !== context.paymentScriptHash) refuse('input_not_vault', `body.0[${i}]`);
   });
-  // Staking acts on the vault's own stake script only; anything else is refused by position.
+  // Staking acts on the vault's own stake script only, and governance as its own DRep script only
+  // (GV-93); anything else is refused by position.
   const ownStake = (credential: CredentialView): boolean => credential.kind === 'script' && credential.hash === context.stakeScriptHash;
+  const ownDRep = (credential: CredentialView): boolean => !!context.drep && credential.kind === 'script' && credential.hash === context.drep.hash;
   summary.certificates.forEach((certificate, i) => {
-    if (!ownStake(certificate.credential)) refuse('stake_other_credential', `body.4[${i}]`);
+    if (DREP_CERTIFICATE_KINDS.includes(certificate.kind)) {
+      if (!ownDRep(certificate.credential)) refuse('drep_other_credential', `body.4[${i}]`);
+    } else if (!ownStake(certificate.credential)) {
+      refuse('stake_other_credential', `body.4[${i}]`);
+    }
+  });
+  summary.votes.forEach((vote, i) => {
+    if (vote.voter.kind !== 'drep_script' || !context.drep || vote.voter.hash !== context.drep.hash) refuse('vote_other_voter', `body.19[${i}]`);
   });
   summary.withdrawals.forEach((withdrawal, i) => {
     if (!ownStake(withdrawal.rewardAccount.credential)) refuse('stake_other_credential', `body.5[${i}]`);
@@ -267,6 +285,7 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
     invalidHereafter: Number(expiry),
     invalidBefore: summary.validity.invalidBefore === null ? null : Number(summary.validity.invalidBefore),
     warnings,
+    votes: summary.votes,
     stake: {
       certificates: summary.certificates,
       withdrawnLovelace,

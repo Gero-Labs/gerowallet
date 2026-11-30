@@ -57,6 +57,9 @@ export function stakeActionFor(
       return { kind, drep: drep ?? '' };
     case 'register_vote':
       return { kind, drep: drep ?? '', depositLovelace };
+    default:
+      // DRep actions (GV-93) are built from their own inputs, not from the Staking tab.
+      throw new Error(`No staking action ${kind}`);
   }
 }
 

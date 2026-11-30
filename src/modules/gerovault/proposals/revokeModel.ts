@@ -71,7 +71,8 @@ export function movesNothing(review: SpendReview | null | undefined): boolean {
   if (review?.status !== 'ready' || review.outputs.length === 0 || !review.outputs.every(output => output.kind === 'change')) return false;
   // A review read before staking existed has no `stake`: it stakes nothing.
   const stake = review.stake as typeof review.stake | undefined;
-  return !stake || (stake.certificates.length === 0 && stake.withdrawnLovelace === 0n);
+  const votes = review.votes as typeof review.votes | undefined;
+  return (!stake || (stake.certificates.length === 0 && stake.withdrawnLovelace === 0n)) && (votes?.length ?? 0) === 0;
 }
 
 /**

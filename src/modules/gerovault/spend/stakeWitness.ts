@@ -30,6 +30,30 @@ export function rewardAccountCredential(rewardAccount: string): Cardano.Credenti
 const isVaultStake = (credential: Cardano.Credential | undefined, context: Pick<VaultSpendContext, 'stakeScriptHash'>): boolean =>
   !!credential && credential.type === Cardano.CredentialType.ScriptHash && String(credential.hash) === context.stakeScriptHash;
 
+const DREP_CERTIFICATES: readonly Cardano.CertificateType[] = [
+  Cardano.CertificateType.RegisterDelegateRepresentative,
+  Cardano.CertificateType.UnregisterDelegateRepresentative,
+  Cardano.CertificateType.UpdateDelegateRepresentative,
+];
+
+/**
+ * Whether `bodyCbor` needs the owners' DRep witnesses (role 3) and the vault's DRep script (GV-93):
+ * a DRep certificate of the vault's DRep credential, or a vote it casts.
+ */
+export function drepWitnessNeeded(bodyCbor: string, context: Pick<VaultSpendContext, 'drep'>): boolean {
+  const drep = context.drep?.hash;
+  if (!drep) return false;
+  let body: Cardano.TxBody;
+  try {
+    body = Serialization.TransactionBody.fromCbor(HexBlob(bodyCbor)).toCore();
+  } catch {
+    return false;
+  }
+  const own = (credential: Cardano.Credential): boolean => credential.type === Cardano.CredentialType.ScriptHash && String(credential.hash) === drep;
+  if ((body.certificates ?? []).some(c => DREP_CERTIFICATES.includes(c.__typename) && own((c as { dRepCredential: Cardano.Credential }).dRepCredential))) return true;
+  return (body.votingProcedures ?? []).some(v => v.voter.__typename === Cardano.VoterType.dRepScriptHash && own(v.voter.credential));
+}
+
 /** Whether `bodyCbor` needs the owners' stake witnesses and the vault's stake script. */
 export function stakeWitnessNeeded(bodyCbor: string, context: Pick<VaultSpendContext, 'stakeScriptHash'>): boolean {
   let body: Cardano.TxBody;

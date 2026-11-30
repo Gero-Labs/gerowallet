@@ -60,6 +60,16 @@ export function readBytes(item: Bytes, path: string, length?: number): Bytes {
   return value;
 }
 
+/** A text string (definite or chunked). */
+export function readText(item: Bytes, path: string): string {
+  const r = reader(item);
+  const state = r.peekState();
+  if (state !== State.TextString && state !== State.StartIndefiniteLengthTextString) malformed(path, 'expected_text');
+  const value = r.readTextString();
+  finish(r, path);
+  return value;
+}
+
 export function readBoolean(item: Bytes, path: string): boolean {
   const r = reader(item);
   if (r.peekState() !== State.Boolean) malformed(path, 'expected_boolean');

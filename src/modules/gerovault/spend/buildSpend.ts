@@ -135,15 +135,19 @@ export function utxoTotal(utxos: readonly Cardano.Utxo[]): { lovelace: bigint; a
 
 /**
  * The witness set the transaction will carry, with placeholder signatures for sizing. With
- * `stake`, each signing owner's stake witness and the stake script are counted too.
+ * `stake`, each signing owner's stake witness and the stake script are counted too; with `drep`, their
+ * DRep witness and the vault's DRep script (GV-93).
  */
-export function estimatedWitness(context: VaultSpendContext, options: { readonly stake?: boolean } = {}): Cardano.Witness {
+export function estimatedWitness(context: VaultSpendContext, options: { readonly stake?: boolean; readonly drep?: boolean } = {}): Cardano.Witness {
   const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>();
-  const count = options.stake ? context.threshold * 2 : context.threshold;
+  const count = context.threshold * (1 + (options.stake ? 1 : 0) + (options.drep ? 1 : 0));
   for (let i = 0; i < count; i++) {
     signatures.set(Ed25519PublicKeyHex(i.toString(16).padStart(64, '0')), Ed25519SignatureHex('0'.repeat(128)));
   }
-  return { signatures, scripts: options.stake ? [context.paymentScript, context.stakeScript] : [context.paymentScript] };
+  return {
+    signatures,
+    scripts: [context.paymentScript, ...(options.stake ? [context.stakeScript] : []), ...(options.drep && context.drep ? [context.drep.script] : [])],
+  };
 }
 
 export function normalizedUtxo([input, output]: Cardano.Utxo): Cardano.Utxo {
