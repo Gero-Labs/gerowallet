@@ -2,15 +2,19 @@
 // review, sign and submit through a vault room, and everything the relay or another device could
 // do wrong is refused. Test keys only (the manifest specs' participants).
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ready } from '@cardano-sdk/crypto';
+import { Ed25519PrivateKey, ready } from '@cardano-sdk/crypto';
+import { HexBlob } from '@cardano-sdk/util';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
 import { signingBundleHash, type UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { newManifest, nextRevisionRemovingDevice } from '@/shared/gerovault';
 import { proposalState } from '@/shared/gerovault/proposals';
-import { bytesToHex } from '@/shared/gerovault/cbor';
+import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
+import { drepKeyDigest, encodeDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
+import { cip8AttestationOf } from '@/services/vaultInvites/inviteKeys';
 import { toBase64Url } from '@/shared/gerovault/invite/codec';
 import { VECTOR_REVISED_AT, removalBy } from '@/shared/gerovault/__fixtures__/manifest';
 import {
+  announceFrameOf,
   cancelFrameOf,
   encodeFrame,
   envelopeKeyOfFirstManifest,
@@ -871,5 +875,79 @@ describe('a worker stopped part way (review findings)', () => {
     expect(p).toMatchObject({ status: 'open', txId: big3.bundle.txId });
     const detail = await dana.service.get({ ...ids(dana, three), proposalId: p.proposalId });
     expect(detail.bundleText).toBe(big3.text);
+  });
+});
+
+describe('DRep key announcements (GV-93)', () => {
+  const drepKeyOf = (owner: number) => Ed25519PrivateKey.fromNormalBytes(fixedBytes(`drep key ${owner}`));
+
+  /** Owner `owner`'s DRep key announcement, as the wallet's worker makes it. */
+  function announcementBy(room: TestRoom, owner: number, vaultId = room.id): string {
+    const p = room.people[owner];
+    const drep = drepKeyOf(owner);
+    const body = { network: 'preprod' as const, vaultId, credential: p.credential, drepKey: drep.toPublic().hex() };
+    const digest = drepKeyDigest(body);
+    const attestation = cip8AttestationOf(p.signer, p.credential, { kind: 'drepKey', digest, network: 'preprod' });
+    return encodeDRepKeyAnnouncement({ ...body, attestation, possession: drep.sign(HexBlob(digest)).hex() });
+  }
+
+  /** The device's wallet shared its owner's key: the record holds it and its announcement. */
+  function sharedOn(d: HarnessDevice, room: TestRoom): void {
+    const credential = room.people[d.owner].credential;
+    const record = d.records.get(room.id);
+    if (!record) throw new Error('no record');
+    d.records.set(room.id, { ...record, drep: { keys: { [credential]: drepKeyOf(d.owner).toPublic().hex() }, announcements: { [credential]: announcementBy(room, d.owner) } } });
+  }
+
+  const announceFrom = (room: TestRoom, device: RoomDevice, hex: string, label: string) =>
+    frameBy(room, device, bytesToHex(fixedBytes(label, 16)), origin => announceFrameOf(origin, hexToBytes(hex) as Uint8Array, fixedRandom(label)));
+
+  it('sends this owner\u2019s key to the room, and the co-owner\u2019s device keeps it and is told', async () => {
+    const [adam, dana] = await devices(two);
+    sharedOn(adam, two);
+    expect(await adam.service.announceDRepKey(ids(adam, two))).toEqual({ posted: true });
+    expect(rooms.rooms.get(roomIdOf(two))?.items.map(i => i.kind)).toEqual(['announce']);
+    // gero-sync learns neither the owner nor the key: the frame is sealed for the room.
+    const sent = JSON.stringify(rooms.calls);
+    expect(sent).not.toContain(two.people[0].credential);
+    expect(sent).not.toContain(drepKeyOf(0).toPublic().hex());
+
+    const lookup = await dana.service.forPush(roomIdOf(two), 1);
+    expect(lookup).toMatchObject({ kind: 'drepKey', vaultId: two.id, proposalId: '', who: 'Adam', needsMe: true });
+    expect(dana.records.get(two.id)?.drep?.keys[two.people[0].credential]).toBe(drepKeyOf(0).toPublic().hex());
+    // It belongs to no proposal.
+    expect((await dana.service.list(ids(dana, two))).proposals).toEqual([]);
+
+    // Adam's own device reads its frame back and tells nobody; sending again changes nothing.
+    await adam.service.sync(ids(adam, two));
+    expect(await adam.service.forPush(roomIdOf(two), 1)).toBeNull();
+    await adam.service.announceDRepKey(ids(adam, two));
+    expect(await dana.service.forPush(roomIdOf(two), 2)).toBeNull();
+  });
+
+  it('stops asking this owner once their own key is in', async () => {
+    const [adam, dana] = await devices(two);
+    sharedOn(adam, two);
+    sharedOn(dana, two);
+    await adam.service.announceDRepKey(ids(adam, two));
+    expect(await dana.service.forPush(roomIdOf(two), 1)).toMatchObject({ kind: 'drepKey', needsMe: false });
+  });
+
+  it('refuses a key a device posts for another owner, and one made for another vault', async () => {
+    const [adam, dana] = await devices(two);
+    await adam.service.sync(ids(adam, two));
+    rooms.inject(roomIdOf(two), announceFrom(two, dana.device, announcementBy(two, 0), 'relayed for adam'));
+    rooms.inject(roomIdOf(two), announceFrom(two, dana.device, announcementBy(two, 1, 'ee'.repeat(32)), 'another vault'));
+    await adam.service.sync(ids(adam, two));
+    expect(adam.records.get(two.id)?.drep).toBeUndefined();
+    expect(adam.logs.some(l => l.includes('NOT_BOUND') && l.includes('announce_other_owner'))).toBe(true);
+    expect(adam.logs.some(l => l.includes('DREP_KEY_INVALID'))).toBe(true);
+    expect(await adam.service.forPush(roomIdOf(two), 2)).toBeNull();
+  });
+
+  it('has nothing to send before this owner shared a key', async () => {
+    const [adam] = await devices(two);
+    expect(await code(adam.service.announceDRepKey(ids(adam, two)))).toBe('NOT_READY');
+    expect(rooms.rooms.get(roomIdOf(two))?.items ?? []).toEqual([]);
   });
 });

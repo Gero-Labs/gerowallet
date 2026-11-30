@@ -66,6 +66,15 @@ describe('vault proposal push', () => {
     expect((await h.store.getInbox())[0].needsYou).toBe(false);
   });
 
+  it('words a co-owner DRep key, opens the vault Governance tab and asks this owner for theirs', async () => {
+    const h = harness(found({ kind: 'drepKey', proposalId: '', who: 'Dana', needsMe: true }));
+    const r = await h.handlers.handlePush(push());
+    expect(strip(r.body)).toBe('Dana shared their DRep key for Ops petty cash');
+    expect(r.route).toEqual({ dashboard: `/vaults/${VAULT}/governance`, sidepanel: null });
+    expect(isPushRoute(r.route)).toBe(true);
+    expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: true, x: { vaultId: VAULT, vaultTab: 'governance' } });
+  });
+
   it('falls back to plain words for a participant or a vault without a name', async () => {
     const h = harness(found({ who: '', vault: '' }));
     expect((await h.handlers.handlePush(push())).body).toBe('A co-owner proposed a payment from your vault');

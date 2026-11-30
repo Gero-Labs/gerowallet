@@ -11,6 +11,7 @@ import { spendContextOf } from '@/modules/gerovault/spend/vaultSpendContext';
 import { createWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRandom, testReader, type FundingTx } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { backupPathOpensAtMs, encodeManifest, encodeVaultPublicKeys, manifestHash, vaultKeyHashes, type VaultManifest } from '@/shared/gerovault';
+import { verifyDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import { fixedRandom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { memoryInviteKv } from '@/services/vaultInvites/inviteRecords';
 import { createProposalApi } from '../proposalApi';
@@ -104,6 +105,18 @@ export async function makeDevice(rooms: FakeRooms, now: () => number, room: Test
           walletIds: async () => [walletId],
           list: async id => (id === walletId ? [...records.values()] : []),
           get: async (id, vaultId) => (id === walletId ? records.get(vaultId) : undefined),
+          // As the vault store keeps them: verified against the vault, the first key per owner counts.
+          update: async (id, vaultId, patch) => {
+            const record = id === walletId ? records.get(vaultId) : undefined;
+            if (!record) throw Object.assign(new Error('no vault'), { code: 'NOT_FOUND' });
+            const owners = record.participants.filter(p => p.role === 'owner').map(p => p.credential);
+            const check = await verifyDRepKeyAnnouncement(patch.drepKey, { vaultId, network: record.network, owners });
+            if (check.ok === false) throw Object.assign(new Error('invalid'), { code: 'DREP_KEY_INVALID' });
+            const { credential, drepKey } = check.announcement;
+            const held = record.drep?.keys[credential];
+            if (held !== undefined && held !== drepKey) throw Object.assign(new Error('conflict'), { code: 'DREP_KEY_CONFLICT' });
+            records.set(vaultId, { ...record, drep: { keys: { ...record.drep?.keys, [credential]: drepKey }, announcements: { ...record.drep?.announcements, [credential]: patch.drepKey } } });
+          },
         },
         manifestVerified: async () => options.verified !== false,
         signBundle: async input => {

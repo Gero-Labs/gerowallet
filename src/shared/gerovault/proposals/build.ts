@@ -115,6 +115,14 @@ export function submittedFrameOf(origin: FrameOrigin, contentKey: Uint8Array, tx
   return partFrame('submitted', origin, contentKey, encodeSubmitted(txId), random);
 }
 
+/**
+ * An `announce` (PROTOCOL 4.7): `announcement` is a signed vault announcement (a DRep key
+ * announcement's canonical CBOR). `origin.proposalId` is fresh and random: it names no proposal.
+ */
+export function announceFrameOf(origin: FrameOrigin, announcement: Uint8Array, random: Random): UnsignedFrame {
+  return { ...origin, nonce: random(FRAME_NONCE_BYTES), type: 'announce', body: { announcement } };
+}
+
 /** A `cancel`: an empty body. Only a device of the proposer's owner sends one. */
 export function cancelFrameOf(origin: FrameOrigin, random: Random): UnsignedFrame {
   return { ...origin, nonce: random(FRAME_NONCE_BYTES), type: 'cancel', body: {} };

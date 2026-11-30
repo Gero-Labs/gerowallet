@@ -34,7 +34,7 @@ interface FakeRoom {
   createdAt: number;
 }
 
-const LIMITS: Readonly<Record<string, number>> = { freeze: 1, chunk: 96, sign: 64, reject: 64, submitted: 8, cancel: 8 };
+const LIMITS: Readonly<Record<string, number>> = { freeze: 1, chunk: 96, sign: 64, reject: 64, submitted: 8, cancel: 8, announce: 1 };
 const utf8 = new TextEncoder();
 
 function roomIdOf(tokenHex: string): string | undefined {

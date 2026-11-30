@@ -46,6 +46,8 @@ export interface PushDetails {
   /** The vault and proposal a vault_proposal led to (the worker's own references, never the push's). */
   vaultId?: string;
   proposalId?: string;
+  /** The vault tab such a push opens instead of a proposal (`governance` for a co-owner's DRep key). */
+  vaultTab?: string;
 }
 
 export interface PushPayload {

@@ -62,6 +62,8 @@ export interface ProposalClient {
   reject(walletId: number, vaultId: string, proposalId: string, reason: RejectReason): Promise<ProposalDetail>;
   cancel(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
   markSubmitted(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
+  /** Posts this owner's stored DRep key announcement to the vault's room, for the co-owners' devices. */
+  announceDRepKey(walletId: number, vaultId: string): Promise<{ readonly posted: true }>;
 }
 
 export function createProposalClient(send: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request)): ProposalClient {
@@ -90,6 +92,7 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     reject: (walletId, vaultId, proposalId, reason) => call('GEROVAULT_PROPOSAL_REJECT', { walletId, vaultId, proposalId, reason }),
     cancel: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_CANCEL', { walletId, vaultId, proposalId }),
     markSubmitted: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_SUBMITTED', { walletId, vaultId, proposalId }),
+    announceDRepKey: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ANNOUNCE_DREP_KEY', { walletId, vaultId }),
   };
 }
 
