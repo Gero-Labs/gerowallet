@@ -8,58 +8,55 @@
     :loading="loading"
     :persistent="false"
   >
-    <v-card-text class="px-3 justify-center text-center" style="z-index: 1">
-      <v-alert
-        v-if="drepBlocked"
-        border="start"
-        color="warning"
-        type="warning"
-        prominent
-        class="text-left mb-3"
-      >
-        <strong>{{ $t('staking.drepDelegationRequiredTitle') }}</strong>
-        <p class="mb-0 mt-2">
-          {{ $t('staking.unstakeDrepRequiredDesc') }}
-        </p>
-      </v-alert>
-      <v-alert
-        variant="outlined"
-        border="start"
-        color="warning"
-        type="warning"
-        prominent
-        class="text-left"
-      >
-        {{ $t('staking.unstakingWillClaimRewards') }}<br>{{ $t('staking.verifyUnstakeDetails') }}
-      </v-alert>
-    </v-card-text>
+    <v-card-text class="px-3 unstake-body" style="z-index: 1">
+      <!-- Rewards pending and no vote delegate: two separate actions, in order. Stopping pays the rewards
+           out, and the ledger releases rewards only from a stake with a vote delegate (issue 951). -->
+      <template v-if="drepBlocked">
+        <div class="unstake-note" role="status" data-test="unstake-vote-first">
+          <v-icon size="18" class="unstake-note-icon">mdi-alert-outline</v-icon>
+          <span><strong>{{ $t('staking.voteFirstTitle') }}</strong> {{ $t('staking.voteFirstDesc') }}</span>
+        </div>
+        <ol class="unstake-steps" :aria-label="$t('staking.stepsLabel')">
+          <li class="unstake-step unstake-step--on"><span class="unstake-step-n">1</span>{{ $t('staking.voteSet') }}</li>
+          <li class="unstake-step"><span class="unstake-step-n">2</span>{{ $t('staking.unstakeFromPool') }}</li>
+        </ol>
+      </template>
 
-    <!-- Blocked: rewards pending but no DRep — the unstake tx cannot succeed
-         in Conway, so route the user to Governance instead of the sign form -->
-    <v-card-actions class="justify-center text-center pt-0" v-if="drepBlocked">
-      <v-btn color="primary" elevation="2" block to="/governance" class="mx-2" @click="$emit('close')">
-        {{ $t('staking.goToGovernanceDelegate') }}
-      </v-btn>
+      <!-- What stopping does, as a receipt (the Withdraw dialog's pattern). -->
+      <template v-else-if="account && tx">
+        <div class="unstake-receipt glass-tier" data-test="unstake-receipt">
+          <div class="unstake-row">
+            <span class="unstake-k">{{ $t('staking.rewards') }}</span>
+            <span class="unstake-v g-num">{{ filters.toCurrency(withdrawals) }}</span>
+          </div>
+          <div class="unstake-row" v-if="depositFee > 0">
+            <span class="unstake-k">{{ $t('staking.depositFeeReturn') }}</span>
+            <span class="unstake-v g-num">{{ filters.toCurrency(depositFee) }}</span>
+          </div>
+          <div class="unstake-row">
+            <span class="unstake-k">{{ $t('signTx.networkFee') }}</span>
+            <span class="unstake-v g-num">−{{ filters.toCurrency(tx?.body?.fee?.toString() || '0') }}</span>
+          </div>
+          <div class="unstake-row unstake-row--total">
+            <span class="unstake-k">{{ $t('governance.youReceive') }}</span>
+            <span class="unstake-v g-num">{{ filters.toCurrency(Number(withdrawals) + Number(depositFee) - Number(tx?.body?.fee?.toString() || '0')) }}</span>
+          </div>
+        </div>
+        <ul class="unstake-changes t-body-sm">
+          <li>{{ $t('staking.stopNoMoreRewards') }}</li>
+          <li>{{ $t('staking.stopVoteEnds') }}</li>
+          <li>{{ $t('staking.stopStakeAgain') }}</li>
+        </ul>
+      </template>
+    </v-card-text>
+    <v-card-actions class="unstake-actions pt-0" v-if="drepBlocked">
+      <GButton tier="primary" data-test="unstake-set-vote" @click="goToGovernance()">
+        {{ $t('staking.voteSet') }}
+      </GButton>
     </v-card-actions>
-    <v-card-actions class="justify-center text-center pt-0" v-if="account && tx">
+    <v-card-actions class="justify-center text-center pt-0" v-if="account && tx && !drepBlocked">
       <v-form ref="form" v-model="valid" style="width: 100%">
         <v-row no-gutters >
-          <v-col :cols="cols">
-            <h4>{{ $t('staking.rewardsAmount') }}</h4>
-            <h4><strong>{{ filters.toCurrency(withdrawals) }}</strong></h4>
-          </v-col>
-          <v-col :cols="cols" v-if="depositFee > 0">
-            <h4>{{ $t('staking.depositFeeReturn') }}</h4>
-            <h4><strong>{{ filters.toCurrency(depositFee) }}</strong></h4>
-          </v-col>
-          <v-col :cols="cols">
-            <h4>{{ $t('staking.txFee') }}</h4>
-            <h4><strong>{{ filters.toCurrency(tx?.body?.fee?.toString() || '0') }}</strong></h4>
-          </v-col>
-          <v-col :cols="cols">
-            <h4>{{ $t('common.total') }}</h4>
-            <h4><strong>{{ filters.toCurrency(Number(withdrawals)+Number(depositFee)-Number(tx?.body?.fee?.toString() || '0')) }}</strong></h4>
-          </v-col>
           <v-col cols="12" class="pt-6" style="display: flex; justify-content: space-evenly;">
             <!-- Transaction Authentication Section -->
             <TransactionAuthSection
@@ -148,6 +145,8 @@ import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
 import { clearWithdrawableAmount } from '@/shared/utils/autoWithdraw';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { useRouter } from 'vue-router';
+import GButton from '@/shared/components/GButton/GButton.vue';
 
 const { t } = useTranslation();
 
@@ -164,6 +163,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'submitted']);
+const router = useRouter();
 
 const { loggedWallet, account } = toRefs(walletStore);
 const { epochParams } = toRefs(networkStore);
@@ -242,9 +242,10 @@ const depositFee = computed(() => {
   return 0;
 });
 
-const cols = computed(() => {
-  return 3;
-});
+function goToGovernance(): void {
+  emit('close');
+  void router.push({ name: 'governanceMe' });
+}
 
 const signUnStakeTx = async () => {
   await handleSign(form.value || undefined);
@@ -260,5 +261,22 @@ watch(() => props.isOpen, (val) => {
 });
 </script>
 <style scoped>
-
+.unstake-body { display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
+.unstake-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-control); background: var(--g-warning-fill); border: 1px solid var(--g-warning-line); font-size: 13px; color: var(--g-text-2); }
+.unstake-note strong { color: var(--g-text-1); font-weight: 600; }
+.unstake-note-icon { color: var(--g-warning); flex: none; }
+.unstake-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--g-s-4); flex-wrap: wrap; font-size: 13px; color: var(--g-text-3); }
+.unstake-step { display: inline-flex; align-items: center; gap: var(--g-s-2); }
+.unstake-step--on { color: var(--g-text-1); }
+.unstake-step-n { width: 20px; height: 20px; border-radius: var(--g-r-pill); display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; border: 1px solid var(--g-hairline-2); }
+.unstake-step--on .unstake-step-n { background: var(--g-accent); border-color: var(--g-accent); color: var(--g-on-grad); }
+.unstake-receipt { padding: var(--g-s-2) var(--g-s-4); display: flex; flex-direction: column; }
+.unstake-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--g-s-4); padding: var(--g-s-2) 0; border-bottom: 1px solid var(--g-hairline-1); }
+.unstake-row:last-child { border-bottom: 0; }
+.unstake-k { font-size: 14px; color: var(--g-text-2); }
+.unstake-v { font-size: 14px; color: var(--g-text-1); text-align: right; }
+.unstake-row--total .unstake-k { color: var(--g-text-1); font-weight: 500; }
+.unstake-row--total .unstake-v { font-size: 18px; font-weight: 600; }
+.unstake-changes { margin: 0; padding-left: var(--g-s-5); display: flex; flex-direction: column; gap: var(--g-s-1); }
+.unstake-actions { justify-content: flex-end; }
 </style>

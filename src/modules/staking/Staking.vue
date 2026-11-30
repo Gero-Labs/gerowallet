@@ -4,8 +4,17 @@
       <v-col cols="12" class="pa-2" v-if="account?.controlled_amount && account?.pool_id">
         <StakingCard></StakingCard>
       </v-col>
+      <!-- Not staking yet: a card of its own, so every state has one (#staking-ux). -->
+      <v-col cols="12" class="pa-2" v-else-if="account && !account.pool_id">
+        <StakingStartCard
+          :gero-pool="geroPoolExists"
+          :pending="isDelegationPending"
+          @stake-gero="delegateToGero"
+          @choose="focusPools"
+        />
+      </v-col>
       <v-col cols="12" class="pa-2">
-        <v-card flat variant="outlined" class="glass-panel staking-pools-card">
+        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel staking-pools-card">
           <!-- PRO (the detailed pool table) pinned to the card's top-right corner, level
                with the title, whatever else the title row holds. -->
           <v-switch
@@ -358,6 +367,7 @@ import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import DelegateDialog from '@/modules/staking/dialogs/DelegateDialog.vue';
 import StakingCard from '@/modules/dashboard/components/StakingCard.vue';
+import StakingStartCard from '@/modules/staking/components/StakingStartCard.vue';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
@@ -381,6 +391,14 @@ const {
   error: poolsError,
   filters: poolsFilters,
 } = toRefs(stakingStore.state);
+
+// "Choose a pool" on the start card: bring the pool list into view and put the cursor in its search.
+const poolsCard = ref<{ $el?: HTMLElement } | null>(null);
+function focusPools(): void {
+  const el = poolsCard.value?.$el;
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+}
 
 const page = ref<number>(1);
 const pageSize = ref<number>(15);
