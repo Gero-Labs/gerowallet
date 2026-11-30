@@ -3493,6 +3493,7 @@ export default {
   'gerovault.spend.sheet.rationale': 'Justificación: {url}',
   'gerovault.spend.sheet.stake.deposit': 'Depósito de {amount} ADA, que se devuelve cuando la bóveda deja el staking',
   'gerovault.spend.sheet.stake.refund': 'Depósito devuelto: {amount} ADA',
+  'gerovault.spend.sheet.drep.deposit': 'Depósito de {amount} ADA, que se devuelve cuando la bóveda se retira como DRep',
   'gerovault.spend.sheet.stake.rewards': 'Recompensas retiradas a la bóveda',
   'gerovault.spend.sheet.change': 'Cambio a la bóveda',
   'gerovault.spend.sheet.expires': 'Vence',

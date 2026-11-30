@@ -60,6 +60,7 @@ describe('the DRep keys card', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ method: 'GEROVAULT_ANNOUNCE_DREP_KEY' }));
     expect(announceDRepKey).toHaveBeenCalledWith(WALLET_ID, context.vaultId);
     expect(message(wrapper)).toContain('sent to the other owners');
+    expect(wrapper.emitted('changed')).toHaveLength(1);
   });
 
   it('keeps the key to copy when the room cannot take it', async () => {

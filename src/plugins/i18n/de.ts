@@ -3814,6 +3814,7 @@ export default {
   'gerovault.spend.sheet.rationale': 'Begründung: {url}',
   'gerovault.spend.sheet.stake.deposit': 'Einzahlung {amount} ADA, zurück, wenn der Tresor das Staking beendet',
   'gerovault.spend.sheet.stake.refund': 'Einzahlung zurück: {amount} ADA',
+  'gerovault.spend.sheet.drep.deposit': 'Einzahlung {amount} ADA, zurück, wenn der Tresor als DRep zurückgezogen wird',
   'gerovault.spend.sheet.stake.rewards': 'In den Tresor abgehobene Belohnungen',
   'gerovault.spend.sheet.change': 'Wechselgeld an den Tresor',
   'gerovault.spend.sheet.expires': 'Läuft ab',

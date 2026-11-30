@@ -32,6 +32,12 @@ describe('the DRep record', () => {
     expect(vaultDRepStatusOf({}).registered).toBe(true);
   });
 
+  it('reads the deposit the registration paid, when the record says', () => {
+    expect(vaultDRepStatusOf({ registered: true, deposit: '400000000' }).depositLovelace).toBe(400_000_000n);
+    expect(vaultDRepStatusOf({ registered: true }).depositLovelace).toBeNull();
+    expect(vaultDRepStatusOf({ registered: true, deposit: '0' }).depositLovelace).toBeNull();
+  });
+
   it('keeps the latest vote on each action, under any of its ids', () => {
     const status = vaultDRepStatusOf({
       registered: true,

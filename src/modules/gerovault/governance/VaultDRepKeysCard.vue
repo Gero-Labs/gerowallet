@@ -89,6 +89,11 @@ import { requestDRepKeyAnnouncement, type SendToBackground } from './drepKeyClie
 
 defineOptions({ name: 'VaultDRepKeysCard' });
 
+const emit = defineEmits<{
+  /** A key was shared or added: the vault's DRep script may exist now. */
+  changed: [];
+}>();
+
 const props = defineProps<{
   vaultId: string;
   /** A test passes its own store and background. */
@@ -146,6 +151,7 @@ async function share(): Promise<void> {
     await requestDRepKeyAnnouncement({ walletId: id, vaultId: current.context.vaultId, password: password.value }, props.send);
     password.value = '';
     await reload();
+    emit('changed');
     // Also to the vault's room; without one (or when it cannot be reached) the text is still there to copy.
     const sent = await post(id, current.context.vaultId);
     messageTone.value = 'success';
@@ -196,6 +202,7 @@ async function add(): Promise<void> {
     await store.update(id, current.context.vaultId, { drepKey: announcement });
     pasted.value = '';
     await reload();
+    emit('changed');
     messageTone.value = 'success';
     message.value = t('gerovault.drepKeys.added');
   } catch (error) {

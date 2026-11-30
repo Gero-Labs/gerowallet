@@ -2,13 +2,13 @@
  * The vault as a DRep (GV-93, slice 3): what its Governance tab reads and offers once every owner's
  * DRep key is in. Pure, so the rules are tested without a page:
  *
- * - Its registration comes from gero-backend's DRep record of the vault's DRep id
- *   (`isRegisteredDRep`: only an explicit `registered: false` counts as retired). The record is a
+ * - Its registration comes from the chain's DRep record of the vault's DRep id (`vaultDRepSource.ts`;
+ *   `isRegisteredDRep`: only an explicit `registered: false` counts as retired). The record is a
  *   display, never proof: a second registration or a retirement of an unregistered DRep is a
  *   transaction the ledger refuses.
- * - The deposit, paid and refunded, is the protocol's current DRep deposit. The record does not
- *   carry the deposit paid; if the parameter changed since, the ledger refuses the retirement rather
- *   than refund a wrong amount.
+ * - Registering pays the protocol's current DRep deposit. Retiring refunds the deposit the record
+ *   says was paid, or, from a record that does not say, the current parameter: the ledger refuses a
+ *   retirement that refunds anything but the deposit paid.
  * - An anchor is optional, and is both halves or neither: an https URL of at most 128 characters
  *   and the blake2b-256 of the document's bytes.
  * - The vault's earlier votes, as the record lists them, mark the actions it already voted on. A
@@ -22,6 +22,8 @@ export type VaultVote = 'yes' | 'no' | 'abstain';
 
 export interface VaultDRepStatus {
   readonly registered: boolean;
+  /** The deposit the registration paid, as the record says, or null when it does not. */
+  readonly depositLovelace: bigint | null;
   /** The vault's votes by governance action id (`<txHash>#<index>` and the CIP-129 id both map). */
   readonly votes: ReadonlyMap<string, VaultVote>;
 }
@@ -50,7 +52,7 @@ function voteOfText(value: unknown): VaultVote | null {
 
 /** gero-backend's DRep record (null: none) as the vault's DRep status. */
 export function vaultDRepStatusOf(record: unknown): VaultDRepStatus {
-  const row = record && typeof record === 'object' ? record as { registered?: boolean | null; votes?: unknown } : null;
+  const row = record && typeof record === 'object' ? record as { registered?: boolean | null; deposit?: unknown; votes?: unknown } : null;
   const votes = new Map<string, VaultVote>();
   // Oldest first where the record says when, so the latest vote on an action is the one kept.
   const rows = Array.isArray(row?.votes) ? [...row.votes as { proposal_id?: unknown; vote?: unknown; block_time?: unknown }[]] : [];
@@ -60,7 +62,8 @@ export function vaultDRepStatusOf(record: unknown): VaultDRepStatus {
     const choice = voteOfText(vote?.vote);
     if (id && choice) votes.set(id, choice);
   }
-  return Object.freeze({ registered: isRegisteredDRep(row), votes });
+  const deposit = drepDepositOf({ dRepDeposit: row?.deposit });
+  return Object.freeze({ registered: isRegisteredDRep(row), depositLovelace: deposit > 0n ? deposit : null, votes });
 }
 
 /** The vault's vote on an action, as its DRep record lists it, or null. */

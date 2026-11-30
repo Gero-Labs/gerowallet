@@ -22,7 +22,7 @@
       </div>
       <ErrorState v-else-if="statusState === 'error' || !status" :message="$t('gerovault.drep.readFailed')" retryable data-test="vault-drep-error" @retry="readStatus()" />
       <template v-else>
-        <p class="t-body-sm vault-drep__hint">{{ $t(status.registered ? 'gerovault.drep.registeredHint' : 'gerovault.drep.registerHint', { amount: depositText }) }}</p>
+        <p class="t-body-sm vault-drep__hint">{{ $t(status.registered ? 'gerovault.drep.registeredHint' : 'gerovault.drep.registerHint', { amount: status.registered ? refundText : depositText }) }}</p>
 
         <!-- The anchor: where the vault's DRep document lives, and the hash of its bytes. Optional. -->
         <fieldset class="vault-drep__anchor">
@@ -76,9 +76,9 @@
         <div v-if="status.registered" class="glass-tier vault-drep__retire">
           <div class="vault-drep__retire-text">
             <span class="t-body vault-drep__strong">{{ $t('gerovault.drep.retireTitle') }}</span>
-            <span class="t-caption">{{ $t('gerovault.drep.retireHint', { amount: depositText }) }}</span>
+            <span class="t-caption">{{ $t('gerovault.drep.retireHint', { amount: refundText }) }}</span>
           </div>
-          <GButton tier="secondary" :disabled="busy !== null || deposit === 0n" :loading="busy === 'drep_retire'" data-test="vault-drep-retire" @click="proposeRetire()">
+          <GButton tier="secondary" :disabled="busy !== null || refund === 0n" :loading="busy === 'drep_retire'" data-test="vault-drep-retire" @click="proposeRetire()">
             {{ $t('gerovault.drep.retire') }}
           </GButton>
         </div>
@@ -144,7 +144,6 @@
  */
 import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import blockchainApi from '@/api/blockchain-api';
 import governanceApi from '@/api/governance-api';
 import type { GovProposal } from '@/api/governance.types';
 import CopyButton from '@/shared/components/CopyButton.vue';
@@ -163,13 +162,14 @@ import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { spendSessionKey, startSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { drepDepositOf, readAnchorInput, vaultDRepStatusOf, vaultVoteOn, type VaultDRepStatus, type VaultVote } from './drepModel';
+import { koiosDRepSource, type DRepSource } from './vaultDRepSource';
 
 defineOptions({ name: 'VaultDRepPanel' });
 
 const props = defineProps<{
   vaultId: string;
   /** A test or host passes its own readers: the DRep record of an id, and the open governance actions. */
-  drepSource?: (drepId: string) => Promise<unknown>;
+  drepSource?: DRepSource;
   actionsSource?: () => Promise<readonly GovProposal[]>;
 }>();
 
@@ -189,13 +189,17 @@ const deposit = computed(() => drepDepositOf(protocolParameters.value));
 const depositText = computed(() => adaText(deposit.value));
 
 const status = ref<VaultDRepStatus | null>(null);
+/** What retiring refunds: the deposit the registration paid, as the chain's record says. */
+const refund = computed(() => status.value?.depositLovelace ?? deposit.value);
+const refundText = computed(() => adaText(refund.value));
+
 const statusState = ref<'loading' | 'ready' | 'error'>('loading');
 async function readStatus(): Promise<void> {
   const id = drepId.value;
   if (!id) return;
   statusState.value = 'loading';
   try {
-    const source = props.drepSource ?? ((drep: string) => blockchainApi.getDRepById(drep, wallet.value.chain, wallet.value.network));
+    const source = props.drepSource ?? koiosDRepSource(wallet.value.network);
     status.value = vaultDRepStatusOf(await source(id));
     statusState.value = 'ready';
   } catch {
@@ -284,7 +288,7 @@ function proposeAnchored(kind: 'drep_register' | 'drep_update'): void {
 }
 
 function proposeRetire(): void {
-  void propose({ kind: 'drep_retire', depositLovelace: deposit.value }, 'drep_retire', '');
+  void propose({ kind: 'drep_retire', depositLovelace: refund.value }, 'drep_retire', '');
 }
 
 function proposeVote(action: GovProposal): void {

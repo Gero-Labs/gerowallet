@@ -146,7 +146,14 @@ describe('the vault as a DRep', () => {
     })]);
   });
 
-  it('proposes retiring a registered vault, getting the deposit back', async () => {
+  it('proposes retiring a registered vault, refunding the deposit its record says was paid', async () => {
+    const { wrapper } = await mountPanel({ record: { registered: true, deposit: '400000000' } });
+    await wrapper.get('[data-test="vault-drep-retire"]').trigger('click');
+    await flushPromises();
+    expect(sessionBody()?.certificates).toEqual([expect.objectContaining({ __typename: Cardano.CertificateType.UnregisterDelegateRepresentative, deposit: 400_000_000n })]);
+  });
+
+  it('refunds the protocol\u2019s deposit when the record does not say what was paid', async () => {
     const { wrapper } = await mountPanel({ record: { registered: true } });
     await wrapper.get('[data-test="vault-drep-retire"]').trigger('click');
     await flushPromises();

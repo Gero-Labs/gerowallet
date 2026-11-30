@@ -3557,6 +3557,7 @@ export default {
   'gerovault.spend.sheet.rationale': 'Rationale: {url}',
   'gerovault.spend.sheet.stake.deposit': 'Deposit {amount} ADA, returned when the vault stops staking',
   'gerovault.spend.sheet.stake.refund': 'Deposit returned: {amount} ADA',
+  'gerovault.spend.sheet.drep.deposit': 'Deposit {amount} ADA, returned when the vault retires as a DRep',
   'gerovault.spend.sheet.stake.rewards': 'Rewards withdrawn into the vault',
   'gerovault.spend.sheet.change': 'Change to vault',
   'gerovault.spend.sheet.expires': 'Expires',
