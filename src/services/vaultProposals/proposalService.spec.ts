@@ -13,9 +13,11 @@ import { VECTOR_REVISED_AT, removalBy } from '@/shared/gerovault/__fixtures__/ma
 import {
   cancelFrameOf,
   encodeFrame,
+  envelopeKeyOfFirstManifest,
   newProposalFrames,
   roomContext,
   roomOfFirstManifest,
+  sealEnvelope,
   signFrame,
   signFrameOf,
   submittedFrameOf,
@@ -88,7 +90,9 @@ async function signIn(d: HarnessDevice, room: TestRoom, proposalId: string, pass
 function frameBy(room: TestRoom, device: RoomDevice, proposalId: string, make: (origin: FrameOrigin) => UnsignedFrame, ctx = room.ctx): { kind: string; proposalId: string; frame: string; signed: Frame } {
   const origin: FrameOrigin = { network: ctx.network, vaultId: ctx.vaultId, manifestHash: ctx.manifestHash, proposalId: Uint8Array.from(Buffer.from(proposalId, 'hex')), from: device.deviceId };
   const signed = signFrame(make(origin), device.sign);
-  return { kind: signed.type, proposalId, frame: toBase64Url(encodeFrame(signed)), signed };
+  // Sealed for the room as every client posts it (envelope.ts); what it carries is the test's frame.
+  const sealed = sealEnvelope(encodeFrame(signed), envelopeKeyOfFirstManifest(room.manifest), roomIdOf(room), crypto.getRandomValues(new Uint8Array(24)));
+  return { kind: signed.type, proposalId, frame: toBase64Url(sealed), signed };
 }
 
 function contentKeyOf(d: HarnessDevice, room: TestRoom, proposalId: string): Uint8Array {

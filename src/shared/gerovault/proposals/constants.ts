@@ -32,7 +32,10 @@ export const TAG_BYTES = 16;
 export const ROOM_ID_BYTES = 16;
 
 /** One frame per item, at most this many bytes of canonical CBOR. */
-export const MAX_FRAME_BYTES = 65_536;
+/** What gero-sync takes as one item: an envelope (`envelope.ts`) around one frame. */
+export const MAX_ENVELOPE_BYTES = 65_536;
+/** A frame leaves room for its envelope (version, nonce, tag and CBOR heads: under 64 bytes). */
+export const MAX_FRAME_BYTES = MAX_ENVELOPE_BYTES - 64;
 export const MAX_CHUNKS = 96;
 /** The plaintext (the bundle file) is at most 4 MiB, cut into pieces of at most `CHUNK_BYTES`. */
 export const MAX_PLAINTEXT_BYTES = 4_194_304;

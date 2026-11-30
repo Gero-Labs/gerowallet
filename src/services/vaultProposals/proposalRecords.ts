@@ -29,6 +29,8 @@ export interface StoredRoom {
   readonly roomId: string;
   /** 32 bytes, hex. Never leaves the worker except to gero-sync's member route. */
   readonly roomToken: string;
+  /** 32 bytes, hex: the key every frame of the room is sealed under. Never leaves the worker. */
+  readonly envelopeKey?: string;
   /** The last `seq` this device processed. */
   readonly cursor: number;
   /** gero-sync's `createdAt` of the room the cursor counts in (ms). Another value is another room: the cursor starts again. */

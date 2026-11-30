@@ -5,6 +5,7 @@
 export * from './constants';
 export * from './room';
 export * from './frame';
+export * from './envelope';
 export * from './seal';
 export * from './payloads';
 export * from './build';
