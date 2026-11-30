@@ -33,6 +33,10 @@
               : output.kind === 'vault_script_other_stake'
                 ? $t('gerovault.spend.sheet.toVaultScriptOtherStake')
                 : $t('gerovault.spend.sheet.to') }}
+            <!-- A label never replaces the address, and says where it came from (GV-62). -->
+            <span v-if="output.kind === 'other_vault'" class="t-caption approval-sheet__label-source" data-test="sheet-label-source">
+              {{ $t('gerovault.spend.sheet.labelSource') }}
+            </span>
           </dt>
           <dd class="approval-sheet__destination">
             <ChunkedAddress :address="output.address" />
@@ -275,4 +279,5 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   overflow-wrap: anywhere;
   color: var(--g-text-2);
 }
+.approval-sheet__label-source { display: block; color: var(--g-text-3); }
 </style>
