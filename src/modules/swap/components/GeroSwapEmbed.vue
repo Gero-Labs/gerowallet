@@ -142,6 +142,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
 import { useNativeSwapSigner } from '../composables/useNativeSwapSigner';
+import { openLedgerOnSigningClick } from '../composables/ledgerSigningClick';
 import { swapNeedsMerge } from '../composables/swapMergeNeed';
 import { paymentUtxos } from '@/shared/utils/pendingSpends';
 import SwapMergeDialog from './SwapMergeDialog.vue';
@@ -721,6 +722,8 @@ function attach() {
   node.addEventListener('swap-submitted', onSwapSubmitted);
   node.addEventListener('swap-error', onSwapError);
   node.addEventListener('token-change', onTokenChange);
+  // Capture: the click reaches the host before the widget's own handler starts the build.
+  node.addEventListener('click', openLedgerOnSigningClick, true);
 }
 
 function detach() {
@@ -734,6 +737,7 @@ function detach() {
   node.removeEventListener('swap-submitted', onSwapSubmitted);
   node.removeEventListener('swap-error', onSwapError);
   node.removeEventListener('token-change', onTokenChange);
+  node.removeEventListener('click', openLedgerOnSigningClick, true);
 }
 
 onMounted(attach);

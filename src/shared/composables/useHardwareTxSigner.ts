@@ -147,6 +147,18 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
     keystoneReject = null;
   }
 
+  /**
+   * Open the logged Ledger's connection now, on the transport `sign` will use. A caller that
+   * checks the transaction before signing calls this first: Chrome shows its device picker
+   * (needed when it forgot the Ledger) only within a few seconds of a click, so the device is
+   * reached before the checks' round trips. Signs nothing. Other wallets need no connection.
+   */
+  async function connect(): Promise<void> {
+    if (walletStore.loggedWallet?.type !== WalletType.Ledger) return;
+    if (opts.getIsBT?.() ?? false) await ledgerUtils.connectViaBT();
+    else await ledgerUtils.connectViaUSB();
+  }
+
   /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */
   function sign(cbor: string): Promise<string> {
     switch (walletStore.loggedWallet?.type) {
@@ -159,6 +171,7 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
 
   return {
     sign,
+    connect,
     keystone: { keystoneType, keystoneCbor, keystoneShow, onKeystoneScan, cancelKeystone, failKeystone },
   };
 }

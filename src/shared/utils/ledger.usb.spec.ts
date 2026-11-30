@@ -73,6 +73,30 @@ describe('ledger.connectViaUSB', () => {
     expect(ledger._transport).toBeNull();
   });
 
+  it('shares a connect in progress, so the click and the signature open one picker', async () => {
+    const transport = fakeTransport();
+    let pick: (t: unknown) => void = () => {};
+    webusb.openConnected.mockResolvedValue(null);
+    webusb.request.mockReturnValue(new Promise((resolve) => { pick = resolve; }));
+
+    const onClick = ledger.connectViaUSB();
+    const onSign = ledger.connectViaUSB();
+    pick(transport);
+
+    await expect(onClick).resolves.toBe(transport);
+    await expect(onSign).resolves.toBe(transport);
+    expect(webusb.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('connects again after a failed connect', async () => {
+    const transport = fakeTransport();
+    webusb.openConnected.mockResolvedValue(null);
+    webusb.request.mockRejectedValueOnce(new Error('No device selected.')).mockResolvedValueOnce(transport);
+
+    await expect(ledger.connectViaUSB()).rejects.toThrow('No device selected.');
+    await expect(ledger.connectViaUSB()).resolves.toBe(transport);
+  });
+
   it('reuses the open transport, and opens again once the Ledger is unplugged', async () => {
     const first = fakeTransport();
     const second = fakeTransport();

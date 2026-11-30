@@ -242,6 +242,9 @@ export function useNativeSwapSigner(opts: NativeSwapSignerOptions) {
 
   async function signTx(unsignedTxCbor: string, bound?: SpendBound): Promise<string> {
     assertFitsOneTransaction(unsignedTxCbor);
+    // A Ledger is reached before the order is checked: the check proves the inputs over the
+    // network, and Chrome would no longer show its device picker by the time it is done.
+    await hardware.connect();
     await assertWithinBound(unsignedTxCbor, bound ?? (await opts.getSpendBound?.()) ?? DEFAULT_ORDER_SPEND_BOUND);
     // Hardware wallets sign in the page, so a collateral input borrowed from the Nexus pool
     // gets its co-signature here; password and PRF wallets get it in the worker's SIGN_TX.

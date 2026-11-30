@@ -54,6 +54,8 @@ export default {
   _transport: null,
   _transportType: null,
   _transportClose: null,
+  /** A USB connect in progress: a second caller waits for it instead of opening a second picker. */
+  _usbConnecting: null as Promise<Transport> | null,
   _ledger: null,
   usbDevice: undefined,
   async initLedger(isBluetooth: boolean, path: string): Promise<{
@@ -151,12 +153,20 @@ export default {
       // a reboot or a replug) is the picker shown: Chrome draws it only right after a click.
       // An error opening a permitted device (locked, busy in Ledger Live) is thrown as it is:
       // showing the picker for it would only end in "No device selected".
-      const transport: Transport = (await TransportWebUSB.openConnected()) ?? (await TransportWebUSB.request());
-      transport.on('disconnect', () => {
-        this.setActiveTransport(null, null);
+      // The click that starts a signature and the signature itself can both connect (the swap
+      // opens the Ledger on the Swap click), so a connect in progress is shared.
+      if (this._usbConnecting) return this._usbConnecting;
+      this._usbConnecting = (async (): Promise<Transport> => {
+        const transport: Transport = (await TransportWebUSB.openConnected()) ?? (await TransportWebUSB.request());
+        transport.on('disconnect', () => {
+          this.setActiveTransport(null, null);
+        });
+        this.setActiveTransport(transport, 'WebUSB');
+        return transport;
+      })().finally(() => {
+        this._usbConnecting = null;
       });
-      this.setActiveTransport(transport, 'WebUSB');
-      return transport;
+      return this._usbConnecting;
       } else {
         throw new Error(i18n.t('wallet.ledgerWebUSBNotSupported') as string);
       }

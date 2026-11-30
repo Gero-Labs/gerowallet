@@ -15,6 +15,7 @@ const { send, walletState, flags, dispatchTrezor, txToLedger, createKeystoneSign
   txToLedger: vi.fn(),
   createKeystoneSignRequest: vi.fn(),
 }));
+const { connectViaUSB, connectViaBT } = vi.hoisted(() => ({ connectViaUSB: vi.fn(), connectViaBT: vi.fn() }));
 
 vi.mock('@/chrome/messaging', () => ({
   Messaging: { sendToBackgroundFromOptions: (...args: unknown[]) => send(...args) },
@@ -22,7 +23,13 @@ vi.mock('@/chrome/messaging', () => ({
 vi.mock('@/stores/walletStore', () => ({ walletStore: walletState }));
 vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { state: { flags } } }));
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: (...args: unknown[]) => dispatchTrezor(...args) }));
-vi.mock('@/shared/utils/ledger', () => ({ default: { txToLedger: (...args: unknown[]) => txToLedger(...args) } }));
+vi.mock('@/shared/utils/ledger', () => ({
+  default: {
+    txToLedger: (...args: unknown[]) => txToLedger(...args),
+    connectViaUSB: (...args: unknown[]) => connectViaUSB(...args),
+    connectViaBT: (...args: unknown[]) => connectViaBT(...args),
+  },
+}));
 vi.mock('@/shared/utils/keystone', () => ({
   createKeystoneSignRequest: (...args: unknown[]) => createKeystoneSignRequest(...args),
   // The answer reader (request id or hash binding) is keystoneTxWitnessSet.spec.ts's subject.
@@ -85,6 +92,28 @@ describe('useHardwareTxSigner', () => {
     bluetooth = true;
     await signer.sign(TX_CBOR);
     expect(txToLedger.mock.calls[1][3]).toBe(false);
+  });
+
+  it('connects a Ledger on the transport the signature will use, and no other wallet', async () => {
+    connectViaUSB.mockReset().mockResolvedValue({});
+    connectViaBT.mockReset().mockResolvedValue({});
+    walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
+    let bluetooth = false;
+    const signer = useHardwareTxSigner({ getIsBT: () => bluetooth });
+
+    await signer.connect();
+    expect(connectViaUSB).toHaveBeenCalledTimes(1);
+    bluetooth = true;
+    await signer.connect();
+    expect(connectViaBT).toHaveBeenCalledTimes(1);
+
+    for (const type of ['Normal', 'Trezor', 'Keystone']) {
+      walletState.loggedWallet = { type, chain: 'Cardano', network: 'Preprod' };
+      await signer.connect();
+    }
+    expect(connectViaUSB).toHaveBeenCalledTimes(1);
+    expect(connectViaBT).toHaveBeenCalledTimes(1);
+    expect(txToLedger).not.toHaveBeenCalled();
   });
 
   it('passes a Ledger refusal through unchanged', async () => {

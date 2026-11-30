@@ -56,7 +56,13 @@ vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: (...a: unknown
 
 // HW-branch deps are only touched when dispatch actually reaches them (Ledger/Trezor/Keystone
 // tests below just assert dispatch happens; these mocks let the module import cleanly).
-vi.mock('@/shared/utils/ledger', () => ({ default: { txToLedger: vi.fn().mockResolvedValue(new Map()) } }));
+vi.mock('@/shared/utils/ledger', () => ({
+  default: {
+    txToLedger: vi.fn().mockResolvedValue(new Map()),
+    connectViaUSB: vi.fn().mockResolvedValue({}),
+    connectViaBT: vi.fn().mockResolvedValue({}),
+  },
+}));
 vi.mock('@/shared/utils/keystone', () => ({
   createKeystoneSignRequest: vi.fn(() => ({ ur: { type: 'ur-type', cbor: Buffer.from('aa', 'hex') } })),
   parseSignature: vi.fn(() => ({ witnessSet: 'KEYSTONE_WIT' })),
@@ -448,6 +454,18 @@ describe('useNativeSwapSigner', () => {
     const wit = await signer.signTx('CBOR');
     expect(wit).toBe('LEDGER_TREZOR_WIT');
     expect(sendToBackgroundFromOptions).not.toHaveBeenCalled();
+  });
+
+  it('opens a Ledger before checking the order, while the user\'s click is still recent', async () => {
+    walletState.loggedWallet = { type: 'Ledger', baseAddress: 'addr_base', chain: 'Cardano', network: 'Mainnet' };
+    vi.mocked(ledger.connectViaUSB).mockClear();
+    vi.mocked(ledger.txToLedger).mockClear();
+    const getSpendBound = vi.fn(async () => null);
+    const { signer } = useNativeSwapSigner({ orderBuilder: 'swapAggregator', getSpendBound, getPassword: async () => '', getPrfBytes: async () => new Uint8Array() });
+    await signer.signTx('CBOR');
+    const connected = vi.mocked(ledger.connectViaUSB).mock.invocationCallOrder[0];
+    expect(connected).toBeLessThan(getSpendBound.mock.invocationCallOrder[0]);
+    expect(connected).toBeLessThan(vi.mocked(ledger.txToLedger).mock.invocationCallOrder[0]);
   });
 
   it('dispatches Trezor wallets to MessageTypes.TREZOR via the flag-OFF path (not SIGN_TX, not dispatchTrezor)', async () => {
