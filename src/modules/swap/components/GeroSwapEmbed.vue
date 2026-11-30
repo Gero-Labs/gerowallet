@@ -142,6 +142,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
 import { useNativeSwapSigner } from '../composables/useNativeSwapSigner';
+import { createLedgerSigningClick } from '../composables/ledgerSigningClick';
+import { DeviceConnectError } from '@/shared/composables/useHardwareTxSigner';
+import ledgerUtils from '@/shared/utils/ledger';
 import { swapNeedsMerge } from '../composables/swapMergeNeed';
 import { paymentUtxos } from '@/shared/utils/pendingSpends';
 import SwapMergeDialog from './SwapMergeDialog.vue';
@@ -445,12 +448,17 @@ async function spendBoundForSignature(): Promise<SpendBound | null> {
   }
 }
 
+// A USB-only Ledger is opened on the widget's Swap and Cancel order clicks, while Chrome may
+// still show its device picker; the signature takes that click's outcome (ledgerSigningClick.ts).
+const ledgerClick = createLedgerSigningClick();
+
 const { signer: sharedSigner, keystone } = useNativeSwapSigner({
   getPassword,
   getPrfBytes,
   getIsBT: () => isBT.value,
   getSpendBound: spendBoundForSignature,
   orderBuilder: 'swapAggregator',
+  takeDeviceConnect: ledgerClick.take,
 });
 
 // Why the wallet last refused to sign, for onSwapError: the widget reports a signer
@@ -476,11 +484,18 @@ const signer = {
     try {
       return await sharedSigner.signTx(unsignedTxCbor);
     } catch (e) {
+      // The Ledger could not be reached: show why, as a refusal is shown.
+      if (e instanceof DeviceConnectError) {
+        signRefusal = e.message;
+        throw e;
+      }
+      if (!(e instanceof TokenDecimalsError) && !(e instanceof TxIntentMismatchError)) throw e;
+      // Refused before the device was asked to sign: free the Ledger the signature opened.
+      if (w?.type === WalletType.Ledger) void ledgerUtils.releaseTransport();
       if (e instanceof TokenDecimalsError) {
         signRefusal = e.message;
         throw e;
       }
-      if (!(e instanceof TxIntentMismatchError)) throw e;
       const refused = refusalFor(e);
       signRefusal = refused.message;
       throw refused;
@@ -686,6 +701,8 @@ const SWAP_ERROR_CODE_TO_I18N_KEY: Record<string, string> = {
 };
 
 function onSwapError(e: Event) {
+  // The swap ended: a Ledger its click opened and no signature took (a failed build) is freed.
+  ledgerClick.release();
   const detail = widgetPayload(e) as { code?: string; message?: string } | undefined;
   emit('swap-error', detail);
 
@@ -721,6 +738,8 @@ function attach() {
   node.addEventListener('swap-submitted', onSwapSubmitted);
   node.addEventListener('swap-error', onSwapError);
   node.addEventListener('token-change', onTokenChange);
+  // Capture: the click reaches the host before the widget's own handler starts the build.
+  node.addEventListener('click', ledgerClick.onClick, true);
 }
 
 function detach() {
@@ -728,12 +747,15 @@ function detach() {
     clearTimeout(catalogRebuildTimer);
     catalogRebuildTimer = null;
   }
+  // A Ledger a click opened and no signature took is closed with the widget.
+  ledgerClick.release();
   const node = geroSwapEl.value;
   if (!node) return;
   node.removeEventListener('quote', onQuote);
   node.removeEventListener('swap-submitted', onSwapSubmitted);
   node.removeEventListener('swap-error', onSwapError);
   node.removeEventListener('token-change', onTokenChange);
+  node.removeEventListener('click', ledgerClick.onClick, true);
 }
 
 onMounted(attach);
