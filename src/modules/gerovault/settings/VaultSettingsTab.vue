@@ -86,9 +86,16 @@
         <p class="t-caption vault-settings__text">{{ $t('gerovault.settings.settle.note') }}</p>
       </section>
 
-      <!-- Leaving or winding down: Remove from this wallet (GV-90). Close out (GV-91) joins it. -->
+      <!-- Leaving or winding down: Close out (GV-91) and Remove from this wallet (GV-90). -->
       <section class="glass-panel vault-settings__card vault-settings__card--tight" aria-labelledby="vault-settings-leave" data-test="vault-settings-leave">
         <h2 id="vault-settings-leave" class="t-body-lg">{{ $t('gerovault.settings.leave.title') }}</h2>
+        <div v-if="record.status === 'accepted'" class="glass-tier vault-settings__danger">
+          <span class="t-body vault-settings__danger-title">{{ $t('gerovault.closeOut.title') }}</span>
+          <span class="t-caption vault-settings__text">{{ $t('gerovault.settings.leave.closeOutHint') }}</span>
+          <GButton tier="secondary" compact class="vault-settings__danger-button" data-test="vault-settings-close-out" @click="closeOutOpen = true">
+            {{ $t('gerovault.settings.leave.closeOutButton') }}
+          </GButton>
+        </div>
         <div class="glass-tier vault-settings__danger">
           <span class="t-body vault-settings__danger-title">{{ $t('gerovault.remove.confirm') }}</span>
           <span class="t-caption vault-settings__text">{{ $t('gerovault.settings.leave.removeHint') }}</span>
@@ -99,6 +106,14 @@
       </section>
     </aside>
 
+    <VaultCloseOutDialog
+      v-if="closeOutOpen"
+      :is-open="closeOutOpen"
+      :vault-id="record.vaultId"
+      @close="closeOutOpen = false"
+      @changed="emit('saved', record)"
+      @remove="closeOutOpen = false; removeOpen = true"
+    />
     <VaultRemoveDialog
       :is-open="removeOpen"
       :record="record"
@@ -119,7 +134,7 @@
  * co-owners. The phase 2 parts of the issue (the viewer setting, Retire) are out of scope.
  */
 import { computed, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -131,6 +146,7 @@ import RecoveryPackagePanel from '@/modules/gerovault/recovery/RecoveryPackagePa
 import type { VaultBalance } from '@/modules/gerovault/detail/balance';
 import { GEROVAULT_OVERVIEW_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import VaultRemoveDialog from './VaultRemoveDialog.vue';
+import VaultCloseOutDialog from '@/modules/gerovault/closeout/VaultCloseOutDialog.vue';
 
 defineOptions({ name: 'VaultSettingsTab' });
 
@@ -146,7 +162,14 @@ const emit = defineEmits<{ saved: [record: VaultRecord] }>();
 
 // Remove from this wallet (GV-90): once removed, the vault has no page here any more.
 const router = useRouter();
+const route = useRoute();
 const removeOpen = ref(false);
+// Close out (GV-91); the vault page's notice opens either dialog through the query.
+const closeOutOpen = ref(false);
+watch(() => route?.query, query => {
+  if (query?.['closeOut'] === '1' && props.record.status === 'accepted') closeOutOpen.value = true;
+  if (query?.['remove'] === '1') removeOpen.value = true;
+}, { immediate: true });
 function onRemoved(): void {
   removeOpen.value = false;
   void router?.push({ name: GEROVAULT_OVERVIEW_ROUTE });

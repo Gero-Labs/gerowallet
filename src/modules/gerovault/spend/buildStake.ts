@@ -136,14 +136,15 @@ const notNegative = (value: unknown, field: string): bigint => {
   return value;
 };
 
-interface StakeParts {
+export interface StakeParts {
   readonly certificates: Cardano.Certificate[];
   readonly withdrawals: Cardano.Withdrawal[];
   readonly votingProcedures?: Cardano.VotingProcedures;
   readonly coin: { readonly deposit: bigint; readonly reclaimDeposit: bigint; readonly withdrawals: bigint };
 }
 
-function stakeParts(action: VaultStakeAction, context: VaultSpendContext): StakeParts {
+/** The certificates, withdrawals and implicit coin of a staking action (the close-out's sweep reuses it). */
+export function stakeParts(action: VaultStakeAction, context: VaultSpendContext): StakeParts {
   const stakeCredential = vaultStakeCredential(context);
   const stakeAddress = vaultRewardAccount(context);
   const withdraw = (quantity: bigint): Cardano.Withdrawal[] => (quantity > 0n ? [{ stakeAddress, quantity }] : []);

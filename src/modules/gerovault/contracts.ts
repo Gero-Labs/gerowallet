@@ -114,6 +114,19 @@ export interface VaultRecord {
   readonly notifications?: VaultNotifyPrefs;
   /** The participants this device named itself (credentials), so the Settings tab says where a name came from. */
   readonly labelsNamedHere?: readonly string[];
+  /** This device's close-out of the vault (GV-91), once one started. */
+  readonly closeOut?: VaultCloseOut;
+}
+
+/**
+ * A close-out as this device remembers it (GV-91): where everything goes (bech32), when it started
+ * (the waiting period before ending staking counts from there), and when the vault was first seen
+ * closed (ms). After `closedAt`, anything at the address is a later deposit.
+ */
+export interface VaultCloseOut {
+  readonly destination: string;
+  readonly startedAt: number;
+  readonly closedAt?: number;
 }
 
 /**
@@ -214,6 +227,8 @@ export interface VaultRecordPatch {
   readonly drepKey?: string;
   /** Switches some of this vault's notifications on this device (GV-35); the others keep theirs. */
   readonly notifications?: VaultNotifyPrefs;
+  /** This device's close-out (GV-91); null forgets it. */
+  readonly closeOut?: VaultCloseOut | null;
 }
 
 export interface VaultListFilter {

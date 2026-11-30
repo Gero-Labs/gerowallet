@@ -137,6 +137,12 @@ export interface SpendReviewReady {
   readonly stake: ReviewStake;
   /** The votes the vault casts as a DRep (GV-93), in body order. */
   readonly votes: readonly VoteView[];
+  /**
+   * A close-out sweep (GV-91): one output, away from the vault, and no change. Everything the inputs
+   * hold (and any rewards or refund the transaction brings in) leaves the vault. Read from the
+   * transaction, never from a note.
+   */
+  readonly sweep?: boolean;
   readonly summary: VaultTxSummary;
 }
 
@@ -286,6 +292,7 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
     invalidBefore: summary.validity.invalidBefore === null ? null : Number(summary.validity.invalidBefore),
     warnings,
     votes: summary.votes,
+    sweep: outputs.length === 1 && outputs[0].kind !== 'change' && outputs[0].kind !== 'vault_script_other_stake',
     stake: {
       certificates: summary.certificates,
       withdrawnLovelace,

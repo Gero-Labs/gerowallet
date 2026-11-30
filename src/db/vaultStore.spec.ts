@@ -332,4 +332,24 @@ describe('vault store', () => {
       expect(await vaultStore.removed(wallet)).toEqual([]);
     });
   });
+
+  it('remembers a close-out on this device, and forgets it (GV-91)', async () => {
+    const wallet = walletId();
+    await vaultStore.addCandidate(wallet, candidate());
+    const destination = 'addr_test1vzs0vqxnxn6w5tyezsrj0gs3lgl3l9z3v8g4fq9xr3q8t8c4hd5yq';
+    let updated = await vaultStore.update(wallet, id, { closeOut: { destination, startedAt: 1_800_000_000_000 } });
+    expect(updated.closeOut).toEqual({ destination, startedAt: 1_800_000_000_000 });
+    updated = await vaultStore.update(wallet, id, { closeOut: { destination, startedAt: 1_800_000_000_000, closedAt: 1_800_100_000_000 } });
+    expect(updated.closeOut?.closedAt).toBe(1_800_100_000_000);
+    for (const closeOut of [
+      { destination: 'not an address', startedAt: 1 },
+      { destination, startedAt: 0 },
+      { destination, startedAt: 5, closedAt: 4 },
+      { destination, startedAt: 5, extra: 1 },
+    ]) {
+      expect(await refusal(vaultStore.update(wallet, id, { closeOut } as never))).toBe('INVALID_INPUT');
+    }
+    updated = await vaultStore.update(wallet, id, { closeOut: null });
+    expect(updated.closeOut).toBeUndefined();
+  });
 });
