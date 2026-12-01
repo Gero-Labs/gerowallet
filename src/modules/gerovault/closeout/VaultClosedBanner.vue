@@ -1,16 +1,17 @@
 <template>
   <!-- A vault being closed out, or closed out (GV-91, the design canvas's "Vault: closed out"). -->
   <section class="glass-panel closed-banner" aria-labelledby="closed-banner-title" data-test="vault-closed-banner">
-    <h2 id="closed-banner-title" class="t-heading closed-banner__title">
-      {{ $t(closed ? 'gerovault.closed.title' : 'gerovault.closed.closingTitle') }}
-    </h2>
-    <p class="t-body-sm closed-banner__text">{{ $t(closed ? 'gerovault.closed.body' : 'gerovault.closed.closingBody') }}</p>
+    <h2 id="closed-banner-title" class="t-heading closed-banner__title" data-test="vault-closed-title">{{ title }}</h2>
+    <p class="t-body-sm closed-banner__text">{{ body }}</p>
+    <router-link v-if="target" :to="{ name: GEROVAULT_VAULT_ROUTE, params: { vaultId: target.vaultId } }" class="t-body-sm" data-test="vault-migrated-open">
+      {{ $t('gerovault.migrated.open', { name: target.name }) }}
+    </router-link>
 
     <template v-if="closed && holds">
-      <GNote role="status" data-test="vault-closed-deposit">{{ $t('gerovault.closed.deposit', { amount: amountText }) }}</GNote>
+      <GNote role="status" data-test="vault-closed-deposit">{{ target ? $t('gerovault.migrated.deposit', { amount: amountText, name: target.name }) : $t('gerovault.closed.deposit', { amount: amountText }) }}</GNote>
       <GButton tier="primary" compact class="closed-banner__action" data-test="vault-closed-sweep" @click="open('closeOut')">{{ $t('gerovault.closed.sweep') }}</GButton>
     </template>
-    <div v-else-if="closed && balanceKnown" class="glass-tier closed-banner__remove" data-test="vault-closed-empty">
+    <div v-else-if="closed && balanceKnown && !watching" class="glass-tier closed-banner__remove" data-test="vault-closed-empty">
       <span class="closed-banner__remove-text">
         <span class="t-body closed-banner__strong">{{ $t('gerovault.closed.empty') }}</span>
         <span class="t-caption">{{ $t('gerovault.closed.emptyHint') }}</span>
@@ -37,7 +38,9 @@ import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import type { VaultBalance } from '@/modules/gerovault/detail/balance';
-import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_TAB_ROUTES, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { displayLabel } from '@/shared/gerovault';
+import { MIGRATION_WATCH_MS } from './useClosedVaultDeposits';
 import { adaText } from '@/modules/gerovault/spend/display';
 
 defineOptions({ name: 'VaultClosedBanner' });
@@ -46,11 +49,52 @@ const props = defineProps<{
   record: VaultRecord;
   balance?: Pick<VaultBalance, 'lovelace' | 'assets' | 'utxoCount'>;
   balanceKnown: boolean;
+  /** The vault's transactions, for a migration's "k of N". */
+  history?: readonly { readonly txHash: string }[];
+  /** The wallet's vaults, to name the vault a migration moves to. */
+  vaults?: readonly VaultRecord[];
+  now?: () => number;
 }>();
 
 const { t } = useTranslation();
 const router = useRouter();
 const closed = computed(() => props.record.closeOut?.closedAt !== undefined);
+// A migration (GV-32): the vault it moves to, how many of its moves are on chain, and how long the
+// old address stays watched.
+const target = computed(() => {
+  const id = props.record.closeOut?.toVaultId;
+  if (!id) return null;
+  const vault = props.vaults?.find(v => v.vaultId === id);
+  return { vaultId: id, name: vault?.name ? displayLabel(vault.name) : t('gerovault.closeOut.pickVault') };
+});
+const moves = computed(() => {
+  const ids = props.record.closeOut?.batchTxIds ?? [];
+  const seen = new Set((props.history ?? []).map(h => h.txHash.toLowerCase()));
+  return { done: ids.filter(id => seen.has(id)).length, total: ids.length };
+});
+const watchedUntil = computed(() => {
+  const closedAt = props.record.closeOut?.closedAt;
+  return closedAt === undefined ? undefined : closedAt + MIGRATION_WATCH_MS;
+});
+const watching = computed(() => !!target.value && watchedUntil.value !== undefined && (props.now ?? Date.now)() < watchedUntil.value);
+const title = computed(() => {
+  if (target.value) {
+    if (closed.value) return t('gerovault.migrated.title', { name: target.value.name });
+    return moves.value.total > 0
+      ? t('gerovault.migrated.migratingCount', { name: target.value.name, k: moves.value.done, n: moves.value.total })
+      : t('gerovault.migrated.migrating', { name: target.value.name });
+  }
+  return t(closed.value ? 'gerovault.closed.title' : 'gerovault.closed.closingTitle');
+});
+const body = computed(() => {
+  if (target.value) {
+    if (!closed.value) return t('gerovault.migrated.migratingBody');
+    return watching.value
+      ? t('gerovault.migrated.watched', { date: new Date(watchedUntil.value as number).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) })
+      : t('gerovault.migrated.watchEnded');
+  }
+  return t(closed.value ? 'gerovault.closed.body' : 'gerovault.closed.closingBody');
+});
 const holds = computed(() => props.balanceKnown && !!props.balance && props.balance.utxoCount > 0);
 const amountText = computed(() => {
   const b = props.balance;

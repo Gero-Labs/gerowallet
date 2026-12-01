@@ -56,6 +56,7 @@
               <router-link v-if="view.proposalId" class="t-body vault-history__title vault-history__link" :to="proposalTo(view.proposalId)" data-test="vault-history-title">{{ view.title }}</router-link>
               <span v-else class="t-body vault-history__title" data-test="vault-history-title">{{ view.title }}</span>
               <StateChip v-if="view.kindText" :tone="view.tone" data-test="vault-history-kind">{{ view.kindText }}</StateChip>
+              <span v-if="view.tag" class="vault-history__tag" data-test="vault-history-tag">{{ view.tag }}</span>
             </div>
 
             <span class="t-body-sm vault-history__party" data-test="vault-history-party">{{ view.counterparty }}</span>
@@ -470,4 +471,5 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.vault-history__tag { display: inline-flex; align-items: center; height: 20px; padding: 0 var(--g-s-2); border-radius: var(--g-r-pill); border: 1px solid var(--g-hairline-2); color: var(--g-text-2); font-size: 12px; }
 </style>

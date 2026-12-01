@@ -92,8 +92,15 @@
         <div v-if="record.status === 'accepted'" class="glass-tier vault-settings__danger">
           <span class="t-body vault-settings__danger-title">{{ $t('gerovault.closeOut.title') }}</span>
           <span class="t-caption vault-settings__text">{{ $t('gerovault.settings.leave.closeOutHint') }}</span>
-          <GButton tier="secondary" compact class="vault-settings__danger-button" data-test="vault-settings-close-out" @click="closeOutOpen = true">
+          <GButton tier="secondary" compact class="vault-settings__danger-button" data-test="vault-settings-close-out" @click="openWindDown('closeOut')">
             {{ $t('gerovault.settings.leave.closeOutButton') }}
+          </GButton>
+        </div>
+        <div v-if="record.status === 'accepted'" class="glass-tier vault-settings__danger">
+          <span class="t-body vault-settings__danger-title">{{ $t('gerovault.migrate.title') }}</span>
+          <span class="t-caption vault-settings__text">{{ $t('gerovault.settings.leave.migrateHint') }}</span>
+          <GButton tier="secondary" compact class="vault-settings__danger-button" data-test="vault-settings-migrate" @click="openWindDown('migrate')">
+            {{ $t('gerovault.settings.leave.migrateButton') }}
           </GButton>
         </div>
         <div class="glass-tier vault-settings__danger">
@@ -110,6 +117,7 @@
       v-if="closeOutOpen"
       :is-open="closeOutOpen"
       :vault-id="record.vaultId"
+      :mode="windDownMode"
       @close="closeOutOpen = false"
       @changed="emit('saved', record)"
       @remove="closeOutOpen = false; removeOpen = true"
@@ -166,8 +174,16 @@ const route = useRoute();
 const removeOpen = ref(false);
 // Close out (GV-91); the vault page's notice opens either dialog through the query.
 const closeOutOpen = ref(false);
+// A close-out (GV-91) or a migration (GV-32): the same flow, to any address or to another vault.
+const windDownMode = ref<'closeOut' | 'migrate'>('closeOut');
+function openWindDown(mode: 'closeOut' | 'migrate'): void {
+  windDownMode.value = mode;
+  closeOutOpen.value = true;
+}
 watch(() => route?.query, query => {
-  if (query?.['closeOut'] === '1' && props.record.status === 'accepted') closeOutOpen.value = true;
+  // A sweep resumes what the vault started: a migration stays one.
+  if (query?.['closeOut'] === '1' && props.record.status === 'accepted') openWindDown(props.record.closeOut?.toVaultId ? 'migrate' : 'closeOut');
+  if (query?.['migrate'] === '1' && props.record.status === 'accepted') openWindDown('migrate');
   if (query?.['remove'] === '1') removeOpen.value = true;
 }, { immediate: true });
 function onRemoved(): void {
