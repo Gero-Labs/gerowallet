@@ -4200,6 +4200,8 @@ export default {
   'gerovault.release.exposureLimit': 'Während der eingeschränkten Freigabe begrenzt Gero, wie viel seine Builds in einen Tresor einzahlen. Das ist eine Risikogrenze für Gero-Builds, keine Sicherheitskontrolle: Jeder kann weiterhin Guthaben an die Adresse senden.',
   'gerovault.release.overCap': 'Damit käme {name} auf {after}, über seine Obergrenze von {cap} für die eingeschränkte Freigabe. Gero sendet höchstens noch {room} dorthin.',
   'gerovault.release.valueUnknown': '{name} hat eine Obergrenze von {cap} für die eingeschränkte Freigabe, und sein Wert ist gerade nicht lesbar, daher kann Gero nicht sagen, ob das passt. Versuchen Sie es gleich erneut.',
+  'gerovault.release.depositsClosed': 'Einzahlungen in {name} sind pausiert: Tresore in diesem Netzwerk nehmen in dieser Version keine neuen Mittel an. Das Senden aus dem Tresor funktioniert wie gewohnt.',
+  'gerovault.release.closedNote': 'Tresore in diesem Netzwerk nehmen in dieser Version keine neuen Mittel an, daher sind Einzahlungen aus dieser Wallet pausiert. Senden aus diesem Tresor, Signieren und Auflösen funktionieren wie gewohnt.',
   'gerovault.detail.address.title': 'Tresoradresse',
   'gerovault.detail.address.copy': 'Tresoradresse kopieren',
   'gerovault.detail.address.notOpen': 'Senden Sie hierhin keine Mittel, bevor Einzahlungen geöffnet sind.',

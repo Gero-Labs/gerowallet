@@ -138,6 +138,12 @@ export interface FeatureFlags {
   // GeroVault (multisig vaults): the /vaults routes and the Vaults navigation item.
   // Default OFF, ships dark. Gates the UI ONLY; nothing in the background reads it.
   isVaultsEnabled: boolean;
+  // GeroVault on Cardano mainnet (Stage 0, team canary) and its KILL-SWITCH. Default OFF. Opens
+  // what puts new value at risk there: creating or joining a vault, importing one that was never
+  // used on chain, and the wallet's own Send into a vault. It never hides a vault the wallet holds
+  // and never stops spending from one, signing, closing out, migrating or a backup claim. Preprod
+  // does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
+  isVaultsMainnetEnabled: boolean;
   // Gero Card "Complete your cardholder details" step. Default ON and a remote KILL-SWITCH:
   // false skips Zione's cardholder-details endpoints, and an order refused for missing
   // details then points the user to Zione support. Only an explicit false turns it off.
@@ -210,6 +216,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isNftMarketEnabled: false,
     isMultiAccountEnabled: false,
     isVaultsEnabled: GEROVAULT_FORCED_ON,
+    isVaultsMainnetEnabled: false,
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
     isKeyEnvelopeV2Enabled: false,
@@ -316,6 +323,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isMultiAccountEnabled = featureFlagService.getFlag('isMultiAccountEnabled', false);
     // GeroVault ships DARK (default false); UI-only gate for the routes and the nav item.
     featureFlagsState.flags.isVaultsEnabled = GEROVAULT_FORCED_ON || featureFlagService.getFlag('isVaultsEnabled', false);
+    // GeroVault on mainnet stays CLOSED (default false) until the service says true, exactly.
+    featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
     // Cardholder-details step ships ON; only an explicit false from the service turns it off.
     featureFlagsState.flags.isCardholderDetailsEnabled =
       featureFlagService.getFlag<boolean>('isCardholderDetailsEnabled', true) !== false;
@@ -446,6 +455,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isVaultsEnabled', (newValue) => {
       featureFlagsState.flags['isVaultsEnabled'] = GEROVAULT_FORCED_ON || newValue === true;
+    });
+    featureFlagService.onFlagChange('isVaultsMainnetEnabled', (newValue) => {
+      featureFlagsState.flags['isVaultsMainnetEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isCardholderDetailsEnabled', (newValue) => {
       featureFlagsState.flags['isCardholderDetailsEnabled'] = newValue !== false;
@@ -790,6 +802,16 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Check if GeroVault is open on Cardano mainnet (Stage 0, team canary; also the kill
+   * switch). Default false, and false until the flags have loaded: closed when unknown.
+   * Gates what puts new value into a mainnet vault, never the way out of one
+   * (`src/modules/gerovault/release/releaseGate.ts`).
+   */
+  isVaultsMainnetEnabled(): boolean {
+    return featureFlagsState.flags.isVaultsMainnetEnabled === true;
+  },
+
+  /**
    * Reset flags (disable all until re-initialized).
    */
   reset(): void {
@@ -830,6 +852,7 @@ export const featureFlagsStore = {
       isNftMarketEnabled: false,
       isMultiAccountEnabled: false,
       isVaultsEnabled: GEROVAULT_FORCED_ON,
+      isVaultsMainnetEnabled: false,
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,
       isKeyEnvelopeV2Enabled: false,

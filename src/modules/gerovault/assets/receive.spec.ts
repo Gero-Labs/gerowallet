@@ -1,6 +1,7 @@
 // Receive into a vault (GV-98): what the address takes, and the newest payments in with their
 // assets and how far they are from final.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { h } from 'vue';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
@@ -17,6 +18,8 @@ vi.mock('@/modules/market/composables/useMarketData', async () => {
 });
 
 import VaultReceiveDialog from './VaultReceiveDialog.vue';
+import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
+import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
 
 enableAutoUnmount(afterEach);
 
@@ -78,5 +81,32 @@ describe('the Receive dialog', () => {
     const withMeter = mount(VaultReceiveDialog, { props, slots: { limit: '<div data-test="cap">cap meter</div>' }, global, attachTo: document.body });
     expect(document.querySelector('[data-test="vault-receive-limit"] [data-test="cap"]')).not.toBeNull();
     withMeter.unmount();
+  });
+
+  // The vault page hands the release cap's meter (GV-37) to the address panel, which puts it in Receive.
+  it('shows the cap meter in Receive for a mainnet vault, and none on an uncapped network', async () => {
+    const meter = (network: 'mainnet' | 'preprod') => h(VaultCapMeter, { network, lovelace: 1_480_000_000n, assets: 2, adaUsd: 0.5 });
+    const panel = (network: 'mainnet' | 'preprod') => mount(VaultAddressPanel, {
+      props: { address: 'addr1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw', receiving: true },
+      slots: { limit: () => meter(network) },
+      global,
+      attachTo: document.body,
+    });
+
+    const mainnet = panel('mainnet');
+    expect(document.querySelector('[data-test="vault-receive-limit"]')).toBeNull();
+    await mainnet.get('[data-test="vault-address-qr-toggle"]').trigger('click');
+    const shown = document.querySelector('[data-test="vault-receive-limit"] [data-test="vault-cap-meter"]');
+    expect(shown).not.toBeNull();
+    expect(shown?.querySelector('[data-test="vault-cap-stage"]')?.textContent).toBe('gerovault.release.stage0');
+    expect(shown?.querySelector('[data-test="vault-cap-value"]')?.textContent).toBe('$740');
+    expect(shown?.textContent).toContain('gerovault.release.of {"cap":"$1,000"}');
+    expect(shown?.textContent).toContain('gerovault.release.unpriced {"n":2}');
+    mainnet.unmount();
+
+    const preprod = panel('preprod');
+    await preprod.get('[data-test="vault-address-qr-toggle"]').trigger('click');
+    expect(document.querySelector('[data-test="vault-cap-meter"]')).toBeNull();
+    preprod.unmount();
   });
 });

@@ -21,7 +21,7 @@
  */
 import {
   SIGNING_FILE_VERSION,
-  SLICE_NETWORKS,
+  isVaultNetwork,
   UNSIGNED_BUNDLE_TYPE,
   vaultNetworkOf,
   type VaultRecord,
@@ -44,7 +44,7 @@ import { createWitnessFile, verifyOwnWitness } from './witnesses';
  *   PassKey wallet, bytes that are not a root key, or a missing spending password where the wallet
  *   set one (`detail: 'password-required'`).
  * - `not-accepted`: a candidate vault is never signed for.
- * - `network-closed`: the vault is on a network the slice keeps closed, or not on the wallet's own.
+ * - `network-closed`: the vault is on a network this build has no vaults on, or not on the wallet's own.
  * - `vault-invalid`: the stored record does not give the scripts and keys it claims.
  * - `not-owner`: this wallet holds no owner key of the vault.
  * - `bundle-invalid`: the bundle is malformed, or for another vault or network.
@@ -182,7 +182,8 @@ export async function signVaultBundleFlow(
     const backupPath = record.participants.some(p => p.self === true && p.role === 'backupHolder');
     if (!backupPath && record.status !== 'accepted') return fail('not-accepted');
     if (backupPath && record.status !== 'accepted' && record.status !== 'candidate') return fail('not-accepted');
-    if (!SLICE_NETWORKS.includes(record.network) || vaultNetworkOf(wallet.network) !== record.network) return fail('network-closed');
+    // Never a release flag: signing is the way out of a vault this wallet already holds.
+    if (!isVaultNetwork(record.network) || vaultNetworkOf(wallet.network) !== record.network) return fail('network-closed');
     const context = await (backupPath ? backupSpendContextOf(record) : spendContextOf(record)).catch(asSpendFailure);
 
     // The bundle as a file would be read, never as the page shaped it.

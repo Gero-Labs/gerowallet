@@ -798,6 +798,14 @@ const deposits = useDepositGuard(() => [paymentAddress.value || address.value.tr
 const depositBlock = deposits.block;
 const canOpenVaults = computed(() => featureFlagsStore.isVaultsEnabled());
 
+// The release cap (GV-37) reads the built transaction: said on the confirm step, and refused again
+// right before signing (`depositsAllow`).
+watch(tx, (built) => {
+  if (!built) return;
+  const paid = outputAddresses(built);
+  if (paid.length > 0 && deposits.mayBlock(paid)) void deposits.check(paid, built.body.outputs);
+});
+
 function openVault(vaultId: string) {
   void openFullDashboard(`#/vaults/${vaultId}`, true);
 }
@@ -815,7 +823,7 @@ function outputAddresses(transaction: Cardano.Tx): string[] {
 function depositsAllow(attempt: SendApproval): boolean | Promise<boolean> {
   const paid = outputAddresses(attempt.transaction);
   if (!deposits.mayBlock(paid)) return true;
-  return deposits.check(paid).then((blocked) => !blocked && attempt.current());
+  return deposits.check(paid, attempt.transaction.body.outputs).then((blocked) => !blocked && attempt.current());
 }
 
 function captureSend(): SendApproval | null {

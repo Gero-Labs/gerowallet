@@ -7,6 +7,10 @@
  * - `check()` answers again from a fresh read of the store, for the moment the screen moves to
  *   review and the moment right before it signs, so a pasted or edited address cannot slip past.
  *
+ * A vault on a network closed to new value (`releaseGate.ts`: mainnet while its flag is off or
+ * unknown) takes no deposit from this wallet at all (`RELEASE_CLOSED`), and a deposit that would
+ * take a vault past its release cap is refused once the transaction is built (GV-37).
+ *
  * Only an address locked by a script can be a vault's, so the store is read only for those. When
  * the store cannot be read, such an address is refused (`STORE_UNAVAILABLE`), never let through:
  * the wallet could not tell whether it is one of its own closed vaults. A key address never is.
@@ -22,7 +26,8 @@ import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGe
 import { anyScriptAddress } from './scriptAddress';
 import type { CapGuardResult, DepositGuardResult } from './depositGuard';
 import { usdText } from '@/modules/gerovault/release/releaseCaps';
-import { GEROVAULT_CAP_INPUTS, type GerovaultCapInputs } from './contextKeys';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_NETWORK_GATE, type GerovaultCapInputs } from './contextKeys';
+import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 
 export type DepositBlock =
   | Extract<DepositGuardResult, { blocked: true }>
@@ -43,11 +48,12 @@ export function depositBlockMessage(block: DepositBlock, t: Translate): string {
     return t('gerovault.release.overCap', { name, after: usdText(block.afterUsd ?? 0), cap: usdText(block.capUsd), room: usdText(block.roomUsd ?? 0) });
   }
   if (block.reason === 'VALUE_UNKNOWN') return t('gerovault.release.valueUnknown', { name, cap: usdText(block.capUsd) });
+  if (block.reason === 'RELEASE_CLOSED') return t('gerovault.release.depositsClosed', { name });
   return t('gerovault.sendGuard.blocked', { name });
 }
 
 /** The release cap's inputs (GV-37): the vault's UTxOs from the chain reader, the price the wallet shows. Loaded when first needed. */
-const walletCapInputs: GerovaultCapInputs = {
+export const walletCapInputs: GerovaultCapInputs = {
   async held(record) {
     const [{ createVaultChainReader }, { vaultBaseAddress }] = await Promise.all([
       import('@/modules/gerovault/chain/vaultChainReader'),
@@ -79,6 +85,8 @@ export function useDepositGuard(destinations: () => Addresses) {
   const wallet = inject(GEROVAULT_WALLET, null) ?? loggedGerovaultWallet;
   const injectedVerifier = inject(GEROVAULT_FUNDING_VERIFIER, null);
   const capInputs = inject(GEROVAULT_CAP_INPUTS, null) ?? walletCapInputs;
+  // The release gate, read at each check: a flag flipped while the screen is open counts at once.
+  const networkOpen = inject(GEROVAULT_NETWORK_GATE, null) ?? vaultNetworkOpenNow;
   const block = shallowRef<DepositBlock | null>(null);
   /** Tokens in the checked send that go to capped vaults: allowed, not counted toward the cap (GV-37). */
   const unpricedAssets = shallowRef(0);
@@ -109,7 +117,7 @@ export function useDepositGuard(destinations: () => Addresses) {
         injectedVerifier ?? import('./context').then(context => context.walletFundingVerifier),
       ]);
       const records = await store.list(logged.walletId, { network: logged.network });
-      const result = await guard.firstBlockedDeposit(addresses, records, logged.network, verifier);
+      const result = await guard.firstBlockedDeposit(addresses, records, logged.network, verifier, networkOpen);
       if (result.blocked) return result;
       if (!outputs) return null;
       const sends = outputs.map(o => ({ address: String(o.address), lovelace: BigInt(o.value.coins), assets: o.value.assets?.size ?? 0 }));

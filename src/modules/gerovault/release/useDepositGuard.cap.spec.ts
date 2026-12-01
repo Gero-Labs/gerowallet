@@ -7,7 +7,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
-import { GEROVAULT_CAP_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_NETWORK_GATE, GEROVAULT_STORE, GEROVAULT_WALLET, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
 import { depositBlockMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
 
 enableAutoUnmount(afterEach);
@@ -25,7 +25,7 @@ beforeAll(() => {
   } as unknown as VaultRecord;
 });
 
-function guard(inputs: GerovaultCapInputs) {
+function guard(inputs: GerovaultCapInputs, mainnetOpen = true) {
   let api!: ReturnType<typeof useDepositGuard>;
   const Host = defineComponent({ setup() { api = useDepositGuard(() => []); return () => h('div'); } });
   mount(Host, {
@@ -35,6 +35,8 @@ function guard(inputs: GerovaultCapInputs) {
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'mainnet' }),
         [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => true,
         [GEROVAULT_CAP_INPUTS as symbol]: inputs,
+        // Stage 0: the mainnet flag is on (the cap binds only then; off, nothing is sent at all).
+        [GEROVAULT_NETWORK_GATE as symbol]: () => mainnetOpen,
       },
     },
   });
@@ -64,5 +66,15 @@ describe('the deposit guard with the release cap', () => {
     const api = guard({ held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => null });
     expect(await api.check([address], [out(ADA)])).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: 1_000 });
     expect(await api.check([address])).toBeNull();
+  });
+
+  it('with the mainnet flag off sends nothing to the vault at all, before any cap is read', async () => {
+    let read = 0;
+    const api = guard({ held: async () => { read++; return { lovelace: 0n, assets: 0 }; }, adaUsd: () => 0.5 }, false);
+    const block = await api.check([address], [out(ADA)]);
+    expect(block).toMatchObject({ reason: 'RELEASE_CLOSED', vaultId: record.vaultId });
+    expect(depositBlockMessage(block!, t)).toBe('gerovault.release.depositsClosed {"name":"⁨Ops treasury⁩"}');
+    expect(await api.check([address])).toMatchObject({ reason: 'RELEASE_CLOSED' });
+    expect(read).toBe(0);
   });
 });

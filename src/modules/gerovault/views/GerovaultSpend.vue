@@ -305,6 +305,8 @@ import { signerSupport } from '@/modules/gerovault/spend/signer';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
+import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
+import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile, witnessesOf } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
@@ -340,6 +342,8 @@ const newRecipient = (): RecipientDraft => ({ id: nextId++, recipient: { entry: 
 const recipients = reactive<RecipientDraft[]>([newRecipient()]);
 const fieldErrors = ref<Record<string, string>>({});
 const buildError = ref<string | null>(null);
+// The release cap (GV-37) of any other vault of this wallet the send pays.
+const spendCap = useVaultSpendCap();
 const building = ref(false);
 const utxos = ref<Cardano.Utxo[] | null>(null);
 const utxoError = ref(false);
@@ -733,6 +737,13 @@ async function build(): Promise<void> {
       currentSlot: currentSlot.value,
     });
     const bundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
+    // Held to the cap before the review opens: a send that would take another vault of this wallet
+    // past its release cap is not proposed.
+    const capped = await spendCap.check(current.record, [await reviewBundle(bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults })]);
+    if (capped) {
+      buildError.value = depositBlockMessage(capped, t);
+      return;
+    }
     startSpendSession(key, bundle);
     await refreshReview();
   } catch (error) {

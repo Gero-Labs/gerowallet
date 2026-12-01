@@ -1,10 +1,17 @@
 /**
- * Whether the logged wallet can create a vault on this screen, and how it unlocks its vault keys.
- * The slice opens vaults on `SLICE_NETWORKS` only (preprod), from account #0 of a recovery-phrase,
- * PassKey or Google wallet (`canHoldVaultKeys`).
+ * Whether the logged wallet can hold vault keys on this screen, how it unlocks them, and whether it
+ * may start a NEW vault here.
+ *
+ * - `vaultKeyEligibility`: account #0 of a recovery-phrase, PassKey or Google wallet
+ *   (`canHoldVaultKeys`) on a network this build has vaults on (`VAULT_NETWORKS`). What an existing
+ *   vault's own screens need (linking this device), whatever the release flags say.
+ * - `createEligibility`: the same, and the network is open to new value (`releaseGate.ts`: preprod,
+ *   and mainnet only while `isVaultsMainnetEnabled` is on). What Create vault and joining by
+ *   invitation need.
  */
 import type { Wallet } from '@/models/types';
-import { SLICE_NETWORKS, vaultNetworkOf } from '@/modules/gerovault/contracts';
+import { isVaultNetwork, vaultNetworkOf } from '@/modules/gerovault/contracts';
+import { vaultNetworkOpenNow, type VaultNetworkGate } from '@/modules/gerovault/release/releaseGate';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { canHoldVaultKeys } from './ownAccountKeyFlow';
 
@@ -21,11 +28,22 @@ export type CreateEligibility =
 
 type EligibilityWallet = Pick<Wallet, 'id' | 'chain' | 'network' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>;
 
-export function createEligibility(wallet: EligibilityWallet | null | undefined): CreateEligibility {
+/** The wallet's vault keys on a vault network of this build; no release flag is read. */
+export function vaultKeyEligibility(wallet: EligibilityWallet | null | undefined): CreateEligibility {
   if (!wallet || typeof wallet.id !== 'number') return { ok: false, reason: 'NO_WALLET' };
   if (!canHoldVaultKeys(wallet)) return { ok: false, reason: 'WALLET_NOT_SUPPORTED' };
   const network = vaultNetworkOf(wallet.network);
-  if (!network || !SLICE_NETWORKS.includes(network)) return { ok: false, reason: 'NETWORK_CLOSED' };
+  if (!network || !isVaultNetwork(network)) return { ok: false, reason: 'NETWORK_CLOSED' };
   const keySource: KeySource = wallet.encryptionMethod === 'mpc' ? 'session' : wallet.encryptionMethod === 'prf' ? 'passkey' : 'password';
   return { ok: true, walletId: wallet.id, network, keySource };
+}
+
+/**
+ * Whether the wallet may start a new vault (create one, or join one by invitation): its keys, on a
+ * network open to new value. `networkOpen` is the release gate; a test hands in its own.
+ */
+export function createEligibility(wallet: EligibilityWallet | null | undefined, networkOpen: VaultNetworkGate = vaultNetworkOpenNow): CreateEligibility {
+  const keys = vaultKeyEligibility(wallet);
+  if (!keys.ok) return keys;
+  return networkOpen(keys.network) ? keys : { ok: false, reason: 'NETWORK_CLOSED' };
 }

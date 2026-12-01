@@ -38,3 +38,6 @@ export interface GerovaultCapInputs {
 }
 
 export const GEROVAULT_CAP_INPUTS: InjectionKey<GerovaultCapInputs> = Symbol('gerovault.capInputs');
+
+/** The release gate (`release/releaseGate.ts`): whether a network is open to new value. A test hands in its own. */
+export const GEROVAULT_NETWORK_GATE: InjectionKey<(network: unknown) => boolean> = Symbol('gerovault.networkGate');

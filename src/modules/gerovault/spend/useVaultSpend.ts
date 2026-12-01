@@ -5,7 +5,7 @@
  * a screen says which.
  */
 import { computed, ref, watch, type Ref } from 'vue';
-import { SLICE_NETWORKS, vaultNetworkOf, type VaultChainReader, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
+import { isVaultNetwork, vaultNetworkOf, type VaultChainReader, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
@@ -18,7 +18,7 @@ import { knownVaultsOf, type KnownVault } from './review';
  * - `no_wallet`: no Cardano wallet is open.
  * - `not_found`: this wallet does not hold the vault.
  * - `store`: the wallet database could not be read.
- * - `network_closed`: the vault is on a network this release does not open, or not the wallet's.
+ * - `network_closed`: the vault is on a network this build has no vaults on, or not the wallet's.
  * - `not_accepted`: a candidate vault: never spent from or signed for.
  * - `not_owner`: this wallet is not an owner of the vault.
  * - `invalid`: the stored record does not read back.
@@ -74,7 +74,8 @@ export function useVaultSpend(vaultId: Ref<string>, store: VaultStore = defaultV
       return settle({ status: 'unavailable', reason: code === 'INVALID_INPUT' ? 'not_found' : 'store' });
     }
     if (!record) return settle({ status: 'unavailable', reason: 'not_found' });
-    if (!SLICE_NETWORKS.includes(record.network) || record.network !== walletNetwork) return settle({ status: 'unavailable', reason: 'network_closed' });
+    // Never a release flag: spending is the way out of a vault this wallet already holds.
+    if (!isVaultNetwork(record.network) || record.network !== walletNetwork) return settle({ status: 'unavailable', reason: 'network_closed' });
     if (record.status !== 'accepted') return settle({ status: 'unavailable', reason: 'not_accepted' });
     let context: VaultSpendContext;
     try {

@@ -157,6 +157,8 @@ import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/
 import type { Cardano } from '@cardano-sdk/core';
 import { MAX_PAYOUT_ROWS, parsePayoutList, type PayoutList, type PayoutRowProblem } from './payoutList';
 import { splitPayout, type PayoutPart } from './payoutSplit';
+import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
+import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 
 defineOptions({ name: 'VaultPayoutDialog' });
 
@@ -184,6 +186,8 @@ const parts = ref<readonly PayoutPart[]>([]);
 const reviews = ref<readonly SpendReview[]>([]);
 const splitting = ref(false);
 const splitError = ref<string | null>(null);
+// The release cap (GV-37) of any vault of this wallet the list pays.
+const spendCap = useVaultSpendCap();
 const signing = ref(false);
 const signError = ref<string | null>(null);
 const progress = ref('');
@@ -243,7 +247,13 @@ async function check(): Promise<void> {
     }
     parts.value = split.parts;
     reviews.value = await Promise.all(split.parts.map(part => reviewBundle(part.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
-    if (reviews.value.some(r => r.status !== 'ready')) splitError.value = t('gerovault.payout.refused');
+    if (reviews.value.some(r => r.status !== 'ready')) {
+      splitError.value = t('gerovault.payout.refused');
+      return;
+    }
+    const planned = reviews.value;
+    const capped = await spendCap.check(current.record, planned);
+    if (reviews.value === planned && capped) splitError.value = depositBlockMessage(capped, t);
   } finally {
     splitting.value = false;
   }

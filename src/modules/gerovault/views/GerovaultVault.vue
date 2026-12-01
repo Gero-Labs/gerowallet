@@ -132,6 +132,12 @@
         </GButton>
       </div>
 
+      <!-- The release gate: this network takes no new funds from Gero builds for now (the mainnet flag is
+           off, or not known yet). Only paying in is paused: the way out stays open, and is said so. -->
+      <GNote v-if="releaseClosed" icon="mdi-cash-lock" role="status" data-test="vault-release-closed">
+        {{ $t('gerovault.release.closedNote') }}
+      </GNote>
+
       <div class="gerovault-vault__summary">
         <VaultBalancePanel
           :state="chain.balanceState.value"
@@ -146,7 +152,12 @@
           :receiving="canDeposit && !closedOut"
           :arrivals="arrivals"
           :threshold="{ threshold: facts.template.threshold, owners: facts.template.ownerCount }"
-        />
+        >
+          <!-- The same meter in the Receive dialog, where the address is handed out (GV-37). -->
+          <template v-if="capMeter" #limit>
+            <VaultCapMeter :network="capMeter.network" :lovelace="capMeter.lovelace" :assets="capMeter.assets" />
+          </template>
+        </VaultAddressPanel>
       </div>
       <!-- A close-out under way, or done (GV-91). -->
       <VaultClosedBanner
@@ -158,12 +169,7 @@
         :vaults="walletVaults"
       />
       <!-- The limited release's cap for this vault (GV-37), on a capped network only. -->
-      <VaultCapMeter
-        v-if="record.status === 'accepted' && chain.balanceState.value === 'ready' && chain.balance.value"
-        :network="record.network"
-        :lovelace="chain.balance.value.lovelace"
-        :assets="chain.balance.value.assets.length"
-      />
+      <VaultCapMeter v-if="capMeter" :network="capMeter.network" :lovelace="capMeter.lovelace" :assets="capMeter.assets" />
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
     </template>
@@ -225,7 +231,8 @@ import {
 } from '@/modules/gerovault/gerovaultRoutes';
 import { walletStore } from '@/stores/walletStore';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
-import { createEligibility } from '@/modules/gerovault/create/eligibility';
+import { vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
+import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
@@ -286,7 +293,18 @@ const arrivals = computed(() => {
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
 /** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
-const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true);
+const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true && !releaseClosed.value);
+/**
+ * The vault's network is closed to new value (`releaseGate.ts`): no Deposit and no Receive from
+ * here, and the wallet's Send refuses the address. Everything else on this page stays as it is.
+ */
+const releaseClosed = computed(() => !!record.value && record.value.status === 'accepted' && !closedOut.value && !vaultNetworkOpenNow(record.value.network));
+/** What the release cap meter reads (GV-37): an accepted vault whose balance is known. Drawn only on a capped network. */
+const capMeter = computed(() => {
+  const balance = chain.balanceState.value === 'ready' ? chain.balance.value : null;
+  if (!record.value || record.value.status !== 'accepted' || !balance) return null;
+  return { network: record.value.network, lovelace: balance.lovelace, assets: balance.assets.length };
+});
 // A closed-out vault is read-only here (GV-91): no Send and no Deposit; a later deposit is swept from its notice.
 const closedOut = computed(() => record.value?.closeOut?.closedAt !== undefined);
 const { t } = useTranslation();
@@ -339,7 +357,7 @@ const fundingNote = computed(() => {
 
 // "Link this device" (the vault key closed before this device's binding was made) ----------------
 const linkOpen = ref(false);
-const eligibility = computed(() => createEligibility(walletStore.loggedWallet));
+const eligibility = computed(() => vaultKeyEligibility(walletStore.loggedWallet));
 const linkKeySource = computed(() => (eligibility.value.ok ? eligibility.value.keySource : null));
 
 /** Opens the vault key in the background for the one attestation; throws an `InviteClientError`. */

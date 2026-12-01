@@ -3943,6 +3943,8 @@ export default {
   'gerovault.release.exposureLimit': 'During the limited release, Gero caps how much its builds put into a vault. It\'s an exposure limit for Gero builds, not a security control: anyone can still send funds to the address.',
   'gerovault.release.overCap': 'This would take {name} to {after}, past its {cap} cap for the limited release. Gero sends at most {room} more to it.',
   'gerovault.release.valueUnknown': '{name} has a {cap} cap for the limited release, and its value can\'t be read right now, so Gero can\'t tell whether this fits. Try again in a moment.',
+  'gerovault.release.depositsClosed': 'Deposits to {name} are paused: vaults on this network are not taking new funds in this release. Spending from the vault works as usual.',
+  'gerovault.release.closedNote': 'Vaults on this network are not taking new funds in this release, so deposits from this wallet are paused. Sending from this vault, signing and closing it out work as usual.',
   'gerovault.detail.address.title': 'Vault address',
   'gerovault.detail.address.copy': 'Copy the vault address',
   'gerovault.detail.address.notOpen': 'Don\'t send funds here until deposits open.',

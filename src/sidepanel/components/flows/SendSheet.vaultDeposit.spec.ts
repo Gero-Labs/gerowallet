@@ -12,7 +12,7 @@ import { memoryStore, vaultFixture, withManifest, type VaultFixture } from '@/mo
 const mocks = vi.hoisted(() => ({ send: vi.fn(), open: vi.fn() }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: {}, utxos: [], keys: {}, tokens: {}, collections: {}, contacts: {}, config: {}, isLocked: false }) }));
 vi.mock('@/stores/networkStore', async () => ({ networkStore: (await import('vue')).reactive({ tip: {}, epochParams: {} }) }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => false, isVaultsEnabled: () => true, state: { flags: {} } } }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => false, isVaultsEnabled: () => true, isVaultsMainnetEnabled: () => false, state: { flags: {} } } }));
 vi.mock('@/stores/remoteSigningStore', () => ({ remoteSigningStore: { ensureLoaded: async () => {}, isEnabled: () => false, hasTrustedSigner: () => false, requiresRemoteForSend: () => false } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: mocks.send } }));
 vi.mock('@/chrome/cardanoJsSdkCbor', () => ({ serializeCardanoJsSdkTx: (tx: unknown) => JSON.stringify(tx) }));
@@ -128,8 +128,10 @@ describe('side-panel Send to a vault whose deposits are off', () => {
 
   it('refuses right before signing a transaction that pays the vault, whatever the address field holds', async () => {
     // The field is empty here: the check reads the outputs of the approved bytes.
+    // The built transaction's own outputs are read as soon as it is there (the release cap needs
+    // them), so the note is on the confirm step already; signing checks again.
     const { wrapper, view } = await atConfirm(f.address);
-    expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(true));
     await view.signAndSubmit();
     expect(methods()).toEqual([]);
     expect(view.txSuccess).toBe(false);

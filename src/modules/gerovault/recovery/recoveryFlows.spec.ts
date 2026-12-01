@@ -197,14 +197,17 @@ describe('recovery import', () => {
     network?: VaultNetwork;
     reader?: VaultChainReader;
     plutusState?: RecoveryImportDeps['plutusState'];
+    networkOpen?: RecoveryImportDeps['networkOpen'];
+    noReader?: boolean;
   } = {}) {
     const id = walletId();
     const flow = useRecoveryImport({
       wallet: () => ({ walletId: id, network: options.network ?? 'preprod' }),
       store: vaultStore,
-      chainReader: () => options.reader ?? mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)] }),
+      chainReader: () => (options.noReader ? undefined : options.reader ?? mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)] })),
       roleKeys: options.keys ?? source(f.people[0].roleKeys),
       ...(options.plutusState ? { plutusState: options.plutusState } : {}),
+      ...(options.networkOpen ? { networkOpen: options.networkOpen } : {}),
     });
     return { flow, id };
   }
@@ -306,6 +309,52 @@ describe('recovery import', () => {
     expect(again.held.value?.vaultId).toBe(f.id);
     await again.saveCandidate();
     expect(again.error.value).toBe('ALREADY_HELD');
+  });
+
+  // The release gate (Stage 0): on a network closed to new value (mainnet while its flag is off or
+  // unknown) only a NEW vault is held back. The gate is handed in closed here, whatever the network.
+  describe('on a network closed to new value', () => {
+    const closed = () => false;
+    async function importWith(options: Parameters<typeof importFlow>[0]) {
+      const { flow } = importFlow(options);
+      await flow.pickFile(fileOf(packageFile));
+      flow.passphrase.value = PASS;
+      await flow.unlock();
+      return flow;
+    }
+
+    it('refuses a vault the chain has never seen: that is a new vault', async () => {
+      const flow = await importWith({ networkOpen: closed, reader: mockReader({ utxos: [], history: [] }) });
+      expect(flow.error.value).toBe('NETWORK_CLOSED');
+      expect(flow.step.value).toBe('failed');
+      expect(flow.candidate.value).toBeUndefined();
+    });
+
+    it('restores a vault that holds funds: a recovery is never held back', async () => {
+      const flow = await importWith({ networkOpen: closed, reader: mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)], history: [] }) });
+      expect(flow.error.value).toBeUndefined();
+      expect(flow.step.value).toBe('review');
+      expect(await flow.saveCandidate()).toMatchObject({ vaultId: f.id, status: 'candidate' });
+    });
+
+    it('restores a vault with a history and nothing left in it', async () => {
+      const flow = await importWith({ networkOpen: closed, reader: mockReader({ utxos: [], history: [{ txHash: 'aa'.repeat(32), blockHeight: 1, blockTime: 1 }] }) });
+      expect(flow.step.value).toBe('review');
+    });
+
+    it('restores with every Gero service off: an unread chain is not "never used"', async () => {
+      const down = await importWith({ networkOpen: closed, reader: mockReader({ utxos: new Error('offline'), history: new Error('offline') }) });
+      expect(down.step.value).toBe('review');
+      const half = await importWith({ networkOpen: closed, reader: mockReader({ utxos: [], history: new Error('offline') }) });
+      expect(half.step.value).toBe('review');
+      const none = await importWith({ networkOpen: closed, noReader: true });
+      expect(none.step.value).toBe('review');
+    });
+
+    it('and an open network imports a never-used vault as before', async () => {
+      const flow = await importWith({ networkOpen: () => true, reader: mockReader({ utxos: [], history: [] }) });
+      expect(flow.step.value).toBe('review');
+    });
   });
 
   it('refuses a package for a network this version keeps closed, on a wallet of that network too', async () => {

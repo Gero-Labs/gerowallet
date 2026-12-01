@@ -144,15 +144,29 @@ describe('signing a vault bundle in the background', () => {
     expect(await code(signVaultBundleFlow(request(1), broken.deps))).toBe('vault-invalid');
   });
 
-  it('signs only on a network the slice opens, and only for a vault on the wallet\'s own network', async () => {
+  it('signs only on a network this build has vaults on, and only for a vault on the wallet\'s own network', async () => {
     const mainnet = await testVaultRecord(owners, 2, 1, { network: 'mainnet' });
-    const onMainnet = background(1, { wallet: () => ({ ...WALLET, network: 'Mainnet' }), getVault: vi.fn(async () => mainnet) });
+    // A mainnet vault under a preprod wallet: not the wallet's network.
+    const onMainnet = background(1, { getVault: vi.fn(async () => mainnet) });
     expect(await code(signVaultBundleFlow(request(1, { vaultId: mainnet.vaultId }), onMainnet.deps))).toBe('network-closed');
+    // Preview has no vaults in this build, whatever the wallet's network.
+    const preview = await testVaultRecord(owners, 2, 1, { network: 'preview' });
+    const onPreview = background(1, { wallet: () => ({ ...WALLET, network: 'Preview' }), getVault: vi.fn(async () => preview) });
+    expect(await code(signVaultBundleFlow(request(1, { vaultId: preview.vaultId }), onPreview.deps))).toBe('network-closed');
+    expect(onPreview.deps.decryptRootKey).not.toHaveBeenCalled();
     const previewWallet = background(1, { wallet: () => ({ ...WALLET, network: 'Preview' }) });
     expect(await code(signVaultBundleFlow(request(1), previewWallet.deps))).toBe('network-closed');
     const noNetwork = background(1, { wallet: () => ({ ...WALLET, network: undefined }) });
     expect(await code(signVaultBundleFlow(request(1), noNetwork.deps))).toBe('network-closed');
     for (const deps of [onMainnet.deps, previewWallet.deps, noNetwork.deps]) expect(deps.decryptRootKey).not.toHaveBeenCalled();
+  });
+
+  it('signs for a mainnet vault of a mainnet wallet with no release flag read: signing is the way out', async () => {
+    // The worker has no flag to read here at all (this flow imports none); the bundle below is
+    // another vault's, so the flow stops at the bundle, past the network check.
+    const mainnet = await testVaultRecord(owners, 2, 1, { network: 'mainnet' });
+    const onMainnet = background(1, { wallet: () => ({ ...WALLET, network: 'Mainnet' }), getVault: vi.fn(async () => mainnet) });
+    expect(await code(signVaultBundleFlow(request(1, { vaultId: mainnet.vaultId }), onMainnet.deps))).not.toBe('network-closed');
   });
 });
 

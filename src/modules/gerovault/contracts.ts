@@ -1,8 +1,8 @@
 /**
- * GeroVault preprod slice: the contracts the create, vault and spend screens code against.
+ * GeroVault phase 1: the contracts the create, vault and spend screens code against.
  *
- * The slice is a phase 1 vault (two native scripts, `src/shared/gerovault/scripts.ts`) on preprod,
- * with signatures collected by file. It has three shared parts:
+ * A phase 1 vault is two native scripts (`src/shared/gerovault/scripts.ts`), on preprod and, behind
+ * the release flag, on mainnet (`openVaultNetworks`), with signatures collected by file or the room. It has three shared parts:
  *
  * 1. The vault store (`VaultStore`): the vaults this wallet holds, in the per-wallet `vaults`
  *    table. Implemented by `vaultStore` in `src/db/vaultStore.ts`.
@@ -23,8 +23,40 @@ import type { VaultLook } from '@/modules/gerovault/look/lookRules';
 // -------------------------------------------------------------------------------------------------
 // Networks
 
-/** The networks the slice opens vaults on. Mainnet and preview stay closed until a later change. */
-export const SLICE_NETWORKS: readonly VaultNetwork[] = Object.freeze(['preprod']);
+/**
+ * The networks this build has vaults on at all. A vault the wallet already holds on one of them is
+ * shown, spent from, signed for, closed out, migrated and claimed whatever any flag says: a closed
+ * release must never trap funds. Preview stays closed. A reviewed constant, not env config.
+ */
+export const VAULT_NETWORKS: readonly VaultNetwork[] = Object.freeze(['preprod', 'mainnet']);
+
+/** Whether this build works with vaults on `network` (`VAULT_NETWORKS`), flags aside. */
+export function isVaultNetwork(network: unknown): network is VaultNetwork {
+  return typeof network === 'string' && (VAULT_NETWORKS as readonly string[]).includes(network);
+}
+
+/**
+ * The release flags the network gate reads. `isVaultsMainnetEnabled` is the flag service's value;
+ * anything but `true` (false, missing, not loaded yet) leaves mainnet closed.
+ */
+export interface VaultReleaseFlags {
+  readonly isVaultsMainnetEnabled?: boolean | null | undefined;
+}
+
+/**
+ * The networks open to NEW value under `flags`: creating or joining a vault, importing one never
+ * used on chain, and this wallet's own Send into a vault. Preprod always; mainnet only while
+ * `isVaultsMainnetEnabled` is exactly true (Stage 0, and the kill switch); preview never.
+ * Unknown flags are closed. This is not the gate of the way out: see `isVaultNetwork`.
+ */
+export function openVaultNetworks(flags: VaultReleaseFlags | null | undefined): readonly VaultNetwork[] {
+  return flags?.isVaultsMainnetEnabled === true ? ['preprod', 'mainnet'] : ['preprod'];
+}
+
+/** Whether `network` is open to new value under `flags` (`openVaultNetworks`). */
+export function isVaultNetworkOpen(network: unknown, flags: VaultReleaseFlags | null | undefined): boolean {
+  return isVaultNetwork(network) && openVaultNetworks(flags).includes(network);
+}
 
 /** The vault network of a Cardano wallet's `network` field ('Preprod' and so on), or undefined. */
 export function vaultNetworkOf(walletNetwork: unknown): VaultNetwork | undefined {

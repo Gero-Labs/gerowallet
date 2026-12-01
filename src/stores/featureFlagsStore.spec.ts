@@ -183,6 +183,58 @@ test('exposes isVaultsEnabled, defaulting to false, following the remote flag an
   expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
 });
 
+test('isVaultsMainnetEnabled is closed until the service says true, follows a live flip, and is the kill switch', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+
+  // Anything but the boolean true stays closed.
+  for (const value of [false, undefined, null, 'true', 1]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isVaultsMainnetEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+  }
+
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isVaultsMainnetEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(true);
+  // The mainnet flag does not turn the vault screens on, and the screens' flag does not open mainnet.
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isVaultsMainnetEnabled')?.[1];
+  expect(listener).toBeDefined();
+  listener?.(false, true);
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+  listener?.('true', false);
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+});
+
+test('the GeroVault test switch never opens mainnet', async () => {
+  vi.stubEnv('VITE_GEROVAULT_FORCE_ON', 'true');
+  vi.resetModules();
+  try {
+    const { featureFlagsStore: forced } = await import('@/stores/featureFlagsStore');
+    const service = (await import('@/services/featureFlag.service')).default;
+    expect(forced.isVaultsEnabled()).toBe(true);
+    expect(forced.isVaultsMainnetEnabled()).toBe(false);
+    vi.mocked(service.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+    forced.loadFlags();
+    expect(forced.isVaultsMainnetEnabled()).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
 test('a local test build with VITE_GEROVAULT_FORCE_ON keeps GeroVault on whatever the service says', async () => {
   vi.stubEnv('VITE_GEROVAULT_FORCE_ON', 'true');
   vi.resetModules();

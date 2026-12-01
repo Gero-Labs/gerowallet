@@ -1,8 +1,8 @@
 <template>
   <!-- The limited release's cap for this vault (GV-37, the design canvas's "Vault caps"). Nothing on an uncapped network. -->
-  <section v-if="capUsd !== null" class="glass-panel cap-meter" aria-labelledby="cap-meter-title" data-test="vault-cap-meter">
+  <section v-if="capUsd !== null" class="glass-panel cap-meter" :aria-labelledby="titleId" data-test="vault-cap-meter">
     <div class="cap-meter__head">
-      <h2 id="cap-meter-title" class="t-body-lg">{{ $t('gerovault.release.title') }}</h2>
+      <h2 :id="titleId" class="t-body-lg">{{ $t('gerovault.release.title') }}</h2>
       <span class="cap-meter__pill" data-test="vault-cap-stage">{{ $t(`gerovault.release.stage${stage}`) }}</span>
     </div>
     <template v-if="valueUsd !== null">
@@ -29,7 +29,7 @@
  * How much of its release-stage cap the vault holds (GV-37), at this wallet's ADA price. Tokens
  * are not counted and are said so. An exposure limit for Gero builds, not a security control.
  */
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import GNote from '@/shared/components/GNote.vue';
 import { priceStore } from '@/stores/priceStore';
 import type { VaultNetwork } from '@/shared/gerovault';
@@ -46,6 +46,8 @@ const props = defineProps<{
   adaUsd?: number | null;
 }>();
 
+// Drawn on the vault page and again in its Receive dialog: each heading has its own id.
+const titleId = useId();
 const capUsd = computed(() => releaseCapUsd(props.network));
 const stage = computed(() => releaseStage(props.network));
 const price = computed(() => {

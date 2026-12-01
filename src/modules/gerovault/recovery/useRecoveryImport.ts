@@ -27,8 +27,9 @@ import {
   type RoleKeys,
   type VaultNetwork,
 } from '@/shared/gerovault';
-import { SLICE_NETWORKS, type VaultChainReader, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
+import { isVaultNetwork, type VaultChainReader, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import { RoleKeysError, type VaultRoleKeysSource } from '@/modules/gerovault/detail/roleKeys';
+import { vaultNetworkOpenNow, type VaultNetworkGate } from '@/modules/gerovault/release/releaseGate';
 import { nativeChainFacts, plutusChainUtxos } from './chainFacts';
 import { candidateInputFromRestore } from './packageContents';
 
@@ -51,7 +52,8 @@ export type RecoveryImportStep =
  * - the file: `NOT_A_PACKAGE`, `UNKNOWN_VERSION`, `TOO_LARGE`, `UNREADABLE_FILE`, and `DAMAGED`
  *   (truncated, tampered or an invalid payload: use another copy);
  * - `WRONG_PASSPHRASE`;
- * - the vault: `NETWORK_CLOSED` (a network this version keeps closed), `OTHER_NETWORK` (not this
+ * - the vault: `NETWORK_CLOSED` (a network this version has no vaults on, or one closed to new
+ *   vaults for a vault the chain has never seen), `OTHER_NETWORK` (not this
  *   wallet's network), `SEED_MISMATCH` (this wallet's seed is not
  *   the exporter's), `INCONSISTENT` (the keys do not build the scripts);
  * - role keys: `KEYS_UNAVAILABLE`, `WRONG_PASSWORD`, `LOCKED`, `NOT_SUPPORTED`;
@@ -133,6 +135,17 @@ export interface RecoveryImportDeps {
   readonly plutusState?: PlutusStateReader;
   /** How long to wait for the own-attestation check; the library's 10 s by default. */
   readonly attestationTimeoutMs?: number;
+  /** The release gate (`releaseGate.ts`): whether a network is open to a NEW vault. The pages' own by default. */
+  readonly networkOpen?: VaultNetworkGate;
+}
+
+/**
+ * Whether the chain was read and shows the vault was never used: nothing at its address and no
+ * transaction of it. Anything unread counts as "may be in use", so a recovery is never refused
+ * because a Gero service is off.
+ */
+export function neverUsedOnChain(facts: Pick<RecoveryChainFacts, 'funded' | 'used'>): boolean {
+  return facts.funded === false && facts.used === false;
 }
 
 function roleKeysError(e: unknown): RecoveryImportError | undefined {
@@ -218,6 +231,11 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     step.value = 'restoring';
     const reader = deps.chainReader(pkg.network);
     const chain = await readChain(pkg, reader, signal);
+    if (signal.aborted) return;
+    // The release gate holds back only a NEW vault: on a network closed to new value, a package
+    // whose vault the chain has never seen is not imported. A vault that holds funds, has a
+    // history, or could not be read is a recovery and passes whatever the flags say (GV-14).
+    if (!(deps.networkOpen ?? vaultNetworkOpenNow)(pkg.network) && neverUsedOnChain(chain)) return fail('NETWORK_CLOSED');
     let result = await restoreVaultFromPackage(pkg, {
       roleKeys,
       chain,
@@ -301,7 +319,7 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     }
     const pkg = result.package;
     opened.value = pkg;
-    if (!SLICE_NETWORKS.includes(pkg.network)) return fail('NETWORK_CLOSED');
+    if (!isVaultNetwork(pkg.network)) return fail('NETWORK_CLOSED');
     if (wallet.network !== pkg.network) return fail('OTHER_NETWORK');
     let roleKeys: RoleKeys;
     try {

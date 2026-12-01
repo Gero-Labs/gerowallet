@@ -3879,6 +3879,8 @@ export default {
   'gerovault.release.exposureLimit': 'Durante el lanzamiento limitado, Gero limita cuánto ponen sus versiones en una bóveda. Es un límite de exposición para las versiones de Gero, no un control de seguridad: cualquiera puede seguir enviando fondos a la dirección.',
   'gerovault.release.overCap': 'Esto llevaría {name} a {after}, por encima de su tope de {cap} del lanzamiento limitado. Gero le envía como mucho {room} más.',
   'gerovault.release.valueUnknown': '{name} tiene un tope de {cap} del lanzamiento limitado y ahora no se puede leer su valor, así que Gero no sabe si esto entra. Inténtalo de nuevo en un momento.',
+  'gerovault.release.depositsClosed': 'Los depósitos en {name} están en pausa: las bóvedas de esta red no reciben fondos nuevos en esta versión. Enviar desde la bóveda funciona como siempre.',
+  'gerovault.release.closedNote': 'Las bóvedas de esta red no reciben fondos nuevos en esta versión, así que los depósitos desde esta billetera están en pausa. Enviar desde esta bóveda, firmar y cerrarla funcionan como siempre.',
   'gerovault.detail.address.title': 'Dirección de la bóveda',
   'gerovault.detail.address.copy': 'Copiar la dirección de la bóveda',
   'gerovault.detail.address.notOpen': 'No envíes fondos aquí hasta que se abran los depósitos.',

@@ -8,6 +8,10 @@
  * not verified all block. An address that matches no stored vault is never blocked: the wallet
  * knows nothing about other people's vaults.
  *
+ * The release gate comes first (`RELEASE_CLOSED`): on a network closed to new value (mainnet while
+ * `isVaultsMainnetEnabled` is off or unknown, `releaseGate.ts`) this wallet sends nothing to any
+ * vault it stores there, verified or not. Spending from the vault is never part of this guard.
+ *
  * Pure: the caller reads the records (`useDepositGuard.ts` does, from the vault store).
  */
 import type { VaultNetwork } from '@/shared/gerovault';
@@ -25,8 +29,13 @@ export type DepositGuardResult =
     readonly vaultId: string;
     /** The record's own name, raw: screens show it through `displayLabel`. */
     readonly vaultName: string | undefined;
-    readonly reason: FundingBlockReason;
+    /** `RELEASE_CLOSED`: the vault's network is closed to new value in this release. */
+    readonly reason: FundingBlockReason | 'RELEASE_CLOSED';
   };
+
+/** Whether a network is open to new value (the release gate). The guard's default is open: the caller decides. */
+export type DepositNetworkGate = (network: VaultNetwork) => boolean;
+const everyNetworkOpen: DepositNetworkGate = () => true;
 
 export const NOT_BLOCKED: DepositGuardResult = Object.freeze({ blocked: false });
 
@@ -39,15 +48,17 @@ export async function depositGuard(
   records: readonly VaultRecord[],
   walletNetwork: VaultNetwork | undefined,
   verifier: FundingVerifier = noFundingVerifier,
+  networkOpen: DepositNetworkGate = everyNetworkOpen,
 ): Promise<DepositGuardResult> {
   if (walletNetwork === undefined) return NOT_BLOCKED;
   const hash = paymentScriptHashOf(address);
   if (hash === undefined) return NOT_BLOCKED;
   for (const record of records) {
     if (record.network !== walletNetwork || record.paymentScriptHash?.toLowerCase() !== hash) continue;
+    const name = typeof record.name === 'string' && record.name.length > 0 ? record.name : undefined;
+    if (!networkOpen(record.network)) return { blocked: true, vaultId: record.vaultId, vaultName: name, reason: 'RELEASE_CLOSED' };
     const state = await fundingState(record, verifier);
     if (state.verified === false) {
-      const name = typeof record.name === 'string' && record.name.length > 0 ? record.name : undefined;
       return { blocked: true, vaultId: record.vaultId, vaultName: name, reason: state.reason };
     }
   }
@@ -116,9 +127,10 @@ export async function firstBlockedDeposit(
   records: readonly VaultRecord[],
   walletNetwork: VaultNetwork | undefined,
   verifier: FundingVerifier = noFundingVerifier,
+  networkOpen: DepositNetworkGate = everyNetworkOpen,
 ): Promise<DepositGuardResult> {
   for (const address of addresses) {
-    const result = await depositGuard(address, records, walletNetwork, verifier);
+    const result = await depositGuard(address, records, walletNetwork, verifier, networkOpen);
     if (result.blocked) return result;
   }
   return NOT_BLOCKED;

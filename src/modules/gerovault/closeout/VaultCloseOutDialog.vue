@@ -167,6 +167,8 @@ import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSourc
 import { closeOutStage, endStakingFrom, type CloseOutStage } from './closeOutModel';
 import { readCloseOutDestination } from './destination';
 import { KEEP_FOR_STAKING_LOVELACE, planSweep, keptForStaking, type SweepBatch } from './sweep';
+import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
+import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 
 defineOptions({ name: 'VaultCloseOutDialog' });
 
@@ -220,6 +222,8 @@ const readState = ref<'loading' | 'ready' | 'error'>('loading');
 const batches = shallowRef<readonly SweepBatch[]>([]);
 const reviews = shallowRef<readonly SpendReview[]>([]);
 const planError = ref<string | null>(null);
+// The release cap (GV-37) of the vault a close-out or a migration pays into, when it is one of this wallet's.
+const spendCap = useVaultSpendCap();
 const signing = ref(false);
 const signError = ref<string | null>(null);
 const progress = ref('');
@@ -359,7 +363,15 @@ async function plan(): Promise<void> {
   }
   batches.value = result.batches;
   reviews.value = await Promise.all(result.batches.map(b => reviewBundle(b.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
-  if (reviews.value.some(r => r.status !== 'ready')) planError.value = t('gerovault.payout.refused');
+  if (reviews.value.some(r => r.status !== 'ready')) {
+    planError.value = t('gerovault.payout.refused');
+    return;
+  }
+  // Every batch pays the one destination: the cap is read over all of them together.
+  const planned = reviews.value;
+  const capped = await spendCap.check(current.record, planned);
+  if (destination.value !== dest || reviews.value !== planned) return;
+  if (capped) planError.value = depositBlockMessage(capped, t);
 }
 const planSoon = debounce(() => { void plan(); }, 300);
 watch([destination, stage], () => { signError.value = null; planSoon(); });
