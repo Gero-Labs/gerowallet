@@ -103,7 +103,12 @@
           @retry="chain.refresh()"
         />
         <VaultLastActivityTile v-if="last" :vault-id="vaultId" :item="last.item" :entry="last.entry" />
-        <VaultAddressPanel :address="facts.addresses.base" :receiving="canDeposit && !closedOut" />
+        <VaultAddressPanel
+          :address="facts.addresses.base"
+          :receiving="canDeposit && !closedOut"
+          :arrivals="arrivals"
+          :threshold="{ threshold: facts.template.threshold, owners: facts.template.ownerCount }"
+        />
       </div>
       <!-- A close-out under way, or done (GV-91). -->
       <VaultClosedBanner
@@ -174,6 +179,8 @@ import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
 import CandidateAcceptPanel from '@/modules/gerovault/detail/components/CandidateAcceptPanel.vue';
 import LinkDeviceDialog from '@/modules/gerovault/detail/components/LinkDeviceDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
+import { recentArrivals } from '@/modules/gerovault/assets/receiveArrivals';
+import { networkStore } from '@/stores/networkStore';
 import VaultBalancePanel from '@/modules/gerovault/detail/components/VaultBalancePanel.vue';
 import VaultLastActivityTile from '@/modules/gerovault/detail/components/VaultLastActivityTile.vue';
 import VaultSyncIcon from '@/modules/gerovault/detail/components/VaultSyncIcon.vue';
@@ -207,6 +214,11 @@ const { state, record, facts, funding, linking, chain, ledger, reload, replace, 
 
 /** The newest transaction of the vault, once this device has read what it did. Nothing is shown before that. */
 const last = computed(() => lastActivity(chain.history.value, ledger.entries.value));
+/** The newest incoming payments, for the Receive dialog (GV-98). */
+const arrivals = computed(() => {
+  const n = (networkStore.tip as { blockNo?: unknown } | null)?.blockNo;
+  return recentArrivals(chain.history.value, ledger.entries.value, typeof n === 'number' && Number.isSafeInteger(n) ? n : null);
+});
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
 /** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */

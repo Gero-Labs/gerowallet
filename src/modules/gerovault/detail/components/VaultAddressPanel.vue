@@ -10,24 +10,19 @@
     <ChunkedValue :value="address" bech32 :copy="receiving" :copy-label="$t('gerovault.detail.address.copy')" testid="vault-address-value" />
     <p v-if="!receiving" class="t-caption vault-address__closed" data-test="vault-address-closed">{{ $t('gerovault.detail.address.notOpen') }}</p>
 
-    <!-- The QR opens in a dialog, so the summary row never changes height. Mounted only while open,
-         as the vault's other dialogs are: a mounted v-dialog adds a router guard to every navigation. -->
-    <BaseDialog v-if="qrOpen" :is-open="qrOpen" size="sm" :min-height="0" :title="$t('gerovault.detail.address.title')" @close="qrOpen = false">
-      <div class="vault-address__dialog" data-test="vault-address-qr-dialog">
-        <VaultQr :value="address" :label="$t('gerovault.detail.address.qrLabel')" />
-        <ChunkedValue :value="address" bech32 copy :copy-label="$t('gerovault.detail.address.copy')" testid="vault-address-qr-value" />
-        <GButton tier="primary" data-test="vault-address-qr-done" @click="qrOpen = false">{{ $t('common.done') }}</GButton>
-      </div>
-    </BaseDialog>
+    <!-- Receive (GV-98): the QR, what the address takes and what arrived, in a dialog, so the summary row
+         never changes height. Mounted only while open, as the vault's other dialogs are: a mounted
+         v-dialog adds a router guard to every navigation. -->
+    <VaultReceiveDialog v-if="qrOpen" :is-open="qrOpen" :address="address" :arrivals="arrivals" :threshold="threshold" @close="qrOpen = false" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ChunkedValue from './ChunkedValue.vue';
-import VaultQr from './VaultQr.vue';
+import VaultReceiveDialog from '@/modules/gerovault/assets/VaultReceiveDialog.vue';
+import type { Arrival } from '@/modules/gerovault/assets/receiveArrivals';
 
 defineOptions({ name: 'VaultAddressPanel' });
 
@@ -35,7 +30,10 @@ withDefaults(defineProps<{
   address: string;
   /** Deposits are open (the funding check passed): offer the QR and Copy. */
   receiving?: boolean;
-}>(), { receiving: true });
+  /** The newest incoming payments, for the Receive dialog. */
+  arrivals?: readonly Arrival[];
+  threshold?: { threshold: number; owners: number };
+}>(), { receiving: true, arrivals: () => [], threshold: undefined });
 const qrOpen = ref(false);
 </script>
 
@@ -61,15 +59,5 @@ const qrOpen = ref(false);
 }
 .vault-address__head h2 {
   margin: 0;
-}
-.vault-address__dialog {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--g-s-4);
-  min-width: 0;
-}
-.vault-address__dialog > :not(.vault-qr) {
-  align-self: stretch;
 }
 </style>

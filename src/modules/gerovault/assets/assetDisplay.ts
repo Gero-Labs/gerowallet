@@ -3,6 +3,7 @@
  * quantities, through the shared formatters (format.ts), never a fork of them.
  */
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
+import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import { formatPrice, formatSignedChange, formatTokenQuantity, formatUsd } from '@/shared/utils/format';
 
 /** Hidden balances read the same everywhere in the wallet. */
@@ -42,4 +43,17 @@ export function matchesAssetSearch(row: { name?: string; ticker?: string; unit: 
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return [row.name, row.ticker, row.unit].some(field => typeof field === 'string' && field.toLowerCase().includes(q));
+}
+
+/**
+ * An exact token quantity in display units, its whole part grouped: 250000000n with 6 decimals is
+ * "250", 1234567n with 0 is "1,234,567". Never through a float, so the figure an owner agrees to is
+ * the figure the transaction carries.
+ */
+export function exactQuantityText(units: bigint, decimals: number): string {
+  const text = baseUnitsToDecimalString(units, decimals);
+  const negative = text.startsWith('-');
+  const [whole, fraction] = (negative ? text.slice(1) : text).split('.');
+  const grouped = BigInt(whole).toLocaleString('en-US');
+  return `${negative ? '-' : ''}${grouped}${fraction ? `.${fraction}` : ''}`;
 }
