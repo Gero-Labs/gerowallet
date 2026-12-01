@@ -43,6 +43,24 @@
         </div>
       </section>
 
+      <!-- The vault's look on this device: picture, banner and description (accepted vaults only). -->
+      <section v-if="record.status === 'accepted'" class="glass-panel vault-settings__card" aria-labelledby="vault-settings-look" data-test="vault-settings-look">
+        <div class="vault-settings__head">
+          <h2 id="vault-settings-look" class="t-heading">{{ $t('gerovault.look.settings.title') }}</h2>
+          <p class="t-body-sm vault-settings__text">{{ $t('gerovault.look.settings.hint') }}</p>
+        </div>
+        <div class="vault-settings__look">
+          <div class="vault-settings__look-preview" data-test="vault-settings-look-preview">
+            <VaultLookBanner :look="record.look" />
+            <VaultLookAvatar class="vault-settings__look-avatar" :look="record.look" :name="record.name" size="sm" />
+          </div>
+          <p class="t-body-sm vault-settings__look-text" :class="{ 'vault-settings__look-text--none': !lookDescription }" data-test="vault-settings-look-description">
+            {{ lookDescription || $t('gerovault.look.settings.none') }}
+          </p>
+          <GButton tier="secondary" data-test="vault-settings-customize" @click="lookOpen = true">{{ $t('gerovault.look.customize') }}</GButton>
+        </div>
+      </section>
+
       <!-- Notifications for this vault, per event. The worker reads them when a push arrives. -->
       <section class="glass-panel vault-settings__card" aria-labelledby="vault-settings-notify" data-test="vault-settings-notify">
         <div class="vault-settings__head">
@@ -113,6 +131,15 @@
       </section>
     </aside>
 
+    <VaultLookDialog
+      v-if="lookOpen"
+      :is-open="lookOpen"
+      :record="record"
+      :wallet-id="walletId"
+      :store="store"
+      @close="lookOpen = false"
+      @saved="emit('saved', $event)"
+    />
     <VaultCloseOutDialog
       v-if="closeOutOpen"
       :is-open="closeOutOpen"
@@ -147,7 +174,7 @@ import { useRoute, useRouter } from 'vue-router';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { writeLabel } from '@/shared/gerovault';
+import { displayLabel, writeLabel } from '@/shared/gerovault';
 import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
 import { VAULT_NOTIFY_GROUPS, type VaultNotifyGroup, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import { ownLabelOf } from '@/modules/gerovault/spend/display';
@@ -156,6 +183,9 @@ import type { VaultBalance } from '@/modules/gerovault/detail/balance';
 import { GEROVAULT_OVERVIEW_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import VaultRemoveDialog from './VaultRemoveDialog.vue';
 import VaultCloseOutDialog from '@/modules/gerovault/closeout/VaultCloseOutDialog.vue';
+import VaultLookAvatar from '@/modules/gerovault/look/VaultLookAvatar.vue';
+import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
+import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
 
 defineOptions({ name: 'VaultSettingsTab' });
 
@@ -203,6 +233,10 @@ const MAX_NAME = 64;
 
 const { t } = useTranslation();
 const store = props.store ?? defaultVaultStore;
+
+// The vault's look (picture, banner, description): edited in its own dialog, shown here in small.
+const lookOpen = ref(false);
+const lookDescription = computed(() => (props.record.look?.description ? displayLabel(props.record.look.description) : ''));
 
 type Source = 'you' | 'here' | 'setup' | 'none';
 const shortKey = (credential: string): string => `${credential.slice(0, 8)}…${credential.slice(-6)}`;
@@ -305,6 +339,12 @@ async function setNotify(group: VaultNotifyGroup, on: boolean): Promise<void> {
 .vault-settings__key { color: var(--g-text-3); }
 .vault-settings__pill { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--g-s-3); border-radius: var(--g-r-pill); font-size: 12px; border: 1px solid var(--g-hairline-2); color: var(--g-text-2); white-space: nowrap; }
 .vault-settings__pill--acc { border-color: var(--g-accent); color: var(--g-text-1); }
+.vault-settings__look { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--g-s-4); align-items: center; }
+.vault-settings__look-preview { position: relative; width: 168px; height: 56px; display: flex; align-items: center; padding: 0 var(--g-s-2); border-radius: var(--g-r-control); border: 1px solid var(--g-hairline-2); overflow: hidden; }
+.vault-settings__look-avatar { position: relative; }
+.vault-settings__look-text { margin: 0; color: var(--g-text-2); overflow-wrap: anywhere; }
+.vault-settings__look-text--none { color: var(--g-text-3); }
+@media (max-width: 600px) { .vault-settings__look { grid-template-columns: minmax(0, 1fr); justify-items: start; } }
 .vault-settings__actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--g-s-3); }
 .vault-settings__saved { color: var(--g-success); }
 .vault-settings__toggles { display: flex; flex-direction: column; }

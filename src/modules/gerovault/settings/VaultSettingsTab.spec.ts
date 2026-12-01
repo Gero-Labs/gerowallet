@@ -25,15 +25,16 @@ beforeAll(async () => {
 
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 
-function mountTab() {
+function mountTab(shown: VaultRecord = record) {
   const update = vi.fn(async (_w: number, _v: string, patch: Record<string, unknown>) => ({ ...record, ...patch }) as VaultRecord);
   const store = { update } as unknown as VaultStore;
   const wrapper = mount(VaultSettingsTab, {
-    props: { record, walletId: 7, store },
+    props: { record: shown, walletId: 7, store },
     global: {
       plugins: [createTestVuetify()],
       stubs: {
         RecoveryPackagePanel: { template: '<div data-test="recovery-panel" />' },
+        VaultLookDialog: { name: 'VaultLookDialog', props: ['isOpen', 'record', 'walletId', 'store'], emits: ['saved', 'close'], template: '<div data-test="look-dialog" />' },
         VaultRemoveDialog: { name: 'VaultRemoveDialog', props: ['isOpen', 'record', 'walletId', 'balance'], template: '<div data-test="remove-dialog" :data-open="String(isOpen)" />' },
       },
       config: { globalProperties: mockGlobalProperties({ $t }) },
@@ -94,5 +95,30 @@ describe('the vault Settings tab', () => {
     expect(wrapper.get('[data-test="remove-dialog"]').attributes('data-open')).toBe('false');
     await wrapper.get('[data-test="vault-settings-remove"]').trigger('click');
     expect(wrapper.get('[data-test="remove-dialog"]').attributes('data-open')).toBe('true');
+  });
+
+  it('shows the vault\u2019s look in small, and opens Customize from there', async () => {
+    const { wrapper } = mountTab({ ...record, look: { banner: { preset: 'ember' }, description: 'House fund' } });
+    const card = wrapper.get('[data-test="vault-settings-look"]');
+    expect(card.get('[data-test="vault-banner"]').attributes('data-banner')).toBe('ember');
+    expect(card.get('[data-test="vault-avatar"]').attributes('data-avatar')).toBe('initials');
+    expect(card.get('[data-test="vault-settings-look-description"]').text()).toContain('House fund');
+    expect(wrapper.find('[data-test="look-dialog"]').exists()).toBe(false);
+    await card.get('[data-test="vault-settings-customize"]').trigger('click');
+    const dialog = wrapper.getComponent({ name: 'VaultLookDialog' });
+    expect(dialog.props('record')).toMatchObject({ vaultId: record.vaultId });
+    // A saved look goes up like any other change of this tab.
+    const next = { ...record, look: { banner: { preset: 'lagoon' } } };
+    dialog.vm.$emit('saved', next);
+    expect(wrapper.emitted('saved')?.[0]).toEqual([next]);
+  });
+
+  it('shows the default look when none was given, and no Look card on a candidate', () => {
+    const plain = mountTab().wrapper.get('[data-test="vault-settings-look"]');
+    expect(plain.get('[data-test="vault-banner"]').attributes('data-banner')).toBe('graphite');
+    expect(plain.get('[data-test="vault-avatar"]').attributes('data-avatar')).toBe('shield');
+    expect(plain.get('[data-test="vault-settings-look-description"]').text()).toBe('gerovault.look.settings.none');
+    const candidate = mountTab({ ...record, status: 'candidate', acceptedAt: null }).wrapper;
+    expect(candidate.find('[data-test="vault-settings-look"]').exists()).toBe(false);
   });
 });

@@ -5,22 +5,9 @@
         <GButton tier="tertiary" compact :to="{ name: GEROVAULT_OVERVIEW_ROUTE }">
           <v-icon size="small" start aria-hidden="true">mdi-chevron-left</v-icon>{{ $t('gerovault.backToVaults') }}
         </GButton>
-        <div class="gerovault-vault__name">
+        <!-- Before the vault is read (or when it cannot be): the plain title. Once read, the name is in the banner below. -->
+        <div v-if="!(record && facts)" class="gerovault-vault__name">
           <h1 class="t-title" data-test="vault-name">{{ record?.name ? displayLabel(record.name) : $t('gerovault.vault.title') }}</h1>
-          <template v-if="record && facts">
-            <v-chip size="small" variant="outlined" data-test="vault-kind">{{ $t('gerovault.detail.kindNative') }}</v-chip>
-            <v-chip size="small" variant="outlined" class="g-num" data-test="vault-threshold-chip">
-              {{ $t('gerovault.detail.thresholdChip', { threshold: facts.template.threshold, owners: facts.template.ownerCount }) }}
-            </v-chip>
-            <v-chip v-if="backupChip" size="small" variant="outlined" :color="backupChip.warn ? 'var(--g-warning)' : undefined" data-test="vault-backup-chip">
-              {{ backupChip.text }}
-            </v-chip>
-            <v-chip v-if="record.status === 'candidate'" size="small" variant="outlined" color="var(--g-warning)" data-test="vault-candidate-chip">
-              {{ $t('gerovault.detail.candidate.chip') }}
-            </v-chip>
-            <!-- "Your sync": is what this device shows of the vault fresh. One icon, the words in its tooltip. -->
-            <VaultSyncIcon :state="chain.balanceState.value" :read-mark="chain.utxos.value" />
-          </template>
         </div>
       </div>
       <div class="gerovault-vault__actions" data-test="vault-header-actions">
@@ -46,10 +33,63 @@
     </header>
 
     <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
-         it: the title, the chips and the buttons stay exactly where they are when Details turns on. -->
+         it: the title, the chips and the buttons stay exactly where they are when Details turns on.
+         It is shown under the banner that follows it here. -->
     <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
       {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
     </p>
+
+    <!-- The vault as this device shows it (its look, `look/lookRules.ts`): banner, picture, name and
+         description, with the balance beside them. A look is a label: the address panel below and
+         every approval sheet still show the vault's address in full. Drawn above the id line (the
+         `order` rules in the style block), so the Details layer adds its line under it. -->
+    <section v-if="record && facts" class="gerovault-vault__banner" data-test="vault-look-header">
+      <VaultLookBanner :look="record.look" />
+      <GButton
+        v-if="record.status === 'accepted'"
+        tier="secondary"
+        compact
+        class="gerovault-vault__customize"
+        data-test="vault-customize"
+        @click="lookOpen = true"
+      >
+        {{ $t('gerovault.look.customize') }}
+      </GButton>
+      <div class="gerovault-vault__glass glass-liquid">
+        <div class="gerovault-vault__who">
+          <VaultLookAvatar class="gerovault-vault__avatar" :look="record.look" :name="record.name" size="lg" />
+          <div class="gerovault-vault__identity">
+            <div class="gerovault-vault__name">
+              <v-chip size="small" variant="outlined" data-test="vault-kind">{{ $t('gerovault.detail.kindNative') }}</v-chip>
+              <v-chip size="small" variant="outlined" class="g-num" data-test="vault-threshold-chip">
+                {{ $t('gerovault.detail.thresholdChip', { threshold: facts.template.threshold, owners: facts.template.ownerCount }) }}
+              </v-chip>
+              <v-chip v-if="backupChip" size="small" variant="outlined" :color="backupChip.warn ? 'var(--g-warning)' : undefined" data-test="vault-backup-chip">
+                {{ backupChip.text }}
+              </v-chip>
+              <v-chip v-if="record.status === 'candidate'" size="small" variant="outlined" color="var(--g-warning)" data-test="vault-candidate-chip">
+                {{ $t('gerovault.detail.candidate.chip') }}
+              </v-chip>
+              <!-- "Your sync": is what this device shows of the vault fresh. One icon, the words in its tooltip. -->
+              <VaultSyncIcon :state="chain.balanceState.value" :read-mark="chain.utxos.value" />
+            </div>
+            <h1 class="t-title" data-test="vault-name">{{ record.name ? displayLabel(record.name) : $t('gerovault.vault.title') }}</h1>
+            <p v-if="lookDescription" class="t-body-sm gerovault-vault__description" data-test="vault-description">{{ lookDescription }}</p>
+          </div>
+        </div>
+        <div v-if="record.status === 'accepted'" class="gerovault-vault__balance" data-test="vault-header-balance">
+          <span class="t-label">{{ $t('gerovault.detail.balance.title') }}</span>
+          <span v-if="chain.balanceState.value === 'ready' && chain.balance.value" class="t-title g-num">
+            {{ $t('gerovault.detail.balance.ada', { amount: formatLovelaceAsAda(chain.balance.value.lovelace) }) }}
+          </span>
+          <span v-else-if="chain.balanceState.value === 'loading'" class="g-skeleton gerovault-vault__balance-skeleton" role="status" :aria-label="$t('common.loading')"></span>
+          <span v-else class="t-caption">{{ $t('gerovault.detail.balance.unknown') }}</span>
+          <span v-if="chain.balance.value && chain.balance.value.assets.length > 0" class="t-caption">
+            {{ $t('gerovault.detail.overview.assets', { count: chain.balance.value.assets.length }) }}
+          </span>
+        </div>
+      </div>
+    </section>
 
     <div v-if="state === 'loading'" class="g-skeleton gerovault-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>
     <section v-else-if="state === 'noWallet'" class="glass-panel">
@@ -144,6 +184,15 @@
       <router-view />
     </template>
 
+    <VaultLookDialog
+      v-if="lookOpen && record && walletId !== undefined"
+      :is-open="lookOpen"
+      :record="record"
+      :wallet-id="walletId"
+      :store="store"
+      @close="lookOpen = false"
+      @saved="replace"
+    />
     <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
   </div>
 </template>
@@ -187,6 +236,10 @@ import VaultSyncIcon from '@/modules/gerovault/detail/components/VaultSyncIcon.v
 import { lastActivity } from '@/modules/gerovault/history/historyDisplay';
 import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
 import VaultClosedBanner from '@/modules/gerovault/closeout/VaultClosedBanner.vue';
+import VaultLookAvatar from '@/modules/gerovault/look/VaultLookAvatar.vue';
+import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
+import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
+import { formatLovelaceAsAda } from '@/shared/utils/format';
 
 defineOptions({ name: 'GerovaultVault' });
 
@@ -211,6 +264,11 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 
 const store = useGerovaultStore();
 const { state, record, facts, funding, linking, chain, ledger, reload, replace, walletId, checks } = provideVaultView(vaultId);
+
+// The vault's look on this device: opened from the banner's Customize button, accepted vaults only.
+const lookOpen = ref(false);
+// Text only, and through the label display rule: isolated, with anything invisible shown as an escape.
+const lookDescription = computed(() => (record.value?.look?.description ? displayLabel(record.value.look.description) : ''));
 
 /** The newest transaction of the vault, once this device has read what it did. Nothing is shown before that. */
 const last = computed(() => lastActivity(chain.history.value, ledger.entries.value));
@@ -343,6 +401,8 @@ async function accept(): Promise<void> {
   padding: var(--g-s-4);
 }
 .gerovault-vault__header {
+  /* The header, the banner and the id line keep this order on screen whatever their order in the markup. */
+  order: -3;
   display: flex;
   align-items: flex-end;
   /* Nothing in this row changes size with the Details layer, so nothing in it ever moves. */
@@ -364,11 +424,73 @@ async function accept(): Promise<void> {
   gap: var(--g-s-2);
   min-width: 0;
 }
-.gerovault-vault__name h1 {
+.gerovault-vault__name h1,
+.gerovault-vault__identity h1 {
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* The banner band. Its layer comes first in the markup, so the button and the panel paint over it. */
+.gerovault-vault__banner {
+  order: -2;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--g-s-6) + var(--g-s-5)) var(--g-s-4) var(--g-s-4);
+  border-radius: var(--g-r-sheet);
+  border: 1px solid var(--g-hairline-2);
+  overflow: hidden;
+}
+.gerovault-vault__customize {
+  position: absolute;
+  top: var(--g-s-3);
+  right: var(--g-s-3);
+}
+.gerovault-vault__glass {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--g-s-4);
+  padding: var(--g-s-4) var(--g-s-5);
+  min-width: 0;
+}
+.gerovault-vault__who {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--g-s-4);
+  flex: 1 1 420px;
+  min-width: 0;
+}
+/* The picture rides the panel's top edge. */
+.gerovault-vault__avatar {
+  margin-top: calc(-1 * var(--g-s-6) - var(--g-s-4));
+}
+.gerovault-vault__identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+  min-width: 0;
+}
+.gerovault-vault__description {
+  margin: 0;
+  max-width: 60ch;
+  overflow-wrap: anywhere;
+}
+.gerovault-vault__balance {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  min-width: 0;
+}
+.gerovault-vault__balance-skeleton {
+  display: block;
+  width: 140px;
+  height: var(--g-s-6);
+}
 .gerovault-vault__id {
+  order: -1;
   margin: 0;
   color: var(--g-text-3);
   overflow-wrap: anywhere;
