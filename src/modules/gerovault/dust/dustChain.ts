@@ -5,9 +5,12 @@
  *
  * - The stake account: Nexus `GET /api/account/{reward address}/info` (registered, withdrawable
  *   rewards, deposit), through the same client the vault's address reads use.
- * - Registrations: the UTxOs at the mapping validator's address, read with the vault's chain reader
- *   and kept when their datum names this vault's stake credential (Nexus's own registration list
- *   reads key credentials only).
+ * - Registrations: every UTxO under the mapping validator's payment credential, at any address
+ *   shape, from Nexus's uncached credential read (`/api/addresses/cred/{hash}/utxos`), kept when its
+ *   datum names this vault's stake credential (Nexus's own registration list reads key credentials
+ *   only). Before a registration is proposed or submitted, and before the stake credential is
+ *   deregistered, they are read again, with Midnight's own view as a second source; any read error
+ *   refuses (`confirmNoDustRegistration`).
  * - Generation on Midnight: Nexus `dust/status` for the vault's reward address, the Midnight
  *   indexer's `dustGenerationStatus`, which takes script reward addresses as well.
  * - The proposer's collateral: the UTxOs of this wallet's own first address.
@@ -15,18 +18,18 @@
  */
 import axios from 'axios';
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { Bip32PublicKey, Hash28ByteBase16, ready } from '@cardano-sdk/crypto';
-import { bech32, bech32m } from 'bech32';
 import { toNexusNetwork } from '@/api/nexus-tx-api';
 import { getMidnightApi, type MidnightDustRegistrationStatusDto } from '@/api/midnight-api';
 import { Network } from '@/models/types';
 import type { AxiosInstance } from 'axios';
 import { createNexusReadClient, type VaultReadHttp } from '@/modules/gerovault/chain/vaultChainReader';
-import type { VaultChainReader } from '@/modules/gerovault/contracts';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import { accountFirstAddress } from '@/modules/gerovault/spend/signer';
 import { vaultRegistrations, type EvaluatedRedeemer, type ScriptEvaluator, type StakeChainState } from './buildOperation';
-import { cnightAssetOf, decodeScriptMappingDatum, dustAddressOf, mappingValidatorFor } from './mappingValidator';
+import { cnightAssetOf, dustAddressOf, mappingValidatorFor, paysValidator, readMappingDatum } from './mappingValidator';
+import { convertNexusUtxos } from '@/services/nexusUtxo';
+import { spendError } from '@/modules/gerovault/spend/errors';
 
 const WALLET_NETWORK: Readonly<Record<VaultNetwork, string>> = {
   mainnet: Network.MAINNET,
@@ -63,18 +66,84 @@ export async function readStakeAccount(network: VaultNetwork, rewardAccount: str
   return { registered, rewards, ...(deposit !== undefined && deposit > 0n ? { deposit } : {}) };
 }
 
-/** This vault's registrations at the mapping validator. */
-export async function readVaultRegistrations(reader: VaultChainReader, context: Pick<VaultSpendContext, 'network' | 'stakeScriptHash'>): Promise<Cardano.Utxo[]> {
+/** The credential read's largest page, and how many pages are read before refusing. */
+const CREDENTIAL_PAGE_SIZE = 100;
+const MAX_CREDENTIAL_PAGES = 20;
+
+/**
+ * This vault's registrations under the mapping validator's payment credential, at any address
+ * shape. Throws when a page cannot be read or the validator holds more than can be read.
+ */
+export async function readVaultRegistrations(
+  context: Pick<VaultSpendContext, 'network' | 'stakeScriptHash'>,
+  http: VaultReadHttp = createNexusReadClient(),
+): Promise<Cardano.Utxo[]> {
   const validator = mappingValidatorFor(context.network);
   if (!validator) return [];
-  return vaultRegistrations(await reader.utxos(validator.address), context);
+  const found: Cardano.Utxo[] = [];
+  for (let page = 1; page <= MAX_CREDENTIAL_PAGES; page++) {
+    const { data: rows } = await http.get(`/api/addresses/cred/${validator.scriptHash}/utxos`, {
+      params: { network: toNexusNetwork(WALLET_NETWORK[context.network]), page, pageSize: CREDENTIAL_PAGE_SIZE },
+    });
+    if (!Array.isArray(rows)) throw new Error('Nexus answered the credential read with something other than a list');
+    for (const utxo of convertNexusUtxos(rows)) if (paysValidator(String(utxo[1].address), validator)) found.push(utxo);
+    if (rows.length < CREDENTIAL_PAGE_SIZE) return vaultRegistrations(found, context);
+  }
+  throw new Error('The mapping validator holds more UTxOs than this read takes');
 }
 
 /** The DUST address a registration UTxO names, bech32m, or undefined. */
 export function registrationDustAddress(utxo: Cardano.Utxo, network: VaultNetwork): string | undefined {
-  const datum = utxo[1].datum ? Serialization.PlutusData.fromCore(utxo[1].datum).toCbor() : undefined;
-  const decoded = datum ? decodeScriptMappingDatum(datum) : null;
-  return decoded ? dustAddressOf(network, decoded.dustAddressHex) : undefined;
+  try {
+    const datum = utxo[1].datum ? readMappingDatum(Serialization.PlutusData.fromCore(utxo[1].datum).toCbor()) : null;
+    return datum && datum.dustAddressHex.length === 66 ? dustAddressOf(network, datum.dustAddressHex) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface FreshReadDeps {
+  readonly http?: VaultReadHttp;
+  readonly generation?: (network: VaultNetwork, rewardAccount: string) => Promise<MidnightDustRegistrationStatusDto>;
+}
+
+/**
+ * Reads again, right now, whether the vault's stake credential has a DUST registration: the
+ * validator's UTxOs (uncached) and Midnight's own view. Throws `DUST_ALREADY_REGISTERED` when
+ * either says so, and `CHAIN_STATE_UNAVAILABLE` when either cannot be read: the wallet never
+ * builds or submits a second registration for a credential on a stale or partial read.
+ */
+export async function confirmNoDustRegistration(
+  context: Pick<VaultSpendContext, 'network' | 'stakeScriptHash' | 'rewardAccount'>,
+  deps: FreshReadDeps = {},
+): Promise<void> {
+  let registrations: Cardano.Utxo[];
+  let midnight: MidnightDustRegistrationStatusDto;
+  try {
+    [registrations, midnight] = await Promise.all([
+      readVaultRegistrations(context, deps.http),
+      (deps.generation ?? readGeneration)(context.network, context.rewardAccount),
+    ]);
+  } catch {
+    return spendError('CHAIN_STATE_UNAVAILABLE', 'The registrations could not be read again');
+  }
+  if (registrations.length > 0 || midnight?.registered === true) spendError('DUST_ALREADY_REGISTERED', 'This stake credential already has a DUST registration');
+}
+
+/** The stake account and registrations read again right now; throws `CHAIN_STATE_UNAVAILABLE` on any error. */
+export async function freshStakeChainState(
+  context: Pick<VaultSpendContext, 'network' | 'stakeScriptHash' | 'rewardAccount'>,
+  deps: FreshReadDeps = {},
+): Promise<StakeChainState> {
+  try {
+    const [account, registrations] = await Promise.all([
+      readStakeAccount(context.network, context.rewardAccount, deps.http),
+      readVaultRegistrations(context, deps.http),
+    ]);
+    return stakeChainState(account, registrations);
+  } catch {
+    return spendError('CHAIN_STATE_UNAVAILABLE', 'The stake account or the registrations could not be read again');
+  }
 }
 
 /** DUST generation of the vault's reward address on the Midnight chain paired with `network`. */
@@ -95,30 +164,9 @@ export function cnightHeld(utxos: readonly Cardano.Utxo[], network: VaultNetwork
   return utxos.reduce((sum, [, output]) => sum + BigInt(output.value.assets?.get(unit) ?? 0n), 0n);
 }
 
-/**
- * This wallet's first address (payment key `0/0`, stake key `2/0`) from its CIP-1852 account public
- * key: where the proposer's collateral comes from, and the one collateral its background signs for.
- */
+/** This wallet's first address from its account public key, bech32 (`accountFirstAddress`). */
 export async function walletFirstAddress(accountPublicKey: unknown, network: VaultNetwork): Promise<string | undefined> {
-  if (typeof accountPublicKey !== 'string' || accountPublicKey.length === 0) return undefined;
-  try {
-    let words: number[];
-    try {
-      words = bech32.decode(accountPublicKey, 1023).words;
-    } catch {
-      words = bech32m.decode(accountPublicKey, 1023).words;
-    }
-    await ready();
-    const account = Bip32PublicKey.fromBytes(Uint8Array.from(bech32.fromWords(words)));
-    const credential = (role: number): Cardano.Credential => ({
-      type: Cardano.CredentialType.KeyHash,
-      hash: Hash28ByteBase16(account.derive([role, 0]).toRawKey().hash().hex()),
-    });
-    const id = network === 'mainnet' ? Cardano.NetworkId.Mainnet : Cardano.NetworkId.Testnet;
-    return Cardano.BaseAddress.fromCredentials(id, credential(0), credential(2)).toAddress().toBech32();
-  } catch {
-    return undefined;
-  }
+  return (await accountFirstAddress(accountPublicKey, network))?.bech32;
 }
 
 const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined);

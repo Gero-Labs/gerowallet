@@ -111,6 +111,10 @@ import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
 import { gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { slotOnNetwork } from '@/modules/gerovault/spend/signBundleFlow';
+import { vaultNetworkOf } from '@/modules/gerovault/contracts';
+import { MAX_COLLATERAL_PERCENTAGE } from '@/modules/gerovault/dust/operations';
+import { plutusV3CostModel } from '@/modules/gerovault/dust/scriptData';
+import { wasBuiltHere } from '@/modules/gerovault/dust/builtOperations';
 import { vaultStore } from '@/db/vaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 // Static, deliberately. The background is bundled as ONE iife
@@ -3089,11 +3093,14 @@ app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBun
       const tip = NetworkStore.state.tip;
       return tip && !isBitcoinTip(tip) ? slotOnNetwork(network, Number(tip.slot), Date.now()) : null;
     },
-    // The worker's own protocol parameters (the wallet's network, which the vault's must be).
-    collateralPercentage: () => {
+    // The worker's own protocol parameters: those of the wallet's network, and only for that network.
+    collateralPercentage: (network) => {
+      if (vaultNetworkOf(walletBg?.network) !== network) return null;
       const percentage = NetworkStore.state.epochParams?.collateralPercentage;
-      return typeof percentage === 'number' && Number.isSafeInteger(percentage) && percentage > 0 ? percentage : null;
+      return typeof percentage === 'number' && Number.isSafeInteger(percentage) && percentage > 0 && percentage <= MAX_COLLATERAL_PERCENTAGE ? percentage : null;
     },
+    plutusV3CostModel: (network) => (vaultNetworkOf(walletBg?.network) === network ? plutusV3CostModel(NetworkStore.state.epochParams?.costModels) ?? null : null),
+    builtHere: (walletId, txId) => wasBuiltHere(walletId, txId),
   };
 }));
 

@@ -29,7 +29,7 @@ import { WalletType } from '@/models/types';
 import us from '@/plugins/i18n/us';
 import VaultDustPanel from './components/VaultDustPanel.vue';
 import { cnightAssetOf, dustAddressOf, mappingValidatorFor } from './mappingValidator';
-import { OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, ownerOfWallet, registrationFunding, type CollateralWallet } from './__fixtures__/dustVault';
+import { COST_MODEL_V3, OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, nexusRow, ownerOfWallet, registrationFunding, type CollateralWallet } from './__fixtures__/dustVault';
 
 const files = vi.hoisted(() => ({ saved: [] as { name: string; text: string }[] }));
 vi.mock('@/modules/gerovault/spend/files', async (original) => ({
@@ -45,19 +45,44 @@ vi.mock('@/db/vaultStore', () => ({
   },
 }));
 
-const chainState = vi.hoisted(() => ({ registered: true as boolean | null, generation: { registered: false } as Record<string, unknown> }));
-vi.mock('./dustChain', async (original) => ({
-  ...(await original<typeof import('./dustChain')>()),
-  readStakeAccount: async () => ({ registered: chainState.registered, rewards: 0n }),
-  readGeneration: async (_network: string, rewardAccount: string) => ({ cardanoRewardAddress: rewardAccount, dustAddress: null, ...chainState.generation }),
-  nexusScriptEvaluator: () => (async (txCbor: string) => (await import('./__fixtures__/dustVault')).measuredEvaluator(txCbor)),
+// Nexus's reads stood in for: the stake account, the validator's UTxOs (uncached, by credential)
+// and Midnight's view. The fresh checks run their real logic over these.
+const chainState = vi.hoisted(() => ({
+  registered: true as boolean | null,
+  generation: { registered: false } as Record<string, unknown>,
+  registrations: [] as unknown[],
+  reads: 0,
+  failReads: false,
 }));
+vi.mock('./dustChain', async (original) => {
+  const real = await original<typeof import('./dustChain')>();
+  const http = {
+    get: async (url: string) => {
+      chainState.reads += 1;
+      if (chainState.failReads) throw new Error('unavailable');
+      if (url.startsWith('/api/account/')) return { data: { registered: chainState.registered, withdrawable_amount: '0' } };
+      return { data: chainState.registrations };
+    },
+  };
+  const generation = async (_network: string, rewardAccount: string) => ({ cardanoRewardAddress: rewardAccount, dustAddress: null, ...chainState.generation }) as never;
+  return {
+    ...real,
+    readStakeAccount: (network: never, rewardAccount: string) => real.readStakeAccount(network, rewardAccount, http as never),
+    readVaultRegistrations: (context: never) => real.readVaultRegistrations(context, http as never),
+    readGeneration: generation,
+    freshStakeChainState: (context: never) => real.freshStakeChainState(context, { http: http as never }),
+    confirmNoDustRegistration: (context: never) => real.confirmNoDustRegistration(context, { http: http as never, generation }),
+    nexusScriptEvaluator: () => (async (txCbor: string) => (await import('./__fixtures__/dustVault')).measuredEvaluator(txCbor)),
+  };
+});
 
 const keys = vi.hoisted(() => ({ rootKey: new Uint8Array() as Uint8Array }));
 vi.mock('@/modules/gerovault/spend/signClient', async (original) => {
   const real = await original<typeof import('@/modules/gerovault/spend/signClient')>();
   const { signVaultBundleFlow: flow } = await import('@/modules/gerovault/spend/signBundleFlow');
   const { walletStore: wallets } = await import('@/stores/walletStore');
+  const fixtures = await import('./__fixtures__/dustVault');
+  const built = await import('./builtOperations');
   return {
     ...real,
     requestVaultWitnessFile: (input: Parameters<typeof real.requestVaultWitnessFile>[0]) => real.requestVaultWitnessFile(input, async ({ data }) => {
@@ -70,6 +95,8 @@ vi.mock('@/modules/gerovault/spend/signClient', async (original) => {
           acceptedVaults: async (walletId: number) => store.records.get(walletId) ?? [],
           currentSlot: () => TIP,
           collateralPercentage: () => 150,
+          plutusV3CostModel: () => fixtures.COST_MODEL_V3,
+          builtHere: (walletId: number, txId: string) => built.wasBuiltHere(walletId, txId),
         });
         return { data: { success: true, witnessFile } };
       } catch (error) {
@@ -106,6 +133,9 @@ beforeEach(async () => {
   clearSpendSession(spendSessionKey(10, records[0].vaultId));
   chainState.registered = true;
   chainState.generation = { registered: false };
+  chainState.registrations = [];
+  chainState.reads = 0;
+  chainState.failReads = false;
   const base = (await import('@/modules/gerovault/spend/vaultSpendContext')).vaultBaseAddress('preprod', records[0].paymentScriptHash, records[0].stakeScriptHash).bech32;
   const funding = fundingTransaction([lovelaceOutput(base, 30_000_000n), lovelaceOutput(base, 2_000_000n, new Map([[CNIGHT, 2_500_000n]]))]);
   const walletFunding = fundingTransaction([lovelaceOutput(wallet.address, 9_000_000n)], 3);
@@ -197,9 +227,7 @@ describe('the vault DUST panel', () => {
 
   it('says, while a registration exists, that DUST keeps going until the cNIGHT leaves', async () => {
     loginAs(0);
-    const registration = registrationFunding(records[0].stakeScriptHash, TEST_DUST_HEX);
-    const vaultRead = reader.utxos;
-    reader.utxos = vi.fn(async (address: string) => (address === mappingValidatorFor('preprod')!.address ? registration.utxos : vaultRead(address)));
+    chainState.registrations = registrationFunding(records[0].stakeScriptHash, TEST_DUST_HEX).utxos.map(nexusRow);
     const panel = mount(VaultDustPanel, { props: { record: records[0], utxos: vaultUtxos }, global: global() });
     await settle();
     expect(panel.get('[data-test="vault-dust-registration"]').text()).toContain(DUST_ADDRESS.slice(0, 5));
@@ -208,6 +236,25 @@ describe('the vault DUST panel', () => {
     expect(note).toContain(DUST_ADDRESS);
     // One registration per credential: no second one is offered.
     expect(panel.find('[data-test="vault-dust-register-dust"]').exists()).toBe(false);
+  });
+
+  it('reads the chain again right before it builds: a registration that appeared since is refused, and so is a failed read', async () => {
+    loginAs(0);
+    const panel = mount(VaultDustPanel, { props: { record: records[0], utxos: vaultUtxos }, global: global() });
+    await settle();
+    // Someone registered the credential after the panel loaded.
+    chainState.registrations = registrationFunding(records[0].stakeScriptHash, TEST_DUST_HEX).utxos.map(nexusRow);
+    await panel.get('[data-test="vault-dust-register-dust"]').trigger('click');
+    await settle();
+    expect(panel.get('[data-test="vault-dust-build-error"]').text()).toContain('already has a DUST registration');
+    expect(panel.find('[data-test="vault-dust-proposed"]').exists()).toBe(false);
+
+    chainState.registrations = [];
+    chainState.failReads = true;
+    await panel.get('[data-test="vault-dust-register-dust"]').trigger('click');
+    await settle();
+    expect(panel.get('[data-test="vault-dust-build-error"]').text()).toContain('could not be read again');
+    expect(spendSession(spendSessionKey(10, records[0].vaultId))).toBeUndefined();
   });
 
   it('is not offered for a candidate vault', async () => {
@@ -251,6 +298,8 @@ describe('the vault DUST panel', () => {
       acceptedVaults: async () => [records[1]],
       currentSlot: () => TIP,
       collateralPercentage: () => 150,
+      plutusV3CostModel: () => COST_MODEL_V3,
+      builtHere: async () => false,
     });
 
     const collect = await openSignatures(0);
@@ -275,6 +324,15 @@ describe('the vault DUST panel', () => {
     await collect.get('[data-test="witness-input"]').trigger('change');
     await settle();
     expect(collect.get('[data-test="signers-progress"]').text()).toContain('"collected":2');
+
+    // Right before it goes out, the registration is checked once more: Midnight now knows one.
+    chainState.generation = { registered: true };
+    await collect.get('[data-test="submit"]').trigger('click');
+    await settle();
+    expect(collect.get('[data-test="submit-error"]').text()).toContain('already has a DUST registration');
+    expect(submitted).toHaveLength(0);
+
+    chainState.generation = { registered: false };
     await collect.get('[data-test="submit"]').trigger('click');
     await settle();
     expect(collect.find('[data-test="submit-error"]').exists()).toBe(false);

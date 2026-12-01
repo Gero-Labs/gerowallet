@@ -25,7 +25,7 @@
         v-if="review.operation"
         :operation="review.operation"
         :fee="review.fee"
-        :own-collateral-key-hash="ownCollateralKeyHash"
+        :own-collateral-address-hex="ownCollateralAddressHex"
         :collateral-provider="collateralProvider"
         :details="details"
       />
@@ -122,11 +122,11 @@ const props = withDefaults(defineProps<{
   paymentScriptHash: string;
   /** The Details layer is on. */
   details?: boolean;
-  /** This wallet's own first address key hash: a DUST operation's collateral from it is this wallet's own. */
-  ownCollateralKeyHash?: string | null;
+  /** This wallet's own first address, raw hex: a DUST operation's collateral there is this wallet's own. */
+  ownCollateralAddressHex?: string | null;
   /** The owner whose wallet gives a DUST operation's collateral, when a signature file has shown it. */
   collateralProvider?: string | null;
-}>(), { details: false, ownCollateralKeyHash: null, collateralProvider: null });
+}>(), { details: false, ownCollateralAddressHex: null, collateralProvider: null });
 
 const txId = computed(() => props.review.txId);
 const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' && !props.review.operation ? props.review.outputs.filter(o => o.kind !== 'change') : []));

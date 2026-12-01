@@ -36,12 +36,15 @@ import {
   SPEND_EX_UNITS,
   SPEND_REDEEMER_CBOR,
   decodeScriptMappingDatum,
+  DUST_ADDRESS_BYTES,
   dustAddressOf,
   mappingValidatorFor,
   MAX_OPERATION_INPUTS,
+  MAX_REGISTRATION_LOVELACE,
+  readMappingDatum,
   type MappingValidator,
 } from './mappingValidator';
-import { sortedInputIndex, type OperationRedeemer } from './scriptData';
+import { redeemersCbor, scriptDataHashOf, sortedInputIndex, type OperationRedeemer } from './scriptData';
 
 export interface StakeRegisterOperation {
   readonly kind: 'stake_register';
@@ -105,7 +108,11 @@ export type VaultOperationKind = VaultOperation['kind'];
  * - `collateral_total_too_high`: the total collateral is above the ledger minimum plus 1 ADA.
  * - `collateral_return_elsewhere`: there is no collateral return, or it pays another address than the
  *   collateral input's own.
- * - `script_data_hash_shape`: a Plutus operation without the script data hash, or one where no script runs.
+ * - `collateral_not_built_here`: the collateral is this wallet's own first address, but this device did
+ *   not build the transaction. Only the device that proposed a DUST operation puts up its collateral.
+ * - `script_data_hash_shape`: a Plutus operation without the script data hash, one whose hash is not
+ *   what this device's own redeemers and cost model give, one checked with no cost model, or a script
+ *   data hash where no script runs.
  * - `operation_unavailable`: the vault's network has no mapping validator in this release.
  */
 export type OperationRefusalCode =
@@ -121,6 +128,7 @@ export type OperationRefusalCode =
   | 'collateral_total_missing'
   | 'collateral_total_too_high'
   | 'collateral_return_elsewhere'
+  | 'collateral_not_built_here'
   | 'script_data_hash_shape'
   | 'operation_unavailable';
 
@@ -132,9 +140,19 @@ export function ledgerMinimumCollateral(fee: bigint, collateralPercentage: numbe
   return (fee * BigInt(collateralPercentage) + 99n) / 100n;
 }
 
+/** A collateral percentage above this is not believed: the bound it gives would mean nothing. */
+export const MAX_COLLATERAL_PERCENTAGE = 1000;
+
+/** What this device brings to the reading of a DUST operation, never taken from the bundle. */
 export interface ReadOperationOptions {
   /** The protocol's collateral percentage. Without it a Plutus operation is refused. */
   readonly collateralPercentage?: number;
+  /** The protocol's Plutus V3 cost model, for the script data hash. Without it a Plutus operation is refused. */
+  readonly plutusV3CostModel?: readonly number[];
+  /** This wallet's own first address (CIP-1852 `0/0` and `2/0`), raw hex, when it has one. */
+  readonly ownCollateralAddressHex?: string;
+  /** Whether this device built this very transaction (`builtOperations.ts`). */
+  readonly builtHere?: boolean;
 }
 
 export interface OperationRefusal {
@@ -241,14 +259,31 @@ export function readOperation(summary: VaultTxSummary, context: VaultSpendContex
     if (collateral.inputs.some(input => input.output.value.tokens.length > 0)) refuse('collateral_not_ada', 'body.13');
     const total = collateral.totalCollateral;
     if (total === null) refuse('collateral_total_missing', 'body.17');
-    else if (!Number.isSafeInteger(options.collateralPercentage) || (options.collateralPercentage ?? 0) <= 0) refuse('collateral_shape', 'body.17', 'parameters_unknown');
+    else if (!Number.isSafeInteger(options.collateralPercentage) || (options.collateralPercentage ?? 0) <= 0 || (options.collateralPercentage ?? 0) > MAX_COLLATERAL_PERCENTAGE) {
+      refuse('collateral_shape', 'body.17', 'parameters_unknown');
+    }
     else if (total > ledgerMinimumCollateral(summary.fee, options.collateralPercentage!) + COLLATERAL_TOLERANCE_LOVELACE) refuse('collateral_total_too_high', 'body.17');
     const back = collateral.collateralReturn;
     if (!back || collateral.inputs.length === 0 || back.address.hex !== collateral.inputs[0].output.address.hex) refuse('collateral_return_elsewhere', 'body.16');
+    // This wallet's own ADA is put up only for a transaction this device built itself.
+    if (options.ownCollateralAddressHex && collateral.inputs.some(input => input.output.address.hex === options.ownCollateralAddressHex) && options.builtHere !== true) {
+      refuse('collateral_not_built_here', 'body.13');
+    }
   }
   if (token === 1n && certificates.length > 0) refuse('operation_unknown', 'body.4', 'certificates');
   if (token === -1n && registers) refuse('operation_unknown', 'body.4', 'certificates');
   if (refusals.length > 0 || !collateral || withdrawal === null) return { status: 'refused', refusals };
+
+  // The script data hash must be what this device's own redeemers and cost model give: otherwise a
+  // body could commit to redeemers that fail on chain and cost the collateral.
+  const plutusDone = (operation: VaultOperation): OperationReading => {
+    const costModel = options.plutusV3CostModel;
+    if (!costModel || costModel.length === 0) refuse('script_data_hash_shape', 'body.11', 'cost_model_unknown');
+    else if (scriptDataHashOf(redeemersCbor(operationRedeemers(operation, summary.inputs)), costModel) !== summary.scriptDataHash) {
+      refuse('script_data_hash_shape', 'body.11', 'mismatch');
+    }
+    return done(operation);
+  };
 
   if (token === 1n) {
     const atValidator = summary.outputs.map((output, index) => ({ output, index })).filter(({ output }) => output.address.payment.kind === 'script' && output.address.payment.hash === validator.scriptHash);
@@ -259,7 +294,10 @@ export function readOperation(summary: VaultTxSummary, context: VaultSpendContex
       return { status: 'refused', refusals: [{ code: 'registration_output_invalid', path: registration ? `body.1[${registration.index}]` : 'body.1' }] };
     }
     if (datum.scriptHash !== context.stakeScriptHash) return { status: 'refused', refusals: [{ code: 'operation_other_credential', path: `body.1[${registration.index}].datum` }] };
-    return done({
+    if (registration.output.value.lovelace > MAX_REGISTRATION_LOVELACE) {
+      return { status: 'refused', refusals: [{ code: 'registration_output_invalid', path: `body.1[${registration.index}]`, detail: 'lovelace' }] };
+    }
+    return plutusDone({
       kind: 'dust_register',
       dustAddress: dustAddressOf(context.network, datum.dustAddressHex),
       dustAddressHex: datum.dustAddressHex,
@@ -270,15 +308,19 @@ export function readOperation(summary: VaultTxSummary, context: VaultSpendContex
     });
   }
 
+  // The registration spent: the validator's payment credential at any address shape, its token, and
+  // a datum naming this vault's credential in whatever encoding its writer chose.
   const spent = summary.inputs.filter((input: ProvenInputView) => input.output.address.payment.kind === 'script' && input.output.address.payment.hash === validator.scriptHash);
   const registration = spent.length === 1 ? spent[0] : undefined;
-  const datum = registration?.output.datum?.kind === 'inline' ? decodeScriptMappingDatum(registration.output.datum.cborHex) : null;
-  if (!registration || registration.output.address.hex !== validator.addressHex || !isRegistrationToken(registration.output, validator) || !datum) {
+  const datum = registration?.output.datum?.kind === 'inline' ? readMappingDatum(registration.output.datum.cborHex) : null;
+  if (!registration || !isRegistrationToken(registration.output, validator) || !datum || datum.dustAddressHex.length !== DUST_ADDRESS_BYTES * 2) {
     return { status: 'refused', refusals: [{ code: 'registration_input_invalid', path: 'body.0' }] };
   }
-  if (datum.scriptHash !== context.stakeScriptHash) return { status: 'refused', refusals: [{ code: 'operation_other_credential', path: 'body.0', detail: 'registration' }] };
+  if (datum.credential.kind !== 'script' || datum.credential.hash !== context.stakeScriptHash) {
+    return { status: 'refused', refusals: [{ code: 'operation_other_credential', path: 'body.0', detail: 'registration' }] };
+  }
   const refund = deregisters ? (certificates[0] as Extract<CertificateView, { kind: 'stake_deregistration' }>).refund.lovelace : null;
-  return done({
+  return plutusDone({
     kind: 'dust_deregister',
     registration: { txId: registration.txId, index: registration.index },
     dustAddress: dustAddressOf(context.network, datum.dustAddressHex),

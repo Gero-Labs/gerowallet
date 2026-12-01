@@ -9,8 +9,9 @@ import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type FundingTx } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { buildVaultOperation, type OperationRequest } from './buildOperation';
-import { dustAddressOf, mappingValidatorFor } from './mappingValidator';
-import { COLLATERAL_PERCENTAGE, OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, measuredEvaluator, registrationFunding, type CollateralWallet } from './__fixtures__/dustVault';
+import { redeemersCbor, scriptDataHashOf } from './scriptData';
+import { CREATE_REDEEMER_CBOR, dustAddressOf, mappingValidatorFor } from './mappingValidator';
+import { COLLATERAL_PERCENTAGE, COST_MODEL_V3, OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, measuredEvaluator, registrationFunding, type CollateralWallet } from './__fixtures__/dustVault';
 
 const TIP = 80_000_000;
 const validator = mappingValidatorFor('preprod')!;
@@ -91,7 +92,7 @@ async function sheetOf(
   const cbor = next.toCbor();
   const { reader } = testReader([funding, walletFunding, registration, ...extra]);
   const bundle = await createUnsignedBundle(vault, { bodyCbor: cbor, txId: Serialization.TransactionBody.fromCbor(HexBlob(cbor)).hash() }, reader.txCbor);
-  return reviewBundle(bundle, vault, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE });
+  return reviewBundle(bundle, vault, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL_V3 });
 }
 
 const codes = (review: SpendReview) => (review.status === 'refused' ? review.refusals.map(r => r.code) : ['ready']);
@@ -229,11 +230,52 @@ describe('the sheet of a DUST registration refuses', () => {
     expect(codes(review)).toContain('operation_other_script');
   });
 
+  it('a script data hash over other redeemers than this device rebuilds, or none to check it with', async () => {
+    // Redeemers that would fail on chain and cost the collateral: the body commits to ex units {1, 1}.
+    const starved = redeemersCbor([{ purpose: 'mint', index: 0, dataCbor: CREATE_REDEEMER_CBOR, exUnits: { memory: 1, steps: 1 } }]);
+    const review = await sheetOf(body, core => { core.scriptIntegrityHash = Hash32ByteBase16(scriptDataHashOf(starved, COST_MODEL_V3)); });
+    expect(review.status === 'refused' && review.refusals.map(r => `${r.code}:${r.detail}`)).toEqual(['script_data_hash_shape:mismatch']);
+    const { reader } = testReader([funding, walletFunding, registration]);
+    const bundle = await createUnsignedBundle(vault, { bodyCbor: body, txId: Serialization.TransactionBody.fromCbor(HexBlob(body)).hash() }, reader.txCbor);
+    const unchecked = await reviewBundle(bundle, vault, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE });
+    expect(unchecked.status === 'refused' && unchecked.refusals.map(r => `${r.code}:${r.detail}`)).toEqual(['script_data_hash_shape:cost_model_unknown']);
+  });
+
+  it('this wallet\'s own ADA as collateral, on a device that did not build the transaction', async () => {
+    const own = Cardano.Address.fromBech32(wallet.address).toBytes();
+    const { reader } = testReader([funding, walletFunding, registration]);
+    const bundle = await createUnsignedBundle(vault, { bodyCbor: body, txId: Serialization.TransactionBody.fromCbor(HexBlob(body)).hash() }, reader.txCbor);
+    const options = { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL_V3, ownCollateralAddressHex: own };
+    expect(codes(await reviewBundle(bundle, vault, { ...options, builtHere: false }))).toEqual(['collateral_not_built_here']);
+    expect(codes(await reviewBundle(bundle, vault, options))).toEqual(['collateral_not_built_here']);
+    expect(codes(await reviewBundle(bundle, vault, { ...options, builtHere: true }))).toEqual(['ready']);
+    // Another wallet's device has no stake in it: its own address is not the collateral.
+    expect(codes(await reviewBundle(bundle, vault, { ...options, ownCollateralAddressHex: Cardano.Address.fromBech32(payeeAddress()).toBytes() }))).toEqual(['ready']);
+  });
+
+  it('two collateral inputs', async () => {
+    const second = fundingTransaction([lovelaceOutput(wallet.address, 7_000_000n)], 61);
+    const review = await sheetOf(body, core => {
+      core.collaterals = [...core.collaterals!, { txId: second.utxos[0][0].txId, index: 0 }];
+      core.collateralReturn = { ...core.collateralReturn!, value: { coins: 10_000_000n + 7_000_000n - core.totalCollateral! } };
+    }, [second]);
+    expect(review.status === 'refused' && review.refusals.map(r => `${r.code}:${r.detail}`)).toEqual(['collateral_shape:inputs']);
+  });
+
+  it('a registration output that locks more than about the minimum', async () => {
+    const review = await sheetOf(body, (_, outputs) => {
+      const fat = Serialization.TransactionOutput.fromCore({ ...outputs[0].toCore(), datum: undefined, value: { coins: 2_000_001n, assets: new Map([[TOKEN, 1n]]) } });
+      fat.setDatum(outputs[0].datum()!);
+      return [fat, outputs[1]];
+    });
+    expect(review.status === 'refused' && review.refusals.map(r => `${r.code}:${r.detail}`)).toEqual(['registration_output_invalid:lovelace']);
+  });
+
   it('a DUST operation checked without the collateral percentage', async () => {
     const built2 = Serialization.TransactionBody.fromCbor(HexBlob(body)).toCbor();
     const { reader } = testReader([funding, walletFunding, registration]);
     const bundle = await createUnsignedBundle(vault, { bodyCbor: built2, txId: Serialization.TransactionBody.fromCbor(HexBlob(built2)).hash() }, reader.txCbor);
-    const review = await reviewBundle(bundle, vault, { currentSlot: TIP });
+    const review = await reviewBundle(bundle, vault, { currentSlot: TIP, plutusV3CostModel: COST_MODEL_V3 });
     expect(review.status === 'refused' && review.refusals.map(r => `${r.code}:${r.detail}`)).toEqual(['collateral_shape:parameters_unknown']);
   });
 

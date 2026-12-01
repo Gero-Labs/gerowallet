@@ -3648,6 +3648,8 @@ export default {
   'gerovault.dust.refusal.collateralTotalTooHigh': 'Ihre gesamte Sicherheit liegt über dem Ledger-Minimum plus 1 ADA.',
   'gerovault.dust.refusal.collateralReturnElsewhere': 'Die Rückgabe der Sicherheit geht nicht an die eigene Adresse der Sicherheit zurück.',
   'gerovault.dust.refusal.otherScript': 'Sie führt ein anderes Skript aus als die des Tresors und den DUST-Mapping-Validator.',
+  'gerovault.dust.refusal.collateralNotBuiltHere': 'Diese Anfrage nutzt das ADA Ihrer Wallet als Sicherheit, wurde aber nicht auf diesem Gerät erstellt. Bitten Sie den Eigentümer, der sie erstellt hat, sie aus seiner eigenen Wallet vorzuschlagen.',
+  'gerovault.dust.error.chainStateUnavailable': 'Die Staking- und DUST-Registrierungen des Tresors konnten gerade nicht erneut gelesen werden, daher wurde nichts erstellt oder gesendet. Versuchen Sie es gleich noch einmal.',
   // end gerovault.dust
   'detailsLayer.peekHint': 'Halten Sie Alt (auf dem Mac die Wahltaste), um Details kurz einzublenden',
 

@@ -3391,6 +3391,8 @@ export default {
   'gerovault.dust.refusal.collateralTotalTooHigh': 'Its total collateral is above the ledger minimum plus 1 ADA.',
   'gerovault.dust.refusal.collateralReturnElsewhere': 'Its collateral return does not go back to the collateral\'s own address.',
   'gerovault.dust.refusal.otherScript': 'It runs a script other than the vault\'s own and the DUST mapping validator.',
+  'gerovault.dust.refusal.collateralNotBuiltHere': 'This request uses your wallet\'s ADA as collateral, but it was not created on this device. Ask the owner who created it to propose it from their own wallet.',
+  'gerovault.dust.error.chainStateUnavailable': 'The vault\'s stake and DUST registrations could not be read again just now, so nothing was built or sent. Try again in a moment.',
   // end gerovault.dust
   'detailsLayer.peekHint': 'Hold Alt (Option on a Mac) to show details for a moment',
 

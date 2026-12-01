@@ -3327,6 +3327,8 @@ export default {
   'gerovault.dust.refusal.collateralTotalTooHigh': 'Su garantía total supera el mínimo del ledger más 1 ADA.',
   'gerovault.dust.refusal.collateralReturnElsewhere': 'La devolución de la garantía no vuelve a la propia dirección de la garantía.',
   'gerovault.dust.refusal.otherScript': 'Ejecuta un script distinto de los de la bóveda y del validador de mapeo de DUST.',
+  'gerovault.dust.refusal.collateralNotBuiltHere': 'Esta solicitud usa el ADA de tu billetera como garantía, pero no se creó en este dispositivo. Pide al propietario que la creó que la proponga desde su propia billetera.',
+  'gerovault.dust.error.chainStateUnavailable': 'No se pudieron volver a leer ahora los registros de staking y de DUST de la bóveda, así que no se creó ni se envió nada. Inténtalo de nuevo en un momento.',
   // end gerovault.dust
   'detailsLayer.peekHint': 'Mantén presionada Alt (Option en Mac) para ver los detalles por un momento',
 

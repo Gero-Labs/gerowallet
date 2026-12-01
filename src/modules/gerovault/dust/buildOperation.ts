@@ -36,11 +36,12 @@ import { spendError } from '@/modules/gerovault/spend/errors';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import {
   cnightAssetOf,
-  decodeScriptMappingDatum,
   dustAddressHex,
   encodeScriptMappingDatum,
   mappingValidatorFor,
   MAX_OPERATION_INPUTS,
+  paysValidator,
+  readMappingDatum,
   type MappingValidator,
 } from './mappingValidator';
 
@@ -144,22 +145,25 @@ const normalized = ([input, output]: Cardano.Utxo): Cardano.Utxo => {
   return [input, { ...output, value: { coins: BigInt(output.value.coins), assets } }];
 };
 
-/** Whether a registration UTxO is one of this vault's: the validator's address, its token, our datum. */
+/**
+ * Whether a UTxO is a registration of this vault's stake credential: the validator's payment
+ * credential at any address shape, its token, and a datum that names the credential, read by its
+ * structure (another wallet may have written it in another encoding). For finding registrations,
+ * so that a second one is never built.
+ */
 export function isVaultRegistration(utxo: Cardano.Utxo, context: Pick<VaultSpendContext, 'network' | 'stakeScriptHash'>): boolean {
   const validator = mappingValidatorFor(context.network);
   if (!validator) return false;
   const [, output] = utxo;
-  let addressHex: string;
+  if (!paysValidator(String(output.address), validator)) return false;
+  const holdsToken = [...(output.value.assets ?? [])].some(([id, quantity]) => id === Cardano.AssetId(validator.scriptHash) && BigInt(quantity) >= 1n);
+  let datum: ReturnType<typeof readMappingDatum> = null;
   try {
-    addressHex = Cardano.Address.fromBech32(output.address).toBytes();
+    datum = output.datum ? readMappingDatum(Serialization.PlutusData.fromCore(output.datum).toCbor()) : null;
   } catch {
-    return false;
+    datum = null;
   }
-  const assets = [...(output.value.assets ?? [])];
-  const datum = output.datum ? Serialization.PlutusData.fromCore(output.datum).toCbor() : undefined;
-  return addressHex === validator.addressHex
-    && assets.length === 1 && assets[0][0] === Cardano.AssetId(validator.scriptHash) && BigInt(assets[0][1]) === 1n
-    && !!datum && decodeScriptMappingDatum(datum)?.scriptHash === context.stakeScriptHash;
+  return holdsToken && datum?.credential.kind === 'script' && datum.credential.hash === context.stakeScriptHash;
 }
 
 /** The registrations of this vault among the UTxOs a reader returned for the validator's address. */

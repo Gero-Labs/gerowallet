@@ -64,10 +64,19 @@ export function scriptDataHashOf(redeemersFieldCbor: string, costModel: readonly
   return blake2b.hash(HexBlob(`${redeemersFieldCbor}${plutusV3LanguageViews(costModel)}`), 32).toString();
 }
 
-/** The Plutus V3 cost model of the protocol parameters, or undefined when they hold none. */
-export function plutusV3CostModel(costModels: Cardano.CostModels | null | undefined): number[] | undefined {
-  const model = costModels instanceof Map ? costModels.get(Cardano.PlutusLanguageVersion.V3) : undefined;
-  return Array.isArray(model) && model.length > 0 && model.every(n => Number.isSafeInteger(n)) ? [...model] : undefined;
+/**
+ * The Plutus V3 cost model of the protocol parameters, or undefined when they hold none. In the
+ * worker the parameters hold a `Map`; a page receives them through the store's JSON broadcast,
+ * where the map became an object keyed by the language number (`"2"` for V3). Both are read.
+ */
+export function plutusV3CostModel(costModels: unknown): number[] | undefined {
+  let model: unknown;
+  if (costModels instanceof Map) model = costModels.get(Cardano.PlutusLanguageVersion.V3);
+  else if (costModels && typeof costModels === 'object') {
+    const byKey = costModels as Record<string, unknown>;
+    model = byKey[String(Cardano.PlutusLanguageVersion.V3)] ?? byKey['PlutusV3'];
+  }
+  return Array.isArray(model) && model.length > 0 && model.every(n => Number.isSafeInteger(n)) ? [...model] as number[] : undefined;
 }
 
 /** The position of an input among a body's inputs in the ledger's order (transaction id, then index). */

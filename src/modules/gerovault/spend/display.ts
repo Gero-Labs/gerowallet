@@ -64,6 +64,7 @@ const ERROR_KEYS: Readonly<Record<VaultSpendErrorCode, string>> = {
   INVALID_DUST_ADDRESS: 'gerovault.dust.error.invalidDustAddress',
   NO_COLLATERAL: 'gerovault.dust.error.noCollateral',
   SCRIPT_EVALUATION_FAILED: 'gerovault.dust.error.evaluationFailed',
+  CHAIN_STATE_UNAVAILABLE: 'gerovault.dust.error.chainStateUnavailable',
 };
 
 /** The text key of a spend error code. */
@@ -99,6 +100,7 @@ const REFUSAL_KEYS: Partial<Record<SpendRefusalCode, string>> = {
   collateral_total_too_high: 'gerovault.dust.refusal.collateralTotalTooHigh',
   collateral_return_elsewhere: 'gerovault.dust.refusal.collateralReturnElsewhere',
   operation_other_script: 'gerovault.dust.refusal.otherScript',
+  collateral_not_built_here: 'gerovault.dust.refusal.collateralNotBuiltHere',
   script_data_hash_shape: 'gerovault.dust.refusal.scriptDataHash',
   operation_unavailable: 'gerovault.dust.refusal.unavailable',
 };

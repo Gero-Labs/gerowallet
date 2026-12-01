@@ -34,7 +34,7 @@ import { parseUnsignedBundle, checkBundleForVault, signingFileText } from './bun
 import { VaultSpendError } from './errors';
 import { knownVaultsOf, reviewBundle } from './review';
 import {
-  accountCollateralKeyHash,
+  accountFirstAddress,
   signCollateralWithRootKey,
   signerSupport,
   signVaultRoleWithRootKey,
@@ -126,6 +126,10 @@ export interface SignVaultBundleDeps {
   currentSlot(network: VaultNetwork): number | null;
   /** The worker's own collateral percentage of the protocol, for a DUST operation's collateral bound. */
   collateralPercentage?(network: VaultNetwork): number | null;
+  /** The worker's own Plutus V3 cost model, for a DUST operation's script data hash. */
+  plutusV3CostModel?(network: VaultNetwork): readonly number[] | null;
+  /** Whether this device built `txId` for this wallet (`builtOperations.ts`). */
+  builtHere?(walletId: number, txId: string): Promise<boolean>;
   now?(): number;
 }
 
@@ -168,17 +172,28 @@ export async function signVaultBundleFlow(
   } catch (error) {
     return asSpendFailure(error);
   }
+  // Everything the sheet checks a DUST operation's collateral and scripts against is this worker's
+  // own: its protocol parameters, this wallet's first address, and whether this device built it.
   const collateralPercentage = deps.collateralPercentage?.(record.network) ?? null;
+  const costModel = deps.plutusV3CostModel?.(record.network) ?? null;
+  const ownFirstAddress = await accountFirstAddress(wallet.publicKey, record.network);
+  const builtHere = deps.builtHere ? await deps.builtHere(wallet.id, bundle.txId).catch(() => false) : false;
   const review = await reviewBundle(bundle, context, {
     currentSlot: deps.currentSlot(record.network),
     knownVaults: knownVaultsOf(await deps.acceptedVaults(wallet.id, record.network), record.vaultId),
     ...(collateralPercentage !== null ? { collateralPercentage } : {}),
+    ...(costModel !== null ? { plutusV3CostModel: costModel } : {}),
+    ...(ownFirstAddress ? { ownCollateralAddressHex: ownFirstAddress.hex } : {}),
+    builtHere,
   });
   if (review.status !== 'ready') return fail('bundle-refused', review.refusals.map(refusal => refusal.code).join(','));
   const plan = witnessPlanOf(review.operation, context);
   if (plan.stake && !context.stakeOwners.includes(context.self.stakeKeyHash)) return fail('not-owner');
-  // Collateral is signed for only when it is this wallet's own first address.
-  const ownCollateral = plan.collateralPayer !== null && (await accountCollateralKeyHash(wallet.publicKey)) === plan.collateralPayer;
+  // Collateral is signed for only when it is this wallet's own first address, the whole address,
+  // and only on the device that built the transaction (the sheet refused any other).
+  const operation = review.operation;
+  const collateralInput = operation && (operation.kind === 'dust_register' || operation.kind === 'dust_deregister') ? operation.collateral.inputs[0] : undefined;
+  const ownCollateral = builtHere && !!ownFirstAddress && collateralInput?.output.address.hex === ownFirstAddress.hex;
   const accountIndex = wallet.accountIndex ?? 0;
 
   let rootKey: Uint8Array | undefined;

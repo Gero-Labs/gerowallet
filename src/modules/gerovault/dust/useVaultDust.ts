@@ -19,14 +19,16 @@ import { isBitcoinTip, networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import { walletDisplayName } from '@/shared/utils/walletAccount';
 import { buildVaultOperation, type OperationRequest } from './buildOperation';
+import { recordBuiltOperation } from './builtOperations';
 import {
   cnightHeld,
+  confirmNoDustRegistration,
+  freshStakeChainState,
+  nexusScriptEvaluator,
   readGeneration,
   readStakeAccount,
-  nexusScriptEvaluator,
   readVaultRegistrations,
   registrationDustAddress,
-  stakeChainState,
   walletFirstAddress,
   type StakeAccountState,
 } from './dustChain';
@@ -111,7 +113,7 @@ export function useVaultDust(record: Ref<VaultRecord | undefined>, utxos: Ref<re
     });
     const [accountRead, registrationsRead, generationRead] = await Promise.allSettled([
       readStakeAccount(current.network, ctx.rewardAccount),
-      readVaultRegistrations(reader, ctx),
+      readVaultRegistrations(ctx),
       readGeneration(current.network, ctx.rewardAccount),
     ]);
     settle(() => {
@@ -151,16 +153,22 @@ export function useVaultDust(record: Ref<VaultRecord | undefined>, utxos: Ref<re
       if (!address) return spendError('NO_COLLATERAL', 'This wallet has no first address to give collateral from');
       collateral = { address, utxos: await reader.utxos(address) };
     }
+    // The chain state is read again right now, never taken from the last refresh: a cached or stale
+    // read must not let a second registration through. Any read error refuses.
+    const chain = await freshStakeChainState(ctx);
+    if (request.kind === 'dust_register' || request.kind === 'stake_deregister') await confirmNoDustRegistration(ctx);
     const built = await buildVaultOperation({
       context: ctx,
       utxos: utxos.value,
       request,
-      chain: stakeChainState(account.value ?? { registered: null, rewards: 0n }, registrations.value),
+      chain,
       protocolParameters: params,
       currentSlot: currentSlot.value,
       ...(collateral ? { collateral, evaluate: nexusScriptEvaluator(current.network) } : {}),
     });
     const bundle = await createUnsignedBundle(ctx, built, reader.txCbor);
+    // Only this device may put up this wallet's collateral for it (`builtOperations.ts`).
+    if (collateral) await recordBuiltOperation(walletId, bundle.txId);
     startSpendSession(spendSessionKey(walletId, ctx.vaultId), bundle);
     return bundle;
   }
