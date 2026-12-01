@@ -68,7 +68,7 @@ export {
   verifyEd25519,
 } from './attestation';
 export type { AttestationCheck, AttestationRefusalCode, AttestedDigest, OwnerAttestation } from './attestation';
-export { readLabel, writeLabel, displayLabel } from './labels';
+export { readLabel, writeLabel, displayLabel, withoutRefusedCharacters } from './labels';
 export { isManifestAck } from './ackBrand';
 export * from './manifest';
 export * from './manifestCheck';

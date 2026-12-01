@@ -667,7 +667,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     rooms.enabled = false;
     const tab = await tabOf(1);
     expect(tab.wrapper.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
-    expect(tab.wrapper.get('[data-test="proposals-status"]').text()).toBe('Proposals between devices are not switched on yet. This is what this device holds.');
+    expect(tab.wrapper.get('[data-test="proposals-status"]').text()).toBe('Requests between devices are not switched on yet. This is what this device holds.');
   });
 
   it('keeps the signing file as the way while gero-sync has rooms switched off', async () => {

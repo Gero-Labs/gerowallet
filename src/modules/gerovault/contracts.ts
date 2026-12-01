@@ -18,6 +18,7 @@ import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import type { CosignerVerification, EncodedVaultPublicKeys, VaultNetwork, VaultPublicKeys } from '@/shared/gerovault';
 import type { TxCborSource } from '@/shared/utils/provenInputs';
+import type { VaultLook } from '@/modules/gerovault/look/lookRules';
 
 // -------------------------------------------------------------------------------------------------
 // Networks
@@ -116,6 +117,12 @@ export interface VaultRecord {
   readonly labelsNamedHere?: readonly string[];
   /** This device's close-out of the vault (GV-91), once one started. */
   readonly closeOut?: VaultCloseOut;
+  /**
+   * How this device shows the vault (`look/lookRules.ts`): a picture, a banner and a description.
+   * Local like the name: never in the manifest or the recovery package, never sent anywhere, and
+   * never proof of which vault this is. Absent: the default look. Accepted vaults only.
+   */
+  readonly look?: VaultLook;
 }
 
 /**
@@ -233,6 +240,8 @@ export interface VaultRecordPatch {
   readonly notifications?: VaultNotifyPrefs;
   /** This device's close-out (GV-91); null forgets it. */
   readonly closeOut?: VaultCloseOut | null;
+  /** The whole look of an accepted vault on this device; null goes back to the default look. */
+  readonly look?: VaultLook | null;
 }
 
 export interface VaultListFilter {

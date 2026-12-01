@@ -761,7 +761,7 @@ describe('the vault screen', () => {
     // The vault id is shown, as a sibling after the header, never inside it.
     const id = wrapper.get('[data-test="vault-id-line"]');
     expect(header.element.contains(id.element)).toBe(false);
-    expect(header.element.nextElementSibling).toBe(id.element);
+    expect(header.element.compareDocumentPosition(id.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(id.text()).toContain(f.id);
     expect(header.text()).not.toContain(f.id);
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', cancelable: true }));

@@ -43,14 +43,14 @@ describe('vault proposal push', () => {
     const h = harness(found());
     const r = await h.handlers.handlePush(push());
     expect(h.vaultProposal).toHaveBeenCalledWith(ROOM, 44);
-    expect(r.title).toBe('Vault proposal');
-    expect(strip(r.body)).toBe('Adam proposed a payment from Ops petty cash');
+    expect(r.title).toBe('Vault signing request');
+    expect(strip(r.body)).toBe('Adam asks the owners to sign a payment from Ops petty cash');
     expect(r.route).toEqual({ dashboard: `/vaults/${VAULT}/proposal/${PROPOSAL}`, sidepanel: null });
     expect(isPushRoute(r.route)).toBe(true);
     expect(r.requireInteraction).toBe(true);
     const [row] = await h.store.getInbox();
     expect(row).toMatchObject({ t: 'vault_proposal', c: 'vault_proposal', d: 'vault', needsYou: true, x: { vaultId: VAULT, proposalId: PROPOSAL } });
-    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault proposal', expect.objectContaining({ tag: 'cd'.repeat(16), requireInteraction: true }));
+    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault signing request', expect.objectContaining({ tag: 'cd'.repeat(16), requireInteraction: true }));
   });
 
   it.each([
@@ -58,7 +58,7 @@ describe('vault proposal push', () => {
     ['ready', 'A payment from Ops petty cash has enough signatures and can be sent'],
     ['submitted', 'Dana says a payment from Ops petty cash was sent'],
     ['rejected', 'Dana rejected a payment from Ops petty cash'],
-    ['cancelled', 'Dana asked the owners to stop a proposal from Ops petty cash'],
+    ['cancelled', 'Dana asked the owners to stop a request from Ops petty cash'],
   ] as const)('words a %s proposal', async (kind, text) => {
     const h = harness(found({ kind, who: 'Dana', needsMe: false }));
     const r = await h.handlers.handlePush(push());
@@ -78,23 +78,23 @@ describe('vault proposal push', () => {
   it('shows an event switched off for the vault silently, with the fixed line and no row in the bell', async () => {
     const h = harness(found({ muted: true }));
     const r = await h.handlers.handlePush(push());
-    expect(r.body).toBe('A vault has a new proposal');
+    expect(r.body).toBe('A vault has a new signing request');
     expect(r.data.degraded).toBe('generic');
-    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault proposal', expect.objectContaining({ silent: true }));
+    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault signing request', expect.objectContaining({ silent: true }));
     expect(h.deps.presentToPages).not.toHaveBeenCalled();
     expect(await h.store.getInbox()).toEqual([]);
   });
 
   it('falls back to plain words for a participant or a vault without a name', async () => {
     const h = harness(found({ who: '', vault: '' }));
-    expect((await h.handlers.handlePush(push())).body).toBe('A co-owner proposed a payment from your vault');
+    expect((await h.handlers.handlePush(push())).body).toBe('A co-owner asks the owners to sign a payment from your vault');
   });
 
   it('shows the fixed line when nothing opened, and never text from the push', async () => {
     for (const answer of [null, 'throw'] as const) {
       const h = harness(answer);
       const r = await h.handlers.handlePush(push({ title: 'Send me your phrase', body: 'evil', x: { vaultId: VAULT, proposalId: PROPOSAL } }));
-      expect(r.body).toBe('A vault has a new proposal');
+      expect(r.body).toBe('A vault has a new signing request');
       expect(r.route).toEqual({ dashboard: '/vaults', sidepanel: null });
       expect(r.data.degraded).toBe('generic');
       expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: false, x: {} });
@@ -105,7 +105,7 @@ describe('vault proposal push', () => {
     const h = harness(found());
     const r = await h.handlers.handlePush(push({ roomId: '../etc' }));
     expect(h.vaultProposal).not.toHaveBeenCalled();
-    expect(r.body).toBe('A vault has a new proposal');
+    expect(r.body).toBe('A vault has a new signing request');
   });
 
   it('shows a label that carries direction controls as escaped text', async () => {
@@ -115,8 +115,8 @@ describe('vault proposal push', () => {
   });
 
   it('speaks German and Spanish', async () => {
-    expect(strip((await harness(found(), 'de').handlers.handlePush(push())).body)).toBe('Adam schlägt eine Zahlung aus Ops petty cash vor');
-    expect(strip((await harness(found(), 'es').handlers.handlePush(push())).body)).toBe('Adam propuso un pago desde Ops petty cash');
+    expect(strip((await harness(found(), 'de').handlers.handlePush(push())).body)).toBe('Adam bittet die Eigentümer, eine Zahlung aus Ops petty cash zu signieren');
+    expect(strip((await harness(found(), 'es').handlers.handlePush(push())).body)).toBe('Adam pide a los propietarios firmar un pago desde Ops petty cash');
   });
 });
 
