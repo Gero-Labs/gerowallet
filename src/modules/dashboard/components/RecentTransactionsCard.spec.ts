@@ -137,4 +137,18 @@ describe('Recent Transactions card while the wallet is still loading or syncing'
     expect(rows).toHaveLength(5);
     wrapper.unmount();
   });
+
+  it('spins on a row pending under an hour, and calls one pending longer failed, as Transactions does', async () => {
+    walletStore.transactions = [
+      { ...received('fresh', 5 * 60), pending: true },
+      { ...received('stale', 2 * 60 * 60), pending: true },
+    ];
+    const wrapper = mountCard();
+    await nextTick();
+    const rows = wrapper.findAll('.recent-tx-row');
+    expect(rows[0].find('.spinner').exists()).toBe(true);
+    expect(rows[1].find('.spinner').exists()).toBe(false);
+    expect(rows[1].find('.recent-tx-label').text()).toBe('transactions.failedTransaction');
+    wrapper.unmount();
+  });
 });
