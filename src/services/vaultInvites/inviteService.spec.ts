@@ -78,7 +78,13 @@ const now = () => clock;
 let sync: FakeSync;
 let seed = 0;
 
-function device(name: string, walletIds: number[], vaultIndexes: readonly VaultIndexRow[] = []): Device {
+function device(
+  name: string,
+  walletIds: number[],
+  vaultIndexes: readonly VaultIndexRow[] = [],
+  /** The other records of a wallet's recovery phrase; none unless a test stores a phrase twice. */
+  keyGroup: (walletId: number) => Promise<readonly number[]> = async () => [],
+): Device {
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
   const wallets: Record<number, Wallet> = Object.fromEntries(walletIds.map(id => [id, wallet(id)]));
@@ -103,6 +109,7 @@ function device(name: string, walletIds: number[], vaultIndexes: readonly VaultI
       contactCredentials: async () => new Set([credentialOf('Adam')]),
     },
     vaultIndexes: async () => vaultIndexes,
+    keyGroup,
     resolveHandle: async () => null,
     random: n => fixed(`${name} random ${++seed}`, n),
     now,
@@ -143,6 +150,69 @@ describe('index allocation and removed vaults (GV-90)', () => {
     const { invites } = await dana.service.refreshInvites();
     const joined = await dana.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' });
     expect(joined.join?.ownIndex).toBe(2);
+  });
+});
+
+// One recovery phrase stored as two wallet records derives the same CIP-1854 keys at every index
+// (GV-15): what one record's invitation holds is taken for the other record too.
+describe('index allocation across the records of one recovery phrase', () => {
+  // Wallets 2 (Dana) and 4 (Dana spare) are the same phrase here.
+  const samePhrase = async (id: number): Promise<readonly number[]> => (id === 2 ? [4] : id === 4 ? [2] : []);
+  const setupBy = (d: Device, walletId: number) => d.service.startSetup({ walletId, auth: RIGHT, name: 'Ops petty cash', owners: 2, threshold: 2 });
+  const indexes = (rows: readonly { index: number }[]) => rows.map(r => r.index).sort((a, b) => a - b);
+
+  it('gives the second record another index than the first record\'s open setup holds', async () => {
+    const dana = device('dana', [2, 4], [], samePhrase);
+    const first = await setupBy(dana, 2);
+    const second = await setupBy(dana, 4);
+    expect(first.setup.ownIndex).toBe(1);
+    expect(second.setup.ownIndex).toBe(2);
+    // And back: a third vault of the first record skips what the second record holds.
+    expect((await setupBy(dana, 2)).setup.ownIndex).toBe(3);
+    // Either record is told every index the phrase's invitations hold (what the create screen reads).
+    expect(indexes((await dana.service.holds({ walletId: 2 })).held)).toEqual([1, 2, 3]);
+    expect(indexes((await dana.service.holds({ walletId: 4 })).held)).toEqual([1, 2, 3]);
+  });
+
+  it('counts an invitation the other record joined, and a setup when joining', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2, 4], [], samePhrase);
+    await dana.service.status();
+    // The spare record starts a vault of its own: index 1.
+    expect((await setupBy(dana, 4)).setup.ownIndex).toBe(1);
+    // The first record joins Adam's vault: not at index 1.
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana'), label: 'Dana' });
+    const { invites } = await dana.service.refreshInvites();
+    const joined = await dana.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' });
+    expect(joined.join?.ownIndex).toBe(2);
+    // The join holds its index for the spare record's next vault too.
+    expect((await setupBy(dana, 4)).setup.ownIndex).toBe(3);
+    expect(indexes((await dana.service.holds({ walletId: 4 })).held)).toEqual([1, 2, 3]);
+  });
+
+  it('keeps two different phrases apart: each record starts at index 1', async () => {
+    const dana = device('dana', [2, 4]);
+    expect((await setupBy(dana, 2)).setup.ownIndex).toBe(1);
+    expect((await setupBy(dana, 4)).setup.ownIndex).toBe(1);
+    expect(indexes((await dana.service.holds({ walletId: 2 })).held)).toEqual([1]);
+  });
+
+  it('refuses the allocation when the records of the phrase cannot be read', async () => {
+    const unreadable = device('dana', [2, 4], [], async () => { throw new Error('wallet list closed'); });
+    expect(await code(setupBy(unreadable, 2))).toBe('INVALID_HISTORY');
+    expect(await code(unreadable.service.holds({ walletId: 2 }))).toBe('INVALID_HISTORY');
+    const malformed = device('dana2', [2, 4], [], async () => [Number.NaN]);
+    expect(await code(setupBy(malformed, 2))).toBe('INVALID_HISTORY');
+
+    // Joining an invitation allocates too.
+    const adam = device('adam', [1]);
+    const joiner = device('dana3', [2], [], async () => { throw new Error('wallet list closed'); });
+    await joiner.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana'), label: 'Dana' });
+    const { invites } = await joiner.service.refreshInvites();
+    expect(await code(joiner.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' }))).toBe('INVALID_HISTORY');
   });
 });
 

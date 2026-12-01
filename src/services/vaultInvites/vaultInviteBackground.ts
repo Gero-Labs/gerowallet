@@ -14,7 +14,7 @@ import { Blockchain, type Wallet } from '@/models/types';
 import { getRewardAddress } from '@/chrome/serialization';
 import { getDb } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
-import { indexesOfKeyGroup } from '@/modules/gerovault/create/vaultKeyGroup';
+import { indexesOfKeyGroup, sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
 import adaHandleApi from '@/api/ada-handle.api';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { publishableInviteKey } from './deviceInviteKey';
@@ -124,6 +124,8 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
       // index the invitation takes must be free in every such record. A group that cannot be read
       // throws, and the service refuses the allocation (`INVALID_HISTORY`).
       vaultIndexes: async walletId => indexesOfKeyGroup(vaultStore, walletId, await allWallets()),
+      // The same group for the indexes invitations hold: the other record's open setups and joins count too.
+      keyGroup: async walletId => sameVaultKeyWalletIds(walletId, await allWallets()),
       // Saving, storing or finishing a vault joins its room (services/vaultProposals).
       vaults: joiningRooms(vaultStore),
       async resolveHandle(handle) {

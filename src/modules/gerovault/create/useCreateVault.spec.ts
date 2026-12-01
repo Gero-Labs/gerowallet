@@ -356,6 +356,36 @@ describe('a dated backup path (GV-69)', () => {
   });
 });
 
+// The indexes invitations hold, this record's and those of every other record of the same recovery
+// phrase (the background answers for the group), are read on every unlock: also while invitations
+// cannot be used (gero-sync does not answer), and a read that fails refuses the index.
+describe('a pasted vault and the indexes invitations hold', () => {
+  const invitesWith = (client: Record<string, unknown>) =>
+    ({ client, auth: vi.fn(async (password: string) => ({ password })), untitledName: 'Shared vault', pollMs: 3_600_000 }) as unknown as CreateVaultDeps['invites'];
+  const offline = async () => { throw new Error('gero-sync does not answer'); };
+
+  it('skips what the phrase\'s invitations hold, with invitations unavailable too', async () => {
+    const holds = vi.fn(async () => ({ held: [{ index: 1, kind: 'setup' }, { index: 2, kind: 'setup' }], released: [{ index: 3 }] }));
+    const { flow } = start({ invites: invitesWith({ status: vi.fn(offline), holds, startSetup: vi.fn() }) });
+    await vi.waitFor(() => expect(flow.inviteMode.value).toBe('off'));
+    flow.goToCosigners();
+    await flow.unlock('right');
+    expect(holds).toHaveBeenCalledTimes(1);
+    expect(flow.unlockProblem.value).toBeNull();
+    // 1 and 2 are held by invitations (of this record or the other one); 3 was released and is never reused.
+    expect(flow.own.value?.index).toBe(4);
+  });
+
+  it('refuses the index when the holds cannot be read, instead of counting none', async () => {
+    const { flow } = start({ invites: invitesWith({ status: vi.fn(offline), holds: vi.fn(offline), startSetup: vi.fn() }) });
+    await vi.waitFor(() => expect(flow.inviteMode.value).toBe('off'));
+    flow.goToCosigners();
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBe('INVALID_HISTORY');
+    expect(flow.own.value).toBeNull();
+  });
+});
+
 describe('renewing a vault with a dated backup path (GV-70)', () => {
   const terms = { vaultId: 'ab'.repeat(32), name: 'Ops treasury', owners: 3, threshold: 2, cosignerLabels: ['Dana', 'Yuval'], holderLabels: ['Erin', 'Femi'], backupThreshold: 2 };
 

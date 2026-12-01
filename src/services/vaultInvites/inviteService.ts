@@ -272,8 +272,19 @@ export interface InviteServiceDeps {
   readonly records: InviteRecords;
   readonly keys: { open(walletId: number, auth: VaultKeyAuth, index: number): Promise<VaultKeyMaterial> };
   readonly wallets: InviteWallets;
-  /** The indexes of the wallet's vaults, removed ones included: all are taken (`vaultStore.indexes`). */
+  /**
+   * The indexes the wallet's CIP-1854 keys hold in stored vaults, removed ones included: all are
+   * taken. The background answers for every record of the same recovery phrase (GV-15,
+   * `indexesOfKeyGroup`). Throws when any of them cannot be read.
+   */
   vaultIndexes(walletId: number): Promise<readonly { readonly ownIndex: number; readonly status: string }[]>;
+  /**
+   * The ids of the OTHER wallet records that derive this wallet's CIP-1854 keys (the same recovery
+   * phrase stored again, `sameVaultKeyWalletIds`): their invitations hold indexes of the same keys.
+   * Throws when the group cannot be read; an allocation is then refused, never made from this
+   * record alone.
+   */
+  keyGroup(walletId: number): Promise<readonly number[]>;
   /**
    * The wallets' vault records: the final manifest is stored with the vault, a joined cosigner's
    * vault is saved, and the funding gate reads the record. Absent: none of that happens (tests of
@@ -427,17 +438,35 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   // ---- index allocation --------------------------------------------------------------------
 
-  /** Indexes this wallet holds through invitations: open setups and joined invitations (held), ended ones (released). */
+  /** This wallet and every other record of the same vault keys. `INVALID_HISTORY` when the group cannot be read. */
+  async function keyGroupOf(walletId: number): Promise<ReadonlySet<number>> {
+    let others: readonly number[];
+    try {
+      others = await deps.keyGroup(walletId);
+    } catch {
+      return fail('INVALID_HISTORY');
+    }
+    if (!Array.isArray(others) || !others.every(id => Number.isSafeInteger(id))) return fail('INVALID_HISTORY');
+    return new Set([walletId, ...others]);
+  }
+
+  /**
+   * Indexes this wallet's vault keys hold through invitations: open setups and joined invitations
+   * (held), ended ones (released). Every record of the same recovery phrase counts (GV-15): the
+   * invitation records are this device's, whichever wallet answered, and an index one record's
+   * invitation holds is never given to another record of the same keys.
+   */
   async function inviteHolds(walletId: number): Promise<{ held: HeldIndex[]; released: ReleasedIndex[] }> {
+    const group = await keyGroupOf(walletId);
     const held: HeldIndex[] = [];
     const released: ReleasedIndex[] = [];
     for (const s of await records.setups()) {
-      if (s.walletId !== walletId) continue;
+      if (!group.has(s.walletId)) continue;
       if (s.state === 'open') held.push({ index: s.ownIndex, kind: 'setup' });
       else if (s.state !== 'completed') released.push({ index: s.ownIndex });
     }
     for (const r of await records.receivedAll()) {
-      if (r.join?.walletId !== walletId || r.join.vaultId) continue;
+      if (!r.join || !group.has(r.join.walletId) || r.join.vaultId) continue;
       if (r.state === 'accepted') held.push({ index: r.join.ownIndex, kind: 'setup' });
       else released.push({ index: r.join.ownIndex });
     }
@@ -451,6 +480,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     } catch {
       return fail('INVALID_HISTORY');
     }
+    // Read after the vaults: a setup that became a vault meanwhile is then in one of the two reads.
     const holds = await inviteHolds(walletId);
     const history: ParticipantIndexHistory = {
       onChain: [],
@@ -1687,7 +1717,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     return receivedView(await loadReceived(input.ref));
   }
 
-  /** The indexes the create flow must not take (a paste-path vault of the same wallet). */
+  /** The indexes the create flow must not take (a paste-path vault of the same wallet, or of another record of its recovery phrase). */
   async function holds(input: { walletId?: unknown }) {
     if (typeof input.walletId !== 'number') return fail('INVALID_INPUT');
     return inviteHolds(input.walletId);
@@ -1958,8 +1988,17 @@ export function createInviteService(deps: InviteServiceDeps) {
         : list);
     let record = await deps.vaults.get(j.walletId, state.vaultId);
     if (!record) {
-      // The index was held for this join; another vault at it would share this wallet's keys.
-      if ((await deps.vaults.list(j.walletId)).some(v => v.ownIndex === j.ownIndex)) {
+      // The index was held for this join; another vault at it would share this wallet's keys. Read
+      // as an allocation reads it: removed vaults and every record of the same recovery phrase
+      // count, and a read that fails saves nothing.
+      let taken: boolean;
+      try {
+        taken = (await deps.vaultIndexes(j.walletId)).some(v => v.ownIndex === j.ownIndex);
+      } catch {
+        log('vault manifest: the wallet\'s vault indexes could not be read; the joined vault is not saved');
+        return r;
+      }
+      if (taken) {
         log('vault manifest: another vault of this wallet holds the index; the joined vault is not saved');
         return r;
       }

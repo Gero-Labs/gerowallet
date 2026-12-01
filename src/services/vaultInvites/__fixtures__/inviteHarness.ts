@@ -113,6 +113,7 @@ export function makeDevice(sync: FakeSync, now: () => number, name: string, wall
       contactCredentials: async () => d.contacts,
     },
     vaultIndexes: async () => [],
+    keyGroup: async () => [],
     resolveHandle: async () => null,
     random,
     now,

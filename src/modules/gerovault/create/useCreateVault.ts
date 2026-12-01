@@ -506,12 +506,16 @@ export function useCreateVault(deps: CreateVaultDeps) {
         unlockProblem.value = error instanceof VaultKeyGroupError ? error.code : 'STORE_UNAVAILABLE';
         return;
       }
-      // The indexes the wallet's invitations hold count too: a pasted vault never takes one.
+      // The indexes invitations hold count too, this record's and those of every other record of
+      // the same recovery phrase (the background reads the group): a pasted vault never takes one.
+      // They are this device's own records, so they are read whether or not gero-sync answers, and
+      // a read that fails refuses the index instead of counting as none.
       let holds;
       try {
-        holds = inviteMode.value === 'off' || !deps.invites ? undefined : await deps.invites.client.holds(deps.walletId);
+        holds = deps.invites ? await deps.invites.client.holds(deps.walletId) : undefined;
       } catch {
-        holds = undefined;
+        unlockProblem.value = 'INVALID_HISTORY';
+        return;
       }
       const allocation = allocateOwnIndex(records, holds);
       if (allocation.ok === false) {

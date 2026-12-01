@@ -29,6 +29,19 @@ vi.mock('@/modules/gerovault/chain/vaultChainReader', () => ({
   createVaultChainReader: () => ({ history: mocks.history }),
 }));
 // The registration dialog signs through the wallet's own signing path, covered by registrationTx.spec.ts.
+// Invitations do not answer on this page (the key-by-paste flow is what is tested); the indexes
+// they hold are this device's own records and are read all the same.
+vi.mock('@/modules/gerovault/invites/inviteClient', async importOriginal => {
+  const real = await importOriginal<typeof import('@/modules/gerovault/invites/inviteClient')>();
+  return {
+    ...real,
+    inviteClient: {
+      ...real.inviteClient,
+      status: async () => { throw new real.InviteClientError('UNAVAILABLE'); },
+      holds: async () => ({ held: [], released: [] }),
+    },
+  };
+});
 vi.mock('@/modules/gerovault/create/RegistrationDialog.vue', () => ({ default: { template: '<div data-test="registration-dialog" />' } }));
 vi.mock('@/shared/components/AnimatedQRScanner.vue', () => ({ default: { template: '<div />' } }));
 
