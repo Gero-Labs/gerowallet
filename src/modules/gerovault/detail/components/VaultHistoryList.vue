@@ -6,10 +6,47 @@
     <div class="vault-history__head">
       <h2 class="t-heading">{{ $t('gerovault.tabs.history') }}</h2>
       <InfoTooltip :label="$t('gerovault.detail.history.aboutLabel')" :text="$t('gerovault.detail.history.about')" />
-      <!-- The ledger export (GV-45). -->
-      <GButton v-if="state === 'ready' && entries.length > 0" tier="tertiary" compact class="vault-history__export" data-test="vault-history-export" @click="$emit('export')">
-        <v-icon size="small" start aria-hidden="true">mdi-download</v-icon>{{ $t('gerovault.export.open') }}
-      </GButton>
+    </div>
+
+    <!-- The design's toolbar (GV-34): the month, the filters, what this device reconciled, when a row
+         counts, and the export (GV-45). -->
+    <div v-if="state === 'ready' && entries.length > 0" class="vault-history__toolbar" data-test="vault-history-toolbar">
+      <v-select
+        v-model="month"
+        :items="monthItems"
+        item-title="title"
+        item-value="value"
+        density="compact"
+        variant="outlined"
+        hide-details
+        attach
+        prepend-inner-icon="mdi-clock-outline"
+        class="vault-history__month"
+        :aria-label="$t('gerovault.history.month')"
+        data-test="vault-history-month"
+      />
+      <div class="vault-history__filters" role="group" :aria-label="$t('gerovault.history.filter.label')">
+        <button
+          v-for="f in HISTORY_FILTERS"
+          :key="f"
+          type="button"
+          class="vault-history__filter"
+          :class="{ 'vault-history__filter--on': filter === f }"
+          :aria-pressed="filter === f"
+          :data-test="`vault-history-filter-${f}`"
+          @click="filter = f"
+        >{{ $t(`gerovault.history.filter.${f}`) }}</button>
+      </div>
+      <span class="vault-history__facts-line">
+        <span class="t-caption g-mono" data-test="vault-history-reconciled">
+          <v-icon size="14" color="var(--g-success)" aria-hidden="true">mdi-check</v-icon>
+          {{ $t('gerovault.history.reconciled', { n: reconciledCount, total: shownRows.length }) }}
+        </span>
+        <InfoTooltip :label="$t('gerovault.history.reconciledLabel')" :text="$t('gerovault.history.reconciledAbout')" />
+        <span class="t-caption g-mono">{{ $t('gerovault.history.settledAt') }}</span>
+        <InfoTooltip :label="$t('gerovault.history.settledAt')" :text="$t('gerovault.history.settledAbout')" />
+      </span>
+      <GButton tier="primary" compact class="vault-history__export" data-test="vault-history-export" @click="$emit('export')">{{ $t('gerovault.export.open') }}</GButton>
     </div>
 
     <div v-if="state === 'loading' || state === 'idle'" class="g-skeleton vault-history__skeleton" role="status" :aria-label="$t('common.loading')"></div>
@@ -22,12 +59,15 @@
         <span>{{ $t('gerovault.history.column.event') }}</span>
         <span>{{ $t('gerovault.history.column.counterparty') }}</span>
         <span class="vault-history__end">{{ $t('gerovault.history.column.amount') }}</span>
+        <span class="vault-history__end">{{ $t('gerovault.history.column.fiat') }}</span>
         <span class="vault-history__end">{{ $t('gerovault.history.fee') }}</span>
+        <span class="vault-history__end">{{ $t('gerovault.history.column.status') }}</span>
         <span></span>
       </div>
+      <p v-if="shownRows.length === 0" class="t-body-sm vault-history__dim" data-test="vault-history-none">{{ $t('gerovault.history.none') }}</p>
       <ul class="vault-history__list" data-test="vault-history-list">
         <li
-          v-for="{ item, view, entry, proposal, isOpen } in rows"
+          v-for="{ item, view, entry, proposal, isOpen } in shownRows"
           :key="item.txHash"
           :ref="el => keepRow(item.txHash, el)"
           class="vault-history__item"
@@ -61,6 +101,10 @@
               <span v-else class="t-body vault-history__title" data-test="vault-history-title">{{ view.title }}</span>
               <StateChip v-if="view.kindText" :tone="view.tone" data-test="vault-history-kind">{{ view.kindText }}</StateChip>
               <span v-if="view.tag" class="vault-history__tag" data-test="vault-history-tag">{{ view.tag }}</span>
+              <!-- Who signed, as this device holds it (the design's "quorum · …"). -->
+              <span v-if="proposal && proposal.signed.length > 0" class="t-caption vault-history__dim vault-history__quorum" data-test="vault-history-quorum">
+                {{ $t('gerovault.history.quorum', { names: proposal.signed.map(ownerName).join(', ') }) }}
+              </span>
             </div>
 
             <span class="t-body-sm vault-history__party" data-test="vault-history-party">{{ view.counterparty }}</span>
@@ -70,7 +114,25 @@
               <span v-if="view.assetsText" class="t-caption g-mono vault-history__dim" data-test="vault-history-assets">{{ view.assetsText }}</span>
             </div>
 
+            <!-- No price snapshot exists for vaults yet (GV-11): unpriced, never zero. -->
+            <span class="t-caption vault-history__end vault-history__fiat" data-test="vault-history-fiat">
+              <span v-if="view.category" class="vault-history__unpriced">{{ $t(view.category === 'internal' ? 'gerovault.history.internal' : 'gerovault.history.unpriced') }}</span>
+            </span>
+
             <span class="t-caption g-mono vault-history__dim vault-history__end" data-test="vault-history-fee">{{ entry?.feeFromVault ? adaText(entry.fee) : '' }}</span>
+
+            <span class="vault-history__status" data-test="vault-history-status">
+              <StateChip :tone="statusTone(item)">{{ statusText(item) }}</StateChip>
+              <span
+                class="vault-history__mark"
+                :class="{ 'vault-history__mark--ok': view.category }"
+                :title="$t(view.category ? 'gerovault.history.markReconciled' : 'gerovault.history.markProvider')"
+                data-test="vault-history-mark"
+              >
+                <v-icon v-if="view.category" size="14" aria-hidden="true">mdi-check</v-icon>
+                <template v-else>P</template>
+              </span>
+            </span>
 
             <v-icon class="vault-history__chevron" size="small" aria-hidden="true">{{ isOpen ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
           </div>
@@ -142,6 +204,11 @@
           </div>
         </li>
       </ul>
+      <!-- Totals of what is shown: rows not read on this device are not summed. -->
+      <div class="vault-history__totals" data-test="vault-history-totals">
+        <span class="t-caption vault-history__dim">{{ $t('gerovault.history.totalsNote', { n: shownRows.length }) }}</span>
+        <span class="t-caption g-mono">{{ $t('gerovault.history.totals', { out: totals.out, in: totals.in }) }}</span>
+      </div>
       <GButton v-if="more" tier="secondary" compact :loading="loadingMore" data-test="vault-history-more" @click="$emit('more')">
         {{ $t('gerovault.detail.history.more') }}
       </GButton>
@@ -162,7 +229,19 @@ import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
 import { GEROVAULT_PROPOSAL_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
-import { agoLine, historyRow, partyName, type HistoryNames, type HistoryProposal } from '@/modules/gerovault/history/historyDisplay';
+import {
+  HISTORY_FILTERS,
+  HISTORY_SETTLED_DEPTH,
+  adaAmount,
+  agoLine,
+  historyRow,
+  historyStatus,
+  inFilter,
+  partyName,
+  type HistoryFilter,
+  type HistoryNames,
+  type HistoryProposal,
+} from '@/modules/gerovault/history/historyDisplay';
 import type { LedgerEntry } from '@/modules/gerovault/history/ledger';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import { adaText } from '@/modules/gerovault/spend/display';
@@ -193,9 +272,12 @@ const props = withDefaults(defineProps<{
   /** The transaction whose details are open (the route names it), or null. */
   open?: string | null;
   detailsVisible?: boolean;
+  /** The chain tip's block height, for each row's depth; null while unknown. */
+  tipHeight?: number | null;
   /** Injected in tests. */
   now?: () => number;
 }>(), {
+  tipHeight: null,
   vaultId: '',
   ledger: () => new Map(),
   reading: () => new Set(),
@@ -221,6 +303,42 @@ const rows = computed(() => props.entries.map(item => {
   const proposal = props.proposals.get(hash);
   return { item, entry, proposal, view: historyRow(item, entry, props.reading.has(hash), proposal, props.names, t), isOpen: props.open === item.txHash };
 }));
+
+// The design's toolbar (GV-34): a month (all by default) and a filter, over the rows read so far.
+const month = ref<string>('all');
+const filter = ref<HistoryFilter>('all');
+const monthKey = (unixSeconds: number): string => new Date(unixSeconds * 1000).toISOString().slice(0, 7);
+const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const monthItems = computed(() => {
+  const keys = [...new Set(props.entries.filter(e => e.blockTime !== null).map(e => monthKey(e.blockTime as number)))];
+  return [{ title: t('gerovault.history.allMonths'), value: 'all' }, ...keys.map(k => ({ title: monthName.format(new Date(`${k}-01T00:00:00Z`)), value: k }))];
+});
+const shownRows = computed(() => rows.value.filter(({ item, view }) => (month.value === 'all' || (item.blockTime !== null && monthKey(item.blockTime) === month.value))
+  && inFilter(view.category, filter.value)));
+const reconciledCount = computed(() => shownRows.value.filter(r => r.view.category).length);
+const totals = computed(() => {
+  let out = 0n;
+  let inn = 0n;
+  for (const { entry, view } of shownRows.value) {
+    if (!entry || !view.category) continue;
+    if (entry.kind === 'sent' && entry.amount) out += entry.amount.lovelace;
+    if (entry.kind === 'received' && entry.amount) inn += entry.amount.lovelace;
+    if (view.category === 'income') inn += entry.withdrawnLovelace ?? 0n;
+  }
+  return { out: adaAmount(out, t, out > 0n ? '−' : ''), in: adaAmount(inn, t, inn > 0n ? '+' : '') };
+});
+
+function statusOf(item: VaultHistoryEntry) {
+  return historyStatus(item.blockHeight, props.tipHeight);
+}
+function statusText(item: VaultHistoryEntry): string {
+  const s = statusOf(item);
+  return s.key === 'settling' ? `${s.depth}/${HISTORY_SETTLED_DEPTH}` : t(`gerovault.history.status.${s.key}`);
+}
+function statusTone(item: VaultHistoryEntry): 'warning' | 'success' | 'neutral' {
+  const key = statusOf(item).key;
+  return key === 'settled' ? 'success' : key === 'settling' ? 'warning' : 'neutral';
+}
 
 const agoOf = (item: VaultHistoryEntry): string => agoLine(item.blockTime, nowMs.value, t);
 const proposalTo = (proposalId: string) => ({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: props.vaultId, proposalId } });
@@ -276,8 +394,82 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
   align-items: center;
   gap: var(--g-s-1);
 }
+.vault-history__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--g-s-3);
+}
+.vault-history__month {
+  flex: 0 0 220px;
+}
+.vault-history__filters {
+  display: inline-flex;
+  gap: var(--g-s-1);
+  padding: var(--g-s-1);
+  border-radius: var(--g-r-control);
+  border: 1px solid var(--g-hairline-1);
+}
+.vault-history__filter {
+  padding: var(--g-s-1) var(--g-s-3);
+  border: 0;
+  border-radius: var(--g-r-chip);
+  background: transparent;
+  color: var(--g-text-2);
+  cursor: pointer;
+}
+.vault-history__filter--on {
+  background: var(--g-hairline-2);
+  color: var(--g-text-1);
+}
+.vault-history__facts-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--g-s-1);
+  color: var(--g-text-2);
+}
 .vault-history__export {
   margin-left: auto;
+}
+.vault-history__quorum {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-history__unpriced {
+  padding: 0 var(--g-s-1);
+  border: 1px dashed var(--g-hairline-2);
+  border-radius: var(--g-r-chip);
+  color: var(--g-text-3);
+}
+.vault-history__status {
+  display: inline-flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--g-s-2);
+}
+.vault-history__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--g-r-chip);
+  border: 1px solid var(--g-hairline-2);
+  color: var(--g-text-3);
+  font-size: 12px;
+}
+.vault-history__mark--ok {
+  border-color: var(--g-success-line);
+  color: var(--g-success);
+}
+.vault-history__totals {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+  flex-wrap: wrap;
+  padding: var(--g-s-3) var(--g-s-2) 0;
+  border-top: 1px solid var(--g-hairline-1);
 }
 .vault-history__head h2,
 .vault-history p,
@@ -290,7 +482,7 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
 .vault-history__columns,
 .vault-history__row {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(160px, 2fr) minmax(120px, 1.4fr) minmax(120px, 1.2fr) minmax(64px, 0.6fr) var(--g-s-5);
+  grid-template-columns: minmax(110px, 1fr) minmax(160px, 2fr) minmax(110px, 1.3fr) minmax(110px, 1.1fr) minmax(76px, 0.7fr) minmax(56px, 0.5fr) minmax(104px, 0.9fr) var(--g-s-5);
   align-items: center;
   gap: var(--g-s-3);
 }
@@ -464,13 +656,16 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
     grid-template-columns: minmax(0, 1fr) auto var(--g-s-5);
     grid-template-areas:
       'event amount chevron'
-      'party when chevron';
+      'party status chevron'
+      'when when chevron';
     gap: var(--g-s-1) var(--g-s-3);
   }
+  .vault-history__status { grid-area: status; }
+  .vault-history__row > [data-test='vault-history-fiat'] { display: none; }
   .vault-history__event { grid-area: event; }
   .vault-history__amount { grid-area: amount; }
   .vault-history__party { grid-area: party; }
-  .vault-history__when { grid-area: when; align-items: flex-end; }
+  .vault-history__when { grid-area: when; }
   .vault-history__chevron { grid-area: chevron; }
   .vault-history__row > [data-test='vault-history-fee'] { display: none; }
   .vault-history__flows,
