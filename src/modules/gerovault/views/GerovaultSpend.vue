@@ -189,7 +189,8 @@
       </div>
 
       <!-- 2 to 4. The approval sheet, this wallet's signature, and the file for the other owners. -->
-      <template v-else-if="session && review && progress">
+      <!-- One readable column: a label and its amount never sit a page width apart. -->
+      <div v-else-if="session && review && progress" class="gerovault-spend__review" data-test="spend-review">
         <!-- A revoke built from a proposal's dialog: what it ends, said before the sheet that shows only the fee leaving. -->
         <GNote v-if="revokeName" icon="mdi-link-variant-off" role="status" data-test="revoke-note">
           {{ $t('gerovault.spend.revoke.note', { name: revokeName }) }}
@@ -251,7 +252,7 @@
             </GButton>
           </div>
         </section>
-      </template>
+      </div>
     </template>
   </div>
 </template>
@@ -960,6 +961,13 @@ watch(() => route.query['stake'], () => { prefillStakeMemo(); });
   gap: var(--g-s-4);
   padding: var(--g-s-4);
   max-width: var(--g-content-max);
+}
+.gerovault-spend__review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-4);
+  width: 100%;
+  max-width: 760px;
 }
 .gerovault-spend__header {
   display: flex;

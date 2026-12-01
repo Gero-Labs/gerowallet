@@ -35,7 +35,7 @@
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
           <dd class="approval-sheet__leaves">
             <VaultValue :value="{ lovelace: review.leaves.lovelace, tokens: [] }" emphasis negative :details="details" align-end />
-            <VaultAssetLines v-if="review.leaves.tokens.length > 0" :value="review.leaves" :show-ada="false" sign="−" :details="details" compact show-worth data-test="sheet-leaves-assets" />
+            <VaultAssetLines v-if="review.leaves.tokens.length > 0" :value="review.leaves" :show-ada="false" sign="−" :details="details" compact show-worth class="approval-sheet__assets" data-test="sheet-leaves-assets" />
           </dd>
         </div>
 
