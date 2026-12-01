@@ -1,0 +1,45 @@
+{
+  "about": "MaintenanceUpdate.dataToSign computed with @midnightntwrk/ledger-v9 1.0.2 directly (not through the maintenance module): contract 22..22, committee keys signingKeyFromBip340(01..01), (02..02), (03..03), test build verifier keys.",
+  "keys": [
+    "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+    "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+    "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337"
+  ],
+  "handover": {
+    "counter": "1",
+    "committee": {
+      "threshold": 2,
+      "counter": "2"
+    },
+    "dataToSign": "6d69646e696768743a636f6e74726163742d6d61696e74656e616e63652d7570646174652d7369676e696e672d656e76656c6f70655b76335d3a22222222222222222222222222222222222222222222222222222222222222220c009d01000c001b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f004d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d076600531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe3370808040008010404040004"
+  },
+  "completion": {
+    "counter": "0",
+    "inserts": [
+      "deposit",
+      "withdrawRecovery",
+      "clearExpiredRecovery",
+      "applyRecovery",
+      "proposeGuardians",
+      "cancelGuardians",
+      "applyGuardians"
+    ],
+    "committee": {
+      "threshold": 2,
+      "counter": "1"
+    },
+    "bytes": 11137,
+    "sha256": "f4a4de22c3a955faf7f7d11ff99f88ca7ad86e43547e533072c25a73bef22acd"
+  },
+  "rekey": {
+    "counter": "5",
+    "removals": [
+      "execute"
+    ],
+    "inserts": [
+      "execute"
+    ],
+    "bytes": 1706,
+    "sha256": "0af25ac96862478748d83754a47fbb44cc116612024af3ad3107062992692a81"
+  }
+}
