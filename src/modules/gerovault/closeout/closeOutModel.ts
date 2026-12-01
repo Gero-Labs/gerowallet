@@ -28,6 +28,8 @@ export interface CloseOutFacts {
   readonly network: VaultNetwork;
   /** UTxOs at the vault's full address. */
   readonly utxoCount: number;
+  /** The vault holds only the small UTxO kept to pay for ending staking (`keptForStaking`). */
+  readonly onlyKept?: boolean;
   readonly stakeRegistered: boolean;
   /** When this device started the close-out (ms), if it did. */
   readonly startedAt?: number;
@@ -44,5 +46,6 @@ export function closeOutStage(facts: CloseOutFacts): CloseOutStage {
   const waited = facts.startedAt !== undefined && facts.now >= endStakingFrom(facts.startedAt, facts.network);
   if (facts.utxoCount === 0) return 'needs_input';
   if (waited) return 'end_staking';
-  return facts.utxoCount > 1 ? 'sweep' : 'waiting';
+  // A single large UTxO is swept too; only the small one kept for ending staking waits.
+  return facts.onlyKept ? 'waiting' : 'sweep';
 }

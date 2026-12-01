@@ -166,7 +166,7 @@ import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource, type VaultStakeAccount } from '@/modules/gerovault/staking/vaultStakeAccount';
 import { closeOutStage, endStakingFrom, type CloseOutStage } from './closeOutModel';
 import { readCloseOutDestination } from './destination';
-import { planSweep, keptForStaking, type SweepBatch } from './sweep';
+import { KEEP_FOR_STAKING_LOVELACE, planSweep, keptForStaking, type SweepBatch } from './sweep';
 
 defineOptions({ name: 'VaultCloseOutDialog' });
 
@@ -236,6 +236,7 @@ const stage = computed<CloseOutStage | null>(() => {
   return closeOutStage({
     network: current.context.network,
     utxoCount: utxos.value.length,
+    onlyKept: utxos.value.length === 1 && keptForStaking(utxos.value) !== undefined,
     stakeRegistered: account.value.registered,
     ...(startedAt.value !== undefined ? { startedAt: startedAt.value } : {}),
     now: now(),
@@ -243,7 +244,7 @@ const stage = computed<CloseOutStage | null>(() => {
 });
 const keepsForStaking = computed(() => !!account.value?.registered);
 const kept = computed(() => (keepsForStaking.value && stage.value !== 'end_staking' ? keptForStaking(utxos.value) : undefined));
-const keptText = computed(() => (kept.value ? adaText(BigInt(kept.value[1].value.coins)) : '0'));
+const keptText = computed(() => adaText(kept.value ? BigInt(kept.value[1].value.coins) : KEEP_FOR_STAKING_LOVELACE));
 const endFromText = computed(() => {
   const current = ready.value;
   if (!current) return '';

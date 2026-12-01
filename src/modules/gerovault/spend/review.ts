@@ -143,6 +143,8 @@ export interface SpendReviewReady {
    * transaction, never from a note.
    */
   readonly sweep?: boolean;
+  /** For a sweep that returns a little ADA to the vault (what pays for ending staking later): how much. */
+  readonly sweepKeeps?: bigint;
   readonly summary: VaultTxSummary;
 }
 
@@ -292,7 +294,7 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
     invalidBefore: summary.validity.invalidBefore === null ? null : Number(summary.validity.invalidBefore),
     warnings,
     votes: summary.votes,
-    sweep: outputs.length === 1 && outputs[0].kind !== 'change' && outputs[0].kind !== 'vault_script_other_stake',
+    ...sweepOf(outputs),
     stake: {
       certificates: summary.certificates,
       withdrawnLovelace,
@@ -301,6 +303,22 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
     },
     summary,
   };
+}
+
+/** At most this much ADA may return to the vault in a close-out sweep (GV-91, `KEEP_FOR_STAKING_MAX`). */
+const SWEEP_KEEP_MAX = 10_000_000n;
+
+/**
+ * A close-out sweep (GV-91): exactly one output away from the vault (another address or another
+ * vault), and at most one small token-free change output back. Read from the outputs alone.
+ */
+function sweepOf(outputs: readonly ReviewOutput[]): { sweep: boolean; sweepKeeps?: bigint } {
+  const away = outputs.filter(o => o.kind === 'external' || o.kind === 'other_vault');
+  const back = outputs.filter(o => o.kind === 'change');
+  if (away.length !== 1 || away.length + back.length !== outputs.length || back.length > 1) return { sweep: false };
+  if (back.length === 0) return { sweep: true };
+  const keep = back[0].value;
+  return keep.tokens.length === 0 && keep.lovelace <= SWEEP_KEEP_MAX ? { sweep: true, sweepKeeps: keep.lovelace } : { sweep: false };
 }
 
 function fromDecoder(refusal: Refusal): SpendRefusal {

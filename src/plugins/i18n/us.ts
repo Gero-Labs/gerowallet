@@ -3110,6 +3110,7 @@ export default {
   'gerovault.history.title.migratedIn': 'Address migrated',
   'gerovault.history.title.migratedOut': 'Migrated to {name}',
   'gerovault.history.legacyAddress': 'Legacy address',
+  'gerovault.spend.sheet.closeOutKeepsHint': 'Everything these inputs hold leaves the vault, except {amount} ADA that returns to it as change.',
   'gerovault.closed.inboxTitle': 'Funds arrived at a closed vault ({count})',
   'gerovault.closed.inboxBody': 'Sweep them to the close-out address with another proposal.',
   'gerovault.closeOut.title': 'Close out the vault',
