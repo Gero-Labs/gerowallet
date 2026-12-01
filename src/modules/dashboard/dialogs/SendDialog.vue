@@ -549,6 +549,13 @@ const depositBlock = deposits.block;
 const router = inject(routerKey, null);
 const canOpenVaults = computed(() => !!router && featureFlagsStore.isVaultsEnabled());
 
+// The release cap (GV-37) reads the review's built transaction: a deposit past a vault's cap is said on
+// the summary, and refused again right before signing (`beforeSign`).
+watch(tx, (built) => {
+  if (!built || !deposits.mayBlock(built.body.outputs.map((output) => String(output.address)))) return;
+  void deposits.check(built.body.outputs.map((output) => String(output.address)), built.body.outputs);
+});
+
 function openVault(vaultId: string) {
   if (!router) return;
   resetState();
@@ -612,7 +619,7 @@ const {
   },
   onClose: () => emit('close'),
   beforeSign: async (signed) => {
-    const blocked = await deposits.check(signed.body.outputs.map((output) => String(output.address)));
+    const blocked = await deposits.check(signed.body.outputs.map((output) => String(output.address)), signed.body.outputs);
     return blocked ? depositBlockMessage(blocked, t) : null;
   },
 });

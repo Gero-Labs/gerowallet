@@ -157,6 +157,13 @@
         :history="chain.history.value"
         :vaults="walletVaults"
       />
+      <!-- The limited release's cap for this vault (GV-37), on a capped network only. -->
+      <VaultCapMeter
+        v-if="record.status === 'accepted' && chain.balanceState.value === 'ready' && chain.balance.value"
+        :network="record.network"
+        :lovelace="chain.balance.value.lovelace"
+        :assets="chain.balance.value.assets.length"
+      />
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
     </template>
@@ -238,6 +245,7 @@ import VaultLookAvatar from '@/modules/gerovault/look/VaultLookAvatar.vue';
 import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
 import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
+import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
 
 defineOptions({ name: 'GerovaultVault' });
 
