@@ -104,6 +104,9 @@
                 </div>
               </v-expand-transition>
 
+              <!-- A destination that is one of this wallet's vaults while its deposits are off. -->
+              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" />
+
               <v-btn block :color="primaryColor" class="black--text font-weight-bold mt-4" :disabled="!isAddressValid" @click="goToStep(2)">
                 {{ $t('common.continue') }}
               </v-btn>
@@ -514,6 +517,9 @@
                 </v-btn>
               </template>
 
+              <!-- Checked again right before signing: a refusal there is said here. -->
+              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" />
+
               <!-- Sign error display -->
               <div v-if="passwordError" class="text-caption mt-2" style="color: var(--g-error)">
                 {{ passwordError }}
@@ -590,6 +596,9 @@ import { authorizationScopeKey } from '@/shared/composables/authorizationScope';
 import { baseUnitsToDecimalString, decimalToBaseUnits, exceedsDecimals } from '@/shared/utils/amount';
 import { confirmTokenDecimals } from '@/shared/utils/verifiedDecimals';
 import { matchIntendedOutputs } from '@/shared/utils/txIntentGuard';
+import { openFullDashboard } from '@/shared/utils/openFullDashboard';
+import VaultDepositNote from '@/modules/gerovault/detail/components/VaultDepositNote.vue';
+import { useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
 
 const { themeColors } = useChainContext();
 const primaryColor = computed(() => themeColors.value.primary);
@@ -779,6 +788,36 @@ provide(authorizationScopeKey, { capture: () => {
   };
 } });
 
+/**
+ * GeroVault's deposit gate on this Send: a recipient that is one of this wallet's vaults, while
+ * that vault's deposits are off on this device, keeps the next steps closed (checked again on
+ * every step forward) and is refused again right before signing, against the outputs of the
+ * exact bytes the approval holds.
+ */
+const deposits = useDepositGuard(() => [paymentAddress.value || address.value.trim()]);
+const depositBlock = deposits.block;
+const canOpenVaults = computed(() => featureFlagsStore.isVaultsEnabled());
+
+function openVault(vaultId: string) {
+  void openFullDashboard(`#/vaults/${vaultId}`, true);
+}
+
+/** The addresses a transaction pays, read from its own outputs. */
+function outputAddresses(transaction: Cardano.Tx): string[] {
+  const outputs = Array.isArray(transaction.body?.outputs) ? transaction.body.outputs : [];
+  return outputs.map((output) => String(output.address));
+}
+
+/**
+ * Whether the deposit gate lets this approval be signed; the note says why not. Answered at once
+ * (no wait) when nothing the transaction pays is locked by a script.
+ */
+function depositsAllow(attempt: SendApproval): boolean | Promise<boolean> {
+  const paid = outputAddresses(attempt.transaction);
+  if (!deposits.mayBlock(paid)) return true;
+  return deposits.check(paid).then((blocked) => !blocked && attempt.current());
+}
+
 function captureSend(): SendApproval | null {
   if (!tx.value || txSuccess.value || !approval.capture()()) return null;
   const transaction = tx.value;
@@ -808,7 +847,11 @@ async function withSigning(work: (attempt: SendApproval) => Promise<void>, attem
     passwordError.value = '';
     authorizedSend = attempt;
     txCbor.value = attempt.cbor;
-    try { await work(attempt); }
+    try {
+      const allowed = depositsAllow(attempt);
+      if (allowed !== true && !(await allowed)) return;
+      await work(attempt);
+    }
     catch (error) {
       if (attempt.current() && !(error instanceof StaleApprovalError)) {
         passwordError.value = getErrorMessage(error, 'Transaction failed') || 'Transaction failed';
@@ -834,7 +877,7 @@ const hasContacts = computed(() => contactsList.value.length > 0);
 
 const isAddressValid = computed(() => {
   const addr = paymentAddress.value || address.value.trim();
-  if (!addr) return false;
+  if (!addr || depositBlock.value) return false;
   if (handleLoading.value) return false;
   if (address.value.startsWith('$') && !handleResolved.value) return false;
   const rule = rules.recipientRules(loggedWallet.value?.chain, loggedWallet.value?.network);
@@ -1347,6 +1390,8 @@ async function signKeystone() {
   const attempt = captureSend();
   if (!attempt) return;
   passwordError.value = '';
+  const allowed = depositsAllow(attempt);
+  if (allowed !== true && !(await allowed)) return;
   try {
     const signRequestResponse: KeystoneSignRequestResponse = await awaitFreshApproval(() => createKeystoneSignRequest(
       Serialization.Transaction.fromCbor(HexBlob(attempt.cbor)), attempt.wallet,
@@ -1430,6 +1475,8 @@ function editStep(target: number) {
 async function goToStep(target: number) {
   if (submitting.value || buildingTx.value) return;
   if (target === 2 && !isAddressValid.value) return;
+  // A fresh read of the vaults on every step forward: the address may have changed since the last answer.
+  if (target > step.value && deposits.mayBlock([paymentAddress.value || address.value.trim()]) && await deposits.check()) return;
   if (target === 3) {
     if (!await buildTransaction()) return;
   }

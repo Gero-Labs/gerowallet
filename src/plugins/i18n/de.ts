@@ -4186,6 +4186,8 @@ export default {
   'gerovault.detail.funding.CANDIDATE': 'Nehmen Sie den Tresor zuerst an.',
   'gerovault.detail.funding.NO_MANIFEST': 'Jeder Mitunterzeichner muss verifiziert sein, bevor dieses Wallet Gelder an den Tresor sendet.',
   'gerovault.detail.funding.NOT_VERIFIED': 'Jeder Mitunterzeichner muss auf diesem Gerät verifiziert sein, bevor dieses Wallet Gelder an den Tresor sendet.',
+  'gerovault.sendGuard.blocked': 'Einzahlungen auf {name} sind auf diesem Gerät gesperrt, bis jeder Mitunterzeichner verifiziert ist und jeder Eigentümer ein Gerät verknüpft hat.',
+  'gerovault.sendGuard.unavailable': 'Die Tresore dieses Wallets konnten nicht gelesen werden, daher ist das Senden an eine Skriptadresse pausiert. Versuchen Sie es gleich erneut.',
   'gerovault.detail.address.title': 'Tresoradresse',
   'gerovault.detail.address.copy': 'Tresoradresse kopieren',
   'gerovault.detail.address.notOpen': 'Senden Sie hierhin keine Mittel, bevor Einzahlungen geöffnet sind.',

@@ -3929,6 +3929,8 @@ export default {
   'gerovault.detail.funding.CANDIDATE': 'Accept the vault first.',
   'gerovault.detail.funding.NO_MANIFEST': 'Every cosigner must be verified before this wallet sends funds to the vault.',
   'gerovault.detail.funding.NOT_VERIFIED': 'Every cosigner must be verified on this device before this wallet sends funds to the vault.',
+  'gerovault.sendGuard.blocked': 'Deposits to {name} are off on this device until every cosigner is verified and every owner has linked a device.',
+  'gerovault.sendGuard.unavailable': "This wallet's vaults could not be read, so sending to a script address is paused. Try again in a moment.",
   'gerovault.detail.address.title': 'Vault address',
   'gerovault.detail.address.copy': 'Copy the vault address',
   'gerovault.detail.address.notOpen': 'Don\'t send funds here until deposits open.',
