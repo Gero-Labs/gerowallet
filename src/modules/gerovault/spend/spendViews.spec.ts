@@ -248,7 +248,8 @@ describe('GeroVault spend screens', () => {
     await spend.get('[data-test="recipient-ada"] input').setValue('5');
     await spend.get('[data-test="spend-form"] form').trigger('submit');
     await settle();
-    expect(spend.get('[data-test="recipient"]').text()).toContain('full address on the vault');
+    // The recipient field refuses it as soon as it is entered (GV-99), and the form builds nothing.
+    expect(spend.get('[data-test="recipient"]').text()).toContain('This is not a Cardano address the vault can pay.');
     expect(reader.txCbor).not.toHaveBeenCalled();
   });
 });

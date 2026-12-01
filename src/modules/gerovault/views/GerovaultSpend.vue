@@ -44,16 +44,15 @@
         <form class="gerovault-spend__form" novalidate @submit.prevent="build()">
           <fieldset v-for="(recipient, i) in recipients" :key="recipient.id" class="gerovault-spend__recipient" data-test="recipient">
             <legend class="t-label">{{ $t('gerovault.spend.recipient', { n: i + 1 }) }}</legend>
-            <v-text-field
-              v-model="recipient.address"
-              :label="$t('gerovault.spend.recipientAddress')"
-              :error-messages="fieldErrors[`${recipient.id}.address`]"
-              variant="outlined"
-              density="compact"
-              spellcheck="false"
-              autocomplete="off"
-              hide-details="auto"
-              data-test="recipient-address"
+            <VaultRecipientField
+              :model-value="recipient.recipient"
+              :context="recipientContext"
+              :mainnet="ready.context.network === 'mainnet'"
+              :contacts="contacts"
+              :vaults="otherVaults"
+              :error="fieldErrors[`${recipient.id}.address`]"
+              @update:model-value="setRecipient(recipient, $event)"
+              @save-contact="saveContact"
             />
             <v-text-field
               v-model="recipient.ada"
@@ -182,7 +181,12 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute, useRouter } from 'vue-router';
-import type { Cardano } from '@cardano-sdk/core';
+import { Cardano } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
+import { addOrUpdateContact } from '@/db/wallet-db';
+import { walletStore } from '@/stores/walletStore';
+import VaultRecipientField from '@/modules/gerovault/spend/recipient/VaultRecipientField.vue';
+import { checkRecipient, type ContactRecord, type RecipientContext, type RecipientValue } from '@/modules/gerovault/spend/recipient/recipientModel';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
@@ -217,7 +221,8 @@ import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
 defineOptions({ name: 'GerovaultSpend' });
 
 interface TokenDraft { id: number; unit: string; quantity: string }
-interface RecipientDraft { id: number; address: string; ada: string; tokens: TokenDraft[] }
+/** `address` is the picked recipient's address, '' until one is picked (GV-99). */
+interface RecipientDraft { id: number; recipient: RecipientValue; address: string; ada: string; tokens: TokenDraft[] }
 
 const route = useRoute();
 const router = useRouter();
@@ -234,7 +239,7 @@ const describe = (error: unknown) => errorText(error, t);
 
 // 1. Propose
 let nextId = 1;
-const newRecipient = (): RecipientDraft => ({ id: nextId++, address: '', ada: '', tokens: [] });
+const newRecipient = (): RecipientDraft => ({ id: nextId++, recipient: { entry: '', choice: null }, address: '', ada: '', tokens: [] });
 const recipients = reactive<RecipientDraft[]>([newRecipient()]);
 const fieldErrors = ref<Record<string, string>>({});
 const buildError = ref<string | null>(null);
@@ -253,6 +258,46 @@ const tokenItems = computed(() => balance.value.tokens.map(token => ({
   title: `${tokenName(token) || t('gerovault.spend.tokenNameless')} (${token.policyId.slice(0, 8)})`,
   value: `${token.policyId}${token.assetNameHex}`,
 })));
+
+// Recipients (GV-99): contacts, the owner's other vaults, $handles and pasted addresses.
+const contacts = computed(() => (walletStore.contacts ?? {}) as Readonly<Record<string, ContactRecord>>);
+const recipientContext = computed<RecipientContext>(() => ({
+  networkId: ready.value?.context.networkId ?? 0,
+  paymentScriptHash: ready.value?.context.paymentScriptHash ?? '',
+  knownVaults: ready.value?.knownVaults ?? [],
+}));
+const otherVaults = computed(() => (ready.value?.knownVaults ?? []).flatMap(vault => {
+  try {
+    const address = Cardano.Address.fromBytes(HexBlob(vault.baseAddressHex)).toBech32();
+    return [{ vaultId: vault.vaultId, name: vault.name !== undefined ? displayLabel(vault.name) : t('gerovault.recipient.yourVault'), address }];
+  } catch {
+    return [];
+  }
+}));
+
+function setRecipient(draft: RecipientDraft, value: RecipientValue): void {
+  draft.recipient = value;
+  draft.address = value.choice?.address ?? '';
+  delete fieldErrors.value[`${draft.id}.address`];
+}
+
+/** A rebuilt proposal's address, picked again as a pasted address (it was checked when first proposed). */
+function rebuiltRecipient(address: string): RecipientValue {
+  const context = recipientContext.value;
+  try {
+    return { entry: address, choice: checkRecipient(address, context, { kind: 'address' }) };
+  } catch {
+    return { entry: address, choice: null };
+  }
+}
+
+/** Saved for this wallet, as the wallet's own Send saves a contact. */
+async function saveContact(contact: ContactRecord): Promise<void> {
+  const walletRecord = walletStore.loggedWallet as { id?: number } | null;
+  if (typeof walletRecord?.id !== 'number') return;
+  walletStore.contacts = { ...(walletStore.contacts ?? {}), [contact.address]: contact };
+  await addOrUpdateContact(walletRecord.id, contact);
+}
 
 function addRecipient(): void {
   recipients.push(newRecipient());
@@ -290,10 +335,14 @@ function readForm(): SpendRecipient[] | null {
     let address = '';
     let lovelace = 0n;
     const assets = new Map<Cardano.AssetId, bigint>();
-    try {
-      address = readRecipientAddress(draft.address, context);
-    } catch (error) {
-      errors[`${draft.id}.address`] = describe(error);
+    if (!draft.recipient.choice) {
+      errors[`${draft.id}.address`] = t(draft.recipient.entry.trim() === '' ? 'gerovault.recipient.error.missing' : 'gerovault.recipient.error.notPicked');
+    } else {
+      try {
+        address = readRecipientAddress(draft.recipient.choice.address, context);
+      } catch (error) {
+        errors[`${draft.id}.address`] = describe(error);
+      }
     }
     try {
       lovelace = draft.ada.trim() === '' && draft.tokens.length > 0 ? 0n : parseAdaAmount(draft.ada);
@@ -447,6 +496,7 @@ const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo
 function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string): void {
   recipients.splice(0, recipients.length, ...drafts.map(draft => ({
     id: nextId++,
+    recipient: rebuiltRecipient(draft.address),
     address: draft.address,
     ada: draft.ada,
     tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity })),
@@ -480,7 +530,7 @@ async function prefillFromProposal(): Promise<void> {
     if (!drafts) return;
     // Only a form nobody typed into is filled by itself (the read above takes a moment, and the
     // form is usable meanwhile); otherwise the earlier proposal is offered and the owner decides.
-    if (isUntouchedForm(recipients) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo);
+    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo);
     else rebuildOffer.value = { from, drafts, memo: old.memo };
   } catch {
     // The form stays empty: the proposal is not on this device, or no longer reads.

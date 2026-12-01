@@ -394,7 +394,8 @@ describe('GeroVault proposals, two owners on two devices', () => {
     // New proposal, filled in from the old one.
     expect(tab.router.currentRoute.value.name).toBe(GEROVAULT_SPEND_ROUTE);
     expect(tab.wrapper.find('[data-test="rebuild-note"]').exists()).toBe(true);
-    expect((tab.wrapper.get('[data-test="recipient-address"] input').element as HTMLInputElement).value).toBe(payeeAddress());
+    // Filled in as a picked recipient: the address in full (GV-99).
+    expect(tab.wrapper.get('[data-test="recipient-chosen"] [data-test="chunked-address"]').attributes('aria-label')).toBe(payeeAddress());
     expect((tab.wrapper.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('25');
     expect(tab.wrapper.findAll('[data-test="recipient"]')).toHaveLength(1);
     // Nothing was signed or sent by opening it.
@@ -450,7 +451,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(wrapper.find('[data-test="rebuild-offer"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="rebuild-note"]').exists()).toBe(true);
     expect((wrapper.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('25');
-    expect((wrapper.get('[data-test="recipient-address"] input').element as HTMLInputElement).value).toBe(payeeAddress());
+    expect(wrapper.get('[data-test="recipient-chosen"] [data-test="chunked-address"]').attributes('aria-label')).toBe(payeeAddress());
   });
 
   it('turns an open proposal to Confirmed once a new block holds the transaction, without a reload', async () => {
