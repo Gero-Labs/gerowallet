@@ -223,7 +223,7 @@
  * the aside, what needs attention, how a vault votes, and its governance proposals still waiting
  * for signatures. Every action is a proposal the owners sign, made and signed in place.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onActivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import governanceApi from '@/api/governance-api';
 import type { GovProposal } from '@/api/governance.types';
@@ -288,10 +288,14 @@ const shortId = (id: string): string => `${id.slice(0, 10)}…${id.slice(-6)}`;
 const account = ref<VaultStakeAccount | null>(null);
 const accountState = ref<'loading' | 'ready' | 'error'>('loading');
 const stakeLovelace = ref(0n);
-async function readAccount(): Promise<void> {
+/** When the stake account was last read (ms): a kept-alive tab reads it again once it is a minute old. */
+let accountReadAt = 0;
+/** `quiet`: keep showing what was read while it is read again (no skeleton). */
+async function readAccount(quiet = false): Promise<void> {
   const current = ready.value;
   if (!current) return;
-  accountState.value = 'loading';
+  accountReadAt = Date.now();
+  if (!quiet || !account.value) accountState.value = 'loading';
   try {
     const source = props.accountSource ?? walletStakeAccountSource(wallet.value as { chain: string; network: string });
     account.value = await readVaultStakeAccount(vaultRewardAccount(current.context), source);
@@ -487,6 +491,11 @@ const payoutOpen = ref(false);
 function openBecomeDRep(update = false): void {
   void router.push({ name: 'governanceRegister', query: { vault: props.vaultId, ...(update ? { update: '1' } : {}) } });
 }
+
+// Kept alive between tabs (GerovaultTabPanel): shown again after a minute, the account is read again quietly.
+onActivated(() => {
+  if (accountReadAt && Date.now() - accountReadAt >= 60_000) void readAccount(true);
+});
 </script>
 
 <style scoped lang="scss">

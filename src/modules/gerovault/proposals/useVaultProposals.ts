@@ -5,7 +5,7 @@
  * record of the vault and what the chain reader says; a row's "what leaves" comes from reviewing
  * its bundle exactly as a bundle file is reviewed.
  */
-import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, getCurrentInstance, getCurrentScope, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
@@ -208,11 +208,26 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   watch([options.walletId, () => options.record.value?.vaultId, () => options.record.value?.manifest?.hash], () => { void load(); }, { immediate: true });
   useProposalPush(() => { void refresh(); });
 
+  // A kept-alive tab (GerovaultTabPanel): hidden, it neither polls nor asks the chain; a push still
+  // refreshes it. Shown again, one quiet refresh, without the loading state.
+  let hidden = false;
+  if (getCurrentInstance()) {
+    onDeactivated(() => { hidden = true; });
+    onActivated(() => {
+      if (!hidden) return;
+      hidden = false;
+      nowMs.value = now();
+      void refresh();
+      if (listing.value) void lookUpConfirmed(listing.value.proposals, generation);
+    });
+  }
+
   if (options.timers !== false) {
     const uploading = computed(() => (listing.value?.proposals ?? []).some(p => p.unsent > 0));
     let last = now();
     let lastChainCheck = now();
     const timer = setInterval(() => {
+      if (hidden) return;
       nowMs.value = now();
       // Sent and not seen on chain yet: ask the chain again every 15 seconds, apart from the room's pace.
       if (listing.value && rows.value.some(r => r.state === 'submitted') && now() - lastChainCheck >= SUBMITTED_CHAIN_POLL_MS) {
@@ -232,7 +247,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   const chainTick = useVaultChainTick();
   let settle: ReturnType<typeof setTimeout> | undefined;
   watch(chainTick, (next, previous) => {
-    if (!next || next === previous || previous === undefined) return;
+    if (!next || next === previous || previous === undefined || hidden) return;
     clearTimeout(settle);
     settle = setTimeout(() => {
       settle = undefined;
