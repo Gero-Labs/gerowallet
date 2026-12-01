@@ -5,7 +5,7 @@
  * the claimant too.
  *
  * It is the close-out's sweep (`closeout/sweep.ts`) on the backup path: each transaction starts at
- * the current slot, which is at or after the date's slot as the script requires, and is signed by
+ * the date's slot, as the script requires, and is signed by
  * the backup threshold of backup holders. A vault with more UTxOs than one transaction holds is
  * claimed in several; the one that ends staking is the last.
  *
@@ -74,10 +74,11 @@ export async function planClaim(input: ClaimInput): Promise<ClaimPlan> {
     protocolParameters: input.protocolParameters,
     currentSlot: input.currentSlot,
     txCbor: input.txCbor,
-    // Valid from now: at or after the date's slot, and never older than a transaction's window.
-    invalidBefore: input.currentSlot,
+    // Valid from the date's slot itself, the earliest the script allows. Not from the clock: the
+    // ledger's tip runs seconds behind it, and a start past the tip is refused (seen on preprod).
+    invalidBefore: after,
     ...(stake?.registered ? { endStaking: { depositLovelace: stake.depositLovelace, rewardsLovelace: stake.rewardsLovelace } } : {}),
   });
   if (plan.ok !== true) return { ok: false, reason: plan.reason, ...(plan.error !== undefined ? { error: plan.error } : {}) };
-  return { ok: true, batches: plan.batches, invalidBefore: input.currentSlot, endsStaking: plan.batches.some(b => b.endsStaking) };
+  return { ok: true, batches: plan.batches, invalidBefore: after, endsStaking: plan.batches.some(b => b.endsStaking) };
 }
