@@ -196,7 +196,8 @@ const codeOf = (error: unknown): string | undefined => (error instanceof VaultSp
 
 /**
  * Plans the close-out sweeps of the vault's UTxOs: batches filled in order of size (largest first, so
- * the many small ones share the later batches), each grown while it stays within the batch limits.
+ * the many small ones share the later batches), each grown while it stays within the batch limits
+ * with room left for what the last batch alone carries.
  */
 export async function planSweep(input: SweepPlanInput): Promise<SweepPlan> {
   const all = vaultUtxos(input.utxos, input.context);
@@ -228,7 +229,9 @@ export async function planSweep(input: SweepPlanInput): Promise<SweepPlan> {
       const next = [...current, utxo];
       let fits = true;
       try {
-        fits = withinBatchLimits(build(next), input.protocolParameters);
+        // Sized as the last batch: ending staking, or the output returned to the vault, goes on
+        // whichever batch ends up last, and must not push it over the limits.
+        fits = withinBatchLimits(build(next, input.endStaking, keepLovelace), input.protocolParameters);
       } catch (error) {
         // A batch of dust may not cover its own fee yet: add more before judging it.
         if (codeOf(error) !== 'INSUFFICIENT_FUNDS') fits = false;

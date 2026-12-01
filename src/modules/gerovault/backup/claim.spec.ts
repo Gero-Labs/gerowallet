@@ -76,15 +76,15 @@ describe('planning a claim', () => {
     expect(await planClaim({ ...base, context: owner, destination: payeeAddress(), currentSlot: NOW_SLOT })).toMatchObject({ ok: false, reason: 'not_backup_holder' });
   });
 
-  it('sweeps every UTxO to the claimant, valid from now (after the date), and ends staking in the last transaction', async () => {
+  it('sweeps every UTxO to the claimant, valid from the date’s slot (never from the clock, which the ledger trails), and ends staking in the last transaction', async () => {
     const { plan } = await claimOf({ registered: true });
     if (plan.ok !== true) throw new Error(plan.reason);
-    expect(plan.invalidBefore).toBe(NOW_SLOT);
+    expect(plan.invalidBefore).toBe(AFTER);
     expect(plan.endsStaking).toBe(true);
     const last = plan.batches[plan.batches.length - 1];
     expect(last.endsStaking).toBe(true);
     const body = Serialization.TransactionBody.fromCbor(HexBlob(last.built.bodyCbor)).toCore();
-    expect(Number(body.validityInterval?.invalidBefore)).toBe(NOW_SLOT);
+    expect(Number(body.validityInterval?.invalidBefore)).toBe(AFTER);
     expect(body.certificates?.map(c => c.__typename)).toEqual([Cardano.CertificateType.Unregistration]);
     expect(body.withdrawals?.[0].quantity).toBe(5_000_000n);
     expect(body.outputs).toHaveLength(1);

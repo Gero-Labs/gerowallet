@@ -92,6 +92,27 @@ describe('a close-out sweep', () => {
     }
   }, 60_000);
 
+  it('leaves room in every batch for what only the last one carries: ending staking, or the 2 ADA returned', async () => {
+    // Batches are filled to the limit; ending staking (a certificate, a withdrawal, the stake script and
+    // witness) or the output returned to the vault is added to the last one only. Sized without it, a
+    // full last batch went over and the whole close-out (and a backup claim) failed as `fee`.
+    const funding = fundingTransaction(Array.from({ length: 10 }, (_, i) => lovelaceOutput(context.baseAddress, 20_000_000n + BigInt(i))), 9);
+    const { reader } = testReader([funding]);
+    // From the smallest limit one UTxO with staking ended fits in, to one that takes all ten at once.
+    const one = buildVaultSweep({ context, utxos: [funding.utxos[0]], destination: payeeAddress(), protocolParameters: TEST_PARAMS, currentSlot: SLOT, endStaking: { depositLovelace: 2_000_000n, rewardsLovelace: 7_000_000n } });
+    const smallest = Math.ceil(one.txSize / SWEEP_LIMIT_SHARE) + 1;
+    for (let maxTxSize = smallest; maxTxSize <= smallest + 600; maxTxSize += 10) {
+      const params = { ...TEST_PARAMS, maxTxSize };
+      const base = { context, utxos: funding.utxos, destination: payeeAddress(), protocolParameters: params, currentSlot: SLOT, txCbor: reader.txCbor };
+      for (const extra of [{ endStaking: { depositLovelace: 2_000_000n, rewardsLovelace: 7_000_000n } }, { keepForStaking: true }]) {
+        const plan = await planSweep({ ...base, ...extra });
+        if (plan.ok === false) throw new Error(`${maxTxSize} ${Object.keys(extra)[0]}: ${plan.reason}`);
+        expect(plan.batches.at(-1)?.endsStaking).toBe('endStaking' in extra);
+        for (const batch of plan.batches) expect(withinBatchLimits(batch.built, params)).toBe(true);
+      }
+    }
+  }, 60_000);
+
   it('keeps the smallest UTxO without tokens for ending staking, and sweeps the rest', async () => {
     const funding = fundingTransaction([
       lovelaceOutput(context.baseAddress, 1_000_000n, new Map([[token(3), 1n]])),
