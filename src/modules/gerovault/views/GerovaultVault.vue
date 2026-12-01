@@ -32,17 +32,9 @@
       </div>
     </header>
 
-    <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
-         it: the title, the chips and the buttons stay exactly where they are when Details turns on.
-         It is shown under the banner that follows it here. -->
-    <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
-      {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
-    </p>
-
     <!-- The vault as this device shows it (its look, `look/lookRules.ts`): banner, picture, name and
          description, with the balance beside them. A look is a label: the address panel below and
-         every approval sheet still show the vault's address in full. Drawn above the id line (the
-         `order` rules in the style block), so the Details layer adds its line under it. -->
+         every approval sheet still show the vault's address in full. -->
     <section v-if="record && facts" class="gerovault-vault__banner" data-test="vault-look-header">
       <VaultLookBanner :look="record.look" />
       <GButton
@@ -90,6 +82,12 @@
         </div>
       </div>
     </section>
+
+    <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
+         it: the title, the chips and the buttons stay exactly where they are when Details turns on. -->
+    <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
+      {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
+    </p>
 
     <div v-if="state === 'loading'" class="g-skeleton gerovault-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>
     <section v-else-if="state === 'noWallet'" class="glass-panel">
@@ -401,8 +399,6 @@ async function accept(): Promise<void> {
   padding: var(--g-s-4);
 }
 .gerovault-vault__header {
-  /* The header, the banner and the id line keep this order on screen whatever their order in the markup. */
-  order: -3;
   display: flex;
   align-items: flex-end;
   /* Nothing in this row changes size with the Details layer, so nothing in it ever moves. */
@@ -431,7 +427,6 @@ async function accept(): Promise<void> {
 }
 /* The banner band. Its layer comes first in the markup, so the button and the panel paint over it. */
 .gerovault-vault__banner {
-  order: -2;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -490,7 +485,6 @@ async function accept(): Promise<void> {
   height: var(--g-s-6);
 }
 .gerovault-vault__id {
-  order: -1;
   margin: 0;
   color: var(--g-text-3);
   overflow-wrap: anywhere;
