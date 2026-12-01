@@ -97,7 +97,7 @@ export interface NotifyPushDeps {
   vaultInvite?: (t: string, setupId: string) => Promise<VaultPushLookup | null>;
   /**
    * Pull the room a `vault_proposal` push names (`roomId`, `seq`) and say what changed. Absent,
-   * failing or null: the generic line ("A vault has a new proposal").
+   * failing or null: the generic line ("A vault has a new signing request").
    */
   vaultProposal?: (roomId: string, seq: number) => Promise<VaultProposalPushLookup | null>;
   iconUrl: string;

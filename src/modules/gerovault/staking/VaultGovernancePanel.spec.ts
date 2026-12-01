@@ -202,7 +202,7 @@ describe('the vault Governance tab', () => {
       expect.stringContaining('Late one'),
     ]);
     expect(rows.map(r => r.get('[data-test="vault-drep-vote-state"]').text())).toEqual([
-      'Proposed: Yes · 0 of 2',
+      'Requested: Yes · 0 of 2',
       'The vault voted No',
       "The vault hasn't voted",
     ]);

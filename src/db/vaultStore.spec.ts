@@ -15,6 +15,7 @@ import { signedBinding, vectorFixture, type TestParticipant } from '@/shared/ger
 import type { VaultCandidateInput } from '@/modules/gerovault/contracts';
 import { clearDbCache } from './wallet-db';
 import { VaultStoreError, vaultStore } from './vaultStore';
+import { bannerImage, picture, pngBytes, webpBytes } from '@/modules/gerovault/look/__fixtures__/webp';
 
 let people: TestParticipant[];
 let vault: VaultScripts;
@@ -351,5 +352,94 @@ describe('vault store', () => {
     }
     updated = await vaultStore.update(wallet, id, { closeOut: null });
     expect(updated.closeOut).toBeUndefined();
+  });
+
+  describe('a vault\u2019s look on this device', () => {
+    async function acceptedVault(): Promise<number> {
+      const wallet = walletId();
+      await vaultStore.addCandidate(wallet, candidate());
+      await vaultStore.accept(wallet, id);
+      return wallet;
+    }
+
+    it('keeps a picture, a banner and a description in the vault\u2019s own row, and reads them back', async () => {
+      const wallet = await acceptedVault();
+      const look = { banner: { image: bannerImage(2048) }, picture: picture(1024), description: 'School fees and the house fund.' };
+      const updated = await vaultStore.update(wallet, id, { look });
+      expect(updated.look).toEqual(look);
+      // Its own copy of the bytes: changing what was passed in changes nothing stored.
+      look.picture.bytes.fill(0);
+      clearDbCache(wallet);
+      const read = await vaultStore.get(wallet, id);
+      expect(read!.look!.picture!.bytes).toEqual(picture(1024).bytes);
+      expect(read!.look!.picture!.bytes).toBeInstanceOf(Uint8Array);
+      expect(read!.look!.banner).toEqual({ image: bannerImage(2048) });
+      expect(read!.look!.description).toBe('School fees and the house fund.');
+      // Nothing else of the vault moved.
+      expect(read!.name).toBe('Treasury');
+      expect(read!.status).toBe('accepted');
+    });
+
+    it('takes each preset, and replaces the whole look', async () => {
+      const wallet = await acceptedVault();
+      for (const preset of ['lagoon', 'deepsea', 'aurora', 'ember', 'slate', 'graphite'] as const) {
+        expect((await vaultStore.update(wallet, id, { look: { banner: { preset }, description: 'Ops' } })).look).toEqual({ banner: { preset }, description: 'Ops' });
+      }
+      expect((await vaultStore.update(wallet, id, { look: { picture: picture() } })).look).toEqual({ picture: picture() });
+    });
+
+    it('goes back to the default look with null, or with a look that says nothing', async () => {
+      const wallet = await acceptedVault();
+      await vaultStore.update(wallet, id, { look: { banner: { preset: 'ember' } } });
+      const cleared = await vaultStore.update(wallet, id, { look: null });
+      expect(cleared.look).toBeUndefined();
+      expect('look' in (await vaultStore.get(wallet, id))!).toBe(false);
+      await vaultStore.update(wallet, id, { look: { banner: { preset: 'ember' } } });
+      expect((await vaultStore.update(wallet, id, { look: {} })).look).toBeUndefined();
+      // Another patch leaves the look alone.
+      await vaultStore.update(wallet, id, { look: { description: 'Kept' } });
+      expect((await vaultStore.update(wallet, id, { name: 'Renamed' })).look).toEqual({ description: 'Kept' });
+    });
+
+    it('refuses anything but a clean description, a known preset and WebP images of the exact size', async () => {
+      const wallet = await acceptedVault();
+      const refused: unknown[] = [
+        { description: 'a'.repeat(161) },
+        { description: 'two\nlines' },
+        { description: 'over\u202Eride' },
+        { description: ' padded ' },
+        { description: '' },
+        { description: 7 },
+        { banner: { preset: 'sunset' } },
+        { banner: { preset: 'ember', image: bannerImage() } },
+        { banner: 'ember' },
+        { banner: { image: picture() } },
+        { banner: { image: { ...bannerImage(), bytes: webpBytes(1200, 400, 256 * 1024 + 2) } } },
+        { picture: bannerImage() },
+        { picture: { ...picture(), bytes: pngBytes(256, 256) } },
+        { picture: { ...picture(), type: 'image/svg+xml', bytes: new TextEncoder().encode('<svg/>') } },
+        { picture: { ...picture(), bytes: webpBytes(256, 256, 64 * 1024 + 2) } },
+        { picture: { ...picture(), bytes: webpBytes(512, 512) } },
+        { picture: { ...picture(), bytes: webpBytes(256, 256, 64, { animated: true }) } },
+        { picture: { ...picture(), bytes: Array.from(picture().bytes) } },
+        { picture: 'data:image/webp;base64,AAAA' },
+        { url: 'https://example.com/a.webp' },
+        'lagoon',
+      ];
+      for (const look of refused) {
+        expect(await refusal(vaultStore.update(wallet, id, { look } as never)), JSON.stringify(look).slice(0, 80)).toBe('INVALID_INPUT');
+      }
+      expect((await vaultStore.get(wallet, id))!.look).toBeUndefined();
+    });
+
+    it('is for accepted vaults only, and goes when the vault is removed', async () => {
+      const wallet = walletId();
+      await vaultStore.addCandidate(wallet, candidate());
+      expect(await refusal(vaultStore.update(wallet, id, { look: { banner: { preset: 'ember' } } }))).toBe('INVALID_INPUT');
+      await vaultStore.accept(wallet, id);
+      await vaultStore.update(wallet, id, { look: { banner: { preset: 'ember' }, picture: picture() } });
+      const tombstone = await vaultStore.remove(wallet, id);
+      expect('look' in tombstone).toBe(false);
+    });
   });
 });

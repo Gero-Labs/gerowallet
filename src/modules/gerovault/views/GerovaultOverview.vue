@@ -40,7 +40,8 @@
     </section>
 
     <template v-else>
-      <ul v-if="accepted.length > 0" class="gerovault-page__list" data-test="overview-accepted">
+      <!-- Accepted vaults: a card each, on its banner (the vault's look on this device). -->
+      <ul v-if="accepted.length > 0" class="gerovault-page__list gerovault-page__list--cards" data-test="overview-accepted">
         <li v-for="vault in accepted" :key="vault.vaultId">
           <VaultListCard :record="vault" :wallet-network="walletNetwork" :details-visible="detailsVisible" />
         </li>
@@ -172,6 +173,16 @@ function onSaved(): void {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
+}
+.gerovault-page__list--cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--g-s-4);
+}
+@media (max-width: 900px) {
+  .gerovault-page__list--cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .gerovault-page__candidates {
   display: flex;

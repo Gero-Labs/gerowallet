@@ -63,3 +63,12 @@ export function displayLabel(label: unknown): string {
   const escaped = text.replace(ESCAPED, c => `[U+${(c.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, '0')}]`);
   return `${ISOLATE_START}${escaped}${ISOLATE_END}`;
 }
+
+/**
+ * `text` without the code points the write rule refuses (control, format, bidirectional overrides,
+ * fillers, blank-looking). For free text that is cleaned instead of refused, such as a vault's
+ * description; a label itself goes through `writeLabel`.
+ */
+export function withoutRefusedCharacters(text: string): string {
+  return text.replace(new RegExp(REFUSED.source, 'gu'), '');
+}
