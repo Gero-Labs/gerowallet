@@ -40,6 +40,22 @@
     @retry="view.chain.refresh()"
     @more="view.chain.loadMoreHistory()"
     @open="openHistoryRow"
+    @export="exportOpen = true"
+  />
+  <VaultExportDialog
+    v-if="exportOpen && record && view"
+    :is-open="exportOpen"
+    :vault-id="record.vaultId"
+    :vault-name="record.name"
+    :network="record.network"
+    :history="view.chain.history.value"
+    :entries="view.ledger.entries.value"
+    :proposals="view.proposalsByTx.value"
+    :more="view.chain.historyMore.value"
+    :load-all="loadAllHistory"
+    :owner-name="ownerName"
+    :tip-height="tipHeight"
+    @close="exportOpen = false"
   />
 
   <!-- Settings (GV-35): names, notifications, the recovery package, when a payment counts. -->
@@ -82,6 +98,8 @@ import type { VaultRecord } from '@/modules/gerovault/contracts';
 import type { HistoryNames } from '@/modules/gerovault/history/historyDisplay';
 import { vaultBaseAddress } from '@/modules/gerovault/spend/vaultSpendContext';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
+import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue';
+import { networkStore } from '@/stores/networkStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
 import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
 import VaultSettingsTab from '@/modules/gerovault/settings/VaultSettingsTab.vue';
@@ -151,6 +169,22 @@ function ownerName(credential: string): string {
   const own = ownLabelOf(record.value);
   const name = participantName(participant.self && participant.label === undefined && own !== undefined ? { label: own } : participant, fallback);
   return participant.self ? t('gerovault.spend.signers.you', { name }) : name;
+}
+
+// The ledger export (GV-45): every page of the history is read first, and every transaction on it.
+const exportOpen = ref(false);
+const tipHeight = computed(() => {
+  const n = (networkStore.tip as { blockNo?: unknown } | null)?.blockNo;
+  return typeof n === 'number' && Number.isSafeInteger(n) ? n : null;
+});
+const EXPORT_MAX_PAGES = 50;
+const EXPORT_READ_WAIT_MS = 30_000;
+async function loadAllHistory(): Promise<void> {
+  const v = view;
+  if (!v) return;
+  for (let page = 0; page < EXPORT_MAX_PAGES && v.chain.historyMore.value; page++) await v.chain.loadMoreHistory();
+  const until = Date.now() + EXPORT_READ_WAIT_MS;
+  while (v.ledger.reading.value.size > 0 && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 250));
 }
 
 /** The transaction whose details are open, as the route names it (`?tx=`): the Last activity tile and a proposal link here. */
