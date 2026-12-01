@@ -20,95 +20,147 @@
     </section>
 
     <template v-else-if="ready">
-      <!-- 1. Propose: recipients and amounts. -->
-      <section v-if="phase === 'form'" class="glass-panel gerovault-spend__panel" data-test="spend-form">
-        <div class="gerovault-spend__balance">
-          <span class="t-label">{{ $t('gerovault.spend.balance') }}</span>
-          <ErrorState v-if="utxoError" :message="$t('gerovault.spend.error.utxos')" retryable @retry="loadUtxos()" />
-          <template v-else-if="utxos">
-            <VaultValue :value="balance" :details="detailsVisible" />
-            <p class="t-caption gerovault-spend__hint">{{ $t('gerovault.spend.balanceNote') }}</p>
-          </template>
-          <v-progress-linear v-else indeterminate color="primary" :aria-label="$t('gerovault.spend.loading')" />
-        </div>
+      <!-- 1. Propose: recipients and what each gets (GV-99, GV-100), with the proposal so far beside it. -->
+      <div v-if="phase === 'form'" class="gerovault-spend__compose">
+        <section class="glass-panel gerovault-spend__panel gerovault-spend__main" data-test="spend-form">
+          <div class="gerovault-spend__balance">
+            <span class="t-label">{{ $t('gerovault.spend.balance') }}</span>
+            <ErrorState v-if="utxoError" :message="$t('gerovault.spend.error.utxos')" retryable @retry="loadUtxos()" />
+            <template v-else-if="utxos">
+              <VaultValue :value="balance" :details="detailsVisible" />
+              <p class="t-caption gerovault-spend__hint">{{ $t('gerovault.spend.balanceNote') }}</p>
+            </template>
+            <v-progress-linear v-else indeterminate color="primary" :aria-label="$t('gerovault.spend.loading')" />
+          </div>
 
-        <GNote v-if="rebuilt" icon="mdi-refresh" role="status" data-test="rebuild-note">{{ $t('gerovault.proposals.rebuild.note') }}</GNote>
-        <!-- A form somebody already typed into is not overwritten: the earlier proposal is offered, once. -->
-        <GNote v-else-if="rebuildOffer" icon="mdi-refresh" role="status" data-test="rebuild-offer">
-          {{ $t('gerovault.proposals.rebuild.offer') }}
-          <span class="gerovault-spend__offer">
-            <GButton tier="secondary" compact data-test="rebuild-offer-use" @click="useRebuildOffer()">{{ $t('gerovault.proposals.rebuild.use') }}</GButton>
-            <GButton tier="tertiary" compact data-test="rebuild-offer-keep" @click="dismissRebuildOffer()">{{ $t('gerovault.proposals.rebuild.keep') }}</GButton>
-          </span>
-        </GNote>
-        <form class="gerovault-spend__form" novalidate @submit.prevent="build()">
-          <fieldset v-for="(recipient, i) in recipients" :key="recipient.id" class="gerovault-spend__recipient" data-test="recipient">
-            <legend class="t-label">{{ $t('gerovault.spend.recipient', { n: i + 1 }) }}</legend>
-            <VaultRecipientField
-              :model-value="recipient.recipient"
-              :context="recipientContext"
-              :mainnet="ready.context.network === 'mainnet'"
-              :contacts="contacts"
-              :vaults="otherVaults"
-              :error="fieldErrors[`${recipient.id}.address`]"
-              @update:model-value="setRecipient(recipient, $event)"
-              @save-contact="saveContact"
-            />
-            <v-text-field
-              v-model="recipient.ada"
-              :label="$t('gerovault.spend.amountAda')"
-              :error-messages="fieldErrors[`${recipient.id}.ada`]"
-              variant="outlined"
-              density="compact"
-              inputmode="decimal"
-              autocomplete="off"
-              hide-details="auto"
-              data-test="recipient-ada"
-            />
-            <div v-for="token in recipient.tokens" :key="token.id" class="gerovault-spend__token">
-              <v-select
-                v-model="token.unit"
-                :items="tokenItems"
-                :label="$t('gerovault.spend.token')"
-                variant="outlined"
-                density="compact"
-                hide-details="auto"
-                attach
+          <GNote v-if="rebuilt" icon="mdi-refresh" role="status" data-test="rebuild-note">{{ $t('gerovault.proposals.rebuild.note') }}</GNote>
+          <!-- A form somebody already typed into is not overwritten: the earlier proposal is offered, once. -->
+          <GNote v-else-if="rebuildOffer" icon="mdi-refresh" role="status" data-test="rebuild-offer">
+            {{ $t('gerovault.proposals.rebuild.offer') }}
+            <span class="gerovault-spend__offer">
+              <GButton tier="secondary" compact data-test="rebuild-offer-use" @click="useRebuildOffer()">{{ $t('gerovault.proposals.rebuild.use') }}</GButton>
+              <GButton tier="tertiary" compact data-test="rebuild-offer-keep" @click="dismissRebuildOffer()">{{ $t('gerovault.proposals.rebuild.keep') }}</GButton>
+            </span>
+          </GNote>
+          <form class="gerovault-spend__form" novalidate @submit.prevent="build()">
+            <fieldset v-for="(recipient, i) in recipients" :key="recipient.id" class="gerovault-spend__recipient" data-test="recipient">
+              <legend class="t-label">{{ $t('gerovault.spend.recipient', { n: i + 1 }) }}</legend>
+              <VaultRecipientField
+                :model-value="recipient.recipient"
+                :context="recipientContext"
+                :mainnet="ready.context.network === 'mainnet'"
+                :contacts="contacts"
+                :vaults="otherVaults"
+                :error="fieldErrors[`${recipient.id}.address`]"
+                @update:model-value="setRecipient(recipient, $event)"
+                @save-contact="saveContact"
               />
               <v-text-field
-                v-model="token.quantity"
-                :label="$t('common.quantity')"
-                :error-messages="fieldErrors[`${recipient.id}.${token.id}`]"
+                v-model="recipient.ada"
+                :label="$t('gerovault.spend.amountAda')"
+                :hint="recipient.tokens.length > 0 ? $t('gerovault.send.adaWithTokens') : ''"
+                :persistent-hint="recipient.tokens.length > 0"
+                :error-messages="fieldErrors[`${recipient.id}.ada`]"
                 variant="outlined"
                 density="compact"
-                inputmode="numeric"
+                inputmode="decimal"
+                autocomplete="off"
                 hide-details="auto"
+                data-test="recipient-ada"
               />
-              <GButton tier="tertiary" compact :aria-label="$t('common.remove')" @click="removeToken(recipient, token.id)">
-                <v-icon size="small" aria-hidden="true">mdi-close</v-icon>
-              </GButton>
-            </div>
-            <div class="gerovault-spend__row-actions">
-              <GButton v-if="tokenItems.length > 0" tier="tertiary" compact @click="addToken(recipient)">
-                <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.spend.addToken') }}
-              </GButton>
-              <GButton v-if="recipients.length > 1" tier="tertiary" compact @click="removeRecipient(recipient.id)">
-                {{ $t('common.remove') }}
-              </GButton>
-            </div>
-          </fieldset>
+              <!-- Tokens and NFTs, one line each: amounts in display units, an NFT is one. -->
+              <ul v-if="recipient.tokens.length > 0" class="gerovault-spend__assets">
+                <li v-for="token in recipient.tokens" :key="token.id" class="gerovault-spend__asset" data-test="recipient-asset">
+                  <span class="gerovault-spend__asset-name">
+                    <VaultNftImage v-if="assetOf(token.unit).nft" :src="assetOf(token.unit).image" :alt="assetOf(token.unit).name" size="sm" />
+                    <VaultAssetIcon v-else :src="assetOf(token.unit).image" :label="assetOf(token.unit).ticker || assetOf(token.unit).name" />
+                    <span class="gerovault-spend__asset-text">
+                      <span class="t-body-sm gerovault-spend__strong gerovault-spend__ellipsis">{{ assetOf(token.unit).name }}</span>
+                      <span class="t-caption gerovault-spend__muted">
+                        {{ assetOf(token.unit).nft ? $t('gerovault.assets.nft') : $t('gerovault.picker.inVault', { amount: heldText(token) }) }}
+                        <template v-if="token.base"> · {{ $t('gerovault.send.baseUnits') }}</template>
+                      </span>
+                    </span>
+                  </span>
+                  <span v-if="assetOf(token.unit).nft" class="t-body-sm g-num gerovault-spend__fixed" data-test="recipient-asset-fixed">1</span>
+                  <v-text-field
+                    v-else
+                    v-model="token.quantity"
+                    :label="$t('common.quantity')"
+                    :suffix="token.base ? '' : assetOf(token.unit).ticker"
+                    :error-messages="fieldErrors[`${recipient.id}.${token.id}`]"
+                    variant="outlined"
+                    density="compact"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    hide-details="auto"
+                    data-test="recipient-asset-amount"
+                  />
+                  <span class="gerovault-spend__asset-actions">
+                    <GButton v-if="!assetOf(token.unit).nft" tier="tertiary" compact data-test="recipient-asset-max" @click="fillMax(recipient, token)">{{ $t('common.max') }}</GButton>
+                    <GButton tier="tertiary" compact :aria-label="$t('common.remove')" @click="removeToken(recipient, token.id)">
+                      <v-icon size="small" aria-hidden="true">mdi-close</v-icon>
+                    </GButton>
+                  </span>
+                </li>
+              </ul>
+              <div class="gerovault-spend__row-actions">
+                <GButton v-if="assetCount > 0" tier="secondary" compact data-test="recipient-add-assets" @click="pickerFor = recipient.id">
+                  <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.send.addAssets') }}
+                </GButton>
+                <GButton v-if="recipients.length > 1" tier="tertiary" compact @click="removeRecipient(recipient.id)">
+                  {{ $t('common.remove') }}
+                </GButton>
+              </div>
+            </fieldset>
 
-          <GButton tier="secondary" compact class="gerovault-spend__add" @click="addRecipient()">
-            <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.spend.addRecipient') }}
-          </GButton>
+            <GButton tier="secondary" compact class="gerovault-spend__add" @click="addRecipient()">
+              <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.spend.addRecipient') }}
+            </GButton>
 
-          <p class="t-caption gerovault-spend__hint">{{ $t('gerovault.spend.validity') }}</p>
-          <GNote v-if="buildError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="build-error">{{ buildError }}</GNote>
-          <GButton tier="primary" type="submit" :loading="building" :disabled="!utxos" data-test="build-button">
-            {{ $t('gerovault.spend.build') }}
-          </GButton>
-        </form>
-      </section>
+            <p class="t-caption gerovault-spend__hint">{{ $t('gerovault.spend.validity') }}</p>
+            <GNote v-if="buildError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="build-error">{{ buildError }}</GNote>
+            <GButton tier="primary" type="submit" :loading="building" :disabled="!utxos" data-test="build-button">
+              {{ $t('gerovault.spend.build') }}
+            </GButton>
+          </form>
+        </section>
+
+        <!-- The proposal so far: what leaves, what it is worth, what stays. Nothing leaves before the threshold signs. -->
+        <aside class="glass-panel gerovault-spend__panel gerovault-spend__summary" :aria-label="$t('gerovault.send.summary.title')" data-test="spend-summary">
+          <h2 class="t-label">{{ $t('gerovault.send.summary.title') }}</h2>
+          <div class="gerovault-spend__summary-row">
+            <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.leaves') }}</span>
+            <VaultAssetLines :value="summary.leaves" compact :ada-note="summary.minAdaPending ? $t('gerovault.send.summary.plusMin') : ''" />
+          </div>
+          <div v-if="summary.worthUsd !== null" class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
+            <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.worth') }}</span>
+            <span class="t-body-sm g-num gerovault-spend__strong" data-test="spend-summary-worth">{{ moneyText(summary.worthUsd, fiat) }}</span>
+          </div>
+          <div class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
+            <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.fee') }}</span>
+            <span class="t-body-sm gerovault-spend__strong">{{ $t('gerovault.send.summary.feeLater') }}</span>
+          </div>
+          <div class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
+            <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.stays') }}</span>
+            <span class="t-body-sm g-num gerovault-spend__strong" data-test="spend-summary-stays">{{ $t('gerovault.spend.ada', { amount: adaText(summary.staysLovelace) }) }}</span>
+          </div>
+          <GNote icon="mdi-information-outline">{{ summaryNote }}</GNote>
+        </aside>
+
+        <VaultAssetPicker
+          v-if="pickerRecipient"
+          :is-open="!!pickerRecipient"
+          :title="$t('gerovault.send.pickerTitle', { n: recipients.indexOf(pickerRecipient) + 1 })"
+          :token-rows="pickerTokens"
+          :collections="holdings?.nfts ?? []"
+          :added="pickerAdded"
+          :elsewhere="pickerElsewhere"
+          :fiat="fiat"
+          @close="pickerFor = null"
+          @add="addAssets(pickerRecipient, $event)"
+        />
+      </div>
 
       <!-- 2 to 4. The approval sheet, this wallet's signature, and the file for the other owners. -->
       <template v-else-if="session && review && progress">
@@ -200,11 +252,20 @@ import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_
 import { useProposalClient, type ProposalView } from '@/modules/gerovault/proposals/proposalClient';
 import { movesNothing, proposalLabel, sharingInputs } from '@/modules/gerovault/proposals/revokeModel';
 import { proposalErrorText, summarySlot } from '@/modules/gerovault/proposals/proposalModel';
-import { buildVaultSpend, parseAdaAmount, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
+import { buildVaultSpend, parseAdaAmount, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
+import { baseUnitsToDecimalString, decimalToBaseUnits, exceedsDecimals } from '@/shared/utils/amount';
+import { summarizeVaultUtxos } from '@/modules/gerovault/detail/balance';
+import { useVaultHoldings } from '@/modules/gerovault/assets/useVaultHoldings';
+import { isVaultNft } from '@/modules/gerovault/assets/vaultHoldings';
+import { exactQuantityText, moneyText, type FiatFormat } from '@/modules/gerovault/assets/assetDisplay';
+import VaultAssetIcon from '@/modules/gerovault/assets/VaultAssetIcon.vue';
+import VaultAssetLines from '@/modules/gerovault/assets/VaultAssetLines.vue';
+import VaultAssetPicker from '@/modules/gerovault/assets/VaultAssetPicker.vue';
+import VaultNftImage from '@/modules/gerovault/assets/VaultNftImage.vue';
 import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { isUntouchedForm, rebuildRecipients, type RebuildRecipient } from '@/modules/gerovault/proposals/proposalDisplay';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
-import { errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { adaText, errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
@@ -220,7 +281,11 @@ import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
 
 defineOptions({ name: 'GerovaultSpend' });
 
-interface TokenDraft { id: number; unit: string; quantity: string }
+/**
+ * One token or NFT line. `quantity` is typed in display units with `decimals` (fixed when the line
+ * was added, from the signed asset row), or in base units when `base` (no row, or a rebuilt proposal).
+ */
+interface TokenDraft { id: number; unit: string; quantity: string; decimals: number; base: boolean }
 /** `address` is the picked recipient's address, '' until one is picked (GV-99). */
 interface RecipientDraft { id: number; recipient: RecipientValue; address: string; ada: string; tokens: TokenDraft[] }
 
@@ -254,10 +319,31 @@ const balance = computed(() => {
     tokens: [...total.assets].map(([id, quantity]) => ({ policyId: id.slice(0, 56), assetNameHex: id.slice(56), quantity })),
   };
 });
-const tokenItems = computed(() => balance.value.tokens.map(token => ({
-  title: `${tokenName(token) || t('gerovault.spend.tokenNameless')} (${token.policyId.slice(0, 8)})`,
-  value: `${token.policyId}${token.assetNameHex}`,
-})));
+
+// What the vault holds, valued as its Assets tab values it (GV-96): names, decimals from the signed
+// asset row, NFT pictures, market prices for the summary.
+const spendBalance = computed(() => (utxos.value ? summarizeVaultUtxos(utxos.value) : undefined));
+const { holdings, meta, convertFiat, currencySymbol } = useVaultHoldings(spendBalance);
+const fiat: FiatFormat = { convert: usd => convertFiat(usd), get symbol() { return currencySymbol(); } };
+/** Tokens and NFTs the vault can send (ADA has its own field). */
+const assetCount = computed(() => (holdings.value?.tokens.filter(row => !row.isNative).length ?? 0) + (holdings.value?.nftCount ?? 0));
+
+interface AssetInfo { name: string; ticker: string; image?: string; nft: boolean; held: bigint }
+const heldByUnit = computed(() => new Map((spendBalance.value?.assets ?? []).map(asset => [asset.assetId, asset.quantity])));
+function assetOf(unit: string): AssetInfo {
+  const info = meta.value.get(unit);
+  const held = heldByUnit.value.get(unit) ?? 0n;
+  const row = holdings.value?.tokens.find(r => r.unit === unit);
+  return {
+    name: displayLabel(info?.name ?? (tokenName({ assetNameHex: unit.slice(56) }) || unit.slice(0, 16))),
+    ticker: info?.ticker ? displayLabel(info.ticker) : '',
+    ...(info?.image || row?.img ? { image: info?.image || row?.img } : {}),
+    nft: isVaultNft(held, info),
+    held,
+  };
+}
+const decimalsOf = (token: TokenDraft) => (token.base ? 0 : token.decimals);
+const heldText = (token: TokenDraft) => exactQuantityText(assetOf(token.unit).held, decimalsOf(token));
 
 // Recipients (GV-99): contacts, the owner's other vaults, $handles and pasted addresses.
 const contacts = computed(() => (walletStore.contacts ?? {}) as Readonly<Record<string, ContactRecord>>);
@@ -306,12 +392,96 @@ function removeRecipient(id: number): void {
   const index = recipients.findIndex(r => r.id === id);
   if (index >= 0 && recipients.length > 1) recipients.splice(index, 1);
 }
-function addToken(recipient: RecipientDraft): void {
-  recipient.tokens.push({ id: nextId++, unit: tokenItems.value[0]?.value ?? '', quantity: '' });
-}
 function removeToken(recipient: RecipientDraft, id: number): void {
   recipient.tokens = recipient.tokens.filter(token => token.id !== id);
 }
+
+// Assets (GV-100): the picker adds lines; an NFT is one, a token's amount is typed in display units.
+const pickerFor = ref<number | null>(null);
+const pickerRecipient = computed(() => recipients.find(r => r.id === pickerFor.value) ?? null);
+const pickerTokens = computed(() => (holdings.value?.tokens ?? []).filter(row => !row.isNative));
+const pickerAdded = computed(() => new Set(pickerRecipient.value?.tokens.map(token => token.unit) ?? []));
+/** NFTs already on another payment of this proposal, with that payment's number. */
+const pickerElsewhere = computed(() => {
+  const out = new Map<string, number>();
+  recipients.forEach((draft, i) => {
+    if (draft.id === pickerFor.value) return;
+    for (const token of draft.tokens) if (assetOf(token.unit).nft) out.set(token.unit, i + 1);
+  });
+  return out;
+});
+
+/**
+ * The decimals a line is typed in are fixed when it is added, from the signed asset row; a unit
+ * whose row has not answered is typed in base units and says so. What the owner saw is what is sent.
+ */
+function addAssets(recipient: RecipientDraft, units: readonly string[]): void {
+  for (const unit of units) {
+    if (recipient.tokens.some(token => token.unit === unit)) continue;
+    const decimals = meta.value.get(unit)?.decimals;
+    const nft = assetOf(unit).nft;
+    recipient.tokens.push({ id: nextId++, unit, quantity: nft ? '1' : '', decimals: decimals ?? 0, base: !nft && decimals === undefined });
+  }
+  pickerFor.value = null;
+}
+
+/** Base units a line asks for, or null when its amount does not read. */
+function lineUnits(token: TokenDraft): bigint | null {
+  if (assetOf(token.unit).nft) return 1n;
+  const text = token.quantity.trim().replace(/,/g, '');
+  if (!/^[0-9]+(\.[0-9]+)?$/.test(text) || exceedsDecimals(text, decimalsOf(token))) return null;
+  const units = decimalToBaseUnits(text, decimalsOf(token));
+  return units > 0n ? units : null;
+}
+
+/** Max: what the vault holds of the asset, less what the other lines of this proposal already send. */
+function fillMax(recipient: RecipientDraft, token: TokenDraft): void {
+  let others = 0n;
+  for (const draft of recipients) {
+    for (const line of draft.tokens) if (line !== token && line.unit === token.unit) others += lineUnits(line) ?? 0n;
+  }
+  const remaining = assetOf(token.unit).held - others;
+  token.quantity = remaining > 0n ? baseUnitsToDecimalString(remaining, decimalsOf(token)) : '0';
+  delete fieldErrors.value[`${recipient.id}.${token.id}`];
+}
+
+/** The proposal so far, from the form as typed: nothing here is built or proven. */
+const summary = computed(() => {
+  let lovelace = 0n;
+  let minAdaPending = false;
+  const tokens = new Map<string, bigint>();
+  for (const draft of recipients) {
+    if (draft.ada.trim() === '' && draft.tokens.length > 0) minAdaPending = true;
+    else {
+      try {
+        lovelace += parseAdaAmount(draft.ada);
+      } catch {
+        // Not readable yet: the field shows why when the form is sent.
+      }
+    }
+    for (const token of draft.tokens) {
+      const units = lineUnits(token);
+      if (units !== null) tokens.set(token.unit, (tokens.get(token.unit) ?? 0n) + units);
+    }
+  }
+  const leaves = {
+    lovelace,
+    tokens: [...tokens].map(([unit, quantity]) => ({ policyId: unit.slice(0, 56), assetNameHex: unit.slice(56), quantity })),
+  };
+  const rows = holdings.value?.tokens ?? [];
+  const ada = rows.find(row => row.isNative);
+  let worthUsd: number | null = ada?.price ? (Number(lovelace) / 1e6) * ada.price : null;
+  for (const [unit, quantity] of tokens) {
+    const row = rows.find(r => r.unit === unit);
+    if (row?.price && worthUsd !== null) worthUsd += (Number(quantity) / Math.pow(10, row.decimals)) * row.price;
+  }
+  const held = spendBalance.value?.lovelace ?? 0n;
+  return { leaves, minAdaPending, worthUsd, staysLovelace: held > lovelace ? held - lovelace : 0n };
+});
+const summaryNote = computed(() => {
+  const context = ready.value?.context;
+  return context ? t('gerovault.send.summary.nothingLeaves', { threshold: context.threshold, owners: context.owners.length }) : '';
+});
 
 async function loadUtxos(): Promise<void> {
   const current = ready.value;
@@ -331,6 +501,8 @@ function readForm(): SpendRecipient[] | null {
   if (!context) return null;
   const errors: Record<string, string> = {};
   const read: SpendRecipient[] = [];
+  /** Base units of each unit across every payment, against what the vault holds. */
+  const asked = new Map<string, { units: bigint; lines: string[] }>();
   for (const draft of recipients) {
     let address = '';
     let lovelace = 0n;
@@ -350,20 +522,31 @@ function readForm(): SpendRecipient[] | null {
       errors[`${draft.id}.ada`] = describe(error);
     }
     for (const token of draft.tokens) {
-      try {
-        if (!token.unit) throw new VaultSpendError('INVALID_AMOUNT', 'No token chosen');
-        const unit = token.unit as Cardano.AssetId;
-        assets.set(unit, (assets.get(unit) ?? 0n) + parseTokenQuantity(token.quantity));
-      } catch (error) {
-        errors[`${draft.id}.${token.id}`] = describe(error);
+      const key = `${draft.id}.${token.id}`;
+      const units = lineUnits(token);
+      if (units === null) {
+        errors[key] = exceedsDecimals(token.quantity.trim().replace(/,/g, ''), decimalsOf(token))
+          ? t('gerovault.send.error.decimals', { decimals: decimalsOf(token) })
+          : t('gerovault.send.error.amount');
+        continue;
       }
+      const unit = token.unit as Cardano.AssetId;
+      assets.set(unit, (assets.get(unit) ?? 0n) + units);
+      const total = asked.get(token.unit) ?? { units: 0n, lines: [] };
+      asked.set(token.unit, { units: total.units + units, lines: [...total.lines, key] });
     }
     read.push({ address, lovelace, assets });
+  }
+  for (const [unit, { units, lines }] of asked) {
+    const info = assetOf(unit);
+    if (units <= info.held) continue;
+    const token = recipients.flatMap(r => r.tokens).find(line => line.unit === unit);
+    const message = t('gerovault.send.error.moreThanHeld', { amount: exactQuantityText(info.held, token ? decimalsOf(token) : 0), name: info.ticker || info.name });
+    for (const key of lines) errors[key] = message;
   }
   fieldErrors.value = errors;
   return Object.keys(errors).length === 0 ? read : null;
 }
-
 // 2 to 4. Review, sign, share
 const sessionKey = computed(() => (ready.value && walletId.value !== null ? spendSessionKey(walletId.value, ready.value.context.vaultId) : null));
 const session = computed(() => (sessionKey.value ? spendSession(sessionKey.value) ?? null : null));
@@ -499,7 +682,8 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
     recipient: rebuiltRecipient(draft.address),
     address: draft.address,
     ada: draft.ada,
-    tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity })),
+    // A rebuilt proposal's quantities are base units: kept exact, and the line says so.
+    tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity, decimals: 0, base: true })),
   })));
   memo.value = note;
   fieldErrors.value = {};
@@ -696,11 +880,90 @@ watch(() => route.query['stake'], () => { prefillStakeMemo(); });
 .gerovault-spend__recipient legend {
   padding: 0 var(--g-s-1);
 }
-.gerovault-spend__token {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
-  align-items: start;
+.gerovault-spend__compose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-4);
+  align-items: flex-start;
+}
+.gerovault-spend__main {
+  flex: 999 1 520px;
+  min-width: 0;
+}
+.gerovault-spend__summary {
+  flex: 1 1 280px;
+  min-width: 0;
+  gap: var(--g-s-3);
+}
+.gerovault-spend__summary h2 {
+  margin: 0;
+}
+.gerovault-spend__summary-row {
+  display: flex;
+  flex-direction: column;
   gap: var(--g-s-2);
+  padding-bottom: var(--g-s-2);
+  border-bottom: 1px solid var(--g-hairline-1);
+}
+.gerovault-spend__summary-row--inline {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.gerovault-spend__assets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+}
+.gerovault-spend__asset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 200px) auto;
+  align-items: center;
+  gap: var(--g-s-2);
+}
+.gerovault-spend__asset-name {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-3);
+  min-width: 0;
+}
+.gerovault-spend__asset-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gerovault-spend__asset-actions {
+  display: inline-flex;
+  align-items: center;
+}
+.gerovault-spend__fixed {
+  justify-self: end;
+  color: var(--g-text-1);
+  padding-right: var(--g-s-3);
+}
+.gerovault-spend__strong {
+  color: var(--g-text-1);
+}
+.gerovault-spend__muted {
+  color: var(--g-text-3);
+}
+.gerovault-spend__ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .gerovault-spend__asset {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .gerovault-spend__asset > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 .gerovault-spend__row-actions,
 .gerovault-spend__actions {

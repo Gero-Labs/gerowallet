@@ -159,11 +159,18 @@ export interface ResolvedHandle {
  * testnet (handles are mainnet only), an invalid handle, one that does not exist, or a service
  * that does not answer.
  */
-export async function resolveHandle(handle: string, mainnet: boolean, read = (h: string) => adaHandleApi.resolve(h)): Promise<ResolvedHandle> {
+/** The handle service's answer, as much of it as is read. */
+export type HandleResponse = { status: number; data?: { resolved_addresses?: { ada?: unknown }; image?: unknown } };
+
+export async function resolveHandle(
+  handle: string,
+  mainnet: boolean,
+  read: (h: string) => Promise<HandleResponse> = h => adaHandleApi.resolve(h),
+): Promise<ResolvedHandle> {
   if (!mainnet) throw new RecipientRefused('handle_testnet');
   const text = handle.trim().toLowerCase();
   if (!isValidHandle(text)) throw new RecipientRefused('handle_invalid');
-  let response: { status: number; data?: { resolved_addresses?: { ada?: unknown }; image?: unknown } };
+  let response: HandleResponse;
   try {
     response = await read(text.slice(1));
   } catch (error) {

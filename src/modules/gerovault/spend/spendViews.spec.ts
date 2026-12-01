@@ -139,6 +139,85 @@ async function chooseFile(wrapper: VueWrapper, selector: string, name: string, t
   await settle();
 }
 
+describe('sending tokens and NFTs from a vault (GV-100)', () => {
+  const TOKEN = `${'cc'.repeat(28)}534e454b`;
+  const NFT = `${'dd'.repeat(28)}4b657930313432`;
+
+  async function fundWithAssets(): Promise<void> {
+    const base = (await import('./vaultSpendContext')).vaultBaseAddress('preprod', records[0].paymentScriptHash, records[0].stakeScriptHash).bech32;
+    const funding = fundingTransaction([
+      lovelaceOutput(base, 40_000_000n, new Map([[TOKEN as never, 1_000n], [NFT as never, 1n]])),
+      lovelaceOutput(base, 30_000_000n),
+    ]);
+    ({ reader, submitted } = testReader([funding]));
+  }
+
+  /** Clicks something the picker dialog shows (it is teleported out of the page wrapper). */
+  async function clickInDialog(selector: string): Promise<void> {
+    const element = document.body.querySelector<HTMLElement>(selector);
+    if (!element) throw new Error(`nothing matches ${selector}`);
+    element.click();
+    await settle();
+  }
+
+  it('pays two recipients ADA, a token and an NFT, and the sheet shows exactly that', async () => {
+    await fundWithAssets();
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+
+    // Recipient 1: 5 ADA and 250 of the token (its asset row never answered here, so base units).
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('5');
+    await spend.get('[data-test="recipient-add-assets"]').trigger('click');
+    await settle();
+    await clickInDialog('[data-test="asset-picker-token"] input');
+    await clickInDialog('[data-test="asset-picker-add"]');
+    await spend.get('[data-test="recipient-asset-amount"] input').setValue('250');
+
+    // Recipient 2: the NFT alone; the minimum ADA goes with it.
+    await spend.get('.gerovault-spend__add').trigger('click');
+    await settle();
+    const second = spend.findAll('[data-test="recipient"]')[1];
+    await second.get('[data-test="recipient-address"] input').setValue(payeeAddress('b2'));
+    await second.get('[data-test="recipient-add-assets"]').trigger('click');
+    await settle();
+    await clickInDialog('[data-test="asset-picker-view-nfts"]');
+    await clickInDialog('[data-test="asset-picker-nft"]');
+    await clickInDialog('[data-test="asset-picker-add"]');
+    expect(spend.findAll('[data-test="recipient-asset-fixed"]')).toHaveLength(1);
+
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    expect(spend.find('[data-test="build-error"]').exists()).toBe(false);
+
+    // The sheet is read from the transaction: each payment with its address and every asset.
+    const outputs = spend.findAll('[data-test="sheet-output"]');
+    expect(outputs).toHaveLength(2);
+    const byAddress = new Map(outputs.map(o => [o.get('[data-test="chunked-address"]').attributes('aria-label'), o.text()]));
+    expect(byAddress.get(payeeAddress())).toContain('"quantity":"250"');
+    expect(byAddress.get(payeeAddress())).toContain('"amount":"5"');
+    expect(byAddress.get(payeeAddress('b2'))).toContain('"quantity":"1"');
+  });
+
+  it('refuses more than the vault holds, counted across recipients, before anything is built', async () => {
+    await fundWithAssets();
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-add-assets"]').trigger('click');
+    await settle();
+    await clickInDialog('[data-test="asset-picker-token"] input');
+    await clickInDialog('[data-test="asset-picker-add"]');
+    await spend.get('[data-test="recipient-asset-amount"] input').setValue('1001');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    expect(spend.get('[data-test="recipient"]').text()).toContain('The vault holds 1,000');
+    expect(reader.txCbor).not.toHaveBeenCalled();
+
+    // Max fills what the vault holds.
+    await spend.get('[data-test="recipient-asset-max"]').trigger('click');
+    expect((spend.get('[data-test="recipient-asset-amount"] input').element as HTMLInputElement).value).toBe('1000');
+  });
+});
+
 describe('GeroVault spend screens', () => {
   it('proposes, collects a cosigner signature by file and submits at threshold through the reader', async () => {
     // The proposer builds 25 ADA to a payee and reviews the sheet.
