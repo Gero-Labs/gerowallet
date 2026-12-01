@@ -26,8 +26,8 @@
  * A later state read is stored whatever it found (an unknown operation, a committee out of step),
  * so a screen sees the change rather than an earlier good read. What cannot be checked here: that
  * this seed derives the keys at its indexes (that needs the phrase), and anything only the chain
- * knows. Point validity beyond the encoding and card signatures come from `keyProblem` and
- * `checkCard`, which integration passes from the keys library.
+ * knows. Point validation and key cards (signatures and all) are the keys library's, through
+ * `keyProblem` and `checkCard`; a test may pass others.
  *
  * Every failure is a `MidnightVaultStoreError`; `INVALID_INPUT` carries a `reason`. A database
  * that cannot be read, or a row this version cannot read, throws `STORE_UNAVAILABLE`, never "no
@@ -35,9 +35,19 @@
  */
 import type Dexie from 'dexie';
 import type { Table } from 'dexie';
-import { MIDNIGHT_VAULT_BUILDS, MIDNIGHT_VAULT_CIRCUITS, MIDNIGHT_VAULT_NETWORK_IDS } from '@/chains/midnight/vault/build';
+import { MIDNIGHT_VAULT_BUILDS, MIDNIGHT_VAULT_CIRCUITS } from '@/chains/midnight/vault/build';
 import { getDb } from '@/db/wallet-db';
 import { readLabel } from '@/shared/gerovault/labels';
+import {
+  MIDNIGHT_NETWORKS,
+  checkJubjubPoint,
+  fieldElementToHex,
+  guardianCardCommitment,
+  isUpgradePublicKey,
+  jubjubPointFromHex,
+  jubjubPointHex,
+  readKeyCard,
+} from '@/shared/gerovault/midnight/keys';
 import {
   JUBJUB_IDENTITY_HEX,
   MIDNIGHT_APPROVAL_FILE_TYPE,
@@ -107,18 +117,47 @@ export interface MidnightCardExpectation {
   readonly commitment?: string;
 }
 
+export interface MidnightVaultKey {
+  readonly kind: 'jubjub' | 'upgrade';
+  readonly hex: string;
+}
+
 export interface MidnightVaultStoreOptions {
   /** The pinned builds a vault may name: both vendored builds unless a test passes others. */
   readonly builds?: readonly MidnightVaultBuild[];
   /**
-   * The full key check (on the curve, prime-order subgroup; an x-only key that lifts): null when
-   * usable, otherwise the reason. Runs after the store's own encoding checks.
+   * The full key check, after the store's own encoding checks: null when the key is usable,
+   * otherwise the reason. The keys library's point validation unless a test passes another.
    */
-  readonly keyProblem?: (key: { readonly kind: 'jubjub' | 'upgrade'; readonly hex: string }) => string | null;
-  /** Whether a card's text reads (`readKeyCard`: signatures and all) and matches its slot. */
-  readonly checkCard?: (card: string, expected: MidnightCardExpectation) => boolean;
+  readonly keyProblem?: (key: MidnightVaultKey) => string | null;
+  /**
+   * Reads a slot's card and checks it is that slot's: the card's Jubjub key (hex) when it is, null
+   * otherwise. The keys library's `readKeyCard` (signatures and all) unless a test passes another.
+   */
+  readonly checkCard?: (card: string, expected: MidnightCardExpectation) => string | null;
   /** The wallet database; `getDb` unless a test passes another. */
   readonly openDatabase?: (walletId: number) => Promise<Dexie | null>;
+}
+
+/** The keys library's point validation: on the curve, in the prime-order subgroup, not the identity; an x-only key that lifts. */
+export function keyLibraryKeyProblem(key: MidnightVaultKey): string | null {
+  if (key.kind === 'upgrade') return isUpgradePublicKey(key.hex) ? null : 'NOT_ON_CURVE';
+  const checked = checkJubjubPoint(jubjubPointFromHex(key.hex));
+  return 'code' in checked ? checked.code : null;
+}
+
+/** The keys library's card check: `readKeyCard` for the vault's network and the slot's role, then the slot's keys or commitment. */
+export function keyLibraryCardCheck(card: string, expected: MidnightCardExpectation): string | null {
+  const read = readKeyCard(card, { network: expected.network, role: expected.role });
+  if (!read.ok) return null;
+  if (read.card.role === 'owner') {
+    const approvalKey = jubjubPointHex(read.card.approvalKey);
+    return approvalKey === expected.approvalKey && read.card.upgradeKey === expected.upgradeKey ? approvalKey : null;
+  }
+  if (read.card.role === 'guardian') {
+    return fieldElementToHex(guardianCardCommitment(read.card)) === expected.commitment ? jubjubPointHex(read.card.key) : null;
+  }
+  return null;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -159,7 +198,7 @@ const SECP256K1_FIELD = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffff
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 /** A value shaped like `T` as far as its keys go, every field still to be checked. */
 type Untrusted<T> = { readonly [K in keyof T]?: unknown };
-type Options = Required<Pick<MidnightVaultStoreOptions, 'builds'>> & Pick<MidnightVaultStoreOptions, 'keyProblem' | 'checkCard'>;
+type Options = Required<Pick<MidnightVaultStoreOptions, 'builds' | 'keyProblem' | 'checkCard'>>;
 
 interface IndexRow {
   readonly network: MidnightVaultNetwork;
@@ -191,7 +230,7 @@ function isIndex(value: unknown): value is number {
 }
 
 function isNetwork(value: unknown): value is MidnightVaultNetwork {
-  return (MIDNIGHT_VAULT_NETWORK_IDS as readonly unknown[]).includes(value);
+  return (MIDNIGHT_NETWORKS as readonly unknown[]).includes(value);
 }
 
 function littleEndian(hex: string): bigint {
@@ -214,7 +253,7 @@ function readJubjubKey(value: unknown, what: string, options: Options): string {
   if (typeof value !== 'string' || !JUBJUB_HEX.test(value)) refuse('INVALID_KEY', `The ${what} is not a Jubjub point (64 bytes of lowercase hex)`);
   if (littleEndian(value.slice(0, 64)) >= FIELD || littleEndian(value.slice(64)) >= FIELD) refuse('INVALID_KEY', `The ${what} has a coordinate outside the field`);
   if (value === JUBJUB_IDENTITY_HEX) refuse('INVALID_KEY', `The ${what} is the identity point`);
-  if (options.keyProblem?.({ kind: 'jubjub', hex: value })) refuse('INVALID_KEY', `The ${what} is not a usable key`);
+  if (options.keyProblem({ kind: 'jubjub', hex: value })) refuse('INVALID_KEY', `The ${what} is not a usable key`);
   return value;
 }
 
@@ -222,7 +261,7 @@ function readUpgradeKey(value: unknown, what: string, options: Options): string 
   if (!isHex32(value)) refuse('INVALID_KEY', `The ${what} is not an x-only key (32 bytes of lowercase hex)`);
   const x = BigInt(`0x${value}`);
   if (x === 0n || x >= SECP256K1_FIELD) refuse('INVALID_KEY', `The ${what} is outside the field`);
-  if (options.keyProblem?.({ kind: 'upgrade', hex: value })) refuse('INVALID_KEY', `The ${what} is not a usable key`);
+  if (options.keyProblem({ kind: 'upgrade', hex: value })) refuse('INVALID_KEY', `The ${what} is not a usable key`);
   return value;
 }
 
@@ -290,21 +329,21 @@ function readParticipants(value: unknown, network: MidnightVaultNetwork, build: 
   });
   const ownerList = present(owners);
   if (ownerList.length === 0) malformed('A vault has at least one owner');
-  assertDistinct([...ownerList.map(o => o.approvalKey), ...present(delegates).map(d => d.key)], 'A Jubjub key appears twice in one vault');
-  assertDistinct(ownerList.map(o => o.upgradeKey), 'Two owners share an upgrade key');
-  assertDistinct(present(guardians).map(g => g.commitment), 'Two guardian slots share a commitment');
-  if (options.checkCard) {
-    for (const owner of ownerList) {
-      if (owner.card !== undefined && !options.checkCard(owner.card, { role: 'owner', network, approvalKey: owner.approvalKey, upgradeKey: owner.upgradeKey })) {
-        refuse('INVALID_CARD', 'An owner card does not read, or is not the card of its slot');
-      }
-    }
-    for (const guardian of present(guardians)) {
-      if (guardian.card !== undefined && !options.checkCard(guardian.card, { role: 'guardian', network, commitment: guardian.commitment })) {
-        refuse('INVALID_CARD', 'A guardian card does not read, or is not the card of its slot');
-      }
+  for (const owner of ownerList) {
+    if (owner.card !== undefined && options.checkCard(owner.card, { role: 'owner', network, approvalKey: owner.approvalKey, upgradeKey: owner.upgradeKey }) === null) {
+      refuse('INVALID_CARD', 'An owner card does not read, or is not the card of its slot');
     }
   }
+  // Owners hold the guardians' cards, so their keys join the check that no key is used twice.
+  const guardianKeys = present(guardians).flatMap(guardian => {
+    if (guardian.card === undefined) return [];
+    const key = options.checkCard(guardian.card, { role: 'guardian', network, commitment: guardian.commitment });
+    if (key === null) refuse('INVALID_CARD', 'A guardian card does not read, or is not the card of its slot');
+    return [key];
+  });
+  assertDistinct([...ownerList.map(o => o.approvalKey), ...present(delegates).map(d => d.key), ...guardianKeys], 'A Jubjub key appears twice in one vault');
+  assertDistinct(ownerList.map(o => o.upgradeKey), 'Two owners share an upgrade key');
+  assertDistinct(present(guardians).map(g => g.commitment), 'Two guardian slots share a commitment');
   return { owners, guardians, delegates };
 }
 
@@ -575,8 +614,8 @@ function nextUpdatedAt(current: MidnightVaultRecord): number {
 export function createMidnightVaultStore(storeOptions: MidnightVaultStoreOptions = {}): MidnightVaultStore {
   const options: Options = {
     builds: storeOptions.builds ?? [MIDNIGHT_VAULT_BUILDS.test, MIDNIGHT_VAULT_BUILDS.production],
-    keyProblem: storeOptions.keyProblem,
-    checkCard: storeOptions.checkCard,
+    keyProblem: storeOptions.keyProblem ?? keyLibraryKeyProblem,
+    checkCard: storeOptions.checkCard ?? keyLibraryCardCheck,
   };
   const openDatabase = storeOptions.openDatabase ?? getDb;
   const check = (draft: MidnightVaultRecord) => checkRecord(draft, options);
@@ -788,5 +827,5 @@ export function createMidnightVaultStore(storeOptions: MidnightVaultStoreOptions
   return Object.freeze({ list, get, addCandidate, accept, update, putRequest, allocateIndex, highestIndex, raiseIndex });
 }
 
-/** The store, over both pinned builds. The full key and card checks are wired in at integration. */
+/** The store: both pinned builds, the keys library's point validation and card check. */
 export const midnightVaultStore: MidnightVaultStore = createMidnightVaultStore();

@@ -1,10 +1,23 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { jubjub } from '@noble/curves/jubjub';
 import { schnorr } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { mnemonicToSeedSync } from '@scure/bip39';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MIDNIGHT_VAULT_BUILDS } from '@/chains/midnight/vault/build';
+import {
+  FIELD_MODULUS,
+  deriveGuardianKeys,
+  deriveOwnerKeys,
+  fieldElementToHex,
+  guardianCardCommitment,
+  guardianKeyCard,
+  jubjubMulGenerator,
+  jubjubPointHex,
+  keyCardToBech32,
+  keyCardToJson,
+  ownerKeyCard,
+} from '@/shared/gerovault/midnight/keys';
 import {
   MIDNIGHT_APPROVAL_FILE_TYPE,
   MIDNIGHT_REQUEST_FILE_TYPE,
@@ -38,36 +51,12 @@ function le32(value: bigint): string {
   return out;
 }
 
-function leValue(hexLe: string): bigint {
-  let be = '';
-  for (let i = hexLe.length - 2; i >= 0; i -= 2) be += hexLe.slice(i, i + 2);
-  return BigInt(`0x${be}`);
-}
-
-/** A Jubjub public key in the runtime's layout: x then y, little-endian. */
-function jubjubKey(scalar: bigint): string {
-  const { x, y } = jubjub.ExtendedPoint.BASE.multiply(scalar).toAffine();
-  return le32(x) + le32(y);
-}
+/** A Jubjub public key in the runtime's layout (x then y, little-endian), from the keys library. */
+const jubjubKey = (scalar: bigint) => jubjubPointHex(jubjubMulGenerator(scalar));
 
 const upgradeKey = (seed: number) => hex(schnorr.getPublicKey(new Uint8Array(32).fill(seed)));
 
-/** The full key check integration passes in: on the curve, prime order, and an x-only key that lifts. */
-function fullKeyProblem(key: { kind: 'jubjub' | 'upgrade'; hex: string }): string | null {
-  try {
-    if (key.kind === 'upgrade') {
-      schnorr.utils.lift_x(BigInt(`0x${key.hex}`));
-      return null;
-    }
-    const point = jubjub.ExtendedPoint.fromAffine({ x: leValue(key.hex.slice(0, 64)), y: leValue(key.hex.slice(64)) });
-    point.assertValidity();
-    return point.isTorsionFree() && !point.isSmallOrder() ? null : 'not in the prime-order subgroup';
-  } catch {
-    return 'not a point';
-  }
-}
-
-const P = jubjub.CURVE.Fp.ORDER;
+const P = FIELD_MODULUS;
 /** (0, -1): on the curve, of order 2. Encoded well; refused only by the full key check. */
 const ORDER_TWO = le32(0n) + le32(P - 1n);
 
@@ -162,7 +151,8 @@ function stored(overrides: Partial<MidnightStoredRequest> = {}): MidnightStoredR
   return { request: requestFile(), approvals: [approval()], state: 'open', updatedAt: 0, ...overrides };
 }
 
-const store = createMidnightVaultStore({ keyProblem: fullKeyProblem });
+/** The default checks: the keys library's point validation and card reader. */
+const store = createMidnightVaultStore();
 
 let nextWallet = 307100;
 const wallets: number[] = [];
@@ -418,38 +408,86 @@ describe('Midnight vault store: participants and self', () => {
     }
   });
 
-  it('runs the full key check it is given, which the encoding checks cannot replace', async () => {
+  it('runs the keys library\'s point validation, which the encoding checks cannot replace', async () => {
     const wallet = walletId();
     const smallOrder = participants({ owners: [owners[0], owners[1], { ...owners[2], approvalKey: ORDER_TWO }, null, null] });
     const noLift = participants({ owners: [{ ...owners[0], upgradeKey: le32(0n).slice(0, 62) + '05' }, owners[1], owners[2], null, null] });
-    expect(await refusal(store.addCandidate(wallet, candidate({ participants: smallOrder })))).toBe('INVALID_INPUT/INVALID_KEY');
-    expect(await refusal(store.addCandidate(wallet, candidate({ participants: noLift })))).toBe('INVALID_INPUT/INVALID_KEY');
-    const shapeOnly = createMidnightVaultStore();
+    const smallDelegate = participants({ delegates: [{ key: ORDER_TWO, cap: '1', period: 600 }, null] });
+    for (const overrides of [smallOrder, noLift, smallDelegate]) {
+      expect(await refusal(store.addCandidate(wallet, candidate({ participants: overrides })))).toBe('INVALID_INPUT/INVALID_KEY');
+    }
+    const shapeOnly = createMidnightVaultStore({ keyProblem: () => null });
     const identity = participants({ owners: [owners[0], owners[1], { ...owners[2], approvalKey: le32(0n) + le32(1n) }, null, null] });
     expect(await refusal(shapeOnly.addCandidate(wallet, candidate({ participants: identity })))).toBe('INVALID_INPUT/INVALID_KEY');
     expect((await shapeOnly.addCandidate(wallet, candidate({ participants: smallOrder }))).participants.owners[2]!.approvalKey).toBe(ORDER_TWO);
   });
 
-  it('checks each card against its slot with the card check it is given', async () => {
+  it('reads each card with the keys library and checks it is the card of its slot', async () => {
+    // Two public BIP-39 test phrases.
+    const alice = mnemonicToSeedSync('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
+    const bob = mnemonicToSeedSync('legal winner thank year wave sausage worth useful legal winner thank yellow');
+    const opts = { rand32: new Uint8Array(32).fill(1), aux32: new Uint8Array(32).fill(2) };
+    const aliceCard = ownerKeyCard(deriveOwnerKeys(alice, 'preprod', 1), opts);
+    const bobCard = ownerKeyCard(deriveOwnerKeys(bob, 'preprod', 1), opts);
+    const mainnetCard = ownerKeyCard(deriveOwnerKeys(alice, 'mainnet', 1), opts);
+    const guardianCard = guardianKeyCard(deriveGuardianKeys(bob, 'preprod', 2), opts);
+    const aliceSlot = { approvalKey: jubjubPointHex(aliceCard.approvalKey), upgradeKey: aliceCard.upgradeKey as string };
+    const guardianSlot = { commitment: fieldElementToHex(guardianCardCommitment(guardianCard)) };
+    const vault = (owner0: object, guardian0: object = guardianSlot) => participants({
+      owners: [owner0 as never, owners[1], owners[2], null, null],
+      guardians: [guardian0 as never, null, null, null, null],
+    });
+    const address = (i: number) => digestOf(`carded vault ${i}`);
+    const parsed = JSON.parse(keyCardToJson(aliceCard)) as { signatures: { upgrade: string } };
+    const signature = parsed.signatures.upgrade;
+    parsed.signatures.upgrade = (signature.startsWith('00') ? '01' : '00') + signature.slice(2);
+    const tampered = JSON.stringify(parsed);
     const wallet = walletId();
+
+    const stored = await store.addCandidate(wallet, candidate({
+      contractAddress: address(1),
+      participants: vault({ ...aliceSlot, card: keyCardToJson(aliceCard) }, { ...guardianSlot, card: keyCardToBech32(guardianCard) }),
+    }));
+    expect(stored.participants.owners[0]!.card).toBe(keyCardToJson(aliceCard));
+    const refused: [number, object, object?][] = [
+      // Another person's card in the slot, or this person's card for another network.
+      [2, { ...aliceSlot, card: keyCardToJson(bobCard) }],
+      [3, { approvalKey: jubjubPointHex(mainnetCard.approvalKey), upgradeKey: mainnetCard.upgradeKey, card: keyCardToJson(mainnetCard) }],
+      // A card whose signature no longer matches its keys.
+      [4, { ...aliceSlot, card: tampered }],
+      // A guardian card whose commitment is not the slot's.
+      [5, aliceSlot, { commitment: commitments[0], card: keyCardToJson(guardianCard) }],
+    ];
+    for (const [i, owner0, guardian0] of refused) {
+      expect(await refusal(store.addCandidate(wallet, candidate({ contractAddress: address(i), participants: vault(owner0, guardian0) })))).toBe('INVALID_INPUT/INVALID_CARD');
+    }
+    // A guardian's key, known from its card, is never also an owner's key.
+    const clash = { approvalKey: jubjubPointHex(guardianCard.key), upgradeKey: owners[0].upgradeKey };
+    expect(await refusal(store.addCandidate(wallet, candidate({
+      contractAddress: address(6),
+      participants: vault(clash, { ...guardianSlot, card: keyCardToJson(guardianCard) }),
+    })))).toBe('INVALID_INPUT/INVALID_KEY');
+    expect((await store.list(wallet)).map(v => v.contractAddress)).toEqual([address(1)]);
+  });
+
+  it('hands a card check the slot it must match', async () => {
     const seen: MidnightCardExpectation[] = [];
     const cardStore = createMidnightVaultStore({
       checkCard: (card, expected) => {
         seen.push(expected);
-        return card === `card:${expected.approvalKey ?? expected.commitment}`;
+        return card === 'good' ? (expected.approvalKey ?? delegateKeys[1]) : null;
       },
     });
-    const carded = participants({
-      owners: [{ ...owners[0], card: `card:${owners[0].approvalKey}` }, owners[1], owners[2], null, null],
-      guardians: [{ commitment: commitments[0], card: `card:${commitments[0]}` }, null, null, null, null],
-    });
-    await cardStore.addCandidate(wallet, candidate({ participants: carded }));
+    await cardStore.addCandidate(walletId(), candidate({
+      participants: participants({
+        owners: [{ ...owners[0], card: 'good' }, owners[1], owners[2], null, null],
+        guardians: [{ commitment: commitments[0], card: 'good' }, null, null, null, null],
+      }),
+    }));
     expect(seen).toEqual([
       { role: 'owner', network: 'preprod', approvalKey: owners[0].approvalKey, upgradeKey: owners[0].upgradeKey },
       { role: 'guardian', network: 'preprod', commitment: commitments[0] },
     ]);
-    const swapped = participants({ owners: [owners[0], { ...owners[1], card: `card:${owners[0].approvalKey}` }, owners[2], null, null] });
-    expect(await refusal(cardStore.addCandidate(wallet, candidate({ contractAddress: OTHER_ADDRESS, participants: swapped })))).toBe('INVALID_INPUT/INVALID_CARD');
   });
 
   it('refuses slots the build does not have and malformed slot contents', async () => {
