@@ -143,7 +143,7 @@
             <VaultAssetLines v-if="summary.leaves.lovelace > 0n || summary.leaves.tokens.length > 0 || summary.minAdaPending" :value="summary.leaves" compact :ada-note="summary.minAdaPending ? $t('gerovault.send.summary.plusMin') : ''" />
             <span v-else class="t-body-sm gerovault-spend__muted" data-test="spend-summary-empty">{{ $t('gerovault.send.summary.empty') }}</span>
           </div>
-          <div v-if="summary.worthUsd !== null" class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
+          <div v-if="summary.worthUsd !== null && (summary.leaves.lovelace > 0n || summary.leaves.tokens.length > 0)" class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
             <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.worth') }}</span>
             <span class="t-body-sm g-num gerovault-spend__strong" data-test="spend-summary-worth">{{ moneyText(summary.worthUsd, fiat) }}</span>
           </div>
@@ -257,7 +257,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute, useRouter } from 'vue-router';
 import { Cardano } from '@cardano-sdk/core';
@@ -525,17 +525,38 @@ const summaryNote = computed(() => {
   return context ? t('gerovault.send.summary.nothingLeaves', { threshold: context.threshold, owners: context.owners.length }) : '';
 });
 
-async function loadUtxos(): Promise<void> {
+/**
+ * The vault's coins. `quiet` keeps what is shown until the new read answers, and keeps it if that
+ * read fails: the page is kept alive, and coming back to it must not blank the form's balance.
+ */
+async function loadUtxos(quiet = false): Promise<void> {
   const current = ready.value;
   if (!current) return;
-  utxoError.value = false;
-  utxos.value = null;
+  if (!quiet) {
+    utxoError.value = false;
+    utxos.value = null;
+  }
   try {
-    utxos.value = vaultUtxos(await current.reader.utxos(current.context.baseAddress), current.context);
+    const read = vaultUtxos(await current.reader.utxos(current.context.baseAddress), current.context);
+    if (ready.value === current) {
+      utxos.value = read;
+      utxoError.value = false;
+    }
   } catch {
-    utxoError.value = true;
+    if (!quiet) utxoError.value = true;
   }
 }
+
+// The route is kept alive: coming back to the form reads the vault's coins again, so a deposit made
+// meanwhile (tokens and NFTs included) is there to send. Not while a proposal is under review.
+let firstActivation = true;
+onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
+  if (phase.value === 'form' && !building.value) void loadUtxos(true);
+});
 
 /**
  * The trial build behind the size meter (GV-100): the form as it stands, built as Review would build

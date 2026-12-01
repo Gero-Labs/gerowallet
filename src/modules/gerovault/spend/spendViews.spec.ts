@@ -6,7 +6,7 @@
 // results are composed in script with the English messages; template text shows its keys.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
+import { KeepAlive, defineComponent, h } from 'vue';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
@@ -205,6 +205,52 @@ describe('sending tokens and NFTs from a vault (GV-100)', () => {
     expect(first?.findAll('[data-test="vault-asset-line"]').map(line => line.text())).toEqual([expect.stringContaining('250')]);
     const nftPayment = byAddress.get(payeeAddress('b2'));
     expect(nftPayment?.findAll('[data-test="vault-asset-line"]').map(line => line.text())).toEqual([expect.stringContaining('gerovault.assets.nft')]);
+  });
+
+  it('reads the coins again when the kept-alive form is shown again, so a later deposit can be sent', async () => {
+    const base = (await import('./vaultSpendContext')).vaultBaseAddress('preprod', records[0].paymentScriptHash, records[0].stakeScriptHash).bech32;
+    const before = fundingTransaction([lovelaceOutput(base, 40_000_000n)]);
+    const after = fundingTransaction([lovelaceOutput(base, 40_000_000n), lovelaceOutput(base, 2_000_000n, new Map([[TOKEN as never, 5n]]))], 1);
+    let funding = [before];
+    const live = testReader([before, after]);
+    live.reader.utxos = vi.fn(async () => funding.flatMap(f => f.utxos));
+    reader = live.reader;
+
+    walletStore.loggedWallet = { id: 10, network: 'Preprod', type: 'Normal', encryptionMethod: 'password', encryptedPrivateKey: 'sealed' };
+    store.records.set(10, [records[0]]);
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: blank },
+        { path: '/vaults/:vaultId', name: GEROVAULT_VAULT_ROUTE, component: blank },
+        { path: '/vaults/:vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: GerovaultSpend },
+        { path: '/vaults/:vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: blank },
+      ],
+    });
+    await router.push(`/vaults/${records[0].vaultId}/spend`);
+    await router.isReady();
+    // As RouteContent.vue does: every route page inside <keep-alive>.
+    const shell = defineComponent({ render: () => h(RouterView, null, { default: ({ Component }: { Component: unknown }) => h(KeepAlive, null, [Component ? h(Component as never) : null]) }) });
+    const wrapper = mount(shell, {
+      attachTo: document.body,
+      global: {
+        plugins: [createTestVuetify(), router],
+        provide: { [VAULT_CHAIN_READER_KEY as symbol]: () => reader },
+        config: { globalProperties: mockGlobalProperties({ $t }) },
+      },
+    });
+    await settle();
+    expect(wrapper.find('[data-test="recipient-add-assets"]').exists()).toBe(false);
+
+    // A token arrives while the owner is elsewhere; back on the form, it can be added.
+    funding = [after];
+    await router.push(`/vaults/${records[0].vaultId}`);
+    await settle();
+    await router.push(`/vaults/${records[0].vaultId}/spend`);
+    await settle();
+    expect(reader.utxos).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-test="recipient-add-assets"]').exists()).toBe(true);
+    wrapper.unmount();
   });
 
   it('refuses more than the vault holds, counted across recipients, before anything is built', async () => {
