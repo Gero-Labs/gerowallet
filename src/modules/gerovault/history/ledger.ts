@@ -62,6 +62,19 @@ export interface LedgerEntry {
   /** Certificates and governance votes in the transaction (GV-34's Policy filter). Absent: none. */
   readonly certificates?: number;
   readonly votes?: number;
+  /** What the certificates and votes are about, for the row's chip: staking, governance, or both. Absent: neither. */
+  readonly policyAreas?: readonly LedgerPolicyArea[];
+  /** A donation to the treasury in the transaction's body. Absent: none. */
+  readonly donationLovelace?: bigint;
+}
+
+export type LedgerPolicyArea = 'staking' | 'governance';
+
+/** A vote, a DRep or a committee certificate is governance; a stake key or a pool certificate is staking. One can be both. */
+function policyAreasOf(certificateTypes: readonly string[], votes: number): LedgerPolicyArea[] {
+  const governance = votes > 0 || certificateTypes.some(type => /Vote|Representative|Committee/.test(type));
+  const staking = certificateTypes.some(type => /Stake|Pool|^(Un)?RegistrationCertificate$/.test(type));
+  return [...(staking ? ['staking' as const] : []), ...(governance ? ['governance' as const] : [])];
 }
 
 export interface LedgerContext {
@@ -153,11 +166,15 @@ export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<
   const withdrawnLovelace = (tx.body.withdrawals ?? []).reduce((sum, w) => sum + w.quantity, 0n);
   const certificates = tx.body.certificates?.length ?? 0;
   const votes = tx.body.votingProcedures?.length ?? 0;
+  const policyAreas = policyAreasOf((tx.body.certificates ?? []).map(c => String(c.__typename)), votes);
+  const donationLovelace = tx.body.donation ?? 0n;
   const base = {
     txHash: txHash.toLowerCase(), fee: tx.body.fee, feeFromVault: fromVault.length > 0, inputs, outputs, left, arrived,
     ...(withdrawnLovelace > 0n ? { withdrawnLovelace } : {}),
     ...(certificates > 0 ? { certificates } : {}),
     ...(votes > 0 ? { votes } : {}),
+    ...(policyAreas.length > 0 ? { policyAreas } : {}),
+    ...(donationLovelace > 0n ? { donationLovelace } : {}),
   };
 
   if (fromVault.length > 0) {
