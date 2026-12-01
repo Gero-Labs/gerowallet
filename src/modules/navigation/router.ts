@@ -54,20 +54,26 @@ const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
 const GerovaultOverview = lazyPage(() => import('@/modules/gerovault/views/GerovaultOverview.vue'));
-const GerovaultCreate = lazyPage(() => import('@/modules/gerovault/views/GerovaultCreate.vue'));
+const GerovaultCreate = lazyPage(() => import('@/modules/gerovault/views/GerovaultCreatePage.vue'));
 const GerovaultVault = lazyPage(() => import('@/modules/gerovault/views/GerovaultVault.vue'));
 const GerovaultTabPanel = lazyPage(() => import('@/modules/gerovault/views/GerovaultTabPanel.vue'));
+const GerovaultSpend = lazyPage(() => import('@/modules/gerovault/views/GerovaultSpend.vue'));
+const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/views/GerovaultImportSignatures.vue'));
 
 import WalletStore from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
 import {
   GEROVAULT_CREATE_ROUTE,
+  GEROVAULT_IMPORT_SIGNATURES_ROUTE,
   GEROVAULT_OVERVIEW_ROUTE,
+  GEROVAULT_PROPOSAL_ROUTE,
   GEROVAULT_ROUTE_NAMES,
+  GEROVAULT_SPEND_ROUTE,
   GEROVAULT_TAB_ROUTES,
   GEROVAULT_TABS,
   GEROVAULT_VAULT_ROUTE,
+  GEROVAULT_VOTE_ROUTE,
 } from '@/modules/gerovault/gerovaultRoutes';
 
 const routes: RouteRecordRaw[] = [
@@ -259,11 +265,23 @@ const routes: RouteRecordRaw[] = [
           {
             path: '',
             name: GEROVAULT_VAULT_ROUTE,
-            redirect: (to: RouteLocationNormalized) => ({ name: GEROVAULT_TAB_ROUTES.proposals, params: to.params }),
+            redirect: (to: RouteLocationNormalized) => ({ name: GEROVAULT_TAB_ROUTES.home, params: to.params }),
           },
           ...GEROVAULT_TABS.map(tab => ({ path: tab, name: GEROVAULT_TAB_ROUTES[tab], component: GerovaultTabPanel })),
+          // One proposal: the Proposals tab with its dialog open (a deep link, a notification).
+          { path: 'proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: GerovaultTabPanel },
         ],
       },
+      // Spend and import-signatures are pages of their own, outside the vault's tabs.
+      { path: ':vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: GerovaultSpend },
+      // One governance action, voted on by the vault as its DRep: the action page with the vault's vote card.
+      {
+        path: ':vaultId/vote/:txHash/:index',
+        name: GEROVAULT_VOTE_ROUTE,
+        component: GovernanceActionDetail,
+        props: (to: RouteLocationNormalized) => ({ vaultId: String(to.params['vaultId'] ?? '') }),
+      },
+      { path: ':vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: GerovaultImportSignatures },
     ],
   },
   {
@@ -548,10 +566,17 @@ function isRouteUnderMaintenance(routeName: string | null | undefined): boolean 
     case GEROVAULT_OVERVIEW_ROUTE:
     case GEROVAULT_CREATE_ROUTE:
     case GEROVAULT_VAULT_ROUTE:
+    case GEROVAULT_TAB_ROUTES.home:
+    case GEROVAULT_TAB_ROUTES.assets:
     case GEROVAULT_TAB_ROUTES.proposals:
+    case GEROVAULT_TAB_ROUTES.staking:
+    case GEROVAULT_TAB_ROUTES.governance:
     case GEROVAULT_TAB_ROUTES.policy:
     case GEROVAULT_TAB_ROUTES.history:
     case GEROVAULT_TAB_ROUTES.settings:
+    case GEROVAULT_SPEND_ROUTE:
+    case GEROVAULT_IMPORT_SIGNATURES_ROUTE:
+    case GEROVAULT_PROPOSAL_ROUTE:
       return !featureFlagsStore.isVaultsEnabled();
 
     // Add other routes that can be under maintenance here

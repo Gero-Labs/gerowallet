@@ -130,9 +130,15 @@ export interface VaultScripts {
   readonly template: VaultTemplate;
   /** The warnings the caller acknowledged for this vault. */
   readonly warnings: readonly VaultWarning[];
-  /** Owner key hashes in the order they appear in the scripts. */
+  /**
+   * The owners, each with their payment and stake key hash. For a vault `buildVaultScripts` wrote
+   * they are in payment script order (sorted by payment key hash); the stake script sorts its own
+   * key hashes separately, so its order is generally another one. For a vault instantiated in a
+   * given order (`instantiateVaultScripts`, a rebuilt registration) they are in the order the
+   * caller gave. Read a script's own key order from the script, never from this list.
+   */
   readonly owners: readonly ParticipantKeyHashes[];
-  /** Backup key hashes in script order; empty for the standard template. */
+  /** The backup holders, ordered as `owners` is; empty for the standard template. */
   readonly backups: readonly ParticipantKeyHashes[];
   readonly payment: VaultScript;
   readonly stake: VaultScript;

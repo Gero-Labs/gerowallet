@@ -12,7 +12,7 @@ import {
   PAYMENT_TX, POINTER_ADDRESS, POLICY_1, POLICY_2, POLICY_MANY, POOL_KEY_HASH, postAlonzoOutput, REFERENCE_INPUT_TX,
   REGISTRATION_DELEGATION_TX, SCRIPT_ENTERPRISE_ADDRESS, SCRIPT_OUTPUTS_TX, SHELLEY_DELEGATION_TX,
   SHELLEY_DEREGISTRATION_TX, transaction, uint, VAULT_ADDRESS, VAULT_FOREIGN_STAKE_ADDRESS, VAULT_REWARD_ACCOUNT,
-  VAULT_SCRIPT_HASH, WITHDRAWAL_TX,
+  VAULT_SCRIPT, VAULT_SCRIPT_HASH, WITHDRAWAL_TX,
 } from './__fixtures__/vaultTxs';
 
 const bech32 = (hex: string) => Cardano.Address.fromBytes(HexBlob(hex)).toBech32();
@@ -234,7 +234,6 @@ describe('decodeVaultTransaction: refusals', () => {
     [7, 'auxiliary_data_unsupported', 'auxiliary_data_hash'],
     [9, 'mint_unsupported', 'mint'],
     [11, 'plutus_transition_unsupported', 'script_data_hash'],
-    [19, 'governance_vote_unsupported', 'voting_procedures'],
     [20, 'governance_proposal_unsupported', 'proposal_procedures'],
     [21, 'treasury_unsupported', 'current_treasury_value'],
     [22, 'treasury_unsupported', 'donation'],
@@ -358,8 +357,8 @@ describe('decodeVaultTransaction: refusals', () => {
     const cases: Array<[string, string]> = [
       [array(uint(3), bytes(POOL_KEY_HASH)), 'certificate_pool_unsupported'],
       [array(uint(4), bytes(POOL_KEY_HASH), uint(300)), 'certificate_pool_unsupported'],
-      [array(uint(9), cred, array(uint(2))), 'certificate_vote_delegation_unsupported'],
-      [array(uint(16), cred, uint(500_000_000), 'f6'), 'certificate_governance_unsupported'],
+      [array(uint(10), cred, bytes(POOL_KEY_HASH), array(uint(2))), 'certificate_vote_delegation_unsupported'],
+      [array(uint(14), cred, cred), 'certificate_governance_unsupported'],
       [array(uint(6), array()), 'certificate_unknown'],
     ];
     for (const [cert, code] of cases) {
@@ -375,5 +374,61 @@ describe('decodeVaultTransaction: refusals', () => {
   it('tokens that no input holds do not balance', async () => {
     const out = postAlonzoOutput(EXECUTOR_ADDRESS, coinAnd(1_000_000, map([bytes(POLICY_1), map([bytes(GOLD), uint(1)])])));
     expect((await refusals(payingTo(out, 98_800_000))).map((r) => r.code)).toEqual(['value_not_balanced']);
+  });
+});
+
+describe('decodeVaultTransaction: the witness set', () => {
+  /** The base body with `witnessSet` in place of the empty map. */
+  const witnessed = (witnessSet: string) => `${withEntries().slice(0, -6)}${witnessSet}f5f6`;
+  const vkeyWitnesses = array(array(bytes('c1'.repeat(32)), bytes('c2'.repeat(64))));
+  const nativeScripts = array(VAULT_SCRIPT);
+
+  it('vkey witnesses and native scripts decode, alone or together', async () => {
+    expect(witnessed('a0')).toBe(withEntries());
+    for (const set of [map(entry(0, vkeyWitnesses)), map(entry(1, nativeScripts)), map(entry(0, vkeyWitnesses), entry(1, nativeScripts))]) {
+      expect((await summary(witnessed(set))).fee).toBe(200_000n);
+    }
+  });
+
+  it.each([
+    [2, 'bootstrap_witnesses'],
+    [3, 'plutus_v1_scripts'],
+    [4, 'plutus_data'],
+    [5, 'redeemers'],
+    [6, 'plutus_v2_scripts'],
+    [7, 'plutus_v3_scripts'],
+    [8, 'unknown'],
+    [99, 'unknown'],
+  ])('witness set key %i refuses as witness_unsupported (%s)', async (key, name) => {
+    expect(await refusals(witnessed(map(entry(key, array()))))).toEqual([{ code: 'witness_unsupported', path: `tx.witness_set.${key}`, detail: name }]);
+    // Beside the allowed entries too.
+    expect(await refusals(witnessed(map(entry(0, vkeyWitnesses), entry(key, array()))))).toEqual([
+      { code: 'witness_unsupported', path: `tx.witness_set.${key}`, detail: name },
+    ]);
+  });
+
+  it('a witness set key that is not an unsigned integer, or one given twice, refuses', async () => {
+    expect(await refusals(witnessed(map([bytes('00'), array()])))).toEqual([
+      { code: 'witness_unsupported', path: 'tx.witness_set[0]', detail: 'not_an_unsigned_integer' },
+    ]);
+    expect(await refusals(witnessed(map(entry(0, vkeyWitnesses), entry(0, vkeyWitnesses))))).toEqual([
+      { code: 'witness_unsupported', path: 'tx.witness_set.0', detail: 'duplicate_key' },
+    ]);
+  });
+});
+
+describe('decodeVaultTransaction: the validity interval', () => {
+  const during = (start: number, end: number) => withEntries(entry(3, uint(end)), entry(8, uint(start)));
+
+  it('an interval no slot is in refuses: a start at or after the end', async () => {
+    expect(await refusals(during(1_000_000, 1_000_000))).toEqual([{ code: 'validity_interval_empty', path: 'body.8' }]);
+    expect(await refusals(during(1_000_001, 1_000_000))).toEqual([{ code: 'validity_interval_empty', path: 'body.8' }]);
+    expect(await refusals(during(0, 0))).toEqual([{ code: 'validity_interval_empty', path: 'body.8' }]);
+  });
+
+  it('an interval of one slot, and either bound alone, decode', async () => {
+    expect((await summary(during(999_999, 1_000_000))).validity).toEqual({ invalidBefore: 999_999n, invalidHereafter: 1_000_000n });
+    expect((await summary(withEntries(entry(3, uint(0))))).validity).toEqual({ invalidBefore: null, invalidHereafter: 0n });
+    expect((await summary(withEntries(entry(8, uint(5_000_000))))).validity).toEqual({ invalidBefore: 5_000_000n, invalidHereafter: null });
   });
 });

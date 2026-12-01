@@ -5,54 +5,197 @@
         <GButton tier="tertiary" compact :to="{ name: GEROVAULT_OVERVIEW_ROUTE }">
           <v-icon size="small" start aria-hidden="true">mdi-chevron-left</v-icon>{{ $t('gerovault.backToVaults') }}
         </GButton>
-        <h1 class="t-title">{{ $t('gerovault.vault.title') }}</h1>
-        <!-- Technical layer: the vault's identifier as the route names it. -->
-        <p v-if="detailsVisible" class="t-caption gerovault-vault__id">
-          {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
-        </p>
+        <div class="gerovault-vault__name">
+          <h1 class="t-title" data-test="vault-name">{{ record?.name ? displayLabel(record.name) : $t('gerovault.vault.title') }}</h1>
+          <template v-if="record && facts">
+            <v-chip size="small" variant="outlined" data-test="vault-kind">{{ $t('gerovault.detail.kindNative') }}</v-chip>
+            <v-chip size="small" variant="outlined" class="g-num" data-test="vault-threshold-chip">
+              {{ $t('gerovault.detail.thresholdChip', { threshold: facts.template.threshold, owners: facts.template.ownerCount }) }}
+            </v-chip>
+            <v-chip v-if="backupChip" size="small" variant="outlined" :color="backupChip.warn ? 'var(--g-warning)' : undefined" data-test="vault-backup-chip">
+              {{ backupChip.text }}
+            </v-chip>
+            <v-chip v-if="record.status === 'candidate'" size="small" variant="outlined" color="var(--g-warning)" data-test="vault-candidate-chip">
+              {{ $t('gerovault.detail.candidate.chip') }}
+            </v-chip>
+            <!-- "Your sync": is what this device shows of the vault fresh. One icon, the words in its tooltip. -->
+            <VaultSyncIcon :state="chain.balanceState.value" :read-mark="chain.utxos.value" />
+          </template>
+        </div>
       </div>
-      <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+      <div class="gerovault-vault__actions" data-test="vault-header-actions">
+        <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
+        <GButton
+          v-if="canDeposit && !closedOut"
+          tier="secondary"
+          data-test="vault-deposit"
+          @click="deposit()"
+        >
+          <v-icon size="small" start aria-hidden="true">mdi-bank-transfer-in</v-icon>{{ $t('gerovault.detail.deposit') }}
+        </GButton>
+        <GButton
+          v-if="record && facts && record.status === 'accepted' && !closedOut"
+          tier="primary"
+          :to="{ name: GEROVAULT_SPEND_ROUTE, params: { vaultId } }"
+          data-test="vault-spend"
+        >
+          <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.detail.spend') }}
+        </GButton>
+      </div>
     </header>
 
-    <v-tabs
-      :model-value="activeTab"
-      :aria-label="$t('gerovault.tabs.label')"
-      bg-color="transparent"
-      color="primary"
-      density="compact"
-    >
-      <v-tab
-        v-for="tab in GEROVAULT_TABS"
-        :key="tab"
-        :value="tab"
-        :to="{ name: GEROVAULT_TAB_ROUTES[tab], params: { vaultId } }"
-      >
-        {{ $t(TAB_LABEL_KEYS[tab]) }}
-      </v-tab>
-    </v-tabs>
+    <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
+         it: the title, the chips and the buttons stay exactly where they are when Details turns on. -->
+    <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
+      {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
+    </p>
 
-    <router-view />
+    <div v-if="state === 'loading'" class="g-skeleton gerovault-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>
+    <section v-else-if="state === 'noWallet'" class="glass-panel">
+      <EmptyState icon="mdi-wallet-outline" :message="$t('gerovault.detail.noWallet')" />
+    </section>
+    <section v-else-if="state === 'notFound'" class="glass-panel" data-test="vault-not-found">
+      <EmptyState icon="mdi-shield-off-outline" :message="$t('gerovault.detail.notFound')" />
+    </section>
+    <section v-else-if="state === 'unavailable'" class="glass-panel" data-test="vault-unavailable">
+      <ErrorState :message="$t('gerovault.detail.storeUnavailable')" retryable @retry="reload()" />
+    </section>
+    <section v-else-if="record && !facts" class="glass-panel" data-test="vault-unreadable">
+      <ErrorState :message="$t('gerovault.detail.unreadable')" />
+    </section>
+
+    <template v-else-if="record && facts">
+      <!-- A quarantined vault: shown for review, never funded from this wallet, never signed for. -->
+      <section v-if="record.status === 'candidate'" class="glass-panel gerovault-vault__candidate" data-test="vault-candidate">
+        <p class="t-body-sm">{{ $t(candidateTextKey) }}</p>
+        <CandidateAcceptPanel v-if="record.origin !== 'created'" v-model:agreed="agreed" :busy="accepting" @accept="accept()" />
+        <GNote v-if="acceptFailed" tone="error" role="alert">{{ $t('gerovault.detail.candidate.acceptFailed') }}</GNote>
+      </section>
+
+      <!-- Why deposits are off, and the next step when there is one. With every cosigner checked here the
+           only gate left is the owners' linked devices, a later update: said so, with nothing to press. -->
+      <div v-if="funding && funding.verified === false" class="gerovault-vault__funding" role="status" data-test="vault-funding-blocked">
+        <GNote :icon="fundingNote.icon">
+          <strong>{{ $t(fundingNote.title) }}</strong>
+          {{ $t(fundingNote.text, fundingNote.params) }}
+        </GNote>
+        <GButton v-if="fundingNote.action === 'link'" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
+          {{ $t('gerovault.invite.link.action') }}
+        </GButton>
+        <GButton
+          v-else-if="fundingNote.action === 'owners'"
+          compact
+          tier="secondary"
+          :to="{ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } }"
+          data-test="vault-funding-owners"
+        >
+          {{ $t('gerovault.detail.funding.seeOwners') }}
+        </GButton>
+      </div>
+
+      <div class="gerovault-vault__summary">
+        <VaultBalancePanel
+          :state="chain.balanceState.value"
+          :balance="chain.balance.value"
+          :details-visible="detailsVisible"
+          :vault-id="vaultId"
+          @retry="chain.refresh()"
+        />
+        <VaultLastActivityTile v-if="last" :vault-id="vaultId" :item="last.item" :entry="last.entry" />
+        <VaultAddressPanel
+          :address="facts.addresses.base"
+          :receiving="canDeposit && !closedOut"
+          :arrivals="arrivals"
+          :threshold="{ threshold: facts.template.threshold, owners: facts.template.ownerCount }"
+        />
+      </div>
+      <!-- A close-out under way, or done (GV-91). -->
+      <VaultClosedBanner
+        v-if="record.closeOut"
+        :record="record"
+        :balance="chain.balance.value"
+        :balance-known="chain.balanceState.value === 'ready'"
+        :history="chain.history.value"
+        :vaults="walletVaults"
+      />
+
+      <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
+    </template>
+
+    <template v-if="record && facts">
+      <v-tabs
+        :model-value="activeTab"
+        :aria-label="$t('gerovault.tabs.label')"
+        bg-color="transparent"
+        color="primary"
+        density="compact"
+      >
+        <v-tab
+          v-for="tab in GEROVAULT_TABS"
+          :key="tab"
+          :value="tab"
+          :to="{ name: GEROVAULT_TAB_ROUTES[tab], params: { vaultId } }"
+        >
+          {{ $t(TAB_LABEL_KEYS[tab]) }}
+        </v-tab>
+      </v-tabs>
+
+      <router-view />
+    </template>
+
+    <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import GNote from '@/shared/components/GNote.vue';
+import EmptyState from '@/shared/components/feedback/EmptyState.vue';
+import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
+import { displayLabel } from '@/shared/gerovault';
 import {
   GEROVAULT_OVERVIEW_ROUTE,
+  GEROVAULT_SPEND_ROUTE,
   GEROVAULT_TAB_ROUTES,
   GEROVAULT_TABS,
   gerovaultTabOf,
   type GerovaultTab,
 } from '@/modules/gerovault/gerovaultRoutes';
+import { walletStore } from '@/stores/walletStore';
+import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
+import { createEligibility } from '@/modules/gerovault/create/eligibility';
+import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
+import { useGerovaultStore } from '@/modules/gerovault/detail/context';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
+import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
+import CandidateAcceptPanel from '@/modules/gerovault/detail/components/CandidateAcceptPanel.vue';
+import LinkDeviceDialog from '@/modules/gerovault/detail/components/LinkDeviceDialog.vue';
+import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
+import { recentArrivals } from '@/modules/gerovault/assets/receiveArrivals';
+import { networkStore } from '@/stores/networkStore';
+import VaultBalancePanel from '@/modules/gerovault/detail/components/VaultBalancePanel.vue';
+import VaultLastActivityTile from '@/modules/gerovault/detail/components/VaultLastActivityTile.vue';
+import VaultSyncIcon from '@/modules/gerovault/detail/components/VaultSyncIcon.vue';
+import { lastActivity } from '@/modules/gerovault/history/historyDisplay';
+import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
+import VaultClosedBanner from '@/modules/gerovault/closeout/VaultClosedBanner.vue';
 
 defineOptions({ name: 'GerovaultVault' });
 
 const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
+  home: 'gerovault.tabs.home',
+  assets: 'gerovault.tabs.assets',
   proposals: 'gerovault.tabs.proposals',
+  staking: 'gerovault.tabs.staking',
+  governance: 'gerovault.tabs.governance',
   policy: 'gerovault.tabs.policy',
   history: 'gerovault.tabs.history',
   settings: 'common.settings',
@@ -60,13 +203,139 @@ const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
 
 const route = useRoute();
 
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
+// Keeps its last value once the user leaves this kept-alive page (useRouteVaultId).
+const vaultId = useRouteVaultId();
 const activeTab = computed(() => gerovaultTabOf(typeof route.name === 'string' ? route.name : null));
 
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.vault');
+
+const store = useGerovaultStore();
+const { state, record, facts, funding, linking, chain, ledger, reload, replace, walletId, checks } = provideVaultView(vaultId);
+
+/** The newest transaction of the vault, once this device has read what it did. Nothing is shown before that. */
+const last = computed(() => lastActivity(chain.history.value, ledger.entries.value));
+/** The newest incoming payments, for the Receive dialog (GV-98). */
+const arrivals = computed(() => {
+  const n = (networkStore.tip as { blockNo?: unknown } | null)?.blockNo;
+  return recentArrivals(chain.history.value, ledger.entries.value, typeof n === 'number' && Number.isSafeInteger(n) ? n : null);
+});
+
+/** The deposit banner: the reason as this device sees it, and the step left to take. */
+/** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
+const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true);
+// A closed-out vault is read-only here (GV-91): no Send and no Deposit; a later deposit is swept from its notice.
+const closedOut = computed(() => record.value?.closeOut?.closedAt !== undefined);
+const { t } = useTranslation();
+// The dated backup path's countdown, always with its date beside it (GV-70).
+const backupChip = computed(() => {
+  const status = record.value ? vaultBackupStatus(record.value, Date.now()) : undefined;
+  if (!status) return null;
+  const { phase, daysLeft, opensAtMs } = status.countdown;
+  const date = new Date(opensAtMs).toLocaleDateString();
+  return phase === 'passed'
+    ? { warn: true, text: t('gerovault.backup.chipPassed', { date }) }
+    : { warn: phase === 'soon', text: t('gerovault.backup.chip', { n: daysLeft, date }) };
+});
+// The wallet's vaults, read once a migration needs to name the vault it moves to (GV-32).
+const walletVaults = ref<readonly VaultRecord[]>([]);
+watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async ([id, to]) => {
+  if (id === undefined || !to) return;
+  walletVaults.value = await store.list(id).catch(() => []);
+}, { immediate: true });
+const { openSendDialog } = useQuickActionDialogs();
+function deposit(): void {
+  const address = facts.value?.addresses.base;
+  if (canDeposit.value && address) openSendDialog(address);
+}
+
+const fundingNote = computed(() => {
+  const state = funding.value;
+  const reason = state && state.verified === false ? state.reason : undefined;
+  if (reason !== 'NOT_VERIFIED') return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.title', text: `gerovault.detail.funding.${reason ?? 'NOT_VERIFIED'}`, params: {}, action: false };
+  // Restored from a recovery package: this device kept nothing to check the other owners with, and
+  // checking a restored vault again is not built yet. Said plainly, with no button that leads nowhere.
+  if (record.value?.origin === 'restored' && linking.value === 'none') {
+    return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.RESTORED', params: {}, action: false };
+  }
+  // This wallet started the vault and its key closed before this device was linked: one approval, here.
+  if (linking.value === 'locked') {
+    return { icon: 'mdi-lock-outline', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_THIS_DEVICE', params: {}, action: 'link' };
+  }
+  const all = checks.value;
+  const checked = all.filter(c => c.state === 'checked').length;
+  if (all.length > 0 && checked === all.length) {
+    // Set up by invitation: the owners' devices link by themselves; this one waits for the others.
+    if (linking.value === 'waiting') {
+      return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.WAITING_DEVICES', params: {}, action: false };
+    }
+    return { icon: 'mdi-timer-sand', title: 'gerovault.detail.funding.laterTitle', text: 'gerovault.detail.funding.LINK_DEVICES', params: {}, action: false };
+  }
+  return { icon: 'mdi-cash-lock', title: 'gerovault.detail.funding.verifyTitle', text: 'gerovault.detail.funding.VERIFY_COSIGNERS', params: { checked, total: all.length }, action: 'owners' };
+});
+
+// "Link this device" (the vault key closed before this device's binding was made) ----------------
+const linkOpen = ref(false);
+const eligibility = computed(() => createEligibility(walletStore.loggedWallet));
+const linkKeySource = computed(() => (eligibility.value.ok ? eligibility.value.keySource : null));
+
+/** Opens the vault key in the background for the one attestation; throws an `InviteClientError`. */
+async function linkThisDevice(password: string): Promise<void> {
+  const e = eligibility.value;
+  const logged = walletStore.loggedWallet;
+  if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
+  const auth = e.keySource === 'passkey' ? await passKeyAuth(logged) : e.keySource === 'password' ? { password } : {};
+  await inviteClient.unlockVaultLink(e.walletId, vaultId.value, auth);
+  linkOpen.value = false;
+  await reload();
+}
+
+const candidateTextKey = computed(() => {
+  switch (record.value?.origin) {
+    case 'restored':
+      return 'gerovault.detail.candidate.restored';
+    case 'imported':
+      return 'gerovault.detail.candidate.imported';
+    default:
+      return 'gerovault.detail.candidate.created';
+  }
+});
+
+// Accepting needs the user's explicit statement that they agreed to join this vault.
+const agreed = ref(false);
+const accepting = ref(false);
+const acceptFailed = ref(false);
+watch(vaultId, () => {
+  agreed.value = false;
+  acceptFailed.value = false;
+});
+
+async function accept(): Promise<void> {
+  const row = record.value;
+  const wallet = walletId.value;
+  if (!row || wallet === undefined || !agreed.value || accepting.value) return;
+  accepting.value = true;
+  acceptFailed.value = false;
+  try {
+    replace(await store.accept(wallet, row.vaultId));
+    agreed.value = false;
+  } catch {
+    acceptFailed.value = true;
+  } finally {
+    accepting.value = false;
+  }
+}
 </script>
 
 <style scoped>
+.gerovault-vault__funding {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+}
+.gerovault-vault__funding :deep(.g-note) {
+  flex: 1 1 320px;
+}
 .gerovault-vault {
   display: flex;
   flex-direction: column;
@@ -76,6 +345,7 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 .gerovault-vault__header {
   display: flex;
   align-items: flex-end;
+  /* Nothing in this row changes size with the Details layer, so nothing in it ever moves. */
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--g-s-4);
@@ -87,12 +357,46 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
   gap: var(--g-s-2);
   min-width: 0;
 }
-.gerovault-vault__title h1 {
+.gerovault-vault__name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+  min-width: 0;
+}
+.gerovault-vault__name h1 {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .gerovault-vault__id {
   margin: 0;
   color: var(--g-text-3);
   overflow-wrap: anywhere;
+}
+.gerovault-vault__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+}
+.gerovault-vault__skeleton {
+  height: calc(var(--g-row-h-panel) * 3);
+}
+.gerovault-vault__candidate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  padding: var(--g-s-4);
+  border-radius: var(--g-r-card);
+}
+.gerovault-vault__candidate p {
+  margin: 0;
+}
+.gerovault-vault__summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  /* Every card takes the row's height, so the row reads as one band. */
+  align-items: stretch;
+  gap: var(--g-s-4);
 }
 </style>

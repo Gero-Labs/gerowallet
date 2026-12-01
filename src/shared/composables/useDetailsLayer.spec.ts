@@ -133,6 +133,27 @@ describe('useDetailsLayer: peeking with Alt', () => {
     expect(key('keydown', 'a').defaultPrevented).toBe(false);
   });
 
+  it('does not peek on Alt typed in a field (Option types characters on a Mac)', () => {
+    const { layer } = use('gerovault.create');
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    const event = new KeyboardEvent('keydown', { key: 'Alt', bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(layer.peeking.value).toBe(false);
+    expect(event.defaultPrevented).toBe(false);
+    input.remove();
+  });
+
+  it('ends a peek whose Alt keyup was lost, at the next key that says Alt is up', () => {
+    const { layer } = use('gerovault.overview');
+    key('keydown', 'Alt');
+    // An Alt chord keeps the peek.
+    key('keydown', 'ArrowLeft', { altKey: true });
+    expect(layer.peeking.value).toBe(true);
+    key('keydown', 'a');
+    expect(layer.peeking.value).toBe(false);
+  });
+
   it('does not peek on AltGr', () => {
     const { layer } = use('gerovault.overview');
     key('keydown', 'AltGraph');

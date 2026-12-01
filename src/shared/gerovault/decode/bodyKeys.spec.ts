@@ -24,6 +24,8 @@ const SAMPLES: Record<string, Array<[string, string]>> = {
   16: [entry(13, inputSet(2)), entry(16, legacyOutput(EXECUTOR_ADDRESS, uint(4_500_000)))],
   17: [entry(13, inputSet(2)), entry(16, legacyOutput(EXECUTOR_ADDRESS, uint(4_500_000))), entry(17, uint(500_000))],
   18: [entry(18, inputSet(3))],
+  // A vote by a DRep script (GV-93): { voter => { action id => [vote, anchor] } }.
+  19: [entry(19, map([array(uint(3), bytes(VAULT_SCRIPT_HASH)), map([array(bytes('ab'.repeat(32)), uint(0)), array(uint(1), 'f6')])]))],
 };
 
 const decode = (tx: string) => decodeVaultTransaction(tx, { networkId: 0, inputSources: [fundSource()] });

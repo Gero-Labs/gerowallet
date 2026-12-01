@@ -52,6 +52,14 @@ const MAX_SCRIPT_KEYS = 64;
 export const MAX_PARTICIPANTS = 80;
 /** An encrypted field longer than this many 64-character chunks is refused (4 KiB of base64). */
 const MAX_CHUNKS = 64;
+/**
+ * `decryptRegistrationFields` opens at most this many encrypted fields. Each costs one
+ * synchronous PBKDF2 of 10,000 iterations (CIP-83 salts every field on its own), and a
+ * registration can carry 3 + 3 x `MAX_PARTICIPANTS` = 243 of them. 64 covers the vault's own
+ * three fields and a name for every participant of the largest vault this wallet creates (20
+ * owners and 20 backup holders), with room to spare; nothing Gero writes comes near it.
+ */
+export const MAX_ENCRYPTED_FIELDS = 64;
 
 const KEY_HASH = /^[0-9a-f]{56}$/;
 const SUPPORTED_TYPES: readonly number[] = [ROLE.PAYMENT, ROLE.STAKE];
@@ -338,11 +346,14 @@ function labelValue(input: RegistrationInput['metadata']): Meta {
   if (input && 'cbor' in input) {
     const root = cbor(readHex(input.cbor, 'metadata'), METADATA_LIMITS);
     if (root.value.type !== 'map') return refuse('INVALID_METADATA', 'metadata is not a map');
+    // Every label is checked before the 1854 value is read, so the verdict does not depend on
+    // where in the map that label sits.
+    let registration: CborValue | undefined;
     for (const [key, value] of root.value.value) {
-      if (key.value.type !== 'int' || key.value.value < 0n) refuse('INVALID_METADATA', 'metadata label');
-      if (key.value.type === 'int' && key.value.value === CIP146_LABEL) return metaFromCbor(value.value);
+      if (key.value.type !== 'int' || key.value.value < 0n) return refuse('INVALID_METADATA', 'metadata label');
+      if (key.value.value === CIP146_LABEL && registration === undefined) registration = value.value;
     }
-    return refuse('MISSING_LABEL');
+    return registration === undefined ? refuse('MISSING_LABEL') : metaFromCbor(registration);
   }
   if (input && 'json' in input) {
     if (input.json === undefined) refuse('MISSING_LABEL');
@@ -441,11 +452,16 @@ function entries(map: Meta): Map<string, Meta> {
   return out;
 }
 
+/**
+ * An optional text field. CIP-0146 types a clear field as a plain string, which may be empty: an
+ * empty one says nothing, so it is left out like an absent field instead of refusing the whole
+ * registration.
+ */
 function text(value: Meta | undefined, encrypted: boolean, what: string): RegistrationText | undefined {
   if (value === undefined) return undefined;
   if (!encrypted) {
-    if (value.k !== 'text' || value.v.length === 0) refuse('FIELD_INVALID', what);
-    return { kind: 'clear', text: (value as { v: string }).v };
+    if (value.k !== 'text') return refuse('FIELD_INVALID', what);
+    return value.v.length === 0 ? undefined : { kind: 'clear', text: value.v };
   }
   if (value.k !== 'list' || value.v.length === 0 || value.v.length > MAX_CHUNKS) refuse('FIELD_INVALID', what);
   const chunks = (value as { v: readonly Meta[] }).v.map(c =>
@@ -475,7 +491,10 @@ function decodeParticipants(value: Meta | undefined, encrypted: boolean, keys: S
     if (!keys.has(keyHash)) refuse('PARTICIPANT_NOT_IN_SCRIPT');
     if (details.k !== 'map') refuse('PARTICIPANT_INVALID', 'participant details');
     const fields = entries(details);
-    const name = text(fields.get('name'), encrypted, 'participant name') ?? refuse('PARTICIPANT_INVALID', 'name required');
+    // The name is the one required field. Present and empty (clear text) it stays, as the empty
+    // string its publisher wrote; absent, the participant is refused.
+    if (!fields.has('name')) refuse('PARTICIPANT_INVALID', 'name required');
+    const name: RegistrationText = text(fields.get('name'), encrypted, 'participant name') ?? { kind: 'clear', text: '' };
     const participant: { -readonly [K in keyof DecodedParticipant]: DecodedParticipant[K] } = { name };
     const description = text(fields.get('description'), encrypted, 'participant description');
     const icon = text(fields.get('icon'), encrypted, 'participant icon');
@@ -541,15 +560,28 @@ export interface DecryptedFields {
   readonly participants: Readonly<Record<string, DecryptedParticipant>>;
 }
 
-export type DecryptFieldsResult = { readonly ok: true; readonly fields: DecryptedFields } | { readonly ok: false; readonly code: 'DECRYPTION_FAILED' };
+export type DecryptFieldsResult =
+  | { readonly ok: true; readonly fields: DecryptedFields }
+  | { readonly ok: false; readonly code: 'DECRYPTION_FAILED' | 'TOO_MANY_ENCRYPTED_FIELDS' };
+
+/** How many of a registration's optional fields are encrypted, counted without decrypting any. */
+function encryptedFieldCount(registration: DecodedRegistration): number {
+  const fields: (RegistrationText | undefined)[] = [registration.name, registration.description, registration.icon];
+  for (const p of Object.values(registration.participants ?? {})) fields.push(p?.name, p?.description, p?.icon);
+  return fields.filter(f => f?.kind === 'encrypted').length;
+}
 
 /**
  * The optional fields in clear. Each encrypted field is decrypted with `passphrase` (CIP-83's
- * default when omitted). A field that does not decrypt fails the whole call. The text is still
+ * default when omitted). A field that does not decrypt fails the whole call. A registration with
+ * more than `MAX_ENCRYPTED_FIELDS` encrypted fields is refused (`TOO_MANY_ENCRYPTED_FIELDS`)
+ * before anything is decrypted: anyone can publish one, and each field is a key derivation. The
+ * registration itself stays a valid candidate; only its texts are not read. The text is still
  * untrusted: it names whatever its publisher chose.
  */
 export function decryptRegistrationFields(registration: DecodedRegistration, passphrase: string = CIP83_DEFAULT_PASSPHRASE): DecryptFieldsResult {
   try {
+    if (encryptedFieldCount(registration) > MAX_ENCRYPTED_FIELDS) return { ok: false, code: 'TOO_MANY_ENCRYPTED_FIELDS' };
     const open = (field: RegistrationText | undefined): string | undefined => {
       if (!field) return undefined;
       if (field.kind === 'clear') return field.text;
@@ -585,7 +617,9 @@ export function decryptRegistrationFields(registration: DecodedRegistration, pas
  * - `vaultKeys`: the vault keys a Gero cosigner sent, matched by hash, no index involved;
  * - `external`: an external wallet's role keys, scanned at indexes 0 to `EXTERNAL_SCAN_MAX`;
  * - `own`: this wallet's own role keys, scanned from 0 until `DISCOVERY_GAP_LIMIT` consecutive
- *   indexes that are neither on chain nor held in its history.
+ *   indexes that are neither on chain, held nor released in its history. Pass the same history
+ *   the allocator reads (`nextVaultIndex`): every index it skips, a released one included, must
+ *   restart the count here, or the scan could stop before an index the allocator handed out.
  */
 export type RebuildParticipant =
   | { readonly kind: 'vaultKeys'; readonly keys: VaultPublicKeys }
@@ -593,7 +627,7 @@ export type RebuildParticipant =
   | {
       readonly kind: 'own';
       readonly roleKeys: RoleKeys;
-      readonly history: Pick<ParticipantIndexHistory, 'onChain' | 'held'>;
+      readonly history: Pick<ParticipantIndexHistory, 'onChain' | 'held'> & Partial<Pick<ParticipantIndexHistory, 'released'>>;
     };
 
 /** How far an external wallet's keys are scanned. */
@@ -673,7 +707,10 @@ async function locate(
   if (p.kind === 'own') {
     const onChain = new Set(p.history?.onChain ?? []);
     const held = new Set((p.history?.held ?? []).map(h => h?.index));
-    quiet = i => !onChain.has(i) && !held.has(i);
+    // Every released index, cleared by a scan or not: the allocator skips the uncleared ones and
+    // hands the cleared ones out again, so neither may count towards the gap.
+    const released = new Set((p.history?.released ?? []).map(r => r?.index));
+    quiet = i => !onChain.has(i) && !held.has(i) && !released.has(i);
   }
   let paymentAt: number | undefined;
   let stakeAt: number | undefined;

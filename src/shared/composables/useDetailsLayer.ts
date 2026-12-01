@@ -65,14 +65,32 @@ function saveToggles(): void {
   }
 }
 
+/** A field the user types in: on a Mac, Option is a typing modifier there, not a peek. */
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+}
+
+/** A key event that says Alt is no longer held ends a peek whose keyup was lost (Alt+Space, a renamed key). */
+function altReleased(event: KeyboardEvent): boolean {
+  return typeof event.getModifierState === 'function' && !event.getModifierState('Alt');
+}
+
 function onKeyDown(event: KeyboardEvent): void {
-  if (event.key !== 'Alt') return;
+  if (event.key !== 'Alt') {
+    if (peeking.value && altReleased(event)) peeking.value = false;
+    return;
+  }
+  if (isEditable(event.target)) return;
   event.preventDefault();
   peeking.value = true;
 }
 
 function onKeyUp(event: KeyboardEvent): void {
-  if (event.key !== 'Alt') return;
+  if (event.key !== 'Alt') {
+    if (peeking.value && altReleased(event)) peeking.value = false;
+    return;
+  }
   event.preventDefault();
   peeking.value = false;
 }

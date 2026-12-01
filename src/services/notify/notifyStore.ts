@@ -43,6 +43,12 @@ export interface NotifyDeviceState {
   protocolUnsupported: boolean;
   /** Why push is unavailable on this browser (B9 hint), or null. */
   unavailable: 'subscribe_failed' | 'endpoint_not_allowed' | 'server_disabled' | null;
+  /**
+   * GeroVault invitations on this device, apart from the browser switch: 'ready' once gero-sync holds
+   * this device's invite key, 'failed' when the last attempt did not get it there. Absent until a vault
+   * screen first needed it; from then on every re-assertion keeps the key there, alerts on or off.
+   */
+  vaultDevice?: 'ready' | 'failed';
 }
 
 export interface NotifyWalletState {
@@ -59,6 +65,14 @@ export interface NotifyWalletState {
   servedCategories: string[];
   /** The cached proof was missing or rejected: restore on the next opt-in. */
   needsProof: boolean;
+  /**
+   * Alerts for this wallet on this device. Absent on every link made before vault invitations: those
+   * are alert links. False on a link kept only so cosigners can invite the wallet by address: it is
+   * muted on this device, so it never alerts.
+   */
+  alerts?: boolean;
+  /** The user let cosigners invite this wallet by address: its link stays when its alerts go off. */
+  findable?: boolean;
 }
 
 export interface PendingDelete {
