@@ -60,7 +60,9 @@ import {
   signFrameOf,
   submittedFrameOf,
   wrapRecipientsOf,
+  checkHints,
   type Frame,
+  type RecipientHint,
   type FrameOf,
   type FrameOrigin,
   type FrameType,
@@ -195,6 +197,8 @@ export interface ProposalView {
   readonly expiresAt?: number;
   /** The proposer's note: a claim. Show it only through `displayLabel`. */
   readonly memo: string;
+  /** Handles the proposer typed, by output (GV-102): hints this device looks up again, never proof. */
+  readonly hints?: readonly RecipientHint[];
   readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
   /** The proposer's owner, by payment key hash. */
   readonly proposer?: string;
@@ -260,7 +264,7 @@ export interface ProposalService {
   /** Pulls the room first; a pull that fails is reported in `room.syncError`, never thrown. */
   sync(input: { walletId?: unknown; vaultId?: unknown }): Promise<ProposalListing>;
   get(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
-  propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail>;
+  propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; hints?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail>;
   /** `txId` is the transaction the user reviewed: it must be the one this device holds for the proposal. */
   sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail>;
   addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
@@ -853,6 +857,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       ...(p.txId ? { txId: p.txId } : {}),
       ...(p.expiresAt !== undefined ? { expiresAt: p.expiresAt } : {}),
       memo: p.freeze?.head.memo ?? '',
+      ...(p.freeze?.head.hints?.length ? { hints: p.freeze.head.hints } : {}),
       ...(p.inputs ? { inputs: p.inputs } : {}),
       ...(p.freeze ? { proposer: p.freeze.proposerCredential } : {}),
       proposedHere: p.proposedHere,
@@ -989,12 +994,23 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     return detailOf((await records.proposal(p.vaultId, p.proposalId)) ?? p);
   }
 
-  async function propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail> {
+  async function propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; hints?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
     const rebuiltFrom = input.rebuiltFrom;
     if (rebuiltFrom !== undefined && (typeof rebuiltFrom !== 'string' || !/^[0-9a-f]{32}$/.test(rebuiltFrom))) return fail('INVALID_INPUT', { field: 'rebuiltFrom' });
     const memo = input.memo === undefined ? '' : input.memo;
     if (typeof memo !== 'string' || memo.length > MAX_MEMO_CHARS) return fail('INVALID_INPUT', { field: 'memo' });
+    // Handle hints (GV-102): only what a head may carry, rebuilt from plain values.
+    let hints: RecipientHint[] = [];
+    if (input.hints !== undefined) {
+      if (!Array.isArray(input.hints)) return fail('INVALID_INPUT', { field: 'hints' });
+      hints = input.hints.map(h => ({ output: (h as { output?: unknown })?.output as number, handle: (h as { handle?: unknown })?.handle as string }));
+      try {
+        checkHints(hints);
+      } catch {
+        return fail('INVALID_INPUT', { field: 'hints' });
+      }
+    }
     // The bundle as a file would be read, never as the page shaped it.
     const raw = input.bundle as { type?: unknown; version?: unknown } | null | undefined;
     if (!raw || typeof raw !== 'object' || raw.type !== UNSIGNED_BUNDLE_TYPE || raw.version !== SIGNING_FILE_VERSION) return fail('BUNDLE_INVALID', { reason: 'shape' });
@@ -1022,7 +1038,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
 
     const contentKey = deps.random(32);
-    const head = { txId: bundle.txId, bundleHash: signingBundleHash(bundle.vaultId, bundle.bodyCbor), expiresAt, memo };
+    const head = { txId: bundle.txId, bundleHash: signingBundleHash(bundle.vaultId, bundle.bodyCbor), expiresAt, memo, ...(hints.length > 0 ? { hints } : {}) };
     const origin = originOf(t, proposalId);
     const frames = newProposalFrames({ origin, recipients: wrapRecipientsOf(t.manifest), plaintext, head, contentKey, random: deps.random });
     const [freeze] = frames;

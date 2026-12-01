@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
-import { buildVaultSpend, parseAdaAmount, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos } from './buildSpend';
+import { SPEND_SIZE_WARN_SHARE, buildVaultSpend, parseAdaAmount, spendSizeShare, parseTokenQuantity, readRecipientAddress, utxoTotal, vaultUtxos } from './buildSpend';
 import { NATIVE_FEE_MAX_LOVELACE } from './constants';
 import { spendContextOf, type VaultSpendContext } from './vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRandom, testOwner, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
@@ -143,6 +143,27 @@ describe('coin selection and the body', () => {
     expect(body.outputs[0].value.coins).toBeGreaterThan(1_000_000n);
     const changeTokens = body.outputs.slice(1).reduce((sum, o) => sum + (o.value.assets?.get(TOKEN) ?? 0n), 0n);
     expect(changeTokens).toBe(500n);
+  });
+
+  it('says how much of one transaction it uses, signed by every owner and with its change', async () => {
+    const funding = fundingTransaction([
+      lovelaceOutput(vault.baseAddress, 10_000_000n, new Map([[TOKEN, 700n]])),
+      lovelaceOutput(vault.baseAddress, 5_000_000n),
+    ]);
+    const built = await buildVaultSpend({
+      context: vault,
+      utxos: funding.utxos,
+      recipients: [{ address: payeeAddress(), lovelace: 0n, assets: new Map([[TOKEN, 200n]]) }],
+      protocolParameters: TEST_PARAMS,
+      currentSlot: TIP,
+      random: seededRandom(5),
+    });
+    // Larger than the body alone: the estimated witnesses of the threshold and the script count.
+    expect(built.txSize).toBeGreaterThan(built.bodyCbor.length / 2);
+    expect(built.valueSize).toBeGreaterThan(0);
+    const share = spendSizeShare(built, TEST_PARAMS);
+    expect(share).toBe(Math.max(built.txSize / TEST_PARAMS.maxTxSize, built.valueSize / TEST_PARAMS.maxValueSize));
+    expect(share).toBeLessThan(SPEND_SIZE_WARN_SHARE);
   });
 
   it('refuses what it cannot build', async () => {

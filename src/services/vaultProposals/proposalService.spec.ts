@@ -145,6 +145,17 @@ describe('two owners, 2 of 2', () => {
     expect((await dana.service.sync(ids(dana, two))).proposals[0]).toMatchObject({ submitted: true, submittedHere: false });
   });
 
+  it('carries the handles the proposer typed to the other device, and checks what a page sends (GV-102)', async () => {
+    const [adam, dana] = await devices(two);
+    const hints = [{ output: 0, handle: '$carol-design' }];
+    const proposed = await adam.service.propose({ ...ids(adam, two), bundle: JSON.parse(spend2.text) as unknown, memo: 'Paid by handle', hints });
+    expect(proposed.hints).toEqual(hints);
+    const seen = (await dana.service.sync(ids(dana, two))).proposals[0];
+    expect(seen.hints).toEqual(hints);
+    expect(await code(adam.service.propose({ ...ids(adam, two), bundle: JSON.parse(spend2.text) as unknown, hints: [{ output: 0, handle: 'no-dollar' }] }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.propose({ ...ids(adam, two), bundle: JSON.parse(spend2.text) as unknown, hints: 'x' }))).toBe('INVALID_INPUT');
+  });
+
   it('answers pages with no room token, content key or device key', async () => {
     const [adam, dana] = await devices(two);
     const proposed = await proposeBy(adam, two, spend2);

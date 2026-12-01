@@ -69,6 +69,25 @@ export interface BuiltSpend {
   readonly invalidHereafter: number;
 }
 
+/** A vault spend as `buildVaultSpend` returns it: the body and how much of one transaction it uses. */
+export interface BuiltVaultSpend extends BuiltSpend {
+  /**
+   * Bytes of the whole transaction once every owner has signed (estimated witnesses, as the fee is
+   * sized), change included: what the network's `maxTxSize` is held to.
+   */
+  readonly txSize: number;
+  /** Bytes of the largest output's value: what `maxValueSize` is held to. */
+  readonly valueSize: number;
+}
+
+/** From this share of a limit on, the composer says the proposal is close to it. */
+export const SPEND_SIZE_WARN_SHARE = 0.8;
+
+/** How much of one transaction a built spend uses: the larger of its size and its largest value, as a fraction. */
+export function spendSizeShare(built: Pick<BuiltVaultSpend, 'txSize' | 'valueSize'>, params: Pick<SpendProtocolParameters, 'maxTxSize' | 'maxValueSize'>): number {
+  return Math.max(built.txSize / params.maxTxSize, built.valueSize / params.maxValueSize);
+}
+
 /** Allowance for encoding variations, as `BrowserTxConstruction.minFee` adds for unsigned transactions. */
 export const FEE_PADDING_BYTES = 80n;
 const DECIMAL_ADA = /^(0|[1-9][0-9]{0,10})(?:\.([0-9]{1,6}))?$/;
@@ -179,7 +198,7 @@ function recipientOutputs(recipients: readonly SpendRecipient[], context: VaultS
  * Builds the body of a vault spend. Throws `VaultSpendError`: `NO_RECIPIENT`, `INVALID_RECIPIENT`,
  * `INVALID_AMOUNT`, `BELOW_MIN_ADA`, `INSUFFICIENT_FUNDS`, `FEE_TOO_HIGH`, `PARAMS_UNAVAILABLE`.
  */
-export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltSpend> {
+export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltVaultSpend> {
   const { context, protocolParameters: params } = input;
   if (!params || !Number.isSafeInteger(input.currentSlot) || input.currentSlot < 0) {
     spendError('PARAMS_UNAVAILABLE', 'Protocol parameters and the chain tip are needed to build');
@@ -236,7 +255,11 @@ export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltSpen
   }
   if (selection.fee > NATIVE_FEE_MAX_LOVELACE) spendError('FEE_TOO_HIGH', 'The fee is above the native vault bound', selection.fee.toString());
 
-  const bodyCbor = Serialization.TransactionBody.fromCore(body(selection, selection.change)).toCbor();
+  const finalBody = body(selection, selection.change);
+  const bodyCbor = Serialization.TransactionBody.fromCore(finalBody).toCbor();
+  // Measured as it will be submitted: every owner's witness and the change, as #1846 sizes sweeps.
+  const txSize = Serialization.Transaction.fromCore({ id: Cardano.TransactionId('0'.repeat(64)), body: finalBody, witness: estimatedWitness(context) }).toCbor().length / 2;
+  const valueSize = Math.max(0, ...finalBody.outputs.map(output => Serialization.Value.fromCore(output.value).toCbor().length / 2));
   // Read back what was written: the inputs in the serialized order, and the id of these exact bytes.
   const written = Serialization.TransactionBody.fromCbor(HexBlob(bodyCbor));
   return Object.freeze({
@@ -245,5 +268,7 @@ export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltSpen
     inputs: Object.freeze(written.inputs().toCore().map(({ txId, index }) => Object.freeze({ txId: String(txId), index }))),
     fee: selection.fee,
     invalidHereafter,
+    txSize,
+    valueSize,
   });
 }

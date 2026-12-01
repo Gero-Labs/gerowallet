@@ -295,6 +295,21 @@ describe('payloads and chunking', () => {
     expect(await codeOf(() => decodeHead(Uint8Array.of(...encodeHead(HEAD), 0)))).toMatch(/^BAD_FRAME/);
   });
 
+  it('carries handle hints only when there are some, and refuses malformed ones (GV-102)', async () => {
+    const hints = [{ output: 0, handle: '$carol-design' }, { output: 2, handle: '$ops@gero' }];
+    expect(decodeHead(encodeHead({ ...HEAD, hints }))).toEqual({ ...HEAD, hints });
+    // No hints: the very same bytes as a head written before the field existed.
+    expect(encodeHead({ ...HEAD, hints: [] })).toEqual(encodeHead(HEAD));
+    expect(decodeHead(encodeHead(HEAD)).hints).toBeUndefined();
+    expect(() => encodeHead({ ...HEAD, hints: [{ output: 2, handle: '$a' }, { output: 1, handle: '$b' }] })).toThrow(TypeError);
+    expect(() => encodeHead({ ...HEAD, hints: [{ output: 1, handle: '$a' }, { output: 1, handle: '$b' }] })).toThrow(TypeError);
+    expect(() => encodeHead({ ...HEAD, hints: [{ output: 0, handle: 'carol' }] })).toThrow(TypeError);
+    const base = { txId: hexToBytes(HEAD.txId)!, bundleHash: hexToBytes(HEAD.bundleHash)!, expiresAt: HEAD.expiresAt, memo: HEAD.memo };
+    expect(await codeOf(() => decodeHead(encodeCanonicalCbor({ ...base, hints: [] })))).toBe('BAD_FRAME:head.hints');
+    expect(await codeOf(() => decodeHead(encodeCanonicalCbor({ ...base, hints: [{ o: 0, h: '$Carol' }] })))).toBe('BAD_FRAME:head.hints');
+    expect(await codeOf(() => decodeHead(encodeCanonicalCbor({ ...base, hints: [{ o: 0, h: '$carol', x: 1 }] })))).toMatch(/^BAD_FRAME/);
+  });
+
   it('reads reject reasons and submitted ids, and nothing else', async () => {
     expect(decodeReject(encodeReject('state_stale'))).toBe('state_stale');
     expect(await codeOf(() => decodeReject(encodeCanonicalCbor({ reason: 'because' })))).toBe('BAD_FRAME:reject.reason');

@@ -3,14 +3,15 @@
  * into chunks. Each small payload is canonical CBOR: decoded strictly, checked field by field and
  * re-encoded to the same bytes, or refused `BAD_FRAME`. Pure.
  *
- *   ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr }
+ *   ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr,
+ *                    ? hints: [+ { o: uint, h: tstr }] }   (GV-102; absent when there is none)
  *   reject       = { reason: tstr }           one of `REJECT_REASONS`
  *   submitted    = { txId: bstr 32 }
  *
  * The plaintext of a proposal is the bundle file exactly as the spend-by-file path writes it; a
  * `sign` part is the witness file the same way. Both are UTF-8 text this file never parses.
  */
-import { bytesToHex, hexToBytes } from '../cbor';
+import { bytesToHex, hexToBytes, type CborValue } from '../cbor';
 import { encodeCanonicalCbor } from '../canonicalCbor';
 import { taggedHash } from '../manifest';
 import { Fields, InviteRefusal, decodeStrict, sameBytes } from '../invite/codec';
@@ -20,6 +21,8 @@ import {
   HASH_BYTES,
   MAX_CHUNKS,
   MAX_HEAD_BYTES,
+  MAX_HINTS,
+  MAX_HINT_OUTPUT,
   MAX_MEMO_CHARS,
   MAX_PLAINTEXT_BYTES,
   MAX_REJECT_BYTES,
@@ -43,6 +46,32 @@ export interface ProposalHead {
   readonly expiresAt: number;
   /** The proposer's note: a claim, shown as text only. At most 280 UTF-16 code units. */
   readonly memo: string;
+  /**
+   * The handles the proposer typed, by the output they resolved to (GV-102). A hint, never proof:
+   * every receiving device looks each handle up again and compares it with the output's address.
+   * Absent when no payment was typed as a handle, so such a head is byte-identical to one without.
+   */
+  readonly hints?: readonly RecipientHint[];
+}
+
+/** One payment typed as an ADA Handle: the output index it paid and the handle, lowercase with its `$`. */
+export interface RecipientHint {
+  readonly output: number;
+  readonly handle: string;
+}
+
+/** A handle as ADA Handle writes it: `$`, 1 to 15 of a-z 0-9 . - _, optionally `@` and a root handle. */
+export const HINT_HANDLE = /^\$[a-z0-9._-]{1,15}(@[a-z0-9._-]{1,15})?$/;
+
+/** Throws `TypeError` for hints this client would not write: in output order, one per output, valid handles. */
+export function checkHints(hints: readonly RecipientHint[]): void {
+  if (!Array.isArray(hints) || hints.length > MAX_HINTS) throw new TypeError(`At most ${MAX_HINTS} hints`);
+  let last = -1;
+  for (const hint of hints) {
+    if (!Number.isSafeInteger(hint?.output) || hint.output < 0 || hint.output > MAX_HINT_OUTPUT || hint.output <= last) throw new TypeError('Hints name outputs in increasing order, once each');
+    if (typeof hint.handle !== 'string' || !HINT_HANDLE.test(hint.handle)) throw new TypeError('A hint names a handle');
+    last = hint.output;
+  }
 }
 
 const HEX32 = /^[0-9a-f]{64}$/;
@@ -68,7 +97,15 @@ export function encodeHead(head: ProposalHead): Uint8Array {
   if (!HEX32.test(head.txId) || !HEX32.test(head.bundleHash)) throw new TypeError('A head names a transaction id and a bundle hash, 32 bytes each');
   if (!Number.isSafeInteger(head.expiresAt) || head.expiresAt < 0 || head.expiresAt > MAX_UNIX_SECONDS) throw new TypeError('expiresAt is unix seconds');
   if (typeof head.memo !== 'string' || head.memo.length > MAX_MEMO_CHARS) throw new TypeError(`A memo is at most ${MAX_MEMO_CHARS} characters`);
-  const bytes = encodeCanonicalCbor({ txId: hexToBytes(head.txId) as Uint8Array, bundleHash: hexToBytes(head.bundleHash) as Uint8Array, expiresAt: head.expiresAt, memo: head.memo });
+  const hints = head.hints ?? [];
+  checkHints(hints);
+  const bytes = encodeCanonicalCbor({
+    txId: hexToBytes(head.txId) as Uint8Array,
+    bundleHash: hexToBytes(head.bundleHash) as Uint8Array,
+    expiresAt: head.expiresAt,
+    memo: head.memo,
+    ...(hints.length > 0 ? { hints: hints.map(hint => ({ o: hint.output, h: hint.handle })) } : {}),
+  });
   if (bytes.length > MAX_HEAD_BYTES) throw new TypeError('The head is too large');
   return bytes;
 }
@@ -76,17 +113,34 @@ export function encodeHead(head: ProposalHead): Uint8Array {
 /** Throws `ProposalRefusal('BAD_FRAME')`. */
 export function decodeHead(bytes: Uint8Array): ProposalHead {
   return strict(bytes, MAX_HEAD_BYTES, b => {
-    const f = new Fields(decodeStrict(b, MAX_HEAD_BYTES).value, ['txId', 'bundleHash', 'expiresAt', 'memo'], [], 'head');
+    const f = new Fields(decodeStrict(b, MAX_HEAD_BYTES).value, ['txId', 'bundleHash', 'expiresAt', 'memo'], ['hints'], 'head');
+    const hints = f.has('hints') ? readHints(f.raw('hints')) : undefined;
     const head: ProposalHead = {
       txId: bytesToHex(f.bytes('txId', HASH_BYTES)),
       bundleHash: bytesToHex(f.bytes('bundleHash', HASH_BYTES)),
       expiresAt: f.uint('expiresAt', MAX_UNIX_SECONDS),
       memo: f.text('memo'),
+      ...(hints ? { hints } : {}),
     };
     if (head.memo.length > MAX_MEMO_CHARS) refuseProposal('BAD_FRAME', 'head.memo');
     canonical(b, encodeHead(head));
     return Object.freeze(head);
   });
+}
+
+/** `hints` as a head carries it: a non-empty array, each `{ o, h }`, checked as `checkHints`. */
+function readHints(value: CborValue): RecipientHint[] {
+  if (value?.type !== 'array' || value.value.length === 0) return refuseProposal('BAD_FRAME', 'head.hints');
+  const hints = value.value.map((item, i) => {
+    const f = new Fields(item.value, ['o', 'h'], [], `head.hints[${i}]`);
+    return Object.freeze({ output: f.uint('o', MAX_HINT_OUTPUT), handle: f.text('h') });
+  });
+  try {
+    checkHints(hints);
+  } catch {
+    return refuseProposal('BAD_FRAME', 'head.hints');
+  }
+  return Object.freeze(hints) as RecipientHint[];
 }
 
 export function encodeReject(reason: RejectReason): Uint8Array {

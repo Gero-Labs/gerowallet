@@ -128,6 +128,22 @@ describe('the vault approval sheet', () => {
     expect(review.leaves.lovelace).toBe(5_200_000n);
   });
 
+  it('warns about a payment to a script address that is none of the owner vaults (GV-103)', async () => {
+    const script = Cardano.EnterpriseAddress.fromCredentials(
+      Cardano.NetworkId.Testnet,
+      { type: Cardano.CredentialType.ScriptHash, hash: Hash28ByteBase16('e7'.repeat(28)) },
+    ).toAddress().toBech32();
+    const review = await reviewBundle(spend(script, 5_000_000n), vault, { currentSlot: TIP });
+    expect(review.status === 'ready' && review.warnings).toEqual([{ code: 'external_script', output: 0 }]);
+    // Another vault the wallet accepted is not a stranger's script: no warning.
+    const known = [{ vaultId: otherVault.vaultId, name: 'Savings', baseAddressHex: otherVault.baseAddressHex }];
+    const toVault = await reviewBundle(spend(otherVault.baseAddress, 5_000_000n), vault, { currentSlot: TIP, knownVaults: known });
+    expect(toVault.status === 'ready' && toVault.warnings).toEqual([]);
+    // A key address: no warning.
+    const toKey = await reviewBundle(spend(payeeAddress('d4'), 5_000_000n), vault, { currentSlot: TIP });
+    expect(toKey.status === 'ready' && toKey.warnings).toEqual([]);
+  });
+
   it('warns about a fee above half an ADA and refuses one above two', async () => {
     const high = await reviewBundle(spend(payeeAddress(), 5_000_000n, {}, 600_000n), vault, { currentSlot: TIP });
     expect(high.status === 'ready' && high.warnings).toEqual([{ code: 'fee_high' }]);

@@ -54,7 +54,11 @@ export const MAX_WRAPS = 64;
  * are this client's own, tighter bounds: a witness file is about 1 KiB, a reason or a transaction
  * id a few bytes.
  */
-export const MAX_HEAD_BYTES = 2048;
+export const MAX_HEAD_BYTES = 4096;
+/** Recipient hints a head may carry (GV-102): one per payment that was typed as a handle. */
+export const MAX_HINTS = 32;
+/** Output indexes a hint may name. A transaction of 16 KiB cannot hold more outputs. */
+export const MAX_HINT_OUTPUT = 1023;
 export const MAX_SIGN_BYTES = 8192;
 export const MAX_REJECT_BYTES = 64;
 export const MAX_SUBMITTED_BYTES = 64;
