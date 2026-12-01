@@ -49,11 +49,15 @@
         </section>
 
         <!-- Make the vault a DRep (GV-93): its keys first, then registration through Become a DRep. -->
-        <section v-if="drepState !== 'registered'" class="glass-panel vault-gov__card" aria-labelledby="vault-gov-drep" data-test="vault-gov-make-drep">
-          <div class="vault-gov__head">
-            <h2 id="vault-gov-drep" class="t-heading">{{ $t('gerovault.gov.make.title') }}</h2>
-            <p class="t-body-sm vault-gov__text">{{ $t('gerovault.gov.make.hint', { threshold, owners: ownerCount }) }}</p>
-          </div>
+        <CollapsibleCard
+          v-if="drepState !== 'registered'"
+          class="vault-gov__card"
+          :title="$t('gerovault.gov.make.title')"
+          :summary="makeSummary"
+          :storage-key="`gerovault.fold.${vaultId}.makeDRep`"
+          data-test="vault-gov-make-drep"
+        >
+          <p class="t-body-sm vault-gov__text">{{ $t('gerovault.gov.make.hint', { threshold, owners: ownerCount }) }}</p>
           <div class="vault-gov__three">
             <div class="glass-tier vault-gov__tile">
               <span class="t-label">{{ $t('governance.drepDepositTitle') }}</span>
@@ -76,7 +80,7 @@
             <GButton tier="secondary" :disabled="!drepId || drepState === 'loading'" data-test="vault-gov-register" @click="openBecomeDRep()">{{ $t('gerovault.gov.make.propose') }}</GButton>
             <span class="t-caption">{{ $t(drepId ? 'gerovault.gov.make.opens' : 'gerovault.gov.make.keysFirst') }}</span>
           </div>
-        </section>
+        </CollapsibleCard>
         <VaultDRepKeysCard v-if="drepState !== 'registered'" :vault-id="vaultId" @changed="onKeysChanged()" />
 
         <!-- Open actions the registered vault votes on, closing soonest first. -->
@@ -229,6 +233,7 @@ import governanceApi from '@/api/governance-api';
 import type { GovProposal } from '@/api/governance.types';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import CollapsibleCard from '@/shared/components/CollapsibleCard.vue';
 import GNote from '@/shared/components/GNote.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -371,6 +376,8 @@ watch(ready, current => {
   void readPending();
 }, { immediate: true });
 watch(isDRep, registered => { if (registered) void readActions(); });
+/** What "Make the vault a DRep" holds, while it is folded: the deposit and the vault's DRep id. */
+const makeSummary = computed(() => `${t('governance.drepDepositTitle')}: ${drepDepositText.value} ADA · ${drepId.value ? shortId(drepId.value) : t('gerovault.gov.make.idWaiting')}`);
 
 /** A key was shared or added: the vault may have its DRep script now. */
 async function onKeysChanged(): Promise<void> {

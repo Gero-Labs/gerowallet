@@ -88,11 +88,10 @@
             ></button>
 
             <div class="vault-history__when">
-              <span class="t-body-sm g-mono" data-test="vault-history-time">{{ item.blockTime !== null ? formatTime(item.blockTime) : $t('gerovault.detail.history.pending') }}</span>
-              <span class="t-caption g-mono vault-history__dim" data-test="vault-history-block">
-                <template v-if="item.blockHeight !== null">{{ $t('gerovault.detail.history.block', { height: item.blockHeight.toLocaleString('en-US') }) }}</template>
-                <template v-if="item.blockHeight !== null && agoOf(item)"> · </template>{{ agoOf(item) }}
-              </span>
+              <span class="t-body-sm g-mono vault-history__nowrap" data-test="vault-history-time">{{ item.blockTime !== null ? formatTime(item.blockTime) : $t('gerovault.detail.history.pending') }}</span>
+              <!-- One fact a line, never broken inside: the block, then how long ago. -->
+              <span v-if="item.blockHeight !== null" class="t-caption g-mono vault-history__dim vault-history__nowrap" data-test="vault-history-block">{{ $t('gerovault.detail.history.block', { height: item.blockHeight.toLocaleString('en-US') }) }}</span>
+              <span v-if="agoOf(item)" class="t-caption vault-history__dim vault-history__nowrap" data-test="vault-history-ago">{{ agoOf(item) }}</span>
             </div>
 
             <div class="vault-history__event">
@@ -482,7 +481,7 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
 .vault-history__columns,
 .vault-history__row {
   display: grid;
-  grid-template-columns: minmax(110px, 1fr) minmax(160px, 2fr) minmax(110px, 1.3fr) minmax(110px, 1.1fr) minmax(76px, 0.7fr) minmax(56px, 0.5fr) minmax(104px, 0.9fr) var(--g-s-5);
+  grid-template-columns: minmax(136px, 1fr) minmax(160px, 2fr) minmax(110px, 1.3fr) minmax(110px, 1.1fr) minmax(76px, 0.7fr) minmax(56px, 0.5fr) minmax(104px, 0.9fr) var(--g-s-5);
   align-items: center;
   gap: var(--g-s-3);
 }
@@ -524,6 +523,12 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
 }
 .vault-history__event {
   align-items: flex-start;
+}
+.vault-history__when {
+  gap: 2px;
+}
+.vault-history__nowrap {
+  white-space: nowrap;
 }
 .vault-history__title {
   max-width: 100%;

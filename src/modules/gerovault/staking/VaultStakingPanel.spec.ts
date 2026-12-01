@@ -68,8 +68,9 @@ async function mountPanel(account: unknown) {
     if (account instanceof Error) throw account;
     return account;
   });
+  const rewardSource = vi.fn(async () => [{ epoch: 320, amount: '1500000' }]);
   const wrapper = mount(VaultStakingPanel, {
-    props: { vaultId: context.vaultId, balanceLovelace: 30_000_000n, accountSource },
+    props: { vaultId: context.vaultId, balanceLovelace: 30_000_000n, accountSource, rewardSource },
     global: { plugins: [createTestVuetify(), router], config: { globalProperties: mockGlobalProperties({ $t }) } },
   });
   await flushPromises();
@@ -82,6 +83,13 @@ const sessionBody = () => {
 };
 
 describe('the vault Staking tab', () => {
+  it('shows the vault rewards per epoch in place of a picture, read from its own reward address', async () => {
+    const { wrapper } = await mountPanel({ active: true, pool_id: POOL, drep_id: 'drep_always_abstain', withdrawable_amount: '0' });
+    expect(wrapper.find('[data-test="vault-rewards"]').exists()).toBe(true);
+    expect(wrapper.find('figure').exists()).toBe(false);
+    expect(wrapper.get('[data-test="vault-rewards-estimate"]').text()).toContain('1.5');
+  });
+
   it('reads the stake account of the vault\'s own reward address', async () => {
     const { accountSource } = await mountPanel({ active: false, pool_id: null, drep_id: null, withdrawable_amount: '0' });
     expect(accountSource).toHaveBeenCalledWith(Cardano.RewardAccount.fromCredential({ type: Cardano.CredentialType.ScriptHash, hash: context.stakeScriptHash as Cardano.Credential['hash'] }, context.networkId));

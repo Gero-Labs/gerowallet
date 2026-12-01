@@ -97,7 +97,7 @@
 
 
   <!-- A candidate vault has no proposals yet; and without a vault, an empty state. -->
-  <section v-else-if="!showStaking && !showGovernance && !showProposals" class="glass-panel">
+  <section v-if="!showsSomething" class="glass-panel" data-test="vault-tab-empty">
     <EmptyState :icon="TAB_EMPTY[tab].icon" :message="$t(TAB_EMPTY[tab].messageKey)" />
   </section>
 </template>
@@ -152,6 +152,11 @@ const facts = computed(() => view?.facts.value);
 const walletId = computed(() => view?.walletId.value);
 const showStaking = computed(() => tab.value === 'staking' && !!record.value && !!view && record.value.status === 'accepted');
 const showGovernance = computed(() => tab.value === 'governance' && !!record.value && !!view && record.value.status === 'accepted');
+/** Whether the tab shows anything: the empty state is for a tab that shows nothing, never beside a list. */
+const showsSomething = computed(() => showStaking.value || showGovernance.value || showProposals.value
+  || (tab.value === 'policy' && !!record.value && !!facts.value)
+  || (tab.value === 'history' && !!record.value && !!view)
+  || (tab.value === 'settings' && !!record.value && walletId.value !== undefined));
 const showProposals = computed(() => tab.value === 'proposals' && !!record.value && !!view && walletId.value !== undefined && record.value.status === 'accepted');
 /** Worked out on every open, from the vault's own script (GV-70). */
 const backupStatus = computed(() => (record.value ? vaultBackupStatus(record.value, Date.now()) : undefined));
