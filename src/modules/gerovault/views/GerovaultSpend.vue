@@ -173,6 +173,7 @@
           :network="ready.context.network"
           :payment-script-hash="ready.context.paymentScriptHash"
           :details="detailsVisible"
+          :hints="ownHints"
         />
         <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
 
@@ -248,6 +249,7 @@ import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
+import { HINT_HANDLE, type RecipientHint } from '@/shared/gerovault/proposals/payloads';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient, type ProposalView } from '@/modules/gerovault/proposals/proposalClient';
 import { movesNothing, proposalLabel, sharingInputs } from '@/modules/gerovault/proposals/revokeModel';
@@ -551,6 +553,24 @@ function readForm(): SpendRecipient[] | null {
 const sessionKey = computed(() => (ready.value && walletId.value !== null ? spendSessionKey(walletId.value, ready.value.context.vaultId) : null));
 const session = computed(() => (sessionKey.value ? spendSession(sessionKey.value) ?? null : null));
 const review = ref<SpendReview | null>(null);
+/**
+ * The handles this proposer typed, by the output they paid (GV-102). They go with the proposal so
+ * every co-owner's device looks each one up again; contact names never go.
+ */
+const ownHints = computed<RecipientHint[]>(() => {
+  const current = review.value;
+  if (!current || current.status !== 'ready') return [];
+  const handles = new Map<string, string>();
+  for (const draft of recipients) {
+    const source = draft.recipient.choice?.source;
+    if (source?.kind === 'handle') handles.set(draft.recipient.choice!.address, source.handle);
+  }
+  return current.outputs
+    .filter(output => output.kind === 'external' && handles.has(output.address))
+    .map(output => ({ output: output.index, handle: handles.get(output.address)! }))
+    .filter(hint => HINT_HANDLE.test(hint.handle))
+    .sort((a, b) => a.output - b.output);
+});
 const phase = computed<'form' | 'review'>(() => (session.value && review.value ? 'review' : 'form'));
 const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context) : null));
 const ownSigned = computed(() => !!progress.value?.owners.some(o => o.participant.self && o.signed));
@@ -733,7 +753,7 @@ async function sendToCosigners(): Promise<void> {
     // This wallet's signature goes with the proposal, as the witness file a co-owner would import.
     const own = active.collection.signatures.find(s => s.signer.credential === current.context.self.credential);
     const witnessFile = own ? signingFileText(createWitnessFile(active.bundle, own.signer, witnessesOf(own))) : undefined;
-    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
+    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), hints: ownHints.value, ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
     clearSpendSession(key);
     memo.value = '';
     await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: current.context.vaultId, proposalId: proposed.proposalId } });

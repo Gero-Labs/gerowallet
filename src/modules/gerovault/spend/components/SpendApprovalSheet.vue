@@ -45,20 +45,38 @@
               ? $t('gerovault.spend.sheet.toVault', { name: vaultName(output) })
               : output.kind === 'vault_script_other_stake'
                 ? $t('gerovault.spend.sheet.toVaultScriptOtherStake')
-                : contactName(output)
-                  ? $t('gerovault.spend.sheet.toContact', { name: contactName(output) })
-                  : $t('gerovault.spend.sheet.to') }}
+                : handleChecks.get(output.index)
+                  ? $t('gerovault.spend.sheet.toContact', { name: handleChecks.get(output.index)!.handle })
+                  : contactName(output)
+                    ? $t('gerovault.spend.sheet.toContact', { name: contactName(output) })
+                    : $t('gerovault.spend.sheet.to') }}
             <!-- A label never replaces the address, and says where it came from (GV-62). -->
             <span v-if="output.kind === 'other_vault'" class="t-caption approval-sheet__label-source" data-test="sheet-label-source">
               {{ $t('gerovault.spend.sheet.labelSource') }}
             </span>
+            <!-- A handle the proposal names (GV-102), looked up again on this device. -->
+            <StateChip v-if="handleChecks.get(output.index)" :tone="checkTone(handleChecks.get(output.index)!.check)" class="approval-sheet__handle-chip" data-test="sheet-handle-check">
+              {{ $t(checkKey(handleChecks.get(output.index)!.check)) }}
+            </StateChip>
             <!-- A contact name is this device's label, never proof of who holds the address. -->
-            <span v-else-if="output.kind === 'external'" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
+            <span v-if="output.kind === 'external'" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
               {{ contactName(output) ? $t('gerovault.spend.sheet.contactSource') : $t('gerovault.spend.sheet.notContact') }}
             </span>
           </dt>
           <dd class="approval-sheet__destination">
             <ChunkedAddress :address="output.address" />
+            <template v-if="handleChecks.get(output.index)?.check.state === 'changed'">
+              <GNote role="alert" data-test="sheet-handle-changed">
+                {{ $t('gerovault.spend.sheet.handleChanged', { handle: handleChecks.get(output.index)!.handle, tail: tailOf(handleChecks.get(output.index)!.check) }) }}
+              </GNote>
+              <label class="t-body-sm approval-sheet__ack">
+                <input v-model="acknowledged" type="checkbox" :value="output.index" data-test="sheet-handle-ack">
+                {{ $t('gerovault.spend.sheet.handleAck') }}
+              </label>
+            </template>
+            <p v-else-if="handleChecks.get(output.index)?.check.state === 'unchecked'" class="t-caption approval-sheet__label-source" data-test="sheet-handle-unchecked">
+              {{ $t('gerovault.spend.sheet.handleUnchecked', { handle: handleChecks.get(output.index)!.handle }) }}
+            </p>
             <VaultAssetLines :value="output.value" :details="details" compact class="approval-sheet__assets" />
             <GNote v-for="warning in warningsFor(output.index)" :key="warning.code" icon="mdi-alert-outline">
               {{ $t(warningKey(warning.code)) }}
@@ -152,7 +170,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { CertificateView } from '@/shared/gerovault/decode';
 import GNote from '@/shared/components/GNote.vue';
 import { displayLabel, type VaultNetwork } from '@/shared/gerovault';
@@ -162,6 +180,10 @@ import ChunkedAddress from './ChunkedAddress.vue';
 import VaultValue from './VaultValue.vue';
 import VaultAssetLines from '@/modules/gerovault/assets/VaultAssetLines.vue';
 import { walletStore } from '@/stores/walletStore';
+import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
+import { resolveHandle } from '@/modules/gerovault/spend/recipient/recipientModel';
+import { useHandleChecks, type HandleCheck } from '@/modules/gerovault/spend/recipient/useHandleChecks';
 
 const props = withDefaults(defineProps<{
   review: SpendReview;
@@ -177,7 +199,14 @@ const props = withDefaults(defineProps<{
   nested?: boolean;
   /** The vault's dated backup path opened at this time (ms): its backup holders can spend alone. */
   backupOpenSinceMs?: number;
-}>(), { details: false, nested: false, backupOpenSinceMs: undefined });
+  /** Handles the proposal names, by output (GV-102): hints, looked up again on this device. */
+  hints?: readonly RecipientHint[];
+  /** Test seam: the handle service. */
+  resolver?: typeof resolveHandle;
+}>(), { details: false, nested: false, backupOpenSinceMs: undefined, hints: undefined, resolver: undefined });
+
+/** Signing waits while a handle points elsewhere now and its owner has not said they checked the address. */
+const emit = defineEmits<{ (e: 'handles-blocked', blocked: boolean): void }>();
 
 const txId = computed(() => props.review.txId);
 const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' ? props.review.outputs.filter(o => o.kind !== 'change') : []));
@@ -191,6 +220,26 @@ const contactName = (output: ReviewOutput): string => {
   const contact = Object.values((walletStore.contacts ?? {}) as Record<string, { name?: string; address?: string }>).find(c => c.address === output.address);
   return contact?.name ? displayLabel(contact.name) : '';
 };
+// Handles (GV-102): each looked up again here and compared with the address the output pays.
+const { checks: handleChecks } = useHandleChecks(
+  () => props.hints,
+  () => (props.review.status === 'ready' ? props.review.outputs : []),
+  () => props.network === 'mainnet',
+  props.resolver ?? resolveHandle,
+);
+const acknowledged = ref<number[]>([]);
+const blocked = computed(() => [...handleChecks.value].some(([index, row]) => row.check.state === 'changed' && !acknowledged.value.includes(index)));
+watch(blocked, value => emit('handles-blocked', value), { immediate: true });
+const CHECK_KEYS = {
+  checking: 'gerovault.spend.sheet.handleChecking',
+  matches: 'gerovault.spend.sheet.handleMatches',
+  changed: 'gerovault.spend.sheet.handleElsewhere',
+  unchecked: 'gerovault.spend.sheet.handleNotChecked',
+} as const;
+const checkKey = (check: HandleCheck) => CHECK_KEYS[check.state];
+const checkTone = (check: HandleCheck) => (check.state === 'matches' ? 'success' : check.state === 'changed' ? 'warning' : 'neutral');
+const tailOf = (check: HandleCheck) => (check.state === 'changed' ? check.now.slice(-6) : '');
+
 const vaultName = (output: ReviewOutput) => (output.vault?.name !== undefined ? displayLabel(output.vault.name) : output.vault?.vaultId.slice(0, 8) ?? '');
 
 const slotText = (slot: number): string => {
@@ -294,6 +343,24 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
 }
 .approval-sheet__assets {
   width: 100%;
+}
+.approval-sheet__handle-chip {
+  align-self: flex-start;
+  margin-top: var(--g-s-1);
+}
+.approval-sheet__ack {
+  display: flex;
+  gap: var(--g-s-2);
+  align-items: flex-start;
+  color: var(--g-text-1);
+  text-align: left;
+}
+.approval-sheet__ack input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--g-accent);
+  flex: none;
 }
 .approval-sheet__pool {
   overflow-wrap: anywhere;

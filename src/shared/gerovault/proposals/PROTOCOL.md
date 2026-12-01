@@ -154,7 +154,8 @@ body = {
   plainHash: bstr 32,                 ; BLAKE2b-256("gero-vault/v1|proposal|" || plaintext)
   head: Sealed                        ; ProposalHead, aad("freeze", 0)
 }
-ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 UTF-16 code units) }
+ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 UTF-16 code units),
+                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32) }
 plaintext    = the bundle file bytes exactly as the spend-by-file path writes them (`signingFileText`, UTF-8)
 ```
 
@@ -171,6 +172,17 @@ plaintext    = the bundle file bytes exactly as the spend-by-file path writes th
   concatenation has `size` bytes and hashes to `plainHash` (`DIGEST_MISMATCH`), the bundle reads
   (`parseUnsignedBundle`) and belongs to this vault (`checkBundleForVault`), and its `txId` and
   `signingBundleHash` equal the head's (`DIGEST_MISMATCH`).
+- `hints` (GV-102, added 1 Dec 2026; absent when there is none, so a head without hints is the
+  same bytes as before): for each payment the proposer typed as an ADA Handle, the output index and
+  the handle (lowercase, `$`, 1 to 15 of `a-z 0-9 . - _`, optionally `@` and a root of the same
+  form), in increasing output order, once per output. Malformed, unordered or repeated: `BAD_FRAME`.
+  A hint is never proof. A receiver drops a hint whose output does not exist or is not an outside
+  payment (change, another of the owner's vaults), resolves every other handle ITSELF and compares
+  the answer with the output's address: equal, it says the handle still points there; different,
+  it warns that the payment goes to the address and not to the handle's new holder, and signing
+  waits for the owner to confirm they checked the address; no answer, it says the handle was not
+  checked. Contact names never travel. A receiver written before this field refuses a head that
+  carries it (`BAD_FRAME`): every client must read it before GV-07 freezes the format.
 - **One freeze per `proposalId`.** A second, different freeze for the same id: both are refused
   and the proposal shows `CONFLICT`.
 

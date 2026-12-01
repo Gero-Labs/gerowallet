@@ -77,6 +77,8 @@
               :payment-script-hash="ready.context.paymentScriptHash"
               :details="detailsVisible"
               :backup-open-since-ms="backupOpenSinceMs"
+              :hints="detail?.hints"
+              @handles-blocked="handlesBlocked = $event"
             />
             <SpendSignersCard nested :progress="progress" :details="detailsVisible" :self-label="selfLabel" :self-can-sign="canSignHere" />
           </template>
@@ -158,7 +160,7 @@
             <VaultSignPanel
               inline
               :support="support"
-              :disabled="review?.status !== 'ready' || busy !== null"
+              :disabled="review?.status !== 'ready' || busy !== null || handlesBlocked"
               :busy="busy === 'sign'"
               :password-too="passwordToo"
               @sign="sign"
@@ -288,6 +290,8 @@ const describe = (error: unknown) => proposalErrorText(error, t);
 // What the background holds for this proposal ---------------------------------------------------
 const phase = ref<'loading' | 'ready' | 'missing' | 'failed'>('loading');
 const detail = shallowRef<ProposalDetail | null>(null);
+/** A handle of this proposal points elsewhere now and the owner has not acknowledged it (GV-102). */
+const handlesBlocked = ref(false);
 const room = shallowRef<RoomView | null>(null);
 /** Every proposal of the vault this device holds, for what spends the same funds. */
 const others = shallowRef<readonly ProposalView[]>([]);
