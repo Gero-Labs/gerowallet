@@ -126,6 +126,29 @@ describe('who may create a vault here', () => {
   });
 });
 
+describe('creating a vault on mainnet (Stage 0)', () => {
+  it('opens for a mainnet wallet only while isVaultsMainnetEnabled is on', async () => {
+    const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
+    const flag = vi.spyOn(featureFlagsStore, 'isVaultsMainnetEnabled');
+    try {
+      Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { network: Network.MAINNET });
+      flag.mockReturnValue(false);
+      const closed = await mountCreate();
+      expect(closed.wrapper.text()).toContain('gerovault.create.unavailable.network');
+      expect(byTest(closed.wrapper, 'create-continue').exists()).toBe(false);
+      closed.wrapper.unmount();
+
+      flag.mockReturnValue(true);
+      const open = await mountCreate();
+      expect(byTest(open.wrapper, 'create-unavailable').exists()).toBe(false);
+      expect(open.wrapper.text()).toContain('gerovault.create.template.title');
+      expect(byTest(open.wrapper, 'create-continue').exists()).toBe(true);
+    } finally {
+      flag.mockRestore();
+    }
+  });
+});
+
 describe('creating a vault', () => {
   async function toCosigners() {
     const mounted = await mountCreate();
