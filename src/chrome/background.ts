@@ -2130,25 +2130,8 @@ app.add(METHOD.submitTx, async (request, sendResponse) => {
     }
 
     if (txIdResponse) {
-      const txDeserialized: Cardano.Tx = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(txCbor));
-      const pendingTx = {
-        id: txIdResponse, // Required for a database key path
-        tx_hash: txIdResponse,
-        block_hash: '',
-        block_height: 0,
-        epoch_no: 0,
-        absolute_slot: 0,
-        tx_timestamp: Math.floor(Date.now() / 1000),
-        tx_size: 0,
-        cbor: txCbor,
-        pending: true,
-        utxo: null, // No UTXO data for submitted transactions
-        ...txDeserialized, // Spreads body, witness, auxiliaryData, isValid, etc.
-      };
-      const currentWallet = walletManager.getWallet();
-      if (currentWallet) {
-        await currentWallet.setAccountTransactions([pendingTx])
-      }
+      // A pending row only for the wallet's own transaction: a dApp may submit anyone's.
+      await walletManager.getWallet()?.recordSubmittedTx(txIdResponse, txCbor);
     }
     sendResponse({
       id: request.id,
