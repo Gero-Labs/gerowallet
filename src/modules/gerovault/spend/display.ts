@@ -119,6 +119,7 @@ const WARNING_KEYS: Readonly<Record<SpendWarningCode, string>> = {
   vault_script_other_stake: 'gerovault.spend.warning.vaultScriptOtherStake',
   output_datum: 'gerovault.spend.warning.outputDatum',
   output_script: 'gerovault.spend.warning.outputScript',
+  external_script: 'gerovault.spend.warning.externalScript',
 };
 
 export function warningKey(code: SpendWarningCode): string {

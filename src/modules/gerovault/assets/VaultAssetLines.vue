@@ -10,7 +10,7 @@
         <span class="t-body-sm vault-asset-lines__strong">ADA</span>
         <span v-if="adaNote" class="t-caption vault-asset-lines__muted">{{ adaNote }}</span>
       </span>
-      <span class="t-body-sm g-num vault-asset-lines__amount">{{ sign }}{{ adaText(value.lovelace) }} ADA</span>
+      <span class="t-body-sm g-num vault-asset-lines__amount">{{ $t('gerovault.spend.ada', { amount: `${sign}${adaText(value.lovelace)}` }) }}</span>
     </li>
     <li v-for="line in lines" :key="line.key" class="vault-asset-lines__line" data-test="vault-asset-line">
       <VaultNftImage v-if="line.nft" :src="line.image" :alt="line.name" :size="compact ? 'xs' : 'sm'" />
@@ -21,6 +21,8 @@
           <span class="t-caption vault-asset-lines__muted">{{ line.nft ? $t('gerovault.assets.nft') : line.ticker }}</span>
           <StateChip v-if="!line.verified" tone="warning" data-test="vault-asset-line-unverified">{{ $t('gerovault.assets.unverified') }}</StateChip>
         </span>
+        <!-- Named like a well-known collection under another policy (GV-103): the policy is what counts. -->
+        <span v-if="line.lookalike" class="t-caption vault-asset-lines__warn" data-test="vault-asset-line-lookalike">{{ $t('gerovault.assets.lookalike', { name: line.lookalike }) }}</span>
         <span v-if="details" class="t-caption g-mono vault-asset-lines__detail">{{ $t('gerovault.assets.policy', { policy: line.policyId }) }}</span>
         <span v-if="details && line.assetNameHex" class="t-caption g-mono vault-asset-lines__detail">{{ $t('gerovault.spend.tokenNameHex', { hex: line.assetNameHex }) }}</span>
       </span>
@@ -30,11 +32,14 @@
         <span v-else-if="details && line.decimals > 0" class="t-caption g-mono vault-asset-lines__muted">{{ $t('gerovault.assets.baseUnits', { quantity: line.quantity.toString() }) }}</span>
       </span>
     </li>
+    <li v-if="showWorth && worthUsd !== null" class="t-caption g-num vault-asset-lines__worth" data-test="vault-asset-lines-worth">
+      {{ $t('gerovault.assets.worth', { amount: moneyText(worthUsd, fiat) }) }}
+    </li>
   </ul>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { ValueView } from '@/shared/gerovault/decode';
 import { displayLabel } from '@/shared/gerovault';
 import { useMarketData } from '@/modules/market/composables/useMarketData';
@@ -42,7 +47,10 @@ import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { isRealFiAsset } from '@/modules/realfi/assets';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import { adaText, tokenName } from '@/modules/gerovault/spend/display';
-import { exactQuantityText } from './assetDisplay';
+import { exactQuantityText, moneyText, type FiatFormat } from './assetDisplay';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { loadTopNftCollections } from '@/modules/market/composables/useTopNftCollections';
+import { candidateNames, findLookalike, type TopCollectionRef } from '@/modules/market/utils/lookalike';
 import { useVaultAssetMeta } from './vaultAssetMeta';
 import { isVaultNft } from './vaultHoldings';
 import VaultAssetIcon from './VaultAssetIcon.vue';
@@ -60,11 +68,26 @@ const props = withDefaults(defineProps<{
   /** A line under the ADA figure, such as "the network minimum". */
   adaNote?: string;
   compact?: boolean;
-}>(), { sign: '', details: false, showAda: true, adaNote: '', compact: false });
+  /** Add what the value is worth at Gero's prices, when every part of it is priced. */
+  showWorth?: boolean;
+}>(), { sign: '', details: false, showAda: true, adaNote: '', compact: false, showWorth: false });
 
 const units = computed(() => props.value.tokens.map(t => `${t.policyId}${t.assetNameHex}`));
 const { meta } = useVaultAssetMeta(() => units.value);
 const { allTokens } = useMarketData();
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
+const fiat: FiatFormat = { convert: usd => convertFiat(usd), get symbol() { return getCurrencySymbol(); } };
+
+// The well-known collections, read once when an NFT is shown (the market's lookalike check).
+const topCollections = ref<TopCollectionRef[] | null>(null);
+watch(() => props.value.tokens.some(t => t.quantity === 1n), (hasNft) => {
+  if (hasNft && topCollections.value === null) void loadTopNftCollections().then(list => { topCollections.value = list ?? []; });
+}, { immediate: true });
+function lookalikeOf(policyId: string, name: string, collection: string | undefined): string {
+  const top = topCollections.value;
+  if (!top || top.length === 0) return '';
+  return findLookalike(candidateNames({ items: [{ name, ...(collection ? { collection } : {}) }] }), policyId, top)?.name ?? '';
+}
 
 const lines = computed(() => props.value.tokens.map((token, i) => {
   const unit = `${token.policyId}${token.assetNameHex}`;
@@ -88,8 +111,23 @@ const lines = computed(() => props.value.tokens.map((token, i) => {
     amount: exactQuantityText(token.quantity, decimals ?? 0),
     // As the holdings rows decide it (holdingRow): the market's word, then the registry's.
     verified: nft ? !(info?.isScam) : (market?.verified ?? registry?.verified ?? false) || isRealFiAsset(unit),
+    lookalike: nft ? lookalikeOf(token.policyId, info?.name ?? '', info?.collection) : '',
+    priceUsd: market?.price ?? 0,
   };
 }));
+
+/** USD for the whole value at Gero's prices, or null when ADA or any token has no price. */
+const worthUsd = computed(() => {
+  const ada = allTokens.value.find(m => m.unit === 'lovelace')?.price ?? 0;
+  if (!ada) return null;
+  let usd = props.showAda ? (Number(props.value.lovelace) / 1e6) * ada : 0;
+  for (const line of lines.value) {
+    if (line.nft) continue;
+    if (!line.priceUsd || line.rawOnly) return null;
+    usd += (Number(line.quantity) / Math.pow(10, line.decimals)) * line.priceUsd;
+  }
+  return usd;
+});
 </script>
 
 <style scoped>
@@ -103,4 +141,6 @@ const lines = computed(() => props.value.tokens.map((token, i) => {
 .vault-asset-lines__muted { color: var(--g-text-3); }
 .vault-asset-lines__ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vault-asset-lines__detail { color: var(--g-text-3); overflow-wrap: anywhere; }
+.vault-asset-lines__warn { color: var(--g-warning); }
+.vault-asset-lines__worth { color: var(--g-text-3); text-align: right; }
 </style>

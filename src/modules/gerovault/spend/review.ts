@@ -82,7 +82,9 @@ export type SpendWarningCode =
   /** An external output carries a datum. */
   | 'output_datum'
   /** An external output carries a reference script. */
-  | 'output_script';
+  | 'output_script'
+  /** An external output goes to a script address that is none of this wallet's vaults (GV-103). */
+  | 'external_script';
 
 export interface SpendWarning {
   readonly code: SpendWarningCode;
@@ -270,6 +272,8 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
       if (hasReferenceScript) refuse('vault_output_script', `body.1[${index}]`);
     } else {
       if (kind === 'vault_script_other_stake') warnings.push({ code: 'vault_script_other_stake', output: index });
+      // A script address that is none of the owner's vaults: what arrives follows rules nobody here can read.
+      if (kind === 'external' && output.address.payment.kind === 'script') warnings.push({ code: 'external_script', output: index });
       if (hasDatum) warnings.push({ code: 'output_datum', output: index });
       if (hasReferenceScript) warnings.push({ code: 'output_script', output: index });
     }

@@ -66,7 +66,7 @@ describe('the Receive dialog', () => {
     expect(document.querySelectorAll('[data-test="vault-receive-arrival"]')).toHaveLength(1);
     expect(document.querySelector('[data-test="vault-receive-status"]')?.textContent).toContain('Counting');
     expect(text).toContain('+250,000');
-    expect(text).toContain('+1.24 ADA');
+    expect(text).toContain('"amount":"+1.24"');
     wrapper.unmount();
   });
 });

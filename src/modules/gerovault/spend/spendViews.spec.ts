@@ -192,10 +192,12 @@ describe('sending tokens and NFTs from a vault (GV-100)', () => {
     // The sheet is read from the transaction: each payment with its address and every asset.
     const outputs = spend.findAll('[data-test="sheet-output"]');
     expect(outputs).toHaveLength(2);
-    const byAddress = new Map(outputs.map(o => [o.get('[data-test="chunked-address"]').attributes('aria-label'), o.text()]));
-    expect(byAddress.get(payeeAddress())).toContain('"quantity":"250"');
-    expect(byAddress.get(payeeAddress())).toContain('"amount":"5"');
-    expect(byAddress.get(payeeAddress('b2'))).toContain('"quantity":"1"');
+    const byAddress = new Map(outputs.map(o => [o.get('[data-test="chunked-address"]').attributes('aria-label'), o]));
+    const first = byAddress.get(payeeAddress());
+    expect(first?.get('[data-test="vault-asset-line-ada"]').text()).toContain('"amount":"5"');
+    expect(first?.findAll('[data-test="vault-asset-line"]').map(line => line.text())).toEqual([expect.stringContaining('250')]);
+    const nftPayment = byAddress.get(payeeAddress('b2'));
+    expect(nftPayment?.findAll('[data-test="vault-asset-line"]').map(line => line.text())).toEqual([expect.stringContaining('gerovault.assets.nft')]);
   });
 
   it('refuses more than the vault holds, counted across recipients, before anything is built', async () => {

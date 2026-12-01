@@ -33,7 +33,10 @@
       <dl class="approval-sheet__rows">
         <div class="approval-sheet__row approval-sheet__row--lead">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
-          <dd><VaultValue :value="review.leaves" emphasis negative :details="details" align-end /></dd>
+          <dd class="approval-sheet__leaves">
+            <VaultValue :value="{ lovelace: review.leaves.lovelace, tokens: [] }" emphasis negative :details="details" align-end />
+            <VaultAssetLines v-if="review.leaves.tokens.length > 0" :value="review.leaves" :show-ada="false" sign="−" :details="details" compact show-worth data-test="sheet-leaves-assets" />
+          </dd>
         </div>
 
         <div v-for="output in outgoing" :key="output.index" class="approval-sheet__row approval-sheet__row--stack" data-test="sheet-output">
@@ -42,15 +45,21 @@
               ? $t('gerovault.spend.sheet.toVault', { name: vaultName(output) })
               : output.kind === 'vault_script_other_stake'
                 ? $t('gerovault.spend.sheet.toVaultScriptOtherStake')
-                : $t('gerovault.spend.sheet.to') }}
+                : contactName(output)
+                  ? $t('gerovault.spend.sheet.toContact', { name: contactName(output) })
+                  : $t('gerovault.spend.sheet.to') }}
             <!-- A label never replaces the address, and says where it came from (GV-62). -->
             <span v-if="output.kind === 'other_vault'" class="t-caption approval-sheet__label-source" data-test="sheet-label-source">
               {{ $t('gerovault.spend.sheet.labelSource') }}
             </span>
+            <!-- A contact name is this device's label, never proof of who holds the address. -->
+            <span v-else-if="output.kind === 'external'" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
+              {{ contactName(output) ? $t('gerovault.spend.sheet.contactSource') : $t('gerovault.spend.sheet.notContact') }}
+            </span>
           </dt>
           <dd class="approval-sheet__destination">
             <ChunkedAddress :address="output.address" />
-            <VaultValue :value="output.value" :details="details" align-end />
+            <VaultAssetLines :value="output.value" :details="details" compact class="approval-sheet__assets" />
             <GNote v-for="warning in warningsFor(output.index)" :key="warning.code" icon="mdi-alert-outline">
               {{ $t(warningKey(warning.code)) }}
             </GNote>
@@ -97,7 +106,7 @@
         <div v-if="!nested || details" class="approval-sheet__row" data-test="sheet-change">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.change') }}</dt>
           <dd>
-            <VaultValue v-if="hasChange" :value="review.change" :details="details" align-end />
+            <VaultAssetLines v-if="hasChange" :value="review.change" :details="details" compact class="approval-sheet__assets" />
             <span v-else class="t-body approval-sheet__value">{{ $t('common.none') }}</span>
           </dd>
         </div>
@@ -151,6 +160,8 @@ import type { ReviewOutput, SpendReview, SpendWarning } from '../review';
 import { adaText, refusalKey, slotTimeMs, warningKey } from '../display';
 import ChunkedAddress from './ChunkedAddress.vue';
 import VaultValue from './VaultValue.vue';
+import VaultAssetLines from '@/modules/gerovault/assets/VaultAssetLines.vue';
+import { walletStore } from '@/stores/walletStore';
 
 const props = withDefaults(defineProps<{
   review: SpendReview;
@@ -174,6 +185,12 @@ const hasChange = computed(() => props.review.status === 'ready' && (props.revie
 const warnings = computed<readonly SpendWarning[]>(() => (props.review.status === 'ready' ? props.review.warnings : []));
 const generalWarnings = computed(() => warnings.value.filter(w => w.output === undefined));
 const warningsFor = (index: number) => warnings.value.filter(w => w.output === index);
+/** This device's own contact name for an external address, never one the proposer sent. */
+const contactName = (output: ReviewOutput): string => {
+  if (output.kind !== 'external') return '';
+  const contact = Object.values((walletStore.contacts ?? {}) as Record<string, { name?: string; address?: string }>).find(c => c.address === output.address);
+  return contact?.name ? displayLabel(contact.name) : '';
+};
 const vaultName = (output: ReviewOutput) => (output.vault?.name !== undefined ? displayLabel(output.vault.name) : output.vault?.vaultId.slice(0, 8) ?? '');
 
 const slotText = (slot: number): string => {
@@ -268,6 +285,15 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
+}
+.approval-sheet__leaves {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--g-s-2);
+}
+.approval-sheet__assets {
+  width: 100%;
 }
 .approval-sheet__pool {
   overflow-wrap: anywhere;
