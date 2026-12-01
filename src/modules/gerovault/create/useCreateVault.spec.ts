@@ -355,3 +355,27 @@ describe('a dated backup path (GV-69)', () => {
     await vi.waitFor(() => expect(flow.readings.value[0].ok).toBe(true));
   });
 });
+
+describe('renewing a vault with a dated backup path (GV-70)', () => {
+  const terms = { vaultId: 'ab'.repeat(32), name: 'Ops treasury', owners: 3, threshold: 2, cosignerLabels: ['Dana', 'Yuval'], holderLabels: ['Erin', 'Femi'], backupThreshold: 2 };
+
+  it('starts from the old vault\u2019s people and counts, a backup path and the default date, every key pasted again', () => {
+    const { flow } = start();
+    flow.prefillRenewal(terms, 'Ops treasury, renewed');
+    expect(flow.renewalOf.value).toEqual({ vaultId: terms.vaultId, name: 'Ops treasury' });
+    expect(flow.template).toMatchObject({ name: 'Ops treasury, renewed', owners: 3, threshold: 2 });
+    expect(flow.backup.enabled).toBe(true);
+    expect(flow.drafts.value.map(d => [d.label, d.keys, d.mode])).toEqual([['Dana', '', 'paste'], ['Yuval', '', 'paste']]);
+    expect(flow.holderDrafts.value.map(d => d.label)).toEqual(['Erin', 'Femi']);
+    expect(flow.backup.threshold).toBe(2);
+    expect(flow.backupCheck.value.ok).toBe(true);
+  });
+
+  it('changes nothing once this wallet\u2019s keys exist', async () => {
+    const { flow } = start();
+    await flow.unlock('right');
+    flow.prefillRenewal(terms, 'Ops treasury, renewed');
+    expect(flow.renewalOf.value).toBeNull();
+    expect(flow.backup.enabled).toBe(false);
+  });
+});

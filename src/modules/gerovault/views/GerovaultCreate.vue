@@ -21,6 +21,10 @@
     <template v-else>
       <div class="gerovault-create__layout">
         <div class="gerovault-create__main">
+          <!-- A renewal (GV-70): the same people, a later date, and then everything moved. -->
+          <GNote v-if="flow.renewalOf.value && !flow.saved.value" icon="mdi-calendar-refresh" role="status" data-test="create-renewal">
+            {{ $t('gerovault.create.renew.lead', { name: renewName }) }}
+          </GNote>
           <TemplateStep v-if="flow.step.value === 'template'" :flow="flow" />
           <template v-else-if="flow.step.value === 'cosigners'">
             <OwnKeysCard :flow="flow" :key-source="keySource" :details="detailsVisible" @cancel-pending="cancelPending($event)" />
@@ -56,6 +60,10 @@
             </GNote>
           </template>
           <VerifyStep v-else :flow="flow" :details="detailsVisible" />
+          <section v-if="flow.renewalOf.value && flow.saved.value" class="glass-panel gerovault-create__renewed" data-test="create-renewal-move">
+            <p class="t-body-sm">{{ $t('gerovault.create.renew.saved', { name: renewName }) }}</p>
+            <GButton tier="primary" compact :to="renewMoveTo" data-test="create-renewal-move-button">{{ $t('gerovault.create.renew.move', { name: renewName }) }}</GButton>
+          </section>
         </div>
         <aside class="gerovault-create__aside">
           <VaultSummary :flow="flow" :network-name="networkName" :details="detailsVisible" />
@@ -128,7 +136,8 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { vaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
-import { GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_TAB_ROUTES, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { renewalFrom } from '@/modules/gerovault/backup/backupCountdown';
 import BackupStep from '@/modules/gerovault/create/BackupStep.vue';
 import CosignerCard from '@/modules/gerovault/create/CosignerCard.vue';
 import CreateSteps from '@/modules/gerovault/create/CreateSteps.vue';
@@ -168,6 +177,8 @@ const eligibility = createEligibility(walletStore.loggedWallet);
 const keySource: KeySource = eligibility.ok ? eligibility.keySource : 'password';
 const { t } = useTranslation();
 const route = useRoute();
+// "Renew the date" from a vault with a dated backup path (GV-70): the vault this page renews.
+const renewId = typeof route.query['renew'] === 'string' && /^[0-9a-f]{64}$/.test(route.query['renew']) ? route.query['renew'] : undefined;
 // "Continue setup" from the Vaults overview: the setup this page reopens.
 const resumeSetupId = typeof route.query['setup'] === 'string' && /^[0-9a-f]{32}$/.test(route.query['setup']) ? route.query['setup'] : undefined;
 
@@ -201,6 +212,25 @@ const flow = eligibility.ok
     },
   })
   : null;
+
+// A renewal starts from the old vault as this wallet stored it; anything else (another wallet's, no
+// backup path, unreadable) leaves an ordinary create.
+if (flow && renewId && eligibility.ok && !resumeSetupId) {
+  void vaultStore.get(eligibility.walletId, renewId).then(record => {
+    const terms = record && record.status === 'accepted' ? renewalFrom(record) : undefined;
+    if (!terms) return;
+    flow.prefillRenewal(terms, t('gerovault.create.renew.name', { name: terms.name ?? t('gerovault.vault.title') }).slice(0, 64));
+  }).catch(() => undefined);
+}
+const renewName = computed(() => {
+  const name = flow?.renewalOf.value?.name;
+  return name ? displayLabel(name) : t('gerovault.vault.title');
+});
+const renewMoveTo = computed(() => ({
+  name: GEROVAULT_TAB_ROUTES.settings,
+  params: { vaultId: flow?.renewalOf.value?.vaultId ?? '' },
+  query: { migrate: '1', ...(flow?.saved.value ? { to: flow.saved.value.vaultId } : {}) },
+}));
 
 // The setup-level problem line: a long rate limit says when it lifts (messages.ts).
 const inviteProblemLine = computed(() => (flow?.inviteProblem.value ? inviteProblemMessage(flow.inviteProblem.value, Date.now()) : null));
@@ -287,6 +317,18 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
   align-items: center;
   flex-wrap: wrap;
   gap: var(--g-s-4);
+}
+.gerovault-create__renewed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+  padding: var(--g-s-4);
+  border-radius: var(--g-r-card);
+}
+.gerovault-create__renewed p {
+  margin: 0;
 }
 .gerovault-create__unavailable {
   display: flex;

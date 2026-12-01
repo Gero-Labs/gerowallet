@@ -47,7 +47,7 @@ beforeEach(() => {
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const settle = async () => { await new Promise(r => setTimeout(r, 450)); await flushPromises(); await flushPromises(); };
 
-async function mountDialog() {
+async function mountDialog(extra: Record<string, unknown> = {}) {
   const { reader } = testReader([funding]);
   const spend: GovProposalSpend = {
     load: ref({ status: 'ready', record, context, reader, knownVaults: knownVaultsOf([record, target], record.vaultId) }),
@@ -70,7 +70,7 @@ async function mountDialog() {
   const update = vi.fn(async () => record);
   const accountSource = vi.fn(async () => ({ active: false, pool_id: null, drep_id: null, withdrawable_amount: '0' }));
   const wrapper = mount(VaultCloseOutDialog, {
-    props: { isOpen: true, vaultId: record.vaultId, spend, accountSource, store: { update } as unknown as VaultStore, now: () => NOW, mode: 'migrate' },
+    props: { isOpen: true, vaultId: record.vaultId, spend, accountSource, store: { update } as unknown as VaultStore, now: () => NOW, mode: 'migrate', ...extra },
     global: {
       plugins: [createTestVuetify(), router],
       provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient },
@@ -111,5 +111,15 @@ describe('moving a vault to a new one', () => {
         batchTxIds: [bundle.txId],
       },
     });
+  });
+
+  it('opens with the vault a renewal made already picked (GV-70)', async () => {
+    await mountDialog({ preferVaultId: target.vaultId });
+    expect(document.body.querySelector('[data-test="migrate-vault"]')?.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('picks nothing for a renewal vault that is not among the accepted vaults', async () => {
+    await mountDialog({ preferVaultId: 'ee'.repeat(32) });
+    expect(document.body.querySelector('[data-test="migrate-vault"]')?.getAttribute('aria-checked')).toBe('false');
   });
 });

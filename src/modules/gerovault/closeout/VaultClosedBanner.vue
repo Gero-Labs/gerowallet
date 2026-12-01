@@ -20,6 +20,8 @@
     </div>
     <GButton v-else-if="!closed" tier="secondary" compact class="closed-banner__action" data-test="vault-closed-continue" @click="open('closeOut')">{{ $t('gerovault.closed.continue') }}</GButton>
 
+    <!-- A vault with a dated backup path (GV-70): late arrivals are the backup holders' too once it opens. -->
+    <GNote v-if="backupLine" :tone="backupLine.passed ? 'warning' : undefined" role="status" data-test="vault-closed-backup">{{ backupLine.text }}</GNote>
     <p class="t-caption closed-banner__text">{{ $t('gerovault.closed.disclosure') }}</p>
   </section>
 </template>
@@ -41,6 +43,7 @@ import type { VaultBalance } from '@/modules/gerovault/detail/balance';
 import { GEROVAULT_TAB_ROUTES, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { displayLabel } from '@/shared/gerovault';
 import { MIGRATION_WATCH_MS } from './useClosedVaultDeposits';
+import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import { adaText } from '@/modules/gerovault/spend/display';
 
 defineOptions({ name: 'VaultClosedBanner' });
@@ -58,6 +61,13 @@ const props = defineProps<{
 
 const { t } = useTranslation();
 const router = useRouter();
+const backupLine = computed(() => {
+  const status = vaultBackupStatus(props.record, (props.now ?? Date.now)());
+  if (!status) return undefined;
+  const date = new Date(status.countdown.opensAtMs).toLocaleString();
+  const passed = status.countdown.phase === 'passed';
+  return { passed, text: t(passed ? 'gerovault.backup.lateArrivalsPassed' : 'gerovault.backup.lateArrivals', { date }) };
+});
 const closed = computed(() => props.record.closeOut?.closedAt !== undefined);
 // A migration (GV-32): the vault it moves to, how many of its moves are on chain, and how long the
 // old address stays watched.

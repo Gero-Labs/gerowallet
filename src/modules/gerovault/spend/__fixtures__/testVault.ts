@@ -47,12 +47,23 @@ export async function testVaultRecord(
   owners: readonly TestOwner[],
   threshold: number,
   self: number,
-  options: { network?: VaultNetwork; status?: VaultStatus; name?: string } = {},
+  options: {
+    network?: VaultNetwork;
+    status?: VaultStatus;
+    name?: string;
+    /** A dated backup path (GV-69): these holders, this many of them, from this slot. */
+    backup?: { holders: readonly TestOwner[]; threshold: number; afterSlot: number };
+    createdAt?: number;
+  } = {},
 ): Promise<VaultRecord> {
   const network = options.network ?? 'preprod';
+  const backup = options.backup;
   const scripts = await buildVaultFromParticipants({
-    template: { kind: 'standard', threshold },
+    template: backup
+      ? { kind: 'backup', threshold, backupThreshold: backup.threshold, backupAfterSlot: backup.afterSlot }
+      : { kind: 'standard', threshold },
     owners: owners.map(owner => ({ vaultKeys: owner.keys })),
+    ...(backup ? { backups: backup.holders.map(holder => ({ vaultKeys: holder.keys })) } : {}),
     acknowledged: threshold === owners.length ? ['ALL_OWNERS_REQUIRED'] : [],
   });
   return {
@@ -67,18 +78,25 @@ export async function testVaultRecord(
     stakeScriptCbor: scripts.stake.cbor,
     paymentScriptHash: scripts.payment.hash,
     stakeScriptHash: scripts.stake.hash,
-    participants: owners.map((owner, i) => ({
+    participants: [...owners.map((owner, i) => ({
       role: 'owner' as const,
       credential: owner.credential,
       stakeKeyHash: owner.stakeKeyHash,
       vaultKeys: encodeVaultPublicKeys(owner.keys),
       label: `Owner ${i + 1}`,
       self: i === self,
-    })),
+    })), ...(backup?.holders ?? []).map((holder, i) => ({
+      role: 'backupHolder' as const,
+      credential: holder.credential,
+      stakeKeyHash: holder.stakeKeyHash,
+      vaultKeys: encodeVaultPublicKeys(holder.keys),
+      label: `Backup ${i + 1}`,
+      self: false,
+    }))],
     ownIndex: owners[self].index,
     manifest: null,
     verifications: [],
-    createdAt: 1,
+    createdAt: options.createdAt ?? 1,
     updatedAt: 1,
     acceptedAt: 1,
   };

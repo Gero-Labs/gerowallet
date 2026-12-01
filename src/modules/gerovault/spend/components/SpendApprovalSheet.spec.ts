@@ -73,3 +73,14 @@ describe('the approval sheet\u2019s destinations (GV-62)', () => {
     expect(rows[1].get('[data-test="chunked-address"]').text().replace(/\s+/g, '')).toBe(VAULT);
   });
 });
+
+describe('a vault whose dated backup path is open (GV-70)', () => {
+  it('says on the sheet that its backup holders can spend alone too, and nothing before', () => {
+    const open = mount(SpendApprovalSheet, {
+      props: { review: review(null), network: 'preprod', paymentScriptHash: 'cd'.repeat(28), backupOpenSinceMs: Date.UTC(2028, 11, 1, 10) },
+      global: { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } },
+    });
+    expect(open.get('[data-test="sheet-backup-open"]').text()).toContain('gerovault.spend.sheet.backupOpen');
+    expect(mountSheet(null).find('[data-test="sheet-backup-open"]').exists()).toBe(false);
+  });
+});

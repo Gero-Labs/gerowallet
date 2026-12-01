@@ -180,6 +180,8 @@ const props = defineProps<{
   now?: () => number;
   /** `migrate`: move everything to another vault this wallet accepted (GV-32). */
   mode?: 'closeOut' | 'migrate';
+  /** A migration's vault picked in advance (a renewal, GV-70): still one of the accepted vaults, or nothing. */
+  preferVaultId?: string;
 }>();
 const emit = defineEmits<{ close: []; remove: []; changed: [] }>();
 
@@ -231,6 +233,12 @@ const otherVaults = computed(() => (ready.value?.knownVaults ?? []).map(v => ({
   label: v.name ? displayLabel(v.name) : t('gerovault.closeOut.pickVault'),
   address: Cardano.Address.fromBytes(HexBlob(v.baseAddressHex)).toBech32(),
 })));
+// A renewal opens with its new vault picked, once the accepted vaults are read; the user can change it.
+watch(otherVaults, vaults => {
+  if (!migrate.value || !props.preferVaultId || destinationText.value) return;
+  const preferred = vaults.find(v => v.vaultId === props.preferVaultId);
+  if (preferred) destinationText.value = preferred.address;
+}, { immediate: true });
 const destination = computed(() => {
   const current = ready.value;
   if (!current || !destinationText.value.trim()) return null;
