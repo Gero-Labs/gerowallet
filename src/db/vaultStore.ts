@@ -48,6 +48,7 @@ import type {
   StoredVaultParticipant,
   VaultAcceptInput,
   VaultCandidateInput,
+  VaultCloseOut,
   VaultIndexRow,
   VaultListFilter,
   VaultParticipantInput,
@@ -79,7 +80,20 @@ const VERIFICATION_METHODS: readonly string[] = ['number', 'qr', 'external', 'en
 const MAX_SCRIPT_HEX = 16384;
 const MAX_PARTICIPANTS = MAX_OWNERS + MAX_BACKUP_KEYS;
 const MAX_VERIFICATIONS = 256;
-const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications'];
+const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications', 'closeOut'];
+/** A Shelley address in bech32, as a close-out destination is kept (checked again where it is used). */
+const BECH32_ADDRESS = /^addr(?:_test)?1[02-9ac-hj-np-z]{20,200}$/;
+
+function readCloseOut(value: unknown): VaultCloseOut | null {
+  if (value === null) return null;
+  const c = value as Record<string, unknown> | undefined;
+  if (!c || typeof c !== 'object' || Object.keys(c).some(k => !['destination', 'startedAt', 'closedAt'].includes(k))) invalid('A close-out is a destination and its times');
+  const { destination, startedAt, closedAt } = c;
+  if (typeof destination !== 'string' || !BECH32_ADDRESS.test(destination)) invalid('A close-out destination is a bech32 address');
+  if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt <= 0) invalid('A close-out start is a time');
+  if (closedAt !== undefined && (typeof closedAt !== 'number' || !Number.isSafeInteger(closedAt) || closedAt < startedAt)) invalid('A vault is closed after its close-out starts');
+  return { destination, startedAt, ...(typeof closedAt === 'number' ? { closedAt } : {}) };
+}
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 /** A row of the table: a vault, or a removed vault's tombstone. */
@@ -339,7 +353,8 @@ async function accept(walletId: number, vaultId: string, input: VaultAcceptInput
 async function update(walletId: number, vaultId: string, patch: VaultRecordPatch): Promise<VaultRecord> {
   assertVaultId(vaultId);
   if (!patch || typeof patch !== 'object') invalid('A patch is an object');
-  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records, DRep keys and notifications change');
+  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records, DRep keys, notifications and the close-out change');
+  const closeOut = patch.closeOut === undefined ? undefined : readCloseOut(patch.closeOut);
   if (patch.notifications !== undefined) {
     const prefs = patch.notifications as Record<string, unknown> | null;
     if (!prefs || typeof prefs !== 'object' || Object.entries(prefs).some(([k, v]) => !(VAULT_NOTIFY_GROUPS as readonly string[]).includes(k) || typeof v !== 'boolean')) {
@@ -390,6 +405,8 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
     }
     if (patch.verifications !== undefined) next.verifications = readVerifications(patch.verifications, current.participants);
     if (patch.notifications !== undefined) next.notifications = { ...(current.notifications ?? {}), ...patch.notifications };
+    if (closeOut === null) delete next.closeOut;
+    else if (closeOut !== undefined) next.closeOut = closeOut;
     if (drep) {
       const keys = current.drep?.keys ?? {};
       const held = keys[drep.credential];

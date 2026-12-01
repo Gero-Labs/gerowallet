@@ -1,0 +1,465 @@
+<template>
+  <!-- Close out a native vault (GV-91, the design canvas's "Vault: close out"). -->
+  <BaseDialog
+    :is-open="isOpen"
+    size="md"
+    :min-height="0"
+    :persistent="signing"
+    :title="$t('gerovault.closeOut.title')"
+    :subtitle="vaultName"
+    @close="close()"
+  >
+    <div class="close-out" data-test="close-out">
+      <p class="t-body-sm close-out__text">{{ $t('gerovault.closeOut.lead') }}</p>
+
+      <!-- The destination: typed or picked, then shown in full (GV-62). -->
+      <div class="close-out__field">
+        <v-text-field
+          v-model="destinationText"
+          :label="$t('gerovault.closeOut.destination')"
+          variant="outlined"
+          density="compact"
+          hide-details="auto"
+          autocomplete="off"
+          spellcheck="false"
+          :disabled="signing"
+          :error-messages="destinationProblem ? [destinationProblem] : []"
+          data-test="close-out-destination"
+        />
+        <div class="close-out__picks">
+          <button v-if="ownAddress" type="button" class="close-out__pick" data-test="close-out-pick-wallet" @click="destinationText = ownAddress">{{ $t('gerovault.closeOut.pickWallet') }}</button>
+          <button v-for="vault in otherVaults" :key="vault.vaultId" type="button" class="close-out__pick" data-test="close-out-pick-vault" @click="destinationText = vault.address">
+            {{ vault.label }}
+          </button>
+        </div>
+        <ChunkedAddress v-if="destination?.ok" :address="destination.address" class="glass-tier close-out__address" data-test="close-out-address" />
+        <span class="t-caption">{{ $t('gerovault.closeOut.destinationHint') }}</span>
+      </div>
+
+      <!-- The plan: what the owners will be asked to sign, in order. -->
+      <ol class="glass-tier close-out__steps" data-test="close-out-steps">
+        <li class="close-out__step">
+          <span class="close-out__dot" :class="sweepDot">1</span>
+          <span class="close-out__step-text">
+            <span class="t-body close-out__strong">{{ $t('gerovault.closeOut.step.sweep') }}</span>
+            <span class="t-caption">{{ sweepHint }}</span>
+          </span>
+          <span class="t-body-sm g-num close-out__strong" data-test="close-out-sweep-total">{{ sweepTotal }}</span>
+        </li>
+        <li class="close-out__step">
+          <span class="close-out__dot" :class="stakingDot">2</span>
+          <span class="close-out__step-text">
+            <span class="t-body close-out__strong">{{ $t('gerovault.closeOut.step.staking') }}</span>
+            <span class="t-caption">{{ stakingHint }}</span>
+          </span>
+        </li>
+      </ol>
+
+      <GNote v-if="stage === 'sweep' && keepsForStaking || stage === 'waiting'" role="status" icon="mdi-clock-outline" data-test="close-out-waiting">
+        {{ $t('gerovault.closeOut.waiting', { date: endFromText, kept: keptText }) }}
+      </GNote>
+      <GNote v-if="stage === 'needs_input'" role="status" data-test="close-out-needs-input">{{ $t('gerovault.closeOut.needsInput') }}</GNote>
+      <GNote v-if="stage === 'closed'" tone="success" role="status" data-test="close-out-closed">{{ $t('gerovault.closeOut.closed') }}</GNote>
+      <GNote v-if="planError" tone="error" role="alert" data-test="close-out-plan-error">{{ planError }}</GNote>
+      <GNote role="status" data-test="close-out-disclosure">{{ $t('gerovault.closeOut.disclosure') }}</GNote>
+
+      <!-- Every proposal as this device decoded it, each destination in full, before anything is signed (GV-62). -->
+      <section v-if="receipt && ready" class="close-out__sheets" :aria-label="$t('gerovault.closeOut.everySheet')" data-test="close-out-sheets">
+        <h3 class="t-label close-out__sheets-title">{{ $t('gerovault.closeOut.everySheet') }}</h3>
+        <div v-for="(batch, k) in batches" :key="batch.bundle.txId" class="close-out__sheet">
+          <span v-if="batches.length > 1" class="t-caption">{{ $t('gerovault.closeOut.partHeading', { k: k + 1, n: batches.length }) }}</span>
+          <SpendApprovalSheet nested :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
+        </div>
+      </section>
+
+      <div v-if="receipt" class="glass-tier close-out__receipt" data-test="close-out-receipt">
+        <div class="close-out__rrow">
+          <span>{{ $t('gerovault.closeOut.proposals', { n: batches.length }) }}<small>{{ $t('gerovault.payout.needs', { threshold, owners: ownerCount }) }}</small></span>
+          <span class="g-num">{{ receipt.leaves }}</span>
+        </div>
+        <div class="close-out__rrow">
+          <span>{{ $t('gerovault.closeOut.fees') }}</span>
+          <span class="g-num">{{ receipt.fees }} ADA</span>
+        </div>
+      </div>
+
+      <GNote v-if="progress" role="status" data-test="close-out-progress">{{ progress }}</GNote>
+      <GNote v-if="receipt && !gov.signsHere.value" role="status" data-test="close-out-blocked">{{ $t('gerovault.closeOut.hardware') }}</GNote>
+
+      <div class="close-out__foot">
+        <GButton tier="secondary" :disabled="signing" data-test="close-out-cancel" @click="close()">{{ $t('common.cancel') }}</GButton>
+        <GButton v-if="stage === 'waiting' && waitingFrom === undefined" tier="primary" :disabled="!destination?.ok" data-test="close-out-start" @click="startWaiting()">
+          {{ $t('gerovault.closeOut.startWaiting') }}
+        </GButton>
+        <GButton v-else-if="stage === 'closed'" tier="destructive" data-test="close-out-remove" @click="emit('remove')">{{ $t('gerovault.remove.confirm') }}</GButton>
+      </div>
+      <VaultSignPanel
+        v-if="receipt && gov.signsHere.value"
+        :support="gov.support.value"
+        :busy="signing"
+        :error="signError"
+        :password-too="gov.passwordToo.value"
+        @sign="(password: string, bytes?: Uint8Array) => proposeAll(password, bytes)"
+      />
+    </div>
+  </BaseDialog>
+</template>
+
+<script setup lang="ts">
+/**
+ * Closing out a native vault (GV-91). A native script cannot be retired on chain, so this empties
+ * the vault into one address and ends its staking, in ordinary proposals the owners sign:
+ * - "withdraw everything" batches (`sweep.ts`), each reviewed on this device and shown in full;
+ * - while the stake is registered, one UTxO stays to pay the proposal that ends staking, offered
+ *   once the waiting period is over (`closeOutModel.ts`): rewards withdrawn, deposit refunded, that
+ *   UTxO swept, all to the same address.
+ * What this device remembers (`VaultRecord.closeOut`): the destination, when the close-out
+ * started, and when the vault was first seen closed (a later deposit is then a new one).
+ */
+import { computed, ref, shallowRef, watch } from 'vue';
+import debounce from 'lodash/debounce';
+import { useRouter } from 'vue-router';
+import { Cardano } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
+import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import GButton from '@/shared/components/GButton/GButton.vue';
+import GNote from '@/shared/components/GNote.vue';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import { displayLabel } from '@/shared/gerovault';
+import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
+import { walletStore } from '@/stores/walletStore';
+import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
+import type { VaultChainReader, VaultStore } from '@/modules/gerovault/contracts';
+import { GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
+import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
+import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
+import { vaultRewardAccount } from '@/modules/gerovault/spend/buildStake';
+import { utxoTotal, vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
+import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
+import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
+import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
+import { adaText } from '@/modules/gerovault/spend/display';
+import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
+import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
+import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource, type VaultStakeAccount } from '@/modules/gerovault/staking/vaultStakeAccount';
+import { closeOutStage, endStakingFrom, type CloseOutStage } from './closeOutModel';
+import { readCloseOutDestination } from './destination';
+import { KEEP_FOR_STAKING_LOVELACE, planSweep, keptForStaking, type SweepBatch } from './sweep';
+
+defineOptions({ name: 'VaultCloseOutDialog' });
+
+const props = defineProps<{
+  isOpen: boolean;
+  vaultId: string;
+  /** A test passes its own; otherwise the vault's spend context is loaded here. */
+  spend?: GovProposalSpend & { reload?: () => Promise<void> };
+  accountSource?: StakeAccountSource;
+  store?: VaultStore;
+  now?: () => number;
+}>();
+const emit = defineEmits<{ close: []; remove: []; changed: [] }>();
+
+const router = useRouter();
+const { t } = useTranslation();
+const proposals = useProposalClient();
+const store = props.store ?? defaultVaultStore;
+const now = (): number => (props.now ?? Date.now)();
+const spend = props.spend ?? useVaultSpend(computed(() => props.vaultId));
+const gov = useVaultGovProposal(spend);
+const ready = computed(() => (spend.load.value.status === 'ready' ? spend.load.value : null));
+const record = computed(() => ready.value?.record ?? null);
+const threshold = computed(() => ready.value?.context.threshold ?? 0);
+const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
+const vaultName = computed(() => (record.value?.name ? displayLabel(record.value.name) : t('gerovault.vault.title')));
+const startedAt = computed(() => record.value?.closeOut?.startedAt);
+/**
+ * When the chain shows the vault emptied: the block time of the transaction that left the one kept
+ * UTxO. Every owner's device reads it, the proposer's or not (seen on preprod: a co-owner, with no
+ * close-out of its own on record, counted the wait from whenever it opened this dialog).
+ */
+const emptiedAt = ref<number | undefined>(undefined);
+/** The waiting period counts from the later of the two: rewards trail from when the stake left the vault. */
+const waitingFrom = computed(() => {
+  const started = startedAt.value;
+  const emptied = emptiedAt.value;
+  if (started === undefined) return emptied;
+  return emptied === undefined ? started : Math.max(started, emptied);
+});
+
+const destinationText = ref('');
+const utxos = shallowRef<Cardano.Utxo[]>([]);
+const account = shallowRef<VaultStakeAccount | null>(null);
+const readState = ref<'loading' | 'ready' | 'error'>('loading');
+const batches = shallowRef<readonly SweepBatch[]>([]);
+const reviews = shallowRef<readonly SpendReview[]>([]);
+const planError = ref<string | null>(null);
+const signing = ref(false);
+const signError = ref<string | null>(null);
+const progress = ref('');
+
+const ownAddress = computed(() => {
+  const address = (walletStore.loggedWallet as { baseAddress?: unknown } | null | undefined)?.baseAddress;
+  return typeof address === 'string' ? address : '';
+});
+const otherVaults = computed(() => (ready.value?.knownVaults ?? []).map(v => ({
+  vaultId: v.vaultId,
+  label: v.name ? displayLabel(v.name) : t('gerovault.closeOut.pickVault'),
+  address: Cardano.Address.fromBytes(HexBlob(v.baseAddressHex)).toBech32(),
+})));
+const destination = computed(() => {
+  const current = ready.value;
+  if (!current || !destinationText.value.trim()) return null;
+  return readCloseOutDestination(destinationText.value, current.context, current.knownVaults);
+});
+const destinationProblem = computed(() => (destination.value && destination.value.ok === false ? t(`gerovault.closeOut.problem.${destination.value.problem}`) : ''));
+
+const stage = computed<CloseOutStage | null>(() => {
+  const current = ready.value;
+  if (!current || readState.value !== 'ready' || !account.value) return null;
+  return closeOutStage({
+    network: current.context.network,
+    utxoCount: utxos.value.length,
+    onlyKept: utxos.value.length === 1 && keptForStaking(utxos.value) !== undefined,
+    stakeRegistered: account.value.registered,
+    ...(waitingFrom.value !== undefined ? { startedAt: waitingFrom.value } : {}),
+    now: now(),
+  });
+});
+const keepsForStaking = computed(() => !!account.value?.registered);
+const kept = computed(() => (keepsForStaking.value && stage.value !== 'end_staking' ? keptForStaking(utxos.value) : undefined));
+const keptText = computed(() => adaText(kept.value ? BigInt(kept.value[1].value.coins) : KEEP_FOR_STAKING_LOVELACE));
+const endFromText = computed(() => {
+  const current = ready.value;
+  if (!current) return '';
+  const from = endStakingFrom(waitingFrom.value ?? now(), current.context.network);
+  return new Date(from).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+});
+
+const sweepable = computed(() => utxos.value.filter(u => !kept.value || u !== kept.value));
+const sweepTotal = computed(() => {
+  const total = utxoTotal(sweepable.value);
+  if (sweepable.value.length === 0) return '—';
+  return total.assets.size > 0 ? t('gerovault.remove.balanceTokens', { ada: adaText(total.lovelace), n: total.assets.size }) : `${adaText(total.lovelace)} ADA`;
+});
+const sweepHint = computed(() => {
+  if (readState.value === 'loading') return t('gerovault.closeOut.reading');
+  if (readState.value === 'error') return t('gerovault.closeOut.readFailed');
+  if (stage.value === 'sweep' || stage.value === 'end_staking') return t('gerovault.closeOut.step.sweepHint', { n: batches.value.length || 1, utxos: sweepable.value.length });
+  if (stage.value === 'waiting') return t('gerovault.closeOut.step.sweepKept');
+  return t('gerovault.closeOut.step.sweepDone');
+});
+const stakingHint = computed(() => {
+  if (!account.value) return '';
+  if (!account.value.registered) return t('gerovault.closeOut.step.stakingNone');
+  return t('gerovault.closeOut.step.stakingHint');
+});
+const sweepDot = computed(() => (stage.value === 'sweep' ? 'close-out__dot--on' : stage.value && stage.value !== 'end_staking' ? 'close-out__dot--done' : stage.value === 'end_staking' ? 'close-out__dot--on' : ''));
+const stakingDot = computed(() => (stage.value === 'end_staking' ? 'close-out__dot--on' : account.value && !account.value.registered ? 'close-out__dot--done' : ''));
+
+/** What the vault holds and whether it stakes, read when the dialog opens. */
+/** The block time (ms) of the transaction that made the vault's only, kept UTxO; undefined when it is not that case or not known. */
+async function emptiedTime(reader: VaultChainReader, address: string, held: readonly Cardano.Utxo[], registered: boolean): Promise<number | undefined> {
+  if (!registered || held.length !== 1 || !keptForStaking(held)) return undefined;
+  try {
+    const tx = String(held[0][0].txId).toLowerCase();
+    const entry = (await reader.history(address, { page: 1, pageSize: 20 })).find(e => e.txHash.toLowerCase() === tx);
+    return entry?.blockTime ? entry.blockTime * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readVault(): Promise<void> {
+  const current = ready.value;
+  if (!current) return;
+  readState.value = 'loading';
+  try {
+    const source = props.accountSource ?? walletStakeAccountSource(spend.wallet.value as { chain: string; network: string });
+    const [rows, stake] = await Promise.all([
+      current.reader.utxos(current.context.baseAddress),
+      readVaultStakeAccount(vaultRewardAccount(current.context), source),
+    ]);
+    utxos.value = vaultUtxos(rows, current.context);
+    account.value = stake;
+    emptiedAt.value = await emptiedTime(current.reader, current.context.baseAddress, utxos.value, stake.registered);
+    readState.value = 'ready';
+  } catch {
+    readState.value = 'error';
+  }
+}
+
+async function plan(): Promise<void> {
+  const current = ready.value;
+  batches.value = [];
+  reviews.value = [];
+  planError.value = null;
+  const dest = destination.value;
+  if (!current || !dest?.ok || !account.value || (stage.value !== 'sweep' && stage.value !== 'end_staking')) return;
+  const params = spend.protocolParameters.value as Parameters<typeof planSweep>[0]['protocolParameters'] & { stakeKeyDeposit?: number | string } | null;
+  const slot = spend.currentSlot.value;
+  if (!params || slot === null) {
+    planError.value = t('gerovault.payout.notSynced');
+    return;
+  }
+  const result = await planSweep({
+    context: current.context,
+    utxos: utxos.value,
+    destination: dest.address,
+    protocolParameters: params,
+    currentSlot: slot,
+    txCbor: current.reader.txCbor,
+    keepForStaking: stage.value === 'sweep' && account.value.registered,
+    ...(stage.value === 'end_staking'
+      ? { endStaking: { depositLovelace: BigInt(params.stakeKeyDeposit ?? 0), rewardsLovelace: account.value.rewardsLovelace } }
+      : {}),
+  });
+  if (destination.value !== dest) return;
+  if (result.ok === false) {
+    planError.value = t('gerovault.closeOut.planFailed');
+    return;
+  }
+  batches.value = result.batches;
+  reviews.value = await Promise.all(result.batches.map(b => reviewBundle(b.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
+  if (reviews.value.some(r => r.status !== 'ready')) planError.value = t('gerovault.payout.refused');
+}
+const planSoon = debounce(() => { void plan(); }, 300);
+watch([destination, stage], () => { signError.value = null; planSoon(); });
+
+const receipt = computed(() => {
+  const rs = reviews.value;
+  if (batches.value.length === 0 || rs.length !== batches.value.length || rs.some(r => r.status !== 'ready') || planError.value) return null;
+  let fees = 0n;
+  let leaves = 0n;
+  for (const r of rs) {
+    if (r.status !== 'ready') continue;
+    fees += r.fee;
+    leaves += r.leaves.lovelace;
+  }
+  return { fees: adaText(fees), leaves: `${adaText(leaves)} ADA` };
+});
+
+/** Remembers the destination and, the first time, when the close-out started. */
+async function remember(): Promise<void> {
+  const current = ready.value;
+  const id = spend.walletId.value;
+  const dest = destination.value;
+  if (!current || id === null || !dest?.ok) return;
+  await store.update(id, current.context.vaultId, { closeOut: { destination: dest.address, startedAt: startedAt.value ?? now() } });
+  emit('changed');
+}
+
+async function startWaiting(): Promise<void> {
+  await remember();
+  await spend.reload?.();
+}
+
+/** Each batch, reviewed again in the composable, signed with the same password, and proposed in order. */
+async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<void> {
+  const current = ready.value;
+  const id = spend.walletId.value;
+  const all = batches.value;
+  if (!current || id === null || signing.value || all.length === 0) {
+    rootKeyBytes?.fill(0);
+    return;
+  }
+  signing.value = true;
+  signError.value = null;
+  const proposed: string[] = [];
+  try {
+    if (all.length > 1) {
+      const { room } = await proposals.sync(id, current.context.vaultId);
+      if (!room.available) {
+        signError.value = t('gerovault.closeOut.noRoom');
+        return;
+      }
+    }
+    for (let i = 0; i < all.length; i++) {
+      progress.value = all.length > 1 ? t('gerovault.payout.progress', { done: i, total: all.length }) : '';
+      const memo = all[i].endsStaking
+        ? t('gerovault.closeOut.memoStaking')
+        : all.length > 1 ? t('gerovault.closeOut.memoPart', { k: i + 1, n: all.length }) : t('gerovault.closeOut.memo');
+      if (!(await gov.prepareBundle(all[i].bundle, memo.slice(0, MAX_MEMO_CHARS)))) {
+        signError.value = gov.error.value;
+        return;
+      }
+      const copy = rootKeyBytes ? Uint8Array.from(rootKeyBytes) : undefined;
+      const detail = await gov.signAndPropose(password, copy);
+      if (!detail) {
+        signError.value = gov.error.value;
+        return;
+      }
+      proposed.push(detail.proposalId);
+      if (proposed.length === 1) await remember();
+    }
+    progress.value = '';
+    const vaultId = current.context.vaultId;
+    if (proposed.length === 1) await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId, proposalId: proposed[0] } });
+    else await router.push({ name: GEROVAULT_TAB_ROUTES.proposals, params: { vaultId } });
+    reset();
+    emit('close');
+  } finally {
+    rootKeyBytes?.fill(0);
+    signing.value = false;
+    if (proposed.length > 0 && proposed.length < all.length) {
+      signError.value = `${signError.value ?? ''} ${t('gerovault.payout.partial', { done: proposed.length, total: all.length })}`.trim();
+    }
+  }
+}
+
+// The first time this device sees the vault closed, it remembers when: a deposit after that is a
+// new one, which the vault page and the bell then offer to sweep.
+watch(stage, async next => {
+  const current = ready.value;
+  const id = spend.walletId.value;
+  const closeOut = current?.record.closeOut;
+  if (next !== 'closed' || !current || id === null || !closeOut || closeOut.closedAt !== undefined) return;
+  await store.update(id, current.context.vaultId, { closeOut: { ...closeOut, closedAt: now() } }).catch(() => undefined);
+  emit('changed');
+});
+
+function reset(): void {
+  batches.value = [];
+  reviews.value = [];
+  planError.value = null;
+  signError.value = null;
+  progress.value = '';
+  gov.reset();
+}
+
+watch([() => props.isOpen, ready], ([open, current]) => {
+  if (!open || !current) return;
+  destinationText.value = current.record.closeOut?.destination ?? destinationText.value;
+  void readVault();
+}, { immediate: true });
+
+function close(): void {
+  if (signing.value) return;
+  reset();
+  emit('close');
+}
+</script>
+
+<style scoped lang="scss">
+.close-out { display: flex; flex-direction: column; gap: var(--g-s-4); }
+.close-out__text { margin: 0; color: var(--g-text-2); }
+.close-out__field { display: flex; flex-direction: column; gap: var(--g-s-2); }
+.close-out__picks { display: flex; flex-wrap: wrap; gap: var(--g-s-2); }
+.close-out__pick { height: 30px; padding: 0 var(--g-s-3); border-radius: var(--g-r-pill); border: 1px solid var(--g-hairline-2); background: var(--g-raised); color: var(--g-text-1); font-size: 13px; cursor: pointer; }
+.close-out__pick:hover { border-color: var(--g-hairline-3); }
+.close-out__address { padding: var(--g-s-3) var(--g-s-4); }
+.close-out__steps { margin: 0; padding: var(--g-s-1) 0; list-style: none; display: flex; flex-direction: column; }
+.close-out__step { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: var(--g-s-3); align-items: start; padding: var(--g-s-3) var(--g-s-4); border-bottom: 1px solid var(--g-hairline-1); }
+.close-out__step:last-child { border-bottom: 0; }
+.close-out__step-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.close-out__strong { color: var(--g-text-1); }
+.close-out__dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; border: 1px solid var(--g-hairline-2); color: var(--g-text-2); }
+.close-out__dot--on { border-color: var(--g-accent); color: var(--g-accent); }
+.close-out__dot--done { border-color: var(--g-success-line); color: var(--g-success); background: var(--g-success-fill); }
+.close-out__sheets { display: flex; flex-direction: column; gap: var(--g-s-3); }
+.close-out__sheets-title { margin: 0; }
+.close-out__sheet { display: flex; flex-direction: column; gap: var(--g-s-2); }
+.close-out__receipt { display: flex; flex-direction: column; padding: var(--g-s-2) var(--g-s-4); }
+.close-out__rrow { display: flex; justify-content: space-between; align-items: baseline; gap: var(--g-s-4); padding: var(--g-s-2) 0; color: var(--g-text-1); }
+.close-out__rrow small { display: block; color: var(--g-text-3); font-size: 12px; }
+.close-out__foot { display: flex; justify-content: flex-end; gap: var(--g-s-3); flex-wrap: wrap; }
+</style>

@@ -20,6 +20,12 @@
         <span>{{ $t('gerovault.spend.sheet.proven', { count: review.inputCount }) }}</span>
       </div>
 
+      <!-- A close-out sweep (GV-91): labelled from the transaction itself, never from the note. -->
+      <div v-if="review.sweep" class="approval-sheet__close-out" data-test="sheet-close-out">
+        <span class="approval-sheet__close-out-pill">{{ $t('gerovault.spend.sheet.closeOut') }}</span>
+        <span class="t-caption">{{ review.sweepKeeps ? $t('gerovault.spend.sheet.closeOutKeepsHint', { amount: adaText(review.sweepKeeps) }) : $t('gerovault.spend.sheet.closeOutHint') }}</span>
+      </div>
+
       <dl class="approval-sheet__rows">
         <div class="approval-sheet__row approval-sheet__row--lead">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
@@ -280,4 +286,6 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   color: var(--g-text-2);
 }
 .approval-sheet__label-source { display: block; color: var(--g-text-3); }
+.approval-sheet__close-out { display: flex; align-items: center; gap: var(--g-s-3); flex-wrap: wrap; }
+.approval-sheet__close-out-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--g-s-3); border-radius: var(--g-r-pill); font-size: 12px; border: 1px solid var(--g-warning-line); background: var(--g-warning-fill); color: var(--g-warning); }
 </style>

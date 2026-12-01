@@ -12,7 +12,7 @@
 
     <div class="notify-inbox__list">
       <!-- Needs you: critical service notices from Gero, sticky security items, the SPO key warning and items stuck on a closed marketplace -->
-      <template v-if="needsYou.length || kesVisible || legacyVisible || criticalNotices.length">
+      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || criticalNotices.length">
         <div class="t-label notify-inbox__section">{{ $t('notify.inbox.needsYou') }}</div>
         <!-- First: a network or service issue affects everything below it. -->
         <button v-for="a in criticalNotices" :key="a.document.id" type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': !isUnread(a) }" @click="openAnnouncement(a)">
@@ -65,6 +65,15 @@
           </span>
           <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
         </button>
+        <!-- Funds that arrived at a closed-out vault (GV-91): a standing to-do too. -->
+        <button v-if="vaultDepositCount > 0" type="button" class="notify-inbox__row" data-test="inbox-vault-deposit" @click="$emit('vaultDeposit')">
+          <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-shield-alert-outline</v-icon></span>
+          <span class="notify-inbox__text">
+            <span class="notify-inbox__row-title">{{ $t('gerovault.closed.inboxTitle', { count: vaultDepositCount }) }}</span>
+            <span class="notify-inbox__row-body">{{ $t('gerovault.closed.inboxBody') }}</span>
+          </span>
+          <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
+        </button>
       </template>
 
       <!-- From Gero: signed announcements (product updates, news, service notices below critical) -->
@@ -103,7 +112,7 @@
         </button>
       </template>
 
-      <div v-if="!items.length && !kesVisible && !legacyVisible && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
+      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
         <v-icon size="small" color="var(--g-text-3)" class="mr-1">mdi-bell-check-outline</v-icon>
         {{ $t('navigation.nothingNew') }}
       </div>
@@ -146,8 +155,8 @@ import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 // `surface`: the dashboard hosts this in the bell menu and routes on its own router; Mini Gero
 // hosts it in a bottom sheet, routes on the side panel's router where a route exists, and
 // opens the full dashboard for everything that has no side-panel equivalent.
-const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0 });
-const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'settings'): void; (e: 'close'): void }>();
+const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0 });
+const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'settings'): void; (e: 'close'): void }>();
 const { t, tc } = useTranslation();
 const router = getCurrentInstance()?.proxy?.$router;
 const inSheet = computed(() => props.surface === 'sidepanel');

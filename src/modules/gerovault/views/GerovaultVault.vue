@@ -24,7 +24,7 @@
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
         <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
         <GButton
-          v-if="canDeposit"
+          v-if="canDeposit && !closedOut"
           tier="secondary"
           data-test="vault-deposit"
           @click="deposit()"
@@ -32,7 +32,7 @@
           <v-icon size="small" start aria-hidden="true">mdi-bank-transfer-in</v-icon>{{ $t('gerovault.detail.deposit') }}
         </GButton>
         <GButton
-          v-if="record && facts && record.status === 'accepted'"
+          v-if="record && facts && record.status === 'accepted' && !closedOut"
           tier="primary"
           :to="{ name: GEROVAULT_SPEND_ROUTE, params: { vaultId } }"
           data-test="vault-spend"
@@ -99,8 +99,15 @@
           @retry="chain.refresh()"
         />
         <VaultLastActivityTile v-if="last" :vault-id="vaultId" :item="last.item" :entry="last.entry" />
-        <VaultAddressPanel :address="facts.addresses.base" :receiving="canDeposit" />
+        <VaultAddressPanel :address="facts.addresses.base" :receiving="canDeposit && !closedOut" />
       </div>
+      <!-- A close-out under way, or done (GV-91). -->
+      <VaultClosedBanner
+        v-if="record.closeOut"
+        :record="record"
+        :balance="chain.balance.value"
+        :balance-known="chain.balanceState.value === 'ready'"
+      />
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
     </template>
@@ -163,6 +170,7 @@ import VaultLastActivityTile from '@/modules/gerovault/detail/components/VaultLa
 import VaultSyncIcon from '@/modules/gerovault/detail/components/VaultSyncIcon.vue';
 import { lastActivity } from '@/modules/gerovault/history/historyDisplay';
 import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
+import VaultClosedBanner from '@/modules/gerovault/closeout/VaultClosedBanner.vue';
 
 defineOptions({ name: 'GerovaultVault' });
 
@@ -192,6 +200,8 @@ const last = computed(() => lastActivity(chain.history.value, ledger.entries.val
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
 /** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
 const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true);
+// A closed-out vault is read-only here (GV-91): no Send and no Deposit; a later deposit is swept from its notice.
+const closedOut = computed(() => record.value?.closeOut?.closedAt !== undefined);
 const { openSendDialog } = useQuickActionDialogs();
 function deposit(): void {
   const address = facts.value?.addresses.base;

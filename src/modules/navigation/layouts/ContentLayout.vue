@@ -174,8 +174,10 @@
                         :kes-visible="kesWarningVisible"
                         :kes-remaining="kesRemainingGlobal"
                         :legacy-count="legacyCount"
+                        :vault-deposit-count="vaultDepositCount"
                         @kes="navigateToPoolOperator"
                         @legacy="openLegacyListings()"
+                        @vault-deposit="openClosedVaultDeposit()"
                         @settings="openNotifySettings"
                         @close="notificationsMenu = false"
                       />
@@ -328,6 +330,8 @@ import { announcementsStore } from '@/stores/announcementsStore';
 import AnnouncementBanner from '@/shared/components/announcements/AnnouncementBanner.vue';
 import AnnouncementDialog from '@/shared/components/announcements/AnnouncementDialog.vue';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
+import { useClosedVaultDeposits } from '@/modules/gerovault/closeout/useClosedVaultDeposits';
+import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bellBadge } from './bellBadge';
 import { OPEN_SETTINGS_ON_LOAD_KEY } from '@/services/notify/notifyStorage';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
@@ -594,8 +598,18 @@ function navigateToPoolOperator() {
 // off (count 0) unless the isNftMarketEnabled flag is on and the wallet is Cardano mainnet.
 const { count: legacyCount, refresh: refreshLegacyListings } = useLegacyListings();
 watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshLegacyListings(); });
+// Funds that arrived at a closed-out vault (GV-91): read when the layout starts, on a wallet switch
+// and when the menu opens; never polled.
+const { deposits: vaultDeposits, count: vaultDepositCount, refresh: refreshVaultDeposits } = useClosedVaultDeposits();
+watch(() => walletStore.loggedWallet?.id, () => { void refreshVaultDeposits(); }, { immediate: true });
+watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshVaultDeposits(); });
+function openClosedVaultDeposit() {
+  notificationsMenu.value = false;
+  const first = vaultDeposits.value[0];
+  if (first) vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.settings, params: { vaultId: first.vaultId }, query: { closeOut: '1' } });
+}
 // Every "Needs you" source lights the bell, the stuck items included (a dot in the accent colour).
-const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value }));
+const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value }));
 function openLegacyListings() {
   notificationsMenu.value = false;
   vmProxy.$router.push({ path: '/', query: { view: 'collectibles' } });
