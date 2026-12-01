@@ -265,7 +265,7 @@ const routes: RouteRecordRaw[] = [
           {
             path: '',
             name: GEROVAULT_VAULT_ROUTE,
-            redirect: (to: RouteLocationNormalized) => ({ name: GEROVAULT_TAB_ROUTES.proposals, params: to.params }),
+            redirect: (to: RouteLocationNormalized) => ({ name: GEROVAULT_TAB_ROUTES.home, params: to.params }),
           },
           ...GEROVAULT_TABS.map(tab => ({ path: tab, name: GEROVAULT_TAB_ROUTES[tab], component: GerovaultTabPanel })),
           // One proposal: the Proposals tab with its dialog open (a deep link, a notification).
@@ -566,6 +566,7 @@ function isRouteUnderMaintenance(routeName: string | null | undefined): boolean 
     case GEROVAULT_OVERVIEW_ROUTE:
     case GEROVAULT_CREATE_ROUTE:
     case GEROVAULT_VAULT_ROUTE:
+    case GEROVAULT_TAB_ROUTES.home:
     case GEROVAULT_TAB_ROUTES.proposals:
     case GEROVAULT_TAB_ROUTES.staking:
     case GEROVAULT_TAB_ROUTES.governance:

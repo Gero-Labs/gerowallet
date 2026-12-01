@@ -183,6 +183,7 @@ import VaultClosedBanner from '@/modules/gerovault/closeout/VaultClosedBanner.vu
 defineOptions({ name: 'GerovaultVault' });
 
 const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
+  home: 'gerovault.tabs.home',
   proposals: 'gerovault.tabs.proposals',
   staking: 'gerovault.tabs.staking',
   governance: 'gerovault.tabs.governance',
