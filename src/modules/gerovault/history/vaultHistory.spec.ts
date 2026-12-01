@@ -378,7 +378,7 @@ describe('the History list', () => {
     expect(tile(wrapper, 'out')).not.toContain('asset');
     // The payment's 0.181 and the consolidation's 0.219; the deposit's fee was not the vault's.
     expect(tile(wrapper, 'fees')).toContain('0.40 ADA');
-    expect(tile(wrapper, 'fees')).toContain('2 proposals');
+    expect(tile(wrapper, 'fees')).toContain('2 requests');
     expect(tile(wrapper, 'rewards')).toContain('0.00 ADA');
     expect(wrapper.find('[data-test="vault-history-sum-excluded"]').exists()).toBe(false);
   });
@@ -389,7 +389,7 @@ describe('the History list', () => {
     expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toBe('1 of 3 reconciled on this device');
     expect(tile(wrapper, 'in')).toContain('0.00 ADA');
     expect(tile(wrapper, 'in')).toContain('0 deposits');
-    expect(tile(wrapper, 'fees')).toContain('1 proposal');
+    expect(tile(wrapper, 'fees')).toContain('1 request');
     expect(wrapper.get('[data-test="vault-history-sum-excluded"]').text()).toBe('2 transactions this device could not read are not counted.');
   });
 

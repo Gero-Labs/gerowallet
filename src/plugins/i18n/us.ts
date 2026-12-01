@@ -3968,7 +3968,7 @@ export default {
   'gerovault.history.summary.andAssets': 'and {count} asset | and {count} assets',
   'gerovault.history.summary.deposits': '{count} deposit | {count} deposits',
   'gerovault.history.summary.payments': '{count} payment | {count} payments',
-  'gerovault.history.summary.proposals': '{count} proposal | {count} proposals',
+  'gerovault.history.summary.proposals': '{count} request | {count} requests',
   'gerovault.history.summary.withdrawals': '{count} withdrawal | {count} withdrawals',
   'gerovault.history.summary.excluded': '{count} transaction this device could not read is not counted. | {count} transactions this device could not read are not counted.',
   'gerovault.history.flow.title': 'Where the value went',

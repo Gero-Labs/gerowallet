@@ -3904,7 +3904,7 @@ export default {
   'gerovault.history.summary.andAssets': 'y {count} activo | y {count} activos',
   'gerovault.history.summary.deposits': '{count} depósito | {count} depósitos',
   'gerovault.history.summary.payments': '{count} pago | {count} pagos',
-  'gerovault.history.summary.proposals': '{count} propuesta | {count} propuestas',
+  'gerovault.history.summary.proposals': '{count} solicitud | {count} solicitudes',
   'gerovault.history.summary.withdrawals': '{count} retiro | {count} retiros',
   'gerovault.history.summary.excluded': '{count} transacción que este dispositivo no pudo leer no se cuenta. | {count} transacciones que este dispositivo no pudo leer no se cuentan.',
   'gerovault.history.flow.title': 'A dónde fue el valor',

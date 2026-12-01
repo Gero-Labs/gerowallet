@@ -4225,7 +4225,7 @@ export default {
   'gerovault.history.summary.andAssets': 'und {count} Asset | und {count} Assets',
   'gerovault.history.summary.deposits': '{count} Einzahlung | {count} Einzahlungen',
   'gerovault.history.summary.payments': '{count} Zahlung | {count} Zahlungen',
-  'gerovault.history.summary.proposals': '{count} Vorschlag | {count} Vorschläge',
+  'gerovault.history.summary.proposals': '{count} Anfrage | {count} Anfragen',
   'gerovault.history.summary.withdrawals': '{count} Abhebung | {count} Abhebungen',
   'gerovault.history.summary.excluded': '{count} Transaktion, die dieses Gerät nicht lesen konnte, wird nicht mitgezählt. | {count} Transaktionen, die dieses Gerät nicht lesen konnte, werden nicht mitgezählt.',
   'gerovault.history.flow.title': 'Wohin der Wert ging',
