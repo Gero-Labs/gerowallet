@@ -88,7 +88,7 @@
 
       <div class="close-out__foot">
         <GButton tier="secondary" :disabled="signing" data-test="close-out-cancel" @click="close()">{{ $t('common.cancel') }}</GButton>
-        <GButton v-if="stage === 'waiting' && !startedAt" tier="primary" :disabled="!destination?.ok" data-test="close-out-start" @click="startWaiting()">
+        <GButton v-if="stage === 'waiting' && waitingFrom === undefined" tier="primary" :disabled="!destination?.ok" data-test="close-out-start" @click="startWaiting()">
           {{ $t('gerovault.closeOut.startWaiting') }}
         </GButton>
         <GButton v-else-if="stage === 'closed'" tier="destructive" data-test="close-out-remove" @click="emit('remove')">{{ $t('gerovault.remove.confirm') }}</GButton>
@@ -129,7 +129,7 @@ import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
 import { walletStore } from '@/stores/walletStore';
 import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
-import type { VaultStore } from '@/modules/gerovault/contracts';
+import type { VaultChainReader, VaultStore } from '@/modules/gerovault/contracts';
 import { GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
@@ -172,6 +172,19 @@ const threshold = computed(() => ready.value?.context.threshold ?? 0);
 const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
 const vaultName = computed(() => (record.value?.name ? displayLabel(record.value.name) : t('gerovault.vault.title')));
 const startedAt = computed(() => record.value?.closeOut?.startedAt);
+/**
+ * When the chain shows the vault emptied: the block time of the transaction that left the one kept
+ * UTxO. Every owner's device reads it, the proposer's or not (seen on preprod: a co-owner, with no
+ * close-out of its own on record, counted the wait from whenever it opened this dialog).
+ */
+const emptiedAt = ref<number | undefined>(undefined);
+/** The waiting period counts from the later of the two: rewards trail from when the stake left the vault. */
+const waitingFrom = computed(() => {
+  const started = startedAt.value;
+  const emptied = emptiedAt.value;
+  if (started === undefined) return emptied;
+  return emptied === undefined ? started : Math.max(started, emptied);
+});
 
 const destinationText = ref('');
 const utxos = shallowRef<Cardano.Utxo[]>([]);
@@ -208,7 +221,7 @@ const stage = computed<CloseOutStage | null>(() => {
     utxoCount: utxos.value.length,
     onlyKept: utxos.value.length === 1 && keptForStaking(utxos.value) !== undefined,
     stakeRegistered: account.value.registered,
-    ...(startedAt.value !== undefined ? { startedAt: startedAt.value } : {}),
+    ...(waitingFrom.value !== undefined ? { startedAt: waitingFrom.value } : {}),
     now: now(),
   });
 });
@@ -218,7 +231,7 @@ const keptText = computed(() => adaText(kept.value ? BigInt(kept.value[1].value.
 const endFromText = computed(() => {
   const current = ready.value;
   if (!current) return '';
-  const from = endStakingFrom(startedAt.value ?? now(), current.context.network);
+  const from = endStakingFrom(waitingFrom.value ?? now(), current.context.network);
   return new Date(from).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 });
 
@@ -244,6 +257,18 @@ const sweepDot = computed(() => (stage.value === 'sweep' ? 'close-out__dot--on' 
 const stakingDot = computed(() => (stage.value === 'end_staking' ? 'close-out__dot--on' : account.value && !account.value.registered ? 'close-out__dot--done' : ''));
 
 /** What the vault holds and whether it stakes, read when the dialog opens. */
+/** The block time (ms) of the transaction that made the vault's only, kept UTxO; undefined when it is not that case or not known. */
+async function emptiedTime(reader: VaultChainReader, address: string, held: readonly Cardano.Utxo[], registered: boolean): Promise<number | undefined> {
+  if (!registered || held.length !== 1 || !keptForStaking(held)) return undefined;
+  try {
+    const tx = String(held[0][0].txId).toLowerCase();
+    const entry = (await reader.history(address, { page: 1, pageSize: 20 })).find(e => e.txHash.toLowerCase() === tx);
+    return entry?.blockTime ? entry.blockTime * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function readVault(): Promise<void> {
   const current = ready.value;
   if (!current) return;
@@ -256,6 +281,7 @@ async function readVault(): Promise<void> {
     ]);
     utxos.value = vaultUtxos(rows, current.context);
     account.value = stake;
+    emptiedAt.value = await emptiedTime(current.reader, current.context.baseAddress, utxos.value, stake.registered);
     readState.value = 'ready';
   } catch {
     readState.value = 'error';

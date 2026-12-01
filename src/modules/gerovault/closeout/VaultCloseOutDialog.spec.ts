@@ -47,8 +47,10 @@ beforeEach(() => {
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const settle = async () => { await new Promise(r => setTimeout(r, 450)); await flushPromises(); await flushPromises(); };
 
-async function mountDialog(options: { registered?: boolean } = {}) {
-  const { reader } = testReader([funding]);
+async function mountDialog(options: { registered?: boolean; funding?: FundingTx; emptiedAt?: number } = {}) {
+  const used = options.funding ?? funding;
+  const { reader } = testReader([used]);
+  if (options.emptiedAt !== undefined) vi.mocked(reader.history).mockResolvedValue([{ txHash: used.id, blockHeight: 100, blockTime: options.emptiedAt / 1000 }]);
   const spend: GovProposalSpend = {
     load: ref({ status: 'ready', record, context, reader, knownVaults: [] }),
     wallet: computed(() => ({ type: 'Normal', encryptedPrivateKey: 'x', chain: 'cardano', network: 'Preprod' })),
@@ -113,6 +115,16 @@ describe('closing out a vault', () => {
     expect(client.propose).toHaveBeenCalledWith(WALLET_ID, context.vaultId, expect.objectContaining({ memo: 'Close-out' }));
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(GEROVAULT_PROPOSAL_ROUTE));
     expect(update).toHaveBeenCalledWith(WALLET_ID, context.vaultId, { closeOut: { destination: payeeAddress('a1'), startedAt: NOW } });
+  });
+
+  it('counts the wait from the chain on a co-owner’s device, and offers ending staking once it is over', async () => {
+    const kept = fundingTransaction([lovelaceOutput(context.baseAddress, 2_000_000n)], 9);
+    // This device made no close-out of its own: the sweep that left the kept UTxO was 16 days ago.
+    await mountDialog({ registered: true, funding: kept, emptiedAt: NOW - 16 * 24 * 3600 * 1000 });
+    await setDestination(payeeAddress('a1'));
+    expect(byTest('close-out-waiting')).toBeNull();
+    expect(byTest('close-out-start')).toBeNull();
+    expect(byTest('close-out-sheets')?.querySelectorAll('[data-test="sheet-close-out"]')).toHaveLength(1);
   });
 
   it('keeps one UTxO while the vault stakes, and says from when staking can end', async () => {
