@@ -1,5 +1,5 @@
 // The vault's Staking tab (GV-31) mounted (text set in the script renders in English, template text as keys): what it shows for each stake account, and that each
-// action builds a staking proposal into the spend session and opens it on the spend page.
+// action opens its proposal in a dialog with the approval sheet, as the vault's vote delegate does.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { computed, ref } from 'vue';
@@ -87,17 +87,21 @@ describe('the vault Staking tab', () => {
     expect(accountSource).toHaveBeenCalledWith(Cardano.RewardAccount.fromCredential({ type: Cardano.CredentialType.ScriptHash, hash: context.stakeScriptHash as Cardano.Credential['hash'] }, context.networkId));
   });
 
-  it('proposes staking with a chosen pool: registration and delegation, opened on the spend page', async () => {
+  it('proposes staking with a chosen pool in a dialog: registration and delegation on the sheet, never the spend page', async () => {
     const { wrapper, router } = await mountPanel({ active: false, pool_id: null, drep_id: null, withdrawable_amount: '0' });
     expect(wrapper.get('[data-test="vault-staking-state"]').text()).toBe('The vault is not staking');
     await wrapper.get('[data-test="vault-staking-choose"]').trigger('click');
     await flushPromises();
     await wrapper.get('[data-test="vault-staking-pool"]').trigger('click');
     await wrapper.get('[data-test="vault-staking-propose"]').trigger('click');
-    await flushPromises();
-    expect(router.currentRoute.value.name).toBe(GEROVAULT_SPEND_ROUTE);
-    expect(router.currentRoute.value.query).toEqual({ stake: 'register_delegate', pool: '[GERO] Gero Wallet' });
-    expect(sessionBody()?.certificates).toEqual([expect.objectContaining({ __typename: Cardano.CertificateType.StakeRegistrationDelegation, poolId: POOL, deposit: 2_000_000n })]);
+    await vi.waitFor(() => expect(document.body.querySelector('[data-test="gov-sign-checked"]')).not.toBeNull());
+    expect(router.currentRoute.value.name).not.toBe(GEROVAULT_SPEND_ROUTE);
+    expect(sessionBody()).toBeUndefined();
+    const sheet = document.body.querySelector('[data-test="stake-propose"]')?.textContent ?? '';
+    expect(sheet).toContain(POOL);
+    expect(sheet).toContain('gerovault.spend.sheet.stake.registerDelegate');
+    // The picker closed: the dialog carries the proposal now.
+    expect(wrapper.find('[data-test="vault-staking-picker"]').exists()).toBe(false);
   });
 
   it('proposes withdrawing the whole reward balance when the vault has a vote delegate', async () => {
@@ -105,8 +109,8 @@ describe('the vault Staking tab', () => {
     expect(wrapper.get('[data-test="vault-staking-state"]').text()).toBe('[GERO] Gero Wallet');
     expect(wrapper.get('[data-test="vault-staking-vote"]').text()).toContain('Vote delegate: Always abstain');
     await wrapper.get('[data-test="vault-staking-withdraw"]').trigger('click');
-    await flushPromises();
-    expect(sessionBody()?.withdrawals?.map(w => w.quantity)).toEqual([4_200_000n]);
+    await vi.waitFor(() => expect(document.body.querySelector('[data-test="gov-sign-checked"]')).not.toBeNull());
+    expect(document.body.querySelector('[data-test="stake-propose"]')?.textContent).toContain('4.2');
   });
 
   it('holds withdrawing and stopping back without a vote delegate, and says why', async () => {

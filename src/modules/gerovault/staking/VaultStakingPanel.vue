@@ -142,17 +142,28 @@
         </GButton>
       </div>
     </section>
+
+    <!-- Each staking action is reviewed and signed in a dialog, as the vault's vote delegate is. -->
+    <VaultStakeProposeDialog
+      v-if="proposal"
+      :is-open="proposal !== null"
+      :action="proposal.action"
+      :memo="proposal.memo"
+      :vault-name="vaultName"
+      :spend="dialogSpend"
+      @close="proposal = null"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 /**
  * The vault's Staking tab (GV-31): its stake account, the actions it allows, and a pool search.
- * Each action is built here with `buildVaultStake`, put in the spend session and opened on the spend
- * page, where the owner reviews the approval sheet, signs and sends it to the co-owners as any spend.
+ * Each action opens `VaultStakeProposeDialog`, where the owner reviews the approval sheet, signs and
+ * sends it to the co-owners, as the vault's vote delegate is proposed (GV-92). A wallet that signs
+ * on a device continues on the spend page from there.
  */
 import { computed, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
 import debounce from 'lodash/debounce';
 import blockchainApi from '@/api/blockchain-api';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -160,14 +171,13 @@ import GNote from '@/shared/components/GNote.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
-import { vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
-import { buildVaultStake, vaultRewardAccount, type VaultStakeAction } from '@/modules/gerovault/spend/buildStake';
-import { createUnsignedBundle } from '@/modules/gerovault/spend/bundle';
+import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
+import { vaultRewardAccount, type VaultStakeAction } from '@/modules/gerovault/spend/buildStake';
 import { adaText, errorText } from '@/modules/gerovault/spend/display';
-import { VaultSpendError } from '@/modules/gerovault/spend/errors';
-import { spendSessionKey, startSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
+import { displayLabel } from '@/shared/gerovault';
+import VaultStakeProposeDialog from './VaultStakeProposeDialog.vue';
+import type { GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
 import { stakeActionFor, stakingOptions } from './stakingModel';
 import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource, type VaultStakeAccount } from './vaultStakeAccount';
 
@@ -191,7 +201,6 @@ const props = defineProps<{
   accountSource?: StakeAccountSource;
 }>();
 
-const router = useRouter();
 const { t } = useTranslation();
 const vaultId = computed(() => props.vaultId);
 const { load, wallet, walletId, currentSlot, protocolParameters } = useVaultSpend(vaultId);
@@ -307,35 +316,36 @@ function closePicker(): void {
   chosen.value = null;
 }
 
-// Proposing: build, put in the spend session, review and sign on the spend page.
+// Proposing: the action, its note, and the dialog that builds, shows and signs it.
 const busy = ref<VaultStakeAction['kind'] | null>(null);
 const proposeError = ref<string | null>(null);
+const proposal = ref<{ action: VaultStakeAction; memo: string } | null>(null);
+/** The dialog shares this tab's one load of the vault. */
+const dialogSpend: GovProposalSpend = { load, wallet, walletId, currentSlot, protocolParameters };
+const vaultName = computed(() => (ready.value?.context.name ? displayLabel(ready.value.context.name) : t('gerovault.vault.title')));
 
-async function propose(kind: VaultStakeAction['kind'], pool?: PoolRow): Promise<void> {
-  const current = ready.value;
+/** The kinds this tab proposes. */
+type StakeTabKind = 'register_delegate' | 'delegate' | 'withdraw' | 'deregister';
+const MEMO_KEYS: Readonly<Record<StakeTabKind, string>> = {
+  register_delegate: 'gerovault.staking.memo.registerDelegate',
+  delegate: 'gerovault.staking.memo.delegate',
+  withdraw: 'gerovault.staking.memo.withdraw',
+  deregister: 'gerovault.staking.memo.deregister',
+};
+
+function propose(kind: StakeTabKind, pool?: PoolRow): void {
   const a = account.value;
-  const id = walletId.value;
-  if (!current || !a || id === null || busy.value) return;
-  busy.value = kind;
+  if (!ready.value || !a || busy.value) return;
   proposeError.value = null;
   try {
-    const params = protocolParameters.value;
-    if (!params || currentSlot.value === null) throw new VaultSpendError('PARAMS_UNAVAILABLE', 'Not synced');
-    const deposit = BigInt((params as { stakeKeyDeposit?: number | string | bigint }).stakeKeyDeposit ?? 0);
+    const params = protocolParameters.value as { stakeKeyDeposit?: number | string | bigint } | null;
+    const deposit = BigInt(params?.stakeKeyDeposit ?? 0);
     const action = stakeActionFor(kind, a, { poolId: pool?.pool_id_bech32, depositLovelace: deposit });
-    const utxos = vaultUtxos(await current.reader.utxos(current.context.baseAddress), current.context);
-    const built = await buildVaultStake({ context: current.context, utxos, action, protocolParameters: params, currentSlot: currentSlot.value });
-    const bundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
-    startSpendSession(spendSessionKey(id, current.context.vaultId), bundle);
-    await router.push({
-      name: GEROVAULT_SPEND_ROUTE,
-      params: { vaultId: current.context.vaultId },
-      query: { stake: kind, ...(pool ? { pool: poolName(pool) } : {}) },
-    });
+    const memo = t(MEMO_KEYS[kind], { pool: pool ? poolName(pool) : '' });
+    proposal.value = { action, memo };
+    if (pool) closePicker();
   } catch (error) {
     proposeError.value = errorText(error, t);
-  } finally {
-    busy.value = null;
   }
 }
 </script>
