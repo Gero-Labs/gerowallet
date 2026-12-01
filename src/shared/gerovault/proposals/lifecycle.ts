@@ -16,6 +16,18 @@ export interface ProposalChainFacts {
   readonly confirmed?: boolean;
   /** Every input of the transaction is still in the vault's UTxO set. */
   readonly inputsUnspent?: boolean;
+  /**
+   * The vault's UTxO set holds an output of this very transaction (its change): the provider that
+   * reported the inputs spent already shows what spent them. Not proof (the confirmed lookup is),
+   * but never a reason to call the proposal stale.
+   */
+  readonly outputSeen?: boolean;
+  /**
+   * How long ago this device saw the inputs go from unspent to spent (ms), when it saw that happen.
+   * A provider that answers for the UTxO set first and for the transaction a little later makes a
+   * just-sent proposal look stale; within `SUBMITTED_GRACE_MS` it is shown as submitted instead.
+   */
+  readonly spentForMs?: number;
 }
 
 export interface LifecycleInput {
@@ -59,8 +71,13 @@ export function proposalState(input: LifecycleInput): ProposalState {
     if (waiting && !expired) return 'submitted';
   }
   if (input.cancelled) return 'cancelled';
-  // Spent inputs alone say nothing while the transaction itself may be what spent them.
-  if (input.chain?.inputsUnspent === false && input.chain.confirmed === false) return 'stale';
+  // Spent inputs alone say nothing while the transaction itself may be what spent them: its own
+  // output at the vault, or a spend this device just watched happen, waits for the lookup.
+  if (input.chain?.inputsUnspent === false && input.chain.confirmed === false) {
+    const justSpent = input.chain.spentForMs !== undefined && input.chain.spentForMs < SUBMITTED_GRACE_MS;
+    if ((input.chain.outputSeen === true || justSpent) && !expired) return 'submitted';
+    return 'stale';
+  }
   if (expired) return 'expired';
   return input.signatures >= input.threshold ? 'ready' : 'collecting';
 }

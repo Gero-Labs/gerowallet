@@ -25,12 +25,51 @@ export interface VaultChainFacts {
   readonly utxoRefs?: ReadonlySet<string>;
   /** The transaction ids of proposals found on chain; absent until the lookup answered. */
   readonly confirmed?: ReadonlySet<string>;
+  /** When this page saw each proposal's inputs go from unspent to spent (ms), by transaction id. */
+  readonly spentSince?: ReadonlyMap<string, number>;
+  /** This page's clock, for how long ago that was. */
+  readonly nowMs?: number;
+}
+
+/**
+ * Updates when this page saw each proposal's inputs go from all unspent to spent. `seenUnspent`
+ * (mutated) remembers the proposals whose inputs this page saw unspent; only those get a time, so
+ * a proposal already spent when the page opened is judged at once. Returns the new map, or
+ * undefined when nothing changed.
+ */
+export function trackSpentInputs(
+  proposals: readonly Pick<ProposalView, 'txId' | 'inputs'>[],
+  utxoRefs: ReadonlySet<string>,
+  seenUnspent: Set<string>,
+  spentSince: ReadonlyMap<string, number>,
+  nowMs: number,
+): Map<string, number> | undefined {
+  let next: Map<string, number> | undefined;
+  for (const view of proposals) {
+    if (!view.txId || !view.inputs) continue;
+    const unspent = view.inputs.every(ref => utxoRefs.has(`${ref.txId}#${ref.index}`));
+    if (unspent) seenUnspent.add(view.txId);
+    else if (seenUnspent.has(view.txId) && !spentSince.has(view.txId)) {
+      next ??= new Map(spentSince);
+      next.set(view.txId, nowMs);
+    }
+  }
+  return next;
 }
 
 export function chainFactsOf(view: Pick<ProposalView, 'txId' | 'inputs'>, chain: VaultChainFacts): ProposalChainFacts {
   const confirmed = chain.confirmed && view.txId ? chain.confirmed.has(view.txId) : undefined;
   const inputsUnspent = chain.utxoRefs && view.inputs ? view.inputs.every(ref => (chain.utxoRefs as ReadonlySet<string>).has(`${ref.txId}#${ref.index}`)) : undefined;
-  return { ...(confirmed !== undefined ? { confirmed } : {}), ...(inputsUnspent !== undefined ? { inputsUnspent } : {}) };
+  const prefix = view.txId ? `${view.txId}#` : undefined;
+  const outputSeen = chain.utxoRefs && prefix ? [...chain.utxoRefs].some(ref => ref.startsWith(prefix)) : undefined;
+  const since = view.txId ? chain.spentSince?.get(view.txId) : undefined;
+  const spentForMs = since !== undefined && chain.nowMs !== undefined ? Math.max(0, chain.nowMs - since) : undefined;
+  return {
+    ...(confirmed !== undefined ? { confirmed } : {}),
+    ...(inputsUnspent !== undefined ? { inputsUnspent } : {}),
+    ...(outputSeen ? { outputSeen } : {}),
+    ...(spentForMs !== undefined ? { spentForMs } : {}),
+  };
 }
 
 export interface ProposalRow {

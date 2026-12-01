@@ -14,6 +14,7 @@ import {
   suggestedRejectReason,
   summarySlot,
   syncErrorKey,
+  trackSpentInputs,
 } from './proposalModel';
 
 const ME = 'aa'.repeat(28);
@@ -88,6 +89,30 @@ describe('a proposal row', () => {
     expect(chainFactsOf(view(), {})).toEqual({});
     expect(chainFactsOf(view(), { confirmed: new Set<string>() })).toEqual({ confirmed: false });
     expect(chainFactsOf(view({ inputs: undefined }), { utxoRefs: new Set<string>() })).toEqual({});
+  });
+
+  it('shows a just-sent proposal as submitted, not stale, while the provider has not served its transaction', () => {
+    const notFound = new Set<string>();
+    // The inputs are gone and the lookup has not found the transaction yet, but its change is at the vault.
+    expect(row({ signed: [DANA, ME] }, { utxoRefs: new Set([`${TX}#1`]), confirmed: notFound })).toMatchObject({ state: 'submitted', closed: false, canSign: false });
+    // Nothing of it at the vault, and no spend watched here: stale, as before.
+    expect(row({ signed: [DANA, ME] }, { utxoRefs: new Set(['ee'.repeat(32) + '#0']), confirmed: notFound })).toMatchObject({ state: 'stale' });
+  });
+
+  it('times a spend only when this page saw the inputs unspent first', () => {
+    const input = `${'dd'.repeat(32)}#0`;
+    const seen = new Set<string>();
+    // First read: the inputs are there.
+    expect(trackSpentInputs([view()], new Set([input]), seen, new Map(), NOW)).toBeUndefined();
+    // Next read: gone. Timed now.
+    const since = trackSpentInputs([view()], new Set(), seen, new Map(), NOW + 5_000);
+    expect(since?.get(TX)).toBe(NOW + 5_000);
+    // Within the grace it is submitted; after it, stale.
+    const chain = (at: number) => ({ utxoRefs: new Set<string>(), confirmed: new Set<string>(), spentSince: since, nowMs: at });
+    expect(row({ signed: [DANA, ME] }, chain(NOW + 65_000)).state).toBe('submitted');
+    expect(row({ signed: [DANA, ME] }, chain(NOW + 5_000 + 5 * 60_000)).state).toBe('stale');
+    // Already spent when the page first looked: never timed, judged at once.
+    expect(trackSpentInputs([view()], new Set(), new Set(), new Map(), NOW)).toBeUndefined();
   });
 });
 
