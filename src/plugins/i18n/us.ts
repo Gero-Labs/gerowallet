@@ -3872,6 +3872,8 @@ export default {
   'gerovault.create.saveProblem.store': 'Your vaults on this device could not be written. Try again.',
   'gerovault.create.saveProblem.indexTaken': 'Another vault of this wallet was saved with the same keys while this one was being set up. Start this vault again so it gets keys of its own.',
   'gerovault.create.saveProblem.indexTakenElsewhere': 'Another wallet on this device uses the same recovery phrase and saved a vault with the same keys while this one was being set up. Start this vault again so it gets keys of its own.',
+  'gerovault.create.saveProblem.indexHeld': 'An invitation on this device took the same keys while this vault was being set up. Nothing was saved. Start this vault again so it gets keys of its own.',
+  'gerovault.create.saveProblem.startAgain': 'Start again',
   'gerovault.create.saveProblem.other': 'The vault could not be saved ({code}).',
   'gerovault.create.registration.title': 'Publish registration',
   'gerovault.create.registration.info': 'Optional. A transaction from your wallet to itself that records this vault\'s scripts on chain (CIP-0146), so each owner\'s wallet can find the vault again from its own recovery phrase. It holds no names, but anyone can see the scripts and their key hashes.',

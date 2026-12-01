@@ -4129,6 +4129,8 @@ export default {
   'gerovault.create.saveProblem.store': 'Ihre Tresore auf diesem Gerät konnten nicht geschrieben werden. Versuchen Sie es erneut.',
   'gerovault.create.saveProblem.indexTaken': 'Während der Einrichtung wurde ein anderer Tresor dieser Wallet mit denselben Schlüsseln gespeichert. Richten Sie diesen Tresor neu ein, damit er eigene Schlüssel erhält.',
   'gerovault.create.saveProblem.indexTakenElsewhere': 'Eine andere Wallet auf diesem Gerät verwendet dieselbe Wiederherstellungsphrase und hat während der Einrichtung einen Tresor mit denselben Schlüsseln gespeichert. Richten Sie diesen Tresor neu ein, damit er eigene Schlüssel erhält.',
+  'gerovault.create.saveProblem.indexHeld': 'Eine Einladung auf diesem Gerät hat dieselben Schlüssel belegt, während dieser Tresor eingerichtet wurde. Es wurde nichts gespeichert. Beginnen Sie diesen Tresor neu, damit er eigene Schlüssel erhält.',
+  'gerovault.create.saveProblem.startAgain': 'Neu beginnen',
   'gerovault.create.saveProblem.other': 'Der Tresor konnte nicht gespeichert werden ({code}).',
   'gerovault.create.registration.title': 'Registrierung veröffentlichen',
   'gerovault.create.registration.info': 'Optional. Eine Transaktion Ihrer Wallet an sich selbst, die die Skripte dieses Tresors on-chain festhält (CIP-0146), damit die Wallet jedes Eigentümers den Tresor aus ihrer eigenen Wiederherstellungsphrase wiederfindet. Sie enthält keine Namen, aber jeder kann die Skripte und ihre Schlüssel-Hashes sehen.',

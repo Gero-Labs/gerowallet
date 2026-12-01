@@ -35,6 +35,11 @@ export interface HeldIndex {
   readonly index: number;
   /** An accepted vault, a quarantined candidate, or a live setup on this device. */
   readonly kind: HeldKind;
+  /**
+   * For an invitation setup this device started: its id, so the create flow that owns the setup
+   * can tell its own hold from another one's at the same index. Allocation does not read it.
+   */
+  readonly setupId?: string;
 }
 
 /** What a fresh scan found for a released index. Anything not exactly `false` keeps it taken. */

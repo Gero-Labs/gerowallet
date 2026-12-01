@@ -3808,6 +3808,8 @@ export default {
   'gerovault.create.saveProblem.store': 'No se pudieron guardar tus bóvedas en este dispositivo. Inténtalo de nuevo.',
   'gerovault.create.saveProblem.indexTaken': 'Mientras se configuraba esta bóveda, se guardó otra de esta billetera con las mismas claves. Vuelve a crear esta bóveda para que tenga claves propias.',
   'gerovault.create.saveProblem.indexTakenElsewhere': 'Otra billetera en este dispositivo usa la misma frase de recuperación y guardó una bóveda con las mismas claves mientras se configuraba esta. Vuelve a crear esta bóveda para que tenga claves propias.',
+  'gerovault.create.saveProblem.indexHeld': 'Una invitación en este dispositivo tomó las mismas claves mientras se configuraba esta bóveda. No se guardó nada. Vuelve a empezar esta bóveda para que tenga claves propias.',
+  'gerovault.create.saveProblem.startAgain': 'Empezar de nuevo',
   'gerovault.create.saveProblem.other': 'No se pudo guardar la bóveda ({code}).',
   'gerovault.create.registration.title': 'Publicar registro',
   'gerovault.create.registration.info': 'Opcional. Una transacción de tu billetera a sí misma que registra los scripts de esta bóveda en la cadena (CIP-0146), para que la billetera de cada propietario pueda volver a encontrar la bóveda desde su propia frase de recuperación. No incluye nombres, pero cualquiera puede ver los scripts y los hashes de sus claves.',

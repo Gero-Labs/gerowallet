@@ -16,7 +16,9 @@ import type { VaultChainReader, VaultIndexRow, VaultRecord, VaultStore } from '@
 import {
   DEFAULT_TEMPLATE,
   EMPTY_COSIGNER,
+  IndexHeldError,
   allocateOwnIndex,
+  invitationTakesIndex,
   backupTerms,
   buildCreatedVault,
   candidateInput,
@@ -837,6 +839,21 @@ export function useCreateVault(deps: CreateVaultDeps) {
       const state = manifestState.value;
       const input = candidateInput(vault.value, template.name, state?.ok ? state.manifest : undefined);
       const others = await resolveSameKeyWalletIds(deps.sameKeyWalletIds);
+      // The index was chosen at unlock and, on the paste path, held nowhere since: an invitation
+      // answered meanwhile (this record's or another record's of the same phrase) may hold it now.
+      // The holds are read again, as the allocation read them; this flow's own setup is not a
+      // conflict. Unreadable holds refuse the save. The stored vaults are checked right after, in
+      // `saveCreatedVault`, and once saved the vault itself is what every later allocation sees.
+      if (deps.invites) {
+        let holds;
+        try {
+          holds = await deps.invites.client.holds(deps.walletId);
+        } catch {
+          saveProblem.value = 'INVALID_HISTORY';
+          return null;
+        }
+        if (invitationTakesIndex(input.ownIndex, holds, setup.value?.setupId)) throw new IndexHeldError();
+      }
       saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value, others);
       // The vault holds the index now: the setup closes on gero-sync (its open invitations end).
       if (setup.value && deps.invites) {

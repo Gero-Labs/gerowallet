@@ -102,8 +102,13 @@ const SAVE_PROBLEM_KEYS: Readonly<Record<string, string>> = {
   STORE_UNAVAILABLE: 'gerovault.create.saveProblem.store',
   INDEX_TAKEN: 'gerovault.create.saveProblem.indexTaken',
   INDEX_TAKEN_ELSEWHERE: 'gerovault.create.saveProblem.indexTakenElsewhere',
+  INDEX_HELD: 'gerovault.create.saveProblem.indexHeld',
+  INVALID_HISTORY: 'gerovault.create.own.problem.history',
   KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
 };
+
+/** The Save refusals a new start cures: the vault gets another index. Nothing was saved for any of them. */
+export const RESTART_SAVE_PROBLEMS: readonly string[] = ['INDEX_TAKEN', 'INDEX_TAKEN_ELSEWHERE', 'INDEX_HELD'];
 
 /** A store or library code from Save. Unknown codes show with the code itself. */
 export function saveProblemKey(code: string): string {
@@ -123,4 +128,5 @@ export const ALL_CREATE_MESSAGE_KEYS: readonly string[] = [
   ...Object.values(VERIFIED_BY_KEYS),
   ...Object.values(SAVE_PROBLEM_KEYS),
   'gerovault.create.saveProblem.other',
+  'gerovault.create.saveProblem.startAgain',
 ];

@@ -126,6 +126,47 @@ describe('create by invitation', () => {
     expect(client.completeSetup).toHaveBeenCalledWith(SETUP, saved!.vaultId);
   });
 
+  // At save the holds are read again. The setup this flow runs holds the flow's own index: that is
+  // not a conflict; any other hold at the index is.
+  async function atSave(holds: () => Promise<unknown>) {
+    const started = start({ holds: vi.fn(holds) as never });
+    const { flow } = started;
+    await vi.waitFor(() => expect(flow.inviteMode.value).toBe('on'));
+    flow.setOwners(2);
+    flow.setThreshold(2);
+    flow.template.acknowledged = true;
+    flow.goToCosigners();
+    await flow.unlock('secret');
+    flow.setup.value = setupView({ walletId: flow.setup.value!.walletId }, [accepted()]);
+    await vi.waitFor(() => expect(flow.cosignersReady.value).toBe(true));
+    await flow.goToVerify();
+    return started;
+  }
+  const ownHold = { index: 1, kind: 'setup', setupId: SETUP };
+
+  it('does not mistake its own setup\'s hold for a conflict at save', async () => {
+    const { flow, client } = await atSave(async () => ({ held: [ownHold, { index: 2, kind: 'setup', setupId: 'cd'.repeat(16) }], released: [] }));
+    const saved = await flow.save();
+    expect(saved).toMatchObject({ status: 'accepted', ownIndex: 1 });
+    expect(flow.saveProblem.value).toBeNull();
+    expect(client.completeSetup).toHaveBeenCalledWith(SETUP, saved!.vaultId);
+  });
+
+  it('refuses the save when another invitation holds the same index beside its own setup', async () => {
+    const { flow, client, walletId } = await atSave(async () => ({ held: [ownHold, { index: 1, kind: 'setup' }], released: [] }));
+    expect(await flow.save()).toBeNull();
+    expect(flow.saveProblem.value).toBe('INDEX_HELD');
+    expect(client.completeSetup).not.toHaveBeenCalled();
+    expect(await vaultStore.indexes(walletId)).toEqual([]);
+  });
+
+  it('refuses the save when its own setup no longer holds the index and the holds cannot be read', async () => {
+    const { flow, walletId } = await atSave(async () => { throw new InviteClientError('UNAVAILABLE'); });
+    expect(await flow.save()).toBeNull();
+    expect(flow.saveProblem.value).toBe('INVALID_HISTORY');
+    expect(await vaultStore.indexes(walletId)).toEqual([]);
+  });
+
   it('refuses keys the page derives differently from the worker', async () => {
     const { flow } = start({ startSetup: vi.fn(async () => ({ setup: setupView({ ownPayment: keys[2].payment }), accountKey: accountHex[0] })) });
     await vi.waitFor(() => expect(flow.inviteMode.value).toBe('on'));

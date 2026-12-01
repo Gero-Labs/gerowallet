@@ -167,6 +167,11 @@ describe('index allocation across the records of one recovery phrase', () => {
     const second = await setupBy(dana, 4);
     expect(first.setup.ownIndex).toBe(1);
     expect(second.setup.ownIndex).toBe(2);
+    // Each hold names its setup: the create flow that runs a setup tells its own hold from the other record's.
+    expect((await dana.service.holds({ walletId: 2 })).held).toEqual([
+      { index: 1, kind: 'setup', setupId: first.setup.setupId },
+      { index: 2, kind: 'setup', setupId: second.setup.setupId },
+    ]);
     // And back: a third vault of the first record skips what the second record holds.
     expect((await setupBy(dana, 2)).setup.ownIndex).toBe(3);
     // Either record is told every index the phrase's invitations hold (what the create screen reads).

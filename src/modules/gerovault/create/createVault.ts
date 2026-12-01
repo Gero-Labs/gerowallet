@@ -37,6 +37,7 @@ import {
   fundingVerified,
   isVaultIndex,
   newManifest,
+  isIndexTaken,
   nextVaultIndex,
   numberVerification,
   parseExternalCosignerKeys,
@@ -729,6 +730,35 @@ export class IndexTakenElsewhereError extends Error {
     super('A vault of another wallet with the same keys holds this index');
     this.name = 'IndexTakenElsewhereError';
   }
+}
+
+/**
+ * Save refused because an invitation (an open setup or a joined invitation, of this record or of
+ * another record of the same recovery phrase) holds this index since the setup began.
+ */
+export class IndexHeldError extends Error {
+  readonly code = 'INDEX_HELD';
+
+  constructor() {
+    super('An invitation holds this index');
+    this.name = 'IndexHeldError';
+  }
+}
+
+/**
+ * Whether an invitation takes `index`, as an allocation would read `holds` now: held by an open
+ * setup or a joined invitation, or released and never to be reused. The hold of `ownSetupId` (the
+ * invitation setup this very create flow runs) is the flow's own and is not a conflict; a second
+ * hold at the same index is. Holds that do not read back take every index.
+ */
+export function invitationTakesIndex(
+  index: number,
+  holds: Pick<ParticipantIndexHistory, 'held' | 'released'> | null | undefined,
+  ownSetupId?: string,
+): boolean {
+  if (!holds || !Array.isArray(holds.held) || !Array.isArray(holds.released)) return true;
+  const others = holds.held.filter(h => !(ownSetupId !== undefined && h?.kind === 'setup' && h.setupId === ownSetupId && h.index === index));
+  return isIndexTaken({ onChain: [], held: others, released: holds.released }, index);
 }
 
 /**

@@ -11,6 +11,7 @@ import { vaultStore } from '@/db/vaultStore';
 import { buildCreatedVault, firstManifest, ownVaultKeys, readCosigner, shareText, verificationView } from './createVault';
 import { OwnAccountKeyError } from './ownAccountKeyFlow';
 import { useCreateVault, type CreateVaultDeps } from './useCreateVault';
+import { RESTART_SAVE_PROBLEMS, saveProblemKey } from './messages';
 
 let accounts: MultisigAccountPublicKey[];
 let texts: string[];
@@ -53,8 +54,8 @@ function start(overrides: Partial<CreateVaultDeps> = {}) {
 }
 
 /** Template 2 of 3, this wallet unlocked, and cosigners 1 and 2 entered as Gero wallets. */
-async function readyToVerify() {
-  const started = start();
+async function readyToVerify(overrides: Partial<CreateVaultDeps> = {}) {
+  const started = start(overrides);
   const { flow } = started;
   flow.template.name = 'Ops petty cash';
   flow.goToCosigners();
@@ -383,6 +384,76 @@ describe('a pasted vault and the indexes invitations hold', () => {
     await flow.unlock('right');
     expect(flow.unlockProblem.value).toBe('INVALID_HISTORY');
     expect(flow.own.value).toBeNull();
+  });
+});
+
+// On the paste path the index chosen at unlock is held nowhere until the vault is saved. Save reads
+// the invitations' holds again (the background answers for every record of the recovery phrase),
+// and refuses when one took the index meanwhile. Nothing is stored for a refused save.
+describe('an invitation answered between unlock and save', () => {
+  type Holds = { held: { index: number; kind: 'setup'; setupId?: string }[]; released: { index: number }[] };
+  const invitesWith = (holds: () => Promise<Holds>) => ({
+    client: { status: vi.fn(async () => { throw new Error('gero-sync does not answer'); }), holds: vi.fn(holds), startSetup: vi.fn() },
+    auth: vi.fn(async (password: string) => ({ password })),
+    untitledName: 'Shared vault',
+    pollMs: 3_600_000,
+  }) as unknown as NonNullable<CreateVaultDeps['invites']>;
+
+  /** A paste flow at the verify step, index 1, whose holds read `later` from the second read on. */
+  async function atSave(later: () => Promise<Holds>) {
+    let reads = 0;
+    const invites = invitesWith(async () => (reads++ === 0 ? { held: [], released: [] } : later()));
+    const started = await readyToVerify({ invites });
+    expect(started.flow.own.value?.index).toBe(1);
+    await started.flow.goToVerify();
+    return { ...started, invites };
+  }
+
+  it.each([
+    ['an open setup (this record, or another record of the same phrase)', { held: [{ index: 1, kind: 'setup' as const, setupId: 'cd'.repeat(16) }], released: [] }],
+    ['a joined invitation (this record, or another record of the same phrase)', { held: [{ index: 1, kind: 'setup' as const }], released: [] }],
+    ['an invitation that held the index and ended', { held: [], released: [{ index: 1 }] }],
+  ])('refuses the save when %s took the index, and stores nothing', async (_name, holds) => {
+    const { flow, walletId } = await atSave(async () => holds);
+    expect(await flow.save()).toBeNull();
+    expect(flow.saveProblem.value).toBe('INDEX_HELD');
+    expect(saveProblemKey('INDEX_HELD')).toBe('gerovault.create.saveProblem.indexHeld');
+    expect(RESTART_SAVE_PROBLEMS).toContain('INDEX_HELD');
+    expect(flow.saved.value).toBeNull();
+    expect(await vaultStore.indexes(walletId)).toEqual([]);
+
+    // Starting again asks for a new index: the one the invitation holds is skipped.
+    const again = start({ invites: invitesWith(async () => holds) });
+    again.flow.goToCosigners();
+    await again.flow.unlock('right');
+    expect(again.flow.own.value?.index).toBe(2);
+  });
+
+  it('refuses the save when the holds cannot be read, and stores nothing', async () => {
+    const { flow, walletId } = await atSave(async () => { throw new Error('worker gone'); });
+    expect(await flow.save()).toBeNull();
+    expect(flow.saveProblem.value).toBe('INVALID_HISTORY');
+    expect(saveProblemKey('INVALID_HISTORY')).toBe('gerovault.create.own.problem.history');
+    expect(await vaultStore.indexes(walletId)).toEqual([]);
+  });
+
+  it('refuses holds that do not read back', async () => {
+    const { flow, walletId } = await atSave(async () => ({ held: 'none' }) as never);
+    expect(await flow.save()).toBeNull();
+    expect(flow.saveProblem.value).toBe('INDEX_HELD');
+    expect(await vaultStore.indexes(walletId)).toEqual([]);
+  });
+
+  it('saves as before when invitations hold other indexes, or none', async () => {
+    const elsewhere = await atSave(async () => ({ held: [{ index: 2, kind: 'setup', setupId: 'cd'.repeat(16) }], released: [{ index: 3 }] }));
+    expect(await elsewhere.flow.save()).toMatchObject({ status: 'accepted', ownIndex: 1 });
+    expect(elsewhere.invites.client.holds).toHaveBeenCalledTimes(2);
+    const none = await atSave(async () => ({ held: [], released: [] }));
+    expect(await none.flow.save()).toMatchObject({ status: 'accepted', ownIndex: 1 });
+    // And with no invitations on the device at all, as every other test of this file saves.
+    const plain = await readyToVerify();
+    await plain.flow.goToVerify();
+    expect(await plain.flow.save()).toMatchObject({ status: 'accepted', ownIndex: 1 });
   });
 });
 

@@ -3,7 +3,7 @@ import { defineComponent, h, KeepAlive, reactive } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 
-const fake = vi.hoisted(() => ({ built: 0, report: null as null | ((s: { setupId?: string; saved: boolean }) => void) }));
+const fake = vi.hoisted(() => ({ built: 0, report: null as null | ((s: { setupId?: string; saved: boolean }) => void), restart: null as null | (() => void), resumed: [] as (string | undefined)[] }));
 
 vi.mock('@/stores/walletStore', async () => ({
   walletStore: (await import('vue')).reactive({ loggedWallet: { id: 1 } }),
@@ -15,10 +15,12 @@ vi.mock('./GerovaultCreate.vue', async () => {
   return {
     default: define({
       name: 'GerovaultCreate',
-      emits: ['entry'],
+      emits: ['entry', 'restart'],
       setup(_props, { emit }) {
         const n = ++fake.built;
         fake.report = state => emit('entry', state);
+        fake.restart = () => emit('restart');
+        fake.resumed.push(setupQuery(useRoute().query['setup']));
         // As the real page: bound to the setup it resumed, until someone is invited.
         emit('entry', { setupId: setupQuery(useRoute().query['setup']), saved: false });
         return () => render('div', { 'data-test': 'create-page' }, `page ${n}`);
@@ -32,7 +34,7 @@ import { GEROVAULT_CREATE_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import GerovaultCreatePage from './GerovaultCreatePage.vue';
 
 enableAutoUnmount(afterEach);
-afterEach(() => { fake.built = 0; fake.report = null; });
+afterEach(() => { fake.built = 0; fake.report = null; fake.restart = null; fake.resumed = []; });
 
 const SETUP = 'c'.repeat(32);
 
@@ -81,6 +83,24 @@ describe('GerovaultCreatePage', () => {
     await go('/vaults');
     await go('/vaults/create');
     expect(text()).toBe('page 2');
+  });
+
+  it('starts again with a fresh page after a refused save, and never resumes the same setup', async () => {
+    const { wrapper, go, text } = await app();
+    fake.restart!();
+    await flushPromises();
+    expect(text()).toBe('page 2');
+
+    // From "Continue setup": the address drops the setup before the new page is built.
+    await go('/vaults');
+    await go({ name: GEROVAULT_CREATE_ROUTE, query: { setup: SETUP } });
+    expect(text()).toBe('page 3');
+    expect(fake.resumed.at(-1)).toBe(SETUP);
+    fake.restart!();
+    await flushPromises();
+    expect(text()).toBe('page 4');
+    expect(fake.resumed.at(-1)).toBeUndefined();
+    expect(wrapper.vm.$router.currentRoute.value.query).toEqual({});
   });
 
   it('builds a fresh page for "Continue setup" of another setup, and under another wallet', async () => {

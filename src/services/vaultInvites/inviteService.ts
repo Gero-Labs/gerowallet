@@ -462,7 +462,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     const released: ReleasedIndex[] = [];
     for (const s of await records.setups()) {
       if (!group.has(s.walletId)) continue;
-      if (s.state === 'open') held.push({ index: s.ownIndex, kind: 'setup' });
+      if (s.state === 'open') held.push({ index: s.ownIndex, kind: 'setup', setupId: s.setupId });
       else if (s.state !== 'completed') released.push({ index: s.ownIndex });
     }
     for (const r of await records.receivedAll()) {

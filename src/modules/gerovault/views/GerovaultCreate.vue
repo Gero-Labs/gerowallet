@@ -72,6 +72,12 @@
 
       <GNote v-if="flow.saveProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
         {{ $t(saveProblemKey(flow.saveProblem.value), { code: flow.saveProblem.value }) }}
+        <!-- Nothing was saved: a new start gives the vault another index. -->
+        <div v-if="RESTART_SAVE_PROBLEMS.includes(flow.saveProblem.value)">
+          <GButton tier="tertiary" compact data-test="create-start-again" @click="emit('restart')">
+            {{ $t('gerovault.create.saveProblem.startAgain') }}
+          </GButton>
+        </div>
       </GNote>
       <!-- Pinned to the foot of the window on every step: content changing above never moves Back or Continue. -->
       <footer class="gerovault-create__footer glass-chrome">
@@ -147,7 +153,7 @@ import TemplateStep from '@/modules/gerovault/create/TemplateStep.vue';
 import VaultSummary from '@/modules/gerovault/create/VaultSummary.vue';
 import VerifyStep from '@/modules/gerovault/create/VerifyStep.vue';
 import { createEligibility, type KeySource } from '@/modules/gerovault/create/eligibility';
-import { UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
+import { RESTART_SAVE_PROBLEMS, UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { useCreateVault } from '@/modules/gerovault/create/useCreateVault';
@@ -257,7 +263,7 @@ const setupStarted = computed(() => !!flow?.setup.value?.slots.some(s => s.statu
 const qrOpen = ref(false);
 
 /** For `GerovaultCreatePage`, which decides whether entering the route again rebuilds this page. */
-const emit = defineEmits<{ (e: 'entry', state: CreateEntryState): void }>();
+const emit = defineEmits<{ (e: 'entry', state: CreateEntryState): void; (e: 'restart'): void }>();
 watch(
   () => ({
     setupId: setupStarted.value ? flow?.setup.value?.setupId : resumeSetupId,

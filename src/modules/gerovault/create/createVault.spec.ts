@@ -22,6 +22,7 @@ import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
 import {
   allocateOwnIndex,
+  invitationTakesIndex,
   buildCreatedVault,
   candidateInput,
   clampOwners,
@@ -112,6 +113,31 @@ describe('own index and keys', () => {
 
   it('never gives out the index of a vault removed from this wallet (GV-90)', () => {
     expect(allocateOwnIndex([{ ownIndex: 1, status: 'removed' }])).toEqual({ ok: true, index: 2, reused: false });
+  });
+
+  it('reads at save whether an invitation takes the index, telling the flow\'s own setup from any other hold', () => {
+    const none = { held: [], released: [] };
+    expect(invitationTakesIndex(1, none)).toBe(false);
+    // Another index is nobody's business.
+    expect(invitationTakesIndex(1, { held: [{ index: 2, kind: 'setup', setupId: 'aa' }], released: [{ index: 3 }] })).toBe(false);
+    // An open setup or a joined invitation at the index, of this record or another one of the phrase.
+    expect(invitationTakesIndex(1, { held: [{ index: 1, kind: 'setup', setupId: 'aa' }], released: [] })).toBe(true);
+    expect(invitationTakesIndex(1, { held: [{ index: 1, kind: 'setup' }], released: [] })).toBe(true);
+    // An index an invitation held and gave up is never reused.
+    expect(invitationTakesIndex(1, { held: [], released: [{ index: 1 }] })).toBe(true);
+    // The flow's own setup holds the flow's own index: not a conflict. Only that setup, only at that index.
+    const own = { index: 1, kind: 'setup' as const, setupId: 'mine' };
+    expect(invitationTakesIndex(1, { held: [own], released: [] }, 'mine')).toBe(false);
+    expect(invitationTakesIndex(1, { held: [own], released: [] }, 'other')).toBe(true);
+    expect(invitationTakesIndex(1, { held: [own, { index: 1, kind: 'setup', setupId: 'second' }], released: [] }, 'mine')).toBe(true);
+    expect(invitationTakesIndex(1, { held: [own, { index: 1, kind: 'setup' }], released: [] }, 'mine')).toBe(true);
+    expect(invitationTakesIndex(1, { held: [own], released: [{ index: 1 }] }, 'mine')).toBe(true);
+    // Holds that do not read back take every index.
+    expect(invitationTakesIndex(1, null)).toBe(true);
+    expect(invitationTakesIndex(1, undefined)).toBe(true);
+    expect(invitationTakesIndex(1, { held: 'x', released: [] } as never)).toBe(true);
+    expect(invitationTakesIndex(1, { held: [{ index: 2, kind: 'nonsense' }], released: [] } as never)).toBe(true);
+    expect(invitationTakesIndex(0, none)).toBe(true);
   });
 
   it('derives the vault keys at the index, with both paths and the text to share', async () => {
