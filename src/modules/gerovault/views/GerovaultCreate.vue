@@ -134,6 +134,7 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
+import { getAllWallets } from '@/db/gero-db';
 import { vaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
 import { GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_TAB_ROUTES, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
@@ -151,6 +152,7 @@ import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { useCreateVault } from '@/modules/gerovault/create/useCreateVault';
 import type { CreateEntryState } from '@/modules/gerovault/create/createEntry';
+import { sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
@@ -196,6 +198,8 @@ const flow = eligibility.ok
     walletId: eligibility.walletId,
     network: eligibility.network,
     reader: createVaultChainReader(eligibility.network),
+    // Read from the wallet database each time, not the page's copy: a record restored meanwhile counts.
+    sameKeyWalletIds: async () => sameVaultKeyWalletIds(eligibility.walletId, await getAllWallets()),
     unlockAccountKey: async (password: string) => {
       const wallet = walletStore.loggedWallet;
       if (!wallet || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
