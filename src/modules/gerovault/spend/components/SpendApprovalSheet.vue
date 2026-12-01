@@ -30,17 +30,45 @@
         <span class="t-caption">{{ review.sweepKeeps ? $t('gerovault.spend.sheet.closeOutKeepsHint', { amount: adaText(review.sweepKeeps) }) : $t('gerovault.spend.sheet.closeOutHint') }}</span>
       </div>
 
+      <!-- In short (GV-101): every payment on one line, the fee, and the total leaving the vault. The
+           detail below says the same thing payment by payment; nothing on this sheet is counted twice. -->
+      <section v-if="outgoing.length > 0" class="approval-sheet__summary" :aria-labelledby="summaryId" data-test="sheet-summary">
+        <h3 :id="summaryId" class="t-label approval-sheet__summary-title">{{ $t('gerovault.sheet.inShort') }}</h3>
+        <ul class="approval-sheet__summary-list">
+          <li v-for="(output, i) in outgoing" :key="output.index" class="approval-sheet__summary-line" data-test="sheet-summary-payment">
+            <span class="t-body-sm approval-sheet__muted">{{ outgoing.length > 1 ? $t('gerovault.sheet.paymentTo', { n: i + 1, name: payeeName(output) }) : $t('gerovault.sheet.sendTo', { name: payeeName(output) }) }}</span>
+            <VaultValueSummary :value="output.value" class="t-body-sm approval-sheet__strong" />
+          </li>
+          <li class="approval-sheet__summary-line">
+            <span class="t-body-sm approval-sheet__muted">{{ $t('gerovault.spend.sheet.fee') }}</span>
+            <span class="t-body-sm g-num approval-sheet__strong" data-test="sheet-fee">{{ $t('gerovault.spend.ada', { amount: adaText(review.fee) }) }}</span>
+          </li>
+          <li v-if="review.stake.certificates.length > 0 || review.stake.withdrawnLovelace > 0n" class="approval-sheet__summary-line">
+            <span class="t-body-sm approval-sheet__muted">{{ $t('gerovault.sheet.alsoStaking') }}</span>
+            <span></span>
+          </li>
+        </ul>
+        <div class="approval-sheet__total" data-test="sheet-total">
+          <span class="t-body approval-sheet__strong">{{ $t('gerovault.spend.sheet.leaves') }}</span>
+          <span class="approval-sheet__total-value">
+            <VaultValueSummary :value="review.leaves" sign="−" class="t-body-lg approval-sheet__strong" />
+            <span class="t-caption approval-sheet__muted">{{ $t('gerovault.sheet.totalHint') }}</span>
+          </span>
+        </div>
+      </section>
+
       <dl class="approval-sheet__rows">
-        <div class="approval-sheet__row approval-sheet__row--lead" :class="{ 'approval-sheet__row--stack': review.leaves.tokens.length > 0 }">
+        <!-- A proposal that pays nobody (staking, a vote, a revoke): what leaves is its fee and deposits. -->
+        <div v-if="outgoing.length === 0" class="approval-sheet__row approval-sheet__row--lead">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
           <dd class="approval-sheet__leaves">
-            <VaultValue :value="{ lovelace: review.leaves.lovelace, tokens: [] }" emphasis negative :details="details" align-end />
-            <VaultAssetLines v-if="review.leaves.tokens.length > 0" :value="review.leaves" :show-ada="false" sign="−" :details="details" compact show-worth class="approval-sheet__assets" data-test="sheet-leaves-assets" />
+            <VaultValue :value="review.leaves" emphasis negative :details="details" align-end />
           </dd>
         </div>
 
-        <div v-for="output in outgoing" :key="output.index" class="approval-sheet__row approval-sheet__row--stack" data-test="sheet-output">
+        <div v-for="(output, i) in outgoing" :key="output.index" class="approval-sheet__row approval-sheet__row--stack" data-test="sheet-output">
           <dt class="t-body">
+            <span v-if="outgoing.length > 1" class="t-label approval-sheet__payment-number">{{ $t('gerovault.sheet.paymentOf', { n: i + 1, total: outgoing.length }) }}</span>
             {{ output.kind === 'other_vault'
               ? $t('gerovault.spend.sheet.toVault', { name: vaultName(output) })
               : output.kind === 'vault_script_other_stake'
@@ -77,7 +105,13 @@
             <p v-else-if="handleChecks.get(output.index)?.check.state === 'unchecked'" class="t-caption approval-sheet__label-source" data-test="sheet-handle-unchecked">
               {{ $t('gerovault.spend.sheet.handleUnchecked', { handle: handleChecks.get(output.index)!.handle }) }}
             </p>
-            <VaultAssetLines :value="output.value" :details="details" compact class="approval-sheet__assets" />
+            <VaultAssetLines
+              :value="output.value"
+              :details="details"
+              :ada-note="output.value.tokens.length > 0 ? $t('gerovault.sheet.adaWithTokens') : ''"
+              compact
+              class="approval-sheet__assets"
+            />
             <GNote v-for="warning in warningsFor(output.index)" :key="warning.code" icon="mdi-alert-outline">
               {{ $t(warningKey(warning.code)) }}
             </GNote>
@@ -116,17 +150,27 @@
           <dd class="t-body g-num approval-sheet__value">{{ $t('gerovault.spend.ada', { amount: adaText(review.stake.withdrawnLovelace) }) }}</dd>
         </div>
 
-        <div class="approval-sheet__row">
+        <!-- The fee has its own row only where the summary above does not show it. -->
+        <div v-if="outgoing.length === 0" class="approval-sheet__row">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.fee') }}</dt>
           <dd class="t-body g-num approval-sheet__value">{{ $t('gerovault.spend.ada', { amount: adaText(review.fee) }) }}</dd>
         </div>
 
-        <div v-if="!nested || details" class="approval-sheet__row" :class="{ 'approval-sheet__row--stack': hasChange && review.change.tokens.length > 0 }" data-test="sheet-change">
-          <dt class="t-body">{{ $t('gerovault.spend.sheet.change') }}</dt>
-          <dd>
+        <!-- Change, explained: a vault pays from whole coins, and what it does not send comes straight
+             back in the same transaction. Folded: it is how the payment works, not something that leaves. -->
+        <div v-if="!nested || details" class="approval-sheet__row approval-sheet__row--stack" data-test="sheet-change">
+          <details class="approval-sheet__coins" :open="details">
+            <summary class="approval-sheet__coins-summary">
+              <span class="approval-sheet__coins-head">
+                <span class="t-body">{{ $t('gerovault.sheet.coins.title') }}</span>
+                <span class="t-caption approval-sheet__muted">{{ $t('gerovault.sheet.coins.hint', { count: review.inputCount }) }}</span>
+              </span>
+              <v-icon size="20" class="approval-sheet__chevron" aria-hidden="true">mdi-chevron-down</v-icon>
+            </summary>
+            <p class="t-body-sm approval-sheet__muted approval-sheet__coins-text">{{ $t('gerovault.sheet.coins.explain', { count: review.inputCount }) }}</p>
             <VaultAssetLines v-if="hasChange" :value="review.change" :details="details" compact class="approval-sheet__assets" />
-            <span v-else class="t-body approval-sheet__value">{{ $t('common.none') }}</span>
-          </dd>
+            <span v-else class="t-body-sm approval-sheet__muted">{{ $t('gerovault.sheet.coins.none') }}</span>
+          </details>
         </div>
 
         <div v-if="review.invalidBefore !== null && (!nested || details)" class="approval-sheet__row" data-test="sheet-valid-from">
@@ -170,15 +214,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import type { CertificateView } from '@/shared/gerovault/decode';
 import GNote from '@/shared/components/GNote.vue';
+import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel, type VaultNetwork } from '@/shared/gerovault';
 import type { ReviewOutput, SpendReview, SpendWarning } from '../review';
 import { adaText, refusalKey, slotTimeMs, warningKey } from '../display';
 import ChunkedAddress from './ChunkedAddress.vue';
 import VaultValue from './VaultValue.vue';
 import VaultAssetLines from '@/modules/gerovault/assets/VaultAssetLines.vue';
+import VaultValueSummary from '@/modules/gerovault/assets/VaultValueSummary.vue';
 import { walletStore } from '@/stores/walletStore';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
@@ -214,6 +260,17 @@ const hasChange = computed(() => props.review.status === 'ready' && (props.revie
 const warnings = computed<readonly SpendWarning[]>(() => (props.review.status === 'ready' ? props.review.warnings : []));
 const generalWarnings = computed(() => warnings.value.filter(w => w.output === undefined));
 const warningsFor = (index: number) => warnings.value.filter(w => w.output === index);
+const { t } = useTranslation();
+const summaryId = useId();
+
+/** Who a payment goes to, as the summary names it: the same label as its block below, or "this address". */
+function payeeName(output: ReviewOutput): string {
+  if (output.kind === 'other_vault') return vaultName(output);
+  const handle = handleChecks.value.get(output.index)?.handle;
+  if (handle) return handle;
+  return contactName(output) || t('gerovault.sheet.anAddress', { tail: output.address.slice(-6) });
+}
+
 /** This device's own contact name for an external address, never one the proposer sent. */
 const contactName = (output: ReviewOutput): string => {
   if (output.kind !== 'external') return '';
@@ -335,6 +392,92 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   flex-direction: column;
   gap: var(--g-s-2);
 }
+.approval-sheet__summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+  padding: var(--g-s-3) var(--g-s-4);
+  border-radius: var(--g-r-card);
+  border: 1px solid var(--g-hairline-2);
+  background: var(--g-hairline-1);
+}
+.approval-sheet__summary-title {
+  margin: 0;
+}
+.approval-sheet__summary-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+}
+.approval-sheet__summary-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--g-s-3);
+}
+.approval-sheet__summary-line > :last-child {
+  text-align: right;
+}
+.approval-sheet__total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--g-s-3);
+  padding-top: var(--g-s-2);
+  border-top: 1px solid var(--g-hairline-2);
+}
+.approval-sheet__total-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+}
+.approval-sheet__strong {
+  color: var(--g-text-1);
+}
+.approval-sheet__muted {
+  color: var(--g-text-3);
+}
+.approval-sheet__payment-number {
+  display: block;
+  margin-bottom: 2px;
+}
+.approval-sheet__coins {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+}
+.approval-sheet__coins-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+  cursor: pointer;
+  color: var(--g-text-1);
+  list-style: none;
+}
+.approval-sheet__coins-summary::-webkit-details-marker {
+  display: none;
+}
+.approval-sheet__coins-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.approval-sheet__chevron {
+  color: var(--g-text-3);
+  transition: transform var(--g-dur-fast) var(--g-ease);
+}
+.approval-sheet__coins[open] .approval-sheet__chevron {
+  transform: rotate(180deg);
+}
+.approval-sheet__coins-text {
+  margin: var(--g-s-2) 0;
+}
 .approval-sheet__leaves {
   display: flex;
   flex-direction: column;
@@ -387,4 +530,18 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
 .approval-sheet__label-source { display: block; color: var(--g-text-3); }
 .approval-sheet__close-out { display: flex; align-items: center; gap: var(--g-s-3); flex-wrap: wrap; }
 .approval-sheet__close-out-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--g-s-3); border-radius: var(--g-r-pill); font-size: 12px; border: 1px solid var(--g-warning-line); background: var(--g-warning-fill); color: var(--g-warning); }
+/* Side-panel width: each summary line puts its label above its value, so a value never splits. */
+@media (max-width: 480px) {
+  .approval-sheet__summary-line,
+  .approval-sheet__total {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .approval-sheet__summary-line > :last-child,
+  .approval-sheet__total-value {
+    align-items: flex-start;
+    text-align: left;
+  }
+}
 </style>

@@ -108,8 +108,26 @@ describe('the approval sheet with tokens and NFTs', () => {
     expect(stranger.text()).toContain('gerovault.spend.warning.externalScript');
   });
 
-  it('lists every token and NFT leaving under the lead figure', () => {
-    const lead = mountSheet().get('[data-test="sheet-leaves-assets"]');
-    expect(lead.findAll('[data-test="vault-asset-line"]')).toHaveLength(3);
+  it('says it in short first: one line per payment, the fee once, and the total leaving', () => {
+    const wrapper = mountSheet();
+    const summary = wrapper.get('[data-test="sheet-summary"]');
+    const payments = summary.findAll('[data-test="sheet-summary-payment"]');
+    expect(payments).toHaveLength(2);
+    expect(payments[0].text()).toContain('USDM');
+    expect(payments[0].text()).toContain('Harbor Keys #0142');
+    expect(wrapper.findAll('[data-test="sheet-fee"]')).toHaveLength(1);
+    // Names are bidi-isolated (displayLabel): compared without the marks.
+    const total = wrapper.get('[data-test="sheet-total"]').text().replace(/[⁦-⁩]/g, '');
+    expect(total).toContain('−500 USDM');
+    expect(total).toContain('−5,000 OPSB');
+    // The detail below names each payment by its number, and lists each asset once per payment.
+    expect(wrapper.findAll('[data-test="sheet-output"]')[0].text()).toContain('gerovault.sheet.paymentOf');
+  });
+
+  it('folds what comes back to the vault under an explanation, open with Details', () => {
+    const closed = mountSheet().get('[data-test="sheet-change"] details');
+    expect(closed.attributes('open')).toBeUndefined();
+    expect(closed.text()).toContain('gerovault.sheet.coins.explain');
+    expect(mountSheet(true).get('[data-test="sheet-change"] details').attributes('open')).toBeDefined();
   });
 });
