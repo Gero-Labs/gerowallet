@@ -106,7 +106,7 @@ describe('the vault’s vote on an action', () => {
 
   it('shows the vote waiting for signatures, and the vault’s position', async () => {
     const { wrapper } = await mountCard({ pending: await voteBundle('yes') });
-    expect(wrapper.get('[data-test="vault-vote-position"]').text()).toBe('Proposed: Yes · 1 of 2');
+    expect(wrapper.get('[data-test="vault-vote-position"]').text()).toBe('Requested: Yes · 1 of 2');
     expect(wrapper.find('[data-test="vault-vote-proposed"]').exists()).toBe(true);
   });
 
