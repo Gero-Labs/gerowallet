@@ -11,8 +11,9 @@ import type { CreateVaultFlow } from './useCreateVault';
 
 enableAutoUnmount(afterEach);
 
-function flowOf(locked: boolean) {
+function flowOf(locked: boolean, keysUnlocked = false) {
   const termsLocked = ref(locked);
+  const backupLocked = ref(keysUnlocked);
   const restart = vi.fn(async () => true);
   const flow = {
     template: reactive({ name: 'gero', owners: 3, threshold: 2, acknowledged: true }),
@@ -22,6 +23,9 @@ function flowOf(locked: boolean) {
     setThreshold: vi.fn(),
     termsLocked,
     restartWithNewTerms: restart,
+    backup: reactive({ enabled: false, threshold: 1, date: '2028-12-01', time: '10:00' }),
+    backupLocked,
+    setBackupEnabled: vi.fn(),
   } as unknown as CreateVaultFlow;
   return { flow, termsLocked, restart };
 }
@@ -78,5 +82,20 @@ describe('TemplateStep', () => {
     const owners = w.findAll('[data-test="create-owners"] [data-test="count-decrease"], [data-test="create-owners"] [data-test="count-increase"]');
     expect(owners.length).toBe(2);
     for (const b of owners) expect(b.attributes('disabled')).toBeUndefined();
+  });
+
+  it('offers the dated backup path before the keys, says every key is pasted then, and fixes the choice once keys exist (GV-69)', async () => {
+    const { flow } = flowOf(false);
+    const w = mountStep(flow);
+    expect(w.find('[data-test="create-backup-paste"]').exists()).toBe(false);
+    await w.get('[data-test="create-backup-dated"] input').setValue(true);
+    expect(flow.setBackupEnabled).toHaveBeenCalledWith(true);
+    flow.backup.enabled = true;
+    await flushPromises();
+    expect(w.find('[data-test="create-backup-paste"]').exists()).toBe(true);
+
+    const locked = mountStep(flowOf(false, true).flow);
+    expect(locked.find('[data-test="create-backup-locked"]').exists()).toBe(true);
+    expect(locked.get('[data-test="create-backup-dated"] input').attributes('disabled')).toBeDefined();
   });
 });

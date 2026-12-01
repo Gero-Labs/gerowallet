@@ -133,6 +133,7 @@ export {
   MAX_CHAIN_REGISTRATIONS,
   MAX_REVEALED_SCRIPTS,
   backupPathOpensAtMs,
+  backupPathSlotAt,
   exportRecoveryPackage,
   openRecoveryPackage,
   recoveryPackageStaleness,

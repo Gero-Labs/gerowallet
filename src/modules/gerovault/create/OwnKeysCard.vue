@@ -82,7 +82,7 @@ const props = defineProps<{ flow: CreateVaultFlow; keySource: KeySource; details
 const emit = defineEmits<{ (e: 'cancelPending', setupId: string): void }>();
 const { own, unlocking, unlockProblem, unlock } = props.flow;
 
-const invitesOn = computed(() => props.flow.inviteMode.value === 'on');
+const invitesOn = computed(() => props.flow.invitesActive.value);
 /** The vault key closed in the worker (it stays open 30 minutes): invitations need the credential again. */
 const relock = computed(() => invitesOn.value && own.value !== null && props.flow.setup.value?.state === 'open' && props.flow.setup.value.signerReady === false);
 const pending = computed(() => {

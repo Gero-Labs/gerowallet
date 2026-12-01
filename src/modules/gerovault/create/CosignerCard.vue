@@ -1,7 +1,10 @@
 <template>
-  <section class="glass-panel gvc-card" :aria-labelledby="titleId" :data-test="`create-cosigner-${position}`">
+  <section class="glass-panel gvc-card" :aria-labelledby="titleId" :data-test="role === 'backup' ? `create-backup-holder-${position}` : `create-cosigner-${position}`">
     <div class="gvc-card__head">
-      <h3 :id="titleId" class="t-heading gvc-card__title">{{ $t('gerovault.create.cosigner.title', { n: position }) }}</h3>
+      <h3 :id="titleId" class="t-heading gvc-card__title">{{ $t(role === 'backup' ? 'gerovault.create.backup.holderTitle' : 'gerovault.create.cosigner.title', { n: position }) }}</h3>
+      <GButton v-if="removable" compact tier="tertiary" data-test="create-backup-remove" @click="emit('remove')">
+        {{ $t('gerovault.create.backup.remove') }}
+      </GButton>
       <p v-if="byInvitation" class="t-caption gvc-faint cosigner-card__who">{{ $t('gerovault.invite.card.anyone') }}</p>
       <GButton v-else-if="invitesOn" compact tier="tertiary" data-test="create-back-to-invite" @click="flow.updateDraft(draft.id, { mode: 'invite' })">
         {{ $t('gerovault.invite.card.backToInvite') }}
@@ -116,12 +119,16 @@ const props = defineProps<{
   details: boolean;
   /** What the invitation body needs; absent: the paste card only. */
   invite?: { walletId: number; contacts: readonly InviteContact[]; resolve: InviteClient['resolve']; now: number };
+  /** `backup`: a backup holder of the dated backup path (GV-69), keys pasted only. */
+  role?: 'owner' | 'backup';
+  /** Shows a Remove button (a backup holder, when there is more than one). */
+  removable?: boolean;
 }>();
 
-const emit = defineEmits<{ (e: 'showQr'): void }>();
+const emit = defineEmits<{ (e: 'showQr'): void; (e: 'remove'): void }>();
 
-/** Invitations are on and this card has not switched to keys pasted by hand. */
-const invitesOn = computed(() => props.flow.inviteMode.value === 'on' && props.invite !== undefined);
+/** Invitations are on for this vault and this card has not switched to keys pasted by hand. */
+const invitesOn = computed(() => props.role !== 'backup' && props.flow.invitesActive.value && props.invite !== undefined);
 const byInvitation = computed(() => invitesOn.value && props.draft.mode === 'invite');
 
 const { t } = useTranslation();

@@ -1,6 +1,6 @@
 /**
- * State of the create flow, for `GerovaultCreate.vue`: the three steps (template, cosigners,
- * verify), this wallet's keys, the cosigners as typed and as read, the built vault, its first
+ * State of the create flow, for `GerovaultCreate.vue`: the steps (template, cosigners, the dated
+ * backup path when chosen, verify), this wallet's keys, the cosigners as typed and as read, the built vault, its first
  * manifest, the verification records and the save. Every decision is a call into `createVault.ts`;
  * this file only keeps the results and drops stale ones.
  *
@@ -17,12 +17,16 @@ import {
   DEFAULT_TEMPLATE,
   EMPTY_COSIGNER,
   allocateOwnIndex,
+  backupTerms,
   buildCreatedVault,
   candidateInput,
   clampOwners,
   clampThreshold,
+  defaultBackupChoice,
   finalManifestState,
   firstManifest,
+  holdersNamedLikeOwners,
+  holdersWithoutDuplicates,
   ownVaultKeys,
   readCosigner,
   recordInviteQr,
@@ -34,6 +38,8 @@ import {
   verificationState,
   verificationView,
   withoutDuplicates,
+  type BackupChoice,
+  type BackupTerms,
   type CosignerDraft,
   type CosignerReading,
   type CreatedVault,
@@ -46,8 +52,11 @@ import {
 } from './createVault';
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
 
-export const CREATE_STEPS = ['template', 'cosigners', 'verify'] as const;
+export const CREATE_STEPS = ['template', 'cosigners', 'backup', 'verify'] as const;
 export type CreateStep = (typeof CREATE_STEPS)[number];
+
+/** The steps a vault without a dated backup path goes through. */
+export const STANDARD_STEPS: readonly CreateStep[] = CREATE_STEPS.filter(s => s !== 'backup');
 
 export interface CreateVaultDeps {
   readonly store: VaultStore;
@@ -195,8 +204,16 @@ export function useCreateVault(deps: CreateVaultDeps) {
     template.acknowledged = false;
   }
 
+  // The dated backup path (GV-69) ---------------------------------------------------------------
+  // Chosen on the template step, before this wallet's keys: invitations carry the standard template
+  // only, so a vault with a backup path takes every key by paste or QR and allocates its index here.
+  const backup = reactive<{ -readonly [K in keyof BackupChoice]: BackupChoice[K] }>({ ...defaultBackupChoice(now()) });
+  const steps = computed<readonly CreateStep[]>(() => (backup.enabled ? CREATE_STEPS : STANDARD_STEPS));
+
   // Invitations (GV-87): a setup in the background, one slot per cosigner -------------------------
   const inviteMode = ref<InviteMode>(deps.invites ? 'checking' : 'off');
+  /** Invitations answer and this vault can use them (no backup path). */
+  const invitesActive = computed(() => inviteMode.value === 'on' && !backup.enabled);
   const setup = shallowRef<SetupViewModel | null>(null);
   const inviteProblem = shallowRef<InviteProblem | null>(null);
   const inviteBusy = ref<number | 'setup' | null>(null);
@@ -450,11 +467,11 @@ export function useCreateVault(deps: CreateVaultDeps) {
 
   async function unlock(password: string): Promise<void> {
     if (unlocking.value) return;
-    if (own.value && !(inviteMode.value === 'on' && setup.value && !setup.value.signerReady)) return;
+    if (own.value && !(invitesActive.value && setup.value && !setup.value.signerReady)) return;
     unlocking.value = true;
     unlockProblem.value = null;
     try {
-      if (inviteMode.value === 'on' && deps.invites) {
+      if (invitesActive.value && deps.invites) {
         await unlockByInvitation(deps.invites, password);
         return;
       }
@@ -505,23 +522,82 @@ export function useCreateVault(deps: CreateVaultDeps) {
   syncDrafts();
 
   function updateDraft(id: number, patch: Partial<CosignerDraft> & { mode?: DraftRow['mode'] }): void {
+    if (holderDrafts.value.some(row => row.id === id)) {
+      // A backup holder's keys are always pasted.
+      holderDrafts.value = holderDrafts.value.map(row => (row.id === id ? { ...row, ...patch, mode: 'paste' } : row));
+      return;
+    }
     drafts.value = drafts.value.map(row => (row.id === id ? { ...row, ...patch } : row));
   }
 
   async function readRow(row: DraftRow, position: number): Promise<CosignerReading> {
-    if (inviteMode.value !== 'on' || row.mode === 'paste') return readCosigner(row);
+    if (!invitesActive.value || row.mode === 'paste') return readCosigner(row);
     const accept = setup.value?.slots[position]?.accept;
     return accept ? acceptedCosigner(accept) : { ok: false, problem: 'INVITE_PENDING' };
   }
 
+  // Backup holders: keys pasted or scanned, never invited. ------------------------------------------
+  const holderDrafts = ref<DraftRow[]>([{ id: nextId++, ...EMPTY_COSIGNER, mode: 'paste' }]);
+  const holderReadings = shallowRef<readonly CosignerReading[]>([]);
+
   async function readAll(): Promise<readonly CosignerReading[]> {
     const seq = ++readSeq;
-    const raw = await Promise.all(drafts.value.map((row, i) => readRow(row, i)));
+    const [raw, rawHolders] = await Promise.all([
+      Promise.all(drafts.value.map((row, i) => readRow(row, i))),
+      Promise.all(holderDrafts.value.map(row => readCosigner(row))),
+    ]);
     const checked = withoutDuplicates(own.value?.hashes, raw);
-    if (seq === readSeq) readings.value = checked;
+    const holders = holdersWithoutDuplicates(own.value?.hashes, checked, rawHolders);
+    if (seq === readSeq) {
+      readings.value = checked;
+      holderReadings.value = holders;
+    }
     return checked;
   }
-  watch([drafts, own, setup, inviteMode], () => { void readAll(); }, { immediate: true });
+  watch([drafts, holderDrafts, own, setup, inviteMode, () => backup.enabled], () => { void readAll(); }, { immediate: true });
+
+  /** The choice can't change once this wallet's keys or an invitation setup exist: they depend on it. */
+  const backupLocked = computed(() => own.value !== null || setup.value !== null);
+
+  function setBackupEnabled(enabled: boolean): void {
+    if (backupLocked.value || saved.value) return;
+    backup.enabled = enabled;
+  }
+
+  function setBackupThreshold(threshold: number): void {
+    backup.threshold = Math.min(holderDrafts.value.length, Math.max(1, Math.trunc(threshold) || 1));
+  }
+
+  function setBackupTime(patch: Partial<Pick<BackupChoice, 'date' | 'time'>>): void {
+    if (patch.date !== undefined) backup.date = patch.date;
+    if (patch.time !== undefined) backup.time = patch.time;
+  }
+
+  function addHolder(): void {
+    if (holderDrafts.value.length >= 20) return;
+    holderDrafts.value = [...holderDrafts.value, { id: nextId++, ...EMPTY_COSIGNER, mode: 'paste' }];
+  }
+
+  function removeHolder(id: number): void {
+    if (holderDrafts.value.length <= 1) return;
+    holderDrafts.value = holderDrafts.value.filter(row => row.id !== id);
+    setBackupThreshold(backup.threshold);
+  }
+
+  /** The script terms of the backup choice now: the slot, or the first rule it breaks. */
+  const backupCheck = computed<BackupTerms>(() => backupTerms(deps.network, now(), { ...backup }, holderDrafts.value.length));
+
+  /** Backup holders named like an owner: allowed with other keys, and the screen says what it means. */
+  const holderOwnerNames = computed(() => {
+    const owners = readings.value.flatMap(r => (r.ok ? [r.cosigner] : []));
+    const holders = holderReadings.value.flatMap(r => (r.ok ? [r.cosigner] : []));
+    return holdersNamedLikeOwners(owners, holders);
+  });
+
+  const backupReady = computed(() => backup.enabled
+    && backupCheck.value.ok
+    && holderReadings.value.length === holderDrafts.value.length
+    && holderReadings.value.every(r => r.ok));
 
   const cosignersReady = computed(() => own.value !== null
     && readings.value.length === drafts.value.length
@@ -600,15 +676,31 @@ export function useCreateVault(deps: CreateVaultDeps) {
   }
 
   async function goToVerify(): Promise<void> {
-    if (step.value !== 'cosigners' || building.value || !own.value || saved.value) return;
+    if ((step.value !== 'cosigners' && step.value !== 'backup') || building.value || !own.value || saved.value) return;
     building.value = true;
     buildProblem.value = null;
     try {
       const current = await readAll();
       if (!current.every(r => r.ok)) return;
+      // With a backup path the owners step leads to the backup step first.
+      if (step.value === 'cosigners' && backup.enabled) {
+        step.value = 'backup';
+        return;
+      }
       const cosigners = current.flatMap(r => (r.ok ? [r.cosigner] : []));
+      let backupInput;
+      if (backup.enabled) {
+        // Checked again now: the 180 days count from the moment the vault is built.
+        const terms = backupTerms(deps.network, now(), { ...backup }, holderDrafts.value.length);
+        if ('problem' in terms || !terms.ok || !holderReadings.value.every(r => r.ok)) {
+          buildProblem.value = 'problem' in terms ? terms.problem : 'BACKUP_HOLDERS';
+          return;
+        }
+        const holders = holderReadings.value.flatMap(r => (r.ok ? [r.cosigner] : []));
+        backupInput = { threshold: terms.threshold, afterSlot: terms.afterSlot, opensAtMs: terms.opensAtMs, holders };
+      }
       try {
-        vault.value = await buildCreatedVault({ network: deps.network, template, own: own.value, cosigners });
+        vault.value = await buildCreatedVault({ network: deps.network, template, own: own.value, cosigners, ...(backupInput ? { backup: backupInput } : {}) });
       } catch (error) {
         buildProblem.value = codeOf(error) ?? 'UNKNOWN';
         return;
@@ -643,6 +735,8 @@ export function useCreateVault(deps: CreateVaultDeps) {
       verification.value = null;
       activitySeq++;
       addressActivity.value = 'unknown';
+      step.value = backup.enabled ? 'backup' : 'cosigners';
+    } else if (step.value === 'backup') {
       step.value = 'cosigners';
     } else if (step.value === 'cosigners') {
       step.value = 'template';
@@ -718,6 +812,20 @@ export function useCreateVault(deps: CreateVaultDeps) {
     unlockProblem,
     unlock,
     inviteMode,
+    invitesActive,
+    steps,
+    backup,
+    backupLocked,
+    backupCheck,
+    backupReady,
+    holderDrafts,
+    holderReadings,
+    holderOwnerNames,
+    setBackupEnabled,
+    setBackupThreshold,
+    setBackupTime,
+    addHolder,
+    removeHolder,
     setup,
     inviteProblem,
     inviteBusy,

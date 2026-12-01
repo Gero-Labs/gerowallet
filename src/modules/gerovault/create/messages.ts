@@ -3,14 +3,23 @@
  * each one exists in every language and no screen builds a key from a code.
  */
 import type { CosignerVerificationState } from '@/shared/gerovault';
-import type { CosignerProblem, QrRefusal, TemplateProblem } from './createVault';
+import type { BackupProblem, CosignerProblem, QrRefusal, TemplateProblem } from './createVault';
 import type { CreateEligibility } from './eligibility';
 import type { CreateStep, UnlockProblem } from './useCreateVault';
 
 export const STEP_KEYS: Readonly<Record<CreateStep, string>> = {
   template: 'gerovault.create.steps.template',
   cosigners: 'gerovault.create.steps.cosigners',
+  backup: 'gerovault.create.steps.backup',
   verify: 'gerovault.create.steps.verify',
+};
+
+export const BACKUP_PROBLEM_KEYS: Readonly<Record<BackupProblem, string>> = {
+  INVALID_TIME: 'gerovault.create.backup.problem.invalidTime',
+  BACKUP_TOO_SOON: 'gerovault.create.backup.problem.tooSoon',
+  HOLDERS_REQUIRED: 'gerovault.create.backup.problem.holdersRequired',
+  TOO_MANY_HOLDERS: 'gerovault.create.backup.problem.tooManyHolders',
+  BACKUP_THRESHOLD_OUT_OF_RANGE: 'gerovault.create.backup.problem.threshold',
 };
 
 export const UNAVAILABLE_KEYS: Readonly<Record<Extract<CreateEligibility, { ok: false }>['reason'], string>> = {
@@ -60,6 +69,7 @@ export const COSIGNER_PROBLEM_KEYS: Readonly<Record<CosignerProblem, string>> = 
   INVALID_INDEX: 'gerovault.create.cosigner.problem.invalidIndex',
   SAME_AS_YOURS: 'gerovault.create.cosigner.problem.sameAsYours',
   SAME_AS_ANOTHER: 'gerovault.create.cosigner.problem.sameAsAnother',
+  SAME_AS_OWNER: 'gerovault.create.backup.problem.sameAsOwner',
   INVITE_PENDING: 'gerovault.invite.card.pending',
 };
 
@@ -103,6 +113,7 @@ export const ALL_CREATE_MESSAGE_KEYS: readonly string[] = [
   ...Object.values(TEMPLATE_PROBLEM_KEYS),
   ...Object.values(UNLOCK_PROBLEM_KEYS),
   ...Object.values(COSIGNER_PROBLEM_KEYS),
+  ...Object.values(BACKUP_PROBLEM_KEYS),
   ...Object.values(QR_REFUSAL_KEYS),
   ...Object.values(COSIGNER_STATE_KEYS),
   ...Object.values(VERIFIED_BY_KEYS),

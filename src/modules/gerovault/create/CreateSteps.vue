@@ -2,7 +2,7 @@
   <!-- Where the create flow stands. Steps are not links: each one is reached with Continue. -->
   <ol class="create-steps" :aria-label="$t('gerovault.create.steps.label')">
     <li
-      v-for="(name, i) in CREATE_STEPS"
+      v-for="(name, i) in shown"
       :key="name"
       class="create-steps__step t-body-sm"
       :class="{ 'create-steps__step--done': i < current || saved, 'create-steps__step--current': i === current && !saved }"
@@ -19,12 +19,14 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CREATE_STEPS, type CreateStep } from './useCreateVault';
+import { STANDARD_STEPS, type CreateStep } from './useCreateVault';
 import { STEP_KEYS } from './messages';
 
-const props = defineProps<{ step: CreateStep; saved: boolean }>();
+const props = defineProps<{ step: CreateStep; saved: boolean; steps?: readonly CreateStep[] }>();
 
-const current = computed(() => CREATE_STEPS.indexOf(props.step));
+/** The backup step shows only for a vault with a dated backup path. */
+const shown = computed(() => props.steps ?? STANDARD_STEPS);
+const current = computed(() => shown.value.indexOf(props.step));
 </script>
 
 <style scoped>
