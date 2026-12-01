@@ -176,6 +176,8 @@ export function useHoldingsValuation() {
         isSnekFun: marketToken?.isSnekFun ?? false,
         // Same for Solada graduates.
         isSolada: marketToken?.isSolada ?? false,
+        // The issuer is winding it down (issue 1780): the row shows the badge and the notice.
+        sunset: marketToken?.sunset ?? null,
         isProgrammable,
         isListed,
         cip113Registered,
