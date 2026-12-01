@@ -126,10 +126,10 @@ describe('GeroVault routes', () => {
     }
   });
 
-  it('opens a vault on its proposals tab', async () => {
+  it('opens a vault on its Overview, the home tab', async () => {
     state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'mainnet' };
     await router.push('/vaults/abc');
-    expect(router.currentRoute.value.path).toBe('/vaults/abc/proposals');
+    expect(router.currentRoute.value.path).toBe('/vaults/abc/home');
   });
 
   it('keeps every vault route to Cardano wallets', async () => {

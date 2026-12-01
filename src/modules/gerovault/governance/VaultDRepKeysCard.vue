@@ -1,10 +1,15 @@
 <template>
   <!-- The vault as a DRep (GV-93): every owner shares their DRep key first. The vault's addresses never change. -->
-  <section class="glass-panel drep-keys" aria-labelledby="drep-keys-title" data-test="drep-keys">
-    <div class="drep-keys__head">
-      <h2 id="drep-keys-title" class="t-heading">{{ $t('gerovault.drepKeys.title') }}</h2>
-      <p class="t-body-sm">{{ $t('gerovault.drepKeys.hint') }}</p>
-    </div>
+  <!-- Folds away (GerovaultTabPanel's Governance tab); open while an exchange waits on someone. -->
+  <CollapsibleCard
+    class="drep-keys"
+    :title="$t('gerovault.drepKeys.title')"
+    :summary="$t('gerovault.drepKeys.progress', { shared: sharedCount, owners: owners.length })"
+    :default-open="sharedCount > 0 && sharedCount < owners.length"
+    :storage-key="`gerovault.fold.${vaultId}.drepKeys`"
+    data-test="drep-keys"
+  >
+    <p class="t-body-sm">{{ $t('gerovault.drepKeys.hint') }}</p>
 
     <ul class="drep-keys__owners" data-test="drep-keys-owners">
       <li v-for="owner in owners" :key="owner.credential" class="glass-tier drep-keys__owner">
@@ -70,11 +75,12 @@
       </GButton>
     </div>
     <GNote v-if="message" :tone="messageTone" :role="messageTone === 'error' ? 'alert' : 'status'" data-test="drep-keys-message">{{ message }}</GNote>
-  </section>
+  </CollapsibleCard>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import CollapsibleCard from '@/shared/components/CollapsibleCard.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';

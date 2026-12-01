@@ -84,10 +84,14 @@
           </template>
         </div>
 
-        <figure class="glass-tier vault-staking__art">
-          <IsoScene name="vaultStake" animated :label="$t('gerovault.staking.sceneLabel')" />
-          <figcaption class="t-body-sm">{{ $t('gerovault.staking.sceneCaption', { threshold, owners: ownerCount }) }}</figcaption>
-        </figure>
+        <!-- Rewards per epoch and the payouts expected next (the iOS Staking tab's maths). -->
+        <VaultRewardsChart
+          :rows="rewardRows"
+          :state="rewardsState"
+          :network="ready?.context.network ?? 'preprod'"
+          :registered="!!account?.registered"
+          @retry="readRewards()"
+        />
       </div>
 
       <GNote v-if="proposeError" tone="error" role="alert" data-test="vault-staking-propose-error">{{ proposeError }}</GNote>
@@ -169,7 +173,6 @@ import blockchainApi from '@/api/blockchain-api';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
-import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { vaultRewardAccount, type VaultStakeAction } from '@/modules/gerovault/spend/buildStake';
@@ -179,7 +182,9 @@ import { displayLabel } from '@/shared/gerovault';
 import VaultStakeProposeDialog from './VaultStakeProposeDialog.vue';
 import type { GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
 import { stakeActionFor, stakingOptions } from './stakingModel';
-import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource, type VaultStakeAccount } from './vaultStakeAccount';
+import { readVaultStakeAccount, walletRewardHistorySource, walletStakeAccountSource, type RewardHistorySource, type StakeAccountSource, type VaultStakeAccount } from './vaultStakeAccount';
+import { parseRewardRows, type RewardRow } from './rewardMath';
+import VaultRewardsChart from './VaultRewardsChart.vue';
 
 defineOptions({ name: 'VaultStakingPanel' });
 
@@ -199,6 +204,8 @@ const props = defineProps<{
   balanceLovelace?: bigint;
   /** A test or host passes its own account reader. */
   accountSource?: StakeAccountSource;
+  /** A test or host passes its own reward history reader. */
+  rewardSource?: RewardHistorySource;
 }>();
 
 const { t } = useTranslation();
@@ -231,6 +238,23 @@ async function readAccount(quiet = false): Promise<void> {
     accountState.value = 'error';
   }
   void readCurrentPool();
+  void readRewards(quiet);
+}
+
+// The reward history, for the chart.
+const rewardRows = ref<readonly RewardRow[]>([]);
+const rewardsState = ref<'loading' | 'ready' | 'error'>('loading');
+async function readRewards(quiet = false): Promise<void> {
+  const current = ready.value;
+  if (!current || !wallet.value) return;
+  if (!quiet || rewardsState.value !== 'ready') rewardsState.value = 'loading';
+  try {
+    const source = props.rewardSource ?? walletRewardHistorySource(wallet.value);
+    rewardRows.value = parseRewardRows(await source(vaultRewardAccount(current.context)));
+    rewardsState.value = 'ready';
+  } catch {
+    if (!quiet || rewardsState.value !== 'ready') rewardsState.value = 'error';
+  }
 }
 
 async function readCurrentPool(): Promise<void> {
@@ -384,8 +408,6 @@ onActivated(() => {
 .vault-staking__actions { display: flex; flex-wrap: wrap; gap: var(--g-s-3); }
 .vault-staking__stop { --g-btn-fg: var(--g-error); }
 .vault-staking__block { margin: 0; }
-.vault-staking__art { margin: 0; padding: var(--g-s-4) var(--g-s-5); display: flex; flex-direction: column; gap: var(--g-s-3); justify-content: center; }
-.vault-staking__art figcaption { margin: 0; }
 .vault-staking__picker { padding: var(--g-s-5); display: flex; flex-direction: column; gap: var(--g-s-4); }
 .vault-staking__picker-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--g-s-3); }
 .vault-staking__picker-head p, .vault-staking__picker-head h2 { margin: 0; }

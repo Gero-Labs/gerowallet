@@ -135,7 +135,7 @@ describe('vault list', () => {
     const { wrapper, router } = await mountAt('/vaults', { store: memoryStore([f.record]) });
     await wrapper.get('[data-test="vault-card"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe(`/vaults/${f.id}/proposals`);
+    expect(router.currentRoute.value.path).toBe(`/vaults/${f.id}/home`);
   });
 });
 
@@ -280,7 +280,7 @@ describe('vault screen', () => {
     const reader = mockReader({ history: (page: number) => (page === 1 ? historyEntries(20) : historyEntries(3, 20)) });
     const { wrapper, router } = await mountAt(`/vaults/${f.id}/policy`, { store: memoryStore([f.record]), reader });
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map(t => t.text())).toEqual(['gerovault.tabs.proposals', 'gerovault.tabs.staking', 'gerovault.tabs.governance', 'gerovault.tabs.policy', 'gerovault.tabs.history', 'common.settings']);
+    expect(tabs.map(t => t.text())).toEqual(['gerovault.tabs.home', 'gerovault.tabs.proposals', 'gerovault.tabs.staking', 'gerovault.tabs.governance', 'gerovault.tabs.policy', 'gerovault.tabs.history', 'common.settings']);
 
     expect(wrapper.get('[data-test="vault-threshold"]').text()).toContain('"threshold":2,"owners":3');
     const people = wrapper.findAll('[data-test="vault-participant"]');

@@ -3,10 +3,27 @@
        page does, so moving between tabs shows what was read and refreshes quietly (each panel pauses
        its timers while hidden). Another vault starts fresh. Staking: the stake account and its
        proposals (GV-31); Governance: the vote delegate (GV-92); Proposals: the inbox, the cards beside
-       it, and a proposal's dialog. No comment inside KeepAlive: it takes one component child. -->
-  <KeepAlive :key="record?.vaultId" :max="3">
+       it, and a proposal's dialog; Overview: the vault's home (its widgets read the same). No comment
+       inside KeepAlive: it takes one component child. -->
+  <KeepAlive :key="record?.vaultId" :max="4">
+    <VaultHomePanel
+      v-if="showHome"
+      :record="record"
+      :facts="facts"
+      :checks="view.checks.value"
+      :wallet-id="walletId"
+      :utxos="view.chain.utxos.value"
+      :utxos-known="view.chain.balanceState.value === 'ready'"
+      :balance-lovelace="view.chain.balance.value?.lovelace"
+      :history="view.chain.history.value"
+      :ledger="view.ledger.entries.value"
+      :reading="view.ledger.reading.value"
+      :proposals-by-tx="view.proposalsByTx.value"
+      :names="historyNames"
+      :backup-status="backupStatus"
+    />
     <VaultStakingPanel
-      v-if="showStaking"
+      v-else-if="showStaking"
       :vault-id="record.vaultId"
       :balance-lovelace="view.chain.balance.value?.lovelace"
     />
@@ -97,7 +114,7 @@
 
 
   <!-- A candidate vault has no proposals yet; and without a vault, an empty state. -->
-  <section v-else-if="!showStaking && !showGovernance && !showProposals" class="glass-panel">
+  <section v-if="!showsSomething" class="glass-panel" data-test="vault-tab-empty">
     <EmptyState :icon="TAB_EMPTY[tab].icon" :message="$t(TAB_EMPTY[tab].messageKey)" />
   </section>
 </template>
@@ -127,11 +144,13 @@ import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
 import VaultSettingsTab from '@/modules/gerovault/settings/VaultSettingsTab.vue';
 import VaultStakingPanel from '@/modules/gerovault/staking/VaultStakingPanel.vue';
+import VaultHomePanel from '@/modules/gerovault/detail/components/VaultHomePanel.vue';
 import VaultGovernancePanel from '@/modules/gerovault/staking/VaultGovernancePanel.vue';
 
 defineOptions({ name: 'GerovaultTabPanel' });
 
 const TAB_EMPTY: Readonly<Record<GerovaultTab, { icon: string; messageKey: string }>> = {
+  home: { icon: 'mdi-view-dashboard-outline', messageKey: 'gerovault.tabEmpty.home' },
   proposals: { icon: 'mdi-file-sign', messageKey: 'gerovault.tabEmpty.proposals' },
   staking: { icon: 'mdi-sprout-outline', messageKey: 'gerovault.tabEmpty.staking' },
   governance: { icon: 'mdi-vote-outline', messageKey: 'gerovault.tabEmpty.governance' },
@@ -150,8 +169,14 @@ const view = useVaultView();
 const record = computed(() => view?.record.value);
 const facts = computed(() => view?.facts.value);
 const walletId = computed(() => view?.walletId.value);
+const showHome = computed(() => tab.value === 'home' && !!record.value && !!facts.value && !!view && walletId.value !== undefined && record.value.status === 'accepted');
 const showStaking = computed(() => tab.value === 'staking' && !!record.value && !!view && record.value.status === 'accepted');
 const showGovernance = computed(() => tab.value === 'governance' && !!record.value && !!view && record.value.status === 'accepted');
+/** Whether the tab shows anything: the empty state is for a tab that shows nothing, never beside a list. */
+const showsSomething = computed(() => showHome.value || showStaking.value || showGovernance.value || showProposals.value
+  || (tab.value === 'policy' && !!record.value && !!facts.value)
+  || (tab.value === 'history' && !!record.value && !!view)
+  || (tab.value === 'settings' && !!record.value && walletId.value !== undefined));
 const showProposals = computed(() => tab.value === 'proposals' && !!record.value && !!view && walletId.value !== undefined && record.value.status === 'accepted');
 /** Worked out on every open, from the vault's own script (GV-70). */
 const backupStatus = computed(() => (record.value ? vaultBackupStatus(record.value, Date.now()) : undefined));

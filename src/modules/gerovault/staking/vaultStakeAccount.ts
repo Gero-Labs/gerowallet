@@ -55,6 +55,15 @@ export function walletStakeAccountSource(wallet: { chain: string; network: strin
   return rewardAccount => api.getAccountInfo(rewardAccount, true);
 }
 
+/** The vault's reward history, by its reward address: the provider's rows (`rewardMath.parseRewardRows`). */
+export type RewardHistorySource = (rewardAccount: string) => Promise<unknown>;
+
+/** The wallet's own reward history reader (gero-backend `/api/account/rewards`, every page). */
+export function walletRewardHistorySource(wallet: { chain: string; network: string }): RewardHistorySource {
+  const api = new Api(wallet, networks.resolveDefaultProvider(wallet.chain, wallet.network));
+  return rewardAccount => api.getAccountRewards(rewardAccount);
+}
+
 export async function readVaultStakeAccount(rewardAccount: string, source: StakeAccountSource): Promise<VaultStakeAccount> {
   return parseStakeAccount(await source(rewardAccount));
 }

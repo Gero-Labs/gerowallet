@@ -1,6 +1,6 @@
 <template>
   <router-link
-    :to="{ name: GEROVAULT_TAB_ROUTES.proposals, params: { vaultId: record.vaultId } }"
+    :to="{ name: GEROVAULT_TAB_ROUTES.home, params: { vaultId: record.vaultId } }"
     class="vault-card glass-panel"
     :class="{ 'vault-card--candidate': record.status === 'candidate' }"
     data-test="vault-card"
