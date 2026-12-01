@@ -14,6 +14,7 @@ import { Blockchain, type Wallet } from '@/models/types';
 import { getRewardAddress } from '@/chrome/serialization';
 import { getDb } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
+import { indexesOfKeyGroup } from '@/modules/gerovault/create/vaultKeyGroup';
 import adaHandleApi from '@/api/ada-handle.api';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { publishableInviteKey } from './deviceInviteKey';
@@ -119,7 +120,10 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
           return out;
         },
       },
-      vaultIndexes: walletId => vaultStore.indexes(walletId),
+      // The same recovery phrase stored as another record derives the same vault keys (GV-15): an
+      // index the invitation takes must be free in every such record. A group that cannot be read
+      // throws, and the service refuses the allocation (`INVALID_HISTORY`).
+      vaultIndexes: async walletId => indexesOfKeyGroup(vaultStore, walletId, await allWallets()),
       // Saving, storing or finishing a vault joins its room (services/vaultProposals).
       vaults: joiningRooms(vaultStore),
       async resolveHandle(handle) {

@@ -15,7 +15,7 @@ import type { VaultStore } from '@/modules/gerovault/contracts';
 import { candidateInput, ownVaultKeys, readCosigner, saveCreatedVault, shareText, buildCreatedVault } from './createVault';
 import { saveProblemKey, UNLOCK_PROBLEM_KEYS } from './messages';
 import { useCreateVault, type CreateVaultDeps } from './useCreateVault';
-import { VaultKeyGroupError, resolveSameKeyWalletIds, sameVaultKeyWalletIds, vaultsOfRecords, type KeyGroupWallet } from './vaultKeyGroup';
+import { VaultKeyGroupError, indexesOfKeyGroup, resolveSameKeyWalletIds, sameVaultKeyWalletIds, vaultsOfRecords, type KeyGroupWallet } from './vaultKeyGroup';
 
 let accounts: MultisigAccountPublicKey[];
 let texts: string[];
@@ -113,6 +113,24 @@ describe('sameVaultKeyWalletIds', () => {
     const failing: Pick<VaultStore, 'indexes'> = { indexes: async () => { throw new Error('broken'); } };
     await expect(vaultsOfRecords(failing, [1])).rejects.toMatchObject({ code: 'KEY_GROUP_UNAVAILABLE' });
     await expect(vaultsOfRecords(failing, [])).resolves.toEqual([]);
+  });
+
+  it('reads the indexes of the whole key group for an allocation made elsewhere (the invitation service)', async () => {
+    const rows: Record<number, { vaultId: string; ownIndex: number; status: 'accepted' | 'removed' }[]> = {
+      1: [{ vaultId: 'a', ownIndex: 1, status: 'accepted' }],
+      2: [{ vaultId: 'b', ownIndex: 2, status: 'removed' }],
+      3: [{ vaultId: 'c', ownIndex: 3, status: 'accepted' }],
+    };
+    const store: Pick<VaultStore, 'indexes'> = { indexes: async id => rows[id] ?? [] };
+    const wallets = [cardano(1, PHRASE_A), cardano(2, PHRASE_A), cardano(3, PHRASE_B)];
+    // The other record of the same phrase counts, a removed vault of it included; another phrase does not.
+    expect((await indexesOfKeyGroup(store, 1, wallets)).map(r => r.ownIndex)).toEqual([1, 2]);
+    expect((await indexesOfKeyGroup(store, 3, wallets)).map(r => r.ownIndex)).toEqual([3]);
+    // No wallet list written yet: this record alone. A list without this wallet, or a broken store: refused.
+    expect((await indexesOfKeyGroup(store, 1, {})).map(r => r.ownIndex)).toEqual([1]);
+    await expect(indexesOfKeyGroup(store, 9, wallets)).rejects.toMatchObject({ code: 'KEY_GROUP_UNAVAILABLE' });
+    const broken: Pick<VaultStore, 'indexes'> = { indexes: async id => { if (id === 2) throw new Error('broken'); return rows[id] ?? []; } };
+    await expect(indexesOfKeyGroup(broken, 1, wallets)).rejects.toMatchObject({ code: 'KEY_GROUP_UNAVAILABLE' });
   });
 
   it('has a message for every new code in every screen that shows one', () => {

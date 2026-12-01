@@ -83,6 +83,20 @@ export async function vaultsOfRecords(store: Pick<VaultStore, 'indexes'>, wallet
   return all;
 }
 
+/**
+ * Every index wallet `walletId`'s CIP-1854 keys hold: its own vaults, and those of every other
+ * record of the same keys in `wallets`. What an allocation outside the create screen reads (the
+ * invitation service in the background). Throws when the group or any of its stores cannot be read.
+ */
+export async function indexesOfKeyGroup(
+  store: Pick<VaultStore, 'indexes'>,
+  walletId: number,
+  wallets: Parameters<typeof sameVaultKeyWalletIds>[1],
+): Promise<VaultIndexRow[]> {
+  const others = sameVaultKeyWalletIds(walletId, wallets);
+  return [...await store.indexes(walletId), ...await vaultsOfRecords(store, others)];
+}
+
 /** Resolves the other records' ids through `resolve`, with any failure as `VaultKeyGroupError`. */
 export async function resolveSameKeyWalletIds(resolve: (() => Promise<readonly number[]>) | undefined): Promise<readonly number[]> {
   if (!resolve) return [];
