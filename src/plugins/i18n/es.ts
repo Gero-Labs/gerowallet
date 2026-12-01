@@ -5197,6 +5197,8 @@ export default {
   'transactions.flow.burned': 'Quemado',
   'transactions.flow.hint': 'Pasa el cursor sobre un recuadro o un token para seguirlo',
   'transactions.flow.ariaLabel': 'Cómo se movió el valor en esta transacción',
+  'transactions.flow.unchecked': 'Sin comprobar en este dispositivo',
+  'transactions.flow.uncheckedCount': '{count} entrada | {count} entradas',
   'transactions.stakeCredential': 'Credencial de staking',
   'transactions.credentialType': 'Tipo de credencial',
   'transactions.policyId': 'ID de política',

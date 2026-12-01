@@ -13,8 +13,8 @@
           v-for="band in layout.bands"
           :key="band.key"
           :d="band.path"
-          :class="['tx-flow__band', { 'tx-flow__band--hi': highlighted.has(band.key) }]"
-          :style="{ fill: KIND_COLOR[band.kind] }"
+          :class="['tx-flow__band', `tx-flow__band--${band.kind}`, { 'tx-flow__band--hi': highlighted.has(band.key) }]"
+          :style="band.kind === 'unchecked' ? { fill: 'none', stroke: colorOf(band.key, band.kind) } : { fill: colorOf(band.key, band.kind) }"
           @mouseenter="hoverNode(band.key)"
           @mouseleave="clearHover"
         />
@@ -62,7 +62,7 @@
           top: `${box.y}px`,
           width: `${box.width}px`,
           height: `${box.height}px`,
-          '--flow-c': KIND_COLOR[box.node.kind],
+          '--flow-c': colorOf(box.node.key, box.node.kind),
         }"
         @mouseenter="hoverNode(box.node.key)"
         @mouseleave="clearHover"
@@ -73,12 +73,12 @@
           <span class="tx-flow__ids">
             <span class="tx-flow__label t-body-sm">
               <span class="tx-flow__name">{{ nodeLabel(box.node) }}</span>
-              <span v-if="box.node.count > 1 && box.node.kind !== 'more'" class="tx-flow__count g-num">×{{ box.node.count }}</span>
+              <span v-if="box.node.count > 1 && box.node.kind !== 'more' && box.node.kind !== 'unchecked'" class="tx-flow__count g-num">×{{ box.node.count }}</span>
             </span>
-            <span v-if="compact" class="tx-flow__sub t-caption g-num">{{ ada(box.node.lovelace) }}</span>
-            <span v-else class="tx-flow__sub t-caption">{{ nodeSub(box.node) }}</span>
+            <span v-if="compact && box.node.kind !== 'unchecked'" class="tx-flow__sub t-caption g-num">{{ ada(box.node.lovelace) }}</span>
+            <span v-else :class="['tx-flow__sub', 't-caption', { 'tx-flow__sub--text': hasSubLabel(box.node) }]">{{ nodeSub(box.node) }}</span>
           </span>
-          <span v-if="!compact" class="tx-flow__ada t-body-sm g-num">{{ ada(box.node.lovelace) }}</span>
+          <span v-if="!compact && box.node.kind !== 'unchecked'" class="tx-flow__ada t-body-sm g-num">{{ ada(box.node.lovelace) }}</span>
         </div>
         <div v-if="box.node.tokens.length" class="tx-flow__chips" :data-chips="box.node.key">
           <button
@@ -160,6 +160,12 @@ interface Props {
   /** Display name, image and decimals of a token unit */
   tokenInfo: (unit: string) => FlowTokenInfo;
   currencySymbol: string;
+  /** A display name by address ("This vault", a contact). Without one a box keeps its kind's name. */
+  labels?: Readonly<Record<string, string>>;
+  /** The line under a box's name, by node key ("Recipient"). Without one it is the short address or the kind's hint. */
+  subLabels?: Readonly<Record<string, string>>;
+  /** A colour by address, in place of its kind's. */
+  accents?: Readonly<Record<string, string>>;
 }
 
 const props = defineProps<Props>();
@@ -170,6 +176,7 @@ const KIND_COLOR: Record<FlowKind, string> = {
   other: 'var(--g-text-3)',
   script: 'var(--g-info)',
   more: 'var(--g-text-3)',
+  unchecked: 'var(--g-text-3)',
   rewards: 'var(--g-success)',
   refund: 'var(--g-success)',
   fee: 'var(--g-warning)',
@@ -182,6 +189,7 @@ const KIND_ICON: Record<FlowKind, string> = {
   other: 'mdi-account-outline',
   script: 'mdi-file-code-outline',
   more: 'mdi-dots-horizontal',
+  unchecked: 'mdi-help-circle-outline',
   rewards: 'mdi-gift-outline',
   refund: 'mdi-lock-open-variant-outline',
   fee: 'mdi-fire',
@@ -249,11 +257,14 @@ function expand(side: 'in' | 'out') {
 // Labels
 // ---------------------------------------------------------------------------
 function nodeLabel(node: FlowNode): string {
+  const given = node.address ? props.labels?.[node.address] : undefined;
+  if (given) return given;
   switch (node.kind) {
     case 'own': return t('governance.you');
     case 'script': return t('transactions.flow.contract');
     case 'other': return t('transactions.flow.address');
     case 'more': return t('transactions.moreTokens', { count: node.count });
+    case 'unchecked': return t('transactions.flow.unchecked');
     case 'rewards': return t('transactions.flow.rewards');
     case 'refund': return t('transactions.flow.depositRefund');
     case 'fee': return t('signTx.networkFee');
@@ -262,9 +273,14 @@ function nodeLabel(node: FlowNode): string {
   }
 }
 
+const hasSubLabel = (node: FlowNode): boolean => !!props.subLabels?.[node.key] || node.kind === 'unchecked';
+
 function nodeSub(node: FlowNode): string {
+  const given = props.subLabels?.[node.key];
+  if (given) return given;
   if (node.address) return filters.truncate(node.address);
   switch (node.kind) {
+    case 'unchecked': return tc('transactions.flow.uncheckedCount', node.count, { count: node.count });
     case 'more': return t('common.showAll');
     case 'fee': return t('transactions.flow.toNetwork');
     case 'deposit': return t('transactions.flow.depositHint');
@@ -297,12 +313,15 @@ function tokenTitle(token: FlowToken): string {
 }
 
 const nodeLine = (node: FlowNode): string =>
-  [
-    nodeLabel(node),
-    node.count > 1 && node.kind !== 'more' ? tc('transactions.flow.utxoCount', node.count, { count: node.count }) : '',
-    node.address ? filters.truncate(node.address) : '',
-    ada(node.lovelace),
-  ].filter(Boolean).join(' · ');
+  (node.kind === 'unchecked'
+    // No amount is known for these, so none is written.
+    ? [nodeLabel(node), nodeSub(node)]
+    : [
+      nodeLabel(node),
+      node.count > 1 && node.kind !== 'more' ? tc('transactions.flow.utxoCount', node.count, { count: node.count }) : '',
+      node.address ? filters.truncate(node.address) : '',
+      ada(node.lovelace),
+    ]).filter(Boolean).join(' · ');
 
 const ariaLabel = computed(() =>
   t('transactions.flow.ariaLabel')
@@ -348,6 +367,18 @@ const traced = ref<string | null>(null);
 const pinned = ref<string | null>(null);
 
 const allBoxes = computed(() => layout.value.boxes.map((box) => box.node));
+
+/** A box and its band share a colour: the address's own when the caller gave one, else its kind's. */
+const accentByKey = computed(() => {
+  const byKey = new Map<string, string>();
+  if (!props.accents) return byKey;
+  for (const node of allBoxes.value) {
+    const accent = node.address ? props.accents[node.address] : undefined;
+    if (accent) byKey.set(node.key, accent);
+  }
+  return byKey;
+});
+const colorOf = (key: string, kind: FlowKind): string => accentByKey.value.get(key) ?? KIND_COLOR[kind];
 
 const highlighted = computed<Set<string>>(() => {
   const unit = traced.value ?? pinned.value;
@@ -419,6 +450,11 @@ const info = computed(() => {
   opacity: 0.07;
 }
 
+/* Inputs nobody checked: an outline, since no amount stands behind the band. */
+.tx-flow__band--unchecked {
+  stroke-dasharray: 3 3;
+}
+
 .tx-flow__canvas--dim .tx-flow__band--hi {
   opacity: 0.6;
 }
@@ -467,9 +503,13 @@ const info = computed(() => {
   border-color: var(--g-warning-line);
 }
 
-.tx-flow__box--more {
+.tx-flow__box--more,
+.tx-flow__box--unchecked {
   border-style: dashed;
   border-color: var(--g-hairline-3);
+}
+
+.tx-flow__box--more {
   cursor: pointer;
 }
 
@@ -516,6 +556,11 @@ const info = computed(() => {
 
 .tx-flow__sub {
   font-family: var(--g-font-mono);
+}
+
+/* A caller's words ("Recipient"), not an address. */
+.tx-flow__sub--text {
+  font-family: inherit;
 }
 
 .tx-flow__count {

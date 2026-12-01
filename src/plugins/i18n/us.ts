@@ -5266,6 +5266,8 @@ export default {
   'transactions.flow.burned': 'Burned',
   'transactions.flow.hint': 'Hover a box or a token to trace it',
   'transactions.flow.ariaLabel': 'How value moved in this transaction',
+  'transactions.flow.unchecked': 'Not checked on this device',
+  'transactions.flow.uncheckedCount': '{count} input | {count} inputs',
   'transactions.stakeCredential': 'Stake credential',
   'transactions.credentialType': 'Credential type',
   'transactions.policyId': 'Policy ID',

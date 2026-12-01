@@ -5785,6 +5785,8 @@ export default {
   'transactions.flow.burned': 'Verbrannt',
   'transactions.flow.hint': 'Fahren Sie über ein Feld oder einen Token, um ihn zu verfolgen',
   'transactions.flow.ariaLabel': 'Wie sich der Wert in dieser Transaktion bewegt hat',
+  'transactions.flow.unchecked': 'Auf diesem Gerät nicht geprüft',
+  'transactions.flow.uncheckedCount': '{count} Eingang | {count} Eingänge',
   'transactions.stakeCredential': 'Stake-Credential',
   'transactions.credentialType': 'Credential-Typ',
   'transactions.policyId': 'Policy-ID',
