@@ -25,6 +25,7 @@ export const BACKUP_PROBLEM_KEYS: Readonly<Record<BackupProblem, string>> = {
 export const UNAVAILABLE_KEYS: Readonly<Record<Extract<CreateEligibility, { ok: false }>['reason'], string>> = {
   NO_WALLET: 'gerovault.create.unavailable.noWallet',
   NETWORK_CLOSED: 'gerovault.create.unavailable.network',
+  NETWORK_NOT_OPEN: 'gerovault.create.unavailable.staged',
   WALLET_NOT_SUPPORTED: 'gerovault.create.unavailable.wallet',
 };
 

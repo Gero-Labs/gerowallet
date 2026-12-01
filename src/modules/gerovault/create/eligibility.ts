@@ -24,7 +24,7 @@ export type KeySource = 'password' | 'passkey' | 'session';
 
 export type CreateEligibility =
   | { readonly ok: true; readonly walletId: number; readonly network: VaultNetwork; readonly keySource: KeySource }
-  | { readonly ok: false; readonly reason: 'NO_WALLET' | 'NETWORK_CLOSED' | 'WALLET_NOT_SUPPORTED' };
+  | { readonly ok: false; readonly reason: 'NO_WALLET' | 'NETWORK_CLOSED' | 'NETWORK_NOT_OPEN' | 'WALLET_NOT_SUPPORTED' };
 
 type EligibilityWallet = Pick<Wallet, 'id' | 'chain' | 'network' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>;
 
@@ -41,9 +41,13 @@ export function vaultKeyEligibility(wallet: EligibilityWallet | null | undefined
 /**
  * Whether the wallet may start a new vault (create one, or join one by invitation): its keys, on a
  * network open to new value. `networkOpen` is the release gate; a test hands in its own.
+ *
+ * `NETWORK_CLOSED` is a network this build has no vaults on (preview). `NETWORK_NOT_OPEN` is one it
+ * has them on, not open to this wallet yet (mainnet while the staged release has not reached it, or
+ * was switched off): the screen says so, and does not send the user to another network.
  */
 export function createEligibility(wallet: EligibilityWallet | null | undefined, networkOpen: VaultNetworkGate = vaultNetworkOpenNow): CreateEligibility {
   const keys = vaultKeyEligibility(wallet);
   if (!keys.ok) return keys;
-  return networkOpen(keys.network) ? keys : { ok: false, reason: 'NETWORK_CLOSED' };
+  return networkOpen(keys.network) ? keys : { ok: false, reason: 'NETWORK_NOT_OPEN' };
 }

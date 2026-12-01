@@ -11,6 +11,7 @@ import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import { Blockchain, Network, WalletType } from '@/models/types';
 import { VAULT_NETWORKS, isVaultNetwork, isVaultNetworkOpen, openVaultNetworks, type VaultRecord, type VaultReleaseFlags, type VaultStore } from '@/modules/gerovault/contracts';
 import { createEligibility, vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
+import { UNAVAILABLE_KEYS } from '@/modules/gerovault/create/messages';
 import { depositGuard } from '@/modules/gerovault/detail/depositGuard';
 import { neverUsedOnChain } from '@/modules/gerovault/recovery/useRecoveryImport';
 
@@ -85,14 +86,22 @@ describe('creating a vault, and joining one by invitation (both read createEligi
   it.each(FLAG_STATES)('with the mainnet flag %s', (name, flags) => {
     const mainnet = createEligibility(wallet(Network.MAINNET), gateOf(flags));
     if (name === 'on') expect(mainnet).toEqual({ ok: true, walletId: 7, network: 'mainnet', keySource: 'password' });
-    else expect(mainnet).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
+    else expect(mainnet).toEqual({ ok: false, reason: 'NETWORK_NOT_OPEN' });
     expect(createEligibility(wallet(Network.PREPROD), gateOf(flags))).toMatchObject({ ok: true, network: 'preprod' });
     expect(createEligibility(wallet(Network.PREVIEW), gateOf(flags))).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
   });
 
+  it('tells a network that is not open yet from one with no vaults at all, each with its own text', () => {
+    // Mainnet behind the staged release: nothing about another network. Preview: no vaults in this build.
+    expect(createEligibility(wallet(Network.MAINNET), () => false)).toEqual({ ok: false, reason: 'NETWORK_NOT_OPEN' });
+    expect(createEligibility(wallet(Network.PREVIEW), () => true)).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
+    expect(UNAVAILABLE_KEYS.NETWORK_NOT_OPEN).toBe('gerovault.create.unavailable.staged');
+    expect(UNAVAILABLE_KEYS.NETWORK_CLOSED).toBe('gerovault.create.unavailable.network');
+  });
+
   it('reads the pages\' own gate when none is handed in', () => {
     mocks.mainnet = false;
-    expect(createEligibility(wallet(Network.MAINNET))).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
+    expect(createEligibility(wallet(Network.MAINNET))).toEqual({ ok: false, reason: 'NETWORK_NOT_OPEN' });
     mocks.mainnet = true;
     expect(createEligibility(wallet(Network.MAINNET))).toMatchObject({ ok: true, network: 'mainnet' });
     mocks.mainnet = false;

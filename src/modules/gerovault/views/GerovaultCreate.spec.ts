@@ -114,7 +114,8 @@ async function type(wrapper: VueWrapper, selector: string, value: string): Promi
 
 describe('who may create a vault here', () => {
   it.each([
-    ['a mainnet wallet', { network: Network.MAINNET }, 'gerovault.create.unavailable.network'],
+    ['a mainnet wallet the staged release has not reached', { network: Network.MAINNET }, 'gerovault.create.unavailable.staged'],
+    ['a preview wallet', { network: Network.PREVIEW }, 'gerovault.create.unavailable.network'],
     ['a hardware wallet', { type: WalletType.Ledger }, 'gerovault.create.unavailable.wallet'],
     ['an added account', { accountIndex: 1 }, 'gerovault.create.unavailable.wallet'],
   ])('refuses %s and says why', async (_name, overrides, key) => {
@@ -134,7 +135,8 @@ describe('creating a vault on mainnet (Stage 0)', () => {
       Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { network: Network.MAINNET });
       flag.mockReturnValue(false);
       const closed = await mountCreate();
-      expect(closed.wrapper.text()).toContain('gerovault.create.unavailable.network');
+      expect(closed.wrapper.text()).toContain('gerovault.create.unavailable.staged');
+      expect(closed.wrapper.text()).not.toContain('gerovault.create.unavailable.network');
       expect(byTest(closed.wrapper, 'create-continue').exists()).toBe(false);
       closed.wrapper.unmount();
 
