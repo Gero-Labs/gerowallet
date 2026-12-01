@@ -617,6 +617,31 @@ export default {
     };
   },
   /**
+   * The device's own status error behind a Ledger failure, or undefined. `LedgerKeyAgent` and
+   * `signLedgerTransaction` wrap it (`TransportError` / `AuthenticationError`, a ComposableError
+   * holding it as `innerError`), so a caller checking `instanceof DeviceStatusError` on what it
+   * caught never sees it. Follows `innerError` and `cause` a few levels down.
+   */
+  ledgerDeviceStatus(e: unknown): DeviceStatusError | undefined {
+    let current: unknown = e;
+    for (let depth = 0; depth < 5 && current; depth++) {
+      if (current instanceof DeviceStatusError) return current;
+      const wrapped = current as { innerError?: unknown; cause?: unknown };
+      current = wrapped.innerError ?? wrapped.cause;
+    }
+    return undefined;
+  },
+  /**
+   * The text a signing screen shows for a Ledger failure: the device's status in the user's
+   * language when there is one (a rejection on the device included, however the SDK wrapped it),
+   * otherwise `fallback`. The raw message is never shown: it carries the SDK's wrapping
+   * ("Ledger transport failed due to …") or a transport stack.
+   */
+  ledgerSignErrorText(e: unknown, fallback: string): string {
+    const { message, recognized } = this.classifyLedgerError(e);
+    return recognized ? message : fallback;
+  },
+  /**
    * Map a Ledger failure to the message a user can act on.
    *
    * `recognized` says whether the mapping actually identified the failure.
@@ -629,8 +654,9 @@ export default {
     const message = typeof rawMessage === 'string' ? rawMessage : undefined;
     const t = (key: string) => i18n.t(key) as string;
 
-    if (e instanceof DeviceStatusError) {
-      switch (e.code) {
+    const device = this.ledgerDeviceStatus(e);
+    if (device) {
+      switch (device.code) {
         case 0x5515:
         case 0x6E11:
           return { message: t('wallet.ledgerDeviceLockedError'), recognized: true };
@@ -644,13 +670,15 @@ export default {
           return { message: t('wallet.ledgerInvalidStateRestart'), recognized: true };
         case 0x6982:
           return { message: t('wallet.ledgerSecurityNotSatisfied'), recognized: true };
+        // Rejected on the device: 0x6985 on Cardano app 8, 0x6E09 on app 7.
         case 0x6985:
+        case 0x6E09:
           return { message: t('wallet.ledgerTransactionRejected'), recognized: true };
         case 0x6A80:
           return { message: t('wallet.ledgerInvalidData'), recognized: true };
         default: {
           // Keep the status code for debugging while providing user-friendly copy
-          const errorCode = e.code ? ` (Error code: 0x${e.code.toString(16).toUpperCase()})` : '';
+          const errorCode = device.code ? ` (Error code: 0x${device.code.toString(16).toUpperCase()})` : '';
           return { message: `${t('common.error')}${errorCode}. ${t('wallet.ledgerConnectionError')}`, recognized: true };
         }
       }

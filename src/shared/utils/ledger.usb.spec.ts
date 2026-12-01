@@ -19,6 +19,8 @@ vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess
 
 import ledger, { LEDGER_TRANSPORT_SUPERSEDED } from './ledger';
 import i18n from '@/plugins/i18n';
+import { DeviceStatusError } from '@cardano-foundation/ledgerjs-hw-app-cardano';
+import { errors } from '@cardano-sdk/key-management';
 
 type Listener = () => void;
 
@@ -258,6 +260,28 @@ describe('ledger.classifyLedgerError', () => {
     expect(recognized).toBe(true);
     expect(message).toBe(i18n.t('wallet.ledgerPickAgain'));
     expect(message).not.toBe(ledger.classifyLedgerError(new Error('No device selected.')).message);
+  });
+
+  // Issue 1432: LedgerKeyAgent and signLedgerTransaction wrap the device's status error, so a
+  // rejection reached every signing screen as "Ledger transport failed due to …".
+  it('reads a rejection on the device through the SDK’s wrapping, on Cardano app 8 and app 7', () => {
+    const rejected = String(i18n.t('wallet.ledgerTransactionRejected'));
+    const app8 = new errors.TransportError('Ledger transport failed', new DeviceStatusError(0x6985));
+    const app7 = new errors.AuthenticationError('Transaction signing aborted', new DeviceStatusError(0x6e09));
+    for (const e of [app8, app7, new DeviceStatusError(0x6985), new Error('outer', { cause: app8 })]) {
+      expect(ledger.ledgerDeviceStatus(e)).toBeInstanceOf(DeviceStatusError);
+      expect(ledger.classifyLedgerError(e)).toEqual({ message: rejected, recognized: true });
+      expect(ledger.ledgerSignErrorText(e, 'fallback')).toBe(rejected);
+    }
+    const locked = new errors.TransportError('Ledger transport failed', new DeviceStatusError(0x5515));
+    expect(ledger.classifyLedgerError(locked).message).toBe(String(i18n.t('wallet.ledgerDeviceLockedError')));
+  });
+
+  it('gives the caller’s fallback, never the raw text, for a failure it does not know', () => {
+    const unknown = new errors.TransportError('Ledger transport failed', new Error('something at bundle.js:1:2'));
+    expect(ledger.ledgerDeviceStatus(unknown)).toBeUndefined();
+    expect(ledger.ledgerSignErrorText(unknown, 'fallback')).toBe('fallback');
+    expect(ledger.ledgerDeviceStatus(undefined)).toBeUndefined();
   });
 
   it('keeps its own translated "not supported" messages', () => {
