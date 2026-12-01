@@ -6,7 +6,8 @@
  */
 import type { InjectionKey } from 'vue';
 import { walletStore } from '@/stores/walletStore';
-import { vaultNetworkOf, type VaultStore } from '@/modules/gerovault/contracts';
+import { vaultNetworkOf, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
+import type { VaultHolding } from '@/modules/gerovault/release/releaseCaps';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { FundingVerifier } from './verification';
 
@@ -29,3 +30,11 @@ export function loggedGerovaultWallet(): GerovaultWallet | undefined {
 }
 
 export const GEROVAULT_FUNDING_VERIFIER: InjectionKey<FundingVerifier> = Symbol('gerovault.fundingVerifier');
+
+/** What the release cap (GV-37) reads: a vault's holdings on chain, and the ADA/USD price this wallet shows. */
+export interface GerovaultCapInputs {
+  held(record: Pick<VaultRecord, 'network' | 'paymentScriptHash' | 'stakeScriptHash'>): Promise<VaultHolding>;
+  adaUsd(): number | null;
+}
+
+export const GEROVAULT_CAP_INPUTS: InjectionKey<GerovaultCapInputs> = Symbol('gerovault.capInputs');

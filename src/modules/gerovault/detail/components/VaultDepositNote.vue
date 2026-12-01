@@ -3,6 +3,11 @@
        gate is closed (useDepositGuard.ts): why, and a way to the vault. -->
   <GNote tone="error" icon="mdi-cash-lock" role="alert" data-test="vault-deposit-blocked">
     <template v-if="block.reason === 'STORE_UNAVAILABLE'">{{ $t('gerovault.sendGuard.unavailable') }}</template>
+    <!-- The release cap (GV-37): an exposure limit for Gero builds, said as such. -->
+    <template v-else-if="block.reason === 'OVER_CAP' || block.reason === 'VALUE_UNKNOWN'">
+      <span data-test="vault-deposit-cap">{{ headline }}</span>
+      <span class="vault-deposit-note__caption">{{ $t('gerovault.release.exposureLimit') }}</span>
+    </template>
     <template v-else>
       <strong>{{ headline }}</strong>
       {{ $t(`gerovault.detail.funding.${block.reason}`) }}
@@ -41,6 +46,12 @@ function openVault(): void {
 </script>
 
 <style scoped>
+.vault-deposit-note__caption {
+  display: block;
+  margin-top: var(--g-s-1);
+  font-size: 12px;
+  opacity: 0.85;
+}
 .vault-deposit-note__actions {
   margin-top: var(--g-s-1);
 }

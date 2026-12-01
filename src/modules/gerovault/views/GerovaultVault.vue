@@ -71,6 +71,13 @@
         />
         <VaultAddressPanel :address="facts.addresses.base" />
       </div>
+      <!-- The limited release's cap for this vault (GV-37), on a capped network only. -->
+      <VaultCapMeter
+        v-if="record.status === 'accepted' && chain.balanceState.value === 'ready' && chain.balance.value"
+        :network="record.network"
+        :lovelace="chain.balance.value.lovelace"
+        :assets="chain.balance.value.assets.length"
+      />
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
     </template>
@@ -122,6 +129,7 @@ import CandidateAcceptPanel from '@/modules/gerovault/detail/components/Candidat
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
 import VaultBalancePanel from '@/modules/gerovault/detail/components/VaultBalancePanel.vue';
 import VaultTechnicalPanel from '@/modules/gerovault/detail/components/VaultTechnicalPanel.vue';
+import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
 
 defineOptions({ name: 'GerovaultVault' });
 
