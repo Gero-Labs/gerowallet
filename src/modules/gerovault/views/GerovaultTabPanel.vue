@@ -1,4 +1,28 @@
 <template>
+  <!-- The tabs that load their own data (the room, the stake account) stay alive while this vault's
+       page does, so moving between tabs shows what was read and refreshes quietly (each panel pauses
+       its timers while hidden). Another vault starts fresh. Staking: the stake account and its
+       proposals (GV-31); Governance: the vote delegate (GV-92); Proposals: the inbox, the cards beside
+       it, and a proposal's dialog. No comment inside KeepAlive: it takes one component child. -->
+  <KeepAlive :key="record?.vaultId" :max="3">
+    <VaultStakingPanel
+      v-if="showStaking"
+      :vault-id="record.vaultId"
+      :balance-lovelace="view.chain.balance.value?.lovelace"
+    />
+    <VaultGovernancePanel
+      v-else-if="showGovernance"
+      :vault-id="record.vaultId"
+    />
+    <ProposalsTab
+      v-else-if="showProposals"
+      :record="record"
+      :wallet-id="walletId"
+      :utxos="view.chain.utxos.value"
+      :utxos-known="view.chain.balanceState.value === 'ready'"
+    />
+  </KeepAlive>
+
   <!-- Owners & policy: the dated backup path's countdown (GV-70), who holds a key, how many must
        sign, and what this device checked. -->
   <VaultBackupCountdown
@@ -22,19 +46,6 @@
     :facts="facts"
     :checks="view?.checks.value ?? []"
     :details-visible="detailsVisible"
-  />
-
-  <!-- Staking: the vault's stake account and its staking proposals (GV-31). -->
-  <VaultStakingPanel
-    v-else-if="tab === 'staking' && record && view && record.status === 'accepted'"
-    :vault-id="record.vaultId"
-    :balance-lovelace="view.chain.balance.value?.lovelace"
-  />
-
-  <!-- Governance: the vault's vote delegate (GV-92). -->
-  <VaultGovernancePanel
-    v-else-if="tab === 'governance' && record && view && record.status === 'accepted'"
-    :vault-id="record.vaultId"
   />
 
   <!-- History: transactions that touched the vault address, from the chain reader. -->
@@ -84,17 +95,9 @@
     @saved="view?.reload()"
   />
 
-  <!-- Proposals: the inbox, the owners, policy and recovery cards beside it, and a proposal's dialog. -->
-  <ProposalsTab
-    v-else-if="tab === 'proposals' && record && view && walletId !== undefined && record.status === 'accepted'"
-    :record="record"
-    :wallet-id="walletId"
-    :utxos="view.chain.utxos.value"
-    :utxos-known="view.chain.balanceState.value === 'ready'"
-  />
 
   <!-- A candidate vault has no proposals yet; and without a vault, an empty state. -->
-  <section v-else class="glass-panel">
+  <section v-else-if="!showStaking && !showGovernance && !showProposals" class="glass-panel">
     <EmptyState :icon="TAB_EMPTY[tab].icon" :message="$t(TAB_EMPTY[tab].messageKey)" />
   </section>
 </template>
@@ -147,6 +150,9 @@ const view = useVaultView();
 const record = computed(() => view?.record.value);
 const facts = computed(() => view?.facts.value);
 const walletId = computed(() => view?.walletId.value);
+const showStaking = computed(() => tab.value === 'staking' && !!record.value && !!view && record.value.status === 'accepted');
+const showGovernance = computed(() => tab.value === 'governance' && !!record.value && !!view && record.value.status === 'accepted');
+const showProposals = computed(() => tab.value === 'proposals' && !!record.value && !!view && walletId.value !== undefined && record.value.status === 'accepted');
 /** Worked out on every open, from the vault's own script (GV-70). */
 const backupStatus = computed(() => (record.value ? vaultBackupStatus(record.value, Date.now()) : undefined));
 /** A backup holder's claim (GV-71). */

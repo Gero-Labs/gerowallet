@@ -163,7 +163,7 @@
  * sends it to the co-owners, as the vault's vote delegate is proposed (GV-92). A wallet that signs
  * on a device continues on the spend page from there.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onActivated, ref, watch } from 'vue';
 import debounce from 'lodash/debounce';
 import blockchainApi from '@/api/blockchain-api';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -214,10 +214,14 @@ const accountState = ref<'loading' | 'ready' | 'error'>('loading');
 const options = computed(() => (account.value ? stakingOptions(account.value) : null));
 const currentPool = ref<PoolRow | null>(null);
 
-async function readAccount(): Promise<void> {
+/** When the stake account was last read (ms): a kept-alive tab reads it again once it is a minute old. */
+let accountReadAt = 0;
+/** `quiet`: keep showing what was read while it is read again (no skeleton). */
+async function readAccount(quiet = false): Promise<void> {
   const current = ready.value;
   if (!current) return;
-  accountState.value = 'loading';
+  accountReadAt = Date.now();
+  if (!quiet || !account.value) accountState.value = 'loading';
   try {
     const source = props.accountSource ?? walletStakeAccountSource(wallet.value);
     account.value = await readVaultStakeAccount(vaultRewardAccount(current.context), source);
@@ -348,6 +352,11 @@ function propose(kind: StakeTabKind, pool?: PoolRow): void {
     proposeError.value = errorText(error, t);
   }
 }
+
+// Kept alive between tabs (GerovaultTabPanel): shown again after a minute, the account is read again quietly.
+onActivated(() => {
+  if (accountReadAt && Date.now() - accountReadAt >= 60_000) void readAccount(true);
+});
 </script>
 
 <style scoped lang="scss">
