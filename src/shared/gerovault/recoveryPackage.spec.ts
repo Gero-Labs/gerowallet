@@ -70,6 +70,7 @@ import {
   BACKUP_OPENS_AT_MS,
   EXPORTED_AT_MS,
   PLUTUS_VALIDATOR,
+  BACKUP_AFTER_SLOT,
   backupContents,
   backupVault,
   externalRoleKeys,
@@ -1099,5 +1100,25 @@ describe('the default attestation verifier over long histories', () => {
       ownAttestation: { verified: true, recordedAtMs: EXPORTED_AT_MS, attestingDeviceRemoved: false },
       depositsBlocked: false,
     });
+  });
+});
+
+describe('a backup holder opening an owner\u2019s package (GV-71)', () => {
+  it('reads the package as the holder\u2019s own, at the index the holder\u2019s seed derives, with the backup terms', async () => {
+    const contents = await backupContents(people);
+    // The first owner exports; the backup holder (people[2], index 1) restores it.
+    const pkg = await opened({ ...contents, self: { position: 0, index: 1 } }, people[0]);
+    const result = await restoreVaultFromPackage(pkg, { roleKeys: people[2], chain: onChain(backup) });
+    const c = candidateOf(result);
+    expect(c.self).toEqual({ position: 2, index: 1, role: 'backup' });
+    expect(c.backup).toMatchObject({ threshold: 1, afterSlot: BACKUP_AFTER_SLOT });
+    // Another owner of that package is still refused: owners restore their own packages.
+    expect(code(await restoreVaultFromPackage(pkg, { roleKeys: people[1], chain: onChain(backup) }))).toBe('SEED_MISMATCH');
+    expect(code(await restoreVaultFromPackage(pkg, { roleKeys: outsider, chain: onChain(backup) }))).toBe('SEED_MISMATCH');
+  });
+
+  it('never reads a standard vault\u2019s package as anyone else\u2019s', async () => {
+    const pkg = await opened(await standardContents(people));
+    expect(code(await restoreVaultFromPackage(pkg, { roleKeys: people[1], chain: onChain(standard) }))).toBe('SEED_MISMATCH');
   });
 });

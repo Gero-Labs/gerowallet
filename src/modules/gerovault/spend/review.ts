@@ -61,7 +61,9 @@ export type VaultSpendRefusalCode =
   /** Its validity start is ahead of the tip by more than the tolerance. */
   | 'validity_start_future'
   /** Its validity start is further back than the expiry window. */
-  | 'validity_start_too_old';
+  | 'validity_start_too_old'
+  /** Signed on the dated backup path (GV-71) and valid before the date, or with no validity start. */
+  | 'claim_before_date';
 
 export type SpendRefusalCode = RefusalCode | VaultSpendRefusalCode;
 
@@ -249,6 +251,13 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
   if (start !== null && options.currentSlot !== null && Number.isSafeInteger(options.currentSlot)) {
     if (Number(start) > options.currentSlot + VALIDITY_START_TOLERANCE_SLOTS) refuse('validity_start_future', 'body.8');
     else if (options.currentSlot - Number(start) > MAX_VALIDITY_SLOTS) refuse('validity_start_too_old', 'body.8');
+  }
+
+  // The backup path opens at its slot: a backup holder's transaction that could be valid earlier is
+  // one the script refuses, and is never signed (GV-71).
+  if (context.signingPath === 'backup') {
+    const after = context.backupAfterSlot;
+    if (start === null || after === undefined || Number(start) < after) refuse('claim_before_date', 'body.8');
   }
 
   const known = options.knownVaults ?? [];

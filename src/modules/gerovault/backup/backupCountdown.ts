@@ -106,5 +106,7 @@ export function renewalFrom(record: VaultRecord): RenewalTerms | undefined {
 
 /** An accepted vault whose date is near or passed, and whose owners have not moved it yet: it needs them. */
 export function needsBackupReminder(record: VaultRecord, status: VaultBackupStatus | undefined): boolean {
-  return record.status === 'accepted' && status !== undefined && !status.windingDown && status.countdown.phase !== 'far';
+  // The reminders are the owners': a backup holder has nothing to renew.
+  const owner = record.participants.some(p => p.self === true && p.role === 'owner');
+  return owner && record.status === 'accepted' && status !== undefined && !status.windingDown && status.countdown.phase !== 'far';
 }

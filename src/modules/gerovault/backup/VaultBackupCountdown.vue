@@ -26,7 +26,11 @@
       {{ $t('gerovault.backup.soon', { n: countdown.daysLeft, threshold: backup.threshold, holders: backup.holderCount }) }}
     </GNote>
 
-    <div v-if="!status.movedTo && record.status === 'accepted'" class="vault-backup__actions">
+    <!-- A backup holder (GV-71): the claim, which before the date shows the date and nothing to sign. -->
+    <div v-if="isHolder" class="vault-backup__actions">
+      <GButton :tier="phase === 'passed' ? 'primary' : 'secondary'" compact data-test="vault-backup-claim" @click="emit('claim')">{{ $t('gerovault.claim.open') }}</GButton>
+    </div>
+    <div v-else-if="!status.movedTo && record.status === 'accepted'" class="vault-backup__actions">
       <GButton v-if="phase === 'passed'" tier="primary" compact :to="migrateTo" data-test="vault-backup-move">{{ $t('gerovault.backup.moveAction') }}</GButton>
       <GButton v-else tier="primary" compact :to="renewTo" data-test="vault-backup-renew">{{ $t('gerovault.backup.renew') }}</GButton>
     </div>
@@ -69,6 +73,10 @@ const props = defineProps<{
   status: VaultBackupStatus;
   detailsVisible: boolean;
 }>();
+
+const emit = defineEmits<{ claim: [] }>();
+/** This wallet holds one of the vault's backup keys, not an owner key. */
+const isHolder = computed(() => props.record.participants.some(p => p.self === true && p.role === 'backupHolder'));
 
 const DAY_MS = 86_400_000;
 const { t } = useTranslation();
