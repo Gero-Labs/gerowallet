@@ -10,6 +10,39 @@ import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import { ageText, shortAddress, type Translate } from '@/modules/gerovault/proposals/proposalDisplay';
 import type { LedgerEntry, LedgerKind, LedgerParty } from './ledger';
 
+/**
+ * What a row is, in the design's words (GV-34): money out, money in, a move within the vault,
+ * rewards withdrawn, or a policy change (a certificate or a vote).
+ */
+export type HistoryCategory = 'outgoing' | 'incoming' | 'internal' | 'income' | 'policy';
+export type HistoryFilter = 'all' | 'money' | 'rewards' | 'policy';
+export const HISTORY_FILTERS: readonly HistoryFilter[] = ['all', 'money', 'rewards', 'policy'];
+
+export function categoryOf(entry: LedgerEntry | undefined): HistoryCategory | undefined {
+  if (!entry || entry.kind === 'unknown') return undefined;
+  if ((entry.certificates ?? 0) > 0 || (entry.votes ?? 0) > 0) return 'policy';
+  if ((entry.withdrawnLovelace ?? 0n) > 0n) return 'income';
+  return entry.kind === 'received' ? 'incoming' : entry.kind === 'sent' ? 'outgoing' : 'internal';
+}
+
+/** Whether a row of `category` shows under `filter`. A row not read on this device shows under All only. */
+export function inFilter(category: HistoryCategory | undefined, filter: HistoryFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'money') return category === 'incoming' || category === 'outgoing' || category === 'internal';
+  if (filter === 'rewards') return category === 'income';
+  return category === 'policy';
+}
+
+/** Received at 15 blocks, final at 2,160 (DECISION 13). */
+export const HISTORY_SETTLED_DEPTH = 15;
+
+/** A row's status: "3/15" while it settles, then settled; pending without a height or a tip. */
+export function historyStatus(blockHeight: number | null, tipHeight: number | null): { readonly key: 'settling' | 'settled' | 'pending'; readonly depth?: number } {
+  if (blockHeight === null || tipHeight === null) return { key: 'pending' };
+  const depth = Math.max(0, tipHeight - blockHeight + 1);
+  return depth >= HISTORY_SETTLED_DEPTH ? { key: 'settled', depth } : { key: 'settling', depth };
+}
+
 /** A ledger kind, or one of the two a row has without an entry: still being read, or not readable on this device. */
 export type HistoryRowKind = LedgerKind | 'reading' | 'unread';
 
@@ -51,13 +84,11 @@ export interface HistoryRowView {
   readonly proposalId?: string;
   /** A tag beside the chip: "Legacy address" for a move in from a migrated vault. */
   readonly tag?: string;
+  readonly category?: HistoryCategory;
 }
 
-const KIND_KEYS: Readonly<Record<LedgerKind, string>> = {
-  received: 'transactions.received',
-  sent: 'transactions.sent',
-  moved: 'gerovault.history.kind.moved',
-  unknown: '',
+const CATEGORY_TONE: Readonly<Record<HistoryCategory, HistoryRowView['tone']>> = {
+  outgoing: 'error', incoming: 'success', income: 'success', internal: 'neutral', policy: 'neutral',
 };
 const TITLE_KEYS: Readonly<Record<HistoryRowKind, string>> = {
   received: 'gerovault.history.title.received',
@@ -101,6 +132,9 @@ export function historyRow(
     return { ...base, kindText: '', tone: 'neutral', amountText: '', assetsText: '', counterparty: '' };
   }
   const tokens = entry.amount.tokens.length;
+  const category = categoryOf(entry) as HistoryCategory;
+  // Rewards withdrawn into the vault: the amount is what arrived from the reward account.
+  const withdrawn = category === 'income' && entry.kind === 'moved' ? entry.withdrawnLovelace ?? 0n : 0n;
   // A migration (GV-32): a move in from the legacy address, or the move out to the new vault.
   const from = entry.kind === 'received' && entry.counterparty ? names.migratedFrom?.get(entry.counterparty.address) : undefined;
   const to = entry.kind === 'sent' && entry.counterparty && names.migratedTo?.address === entry.counterparty.address && entry.more === 0 ? names.migratedTo.name : undefined;
@@ -109,9 +143,10 @@ export function historyRow(
     ...base,
     ...(from !== undefined ? { title: memo || t('gerovault.history.title.migratedIn'), tag: t('gerovault.history.legacyAddress') } : {}),
     ...(to !== undefined ? { title: memo || t('gerovault.history.title.migratedOut', { name: to }) } : {}),
-    kindText: t(KIND_KEYS[entry.kind]),
-    tone: entry.kind === 'received' ? 'success' : entry.kind === 'sent' ? 'error' : 'neutral',
-    amountText: adaAmount(entry.amount.lovelace, t, signOf(entry.kind)),
+    category,
+    kindText: t(`gerovault.history.category.${category}`),
+    tone: CATEGORY_TONE[category],
+    amountText: withdrawn > 0n ? adaAmount(withdrawn, t, '+') : adaAmount(entry.amount.lovelace, t, signOf(entry.kind)),
     assetsText: tokens > 0 ? t('gerovault.history.assets', { count: tokens }) : '',
     counterparty: first && entry.more > 0 ? `${first} ${t('gerovault.proposals.row.more', { count: entry.more })}` : first,
   };

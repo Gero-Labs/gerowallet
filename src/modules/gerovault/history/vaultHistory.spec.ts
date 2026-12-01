@@ -3,7 +3,7 @@
 // direction; the names of the vault and of this wallet as counterparties; the link to the proposal a
 // transaction came from; the details of a row; the Last activity tile; "Your sync" as an icon; and a
 // vault header whose controls stay where they are when Details turns on.
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type RouteLocationNormalized } from 'vue-router';
@@ -72,7 +72,11 @@ const provenFrom = (...sources: Built[]): Map<OutputRef, Cardano.TxOut> =>
 const WORDS: Record<string, string> = {
   'transactions.received': 'Received',
   'transactions.sent': 'Sent',
-  'gerovault.history.kind.moved': 'Moved',
+  'gerovault.history.category.incoming': 'incoming',
+  'gerovault.history.category.outgoing': 'outgoing',
+  'gerovault.history.category.internal': 'internal',
+  'gerovault.history.category.income': 'income',
+  'gerovault.history.category.policy': 'policy',
   'gerovault.history.title.received': 'Deposit',
   'gerovault.history.title.sent': 'Payment',
   'gerovault.history.title.moved': 'Moved within the vault',
@@ -211,12 +215,13 @@ describe('ADA with two decimals', () => {
 describe('the words of a row', () => {
   const item = (b: Built): VaultHistoryEntry => ({ txHash: b.id, blockHeight: 4_000_000, blockTime: 1_800_000_000 });
 
-  it('says Received, the signed amount, the tokens with it, and this wallet by its name', () => {
+  it('says incoming, the signed amount, the tokens with it, and this wallet by its name', () => {
     expect(historyRow(item(deposit), entries.deposit, false, undefined, names(), t)).toEqual({
       txHash: deposit.id,
       kind: 'received',
       title: 'Deposit',
-      kindText: 'Received',
+      category: 'incoming',
+      kindText: 'incoming',
       tone: 'success',
       amountText: '+1,000.00 ADA',
       assetsText: '+1 assets',
@@ -224,16 +229,16 @@ describe('the words of a row', () => {
     });
   });
 
-  it('says Sent, a minus, the first payee shortened, and how many more', () => {
+  it('says outgoing, a minus, the first payee shortened, and how many more', () => {
     const row = historyRow(item(payment), entries.payment, false, undefined, names(), t);
-    expect(row).toMatchObject({ kind: 'sent', title: 'Payment', kindText: 'Sent', tone: 'error', amountText: '−230.50 ADA', assetsText: '' });
+    expect(row).toMatchObject({ kind: 'sent', title: 'Payment', category: 'outgoing', kindText: 'outgoing', tone: 'error', amountText: '−230.50 ADA', assetsText: '' });
     expect(row.counterparty).toBe(`${shortAddress(payeeAddress('a1'))} and 1 more`);
     expect(row.counterparty).not.toContain(payeeAddress('a1'));
   });
 
-  it('says Moved, no sign, and the vault by its own name', () => {
+  it('says internal, no sign, and the vault by its own name', () => {
     expect(historyRow(item(consolidate), entries.consolidate, false, undefined, names(), t)).toMatchObject({
-      kind: 'moved', title: 'Moved within the vault', kindText: 'Moved', tone: 'neutral', amountText: '0.00 ADA', counterparty: displayLabel('Treasury'),
+      kind: 'moved', title: 'Moved within the vault', category: 'internal', kindText: 'internal', tone: 'neutral', amountText: '0.00 ADA', counterparty: displayLabel('Treasury'),
     });
   });
 
@@ -324,11 +329,39 @@ describe('the History list', () => {
   }
   const row = (wrapper: Awaited<ReturnType<typeof mountList>>, b: Built) => wrapper.get(`[data-test="vault-history-row"][data-tx="${b.id}"]`);
 
+  it('has the design\u2019s toolbar: what this device reconciled, the filters, and each row\u2019s status, mark and fiat cell (GV-34)', async () => {
+    const tip = historyOf(consolidate, payment, deposit)[0].blockHeight as number;
+    const wrapper = await mountList(null, { tipHeight: tip + 5 });
+    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toContain('gerovault.history.reconciled {"n":3,"total":3}');
+    // The newest is 6 blocks deep, so still settling; the oldest is settled.
+    expect(row(wrapper, consolidate).get('[data-test="vault-history-status"]').text()).toContain('6/15');
+    expect(row(wrapper, deposit).get('[data-test="vault-history-mark"]').find('.v-icon').exists()).toBe(true);
+    expect(row(wrapper, deposit).get('[data-test="vault-history-fiat"]').text()).toBe('gerovault.history.unpriced');
+    expect(row(wrapper, consolidate).get('[data-test="vault-history-fiat"]').text()).toBe('gerovault.history.internal');
+    // Who signed, under the title.
+    expect(row(wrapper, payment).get('[data-test="vault-history-quorum"]').text()).toContain('Adam (you), Dana');
+
+    await wrapper.get('[data-test="vault-history-filter-money"]').trigger('click');
+    expect(wrapper.findAll('[data-test="vault-history-row"]')).toHaveLength(3);
+    await wrapper.get('[data-test="vault-history-filter-policy"]').trigger('click');
+    expect(wrapper.findAll('[data-test="vault-history-row"]')).toHaveLength(0);
+    expect(wrapper.find('[data-test="vault-history-none"]').exists()).toBe(true);
+    await wrapper.get('[data-test="vault-history-filter-all"]').trigger('click');
+    expect(wrapper.get('[data-test="vault-history-totals"]').text()).toContain('gerovault.history.totals');
+  });
+
+  it('marks a row this device could not read P, leaves its fiat cell empty, and does not count it (GV-34)', async () => {
+    const wrapper = await mountList(null, { ledger: new Map([[payment.id, entries.payment]]) });
+    expect(row(wrapper, deposit).get('[data-test="vault-history-mark"]').text()).toBe('P');
+    expect(row(wrapper, deposit).get('[data-test="vault-history-fiat"]').text()).toBe('');
+    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toContain('{"n":1,"total":3}');
+  });
+
   it('says what happened in each row, and the hash is not what a row shows', async () => {
     const wrapper = await mountList();
     const received = row(wrapper, deposit);
     expect(received.get('[data-test="vault-history-title"]').text()).toBe('Deposit');
-    expect(received.get('[data-test="vault-history-kind"]').text()).toBe('Received');
+    expect(received.get('[data-test="vault-history-kind"]').text()).toBe('incoming');
     expect(received.get('[data-test="vault-history-amount"]').text()).toBe('+1,000.00 ADA');
     expect(received.get('[data-test="vault-history-assets"]').text()).toContain('1');
     expect(received.get('[data-test="vault-history-party"]').text()).toBe('Main wallet');
@@ -336,13 +369,13 @@ describe('the History list', () => {
     expect(received.get('[data-test="vault-history-block"]').text()).toContain('"height":"3,999,998"');
 
     const sent = row(wrapper, payment);
-    expect(sent.get('[data-test="vault-history-kind"]').text()).toBe('Sent');
+    expect(sent.get('[data-test="vault-history-kind"]').text()).toBe('outgoing');
     expect(sent.get('[data-test="vault-history-amount"]').text()).toBe('−230.50 ADA');
     expect(sent.get('[data-test="vault-history-fee"]').text()).toBe('0.181');
     expect(sent.get('[data-test="vault-history-party"]').text()).toContain(shortAddress(payeeAddress('a1')));
 
     const moved = row(wrapper, consolidate);
-    expect(moved.get('[data-test="vault-history-kind"]').text()).toBe('Moved');
+    expect(moved.get('[data-test="vault-history-kind"]').text()).toBe('internal');
     expect(moved.get('[data-test="vault-history-party"]').text()).toBe(displayLabel('Treasury'));
 
     // No row shows a transaction id until it is opened.
@@ -520,10 +553,11 @@ describe('the vault screen', () => {
     // The route's row is open, with who signed by the name the vault gives them.
     expect(rows[0].find('[data-test="vault-history-details"]').exists()).toBe(true);
     expect(rows[0].get('[data-test="vault-history-signers"]').text()).toContain('Alice');
-    // Opening another row is the route's doing, so Back and a shared link agree.
-    await rows[1].get('[data-test="vault-history-toggle"]').trigger('click');
+    // Opening another row is the route's doing, so Back and a shared link agree. Read the row again:
+    // the toolbar above it renders after the first read.
+    await wrapper.findAll('[data-test="vault-history-row"]')[1].get('[data-test="vault-history-toggle"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.query['tx']).toBe(deposit.id);
+    await vi.waitFor(() => expect(router.currentRoute.value.query['tx']).toBe(deposit.id));
     expect(wrapper.findAll('[data-test="vault-history-details"]')).toHaveLength(1);
   });
 

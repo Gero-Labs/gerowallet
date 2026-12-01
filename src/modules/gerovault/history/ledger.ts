@@ -57,6 +57,11 @@ export interface LedgerEntry {
   /** What the vault's own inputs held, and what its outputs hold: its balance moved by the difference. */
   readonly left: ValueView;
   readonly arrived: ValueView;
+  /** Rewards the transaction withdrew (GV-34's Rewards filter). Absent: none. */
+  readonly withdrawnLovelace?: bigint;
+  /** Certificates and governance votes in the transaction (GV-34's Policy filter). Absent: none. */
+  readonly certificates?: number;
+  readonly votes?: number;
 }
 
 export interface LedgerContext {
@@ -145,7 +150,15 @@ export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<
   const toVault = outputs.filter(o => o.party === 'vault');
   const left = sumValues(fromVault.map(i => i.value as ValueView));
   const arrived = sumValues(toVault.map(o => o.value));
-  const base = { txHash: txHash.toLowerCase(), fee: tx.body.fee, feeFromVault: fromVault.length > 0, inputs, outputs, left, arrived };
+  const withdrawnLovelace = (tx.body.withdrawals ?? []).reduce((sum, w) => sum + w.quantity, 0n);
+  const certificates = tx.body.certificates?.length ?? 0;
+  const votes = tx.body.votingProcedures?.length ?? 0;
+  const base = {
+    txHash: txHash.toLowerCase(), fee: tx.body.fee, feeFromVault: fromVault.length > 0, inputs, outputs, left, arrived,
+    ...(withdrawnLovelace > 0n ? { withdrawnLovelace } : {}),
+    ...(certificates > 0 ? { certificates } : {}),
+    ...(votes > 0 ? { votes } : {}),
+  };
 
   if (fromVault.length > 0) {
     const paid = outputs.filter(o => o.party !== 'vault');

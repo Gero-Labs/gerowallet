@@ -37,6 +37,7 @@
     :owner-name="ownerName"
     :open="openTx"
     :details-visible="detailsVisible"
+    :tip-height="tipHeight"
     @retry="view.chain.refresh()"
     @more="view.chain.loadMoreHistory()"
     @open="openHistoryRow"
