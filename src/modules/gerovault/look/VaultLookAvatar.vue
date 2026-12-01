@@ -11,7 +11,7 @@
     <slot name="media">
       <img v-if="imageUrl" class="vault-avatar__image" :src="imageUrl" alt="" draggable="false" />
       <span v-else-if="fallback === 'initials'" class="vault-avatar__initials">{{ initials }}</span>
-      <v-icon v-else class="vault-avatar__shield">mdi-shield-lock-outline</v-icon>
+      <v-icon v-else class="vault-avatar__shield" :size="SHIELD_SIZE[size]">mdi-shield-lock-outline</v-icon>
     </slot>
   </span>
 </template>
@@ -28,8 +28,12 @@ const props = withDefaults(defineProps<{
   look: VaultLook | undefined;
   /** The vault's name as stored. */
   name?: string;
-  size?: 'sm' | 'md' | 'lg';
+  /** `xl` is the Vaults screen's card. */
+  size?: 'sm' | 'md' | 'lg' | 'xl';
 }>(), { name: undefined, size: 'md' });
+
+/** The shield of the default look, in step with the circle. */
+const SHIELD_SIZE = { sm: 20, md: 24, lg: 28, xl: 36 } as const;
 
 const imageUrl = useLookImageUrl(() => props.look?.picture);
 const initials = computed(() => initialsOf(props.name));
@@ -53,6 +57,7 @@ const tint = computed(() => bannerPresetOf(props.look));
 .vault-avatar--sm { width: 40px; height: 40px; font-size: 14px; }
 .vault-avatar--md { width: 56px; height: 56px; font-size: 18px; }
 .vault-avatar--lg { width: 64px; height: 64px; font-size: 20px; }
+.vault-avatar--xl { width: 80px; height: 80px; font-size: 24px; }
 .vault-avatar__image,
 .vault-avatar :deep(canvas) {
   width: 100%;

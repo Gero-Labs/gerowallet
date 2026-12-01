@@ -102,6 +102,9 @@ describe('the Vaults screen', () => {
     expect(card.get('[data-test="vault-card-balance"]').text()).toContain('"amount":"12.5"');
     expect(card.get('[data-test="vault-card-threshold"]').text()).toContain('"threshold":2,"owners":3');
     expect(card.text()).toContain('gerovault.look.kindLine {"network":"preprod"}');
+    // The address is on the card in full with Details off: a look never stands in for it.
+    expect(card.get('[data-test="vault-card-address"]').text().replace(/\s/g, '')).toBe(f.address);
+    expect(card.get('[data-test="vault-avatar"]').classes()).toContain('vault-avatar--xl');
     expect(card.find('img').exists()).toBe(false);
     expect(made).toEqual([]);
   });
@@ -117,6 +120,7 @@ describe('the Vaults screen', () => {
     expect(avatar.classes()).toContain('vault-avatar--lagoon');
     // Text, never markup.
     expect(card.get('[data-test="vault-card-description"]').text()).toBe(displayLabel(hostile));
+    expect(card.get('[data-test="vault-card-address"]').text().replace(/\s/g, '')).toBe(f.address);
     expect(card.find('img').exists()).toBe(false);
   });
 
