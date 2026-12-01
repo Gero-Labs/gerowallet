@@ -58,6 +58,7 @@ import type {
   VaultStoreErrorCode,
 } from '@/modules/gerovault/contracts';
 import { VAULT_NOTIFY_GROUPS } from '@/modules/gerovault/contracts';
+import { VaultLookError, readVaultLook, type VaultLook } from '@/modules/gerovault/look/lookRules';
 
 export class VaultStoreError extends Error {
   readonly code: VaultStoreErrorCode;
@@ -80,7 +81,7 @@ const VERIFICATION_METHODS: readonly string[] = ['number', 'qr', 'external', 'en
 const MAX_SCRIPT_HEX = 16384;
 const MAX_PARTICIPANTS = MAX_OWNERS + MAX_BACKUP_KEYS;
 const MAX_VERIFICATIONS = 256;
-const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications', 'closeOut'];
+const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications', 'closeOut', 'look'];
 /** A close-out of the largest vault is a handful of proposals; a list longer than this is not one. */
 const MAX_CLOSE_OUT_BATCHES = 64;
 /** A Shelley address in bech32, as a close-out destination is kept (checked again where it is used). */
@@ -105,6 +106,21 @@ function readCloseOut(value: unknown): VaultCloseOut | null {
     ...(typeof toVaultId === 'string' ? { toVaultId } : {}),
     ...(Array.isArray(batchTxIds) ? { batchTxIds: [...(batchTxIds as string[])] } : {}),
   };
+}
+
+/**
+ * A look (the vault's picture, banner and description on this device) as it is stored, or null for
+ * the default look: a patch of null, or a look that says nothing. The images live in the vault's
+ * own row of this IndexedDB table and nowhere else.
+ */
+function readLook(value: unknown): VaultLook | null {
+  if (value === null) return null;
+  try {
+    return readVaultLook(value) ?? null;
+  } catch (error) {
+    if (error instanceof VaultLookError) invalid(error.message);
+    throw error;
+  }
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -365,8 +381,9 @@ async function accept(walletId: number, vaultId: string, input: VaultAcceptInput
 async function update(walletId: number, vaultId: string, patch: VaultRecordPatch): Promise<VaultRecord> {
   assertVaultId(vaultId);
   if (!patch || typeof patch !== 'object') invalid('A patch is an object');
-  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records, DRep keys, notifications and the close-out change');
+  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records, DRep keys, notifications, the close-out and the look change');
   const closeOut = patch.closeOut === undefined ? undefined : readCloseOut(patch.closeOut);
+  const look = patch.look === undefined ? undefined : readLook(patch.look);
   if (patch.notifications !== undefined) {
     const prefs = patch.notifications as Record<string, unknown> | null;
     if (!prefs || typeof prefs !== 'object' || Object.entries(prefs).some(([k, v]) => !(VAULT_NOTIFY_GROUPS as readonly string[]).includes(k) || typeof v !== 'boolean')) {
@@ -419,6 +436,12 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
     if (patch.notifications !== undefined) next.notifications = { ...(current.notifications ?? {}), ...patch.notifications };
     if (closeOut === null) delete next.closeOut;
     else if (closeOut !== undefined) next.closeOut = closeOut;
+    if (look === null) delete next.look;
+    else if (look !== undefined) {
+      // A candidate is not the user's yet: it keeps the plain row until it is accepted.
+      if (current.status !== 'accepted') invalid('Only an accepted vault has a look');
+      next.look = look;
+    }
     if (drep) {
       const keys = current.drep?.keys ?? {};
       const held = keys[drep.credential];
