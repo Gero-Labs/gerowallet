@@ -117,6 +117,18 @@ export function backupPathOpensAtMs(network: VaultNetwork, afterSlot: number): n
   return (start.unixSeconds + (afterSlot - start.slot)) * 1000;
 }
 
+/**
+ * The first slot of a dated backup path that opens at `atMs` or later (Unix milliseconds): the
+ * inverse of `backupPathOpensAtMs`, rounded up, so the path never opens before the time chosen.
+ * `undefined` for an unknown network or a time before the network's Shelley era.
+ */
+export function backupPathSlotAt(network: VaultNetwork, atMs: number): number | undefined {
+  const start = Object.prototype.hasOwnProperty.call(SHELLEY_START, network) ? SHELLEY_START[network] : undefined;
+  if (!start || !Number.isSafeInteger(atMs) || atMs < start.unixSeconds * 1000) return undefined;
+  const slot = start.slot + Math.ceil(atMs / 1000 - start.unixSeconds);
+  return Number.isSafeInteger(slot) ? slot : undefined;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Shared checks
 

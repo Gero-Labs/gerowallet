@@ -69,6 +69,39 @@
       @update="setThreshold"
     />
 
+    <!-- The dated backup path (GV-69), chosen here: it decides how the keys are gathered. -->
+    <fieldset class="create-template__backup" data-test="create-backup-choice">
+      <legend class="t-label">{{ $t('gerovault.create.backup.choice') }}</legend>
+      <v-radio-group
+        :model-value="flow.backup.enabled ? 'dated' : 'none'"
+        :disabled="flow.backupLocked.value"
+        density="compact"
+        hide-details
+        @update:model-value="flow.setBackupEnabled($event === 'dated')"
+      >
+        <v-radio value="none" data-test="create-backup-none">
+          <template #label>
+            <span class="create-template__option">
+              <span class="t-body-sm">{{ $t('gerovault.create.backup.none') }}</span>
+              <span class="t-caption gvc-muted">{{ $t('gerovault.create.backup.noneText') }}</span>
+            </span>
+          </template>
+        </v-radio>
+        <v-radio value="dated" data-test="create-backup-dated">
+          <template #label>
+            <span class="create-template__option">
+              <span class="t-body-sm">{{ $t('gerovault.create.backup.dated') }}</span>
+              <span class="t-caption gvc-muted">{{ $t('gerovault.create.backup.datedText') }}</span>
+            </span>
+          </template>
+        </v-radio>
+      </v-radio-group>
+      <GNote v-if="flow.backup.enabled" icon="mdi-content-paste" role="status" data-test="create-backup-paste">
+        {{ $t('gerovault.create.backup.pasteOnly') }}
+      </GNote>
+      <p v-if="flow.backupLocked.value" class="t-caption gvc-faint" data-test="create-backup-locked">{{ $t('gerovault.create.backup.locked') }}</p>
+    </fieldset>
+
     <template v-if="warnings.length > 0">
       <GNote icon="mdi-alert-outline" role="status">{{ $t('gerovault.create.template.allOwnersWarning') }}</GNote>
       <v-checkbox
@@ -130,5 +163,17 @@ const titleId = `create-template-${useId()}`;
 }
 .create-template__kind p {
   margin: 0;
+}
+.create-template__backup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.create-template__option {
+  display: flex;
+  flex-direction: column;
 }
 </style>

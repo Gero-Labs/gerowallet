@@ -8,16 +8,23 @@
  * same flow with the same keys gets the same scripts, so the same address and vault id, whatever
  * order the keys were entered in and whatever index each participant uses.
  *
- * Phase 1, standard template only: `atLeast M` of N owners, no backup path.
+ * Phase 1 templates: `atLeast M` of N owners, optionally with a dated backup path (GV-69): from a
+ * fixed date, `atLeast K` of the backup holders can spend alone. Backup holders give their keys by
+ * paste or QR only: the invitation protocol carries the standard template alone.
  */
 import type { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import {
   GeroVaultError,
+  MAX_BACKUP_KEYS,
   MAX_OWNERS,
   MIN_OWNERS,
   MIN_THRESHOLD,
   ROLE,
+  backupPathOpensAtMs,
+  backupPathSlotAt,
   buildVaultFromParticipants,
+  checkBackupTime,
+  defaultBackupTime,
   checkManifestBeforeAck,
   compareVerificationQr,
   cosignerVerificationStatus,
@@ -229,6 +236,8 @@ export type CosignerProblem =
   | 'INVALID_INDEX'
   | 'SAME_AS_YOURS'
   | 'SAME_AS_ANOTHER'
+  /** A backup holder's keys are an owner's: the same key can't be both. */
+  | 'SAME_AS_OWNER'
   /** Invited by name, QR or link, and not joined yet: their keys fill in when they accept. */
   | 'INVITE_PENDING';
 
@@ -354,6 +363,104 @@ export function withoutDuplicates(own: ParticipantKeyHashes | undefined, reading
   });
 }
 
+/**
+ * The backup holders' readings checked against every owner key (this wallet's and the cosigners')
+ * and against each other. A key that is also an owner key is refused (`SAME_AS_OWNER`): it would let
+ * one person sign on both paths.
+ */
+export function holdersWithoutDuplicates(
+  own: ParticipantKeyHashes | undefined,
+  owners: readonly CosignerReading[],
+  holders: readonly CosignerReading[],
+): CosignerReading[] {
+  const ownerKeys = new Set<string>(own ? [own.payment, own.stake] : []);
+  for (const r of owners) if (r.ok) { ownerKeys.add(r.cosigner.hashes.payment); ownerKeys.add(r.cosigner.hashes.stake); }
+  const checked = withoutDuplicates(undefined, holders);
+  return checked.map((reading, i) => {
+    const original = holders[i];
+    if (!original?.ok) return reading;
+    const { payment, stake } = original.cosigner.hashes;
+    if (ownerKeys.has(payment) || ownerKeys.has(stake)) return { ok: false, problem: 'SAME_AS_OWNER' } as const;
+    return reading;
+  });
+}
+
+/**
+ * The backup holders named like an owner (case and spacing aside). The same person may hold both
+ * roles with different keys; then, after the date, that person can spend alone, so the screen says so.
+ */
+export function holdersNamedLikeOwners(owners: readonly ReadyCosigner[], holders: readonly ReadyCosigner[]): string[] {
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const names = new Set(owners.map(o => norm(o.label)));
+  return holders.filter(h => names.has(norm(h.label))).map(h => h.label);
+}
+
+// -------------------------------------------------------------------------------------------------
+// 4b. The dated backup path (GV-69)
+
+export interface BackupChoice {
+  /** The vault has a dated backup path. Chosen on the template step, before this wallet's keys. */
+  readonly enabled: boolean;
+  /** K: the backup holders a spend needs after the date. */
+  readonly threshold: number;
+  /** The day, `YYYY-MM-DD`, in this device's time zone. */
+  readonly date: string;
+  /** The time, `HH:MM`, in this device's time zone. */
+  readonly time: string;
+}
+
+export type BackupProblem = 'INVALID_TIME' | 'BACKUP_TOO_SOON' | 'HOLDERS_REQUIRED' | 'TOO_MANY_HOLDERS' | 'BACKUP_THRESHOLD_OUT_OF_RANGE';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const DATE_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIME_TEXT = /^(\d{2}):(\d{2})$/;
+
+/** A time as the date and time fields show it, in this device's time zone. */
+export function localDateTime(ms: number): { readonly date: string; readonly time: string } {
+  const d = new Date(ms);
+  return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+}
+
+/** No backup path; if one is chosen, one holder needed and the date two years from now, to the minute. */
+export function defaultBackupChoice(nowMs: number): BackupChoice {
+  const at = defaultBackupTime(nowMs) ?? nowMs;
+  return Object.freeze({ enabled: false, threshold: 1, ...localDateTime(Math.ceil(at / 60_000) * 60_000) });
+}
+
+/** The chosen time in Unix milliseconds, or undefined when the fields don't name a real minute. */
+export function backupTimeOf(choice: Pick<BackupChoice, 'date' | 'time'>): number | undefined {
+  const d = DATE_TEXT.exec(choice.date);
+  const t = TIME_TEXT.exec(choice.time);
+  if (!d || !t) return undefined;
+  const [y, mo, da, h, mi] = [Number(d[1]), Number(d[2]), Number(d[3]), Number(t[1]), Number(t[2])];
+  const at = new Date(y, mo - 1, da, h, mi);
+  // Date rolls 31 February over to March: such a day is not one the user picked.
+  if (at.getFullYear() !== y || at.getMonth() !== mo - 1 || at.getDate() !== da || at.getHours() !== h || at.getMinutes() !== mi) return undefined;
+  return at.getTime();
+}
+
+export type BackupTerms =
+  | { readonly ok: true; readonly threshold: number; readonly afterSlot: number; readonly opensAtMs: number }
+  | { readonly ok: false; readonly problem: BackupProblem; readonly earliestMs?: number };
+
+/**
+ * The script terms of the choice for `holders` backup holders: the slot (rounded up, so the path
+ * never opens before the time chosen) and when it opens. The date is at least 180 days after now.
+ */
+export function backupTerms(network: VaultNetwork, nowMs: number, choice: BackupChoice, holders: number): BackupTerms {
+  if (holders < 1) return { ok: false, problem: 'HOLDERS_REQUIRED' };
+  if (holders > MAX_BACKUP_KEYS) return { ok: false, problem: 'TOO_MANY_HOLDERS' };
+  if (!Number.isInteger(choice.threshold) || choice.threshold < 1 || choice.threshold > holders) return { ok: false, problem: 'BACKUP_THRESHOLD_OUT_OF_RANGE' };
+  const at = backupTimeOf(choice);
+  if (at === undefined) return { ok: false, problem: 'INVALID_TIME' };
+  const check = checkBackupTime(nowMs, at);
+  if (check.ok === false) return check.code === 'BACKUP_TOO_SOON' ? { ok: false, problem: 'BACKUP_TOO_SOON', earliestMs: check.earliestMs } : { ok: false, problem: 'INVALID_TIME' };
+  const afterSlot = backupPathSlotAt(network, at);
+  const opensAtMs = afterSlot === undefined ? undefined : backupPathOpensAtMs(network, afterSlot);
+  if (afterSlot === undefined || opensAtMs === undefined) return { ok: false, problem: 'INVALID_TIME' };
+  return { ok: true, threshold: choice.threshold, afterSlot, opensAtMs };
+}
+
 // -------------------------------------------------------------------------------------------------
 // 5. Scripts, address and vault id
 
@@ -365,6 +472,15 @@ export interface CreatedVault {
   readonly addresses: VaultAddresses;
   readonly own: OwnVaultKeys;
   readonly cosigners: readonly ReadyCosigner[];
+  /** The dated backup path, when the vault has one. */
+  readonly backup?: CreatedBackup;
+}
+
+export interface CreatedBackup {
+  readonly threshold: number;
+  readonly afterSlot: number;
+  readonly opensAtMs: number;
+  readonly holders: readonly ReadyCosigner[];
 }
 
 /**
@@ -376,14 +492,18 @@ export async function buildCreatedVault(input: {
   readonly template: Pick<TemplateChoice, 'owners' | 'threshold' | 'acknowledged'>;
   readonly own: OwnVaultKeys;
   readonly cosigners: readonly ReadyCosigner[];
+  readonly backup?: CreatedBackup;
 }): Promise<CreatedVault> {
-  const { network, template, own, cosigners } = input;
+  const { network, template, own, cosigners, backup } = input;
   if (cosigners.length + 1 !== template.owners) {
     throw new GeroVaultError('TOO_FEW_OWNERS', `The vault has ${template.owners} owners, this wallet and ${template.owners - 1} cosigners`);
   }
   const scripts = await buildVaultFromParticipants({
-    template: { kind: 'standard', threshold: template.threshold },
+    template: backup
+      ? { kind: 'backup', threshold: template.threshold, backupThreshold: backup.threshold, backupAfterSlot: backup.afterSlot }
+      : { kind: 'standard', threshold: template.threshold },
     owners: [{ roleKeys: own.roleKeys, index: own.index }, ...cosigners.map(c => ({ vaultKeys: c.vaultKeys }))],
+    ...(backup ? { backups: backup.holders.map(h => ({ vaultKeys: h.vaultKeys })) } : {}),
     acknowledged: template.acknowledged ? templateWarnings(template.owners, template.threshold) : [],
   });
   return Object.freeze({
@@ -394,13 +514,20 @@ export async function buildCreatedVault(input: {
     addresses: vaultAddresses(scripts, network),
     own,
     cosigners: Object.freeze([...cosigners]),
+    ...(backup ? { backup: Object.freeze({ ...backup, holders: Object.freeze([...backup.holders]) }) } : {}),
   });
 }
 
-/** A script as the Details layer shows it: its threshold and its key hashes, in script order. */
-export function scriptKeys(script: VaultScript): { readonly threshold: number; readonly keys: readonly string[] } {
+/** A script as the Details layer shows it: its threshold and key hashes in script order, and its backup path. */
+export function scriptKeys(script: VaultScript): {
+  readonly threshold: number;
+  readonly keys: readonly string[];
+  readonly backup?: { readonly threshold: number; readonly keys: readonly string[]; readonly afterSlot: number };
+} {
   const parsed = parseVaultScript(script.script);
-  return parsed ? { threshold: parsed.threshold, keys: parsed.owners } : { threshold: 0, keys: [] };
+  if (!parsed) return { threshold: 0, keys: [] };
+  if (parsed.kind === 'standard') return { threshold: parsed.threshold, keys: parsed.owners };
+  return { threshold: parsed.threshold, keys: parsed.owners, backup: { threshold: parsed.backupThreshold, keys: parsed.backups, afterSlot: parsed.backupAfterSlot } };
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -419,11 +546,13 @@ export type ManifestState =
 
 /** Version 1 of the vault's manifest, and this device's check of it. `revisedAt` is unix seconds. */
 export async function firstManifest(vault: CreatedVault, revisedAt: number): Promise<ManifestState> {
-  if (vault.cosigners.some(c => c.source === 'external')) return { ok: false, reason: 'EXTERNAL_COSIGNERS' };
+  const holders = vault.backup?.holders ?? [];
+  if ([...vault.cosigners, ...holders].some(c => c.source === 'external')) return { ok: false, reason: 'EXTERNAL_COSIGNERS' };
   const manifest = newManifest({
     vault: vault.scripts,
     network: vault.network,
     owners: [vault.own, ...vault.cosigners].map(p => ({ vaultKeys: p.vaultKeys })),
+    ...(holders.length > 0 ? { backupHolders: holders.map(p => ({ vaultKeys: p.vaultKeys })) } : {}),
     revisedAt,
   });
   const ack = await checkManifestBeforeAck({
@@ -569,6 +698,7 @@ export function candidateInput(vault: CreatedVault, name: string, manifest?: Vau
     participants: [
       { role: 'owner', vaultKeys: vault.own.vaultKeys, self: true },
       ...vault.cosigners.map(c => ({ role: 'owner' as const, vaultKeys: c.vaultKeys, label: c.label })),
+      ...(vault.backup?.holders ?? []).map(h => ({ role: 'backupHolder' as const, vaultKeys: h.vaultKeys, label: h.label })),
     ],
     ownIndex: vault.own.index,
     ...(manifest ? { manifest: encodeManifest(manifest) } : {}),

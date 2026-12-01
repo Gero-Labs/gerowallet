@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
-import { multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
+import { defaultBackupTime, multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
@@ -261,5 +261,97 @@ describe('verify and save', () => {
     await again.flow.goToVerify();
     expect(await again.flow.save()).toBeNull();
     expect(again.flow.saveProblem.value).toBe('STORE_UNAVAILABLE');
+  });
+});
+
+describe('a dated backup path (GV-69)', () => {
+  /** Template 2 of 3 with a backup path, this wallet unlocked, cosigners entered, on the backup step. */
+  async function onBackupStep(overrides: Partial<CreateVaultDeps> = {}) {
+    const started = start(overrides);
+    const { flow } = started;
+    flow.template.name = 'Ops treasury';
+    flow.setBackupEnabled(true);
+    expect(flow.steps.value).toEqual(['template', 'cosigners', 'backup', 'verify']);
+    flow.goToCosigners();
+    await flow.unlock('right');
+    const [first, second] = flow.drafts.value;
+    flow.updateDraft(first.id, { label: 'Dana', keys: texts[1] });
+    flow.updateDraft(second.id, { label: 'Yuval', keys: texts[2] });
+    await vi.waitFor(() => expect(flow.cosignersReady.value).toBe(true));
+    await flow.goToVerify();
+    expect(flow.step.value).toBe('backup');
+    return started;
+  }
+
+  it('goes through the backup step, builds the backup template, and saves the backup holder', async () => {
+    const { flow, walletId } = await onBackupStep();
+    expect(flow.backupReady.value).toBe(false);
+    flow.updateDraft(flow.holderDrafts.value[0].id, { label: 'Erin', keys: texts[3] });
+    await vi.waitFor(() => expect(flow.backupReady.value).toBe(true));
+    // The default date: two years after now.
+    expect(flow.backupCheck.value).toMatchObject({ ok: true, threshold: 1, opensAtMs: Math.ceil((defaultBackupTime(1_790_000_000_000) as number) / 60_000) * 60_000 });
+    await flow.goToVerify();
+    expect(flow.step.value).toBe('verify');
+    expect(flow.vault.value?.backup?.holders.map(h => h.label)).toEqual(['Erin']);
+    expect(flow.manifestState.value?.ok).toBe(true);
+    const saved = await flow.save();
+    expect(saved?.participants.filter(p => p.role === 'backupHolder').map(p => p.label)).toEqual(['Erin']);
+    expect((await vaultStore.list(walletId))[0].vaultId).toBe(flow.vault.value?.vaultId);
+  });
+
+  it('refuses a backup holder with an owner\'s keys, and a date less than 180 days away', async () => {
+    const { flow } = await onBackupStep();
+    flow.updateDraft(flow.holderDrafts.value[0].id, { label: 'Dana', keys: texts[1] });
+    await vi.waitFor(() => expect(flow.holderReadings.value[0]).toEqual({ ok: false, problem: 'SAME_AS_OWNER' }));
+    flow.updateDraft(flow.holderDrafts.value[0].id, { label: 'Dana', keys: texts[3] });
+    await vi.waitFor(() => expect(flow.holderReadings.value[0].ok).toBe(true));
+    // Named like an owner, with other keys: allowed, and said.
+    expect(flow.holderOwnerNames.value).toEqual(['Dana']);
+    flow.setBackupTime({ date: '2026-09-01', time: '12:00' });
+    expect(flow.backupCheck.value).toMatchObject({ ok: false, problem: 'BACKUP_TOO_SOON' });
+    expect(flow.backupReady.value).toBe(false);
+    await flow.goToVerify();
+    expect(flow.step.value).toBe('backup');
+  });
+
+  it('adds and removes holders, keeps the threshold within them, and goes back to the backup step from verify', async () => {
+    const { flow } = await onBackupStep();
+    flow.addHolder();
+    flow.setBackupThreshold(2);
+    expect(flow.backup.threshold).toBe(2);
+    flow.removeHolder(flow.holderDrafts.value[1].id);
+    expect(flow.holderDrafts.value).toHaveLength(1);
+    expect(flow.backup.threshold).toBe(1);
+    flow.removeHolder(flow.holderDrafts.value[0].id);
+    expect(flow.holderDrafts.value).toHaveLength(1);
+    flow.updateDraft(flow.holderDrafts.value[0].id, { label: 'Erin', keys: texts[3] });
+    await vi.waitFor(() => expect(flow.backupReady.value).toBe(true));
+    await flow.goToVerify();
+    flow.back();
+    expect(flow.step.value).toBe('backup');
+    flow.back();
+    expect(flow.step.value).toBe('cosigners');
+  });
+
+  it('fixes the choice once this wallet\'s keys exist, and takes every key by paste even when invitations answer', async () => {
+    const client = {
+      status: vi.fn(async () => ({ inviteKey: 'ab'.repeat(32) })),
+      holds: vi.fn(async () => ({ held: [], released: [] })),
+      startSetup: vi.fn(),
+    };
+    const invites = { client, auth: vi.fn(async (password: string) => ({ password })), untitledName: 'Shared vault', pollMs: 3_600_000 } as unknown as CreateVaultDeps['invites'];
+    const { flow } = start({ invites });
+    await vi.waitFor(() => expect(flow.inviteMode.value).toBe('on'));
+    flow.setBackupEnabled(true);
+    expect(flow.invitesActive.value).toBe(false);
+    flow.goToCosigners();
+    await flow.unlock('right');
+    expect(client.startSetup).not.toHaveBeenCalled();
+    expect(flow.own.value?.index).toBe(1);
+    flow.setBackupEnabled(false);
+    expect(flow.backup.enabled).toBe(true);
+    // A cosigner row reads its pasted keys, never an invitation slot.
+    flow.updateDraft(flow.drafts.value[0].id, { label: 'Dana', keys: texts[1] });
+    await vi.waitFor(() => expect(flow.readings.value[0].ok).toBe(true));
   });
 });

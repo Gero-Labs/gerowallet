@@ -12,6 +12,17 @@
           <CopyButton :value="String(vault.addresses.base)" x-small />
         </dd>
       </dl>
+      <template v-if="vault.backup">
+        <dl class="gvc-facts t-body-sm" data-test="create-vault-backup">
+          <dt>{{ $t('gerovault.detail.policy.backupPath') }}</dt>
+          <dd>{{ $t('gerovault.detail.policy.backupValue', { threshold: vault.backup.threshold, holders: vault.backup.holders.length }) }}</dd>
+          <dt>{{ $t('gerovault.create.backup.holders') }}</dt>
+          <dd>{{ vault.backup.holders.map(h => displayLabel(h.label)).join(', ') }}</dd>
+          <dt>{{ $t('gerovault.create.backup.from') }}</dt>
+          <dd>{{ formatMoment(vault.backup.opensAtMs) }}</dd>
+        </dl>
+        <GNote icon="mdi-calendar-lock-outline" role="status">{{ $t('gerovault.create.backup.ruleFixed') }}</GNote>
+      </template>
       <GNote v-if="addressActivity === 'used'" icon="mdi-alert-outline" role="status" data-test="create-address-used">
         {{ $t('gerovault.create.vault.addressUsed') }}
       </GNote>
@@ -30,6 +41,7 @@
         <div v-for="script in scriptViews" :key="script.labelKey" class="verify-step__script">
           <span class="t-label">{{ $t(script.labelKey) }}</span>
           <pre class="gvc-mono-block g-mono t-caption">{{ $t('gerovault.create.vault.scriptText', { threshold: script.threshold, keys: script.keys }) }}</pre>
+          <pre v-if="script.backup" class="gvc-mono-block g-mono t-caption">{{ $t('gerovault.create.backup.scriptText', script.backup) }}</pre>
         </div>
       </template>
     </section>
@@ -259,10 +271,18 @@ const scriptViews = computed(() => {
     { labelKey: 'gerovault.create.vault.paymentScript', script: current.scripts.payment },
     { labelKey: 'gerovault.create.vault.stakeScript', script: current.scripts.stake },
   ].map(({ labelKey, script }) => {
-    const { threshold, keys } = scriptKeys(script);
-    return { labelKey, threshold, keys: keys.map(fingerprint).join(', ') };
+    const { threshold, keys, backup } = scriptKeys(script);
+    return {
+      labelKey, threshold, keys: keys.map(fingerprint).join(', '),
+      ...(backup ? { backup: { threshold: backup.threshold, keys: backup.keys.map(fingerprint).join(', '), slot: backup.afterSlot.toLocaleString('en-US') } } : {}),
+    };
   });
 });
+
+const momentFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+function formatMoment(ms: number): string {
+  return momentFormatter.format(new Date(ms));
+}
 
 function shortAddress(address: string): string {
   return address.length > 24 ? `${address.slice(0, 14)}...${address.slice(-8)}` : address;

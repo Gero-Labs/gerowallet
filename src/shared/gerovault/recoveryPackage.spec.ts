@@ -40,6 +40,7 @@ import {
   RestoreResult,
   RestoredNativeCandidate,
   backupPathOpensAtMs,
+  backupPathSlotAt,
   exportRecoveryPackage,
   openRecoveryPackage,
   recoveryPackageStaleness,
@@ -819,6 +820,12 @@ describe('the dated backup path\'s time', () => {
   it('is the slot\'s time from each network\'s first Shelley slot, one second per slot', () => {
     expect(backupPathOpensAtMs('mainnet', 4492800)).toBe(1596059091000);
     expect(backupPathOpensAtMs('preprod', 86400)).toBe(1655769600000);
+    // The inverse rounds up, so a path never opens before the time chosen.
+    expect(backupPathSlotAt('preprod', 1859277600000)).toBe(203594400);
+    expect(backupPathSlotAt('preprod', 1859277600001)).toBe(203594401);
+    expect(backupPathOpensAtMs('preprod', backupPathSlotAt('preprod', 1859277600500) as number)).toBe(1859277601000);
+    expect(backupPathSlotAt('mainnet', 1596059091000)).toBe(4492800);
+    expect(backupPathSlotAt('preprod', 0)).toBeUndefined();
     expect(backupPathOpensAtMs('preview', 0)).toBe(1666656000000);
     // Mainnet epoch 209 starts one 432000-slot epoch later, as public indexers report.
     expect(backupPathOpensAtMs('mainnet', 4492800 + 432000)).toBe(1596491091000);

@@ -10,6 +10,12 @@
       <dd class="g-mono">{{ networkName }}</dd>
       <dt>{{ $t('gerovault.create.summary.signatures') }}</dt>
       <dd>{{ $t('gerovault.create.summary.signaturesValue', { threshold: template.threshold, owners: template.owners }) }}</dd>
+      <dt>{{ $t('gerovault.detail.policy.backupPath') }}</dt>
+      <dd data-test="create-summary-backup">
+        {{ backup.enabled
+          ? $t('gerovault.detail.policy.backupValue', { threshold: backup.threshold, holders: flow.holderDrafts.value.length })
+          : $t('gerovault.create.backup.none') }}
+      </dd>
       <template v-if="details">
         <dt>{{ $t('gerovault.create.own.index') }}</dt>
         <dd class="g-mono" data-test="create-summary-index">{{ own ? own.index : '-' }}</dd>
@@ -26,7 +32,7 @@ import { displayLabel } from '@/shared/gerovault';
 import type { CreateVaultFlow } from './useCreateVault';
 
 const props = defineProps<{ flow: CreateVaultFlow; networkName: string; details: boolean }>();
-const { template, own } = props.flow;
+const { template, own, backup } = props.flow;
 
 const name = computed(() => template.name.trim());
 

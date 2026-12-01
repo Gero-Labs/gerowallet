@@ -8,7 +8,7 @@
         <h1 class="t-title">{{ $t('gerovault.createVault') }}</h1>
       </div>
       <div v-if="flow && !walletChanged" class="gerovault-create__tools">
-        <CreateSteps :step="flow.step.value" :saved="flow.saved.value !== null" />
+        <CreateSteps :step="flow.step.value" :saved="flow.saved.value !== null" :steps="flow.steps.value" />
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
       </div>
     </header>
@@ -45,6 +45,12 @@
             <GNote v-if="flow.inviteProblem.value && flow.inviteProblem.value.n === undefined && !flow.unlockProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
               {{ inviteProblemLine ? $t(inviteProblemLine.key, inviteProblemLine.params ?? {}) : '' }}
             </GNote>
+            <GNote v-if="flow.buildProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
+              {{ $t('gerovault.create.buildProblem', { code: flow.buildProblem.value }) }}
+            </GNote>
+          </template>
+          <template v-else-if="flow.step.value === 'backup'">
+            <BackupStep :flow="flow" :details="detailsVisible" />
             <GNote v-if="flow.buildProblem.value" tone="error" icon="mdi-alert-circle-outline" role="alert">
               {{ $t('gerovault.create.buildProblem', { code: flow.buildProblem.value }) }}
             </GNote>
@@ -88,6 +94,16 @@
         >
           {{ $t('common.continue') }}
         </GButton>
+        <GButton
+          v-else-if="flow.step.value === 'backup'"
+          tier="primary"
+          :disabled="!flow.backupReady.value"
+          :loading="flow.building.value"
+          data-test="create-continue"
+          @click="flow.goToVerify()"
+        >
+          {{ $t('common.continue') }}
+        </GButton>
         <GButton v-else-if="flow.saved.value" tier="primary" :to="vaultRoute" data-test="create-open">
           {{ $t('gerovault.create.openVault') }}
         </GButton>
@@ -113,6 +129,7 @@ import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { vaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
 import { GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import BackupStep from '@/modules/gerovault/create/BackupStep.vue';
 import CosignerCard from '@/modules/gerovault/create/CosignerCard.vue';
 import CreateSteps from '@/modules/gerovault/create/CreateSteps.vue';
 import OwnKeysCard from '@/modules/gerovault/create/OwnKeysCard.vue';
