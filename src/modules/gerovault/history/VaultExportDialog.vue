@@ -163,7 +163,10 @@ function close(): void {
 .vault-export__formats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--g-s-2); }
 .vault-export__format { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--g-s-3); border-radius: var(--g-r-control); border: 1px solid var(--g-hairline-2); background: transparent; text-align: left; cursor: pointer; }
 .vault-export__format--on { border-color: var(--g-accent); }
-.vault-export__options { display: flex; flex-direction: column; padding: var(--g-s-2) var(--g-s-4); }
+.vault-export__options { display: flex; flex-direction: column; padding: var(--g-s-1) var(--g-s-4); }
+/* Seen on preprod: the three options ran together. Each gets room and a hairline between. */
+.vault-export__options > * { padding: var(--g-s-2) 0; }
+.vault-export__options > * + * { border-top: 1px solid var(--g-hairline-1); }
 .vault-export__opt { display: flex; flex-direction: column; gap: 2px; }
 .vault-export__summary { display: flex; flex-direction: column; gap: var(--g-s-3); padding: var(--g-s-4); }
 .vault-export__stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--g-s-3); }
