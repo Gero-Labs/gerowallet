@@ -59,6 +59,19 @@ export function catchUpProgressText(rawSent: unknown, rawTotal: unknown): string
   return `Syncing wallet data...\n${Math.min(sent, total)}/${total} transactions`;
 }
 
+// Run immediately while idle. A failed delivery must release the following one.
+function createSerialQueue() {
+  let pending: Promise<void> | undefined;
+  return (task: () => void | Promise<void>): Promise<void> | undefined => {
+    const result = pending ? pending.then(task) : task();
+    if (!result) return undefined;
+    const done = result.catch(error => debugLog('Wallet frame failed', error));
+    pending = done;
+    void done.then(() => { if (pending === done) pending = undefined; });
+    return done;
+  };
+}
+
 // Relay message types routed to the cross-device signing bridge. The first six are
 // the CrossDeviceMessageType wire messages (src/services/crossDevice/protocol.ts);
 // WAKE_PENDING is a relay CONTROL frame (unsigned, not a CrossDeviceMessage) that the
@@ -116,6 +129,7 @@ class WebSocketService {
   private syncCheckTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempt: number = 0;
   private tipCache = new FIFOCache(10);
+  private readonly cardanoWrites = createSerialQueue();
   private intentionallyClosed = false;
   private syncResolve: (() => void) | null = null;
   private catchingUp = false;
@@ -275,29 +289,21 @@ class WebSocketService {
       this.startSyncCheck();
     };
 
-    this.ws.binaryType = 'arraybuffer';
-    this.ws.onmessage = async (event: MessageEvent) => {
+    const socket = this.ws;
+    const cardanoFrames = createSerialQueue();
+    const deliver = (raw: string) => { if (this.ws === socket) this.handleMessage(raw); };
+    const receive = (event: MessageEvent) => {
       if (event.data instanceof ArrayBuffer) {
-        // Gzip-compressed binary frame — decompress
-        const ds = new DecompressionStream('gzip');
-        const writer = ds.writable.getWriter();
-        writer.write(new Uint8Array(event.data));
-        writer.close();
-        const reader = ds.readable.getReader();
-        const chunks: Uint8Array[] = [];
-        let done = false;
-        while (!done) {
-          const result = await reader.read();
-          if (result.value) chunks.push(result.value);
-          done = result.done;
-        }
-        const decoded = new TextDecoder().decode(
-          chunks.length === 1 ? chunks[0] : await new Blob(chunks as unknown as BlobPart[]).arrayBuffer().then(b => new Uint8Array(b))
-        );
-        this.handleMessage(decoded);
-      } else {
-        this.handleMessage(event.data);
+        const compressed = new Response(event.data).body!;
+        return new Response(compressed.pipeThrough(new DecompressionStream('gzip'))).text().then(deliver);
       }
+      return deliver(event.data);
+    };
+    socket.binaryType = 'arraybuffer';
+    socket.onmessage = (event: MessageEvent) => {
+      // A short rollback frame can arrive while a compressed certification is still decoding.
+      if (this.chain === 'CARDANO') return cardanoFrames(() => receive(event));
+      return receive(event);
     };
 
     this.ws.onclose = (event: CloseEvent) => {
@@ -318,6 +324,13 @@ class WebSocketService {
     this.ws.onerror = (event: Event) => {
       debugLog('WebSocket error:', event);
     };
+  }
+
+  private applyWalletFrame(handler: WsHandlers['onSync'], frame: WsSyncMessage): Promise<void> | undefined {
+    if (!handler) return undefined;
+    if (this.chain !== 'CARDANO') return handler(frame);
+    const session = this.handlers;
+    return this.cardanoWrites(() => this.handlers === session ? handler(frame) : undefined);
   }
 
   private handleMessage(raw: string): void {
@@ -383,7 +396,7 @@ class WebSocketService {
             if (data.block?.height) {
               this.lastSyncedBlock = data.block.height;
             }
-            const applied = this.handlers.onSync?.(data);
+            const applied = this.applyWalletFrame(this.handlers.onSync, data);
             // A realtime block, or one batch of a reconnect gap, is not the
             // answer: gero-sync sends the rest of the gap after it.
             if (this.answersSubscribe(data)) this.clearSyncPendingWhenApplied(applied, token);
@@ -435,7 +448,7 @@ class WebSocketService {
           } else {
             this.lastSyncedBlock = block?.height || (data['blockHeight'] as number) || 0;
           }
-          this.clearSyncPendingWhenApplied(this.handlers.onSync?.(combinedPayload), token);
+          this.clearSyncPendingWhenApplied(this.applyWalletFrame(this.handlers.onSync, combinedPayload), token);
           this.pendingTxBatches = [];
 
           this.catchingUp = false;
@@ -444,10 +457,22 @@ class WebSocketService {
           break;
         }
 
-        case 'ROLLBACK':
+        case 'ROLLBACK': {
           debugLog(`⚠️ ROLLBACK to slot ${data['rollbackToSlot']}`);
-          this.handlers.onRollback?.(data);
+          const slot = data['rollbackToSlot'];
+          if (this.chain === 'CARDANO' && typeof slot === 'number' && Number.isSafeInteger(slot) && slot >= 0) {
+            this.tipCache.flush();
+            this.pendingTxBatches = [];
+            this.catchingUp = false;
+            this.applyWalletFrame(this.handlers.onRollback, data);
+            // ROLLBACK carries a chain point. SUBSCRIBE also refreshes the wallet's UTxOs and balance.
+            const height = data['rollbackToHeight'];
+            this.resubscribe(typeof height === 'number' && Number.isSafeInteger(height) && height >= 0 ? height : 0);
+          } else {
+            this.handlers.onRollback?.(data);
+          }
           break;
+        }
 
         case 'SYNC_CHECK_OK':
           debugLog('✅ SYNC_CHECK: caught up');
@@ -460,7 +485,7 @@ class WebSocketService {
           // overwrites it and setSync's `type === 'SYNC'` guard rejects the message.
           // Midnight must also validate/record a blockless successful check.
           if (this.chain === 'MIDNIGHT' || data['utxos'] || data['addresses'] || data['account'] || data['block']) {
-            const applied = this.handlers.onSync?.({ ...data, type: 'SYNC' } as WsSyncMessage);
+            const applied = this.applyWalletFrame(this.handlers.onSync, { ...data, type: 'SYNC' } as WsSyncMessage);
             // "Caught up" answers the SUBSCRIBE: the local list IS the chain's.
             // A keep-alive reply does not, even one to a SYNC_CHECK sent after it.
             if (this.answersSubscribe(data)) this.clearSyncPendingWhenApplied(applied, token);
@@ -712,7 +737,7 @@ class WebSocketService {
               block: lastBatch.block,
             };
             debugLog(`📤 Timeout flush: processing ${allTransactions.length} transactions`);
-            this.clearSyncPendingWhenApplied(this.handlers.onSync?.(combinedPayload), this.syncPendingToken);
+            this.clearSyncPendingWhenApplied(this.applyWalletFrame(this.handlers.onSync, combinedPayload), this.syncPendingToken);
             this.pendingTxBatches = [];
           } else {
             LoadingState.setSyncPending(false, this.syncPendingToken);
