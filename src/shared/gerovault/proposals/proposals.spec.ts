@@ -35,6 +35,7 @@ import {
   openSubmitted,
   openWrap,
   plaintextHash,
+  SUBMITTED_GRACE_MS,
   proposalState,
   recipientSetHash,
   rejectFrameOf,
@@ -468,6 +469,19 @@ describe('lifecycle', () => {
     expect(state({ signatures: 1, chain: { confirmed: true, inputsUnspent: false } })).toBe('confirmed');
     // Submitted and not seen yet: its own inputs are spent, which is not stale.
     expect(state({ signatures: 2, submitted: true, chain: { confirmed: false, inputsUnspent: false } })).toBe('submitted');
+  });
+
+  it('does not call a just-spent proposal stale while the provider has not served its transaction yet', () => {
+    const spent = { confirmed: false, inputsUnspent: false };
+    // Its own change is already at the vault: what spent the inputs is this transaction.
+    expect(state({ signatures: 2, chain: { ...spent, outputSeen: true } })).toBe('submitted');
+    // This device watched the inputs go spent a moment ago: wait for the lookup, for the grace only.
+    expect(state({ signatures: 2, chain: { ...spent, spentForMs: 60_000 } })).toBe('submitted');
+    expect(state({ signatures: 2, chain: { ...spent, spentForMs: SUBMITTED_GRACE_MS } })).toBe('stale');
+    // Seen spent with no watched change (already spent when the page opened): stale at once.
+    expect(state({ signatures: 2, chain: spent })).toBe('stale');
+    // Never past the validity bound.
+    expect(state({ nowMs: 2_000_000, signatures: 2, chain: { ...spent, outputSeen: true } })).toBe('stale');
   });
 
   it('shows a cancel, which never undoes a transaction that went through', () => {

@@ -16,7 +16,7 @@ import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
 import { notifyInboxStore, type NotifyInboxItem } from '@/stores/notifyInboxStore';
 import { useProposalClient, type ProposalListing, type ProposalView, type RoomView } from './proposalClient';
-import { proposalRow, rowSummary, summarySlot, type ProposalRow, type RowSummary, type VaultChainFacts } from './proposalModel';
+import { proposalRow, rowSummary, summarySlot, type ProposalRow, type RowSummary, type VaultChainFacts, trackSpentInputs } from './proposalModel';
 
 /** How often an open inbox pulls its room without a push, and while one of its own uploads is still going. */
 export const PROPOSAL_POLL_MS = 60_000;
@@ -72,9 +72,22 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   const nowMs = ref(now());
 
   const room = computed<RoomView | undefined>(() => listing.value?.room);
+  /**
+   * When this page saw a proposal's inputs go from all unspent to spent, by transaction id. Only a
+   * change watched here counts: a proposal already spent when the page opened is judged at once.
+   */
+  const seenUnspent = new Set<string>();
+  const spentSince = shallowRef<ReadonlyMap<string, number>>(new Map());
+  watch([() => options.utxos.value, () => options.utxosKnown.value, () => listing.value], () => {
+    if (!options.utxosKnown.value || !listing.value) return;
+    const refs = new Set(options.utxos.value.map(([input]) => `${String(input.txId)}#${input.index}`));
+    const next = trackSpentInputs(listing.value.proposals, refs, seenUnspent, spentSince.value, now());
+    if (next) spentSince.value = next;
+  });
   const chain = computed<VaultChainFacts>(() => ({
     ...(options.utxosKnown.value ? { utxoRefs: new Set(options.utxos.value.map(([input]) => `${String(input.txId)}#${input.index}`)) } : {}),
     ...(confirmed.value ? { confirmed: confirmed.value } : {}),
+    ...(spentSince.value.size > 0 ? { spentSince: spentSince.value, nowMs: nowMs.value } : {}),
   }));
   const rows = computed<ProposalRow[]>(() => {
     const ctx = context.value;

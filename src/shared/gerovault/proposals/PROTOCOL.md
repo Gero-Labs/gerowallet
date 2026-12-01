@@ -209,7 +209,10 @@ nonces per proposal (the sum of every type's limit) and takes nothing beyond tha
 `collecting` (fewer than `threshold` valid witnesses) → `ready` → `submitted` (this device
 submitted, or a `submitted` frame and the transaction is not yet seen) → `confirmed` (seen on chain).
 Side exits: `expired` (now past `expiresAt`), `stale` (an input is no longer in the vault's UTxO
-set and the transaction is not on chain), `cancelled`, `conflict`. Signatures are bound to the body
+set and the transaction is not on chain), `cancelled`, `conflict`. A device does not call a proposal
+`stale` while the vault's UTxO set holds an output of its own transaction, nor for the submitted
+grace after it watched the inputs go spent: providers report the spend before the transaction, and
+the proposal is shown `submitted` until the lookup confirms it or the grace ends. Signatures are bound to the body
 (`txId`); a rebuilt spend is a new proposal.
 
 ### 4.7 `announce` (any owner → all; GV-93)
