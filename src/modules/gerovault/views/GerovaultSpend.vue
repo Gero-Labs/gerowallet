@@ -977,6 +977,10 @@ watch(() => route.query['stake'], () => { prefillStakeMemo(); });
   white-space: nowrap;
 }
 @media (max-width: 600px) {
+  /* One column at side-panel width: the summary follows the form, full width. */
+  .gerovault-spend__summary {
+    flex-basis: 100%;
+  }
   .gerovault-spend__asset {
     grid-template-columns: minmax(0, 1fr) auto;
   }

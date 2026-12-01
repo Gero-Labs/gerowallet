@@ -297,6 +297,12 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
 .recipient-field__match { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--g-s-3); align-items: center; padding: var(--g-s-2); border: 0; border-radius: var(--g-r-control); background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .recipient-field__match:hover, .recipient-field__match:focus-visible { background: var(--g-hairline-1); }
 .recipient-field__match-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* At side-panel width the field keeps its whole width for the text: Contacts and Paste fold to icons. */
+@media (max-width: 480px) {
+  .recipient-field__action { padding: var(--g-s-1); }
+  .recipient-field__chosen { padding: var(--g-s-3); }
+  .recipient-field__match { grid-template-columns: 24px minmax(0, 1fr); gap: var(--g-s-2); }
+}
 /* An avatar is a control-sized mark: a solid fill. */
 .recipient-field__avatar { width: 28px; height: 28px; border-radius: var(--g-r-pill); display: grid; place-items: center; background: var(--g-raised); border: 1px solid var(--g-hairline-2); color: var(--g-text-1); font-weight: 600; }
 </style>
