@@ -45,6 +45,7 @@
                 <span class="asset-picker__text">
                   <span class="t-body-sm asset-picker__strong asset-picker__ellipsis">{{ displayLabel(row.ticker || row.name) }} · {{ displayLabel(row.name) }}</span>
                   <span class="t-caption asset-picker__muted">{{ row.added ? $t('gerovault.picker.added') : $t('gerovault.picker.inVault', { amount: quantityText(row) }) }}</span>
+                  <span v-if="busy.get(row.unit)" class="t-caption asset-picker__busy" data-test="asset-picker-busy">{{ $t('gerovault.picker.busy', { name: busy.get(row.unit) }) }}</span>
                 </span>
                 <StateChip v-if="!row.verified" tone="warning">{{ $t('gerovault.assets.unverified') }}</StateChip>
               </span>
@@ -80,6 +81,7 @@
                 <span class="t-caption asset-picker__muted">
                   {{ addedHere.has(nft.unit) ? $t('gerovault.picker.added') : takenElsewhere.has(nft.unit) ? $t('gerovault.picker.elsewhere', { n: takenElsewhere.get(nft.unit) }) : selected.has(nft.unit) ? $t('gerovault.picker.selected') : '' }}
                 </span>
+                <span v-if="busy.get(nft.unit)" class="t-caption asset-picker__busy" data-test="asset-picker-busy">{{ $t('gerovault.picker.busy', { name: busy.get(nft.unit) }) }}</span>
               </button>
             </li>
           </ul>
@@ -87,6 +89,7 @@
         </div>
       </template>
 
+      <GNote v-if="selectedBusy" role="status" data-test="asset-picker-busy-note">{{ $t('gerovault.picker.busyNote') }}</GNote>
       <div class="asset-picker__footer">
         <span class="t-body-sm asset-picker__muted" data-test="asset-picker-count">{{ $t('gerovault.picker.count', { count: selected.size }) }}</span>
         <span class="asset-picker__actions">
@@ -102,6 +105,7 @@
 import { computed, ref } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import GNote from '@/shared/components/GNote.vue';
 import { displayLabel } from '@/shared/gerovault';
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
@@ -122,8 +126,10 @@ const props = withDefaults(defineProps<{
   added: ReadonlySet<string>;
   /** NFTs already on another payment of this proposal, with that payment's number. */
   elsewhere?: ReadonlyMap<string, number>;
+  /** Assets another open proposal already spends a coin of, with that proposal's label. */
+  busy?: ReadonlyMap<string, string>;
   fiat: FiatFormat;
-}>(), { elsewhere: () => new Map() });
+}>(), { elsewhere: () => new Map(), busy: () => new Map() });
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'add', units: string[]): void }>();
 
@@ -144,6 +150,8 @@ const shownCollections = computed(() => {
     .map(c => (c.policyId.includes(q) || (c.name ?? '').toLowerCase().includes(q) ? c : { ...c, items: c.items.filter(i => i.name.toLowerCase().includes(q)) }))
     .filter(c => c.items.length > 0);
 });
+
+const selectedBusy = computed(() => [...selected.value].some(unit => props.busy.has(unit)));
 
 function toggle(unit: string): void {
   const next = new Set(selected.value);
@@ -187,5 +195,6 @@ const toneClass = (tone: 'up' | 'down' | 'flat') => (tone === 'up' ? 'delta-up' 
 .asset-picker__actions { display: inline-flex; gap: var(--g-s-2); }
 .asset-picker__strong { color: var(--g-text-1); }
 .asset-picker__muted { color: var(--g-text-3); }
+.asset-picker__busy { color: var(--g-warning); }
 .asset-picker__ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

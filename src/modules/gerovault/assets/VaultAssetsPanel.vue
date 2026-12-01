@@ -82,18 +82,21 @@
                 <span class="vault-assets__asset-text">
                   <span class="t-body vault-assets__strong vault-assets__ellipsis">{{ displayLabel(row.name) }}</span>
                   <span class="t-caption vault-assets__muted vault-assets__ellipsis">{{ displayLabel(row.ticker || row.name) }}</span>
+                  <!-- Under the name, never beside it: the name keeps its width on a narrow panel. -->
+                  <StateChip v-if="!row.verified && !row.isNative" tone="warning" class="vault-assets__chip" data-test="vault-assets-unverified">{{ $t('gerovault.assets.unverified') }}</StateChip>
                   <span v-if="detailsVisible && !row.isNative" class="t-caption g-mono vault-assets__policy">{{ row.unit }}</span>
                 </span>
-                <StateChip v-if="!row.verified && !row.isNative" tone="warning" data-test="vault-assets-unverified">{{ $t('gerovault.assets.unverified') }}</StateChip>
               </span>
               <span role="cell" class="t-body-sm g-num vault-assets__end">{{ hide ? HIDDEN : priceText(row, fiat) }}</span>
               <span role="cell" class="t-body-sm g-num vault-assets__end" :class="toneClass(changeText(row).tone)">{{ changeText(row).text }}</span>
               <span role="cell" class="vault-assets__cell">
                 <span class="t-body-sm g-num vault-assets__strong">{{ hide ? HIDDEN : quantityText(row) }}</span>
                 <span v-if="row.decimalsUnknown" class="t-caption vault-assets__muted">{{ $t('gerovault.assets.rawUnits') }}</span>
+                <!-- On a narrow panel the value column folds in here. -->
+                <span class="t-caption g-num vault-assets__muted vault-assets__narrow-only">{{ hide ? HIDDEN : row.price ? moneyText(row.value, fiat) : totals.priced ? $t('gerovault.assets.notCounted') : '' }}</span>
               </span>
               <span role="cell" class="vault-assets__cell">
-                <span class="t-body-sm g-num vault-assets__strong">{{ hide ? HIDDEN : row.price ? moneyText(row.value, fiat) : $t('gerovault.assets.notCounted') }}</span>
+                <span class="t-body-sm g-num vault-assets__strong">{{ hide ? HIDDEN : row.price ? moneyText(row.value, fiat) : totals.priced ? $t('gerovault.assets.notCounted') : '—' }}</span>
                 <span v-if="!hide && row.price && !row.isNative && row.priceAda" class="t-caption g-num vault-assets__muted">{{ $t('gerovault.assets.aboutAda', { amount: formatTokenQuantity((row.balance ?? 0) * row.priceAda, 0) }) }}</span>
               </span>
             </div>
@@ -225,7 +228,8 @@ const toneClass = (tone: 'up' | 'down' | 'flat') => (tone === 'up' ? 'delta-up' 
 .vault-assets__asset { display: flex; align-items: center; gap: var(--g-s-3); min-width: 0; }
 .vault-assets__asset-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .vault-assets__end { text-align: right; }
-.vault-assets__cell { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.vault-assets__cell { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; min-width: 0; }
+.vault-assets__chip { align-self: flex-start; }
 .vault-assets__policy { color: var(--g-text-3); overflow-wrap: anywhere; }
 .vault-assets__empty { display: flex; flex-direction: column; align-items: center; gap: var(--g-s-1); text-align: center; padding: var(--g-s-4) 0 var(--g-s-2); }
 .vault-assets__collection { display: flex; flex-direction: column; gap: var(--g-s-2); padding-bottom: var(--g-s-4); border-bottom: 1px solid var(--g-hairline-1); }
@@ -240,5 +244,12 @@ const toneClass = (tone: 'up' | 'down' | 'flat') => (tone === 'up' ? 'delta-up' 
   .vault-assets__row > :nth-child(2), .vault-assets__row > :nth-child(3) { display: none; }
   .vault-assets__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .vault-assets__card { padding: var(--g-s-4); }
+}
+/* Side-panel width: the asset and its holdings, the value folded under the quantity. */
+.vault-assets__narrow-only { display: none; }
+@media (max-width: 480px) {
+  .vault-assets__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .vault-assets__row > :nth-child(5) { display: none; }
+  .vault-assets__narrow-only { display: block; }
 }
 </style>

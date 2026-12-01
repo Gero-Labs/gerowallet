@@ -88,6 +88,8 @@ describe('the Assets tab', () => {
     const wrapper = mountPanel();
     expect(wrapper.get('[data-test="vault-assets-total"]').text()).toBe('—');
     expect(wrapper.find('[data-test="vault-assets-prices-down"]').exists()).toBe(true);
+    // No row says "Not counted" when nothing could be priced: the value is unknown, not left out.
+    expect(wrapper.text()).not.toContain('gerovault.assets.notCounted');
   });
 
   it('says the vault takes tokens and NFTs when it holds only ADA', () => {

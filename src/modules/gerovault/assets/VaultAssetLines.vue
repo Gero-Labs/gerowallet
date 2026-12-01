@@ -136,7 +136,7 @@ const worthUsd = computed(() => {
 .vault-asset-lines--compact .vault-asset-lines__line { gap: var(--g-s-2); }
 .vault-asset-lines__name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .vault-asset-lines__tags { display: inline-flex; align-items: center; gap: var(--g-s-2); flex-wrap: wrap; }
-.vault-asset-lines__amount { display: flex; flex-direction: column; align-items: flex-end; text-align: right; color: var(--g-text-1); }
+.vault-asset-lines__amount { display: flex; flex-direction: column; align-items: flex-end; text-align: right; color: var(--g-text-1); max-width: 11rem; }
 .vault-asset-lines__strong { color: var(--g-text-1); }
 .vault-asset-lines__muted { color: var(--g-text-3); }
 .vault-asset-lines__ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

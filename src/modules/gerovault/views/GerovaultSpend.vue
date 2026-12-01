@@ -27,7 +27,13 @@
             <span class="t-label">{{ $t('gerovault.spend.balance') }}</span>
             <ErrorState v-if="utxoError" :message="$t('gerovault.spend.error.utxos')" retryable @retry="loadUtxos()" />
             <template v-else-if="utxos">
-              <VaultValue :value="balance" :details="detailsVisible" />
+              <VaultValue v-if="detailsVisible" :value="balance" details />
+              <template v-else>
+                <span class="t-body g-num gerovault-spend__strong" data-test="spend-balance-ada">{{ $t('gerovault.spend.ada', { amount: adaText(balance.lovelace) }) }}</span>
+                <span v-if="assetCount > 0" class="t-caption gerovault-spend__muted" data-test="spend-balance-assets">
+                  {{ $t('gerovault.send.balanceAssets', { tokens: pickerTokens.length, nfts: holdings?.nftCount ?? 0 }) }}
+                </span>
+              </template>
               <p class="t-caption gerovault-spend__hint">{{ $t('gerovault.spend.balanceNote') }}</p>
             </template>
             <v-progress-linear v-else indeterminate color="primary" :aria-label="$t('gerovault.spend.loading')" />
@@ -80,6 +86,9 @@
                         {{ assetOf(token.unit).nft ? $t('gerovault.assets.nft') : $t('gerovault.picker.inVault', { amount: heldText(token) }) }}
                         <template v-if="token.base"> · {{ $t('gerovault.send.baseUnits') }}</template>
                       </span>
+                      <span v-if="busyAssets.get(token.unit)" class="t-caption gerovault-spend__busy" data-test="recipient-asset-busy">
+                        {{ $t('gerovault.picker.busy', { name: busyAssets.get(token.unit) }) }}
+                      </span>
                     </span>
                   </span>
                   <span v-if="assetOf(token.unit).nft" class="t-body-sm g-num gerovault-spend__fixed" data-test="recipient-asset-fixed">1</span>
@@ -131,7 +140,8 @@
           <h2 class="t-label">{{ $t('gerovault.send.summary.title') }}</h2>
           <div class="gerovault-spend__summary-row">
             <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.leaves') }}</span>
-            <VaultAssetLines :value="summary.leaves" compact :ada-note="summary.minAdaPending ? $t('gerovault.send.summary.plusMin') : ''" />
+            <VaultAssetLines v-if="summary.leaves.lovelace > 0n || summary.leaves.tokens.length > 0 || summary.minAdaPending" :value="summary.leaves" compact :ada-note="summary.minAdaPending ? $t('gerovault.send.summary.plusMin') : ''" />
+            <span v-else class="t-body-sm gerovault-spend__muted" data-test="spend-summary-empty">{{ $t('gerovault.send.summary.empty') }}</span>
           </div>
           <div v-if="summary.worthUsd !== null" class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
             <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.worth') }}</span>
@@ -139,7 +149,22 @@
           </div>
           <div class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
             <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.fee') }}</span>
-            <span class="t-body-sm gerovault-spend__strong">{{ $t('gerovault.send.summary.feeLater') }}</span>
+            <span class="t-body-sm g-num gerovault-spend__strong" data-test="spend-summary-fee">
+              {{ trial.status === 'ok' ? $t('gerovault.spend.ada', { amount: adaText(trial.fee) }) : $t('gerovault.send.summary.feeLater') }}
+            </span>
+          </div>
+          <!-- How much of one transaction the proposal uses, measured on a trial build as it will be
+               submitted: every owner's witness and the change included. -->
+          <div class="gerovault-spend__summary-row" data-test="spend-size">
+            <div class="gerovault-spend__summary-row--inline gerovault-spend__size-head">
+              <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.size.title') }}</span>
+              <span class="t-caption g-num" :class="sizeWarn || trial.status === 'too_big' ? 'gerovault-spend__busy' : 'gerovault-spend__muted'" data-test="spend-size-text">{{ sizeText }}</span>
+            </div>
+            <div class="gerovault-spend__meter" role="img" :aria-label="sizeText">
+              <i :style="{ width: `${sizePercent}%` }" :class="{ 'gerovault-spend__meter--warn': sizeWarn || trial.status === 'too_big' }"></i>
+            </div>
+            <GNote v-if="trial.status === 'too_big'" role="status" data-test="spend-size-too-big">{{ $t('gerovault.send.size.tooBig') }}</GNote>
+            <span v-else-if="sizeWarn" class="t-caption gerovault-spend__busy" data-test="spend-size-close">{{ $t('gerovault.send.size.close') }}</span>
           </div>
           <div class="gerovault-spend__summary-row gerovault-spend__summary-row--inline">
             <span class="t-body-sm gerovault-spend__muted">{{ $t('gerovault.send.summary.stays') }}</span>
@@ -156,6 +181,7 @@
           :collections="holdings?.nfts ?? []"
           :added="pickerAdded"
           :elsewhere="pickerElsewhere"
+          :busy="busyAssets"
           :fiat="fiat"
           @close="pickerFor = null"
           @add="addAssets(pickerRecipient, $event)"
@@ -231,7 +257,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute, useRouter } from 'vue-router';
 import { Cardano } from '@cardano-sdk/core';
@@ -254,11 +280,14 @@ import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_
 import { useProposalClient, type ProposalView } from '@/modules/gerovault/proposals/proposalClient';
 import { movesNothing, proposalLabel, sharingInputs } from '@/modules/gerovault/proposals/revokeModel';
 import { proposalErrorText, summarySlot } from '@/modules/gerovault/proposals/proposalModel';
-import { buildVaultSpend, parseAdaAmount, readRecipientAddress, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
+import { InputSelectionFailure } from '@cardano-sdk/input-selection';
+import { SPEND_SIZE_WARN_SHARE, buildVaultSpend, parseAdaAmount, readRecipientAddress, spendSizeShare, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
 import { baseUnitsToDecimalString, decimalToBaseUnits, exceedsDecimals } from '@/shared/utils/amount';
 import { summarizeVaultUtxos } from '@/modules/gerovault/detail/balance';
 import { useVaultHoldings } from '@/modules/gerovault/assets/useVaultHoldings';
 import { isVaultNft } from '@/modules/gerovault/assets/vaultHoldings';
+import { assetsInOpenProposals } from '@/modules/gerovault/assets/openProposalAssets';
+import { useVaultProposals } from '@/modules/gerovault/proposals/useVaultProposals';
 import { exactQuantityText, moneyText, type FiatFormat } from '@/modules/gerovault/assets/assetDisplay';
 import VaultAssetIcon from '@/modules/gerovault/assets/VaultAssetIcon.vue';
 import VaultAssetLines from '@/modules/gerovault/assets/VaultAssetLines.vue';
@@ -346,6 +375,17 @@ function assetOf(unit: string): AssetInfo {
 }
 const decimalsOf = (token: TokenDraft) => (token.base ? 0 : token.decimals);
 const heldText = (token: TokenDraft) => exactQuantityText(assetOf(token.unit).held, decimalsOf(token));
+
+// Assets another open proposal already spends a coin of (GV-100): allowed, and said, since whichever
+// proposal is submitted first spends the coin and the other goes stale.
+const openProposals = useVaultProposals({
+  walletId: computed(() => walletId.value ?? undefined),
+  record: computed(() => ready.value?.record),
+  utxos: computed(() => utxos.value ?? []),
+  utxosKnown: computed(() => utxos.value !== null),
+  timers: false,
+});
+const busyAssets = computed(() => assetsInOpenProposals(openProposals.rows.value, utxos.value ?? []));
 
 // Recipients (GV-99): contacts, the owner's other vaults, $handles and pasted addresses.
 const contacts = computed(() => (walletStore.contacts ?? {}) as Readonly<Record<string, ContactRecord>>);
@@ -497,8 +537,61 @@ async function loadUtxos(): Promise<void> {
   }
 }
 
-/** The typed form as recipients, with an error under each field that does not read. */
-function readForm(): SpendRecipient[] | null {
+/**
+ * The trial build behind the size meter (GV-100): the form as it stands, built as Review would build
+ * it, a moment after the last change. Nothing is kept from it: Review builds again.
+ */
+type Trial = { readonly status: 'idle' } | { readonly status: 'ok'; readonly share: number; readonly fee: bigint } | { readonly status: 'too_big' };
+const trial = shallowRef<Trial>({ status: 'idle' });
+const TRIAL_DELAY_MS = 700;
+let trialTimer: ReturnType<typeof setTimeout> | undefined;
+let trialRun = 0;
+const sizePercent = computed(() => (trial.value.status === 'ok' ? Math.min(100, Math.round(trial.value.share * 100)) : trial.value.status === 'too_big' ? 100 : 0));
+const sizeWarn = computed(() => trial.value.status === 'ok' && trial.value.share >= SPEND_SIZE_WARN_SHARE);
+const sizeText = computed(() => (trial.value.status === 'ok'
+  ? t('gerovault.send.size.share', { percent: sizePercent.value })
+  : trial.value.status === 'too_big' ? t('gerovault.send.size.over') : '—'));
+
+async function measure(): Promise<void> {
+  const current = ready.value;
+  const params = protocolParameters.value;
+  const slot = currentSlot.value;
+  const read = current && params && slot !== null && utxos.value && phase.value === 'form' ? readForm(false) : null;
+  if (!current || !params || slot === null || !utxos.value || !read) {
+    trial.value = { status: 'idle' };
+    return;
+  }
+  const mine = ++trialRun;
+  try {
+    const built = await buildVaultSpend({ context: current.context, utxos: utxos.value, recipients: read, protocolParameters: params, currentSlot: slot });
+    if (mine === trialRun) trial.value = { status: 'ok', share: spendSizeShare(built, params), fee: built.fee };
+  } catch (error) {
+    if (mine !== trialRun) return;
+    // Coin selection gives up when the inputs it needs no longer fit one transaction; a fee above the
+    // native bound is the same limit reached the other way.
+    const tooBig = error instanceof VaultSpendError
+      && ((error.code === 'INSUFFICIENT_FUNDS' && error.detail === InputSelectionFailure.MaximumInputCountExceeded) || error.code === 'FEE_TOO_HIGH');
+    trial.value = tooBig ? { status: 'too_big' } : { status: 'idle' };
+  }
+}
+
+watch(
+  () => [
+    recipients.map(r => [r.address, r.ada, r.tokens.map(token => [token.unit, token.quantity, token.decimals, token.base])]),
+    utxos.value,
+    protocolParameters.value,
+    currentSlot.value,
+  ],
+  () => {
+    if (trialTimer) clearTimeout(trialTimer);
+    trialTimer = setTimeout(() => { void measure(); }, TRIAL_DELAY_MS);
+  },
+  { deep: true },
+);
+onBeforeUnmount(() => { if (trialTimer) clearTimeout(trialTimer); });
+
+/** The typed form as recipients, with an error under each field that does not read; `show` false reads silently. */
+function readForm(show = true): SpendRecipient[] | null {
   const context = ready.value?.context;
   if (!context) return null;
   const errors: Record<string, string> = {};
@@ -546,7 +639,7 @@ function readForm(): SpendRecipient[] | null {
     const message = t('gerovault.send.error.moreThanHeld', { amount: exactQuantityText(info.held, token ? decimalsOf(token) : 0), name: info.ticker || info.name });
     for (const key of lines) errors[key] = message;
   }
-  fieldErrors.value = errors;
+  if (show) fieldErrors.value = errors;
   return Object.keys(errors).length === 0 ? read : null;
 }
 // 2 to 4. Review, sign, share
@@ -968,6 +1061,29 @@ watch(() => route.query['stake'], () => { prefillStakeMemo(); });
 .gerovault-spend__strong {
   color: var(--g-text-1);
 }
+.gerovault-spend__busy {
+  color: var(--g-warning);
+}
+.gerovault-spend__size-head {
+  display: flex;
+}
+/* The size meter: a track and a fill, a control-sized solid. */
+.gerovault-spend__meter {
+  height: 6px;
+  border-radius: var(--g-r-pill);
+  background: var(--g-hairline-2);
+  overflow: hidden;
+}
+.gerovault-spend__meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--g-accent);
+  transition: width var(--g-dur-base) var(--g-ease);
+}
+.gerovault-spend__meter i.gerovault-spend__meter--warn {
+  background: var(--g-warning);
+}
 .gerovault-spend__muted {
   color: var(--g-text-3);
 }
@@ -982,9 +1098,10 @@ watch(() => route.query['stake'], () => { prefillStakeMemo(); });
     flex-basis: 100%;
   }
   .gerovault-spend__asset {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .gerovault-spend__asset > :nth-child(2) {
+  /* A typed amount takes the next row at full width; an NFT's fixed 1 stays beside its name. */
+  .gerovault-spend__asset > .v-input {
     grid-column: 1 / -1;
     grid-row: 2;
   }

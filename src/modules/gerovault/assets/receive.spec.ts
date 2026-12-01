@@ -69,4 +69,14 @@ describe('the Receive dialog', () => {
     expect(text).toContain('"amount":"+1.24"');
     wrapper.unmount();
   });
+
+  it('shows the limited-release meter the vault page gives it, and no empty box without one', () => {
+    const props = { isOpen: true, address: 'addr_test1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw' };
+    const without = mount(VaultReceiveDialog, { props, global, attachTo: document.body });
+    expect(document.querySelector('[data-test="vault-receive-limit"]')).toBeNull();
+    without.unmount();
+    const withMeter = mount(VaultReceiveDialog, { props, slots: { limit: '<div data-test="cap">cap meter</div>' }, global, attachTo: document.body });
+    expect(document.querySelector('[data-test="vault-receive-limit"] [data-test="cap"]')).not.toBeNull();
+    withMeter.unmount();
+  });
 });

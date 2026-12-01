@@ -185,6 +185,13 @@ describe('sending tokens and NFTs from a vault (GV-100)', () => {
     await clickInDialog('[data-test="asset-picker-add"]');
     expect(spend.findAll('[data-test="recipient-asset-fixed"]')).toHaveLength(1);
 
+    // The summary measures the proposal on a trial build a moment after the last change (GV-100).
+    await new Promise(resolve => setTimeout(resolve, 800));
+    await settle();
+    expect(spend.get('[data-test="spend-size-text"]').text()).toMatch(/gerovault\.send\.size\.share|% of one transaction/);
+    expect(spend.get('[data-test="spend-summary-fee"]').text()).toContain('gerovault.spend.ada');
+    expect(spend.find('[data-test="spend-size-too-big"]').exists()).toBe(false);
+
     await spend.get('[data-test="spend-form"] form').trigger('submit');
     await settle();
     expect(spend.find('[data-test="build-error"]').exists()).toBe(false);

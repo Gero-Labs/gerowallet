@@ -13,7 +13,9 @@
     <!-- Receive (GV-98): the QR, what the address takes and what arrived, in a dialog, so the summary row
          never changes height. Mounted only while open, as the vault's other dialogs are: a mounted
          v-dialog adds a router guard to every navigation. -->
-    <VaultReceiveDialog v-if="qrOpen" :is-open="qrOpen" :address="address" :arrivals="arrivals" :threshold="threshold" @close="qrOpen = false" />
+    <VaultReceiveDialog v-if="qrOpen" :is-open="qrOpen" :address="address" :arrivals="arrivals" :threshold="threshold" @close="qrOpen = false">
+      <template v-if="$slots['limit']" #limit><slot name="limit" /></template>
+    </VaultReceiveDialog>
   </section>
 </template>
 

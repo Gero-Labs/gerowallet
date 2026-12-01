@@ -17,6 +17,9 @@
         <span v-if="threshold" class="t-body-sm vault-receive__muted">{{ $t('gerovault.receive.signatures', threshold) }}</span>
       </section>
 
+      <!-- The limited release's meter (GV-37's VaultCapMeter), where the vault page has it to give. -->
+      <div v-if="$slots['limit']" class="vault-receive__limit" data-test="vault-receive-limit"><slot name="limit" /></div>
+
       <section class="vault-receive__arrivals" :aria-labelledby="arrivalsId">
         <h3 :id="arrivalsId" class="t-label">{{ $t('gerovault.receive.recent') }}</h3>
         <p v-if="arrivals.length === 0" class="t-body-sm vault-receive__muted" data-test="vault-receive-none">{{ $t('gerovault.receive.none') }}</p>
@@ -84,6 +87,7 @@ const statusTone = (arrival: Arrival) => (arrival.status.key === 'counting' || a
 <style scoped>
 .vault-receive { display: flex; flex-direction: column; gap: var(--g-s-4); align-items: stretch; }
 .vault-receive > :first-child { align-self: center; }
+.vault-receive__limit :deep(.glass-panel) { padding: var(--g-s-3) var(--g-s-4); }
 .vault-receive__takes { display: flex; flex-direction: column; gap: var(--g-s-2); padding: var(--g-s-3) var(--g-s-4); }
 .vault-receive__chips { display: flex; flex-wrap: wrap; gap: var(--g-s-2); }
 .vault-receive__arrivals { display: flex; flex-direction: column; gap: var(--g-s-3); }

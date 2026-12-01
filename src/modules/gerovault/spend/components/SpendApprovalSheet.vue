@@ -31,7 +31,7 @@
       </div>
 
       <dl class="approval-sheet__rows">
-        <div class="approval-sheet__row approval-sheet__row--lead">
+        <div class="approval-sheet__row approval-sheet__row--lead" :class="{ 'approval-sheet__row--stack': review.leaves.tokens.length > 0 }">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
           <dd class="approval-sheet__leaves">
             <VaultValue :value="{ lovelace: review.leaves.lovelace, tokens: [] }" emphasis negative :details="details" align-end />
@@ -121,7 +121,7 @@
           <dd class="t-body g-num approval-sheet__value">{{ $t('gerovault.spend.ada', { amount: adaText(review.fee) }) }}</dd>
         </div>
 
-        <div v-if="!nested || details" class="approval-sheet__row" data-test="sheet-change">
+        <div v-if="!nested || details" class="approval-sheet__row" :class="{ 'approval-sheet__row--stack': hasChange && review.change.tokens.length > 0 }" data-test="sheet-change">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.change') }}</dt>
           <dd>
             <VaultAssetLines v-if="hasChange" :value="review.change" :details="details" compact class="approval-sheet__assets" />
