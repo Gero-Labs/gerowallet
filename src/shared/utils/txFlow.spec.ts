@@ -123,6 +123,31 @@ describe('collapseFlowNodes', () => {
   });
 });
 
+describe('inputs nobody checked', () => {
+  const unchecked: FlowNode = { key: 'in:unchecked', kind: 'unchecked', address: '', lovelace: 0, count: 3, tokens: [] };
+  const flowNode = (key: string, kind: FlowNode['kind'], lovelace: number): FlowNode => ({ key: `in:${key}`, kind, address: key, lovelace, count: 1, tokens: [] });
+
+  it('are never folded into "+N more", and stay after the addresses', () => {
+    const column = [...Array.from({ length: 7 }, (_, index) => flowNode(`o${index}`, 'other', (index + 1) * 1_000_000)), unchecked, flowNode('rewards', 'rewards', 500_000)];
+    const folded = collapseFlowNodes(column, 5);
+    expect(folded.map((item) => item.kind)).toEqual(['other', 'other', 'other', 'other', 'more', 'unchecked', 'rewards']);
+    // The fold counts addresses only: the unchecked inputs keep their own count.
+    expect(folded.find((item) => item.kind === 'more')?.count).toBe(3);
+    expect(folded.find((item) => item.kind === 'unchecked')).toEqual(unchecked);
+  });
+
+  it('get the thinnest band and no divider of their own', () => {
+    const layout = layoutTxFlow([flowNode('mine', 'own', 5_000_000), unchecked], [flowNode('out', 'other', 4_800_000)], { width: 600, boxHeight: () => 50 });
+    expect(layout.bands.find((band) => band.kind === 'unchecked')?.thickness).toBe(3);
+    expect(layout.dividers).toHaveLength(0);
+  });
+
+  it('never come out of buildTxFlow, which knows every input it is given', () => {
+    const flow = buildTxFlow({ utxo: { inputs: [io(OWN_A, 5_000_000), { address: OTHER }], outputs: [io(OTHER, 4_800_000)] }, body: { fee: 200_000 } }, own);
+    expect(flow?.inputs.some((item) => item.kind === 'unchecked')).toBe(false);
+  });
+});
+
 describe('layoutTxFlow', () => {
   const inputs = [node('a', 'own', 120_000_000, [{ unit: 'x', quantity: 1 }]), node('b', 'own', 35_000_000)];
   const outputs = [

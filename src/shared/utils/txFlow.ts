@@ -19,6 +19,12 @@ export type FlowKind =
   | 'other'
   | 'script'
   | 'more'
+  /**
+   * Inputs whose address and value the reader could not establish: one node for all of them,
+   * with their count and no amount. Only a caller that builds its own model adds it
+   * (`buildTxFlow` never does).
+   */
+  | 'unchecked'
   /** Left-side sources that are not inputs */
   | 'rewards'
   | 'refund'
@@ -29,6 +35,10 @@ export type FlowKind =
 
 export const FLOW_SOURCE_KINDS: ReadonlySet<FlowKind> = new Set<FlowKind>(['rewards', 'refund']);
 export const FLOW_SINK_KINDS: ReadonlySet<FlowKind> = new Set<FlowKind>(['fee', 'donation', 'deposit']);
+
+/** A node that stands for addresses and can fold into "+N more": not a source, a sink or the unchecked inputs. */
+const isFoldable = (node: { kind: FlowKind }): boolean =>
+  !FLOW_SOURCE_KINDS.has(node.kind) && !FLOW_SINK_KINDS.has(node.kind) && node.kind !== 'unchecked';
 
 export interface FlowToken {
   unit: string;
@@ -179,11 +189,11 @@ export function buildTxFlow(tx: FlowTxRecord | null | undefined, ownAddresses: R
 /**
  * At most `limit` boxes of addresses per side: every own node stays, the largest
  * others fill what is left, and the rest fold into one "more" node at the end.
- * Sources and sinks are never folded. `open` shows everything.
+ * Sources, sinks and the unchecked inputs are never folded. `open` shows everything.
  */
 export function collapseFlowNodes(nodes: FlowNode[], limit = 5, open = false): FlowNode[] {
-  const addresses = nodes.filter((node) => !FLOW_SOURCE_KINDS.has(node.kind) && !FLOW_SINK_KINDS.has(node.kind));
-  const extras = nodes.filter((node) => FLOW_SOURCE_KINDS.has(node.kind) || FLOW_SINK_KINDS.has(node.kind));
+  const addresses = nodes.filter(isFoldable);
+  const extras = nodes.filter((node) => !isFoldable(node));
   if (open || addresses.length <= limit) return nodes;
 
   const own = addresses.filter((node) => node.kind === 'own');

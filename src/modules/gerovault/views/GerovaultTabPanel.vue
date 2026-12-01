@@ -88,6 +88,7 @@
     :proposals="view.proposalsByTx.value"
     :names="historyNames"
     :owner-name="ownerName"
+    :owner-count="facts?.participants.length ?? 0"
     :open="openTx"
     :details-visible="detailsVisible"
     :tip-height="tipHeight"

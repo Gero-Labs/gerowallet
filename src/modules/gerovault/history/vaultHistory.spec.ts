@@ -21,6 +21,7 @@ import { GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_SPEND_ROU
 import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/context';
 import { memoryStore, vaultFixture, type VaultFixture } from '@/modules/gerovault/detail/__fixtures__/vaultFixtures';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
+import TxFlowDiagram from '@/shared/components/TxFlowDiagram.vue';
 import VaultLastActivityTile from '@/modules/gerovault/detail/components/VaultLastActivityTile.vue';
 import VaultSyncIcon from '@/modules/gerovault/detail/components/VaultSyncIcon.vue';
 import { GEROVAULT_PROPOSAL_CLIENT } from '@/modules/gerovault/proposals/proposalClient';
@@ -30,6 +31,12 @@ import { agoLine, historyRow, lastActivity, lastActivityText, type HistoryPropos
 import { inputRefsOf, ledgerEntry, stakeKeyHashOf, sumValues, type LedgerEntry } from './ledger';
 
 enableAutoUnmount(afterEach);
+
+// Token names and pictures are a network lookup; the rows fall back to the name in the unit itself.
+vi.mock('@/modules/gerovault/assets/vaultAssetMeta', async () => {
+  const { ref } = await import('vue');
+  return { useVaultAssetMeta: () => ({ meta: ref(new Map()), resolving: ref(false) }) };
+});
 
 /** Keys, with their parameters, so a test can see what a string was given. */
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
@@ -318,6 +325,7 @@ describe('the History list', () => {
         proposals: new Map<string, HistoryProposal>([[payment.id, { proposalId: PROPOSAL, memo: 'December rent', signed: ['k1', 'k2'] }]]),
         names: names(),
         ownerName: (c: string) => ({ k1: 'Adam (you)', k2: 'Dana' })[c] ?? c,
+        ownerCount: 3,
         open,
         now: () => NOW,
         ...extra,
@@ -327,69 +335,144 @@ describe('the History list', () => {
     await flushPromises();
     return wrapper;
   }
-  const row = (wrapper: Awaited<ReturnType<typeof mountList>>, b: Built) => wrapper.get(`[data-test="vault-history-row"][data-tx="${b.id}"]`);
+  type List = Awaited<ReturnType<typeof mountList>>;
+  const row = (wrapper: List, b: Built) => wrapper.get(`[data-test="vault-history-row"][data-tx="${b.id}"]`);
+  const tile = (wrapper: List, id: string) => wrapper.get(`[data-test="vault-history-sum-${id}"]`).text();
 
-  it('has the design\u2019s toolbar: what this device reconciled, the filters, and each row\u2019s status, mark and fiat cell (GV-34)', async () => {
+  it('has the toolbar: what this device checked, the filters, and a status only on a row still being received (GV-34)', async () => {
     const tip = historyOf(consolidate, payment, deposit)[0].blockHeight as number;
     const wrapper = await mountList(null, { tipHeight: tip + 5 });
-    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toContain('gerovault.history.reconciled {"n":3,"total":3}');
-    // The newest is 6 blocks deep, so still settling; the oldest is settled.
-    expect(row(wrapper, consolidate).get('[data-test="vault-history-status"]').text()).toContain('6/15');
-    expect(row(wrapper, deposit).get('[data-test="vault-history-mark"]').find('.v-icon').exists()).toBe(true);
-    expect(row(wrapper, deposit).get('[data-test="vault-history-fiat"]').text()).toBe('gerovault.history.unpriced');
-    expect(row(wrapper, consolidate).get('[data-test="vault-history-fiat"]').text()).toBe('gerovault.history.internal');
-    // Who signed, under the title.
-    expect(row(wrapper, payment).get('[data-test="vault-history-quorum"]').text()).toContain('Adam (you), Dana');
+    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toBe('All 3 transactions checked on this device');
+    // The newest is 6 blocks deep, so still being received; the others are 7 and 8 deep.
+    expect(row(wrapper, consolidate).get('[data-test="vault-history-status"]').text()).toBe('gerovault.history.receiving {"depth":6,"total":15}');
+    expect(wrapper.findAll('[data-test="vault-history-status"]')).toHaveLength(3);
+    // Settled is the default and says nothing; nothing is "unpriced".
+    await wrapper.setProps({ tipHeight: tip + 13 });
+    expect(wrapper.findAll('[data-test="vault-history-status"]')).toHaveLength(1);
+    expect(row(wrapper, consolidate).find('[data-test="vault-history-status"]').exists()).toBe(true);
+    expect(row(wrapper, deposit).find('[data-test="vault-history-status"]').exists()).toBe(false);
+    await wrapper.setProps({ tipHeight: null });
+    expect(wrapper.find('[data-test="vault-history-status"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('unpriced');
+    expect(wrapper.find('[data-test="vault-history-fiat"]').exists()).toBe(false);
 
     await wrapper.get('[data-test="vault-history-filter-money"]').trigger('click');
     expect(wrapper.findAll('[data-test="vault-history-row"]')).toHaveLength(3);
     await wrapper.get('[data-test="vault-history-filter-policy"]').trigger('click');
     expect(wrapper.findAll('[data-test="vault-history-row"]')).toHaveLength(0);
     expect(wrapper.find('[data-test="vault-history-none"]').exists()).toBe(true);
+    // The tiles are the month's, whatever the filter.
+    expect(tile(wrapper, 'out')).toContain('−230.50 ADA');
     await wrapper.get('[data-test="vault-history-filter-all"]').trigger('click');
-    expect(wrapper.get('[data-test="vault-history-totals"]').text()).toContain('gerovault.history.totals');
+    expect(wrapper.findAll('[data-test="vault-history-row"]')).toHaveLength(3);
+    await wrapper.get('[data-test="vault-history-export"]').trigger('click');
+    expect(wrapper.emitted('export')).toHaveLength(1);
   });
 
-  it('marks a row this device could not read P, leaves its fiat cell empty, and does not count it (GV-34)', async () => {
+  it('sums the month into four tiles from the rows read on this device', async () => {
+    const wrapper = await mountList();
+    expect(tile(wrapper, 'in')).toContain('+1,000.00 ADA');
+    expect(tile(wrapper, 'in')).toContain('and 1 asset · 1 deposit');
+    expect(tile(wrapper, 'out')).toContain('−230.50 ADA');
+    expect(tile(wrapper, 'out')).toContain('1 payment');
+    expect(tile(wrapper, 'out')).not.toContain('asset');
+    // The payment's 0.181 and the consolidation's 0.219; the deposit's fee was not the vault's.
+    expect(tile(wrapper, 'fees')).toContain('0.40 ADA');
+    expect(tile(wrapper, 'fees')).toContain('2 requests');
+    expect(tile(wrapper, 'rewards')).toContain('0.00 ADA');
+    expect(wrapper.find('[data-test="vault-history-sum-excluded"]').exists()).toBe(false);
+  });
+
+  it('counts nothing for a row this device could not read, and says how many it left out (GV-34)', async () => {
     const wrapper = await mountList(null, { ledger: new Map([[payment.id, entries.payment]]) });
-    expect(row(wrapper, deposit).get('[data-test="vault-history-mark"]').text()).toBe('P');
-    expect(row(wrapper, deposit).get('[data-test="vault-history-fiat"]').text()).toBe('');
-    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toContain('{"n":1,"total":3}');
+    expect(row(wrapper, deposit).get('[data-test="vault-history-icon"]').attributes('data-kind')).toBe('neutral');
+    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toBe('1 of 3 reconciled on this device');
+    expect(tile(wrapper, 'in')).toContain('0.00 ADA');
+    expect(tile(wrapper, 'in')).toContain('0 deposits');
+    expect(tile(wrapper, 'fees')).toContain('1 request');
+    expect(wrapper.get('[data-test="vault-history-sum-excluded"]').text()).toBe('2 transactions this device could not read are not counted.');
+  });
+
+  it('groups the rows by day, newest first, with what each day moved', async () => {
+    // Local noon, so the three rows fall on two local days whatever the machine's time zone.
+    const noon = new Date(2027, 0, 15, 12, 0, 0).getTime();
+    const at = (hoursBefore: number): number => Math.floor(noon / 1000) - hoursBefore * 3600;
+    const wrapper = await mountList(null, {
+      now: () => noon,
+      entries: [
+        { txHash: consolidate.id, blockHeight: 4_000_000, blockTime: at(1) },
+        { txHash: payment.id, blockHeight: 3_999_999, blockTime: at(2) },
+        { txHash: deposit.id, blockHeight: 3_999_998, blockTime: at(26) },
+      ],
+    });
+    const days = wrapper.findAll('[data-test="vault-history-day"]');
+    expect(days.map(d => d.attributes('data-day'))).toEqual(['2027-01-15', '2027-01-14']);
+    expect(days[0].get('[data-test="vault-history-day-label"]').text()).toContain('Today');
+    expect(days[1].get('[data-test="vault-history-day-label"]').text()).toContain('Yesterday');
+    expect(days[0].findAll('[data-test="vault-history-row"]').map(r => r.attributes('data-tx'))).toEqual([consolidate.id, payment.id]);
+    expect(days[1].findAll('[data-test="vault-history-row"]').map(r => r.attributes('data-tx'))).toEqual([deposit.id]);
+    expect(days[0].get('[data-test="vault-history-day-net"]').text()).toBe('−230.50 ADA');
+    expect(days[1].get('[data-test="vault-history-day-net"]').text()).toBe('+1,000.00 ADA');
   });
 
   it('says what happened in each row, and the hash is not what a row shows', async () => {
     const wrapper = await mountList();
     const received = row(wrapper, deposit);
     expect(received.get('[data-test="vault-history-title"]').text()).toBe('Deposit');
-    expect(received.get('[data-test="vault-history-kind"]').text()).toBe('incoming');
+    expect(received.get('[data-test="vault-history-icon"]').attributes('data-kind')).toBe('in');
     expect(received.get('[data-test="vault-history-amount"]').text()).toBe('+1,000.00 ADA');
+    expect(received.get('[data-test="vault-history-amount"]').classes()).toContain('delta-up');
     expect(received.get('[data-test="vault-history-assets"]').text()).toContain('1');
+    expect(received.get('[data-test="vault-history-party-line"]').text()).toContain('gerovault.history.from');
     expect(received.get('[data-test="vault-history-party"]').text()).toBe('Main wallet');
-    expect(received.get('[data-test="vault-history-fee"]').text()).toBe('');
-    expect(received.get('[data-test="vault-history-block"]').text()).toContain('"height":"3,999,998"');
+    expect(received.find('[data-test="vault-history-quorum"]').exists()).toBe(false);
 
     const sent = row(wrapper, payment);
-    expect(sent.get('[data-test="vault-history-kind"]').text()).toBe('outgoing');
+    expect(sent.get('[data-test="vault-history-icon"]').attributes('data-kind')).toBe('out');
     expect(sent.get('[data-test="vault-history-amount"]').text()).toBe('−230.50 ADA');
-    expect(sent.get('[data-test="vault-history-fee"]').text()).toBe('0.181');
+    expect(sent.get('[data-test="vault-history-amount"]').classes()).toContain('delta-down');
+    expect(sent.get('[data-test="vault-history-party-line"]').text()).toContain('gerovault.history.to');
     expect(sent.get('[data-test="vault-history-party"]').text()).toContain(shortAddress(payeeAddress('a1')));
+    // Who signed: their initials, their names on hover, and how many of the owners.
+    const quorum = sent.get('[data-test="vault-history-quorum"]');
+    expect(quorum.attributes('title')).toContain('Adam (you), Dana');
+    expect(quorum.findAll('.vault-history__avatar').map(a => a.text())).toEqual(['AD', 'DA']);
+    expect(quorum.text()).toContain('2 of 3 signed');
 
+    // Only the fee left the vault: no amount, no other side.
     const moved = row(wrapper, consolidate);
-    expect(moved.get('[data-test="vault-history-kind"]').text()).toBe('internal');
-    expect(moved.get('[data-test="vault-history-party"]').text()).toBe(displayLabel('Treasury'));
+    expect(moved.get('[data-test="vault-history-icon"]').attributes('data-kind')).toBe('neutral');
+    expect(moved.get('[data-test="vault-history-amount"]').text()).toBe('gerovault.history.feeAmount {"amount":"0.21 ADA"}');
+    expect(moved.get('[data-test="vault-history-no-funds"]').text()).toBe('gerovault.history.noFundsMoved');
+    expect(moved.find('[data-test="vault-history-party"]').exists()).toBe(false);
 
     // No row shows a transaction id until it is opened.
     expect(wrapper.text()).not.toContain(deposit.id);
     expect(wrapper.find('[data-test="vault-history-details"]').exists()).toBe(false);
   });
 
-  it('titles a transaction that came from a proposal with its note, as a link to the proposal', async () => {
-    const wrapper = await mountList();
+  it('marks a policy row by what it is about, and shows its fee instead of an amount', async () => {
+    const staking: LedgerEntry = { ...entries.consolidate, certificates: 1, policyAreas: ['staking'] };
+    const voting: LedgerEntry = { ...entries.payment, kind: 'moved', amount: { lovelace: 0n, tokens: [] }, more: 0, votes: 1, policyAreas: ['governance'] };
+    const wrapper = await mountList(null, { ledger: new Map([[consolidate.id, staking], [payment.id, voting], [deposit.id, entries.deposit]]) });
+    expect(row(wrapper, consolidate).get('[data-test="vault-history-icon"]').attributes('data-kind')).toBe('policy');
+    expect(row(wrapper, consolidate).findAll('[data-test="vault-history-area"]').map(a => a.text())).toEqual(['gerovault.tabs.staking']);
+    expect(row(wrapper, payment).findAll('[data-test="vault-history-area"]').map(a => a.text())).toEqual(['gerovault.tabs.governance']);
+    expect(row(wrapper, consolidate).get('[data-test="vault-history-amount"]').text()).toContain('gerovault.history.feeAmount');
+    await wrapper.get('[data-test="vault-history-filter-policy"]').trigger('click');
+    expect(wrapper.findAll('[data-test="vault-history-row"]')).toHaveLength(2);
+  });
+
+  it('titles a transaction that came from a proposal with its note, and links to the proposal from its details', async () => {
+    const wrapper = await mountList(payment.id);
     const title = row(wrapper, payment).get('[data-test="vault-history-title"]');
     expect(title.text()).toBe(displayLabel('December rent'));
-    expect(title.attributes('href')).toContain(`/vaults/${f.id}/proposal/${PROPOSAL}`);
-    // A deposit never came from a proposal: its title is plain text.
-    expect(row(wrapper, deposit).get('[data-test="vault-history-title"]').attributes('href')).toBeUndefined();
+    const link = row(wrapper, payment).get('[data-test="vault-history-proposal-link"]');
+    expect(link.text()).toBe(displayLabel('December rent'));
+    expect(link.attributes('href')).toContain(`/vaults/${f.id}/proposal/${PROPOSAL}`);
+    // A deposit never came from a proposal.
+    await wrapper.setProps({ open: deposit.id });
+    expect(row(wrapper, deposit).find('[data-test="vault-history-proposal"]').exists()).toBe(false);
   });
 
   it('asks to open a row when it is clicked, and to close the open one', async () => {
@@ -404,15 +487,59 @@ describe('the History list', () => {
     expect(wrapper.emitted('open')?.[1]).toEqual([null]);
   });
 
-  it('shows the details of a payment: the id with copy and the explorer, the fee, what left, every output and to whom, the proposal and who signed', async () => {
+  it('brings the row the route names into view (the ?tx= link of the Last activity tile)', async () => {
+    const seen: (string | null)[] = [];
+    const real = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { seen.push(this.getAttribute('data-tx')); };
+    try {
+      const wrapper = await mountList(payment.id);
+      await flushPromises();
+      expect(seen).toContain(payment.id);
+      expect(row(wrapper, payment).find('[data-test="vault-history-details"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-test="vault-history-details"]')).toHaveLength(1);
+    } finally {
+      Element.prototype.scrollIntoView = real;
+    }
+  });
+
+  it('opens a payment into the flow diagram first: the vault\'s coins in, each payee, the change and the fee out', async () => {
     const wrapper = await mountList(payment.id);
-    expect(wrapper.findAll('[data-test="vault-history-details"]')).toHaveLength(1);
+    const details = row(wrapper, payment).get('[data-test="vault-history-details"]');
+    const diagram = wrapper.getComponent(TxFlowDiagram);
+    const model = diagram.props('model');
+    expect(model.inputs.map(n => [n.kind, n.address, n.lovelace, n.count])).toEqual([['own', VAULT, 1_000_000_000, 1]]);
+    expect(model.outputs.map(n => [n.kind, n.lovelace])).toEqual([['other', 200_500_000], ['other', 30_000_000], ['own', 769_319_000], ['fee', 181_000]]);
+    expect(diagram.props('labels')?.[VAULT]).toBe('This vault');
+    expect(diagram.props('labels')?.[payeeAddress('a1')]).toBe(shortAddress(payeeAddress('a1')));
+    expect(diagram.props('subLabels')?.[`out:own:${VAULT}`]).toBe('Change, back to the vault');
+    expect(diagram.props('subLabels')?.['src:fee']).toBe('From the vault');
+    // The legend names only what the diagram draws: no wallet of yours, nothing unchecked.
+    expect(details.findAll('[data-test="vault-history-legend"] li').map(li => li.attributes('data-legend'))).toEqual(['vault', 'other', 'fee']);
+    expect(details.get('[data-test="vault-history-flow-note"]').text()).toBe('gerovault.history.flow.note');
+    // The diagram comes before the facts.
+    const order = details.findAll('[data-test="vault-history-flow"], .vault-history__facts').map(el => el.classes());
+    expect(order[0]).toContain('vault-history__flow');
+
+    // By how much the vault's balance moved, and why.
+    expect(details.findAll('[data-test="vault-history-change-pill"]').map(p => p.text())).toEqual(['−230.681 ADA']);
+    expect(details.get('[data-test="vault-history-change-breakdown"]').text()).toBe('230.5 sent + 0.181 fee');
+  });
+
+  it('shows the facts of a payment: the id with copy and the explorer, when, the fee, the proposal and who signed; every output whole on request', async () => {
+    const tip = historyOf(consolidate, payment, deposit)[1].blockHeight as number;
+    const wrapper = await mountList(payment.id, { tipHeight: tip + 99 });
     const details = row(wrapper, payment).get('[data-test="vault-history-details"]');
     expect(details.get('[data-test="vault-history-tx"]').text().replace(/\s/g, '')).toBe(payment.id);
-    expect(details.find('[data-test="vault-history-tx"] button, [data-test="vault-history-tx"] ~ button, .vault-history__tx button').exists()).toBe(true);
-    expect(details.find('.vault-history__tx a, .vault-history__tx button').exists()).toBe(true);
+    expect(details.find('.vault-history__tx button').exists()).toBe(true);
     expect(details.get('[data-test="vault-history-details-time"]').text()).toContain('"height":"3,999,999"');
+    // 100 blocks deep: received, and final 2,060 blocks (about 11 hours) from now.
+    expect(details.get('[data-test="vault-history-settlement"]').text()).toBe('Received · final in about 11h (2,160 blocks)');
     expect(details.get('[data-test="vault-history-details-fee"]').text()).toContain('"amount":"0.181"');
+    expect(details.get('[data-test="vault-history-proposal-link"]').attributes('href')).toContain(`/vaults/${f.id}/proposal/${PROPOSAL}`);
+    expect(details.get('[data-test="vault-history-signers"]').text()).toBe('Adam (you), Dana');
+
+    expect(details.find('[data-test="vault-history-exact"]').exists()).toBe(false);
+    await details.get('[data-test="vault-history-exact-toggle"]').trigger('click');
     expect(details.get('[data-test="vault-history-left"]').text()).toContain('"amount":"1,000"');
     const outputs = details.findAll('[data-test="vault-history-output"]');
     expect(outputs).toHaveLength(3);
@@ -420,17 +547,41 @@ describe('the History list', () => {
     expect(outputs[0].text().replace(/\s/g, '')).toContain(payeeAddress('a1'));
     expect(outputs[0].text()).toContain('"amount":"200.5"');
     expect(outputs[2].get('[data-test="vault-history-output-name"]').text()).toBe(displayLabel('Treasury'));
-    expect(details.get('[data-test="vault-history-proposal-link"]').attributes('href')).toContain(`/vaults/${f.id}/proposal/${PROPOSAL}`);
-    expect(details.get('[data-test="vault-history-signers"]').text()).toBe('Adam (you), Dana');
+    // The Details layer shows it without asking.
+    await wrapper.setProps({ open: deposit.id });
+    expect(wrapper.find('[data-test="vault-history-exact"]').exists()).toBe(false);
+    await wrapper.setProps({ detailsVisible: true });
+    expect(wrapper.find('[data-test="vault-history-exact"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="vault-history-exact-toggle"]').exists()).toBe(false);
   });
 
-  it('shows who paid a deposit in, this wallet by its name, and that the fee was not the vault\'s', async () => {
+  it('draws a deposit from this wallet in the wallet\'s own colour, and says what the vault gained', async () => {
     const wrapper = await mountList(deposit.id);
     const details = row(wrapper, deposit).get('[data-test="vault-history-details"]');
+    const diagram = wrapper.getComponent(TxFlowDiagram);
+    expect(diagram.props('labels')?.[ownAddress()]).toBe('Main wallet');
+    expect(diagram.props('accents')).toEqual({ [ownAddress()]: 'var(--g-success)', [ownAddress('d5')]: 'var(--g-success)' });
+    expect(details.findAll('[data-test="vault-history-legend"] li').map(li => li.attributes('data-legend'))).toEqual(['vault', 'other', 'wallet', 'fee']);
+    expect(details.findAll('[data-test="vault-history-change-pill"]').map(p => p.text())).toEqual(['+1,000 ADA', '+250 GERO']);
+    expect(details.find('[data-test="vault-history-change-breakdown"]').exists()).toBe(false);
+    expect(details.find('[data-test="vault-history-proposal"]').exists()).toBe(false);
+
+    await details.get('[data-test="vault-history-exact-toggle"]').trigger('click');
     expect(details.get('[data-test="vault-history-from"]').text()).toContain('Main wallet');
     expect(details.find('[data-test="vault-history-left"]').exists()).toBe(false);
-    expect(details.find('[data-test="vault-history-proposal"]').exists()).toBe(false);
     expect(details.findAll('[data-test="vault-history-output-name"]').map(n => n.text())).toEqual([displayLabel('Treasury'), 'Main wallet']);
+  });
+
+  it('draws an input it could not check as one box without an amount, and claims no balance change', async () => {
+    const unknown = ledgerEntry(deposit.cbor, deposit.id, new Map(), context()) as LedgerEntry;
+    const wrapper = await mountList(deposit.id, { ledger: new Map([[deposit.id, unknown]]) });
+    const details = row(wrapper, deposit).get('[data-test="vault-history-details"]');
+    expect(details.get('[data-test="vault-history-unknown"]').text()).toBe('gerovault.history.unknown');
+    const model = wrapper.getComponent(TxFlowDiagram).props('model');
+    expect(model.inputs).toEqual([{ key: 'in:unchecked', kind: 'unchecked', address: '', lovelace: 0, count: 1, tokens: [] }]);
+    expect(details.findAll('[data-test="vault-history-legend"] li').map(li => li.attributes('data-legend'))).toContain('unchecked');
+    expect(details.find('[data-test="vault-history-change"]').exists()).toBe(false);
+    expect(row(wrapper, deposit).get('[data-test="vault-history-amount"]').text()).toBe('');
   });
 
   it('keeps a transaction it could not read as a row with its time, and says so in the details', async () => {
@@ -438,9 +589,19 @@ describe('the History list', () => {
     const unread = row(wrapper, deposit);
     expect(unread.get('[data-test="vault-history-title"]').text()).toBe('Transaction');
     expect(unread.get('[data-test="vault-history-amount"]').text()).toBe('');
-    expect(unread.find('[data-test="vault-history-kind"]').exists()).toBe(false);
+    expect(unread.find('[data-test="vault-history-time"]').exists()).toBe(true);
     expect(unread.get('[data-test="vault-history-unread"]').text()).toBe('gerovault.history.unread');
+    expect(unread.find('[data-test="vault-history-flow"]').exists()).toBe(false);
     expect(unread.get('[data-test="vault-history-tx"]').text().replace(/\s/g, '')).toBe(deposit.id);
+  });
+
+  it('holds the room of the tiles and rows while it loads, and shows no toolbar yet', async () => {
+    const wrapper = await mountList(null, { state: 'loading' });
+    expect(wrapper.findAll('.vault-history__tile-skeleton')).toHaveLength(4);
+    expect(wrapper.find('[data-test="vault-history-toolbar"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="vault-history-row"]').exists()).toBe(false);
+    await wrapper.setProps({ state: 'ready' });
+    expect(wrapper.findAll('[data-test="vault-history-summary"] .vault-history__tile')).toHaveLength(4);
   });
 });
 
