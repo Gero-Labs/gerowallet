@@ -32,6 +32,21 @@
         </section>
       </DialogDrawer>
 
+      <!-- A token on either side that its issuer is winding down (issue 1780). Once buying it
+           is over the swap API refuses the swap, so the notice offers the way out instead. -->
+      <TokenSunsetNotice
+        v-for="side in sunsetSides"
+        :key="side.unit"
+        :sunset="side.sunset"
+        class="gero-swap-embed__sunset"
+      >
+        <div v-if="side.unit === buyingWoundDownUnit && canFlipToSell" class="mt-2">
+          <GButton tier="secondary" compact data-test="token-sunset-sell-instead" @click="sellWoundDownInstead(side.unit)">
+            {{ $t('tokenSunset.sellInstead', { ticker: side.ticker }) }}
+          </GButton>
+        </div>
+      </TokenSunsetNotice>
+
       <gero-swap
         ref="geroSwapEl"
         mode="native"
@@ -172,6 +187,8 @@ import snackbar from '@/plugins/snackbar';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import i18n from '@/plugins/i18n';
+import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
+import { isWoundDown, TOKEN_WOUND_DOWN } from '@/shared/utils/tokenSunset';
 
 interface Props {
   tokenIn?: string;
@@ -239,6 +256,31 @@ const resolvedTokenOut = keepBoundToken(() => {
   if (userPickedTokens.value) return pickFor(pickedTokenOut.value, props.tokenIn);
   return defaultGeroTokenOut.value;
 });
+
+// ── Tokens being wound down (issue 1780) ──
+// The pair the widget shows: the user's pick once there is one, otherwise what is bound.
+// Selling defaults to ADA in the widget.
+const pairIn = computed(() => (userPickedTokens.value ? pickedTokenIn.value : resolvedTokenIn.value) || 'lovelace');
+const pairOut = computed(() => (userPickedTokens.value ? pickedTokenOut.value : resolvedTokenOut.value));
+const sunsetSides = computed(() => [...new Set([pairIn.value, pairOut.value])]
+  .filter((unit): unit is string => !!unit)
+  .map(unit => ({ unit, token: getTokenByUnit(unit) }))
+  .filter(({ token }) => !!token?.sunset)
+  .map(({ unit, token }) => ({ unit, ticker: token?.ticker || unit, sunset: token?.sunset ?? null })));
+/** The token to receive, when buying it is over: the swap API refuses that swap. */
+const buyingWoundDownUnit = computed(() => {
+  const unit = pairOut.value;
+  return unit && isWoundDown(getTokenByUnit(unit)?.sunset) ? unit : undefined;
+});
+/** A host that fixes the token to receive (a dialog opened to buy one token) keeps it. */
+const canFlipToSell = computed(() => props.tokenOut === undefined);
+/** Turn the pair around: sell the wound-down token for ADA, the way a holder exits. */
+function sellWoundDownInstead(unit: string) {
+  pickedTokenIn.value = unit;
+  pickedTokenOut.value = 'lovelace';
+  userPickedTokens.value = true;
+  sellingUnit.value = unit;
+}
 
 function resolveGeroUnit(): string | undefined {
   const stored = Object.values(TokenMetadataStore.state.tokens || {}) as StoredCatalogToken[];
@@ -708,7 +750,9 @@ function onSwapError(e: Event) {
 
   const refusal = signRefusal;
   signRefusal = null;
-  const key = detail?.code ? SWAP_ERROR_CODE_TO_I18N_KEY[detail.code] : undefined;
+  // A wound-down token (issue 1780): the server decides and says why, so its message is shown
+  // as it is (never mapped to a key here), which also covers a clock or cached price row behind.
+  const key = detail?.code && detail.code !== TOKEN_WOUND_DOWN ? SWAP_ERROR_CODE_TO_I18N_KEY[detail.code] : undefined;
   const text = refusal && detail?.message === refusal
     ? refusal
     : key ? (i18n.t(key) as string) : detail?.message || (i18n.t('errors.unknownError') as string);
@@ -904,6 +948,10 @@ watch(network, async (value) => {
   margin: 0;
   color: var(--g-text-1);
   font-weight: 550;
+}
+
+.gero-swap-embed__sunset {
+  margin-bottom: var(--g-s-2);
 }
 
 .gero-swap-embed__merge-text {

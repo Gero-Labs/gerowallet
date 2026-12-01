@@ -100,6 +100,9 @@
 
         <v-divider theme="dark" class="my-4" />
 
+        <!-- The issuer is winding this token down (issue 1780). -->
+        <TokenSunsetNotice :sunset="marketDetail?.sunset" class="mb-4" />
+
         <!-- Holdings -->
         <div class="detail-row">
           <span class="text-caption grey--text">{{ $t('miniGero.balance') }}</span>
@@ -187,6 +190,7 @@ import SwapSheet from '../components/flows/SwapSheet.vue';
 import BuySellSheet from '../components/flows/BuySellSheet.vue';
 import ProgrammableSendSheet from '../components/flows/ProgrammableSendSheet.vue';
 import { canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
+import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
 const router = useRouter();
 const { getTokenByUnit } = useMarketData();
 const { adaLovelace } = useAdaLovelace();

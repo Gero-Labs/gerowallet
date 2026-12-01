@@ -110,6 +110,7 @@
         >
           {{ $t('programmableTokens.badge') }}
         </v-chip>
+        <TokenSunsetBadge :sunset="item.sunset" />
         <!-- ADA held in the wallet's own Gero listings: a row of its own beside the spendable ADA. -->
         <v-chip
           v-if="item.isListed"
@@ -449,6 +450,7 @@ import { ref, computed, watch, onMounted } from 'vue';
 import type { DataTableHeader, DataTableSortItem } from 'vuetify';
 import { programmableTooltipKey, isCip113BadgeRow } from '@/shared/utils/programmableTokenDisplay';
 import { LAUNCHPADS } from '@/modules/market/utils/launchpads';
+import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import assets from '@/utils/assets';
 import { useWatchlist } from '@/modules/market/composables/useWatchlist';
 import { useColumnPreferences } from '@/modules/market/composables/useColumnPreferences';

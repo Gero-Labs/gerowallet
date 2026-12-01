@@ -9,8 +9,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@/chrome/serialization', () => ({
   getBalance: () => ({ coin: () => '0' }),
 }));
+const market = vi.hoisted(() => ({ tokens: [] as Array<Record<string, unknown>> }));
 vi.mock('@/modules/market/composables/useMarketData', () => ({
-  useMarketData: () => ({ allTokens: { value: [] } }),
+  useMarketData: () => ({ allTokens: { get value() { return market.tokens; } } }),
 }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ usdToEurRate: { value: 1 } }),
@@ -43,6 +44,7 @@ function resetStore() {
   walletStore.programmableLockedLovelace = '0';
   walletStore.listedListings = [];
   tokenMetadataStore.tokens = {};
+  market.tokens = [];
 }
 
 describe('useHoldingsValuation — CIP-113 holdings', () => {
@@ -309,5 +311,23 @@ describe('useHoldingsValuation — RealFi assets', () => {
     expect(rows.find(r => r.unit === susdr)?.verified).toBe(true);
     // The allowlist is exactly these assets — an unlisted token stays unverified.
     expect(rows.find(r => r.unit === SPENDABLE_UNIT)?.verified).toBe(false);
+  });
+});
+
+describe('useHoldingsValuation — a token being wound down (issue 1780)', () => {
+  beforeEach(resetStore);
+
+  it('carries the market row\'s sunset onto the holding, so the row shows the badge', () => {
+    const sunset = { sunsetAt: '2026-12-31T23:59:00Z', notice: 'COTI is winding down DJED.', url: 'https://djed.xyz/', woundDown: false };
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'DJED', sunset }];
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'DJED', quantity: '5' } };
+
+    const row = useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT);
+    expect(row?.sunset).toEqual(sunset);
+  });
+
+  it('leaves it null for a token with no wind-down', () => {
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'Other', quantity: '5' } };
+    expect(useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT)?.sunset).toBeNull();
   });
 });

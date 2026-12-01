@@ -49,6 +49,10 @@ export interface TokenPriceResponse {
   verified: boolean | null;
   isNew: boolean | null;
   updatedAt: string;
+  /** Category label, e.g. "Stable"; "Wind-down" for a token its issuer is ending (issue 1780). */
+  label?: string | null;
+  /** Present only on a token being wound down; read it through parseTokenSunset. */
+  sunset?: unknown;
 }
 
 export interface AdaPriceResponse {
