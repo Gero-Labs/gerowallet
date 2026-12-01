@@ -567,6 +567,7 @@ function isRouteUnderMaintenance(routeName: string | null | undefined): boolean 
     case GEROVAULT_CREATE_ROUTE:
     case GEROVAULT_VAULT_ROUTE:
     case GEROVAULT_TAB_ROUTES.home:
+    case GEROVAULT_TAB_ROUTES.assets:
     case GEROVAULT_TAB_ROUTES.proposals:
     case GEROVAULT_TAB_ROUTES.staking:
     case GEROVAULT_TAB_ROUTES.governance:

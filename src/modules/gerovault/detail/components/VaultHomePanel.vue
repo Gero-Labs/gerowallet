@@ -57,6 +57,9 @@
       </section>
     </div>
 
+    <!-- What the vault holds, valued (GV-97). -->
+    <VaultHoldingsWidget :vault-id="record.vaultId" :balance="balance" />
+
     <div class="vault-home__two">
       <!-- Staking, beside its scene. -->
       <section class="glass-panel vault-home__widget" :aria-labelledby="ids.stake" data-test="vault-home-staking">
@@ -133,6 +136,8 @@ import { computed, ref, toRef, useId, watch, onActivated } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
 import blockchainApi from '@/api/blockchain-api';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
+import VaultHoldingsWidget from '@/modules/gerovault/assets/VaultHoldingsWidget.vue';
+import type { VaultBalance } from '@/modules/gerovault/detail/balance';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import type { VaultHistoryEntry, VaultRecord } from '@/modules/gerovault/contracts';
@@ -163,6 +168,8 @@ const props = defineProps<{
   utxos: readonly Cardano.Utxo[];
   utxosKnown: boolean;
   balanceLovelace?: bigint;
+  /** The whole chain read, for the Holdings widget; undefined until read. */
+  balance?: VaultBalance;
   history: readonly VaultHistoryEntry[];
   ledger: ReadonlyMap<string, LedgerEntry>;
   reading: ReadonlySet<string>;

@@ -99,6 +99,7 @@
           :state="chain.balanceState.value"
           :balance="chain.balance.value"
           :details-visible="detailsVisible"
+          :vault-id="vaultId"
           @retry="chain.refresh()"
         />
         <VaultLastActivityTile v-if="last" :vault-id="vaultId" :item="last.item" :entry="last.entry" />
@@ -184,6 +185,7 @@ defineOptions({ name: 'GerovaultVault' });
 
 const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
   home: 'gerovault.tabs.home',
+  assets: 'gerovault.tabs.assets',
   proposals: 'gerovault.tabs.proposals',
   staking: 'gerovault.tabs.staking',
   governance: 'gerovault.tabs.governance',

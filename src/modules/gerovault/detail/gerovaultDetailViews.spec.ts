@@ -175,7 +175,9 @@ describe('vault screen', () => {
     expect(wrapper.get('[data-test="vault-address-value"]').text().replace(/\s/g, '')).toBe(f.address);
     expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"5.00"'); // (2 decimals, user-approved 29 Nov 2026)
     expect(wrapper.get('[data-test="vault-balance-locked"]').text()).toContain('"count":1,"amount":"9"');
-    expect(wrapper.get('[data-test="vault-balance-assets"]').text()).toContain('HOSKY');
+    // The tile counts the other assets and links to the Assets tab, which lists them (GV-97).
+    expect(wrapper.get('[data-test="vault-balance-asset-count"]').text()).toContain('"count":1');
+    expect(wrapper.find('[data-test="vault-balance-assets-link"]').exists()).toBe(true);
     expect(wrapper.get('[data-test="vault-funding-blocked"]').text()).toContain('gerovault.detail.funding.NO_MANIFEST');
     expect(reader.utxos).toHaveBeenCalledWith(f.address, expect.anything());
 
@@ -280,7 +282,7 @@ describe('vault screen', () => {
     const reader = mockReader({ history: (page: number) => (page === 1 ? historyEntries(20) : historyEntries(3, 20)) });
     const { wrapper, router } = await mountAt(`/vaults/${f.id}/policy`, { store: memoryStore([f.record]), reader });
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map(t => t.text())).toEqual(['gerovault.tabs.home', 'gerovault.tabs.proposals', 'gerovault.tabs.staking', 'gerovault.tabs.governance', 'gerovault.tabs.policy', 'gerovault.tabs.history', 'common.settings']);
+    expect(tabs.map(t => t.text())).toEqual(['gerovault.tabs.home', 'gerovault.tabs.assets', 'gerovault.tabs.proposals', 'gerovault.tabs.staking', 'gerovault.tabs.governance', 'gerovault.tabs.policy', 'gerovault.tabs.history', 'common.settings']);
 
     expect(wrapper.get('[data-test="vault-threshold"]').text()).toContain('"threshold":2,"owners":3');
     const people = wrapper.findAll('[data-test="vault-participant"]');

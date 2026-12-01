@@ -3,9 +3,10 @@
        page does, so moving between tabs shows what was read and refreshes quietly (each panel pauses
        its timers while hidden). Another vault starts fresh. Staking: the stake account and its
        proposals (GV-31); Governance: the vote delegate (GV-92); Proposals: the inbox, the cards beside
-       it, and a proposal's dialog; Overview: the vault's home (its widgets read the same). No comment
+       it, and a proposal's dialog; Overview: the vault's home (its widgets read the same); Assets: holdings and
+       their metadata (GV-97). No comment
        inside KeepAlive: it takes one component child. -->
-  <KeepAlive :key="record?.vaultId" :max="4">
+  <KeepAlive :key="record?.vaultId" :max="5">
     <VaultHomePanel
       v-if="showHome"
       :record="record"
@@ -15,12 +16,20 @@
       :utxos="view.chain.utxos.value"
       :utxos-known="view.chain.balanceState.value === 'ready'"
       :balance-lovelace="view.chain.balance.value?.lovelace"
+      :balance="view.chain.balance.value"
       :history="view.chain.history.value"
       :ledger="view.ledger.entries.value"
       :reading="view.ledger.reading.value"
       :proposals-by-tx="view.proposalsByTx.value"
       :names="historyNames"
       :backup-status="backupStatus"
+    />
+    <VaultAssetsPanel
+      v-else-if="showAssets"
+      :state="view.chain.balanceState.value"
+      :balance="view.chain.balance.value"
+      :details-visible="detailsVisible"
+      @retry="view.chain.refresh()"
     />
     <VaultStakingPanel
       v-else-if="showStaking"
@@ -145,12 +154,14 @@ import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
 import VaultSettingsTab from '@/modules/gerovault/settings/VaultSettingsTab.vue';
 import VaultStakingPanel from '@/modules/gerovault/staking/VaultStakingPanel.vue';
 import VaultHomePanel from '@/modules/gerovault/detail/components/VaultHomePanel.vue';
+import VaultAssetsPanel from '@/modules/gerovault/assets/VaultAssetsPanel.vue';
 import VaultGovernancePanel from '@/modules/gerovault/staking/VaultGovernancePanel.vue';
 
 defineOptions({ name: 'GerovaultTabPanel' });
 
 const TAB_EMPTY: Readonly<Record<GerovaultTab, { icon: string; messageKey: string }>> = {
   home: { icon: 'mdi-view-dashboard-outline', messageKey: 'gerovault.tabEmpty.home' },
+  assets: { icon: 'mdi-wallet-outline', messageKey: 'gerovault.tabEmpty.assets' },
   proposals: { icon: 'mdi-file-sign', messageKey: 'gerovault.tabEmpty.proposals' },
   staking: { icon: 'mdi-sprout-outline', messageKey: 'gerovault.tabEmpty.staking' },
   governance: { icon: 'mdi-vote-outline', messageKey: 'gerovault.tabEmpty.governance' },
@@ -170,10 +181,12 @@ const record = computed(() => view?.record.value);
 const facts = computed(() => view?.facts.value);
 const walletId = computed(() => view?.walletId.value);
 const showHome = computed(() => tab.value === 'home' && !!record.value && !!facts.value && !!view && walletId.value !== undefined && record.value.status === 'accepted');
+/** Assets (GV-97): what the vault holds; a candidate's holdings show once it is accepted. */
+const showAssets = computed(() => tab.value === 'assets' && !!record.value && !!view && record.value.status === 'accepted');
 const showStaking = computed(() => tab.value === 'staking' && !!record.value && !!view && record.value.status === 'accepted');
 const showGovernance = computed(() => tab.value === 'governance' && !!record.value && !!view && record.value.status === 'accepted');
 /** Whether the tab shows anything: the empty state is for a tab that shows nothing, never beside a list. */
-const showsSomething = computed(() => showHome.value || showStaking.value || showGovernance.value || showProposals.value
+const showsSomething = computed(() => showHome.value || showAssets.value || showStaking.value || showGovernance.value || showProposals.value
   || (tab.value === 'policy' && !!record.value && !!facts.value)
   || (tab.value === 'history' && !!record.value && !!view)
   || (tab.value === 'settings' && !!record.value && walletId.value !== undefined));

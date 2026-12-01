@@ -14,6 +14,7 @@ import { chunkArray } from 'array-chunk-by-size';
 import { Api } from '@/api/api';
 import { collectionFieldOf } from '@/modules/market/utils/lookalike';
 import { resolveAssetWithRow } from '@/shared/utils/resolver';
+import { decimalsFromAssetInfo } from '@/shared/utils/verifiedDecimals';
 import { walletStore } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
 import networks from '@/utils/networks';
@@ -22,7 +23,7 @@ export interface VaultAssetMeta {
   /** The resolver's display name: a registry ticker or name, NFT metadata name, or the decoded asset name. */
   readonly name: string;
   readonly ticker?: string;
-  /** From the token registry; undefined when nothing says. */
+  /** From the signed asset row (decimalsFromAssetInfo); undefined without a row. */
   readonly decimals?: number;
   readonly image?: string;
   /** The collection or project the NFT's own metadata names, if it does. */
@@ -58,9 +59,9 @@ export function describeVaultUnit(unit: string, row: unknown): VaultAssetMeta {
       metadata?: { ticker?: unknown; decimals?: unknown } | null;
     };
     const metadata = resolved.metadata ?? undefined;
-    const decimals = typeof metadata?.decimals === 'number' && Number.isInteger(metadata.decimals) && metadata.decimals >= 0 && metadata.decimals <= 19
-      ? metadata.decimals
-      : undefined;
+    // The signed asset row's decimals, read as the wallet's own Send reads them (verifiedDecimals):
+    // a row with none states 0, no row states nothing.
+    const decimals = decimalsFromAssetInfo(unit, row) ?? undefined;
     const ticker = asText(metadata?.ticker);
     const collection = asText(collectionFieldOf(resolved.onchain_metadata));
     return {

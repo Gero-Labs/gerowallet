@@ -17,17 +17,13 @@
       <p v-if="detailsVisible" class="t-caption g-num" data-test="vault-balance-exact">{{ $t('gerovault.detail.balance.ada', { amount: formatLovelaceAsAda(balance.lovelace) }) }}</p>
       <p class="t-caption">{{ $t('gerovault.detail.balance.utxos', { count: balance.utxoCount }) }}</p>
 
-      <!-- As the canvas tile: how many other assets the vault holds. Each one is listed under it. -->
-      <p v-if="balance.assets.length > 0" class="t-caption" data-test="vault-balance-asset-count">{{ $t('gerovault.detail.balance.nativeAssets', { count: balance.assets.length }) }}</p>
-      <ul v-if="balance.assets.length > 0" class="vault-balance__assets" data-test="vault-balance-assets">
-        <li v-for="asset in balance.assets" :key="asset.assetId" class="vault-balance__asset">
-          <span class="t-body-sm vault-balance__asset-name">{{ asset.assetName ? displayLabel(assetNameText(asset.assetName)) : $t('gerovault.detail.balance.unnamedAsset') }}</span>
-          <span class="t-body-sm g-num">{{ asset.quantity.toLocaleString('en-US') }}</span>
-          <span v-if="detailsVisible" class="vault-balance__policy t-caption">
-            {{ $t('gerovault.detail.balance.policy') }} <ChunkedValue :value="asset.policyId" />
-          </span>
-        </li>
-      </ul>
+      <!-- As the canvas tile: how many other assets the vault holds; the Assets tab lists and values them (GV-97). -->
+      <p v-if="balance.assets.length > 0" class="t-caption vault-balance__assets-line" data-test="vault-balance-asset-count">
+        {{ $t('gerovault.detail.balance.nativeAssets', { count: balance.assets.length }) }}
+        <router-link v-if="vaultId" class="vault-balance__assets-link" :to="{ name: GEROVAULT_TAB_ROUTES.assets, params: { vaultId } }" data-test="vault-balance-assets-link">
+          {{ $t('gerovault.detail.balance.seeAssets') }}
+        </router-link>
+      </p>
       <p v-if="balance.assets.length === 0" class="t-caption" data-test="vault-balance-ada-only">{{ $t('gerovault.detail.balance.adaOnly') }}</p>
 
       <GNote v-if="balance.locked.length > 0" icon="mdi-lock-outline" role="status" data-test="vault-balance-locked">
@@ -48,14 +44,20 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { formatLovelaceAsAda, formatLovelaceAsAda2 } from '@/shared/utils/format';
-import { displayLabel } from '@/shared/gerovault';
-import { assetNameText, lockedLovelace, type VaultBalance } from '@/modules/gerovault/detail/balance';
+import { lockedLovelace, type VaultBalance } from '@/modules/gerovault/detail/balance';
 import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
 import ChunkedValue from './ChunkedValue.vue';
+import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 
 defineOptions({ name: 'VaultBalancePanel' });
 
-defineProps<{ state: ChainReadState; balance: VaultBalance | undefined; detailsVisible: boolean }>();
+defineProps<{
+  state: ChainReadState;
+  balance: VaultBalance | undefined;
+  detailsVisible: boolean;
+  /** Links the asset count to the vault's Assets tab. */
+  vaultId?: string;
+}>();
 defineEmits<{ (e: 'retry'): void }>();
 </script>
 
@@ -91,7 +93,6 @@ defineEmits<{ (e: 'retry'): void }>();
 .vault-balance__ada {
   overflow-wrap: anywhere;
 }
-.vault-balance__assets,
 .vault-balance__locked-list {
   list-style: none;
   margin: 0;
@@ -100,17 +101,15 @@ defineEmits<{ (e: 'retry'): void }>();
   flex-direction: column;
   gap: var(--g-s-1);
 }
-.vault-balance__asset {
+.vault-balance__assets-line {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   gap: var(--g-s-2);
 }
-.vault-balance__asset-name {
-  overflow-wrap: anywhere;
-  min-width: 0;
+.vault-balance__assets-link {
+  color: var(--g-accent);
+  text-decoration: none;
 }
-.vault-balance__policy,
 .vault-balance__datum {
   flex-basis: 100%;
 }

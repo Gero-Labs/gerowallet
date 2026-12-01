@@ -5,13 +5,15 @@
  */
 
 /** The vault screen's tabs, in display order. */
-export const GEROVAULT_TABS = ['home', 'proposals', 'staking', 'governance', 'policy', 'history', 'settings'] as const;
+export const GEROVAULT_TABS = ['home', 'assets', 'proposals', 'staking', 'governance', 'policy', 'history', 'settings'] as const;
 export type GerovaultTab = (typeof GEROVAULT_TABS)[number];
 
 /** Route name of each tab, a child of `/vaults/:vaultId`. */
 export const GEROVAULT_TAB_ROUTES: Readonly<Record<GerovaultTab, string>> = {
   /** The vault's home: its Overview, the tab a vault opens on. */
   home: 'gerovaultHome',
+  /** Every token and NFT the vault holds, valued with market data (GV-97). */
+  assets: 'gerovaultAssets',
   proposals: 'gerovaultProposals',
   staking: 'gerovaultStaking',
   governance: 'gerovaultGovernance',
