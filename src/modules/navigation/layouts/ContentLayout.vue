@@ -175,9 +175,11 @@
                         :kes-remaining="kesRemainingGlobal"
                         :legacy-count="legacyCount"
                         :vault-deposit-count="vaultDepositCount"
+                        :vault-backups="vaultBackupRows"
                         @kes="navigateToPoolOperator"
                         @legacy="openLegacyListings()"
                         @vault-deposit="openClosedVaultDeposit()"
+                        @vault-backup="openVaultBackup($event)"
                         @settings="openNotifySettings"
                         @close="notificationsMenu = false"
                       />
@@ -331,6 +333,7 @@ import AnnouncementBanner from '@/shared/components/announcements/AnnouncementBa
 import AnnouncementDialog from '@/shared/components/announcements/AnnouncementDialog.vue';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useClosedVaultDeposits } from '@/modules/gerovault/closeout/useClosedVaultDeposits';
+import { useBackupReminders } from '@/modules/gerovault/backup/useBackupReminders';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bellBadge } from './bellBadge';
 import { OPEN_SETTINGS_ON_LOAD_KEY } from '@/services/notify/notifyStorage';
@@ -608,8 +611,20 @@ function openClosedVaultDeposit() {
   const first = vaultDeposits.value[0];
   if (first) vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.settings, params: { vaultId: first.vaultId }, query: { closeOut: '1' } });
 }
+// A vault's dated backup path near or open (GV-70): worked out from the stored vaults on start, on a
+// wallet switch and when the menu opens; no push needed.
+const { reminders: vaultBackups, count: vaultBackupCount, refresh: refreshVaultBackups } = useBackupReminders();
+watch(() => walletStore.loggedWallet?.id, () => { void refreshVaultBackups(); }, { immediate: true });
+watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshVaultBackups(); });
+const vaultBackupRows = computed(() => vaultBackups.value.map(b => ({
+  vaultId: b.vaultId, ...(b.name ? { name: b.name } : {}), daysLeft: b.countdown.daysLeft, opensAtMs: b.countdown.opensAtMs, passed: b.countdown.phase === 'passed',
+})));
+function openVaultBackup(vaultId: string) {
+  notificationsMenu.value = false;
+  vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } });
+}
 // Every "Needs you" source lights the bell, the stuck items included (a dot in the accent colour).
-const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value }));
+const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value }));
 function openLegacyListings() {
   notificationsMenu.value = false;
   vmProxy.$router.push({ path: '/', query: { view: 'collectibles' } });

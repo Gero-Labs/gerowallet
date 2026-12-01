@@ -20,6 +20,10 @@
         <span>{{ $t('gerovault.spend.sheet.proven', { count: review.inputCount }) }}</span>
       </div>
 
+      <!-- The vault's dated backup path is open (GV-70): its backup holders can spend alone too. -->
+      <GNote v-if="backupOpenSinceMs !== undefined" tone="warning" icon="mdi-calendar-alert" role="status" data-test="sheet-backup-open">
+        {{ $t('gerovault.spend.sheet.backupOpen', { date: new Date(backupOpenSinceMs).toLocaleString() }) }}
+      </GNote>
       <!-- A close-out sweep (GV-91): labelled from the transaction itself, never from the note. -->
       <div v-if="review.sweep" class="approval-sheet__close-out" data-test="sheet-close-out">
         <span class="approval-sheet__close-out-pill">{{ $t('gerovault.spend.sheet.closeOut') }}</span>
@@ -160,7 +164,9 @@ const props = withDefaults(defineProps<{
    * and the countdown at its foot, so the change and the validity window are Details here.
    */
   nested?: boolean;
-}>(), { details: false, nested: false });
+  /** The vault's dated backup path opened at this time (ms): its backup holders can spend alone. */
+  backupOpenSinceMs?: number;
+}>(), { details: false, nested: false, backupOpenSinceMs: undefined });
 
 const txId = computed(() => props.review.txId);
 const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' ? props.review.outputs.filter(o => o.kind !== 'change') : []));

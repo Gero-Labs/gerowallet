@@ -76,6 +76,7 @@
               :network="ready.context.network"
               :payment-script-hash="ready.context.paymentScriptHash"
               :details="detailsVisible"
+              :backup-open-since-ms="backupOpenSinceMs"
             />
             <SpendSignersCard nested :progress="progress" :details="detailsVisible" :self-label="selfLabel" :self-can-sign="canSignHere" />
           </template>
@@ -239,6 +240,7 @@ import {
   type SignatureCollection,
 } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
+import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
@@ -453,6 +455,12 @@ const explorerNetwork = computed(() => {
 });
 
 const selfLabel = computed(() => ownLabelOf(ready.value?.record));
+/** The vault's dated backup path, once open (GV-70): said on the approval sheet. */
+const backupOpenSinceMs = computed(() => {
+  const record = ready.value?.record;
+  const status = record ? vaultBackupStatus(record, Date.now()) : undefined;
+  return status?.countdown.phase === 'passed' ? status.countdown.opensAtMs : undefined;
+});
 
 function ownerName(credential: string): string {
   const context = ready.value?.context;

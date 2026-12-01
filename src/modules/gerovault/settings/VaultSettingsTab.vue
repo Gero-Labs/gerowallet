@@ -118,6 +118,7 @@
       :is-open="closeOutOpen"
       :vault-id="record.vaultId"
       :mode="windDownMode"
+      :prefer-vault-id="preferVaultId"
       @close="closeOutOpen = false"
       @changed="emit('saved', record)"
       @remove="closeOutOpen = false; removeOpen = true"
@@ -176,6 +177,7 @@ const removeOpen = ref(false);
 const closeOutOpen = ref(false);
 // A close-out (GV-91) or a migration (GV-32): the same flow, to any address or to another vault.
 const windDownMode = ref<'closeOut' | 'migrate'>('closeOut');
+const preferVaultId = ref<string | undefined>(undefined);
 function openWindDown(mode: 'closeOut' | 'migrate'): void {
   windDownMode.value = mode;
   closeOutOpen.value = true;
@@ -183,7 +185,12 @@ function openWindDown(mode: 'closeOut' | 'migrate'): void {
 watch(() => route?.query, query => {
   // A sweep resumes what the vault started: a migration stays one.
   if (query?.['closeOut'] === '1' && props.record.status === 'accepted') openWindDown(props.record.closeOut?.toVaultId ? 'migrate' : 'closeOut');
-  if (query?.['migrate'] === '1' && props.record.status === 'accepted') openWindDown('migrate');
+  if (query?.['migrate'] === '1' && props.record.status === 'accepted') {
+    // A renewal (GV-70) names the new vault it made; the dialog checks it is one of the accepted vaults.
+    const to = query?.['to'];
+    preferVaultId.value = typeof to === 'string' && /^[0-9a-f]{64}$/.test(to) ? to : undefined;
+    openWindDown('migrate');
+  }
   if (query?.['remove'] === '1') removeOpen.value = true;
 }, { immediate: true });
 function onRemoved(): void {

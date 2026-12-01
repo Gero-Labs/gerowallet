@@ -12,7 +12,7 @@
 
     <div class="notify-inbox__list">
       <!-- Needs you: critical service notices from Gero, sticky security items, the SPO key warning and items stuck on a closed marketplace -->
-      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || criticalNotices.length">
+      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || vaultBackups.length > 0 || criticalNotices.length">
         <div class="t-label notify-inbox__section">{{ $t('notify.inbox.needsYou') }}</div>
         <!-- First: a network or service issue affects everything below it. -->
         <button v-for="a in criticalNotices" :key="a.document.id" type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': !isUnread(a) }" @click="openAnnouncement(a)">
@@ -74,6 +74,16 @@
           </span>
           <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
         </button>
+        <!-- A vault's dated backup path, 90 days away or less, or open (GV-70): worked out on this
+             device, so it shows with push turned off. -->
+        <button v-for="b in vaultBackups" :key="b.vaultId" type="button" class="notify-inbox__row" data-test="inbox-vault-backup" @click="$emit('vaultBackup', b.vaultId)">
+          <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-calendar-clock</v-icon></span>
+          <span class="notify-inbox__text">
+            <span class="notify-inbox__row-title">{{ b.passed ? $t('gerovault.backup.inboxPassed', { name: backupName(b) }) : $t('gerovault.backup.inboxSoon', { name: backupName(b), n: b.daysLeft }) }}</span>
+            <span class="notify-inbox__row-body">{{ $t(b.passed ? 'gerovault.backup.inboxPassedBody' : 'gerovault.backup.inboxSoonBody', { date: new Date(b.opensAtMs).toLocaleString() }) }}</span>
+          </span>
+          <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
+        </button>
       </template>
 
       <!-- From Gero: signed announcements (product updates, news, service notices below critical) -->
@@ -112,7 +122,7 @@
         </button>
       </template>
 
-      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
+      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && !vaultBackups.length && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
         <v-icon size="small" color="var(--g-text-3)" class="mr-1">mdi-bell-check-outline</v-icon>
         {{ $t('navigation.nothingNew') }}
       </div>
@@ -149,14 +159,18 @@ import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { walletStore } from '@/stores/walletStore';
 import { routeFor } from '@/services/notify/notifyRender';
 import { VAULT_INVITE_REF } from '@/services/notify/notifyPayload';
+import { displayLabel } from '@/shared/gerovault';
 import NotifyAssetIcons from '@/shared/components/NotifyAssetIcons.vue';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 
 // `surface`: the dashboard hosts this in the bell menu and routes on its own router; Mini Gero
 // hosts it in a bottom sheet, routes on the side panel's router where a route exists, and
 // opens the full dashboard for everything that has no side-panel equivalent.
-const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0 });
-const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'settings'): void; (e: 'close'): void }>();
+/** A vault's dated backup path near or open (GV-70), as the host worked it out. */
+export interface InboxVaultBackup { readonly vaultId: string; readonly name?: string; readonly daysLeft: number; readonly opensAtMs: number; readonly passed: boolean }
+const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; vaultBackups?: readonly InboxVaultBackup[]; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0, vaultBackups: () => [] });
+const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'vaultBackup', vaultId: string): void; (e: 'settings'): void; (e: 'close'): void }>();
+const backupName = (b: InboxVaultBackup) => (b.name ? displayLabel(b.name) : t('gerovault.vault.title'));
 const { t, tc } = useTranslation();
 const router = getCurrentInstance()?.proxy?.$router;
 const inSheet = computed(() => props.surface === 'sidepanel');

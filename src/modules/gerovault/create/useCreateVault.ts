@@ -51,6 +51,7 @@ import {
   type VerificationView,
 } from './createVault';
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
+import type { RenewalTerms } from '@/modules/gerovault/backup/backupCountdown';
 
 export const CREATE_STEPS = ['template', 'cosigners', 'backup', 'verify'] as const;
 export type CreateStep = (typeof CREATE_STEPS)[number];
@@ -584,6 +585,29 @@ export function useCreateVault(deps: CreateVaultDeps) {
     setBackupThreshold(backup.threshold);
   }
 
+  /** The vault a renewal replaces (GV-70), once the page prefilled from it. */
+  const renewalOf = shallowRef<{ readonly vaultId: string; readonly name?: string } | null>(null);
+
+  /**
+   * Starts a renewal: the old vault's owners count, threshold and names, a dated backup path with
+   * its backup holders and their threshold, and the default date (two years from now). Every key
+   * is pasted again: a new vault takes new keys. Only before this wallet's keys exist.
+   */
+  function prefillRenewal(from: RenewalTerms, name: string): void {
+    if (own.value || setup.value || saved.value) return;
+    renewalOf.value = { vaultId: from.vaultId, ...(from.name ? { name: from.name } : {}) };
+    template.name = name;
+    template.owners = clampOwners(from.owners);
+    template.threshold = clampThreshold(from.threshold, template.owners);
+    template.acknowledged = false;
+    backup.enabled = true;
+    syncDrafts();
+    drafts.value = drafts.value.map((row, i) => ({ ...row, label: from.cosignerLabels[i] ?? '', mode: 'paste' }));
+    const labels = from.holderLabels.length > 0 ? from.holderLabels.slice(0, 20) : [''];
+    holderDrafts.value = labels.map(label => ({ id: nextId++, ...EMPTY_COSIGNER, label, mode: 'paste' }));
+    setBackupThreshold(from.backupThreshold);
+  }
+
   /** The script terms of the backup choice now: the slot, or the first rule it breaks. */
   const backupCheck = computed<BackupTerms>(() => backupTerms(deps.network, now(), { ...backup }, holderDrafts.value.length));
 
@@ -826,6 +850,8 @@ export function useCreateVault(deps: CreateVaultDeps) {
     setBackupTime,
     addHolder,
     removeHolder,
+    renewalOf,
+    prefillRenewal,
     setup,
     inviteProblem,
     inviteBusy,

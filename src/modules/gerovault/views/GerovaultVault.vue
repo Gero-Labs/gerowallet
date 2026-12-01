@@ -12,6 +12,9 @@
             <v-chip size="small" variant="outlined" class="g-num" data-test="vault-threshold-chip">
               {{ $t('gerovault.detail.thresholdChip', { threshold: facts.template.threshold, owners: facts.template.ownerCount }) }}
             </v-chip>
+            <v-chip v-if="backupChip" size="small" variant="outlined" :color="backupChip.warn ? 'var(--g-warning)' : undefined" data-test="vault-backup-chip">
+              {{ backupChip.text }}
+            </v-chip>
             <v-chip v-if="record.status === 'candidate'" size="small" variant="outlined" color="var(--g-warning)" data-test="vault-candidate-chip">
               {{ $t('gerovault.detail.candidate.chip') }}
             </v-chip>
@@ -141,6 +144,8 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
+import { useTranslation } from '@/shared/composables/useTranslation';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
@@ -205,6 +210,17 @@ const last = computed(() => lastActivity(chain.history.value, ledger.entries.val
 const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true);
 // A closed-out vault is read-only here (GV-91): no Send and no Deposit; a later deposit is swept from its notice.
 const closedOut = computed(() => record.value?.closeOut?.closedAt !== undefined);
+const { t } = useTranslation();
+// The dated backup path's countdown, always with its date beside it (GV-70).
+const backupChip = computed(() => {
+  const status = record.value ? vaultBackupStatus(record.value, Date.now()) : undefined;
+  if (!status) return null;
+  const { phase, daysLeft, opensAtMs } = status.countdown;
+  const date = new Date(opensAtMs).toLocaleDateString();
+  return phase === 'passed'
+    ? { warn: true, text: t('gerovault.backup.chipPassed', { date }) }
+    : { warn: phase === 'soon', text: t('gerovault.backup.chip', { n: daysLeft, date }) };
+});
 // The wallet's vaults, read once a migration needs to name the vault it moves to (GV-32).
 const walletVaults = ref<readonly VaultRecord[]>([]);
 watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async ([id, to]) => {

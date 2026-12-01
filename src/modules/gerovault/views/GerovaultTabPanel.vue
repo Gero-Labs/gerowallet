@@ -1,5 +1,13 @@
 <template>
-  <!-- Owners & policy: who holds a key, how many must sign, and what this device checked. -->
+  <!-- Owners & policy: the dated backup path's countdown (GV-70), who holds a key, how many must
+       sign, and what this device checked. -->
+  <VaultBackupCountdown
+    v-if="tab === 'policy' && record && facts && backupStatus"
+    :record="record"
+    :facts="facts"
+    :status="backupStatus"
+    :details-visible="detailsVisible"
+  />
   <VaultPolicyPanel
     v-if="tab === 'policy' && record && facts"
     :record="record"
@@ -102,6 +110,8 @@ import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistory
 import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue';
 import { networkStore } from '@/stores/networkStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
+import VaultBackupCountdown from '@/modules/gerovault/backup/VaultBackupCountdown.vue';
+import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
 import VaultSettingsTab from '@/modules/gerovault/settings/VaultSettingsTab.vue';
 import VaultStakingPanel from '@/modules/gerovault/staking/VaultStakingPanel.vue';
@@ -128,6 +138,8 @@ const view = useVaultView();
 const record = computed(() => view?.record.value);
 const facts = computed(() => view?.facts.value);
 const walletId = computed(() => view?.walletId.value);
+/** Worked out on every open, from the vault's own script (GV-70). */
+const backupStatus = computed(() => (record.value ? vaultBackupStatus(record.value, Date.now()) : undefined));
 
 // Same screen key as the shell, so one toggle drives both.
 const { visible: detailsVisible } = useDetailsLayer('gerovault.vault');

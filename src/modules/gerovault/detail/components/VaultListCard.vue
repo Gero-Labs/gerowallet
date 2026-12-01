@@ -18,6 +18,8 @@
         <v-chip v-if="otherNetwork" size="x-small" variant="outlined">{{ record.network }}</v-chip>
         <!-- A close-out (GV-91) or a migration (GV-32) under way, or done. -->
         <v-chip v-if="windDownKey" size="x-small" variant="outlined" data-test="vault-card-wind-down">{{ $t(windDownKey) }}</v-chip>
+        <!-- The dated backup path (GV-70): within 90 days, or passed. -->
+        <v-chip v-if="backupChip" size="x-small" variant="outlined" color="var(--g-warning)" data-test="vault-card-backup">{{ backupChip }}</v-chip>
       </div>
       <span v-if="detailsVisible && facts" class="t-caption vault-card__address">
         <ChunkedValue :value="facts.addresses.base" bech32 />
@@ -50,10 +52,18 @@ import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useVaultChain, type VaultChainTarget } from '@/modules/gerovault/detail/useVaultChain';
 import { vaultFacts } from '@/modules/gerovault/detail/vaultFacts';
 import ChunkedValue from './ChunkedValue.vue';
+import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
+import { useTranslation } from '@/shared/composables/useTranslation';
 
 defineOptions({ name: 'VaultListCard' });
 
 const props = defineProps<{ record: VaultRecord; walletNetwork: string | undefined; detailsVisible: boolean }>();
+const { t } = useTranslation();
+const backupChip = computed(() => {
+  const status = vaultBackupStatus(props.record, Date.now());
+  if (!status || status.windingDown || status.countdown.phase === 'far') return '';
+  return status.countdown.phase === 'passed' ? t('gerovault.backup.pillPassed') : t('gerovault.backup.pillSoon', { n: status.countdown.daysLeft });
+});
 const windDownKey = computed(() => {
   const c = props.record.closeOut;
   if (!c) return '';
