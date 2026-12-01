@@ -14,6 +14,7 @@ import type { VaultNetwork } from '@/shared/gerovault';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { fundingState, noFundingVerifier, type FundingBlockReason, type FundingVerifier } from './verification';
 import { paymentScriptHashOf } from './scriptAddress';
+import { checkVaultCap, releaseCapUsd, type VaultHolding } from '@/modules/gerovault/release/releaseCaps';
 
 export { anyScriptAddress, paymentScriptHashOf } from './scriptAddress';
 
@@ -51,6 +52,62 @@ export async function depositGuard(
     }
   }
   return NOT_BLOCKED;
+}
+
+/** One output of a send, as the release cap reads it: where it goes, its ADA and how many kinds of token. */
+export interface DepositOutput {
+  readonly address: string;
+  readonly lovelace: bigint;
+  readonly assets: number;
+}
+
+export type CapGuardResult =
+  | { readonly blocked: false; readonly unpricedAssets: number }
+  | {
+    readonly blocked: true;
+    readonly vaultId: string;
+    readonly vaultName: string | undefined;
+    readonly reason: 'OVER_CAP' | 'VALUE_UNKNOWN';
+    readonly capUsd: number;
+    readonly afterUsd?: number;
+    readonly roomUsd?: number;
+  };
+
+/**
+ * The release cap (GV-37) over a send's outputs: every output to one of this wallet's vaults on a
+ * capped network, summed per vault, against what the vault holds on chain at this wallet's ADA
+ * price. A vault whose holdings or price cannot be read refuses (`VALUE_UNKNOWN`), never passes.
+ * Tokens are not counted; how many go to capped vaults is answered for a warning.
+ */
+export async function firstCappedDeposit(
+  outputs: readonly DepositOutput[],
+  records: readonly VaultRecord[],
+  walletNetwork: VaultNetwork | undefined,
+  held: (record: VaultRecord) => Promise<VaultHolding>,
+  adaUsd: number | null,
+): Promise<CapGuardResult> {
+  if (walletNetwork === undefined || releaseCapUsd(walletNetwork) === null) return { blocked: false, unpricedAssets: 0 };
+  const adding = new Map<VaultRecord, { lovelace: bigint; assets: number }>();
+  for (const output of outputs) {
+    const hash = paymentScriptHashOf(output.address);
+    if (hash === undefined) continue;
+    const record = records.find(r => r.network === walletNetwork && r.paymentScriptHash?.toLowerCase() === hash);
+    if (!record) continue;
+    const sum = adding.get(record) ?? { lovelace: 0n, assets: 0 };
+    adding.set(record, { lovelace: sum.lovelace + output.lovelace, assets: sum.assets + output.assets });
+  }
+  let unpricedAssets = 0;
+  for (const [record, add] of adding) {
+    const holding = await held(record).catch(() => null);
+    const check = checkVaultCap(walletNetwork, holding, add, adaUsd);
+    unpricedAssets += add.assets;
+    if (!('reason' in check)) continue;
+    const name = typeof record.name === 'string' && record.name.length > 0 ? record.name : undefined;
+    return 'afterUsd' in check
+      ? { blocked: true, vaultId: record.vaultId, vaultName: name, reason: 'OVER_CAP', capUsd: check.capUsd, afterUsd: check.afterUsd, roomUsd: check.roomUsd }
+      : { blocked: true, vaultId: record.vaultId, vaultName: name, reason: 'VALUE_UNKNOWN', capUsd: check.capUsd };
+  }
+  return { blocked: false, unpricedAssets };
 }
 
 /** The first of the addresses this wallet may not send to, in order, or not blocked when there is none. */

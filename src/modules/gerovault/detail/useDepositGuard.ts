@@ -16,14 +16,21 @@
  */
 import { getCurrentScope, inject, onScopeDispose, shallowRef, watch } from 'vue';
 import { displayLabel } from '@/shared/gerovault/labels';
+import { priceStore } from '@/stores/priceStore';
 import type { VaultStore } from '@/modules/gerovault/contracts';
 import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGerovaultWallet } from './contextKeys';
 import { anyScriptAddress } from './scriptAddress';
-import type { DepositGuardResult } from './depositGuard';
+import type { CapGuardResult, DepositGuardResult } from './depositGuard';
+import { usdText } from '@/modules/gerovault/release/releaseCaps';
+import { GEROVAULT_CAP_INPUTS, type GerovaultCapInputs } from './contextKeys';
 
 export type DepositBlock =
   | Extract<DepositGuardResult, { blocked: true }>
+  | Extract<CapGuardResult, { blocked: true }>
   | { readonly blocked: true; readonly reason: 'STORE_UNAVAILABLE'; readonly vaultId?: undefined; readonly vaultName?: undefined };
+
+/** A transaction output, as the release cap reads it (GV-37). */
+type CapOutput = { readonly address: unknown; readonly value: { readonly coins: bigint; readonly assets?: ReadonlyMap<unknown, unknown> } };
 
 type Addresses = readonly (string | null | undefined)[];
 type Translate = (key: string, params?: Record<string, unknown>) => string;
@@ -32,8 +39,34 @@ type Translate = (key: string, params?: Record<string, unknown>) => string;
 export function depositBlockMessage(block: DepositBlock, t: Translate): string {
   if (block.reason === 'STORE_UNAVAILABLE') return t('gerovault.sendGuard.unavailable');
   const name = block.vaultName ? displayLabel(block.vaultName) : t('gerovault.detail.overview.unnamed');
+  if (block.reason === 'OVER_CAP') {
+    return t('gerovault.release.overCap', { name, after: usdText(block.afterUsd ?? 0), cap: usdText(block.capUsd), room: usdText(block.roomUsd ?? 0) });
+  }
+  if (block.reason === 'VALUE_UNKNOWN') return t('gerovault.release.valueUnknown', { name, cap: usdText(block.capUsd) });
   return t('gerovault.sendGuard.blocked', { name });
 }
+
+/** The release cap's inputs (GV-37): the vault's UTxOs from the chain reader, the price the wallet shows. Loaded when first needed. */
+const walletCapInputs: GerovaultCapInputs = {
+  async held(record) {
+    const [{ createVaultChainReader }, { vaultBaseAddress }] = await Promise.all([
+      import('@/modules/gerovault/chain/vaultChainReader'),
+      import('@/modules/gerovault/spend/vaultSpendContext'),
+    ]);
+    const utxos = await createVaultChainReader(record.network).utxos(vaultBaseAddress(record.network, record.paymentScriptHash, record.stakeScriptHash).bech32);
+    const kinds = new Set<string>();
+    let lovelace = 0n;
+    for (const [, out] of utxos) {
+      lovelace += BigInt(out.value.coins);
+      for (const id of out.value.assets?.keys() ?? []) kinds.add(String(id));
+    }
+    return { lovelace, assets: kinds.size };
+  },
+  adaUsd() {
+    const price = (priceStore.adaUsd as { lastPrice?: unknown } | null)?.lastPrice;
+    return typeof price === 'number' && Number.isFinite(price) && price > 0 ? price : null;
+  },
+};
 
 /** The wallet's own vault store, loaded when first needed. */
 async function walletVaultStore(): Promise<VaultStore> {
@@ -45,7 +78,10 @@ export function useDepositGuard(destinations: () => Addresses) {
   const injectedStore = inject(GEROVAULT_STORE, null);
   const wallet = inject(GEROVAULT_WALLET, null) ?? loggedGerovaultWallet;
   const verifier = inject(GEROVAULT_FUNDING_VERIFIER, null) ?? undefined;
+  const capInputs = inject(GEROVAULT_CAP_INPUTS, null) ?? walletCapInputs;
   const block = shallowRef<DepositBlock | null>(null);
+  /** Tokens in the checked send that go to capped vaults: allowed, not counted toward the cap (GV-37). */
+  const unpricedAssets = shallowRef(0);
   let generation = 0;
 
   /**
@@ -57,15 +93,24 @@ export function useDepositGuard(destinations: () => Addresses) {
     return !!logged && logged.network !== undefined && anyScriptAddress(addresses);
   }
 
-  /** Whether this wallet may pay `addresses`. Never throws. */
-  async function evaluate(addresses: Addresses): Promise<DepositBlock | null> {
+  /**
+   * Whether this wallet may pay `addresses`; with `outputs` (a built transaction's), also whether
+   * they stay within the release cap of each vault they pay (GV-37). Never throws.
+   */
+  async function evaluate(addresses: Addresses, outputs?: readonly CapOutput[]): Promise<DepositBlock | null> {
     const logged = wallet();
     if (!logged || logged.network === undefined || !mayBlock(addresses)) return null;
     try {
       const [store, guard] = await Promise.all([injectedStore ?? walletVaultStore(), import('./depositGuard')]);
       const records = await store.list(logged.walletId, { network: logged.network });
       const result = await guard.firstBlockedDeposit(addresses, records, logged.network, verifier);
-      return result.blocked ? result : null;
+      if (result.blocked) return result;
+      if (!outputs) return null;
+      const sends = outputs.map(o => ({ address: String(o.address), lovelace: BigInt(o.value.coins), assets: o.value.assets?.size ?? 0 }));
+      const capped = await guard.firstCappedDeposit(sends, records, logged.network, r => capInputs.held(r), capInputs.adaUsd());
+      if ('reason' in capped) return capped;
+      unpricedAssets.value = capped.unpricedAssets;
+      return null;
     } catch {
       return { blocked: true, reason: 'STORE_UNAVAILABLE' };
     }
@@ -75,9 +120,9 @@ export function useDepositGuard(destinations: () => Addresses) {
    * A fresh answer for `addresses`, or for the screen's destinations. A refusal is also shown
    * (`block`), so the screen can say why it stopped.
    */
-  async function check(addresses: Addresses = destinations()): Promise<DepositBlock | null> {
+  async function check(addresses: Addresses = destinations(), outputs?: readonly CapOutput[]): Promise<DepositBlock | null> {
     const mine = ++generation;
-    const result = await evaluate(addresses);
+    const result = await evaluate(addresses, outputs);
     if (result || mine === generation) block.value = result;
     return result;
   }
@@ -97,5 +142,5 @@ export function useDepositGuard(destinations: () => Addresses) {
   );
   if (getCurrentScope()) onScopeDispose(() => { generation++; });
 
-  return { block, check, mayBlock };
+  return { block, check, mayBlock, unpricedAssets };
 }
