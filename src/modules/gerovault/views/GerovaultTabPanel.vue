@@ -7,6 +7,14 @@
     :facts="facts"
     :status="backupStatus"
     :details-visible="detailsVisible"
+    @claim="claimOpen = true"
+  />
+  <VaultBackupClaimDialog
+    v-if="claimOpen && record && walletId !== undefined"
+    :is-open="claimOpen"
+    :record="record"
+    :wallet-id="walletId"
+    @close="claimOpen = false"
   />
   <VaultPolicyPanel
     v-if="tab === 'policy' && record && facts"
@@ -111,6 +119,7 @@ import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue
 import { networkStore } from '@/stores/networkStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
 import VaultBackupCountdown from '@/modules/gerovault/backup/VaultBackupCountdown.vue';
+import VaultBackupClaimDialog from '@/modules/gerovault/backup/VaultBackupClaimDialog.vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import ProposalsTab from '@/modules/gerovault/proposals/ProposalsTab.vue';
 import VaultSettingsTab from '@/modules/gerovault/settings/VaultSettingsTab.vue';
@@ -140,6 +149,8 @@ const facts = computed(() => view?.facts.value);
 const walletId = computed(() => view?.walletId.value);
 /** Worked out on every open, from the vault's own script (GV-70). */
 const backupStatus = computed(() => (record.value ? vaultBackupStatus(record.value, Date.now()) : undefined));
+/** A backup holder's claim (GV-71). */
+const claimOpen = ref(false);
 
 // Same screen key as the shell, so one toggle drives both.
 const { visible: detailsVisible } = useDetailsLayer('gerovault.vault');

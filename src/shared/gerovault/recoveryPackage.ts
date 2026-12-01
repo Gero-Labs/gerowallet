@@ -158,6 +158,27 @@ async function ownKeysOf(pkg: RecoveryPackageContents, roleKeys: RoleKeys): Prom
   return deriveVaultPublicKeys(roleKeys, pkg.self.index);
 }
 
+/**
+ * A backup holder opening an owner's package (GV-71): the package names its exporter as `self`,
+ * and a backup holder may never have held the vault in a wallet, so it has no package of its own.
+ * When this seed derives one of the native vault's backup holder entries, at an index up to
+ * `EXTERNAL_SCAN_MAX`, the package is read as that holder's, at that index. Only a backup holder's
+ * entry is looked for: an owner restores its own package.
+ */
+async function asBackupHolder(pkg: RecoveryPackage, roleKeys: RoleKeys): Promise<{ pkg: RecoveryPackage; own: VaultPublicKeys } | undefined> {
+  if (pkg.vault.kind !== 'native' || !(pkg as NativePackage).vault.backup) return undefined;
+  const holders = pkg.participants
+    .map((p, position) => ({ p, position }))
+    .filter(({ p }) => p.role === 'backup' && p.stake !== undefined && p.external === undefined);
+  if (holders.length === 0) return undefined;
+  for (let index = 0; index <= EXTERNAL_SCAN_MAX; index++) {
+    const keys = await deriveVaultPublicKeys(roleKeys, index);
+    const match = holders.find(({ p }) => p.payment === keys.payment && p.stake === keys.stake);
+    if (match) return { pkg: { ...pkg, self: { position: match.position, index } }, own: keys };
+  }
+  return undefined;
+}
+
 /** Whether an external wallet's extended key derives the recorded vault keys at one of its indexes. */
 async function externalMatches(p: PackageParticipant): Promise<boolean> {
   let roleKeys: RoleKeys;
@@ -899,12 +920,18 @@ export async function restoreVaultFromPackage(pkg: RecoveryPackageContents, opti
     if (!options || typeof options !== 'object' || !validRoleKeys(options.roleKeys) || !options.chain || typeof options.chain !== 'object') {
       return refusal('INVALID_INPUT');
     }
-    const fresh = reread(pkg);
+    let fresh = reread(pkg);
     if (!fresh) return refusal('INVALID_INPUT', 'not a valid package');
     if (options.chain.network !== fresh.network) return refusal('NETWORK_MISMATCH');
 
-    const own = await ownKeysOf(fresh, options.roleKeys);
-    if (!own) return refusal('SEED_MISMATCH');
+    let own = await ownKeysOf(fresh, options.roleKeys);
+    if (!own) {
+      // Not the exporter: a backup holder of the vault may open it (GV-71).
+      const holder = await asBackupHolder(fresh, options.roleKeys);
+      if (!holder) return refusal('SEED_MISMATCH');
+      fresh = holder.pkg;
+      own = holder.own;
+    }
     if (fresh.vault.kind === 'plutus') return restorePlutus(fresh as PlutusPackage, options.chain);
 
     const rebuilt = await rebuildNative(fresh as NativePackage, own);

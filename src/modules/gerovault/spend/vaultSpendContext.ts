@@ -69,6 +69,18 @@ export interface VaultSpendContext {
   /** This wallet's CIP-1854 index in the vault. */
   readonly ownIndex: number;
   readonly accepted: boolean;
+  /**
+   * `backup`: this context signs on the dated backup path (GV-71), as a backup holder. `threshold`
+   * and `owners` are then that path's: the backup threshold and the backup holders' payment key
+   * hashes, and every transaction must start at or after `backupAfterSlot`. Absent: the owners' path.
+   */
+  readonly signingPath?: 'backup';
+  readonly backupAfterSlot?: number;
+}
+
+/** The role whose signatures count on this context's path. */
+export function signingRole(context: Pick<VaultSpendContext, 'signingPath'>): 'owner' | 'backupHolder' {
+  return context.signingPath === 'backup' ? 'backupHolder' : 'owner';
 }
 
 const NETWORK_ID: Readonly<Record<VaultNetwork, 0 | 1>> = { mainnet: 1, preprod: 0, preview: 0 };
@@ -102,7 +114,21 @@ async function keyHashOfPublicKey(hex: string): Promise<string> {
   return Ed25519PublicKey.fromHex(hex as Parameters<typeof Ed25519PublicKey.fromHex>[0]).hash().hex();
 }
 
-export async function spendContextOf(record: VaultRecord): Promise<VaultSpendContext> {
+/**
+ * The vault's spend context for this wallet. `path: 'backup'` (GV-71) reads it for a backup holder of
+ * a vault with a dated backup path: the record may be a candidate (a restored package), and the
+ * signers are the backup holders. Otherwise this wallet must be an owner (`NOT_AN_OWNER`).
+ */
+export function spendContextOf(record: VaultRecord): Promise<VaultSpendContext> {
+  return contextOf(record, {});
+}
+
+/** The context of a backup holder on the dated backup path (GV-71); `NOT_AN_OWNER` for anyone else. */
+export function backupSpendContextOf(record: VaultRecord): Promise<VaultSpendContext> {
+  return contextOf(record, { path: 'backup' });
+}
+
+async function contextOf(record: VaultRecord, options: { readonly path?: 'backup' }): Promise<VaultSpendContext> {
   if (!record || record.kind !== 'native' || !Object.prototype.hasOwnProperty.call(NETWORK_ID, record.network)) {
     spendError('VAULT_INVALID', 'Not a native vault record');
   }
@@ -152,11 +178,41 @@ export async function spendContextOf(record: VaultRecord): Promise<VaultSpendCon
   const selves = participants.filter(p => p.self);
   if (selves.length !== 1) spendError('VAULT_INVALID', 'Exactly one participant is this wallet');
   const self = selves[0];
+  const address = vaultBaseAddress(record.network, payment.script.hash, stake.script.hash);
+  if (options.path === 'backup') {
+    const parsed = payment.parsed;
+    if (parsed.kind !== 'backup') spendError('NOT_AN_OWNER', 'The vault has no dated backup path');
+    const backups = [...parsed.backups];
+    for (const holder of backups) {
+      if (!participants.some(p => p.role === 'backupHolder' && p.credential === holder)) spendError('VAULT_INVALID', 'A backup key of the script has no participant');
+    }
+    if (self.role !== 'backupHolder' || !backups.includes(self.credential)) spendError('NOT_AN_OWNER', 'This wallet holds no backup key of the vault');
+    return Object.freeze({
+      vaultId: record.vaultId,
+      network: record.network,
+      networkId: NETWORK_ID[record.network],
+      ...(record.name !== undefined ? { name: record.name } : {}),
+      paymentScript: payment.script.script,
+      paymentScriptHash: payment.script.hash,
+      stakeScript: stake.script.script,
+      stakeScriptHash: stake.script.hash,
+      template: parsed,
+      threshold: parsed.backupThreshold,
+      owners: Object.freeze(backups),
+      baseAddress: address.bech32,
+      baseAddressHex: address.hex,
+      participants: Object.freeze(participants),
+      self,
+      ownIndex: record.ownIndex,
+      accepted: record.status === 'accepted',
+      signingPath: 'backup' as const,
+      backupAfterSlot: parsed.backupAfterSlot,
+    });
+  }
   if (self.role !== 'owner' || !owners.includes(self.credential)) {
     spendError('NOT_AN_OWNER', 'This wallet holds no owner key of the vault');
   }
 
-  const address = vaultBaseAddress(record.network, payment.script.hash, stake.script.hash);
   // The DRep script once every owner's DRep key is here; a key for anyone else is not the vault's.
   const ownerParticipants = owners.map(owner => participants.find(p => p.role === 'owner' && p.credential === owner));
   const drepHashes = ownerParticipants.map(p => p?.drepKeyHash);

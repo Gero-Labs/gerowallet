@@ -31,7 +31,7 @@ import { MAX_WITNESS_FILE_BYTES } from './constants';
 import { spendError } from './errors';
 import { transactionIdOf } from './bundle';
 import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
-import { participantByCredential, type VaultSpendContext, type VaultSpendParticipant } from './vaultSpendContext';
+import { participantByCredential, type VaultSpendContext, type VaultSpendParticipant, signingRole } from './vaultSpendContext';
 
 const HEX28 = /^[0-9a-f]{56}$/;
 const HEX32 = /^[0-9a-f]{64}$/;
@@ -165,7 +165,7 @@ export async function verifyWitnessFile(
   if (file.txId !== bundle.txId || file.bundleHash !== signingBundleHash(bundle.vaultId, bundle.bodyCbor)) refuse('other_body');
   const signer = participantByCredential(context, file.signerKeyHash);
   if (!signer) refuse('signer_unknown');
-  if (signer.role !== 'owner' || !context.owners.includes(signer.credential)) refuse('signer_not_owner');
+  if (signer.role !== signingRole(context) || !context.owners.includes(signer.credential)) refuse('signer_not_owner');
 
   const needsStake = stakeWitnessNeeded(bundle.bodyCbor, context);
   const needsDRep = drepWitnessNeeded(bundle.bodyCbor, context);
@@ -254,7 +254,7 @@ export function signingProgress(collection: SignatureCollection, context: VaultS
  */
 export function assembleTransaction(bundle: UnsignedTxBundle, context: VaultSpendContext, collection: SignatureCollection): string {
   if (collection.txId !== bundle.txId || bundle.vaultId !== context.vaultId) spendError('NOT_AT_THRESHOLD', 'These signatures are for another transaction');
-  const owners = collection.signatures.filter(s => s.signer.role === 'owner' && context.owners.includes(s.signer.credential));
+  const owners = collection.signatures.filter(s => s.signer.role === signingRole(context) && context.owners.includes(s.signer.credential));
   if (owners.length < context.threshold) spendError('NOT_AT_THRESHOLD', 'Not enough owners have signed yet');
   const chosen = owners.slice(0, context.threshold);
   const needsStake = stakeWitnessNeeded(bundle.bodyCbor, context);

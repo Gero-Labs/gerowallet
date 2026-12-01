@@ -50,6 +50,8 @@ export interface SweepInput {
   readonly endStaking?: EndStaking;
   /** Return this much to the vault's full address, no token: what pays for ending staking later. */
   readonly keepLovelace?: bigint;
+  /** The first slot the transaction is valid in: a claim on the dated backup path (GV-71). */
+  readonly invalidBefore?: number;
 }
 
 export interface BuiltSweep extends BuiltSpend {
@@ -102,7 +104,10 @@ export function buildVaultSweep(input: SweepInput): BuiltSweep {
     inputs: utxos.map(([txIn]) => ({ txId: txIn.txId, index: txIn.index })),
     outputs: [{ address, value: { coins: available - fee - keep, assets: total.assets } }, ...back],
     fee,
-    validityInterval: { invalidHereafter: Cardano.Slot(invalidHereafter) },
+    validityInterval: {
+      ...(input.invalidBefore !== undefined ? { invalidBefore: Cardano.Slot(input.invalidBefore) } : {}),
+      invalidHereafter: Cardano.Slot(invalidHereafter),
+    },
     ...(parts.certificates.length > 0 ? { certificates: parts.certificates } : {}),
     ...(parts.withdrawals.length > 0 ? { withdrawals: parts.withdrawals } : {}),
   });
@@ -213,6 +218,7 @@ export async function planSweep(input: SweepPlanInput): Promise<SweepPlan> {
     ...(input.validitySlots !== undefined ? { validitySlots: input.validitySlots } : {}),
     ...(endStaking ? { endStaking } : {}),
     ...(keep > 0n ? { keepLovelace: keep } : {}),
+    ...(input.invalidBefore !== undefined ? { invalidBefore: input.invalidBefore } : {}),
   });
 
   const groups: Cardano.Utxo[][] = [];

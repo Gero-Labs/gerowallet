@@ -91,9 +91,10 @@ export async function testVaultRecord(
       stakeKeyHash: holder.stakeKeyHash,
       vaultKeys: encodeVaultPublicKeys(holder.keys),
       label: `Backup ${i + 1}`,
-      self: false,
+      // `self` past the owners names a backup holder.
+      self: owners.length + i === self,
     }))],
-    ownIndex: owners[self].index,
+    ownIndex: [...owners, ...(backup?.holders ?? [])][self].index,
     manifest: null,
     verifications: [],
     createdAt: options.createdAt ?? 1,
