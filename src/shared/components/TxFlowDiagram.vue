@@ -78,10 +78,10 @@
               <span class="tx-flow__name">{{ nodeLabel(box.node) }}</span>
               <span v-if="box.node.count > 1 && box.node.kind !== 'more'" class="tx-flow__count g-num">×{{ box.node.count }}</span>
             </span>
-            <span v-if="compact" class="tx-flow__sub t-caption g-num">{{ ada(box.node.lovelace) }}</span>
+            <span v-if="compact" class="tx-flow__sub t-caption g-num">{{ amount(box.node) }}</span>
             <span v-else class="tx-flow__sub t-caption">{{ nodeSub(box.node) }}</span>
           </span>
-          <span v-if="!compact" class="tx-flow__ada t-body-sm g-num">{{ ada(box.node.lovelace) }}</span>
+          <span v-if="!compact" class="tx-flow__ada t-body-sm g-num">{{ amount(box.node) }}</span>
         </div>
         <div v-if="box.node.tokens.length" class="tx-flow__chips" :data-chips="box.node.key">
           <button
@@ -164,6 +164,8 @@ interface Props {
   tokenInfo: (unit: string) => FlowTokenInfo;
   /** Printed before an amount (₳); empty when the unit follows it */
   currencySymbol: string;
+  /** Accessible name; defaults to the one for a confirmed transaction */
+  label?: string;
   /** Printed after an amount, e.g. " BTC" */
   currencySuffix?: string;
   /** Decimals of the chain's coin: node values are in its base unit (6 for lovelace, 8 for sats) */
@@ -184,6 +186,7 @@ const KIND_COLOR: Record<FlowKind, string> = {
   other: 'var(--g-text-3)',
   script: 'var(--g-info)',
   more: 'var(--g-text-3)',
+  unknown: 'var(--g-text-3)',
   data: 'var(--g-text-3)',
   coinbase: 'var(--g-success)',
   rewards: 'var(--g-success)',
@@ -198,6 +201,7 @@ const KIND_ICON: Record<FlowKind, string> = {
   other: 'mdi-account-outline',
   script: 'mdi-file-code-outline',
   more: 'mdi-dots-horizontal',
+  unknown: 'mdi-help-circle-outline',
   data: 'mdi-text-box-outline',
   coinbase: 'mdi-pickaxe',
   rewards: 'mdi-gift-outline',
@@ -215,6 +219,8 @@ const MORE_CHIP_WIDTH = 40;
 const COLUMN_LIMIT = 5;
 /** Below this canvas width boxes drop the icon and show the amount under the label. */
 const COMPACT_WIDTH = 520;
+/** Compact boxes may shrink to this, so the ribbons keep their gutter in a narrow side panel. */
+const COMPACT_MIN_BOX_WIDTH = 96;
 
 // ---------------------------------------------------------------------------
 // Size: the diagram fills its container and re-lays out when it changes
@@ -258,6 +264,8 @@ const layout = computed(() =>
     boxHeight: (node) => (node.tokens.length ? BOX_HEIGHT_TOKENS : BOX_HEIGHT),
     anchorY: BOX_HEIGHT / 2,
     minGutter: compact.value ? 36 : 56,
+    // A narrow side panel (about 260px of canvas): two 120px boxes would leave no room for the ribbons.
+    minBoxWidth: compact.value ? COMPACT_MIN_BOX_WIDTH : undefined,
   })
 );
 
@@ -274,6 +282,7 @@ function nodeLabel(node: FlowNode): string {
     case 'script': return t('transactions.flow.contract');
     case 'other': return t('transactions.flow.address');
     case 'more': return t('transactions.moreTokens', { count: node.count });
+    case 'unknown': return t('transactions.flow.unknownInput');
     case 'data': return t('bitcoin.dataOutput');
     case 'coinbase': return t('bitcoin.coinbase');
     case 'rewards': return t('transactions.flow.rewards');
@@ -288,6 +297,7 @@ function nodeSub(node: FlowNode): string {
   if (node.address) return filters.truncate(node.address);
   switch (node.kind) {
     case 'more': return t('common.showAll');
+    case 'unknown': return t('transactions.flow.unknownInputHint');
     case 'fee': return t('transactions.flow.toNetwork');
     case 'deposit': return t('transactions.flow.depositHint');
     case 'refund': return t('transactions.flow.refundHint');
@@ -309,6 +319,10 @@ const ada = (base: number): string =>
     base / 10 ** props.decimals >= 1e5,
     props.decimals,
   );
+
+/** An unknown input's value is not known: it never reads as an amount, least of all 0. */
+const amount = (node: FlowNode): string =>
+  node.kind === 'unknown' ? t('transactions.flow.unknownValue') : ada(node.lovelace);
 
 const tokenImage = (unit: string): string => props.tokenInfo(unit).img || assts.questionMarkDark;
 
@@ -332,12 +346,10 @@ const nodeLine = (node: FlowNode): string =>
     nodeLabel(node),
     node.count > 1 && node.kind !== 'more' ? tc('transactions.flow.utxoCount', node.count, { count: node.count }) : '',
     node.address ? filters.truncate(node.address) : '',
-    ada(node.lovelace),
+    amount(node),
   ].filter(Boolean).join(' · ');
 
-const ariaLabel = computed(() =>
-  t('transactions.flow.ariaLabel')
-);
+const ariaLabel = computed(() => props.label || t('transactions.flow.ariaLabel'));
 
 // ---------------------------------------------------------------------------
 // Token chips: as many as fit the box, the rest folded into "+N"
@@ -449,9 +461,11 @@ const info = computed(() => {
     const holders = allBoxes.value.filter((node) => node.tokens.some((token) => token.unit === unit));
     const names = (side: FlowNode[]) =>
       [...new Set(holders.filter((node) => side.includes(node)).map(nodeLabel))].join(', ');
+    // With an input of unknown value, a token no known input holds may come from it: not "Minted"
+    const unknownInput = inputs.value.find((node) => node.kind === 'unknown');
     return t('transactions.flow.trace', {
       token: props.tokenInfo(unit).name,
-      from: names(inputs.value) || t('transactions.flow.minted'),
+      from: names(inputs.value) || (unknownInput ? nodeLabel(unknownInput) : t('transactions.flow.minted')),
       to: names(outputs.value) || t('transactions.flow.burned'),
     });
   }
@@ -540,9 +554,13 @@ const info = computed(() => {
   border-color: var(--g-warning-line);
 }
 
-.tx-flow__box--more {
+.tx-flow__box--more,
+.tx-flow__box--unknown {
   border-style: dashed;
   border-color: var(--g-hairline-3);
+}
+
+.tx-flow__box--more {
   cursor: pointer;
 }
 
