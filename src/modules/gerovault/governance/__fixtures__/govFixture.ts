@@ -35,12 +35,12 @@ export function ownerWitnessFile(owner: TestOwner, context: VaultSpendContext, b
 }
 
 /** The transaction `signers` witnessed as the vault would assemble it: payment script, DRep script when the body needs it, their keys. */
-export function signedByOwners(signers: readonly TestOwner[], context: VaultSpendContext, txId: string, bodyCbor: string): string {
+export function signedByOwners(signers: readonly TestOwner[], context: VaultSpendContext, txId: string, bodyCbor: string, extraScripts: readonly Cardano.Script[] = []): string {
   const drep = drepWitnessNeeded(bodyCbor, context);
   const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>(signers.flatMap(owner => [0, ...(drep ? [3] : [])].map(role => {
     const key = keyOf(owner, role);
     return [Ed25519PublicKeyHex(key.toPublic().hex()), Ed25519SignatureHex(key.sign(HexBlob(txId)).hex())] as const;
   })));
-  const scripts: Cardano.Script[] = [context.paymentScript, ...(drep && context.drep ? [context.drep.script] : [])];
+  const scripts: Cardano.Script[] = [context.paymentScript, ...(drep && context.drep ? [context.drep.script] : []), ...extraScripts];
   return `84${bodyCbor}${Serialization.TransactionWitnessSet.fromCore({ signatures, scripts }).toCbor()}f5f6`;
 }

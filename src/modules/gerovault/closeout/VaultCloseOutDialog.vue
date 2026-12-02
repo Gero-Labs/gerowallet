@@ -89,7 +89,8 @@
         <GButton v-else tier="primary" :disabled="!gov.signsHere.value" data-test="close-out-retire-drep" @click="retireOpen = true">{{ $t('gerovault.drep.retire') }}</GButton>
       </div>
       <template v-if="stage === 'needs_input'">
-        <GNote v-if="drepUnresolved && !drep?.registered" role="status" :data-test="`close-out-drep-${drepUnresolved}`">{{ $t(`gerovault.closeOut.${drepUnresolved}`) }}</GNote>
+        <!-- The owners' keys first: a deposit cannot pay for a retirement this device cannot build yet. -->
+        <GNote v-if="drepUnresolved" role="status" :data-test="`close-out-drep-${drepUnresolved}`">{{ $t(`gerovault.closeOut.${drepUnresolved}`) }}</GNote>
         <GNote v-else role="status" data-test="close-out-needs-input">{{ $t(drep?.registered ? 'gerovault.closeOut.needsInputDRep' : 'gerovault.closeOut.needsInput') }}</GNote>
       </template>
       <GNote v-if="stage === 'closed'" tone="success" role="status" data-test="close-out-closed">{{ $t('gerovault.closeOut.closed') }}</GNote>

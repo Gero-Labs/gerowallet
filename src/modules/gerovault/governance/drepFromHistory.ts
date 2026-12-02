@@ -6,8 +6,8 @@
  *
  * Every transaction is read by its id and kept only when its bytes hash to that id. A registration
  * is a `candidate` (`candidateOf`) when at least `threshold` of the owners' payment keys signed that
- * transaction, and the registered script is either in its witness set with the vault's DRep shape
- * (`threshold` of one key per owner) or not in it at all (given by a reference input, CIP-33, which
+ * transaction, and the registered script is either in its witness set as a native script of the
+ * vault's DRep shape (`threshold` of one key per owner) or not in it at all (given by a reference input, CIP-33, which
  * is not read here). Anyone can put a DRep registration in a transaction that pays the vault; only
  * the owners can sign one that spends it.
  *
@@ -88,9 +88,9 @@ async function candidateOf(tx: Serialization.Transaction, id: string, vault: His
   // The witness set's scripts by hash, and whether each has the vault's DRep shape. A registered
   // script missing from them came by reference: its shape is not known here, so it stays a candidate.
   const embedded = new Map<string, boolean>();
+  // A Plutus script is never the vault's DRep (a native script), so one embedded under the registered hash rules it out.
   for (const script of core.witness.scripts ?? []) {
-    if (script.__type !== Cardano.ScriptType.Native) continue;
-    embedded.set(String(Serialization.NativeScript.fromCore(script).hash()).toLowerCase(), vaultDRepShape(script, vault));
+    embedded.set(String(Serialization.Script.fromCore(script).hash()).toLowerCase(), script.__type === Cardano.ScriptType.Native && vaultDRepShape(script, vault));
   }
   return registered.find(hash => embedded.get(hash) !== false);
 }

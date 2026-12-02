@@ -2,6 +2,9 @@
 // the registration is a vault transaction, read from its history, proven by its id and signed by the
 // vault's own owners.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Cardano, Serialization } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
+import { drepScriptId } from '@/shared/gerovault/drep';
 import { buildVaultStake } from '@/modules/gerovault/spend/buildStake';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
@@ -60,6 +63,26 @@ describe('the vault’s DRep from its history', () => {
     const byReference = signedByOwners(owners.slice(0, 2), noScript, built.txId, built.bodyCbor);
     const reader = readerOf([[built.txId]], new Map([[built.txId, byReference]]));
     expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'candidate', drepId: context.drep?.drepId });
+  });
+
+  it('rules out a registration whose embedded DRep script is a Plutus script: the vault’s DRep is a native script', async () => {
+    const plutus: Cardano.Script = { __type: Cardano.ScriptType.Plutus, bytes: HexBlob('4d01000033222220051200120011'), version: Cardano.PlutusLanguageVersion.V2 };
+    const hash = String(Serialization.Script.fromCore(plutus).hash());
+    // The owners sign a registration of that Plutus script, embedded in the witness set.
+    const asPlutus = { ...context, drep: { ...(context.drep as NonNullable<VaultSpendContext['drep']>), hash, drepId: drepScriptId(hash) } };
+    const { reader: utxoReader } = testReader([fundingTransaction([lovelaceOutput(context.baseAddress, 600_000_000n)])]);
+    const other = await buildVaultStake({
+      context: asPlutus,
+      utxos: await utxoReader.utxos(context.baseAddress),
+      action: { kind: 'drep_register', depositLovelace: 500_000_000n },
+      protocolParameters: TEST_PARAMS,
+      currentSlot: 70_000_000,
+      random: seededRandom(4),
+    });
+    const noScript = await spendContextOf({ ...record, drep: undefined });
+    const signed = signedByOwners(owners.slice(0, 2), noScript, other.txId, other.bodyCbor, [plutus]);
+    const reader = readerOf([[other.txId]], new Map([[other.txId, signed]]));
+    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'none' });
   });
 
   it('never takes a registration the vault’s owners did not sign, or signed below their threshold', async () => {

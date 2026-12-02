@@ -196,6 +196,25 @@ describe('closing out a vault', () => {
     expect(byTest('close-out-sheets')).toBeNull();
   });
 
+  it('asks an empty vault for the owners’ DRep keys before a deposit, while a registered candidate is unresolved', async () => {
+    const built = await buildVaultStake({
+      context,
+      utxos: await testReader([funding]).reader.utxos(context.baseAddress),
+      action: { kind: 'drep_register', depositLovelace: 2_000_000n },
+      protocolParameters: TEST_PARAMS,
+      currentSlot: 70_000_000,
+    });
+    const registration: FundingTx = { id: built.txId, cbor: signedByOwners(owners.slice(0, 2), context, built.txId, built.bodyCbor), utxos: [] };
+    // The vault holds nothing; the chain says the candidate is still registered.
+    const elsewhere = fundingTransaction([lovelaceOutput(payeeAddress('b1'), 2_000_000n)], 12);
+    await mountDialog({ drep: true, funding: elsewhere, noDRepKeys: { registration } });
+    await settle();
+    expect(byTest('close-out-drep-drepKeysFirst')?.textContent).toContain('gerovault.closeOut.drepKeysFirst');
+    // No "send it 2 ADA, then retire it": this device cannot build that retirement yet.
+    expect(byTest('close-out-needs-input')).toBeNull();
+    expect(byTest('close-out-closed')).toBeNull();
+  });
+
   it('never shows an empty vault Closed, or saves it so, while its history is longer than the scan reads', async () => {
     const elsewhere = fundingTransaction([lovelaceOutput(payeeAddress('b1'), 2_000_000n)], 11);
     const { update } = await mountDialog({
