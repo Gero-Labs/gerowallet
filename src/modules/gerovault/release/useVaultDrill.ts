@@ -20,15 +20,21 @@ export function useVaultDrill(
 ) {
   /** Null while it is read, or while the drill does not apply (deposits closed). */
   const state = shallowRef<DrillState | null>(null);
-  /** The vault whose drill was found over: it stays over, so it is not read again on every block. */
+  /** The vault whose drill was found over, and that answer: it stays over, so it is not read again on every block. */
   let doneFor: string | undefined;
+  let doneState: DrillState | undefined;
   let generation = 0;
 
   watch(
     () => [record.value?.vaultId, reader.value, active.value, history.value[0]?.txHash] as const,
     async ([vaultId, r, on]) => {
       const mine = ++generation;
-      if (on && vaultId !== undefined && doneFor === vaultId) return;
+      // Deposits closed for a moment (the funding check runs again after every record reload) and open
+      // again: the drill found over is shown as over at once, never as hidden for the drill.
+      if (on && vaultId !== undefined && doneFor === vaultId && doneState) {
+        state.value = doneState;
+        return;
+      }
       state.value = null;
       const current = record.value;
       if (!on || !current || !r) return;
@@ -36,6 +42,7 @@ export function useVaultDrill(
       if (mine !== generation) return;
       state.value = next;
       doneFor = next.kind === 'done' ? current.vaultId : undefined;
+      doneState = next.kind === 'done' ? next : undefined;
     },
     { immediate: true },
   );

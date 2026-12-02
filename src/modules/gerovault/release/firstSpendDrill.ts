@@ -21,7 +21,9 @@
  */
 import { Serialization } from '@cardano-sdk/core';
 import type { VaultChainReader, VaultRecord } from '@/modules/gerovault/contracts';
-import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import { parseVaultPublicKeys, parseVaultScript, vaultKeyHashes } from '@/shared/gerovault';
+import { vaultFacts } from '@/modules/gerovault/detail/vaultFacts';
 import { ownerSignatureCount, scanVaultHistory, vaultOwnersOf, type VaultOwners } from '@/modules/gerovault/chain/historyScan';
 import { paymentScriptHashOf } from '@/modules/gerovault/detail/scriptAddress';
 import type { VaultHolding } from './releaseCaps';
@@ -67,11 +69,35 @@ export async function vaultDrillState(
   }
 }
 
-/** The drill state of a stored vault through `reader`. Never throws: a record that does not read is `unknown`. */
+/**
+ * What recognises a stored vault's own spend, and its address, from the record's scripts and keys
+ * alone. Not through a spend context: that needs this wallet to be an owner, and a backup holder's
+ * device has the drill to read too. Each owner's stored key must give its stored hash. Throws when
+ * the record does not read.
+ */
+export async function drillTargetOf(record: VaultRecord): Promise<{ readonly address: string; readonly vault: DrillVault }> {
+  const facts = vaultFacts(record);
+  if (!facts) throw new Error('The vault scripts do not read');
+  const parsed = parseVaultScript(facts.payment.script);
+  const ownerPaymentKeys: string[] = [];
+  for (const owner of parsed.owners) {
+    const stored = record.participants.find(p => p.role === 'owner' && p.credential === String(owner));
+    if (!stored) throw new Error('An owner of the script is not in the record');
+    const keys = parseVaultPublicKeys(stored.vaultKeys);
+    if ((await vaultKeyHashes(keys)).payment !== stored.credential) throw new Error('An owner key does not give its stored hash');
+    ownerPaymentKeys.push(keys.payment);
+  }
+  return {
+    address: String(facts.addresses.base),
+    vault: { ownerPaymentKeys, threshold: parsed.threshold, paymentScriptHash: String(facts.payment.hash).toLowerCase() },
+  };
+}
+
+/** The drill state of a stored vault through `reader`, owner or backup holder. Never throws: a record that does not read is `unknown`. */
 export async function recordDrillState(record: VaultRecord, reader: Pick<VaultChainReader, 'history' | 'txCbor'>): Promise<DrillState> {
   try {
-    const context = await spendContextOf(record);
-    return await vaultDrillState(reader, context.baseAddress, drillVaultOf(context));
+    const { address, vault } = await drillTargetOf(record);
+    return await vaultDrillState(reader, address, vault);
   } catch {
     return { kind: 'unknown' };
   }

@@ -15,6 +15,7 @@ import {
   drillVaultOf,
   firstDrillDeposit,
   isOwnerWallet,
+  recordDrillState,
   vaultDrillState,
   type DrillInputs,
   type DrillState,
@@ -78,6 +79,23 @@ describe('whether the vault has made its first spend', () => {
     expect(await vaultDrillState(readerOf([spend.txId], new Map()), context.baseAddress, vault)).toEqual({ kind: 'unknown' });
     const full = Array.from({ length: 100 }, () => funding.id);
     expect(await vaultDrillState(readerOf(full, new Map([[funding.id, funding.cbor]])), context.baseAddress, vault, 1)).toEqual({ kind: 'unknown' });
+  });
+});
+
+describe('the drill of a stored vault, on any of its participants’ devices', () => {
+  it('reads as over on a device that holds no owner key of the vault (a backup holder’s), as on an owner’s', async () => {
+    const signed = signedByOwners(owners.slice(0, 2), context, spend.txId, spend.bodyCbor);
+    const reader = () => readerOf([spend.txId], new Map([[spend.txId, signed]]));
+    expect(await recordDrillState(record, reader())).toEqual({ kind: 'done', txId: spend.txId });
+    // No participant is this wallet's: a spend context would refuse it (NOT_AN_OWNER); the drill does not need one.
+    const notMine = { ...record, participants: record.participants.map(p => ({ ...p, self: false })) };
+    expect(await recordDrillState(notMine, reader())).toEqual({ kind: 'done', txId: spend.txId });
+  });
+
+  it('is unknown for a record whose owner key does not give its stored hash', async () => {
+    const swapped = { ...record, participants: record.participants.map((p, i) => (i === 0 ? { ...p, vaultKeys: record.participants[1].vaultKeys } : p)) };
+    const signed = signedByOwners(owners.slice(0, 2), context, spend.txId, spend.bodyCbor);
+    expect(await recordDrillState(swapped, readerOf([spend.txId], new Map([[spend.txId, signed]])))).toEqual({ kind: 'unknown' });
   });
 });
 
