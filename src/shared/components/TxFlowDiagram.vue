@@ -201,6 +201,8 @@ const MORE_CHIP_WIDTH = 40;
 const COLUMN_LIMIT = 5;
 /** Below this canvas width boxes drop the icon and show the amount under the label. */
 const COMPACT_WIDTH = 520;
+/** Compact boxes may shrink to this, so the ribbons keep their gutter in a narrow side panel. */
+const COMPACT_MIN_BOX_WIDTH = 96;
 
 // ---------------------------------------------------------------------------
 // Size: the diagram fills its container and re-lays out when it changes
@@ -242,6 +244,8 @@ const layout = computed(() =>
     boxHeight: (node) => (node.tokens.length ? BOX_HEIGHT_TOKENS : BOX_HEIGHT),
     anchorY: BOX_HEIGHT / 2,
     minGutter: compact.value ? 36 : 56,
+    // A narrow side panel (about 260px of canvas): two 120px boxes would leave no room for the ribbons.
+    minBoxWidth: compact.value ? COMPACT_MIN_BOX_WIDTH : undefined,
   })
 );
 
