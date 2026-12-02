@@ -16,6 +16,8 @@ import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testRead
 import type { UnsignedTxBundle, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import { drepVault, ownerWitnessFile } from '@/modules/gerovault/governance/__fixtures__/govFixture';
 import type { GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
+import { buildVaultStake } from '@/modules/gerovault/spend/buildStake';
+import { unsignedTransaction } from '@/modules/gerovault/spend/bundle';
 
 const sign = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/modules/gerovault/spend/signClient', () => ({ requestVaultWitnessFile: sign.request }));
@@ -47,12 +49,16 @@ beforeEach(() => {
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const settle = async () => { await new Promise(r => setTimeout(r, 450)); await flushPromises(); await flushPromises(); };
 
-async function mountDialog(options: { registered?: boolean; funding?: FundingTx; emptiedAt?: number; drep?: boolean } = {}) {
+async function mountDialog(options: { registered?: boolean; funding?: FundingTx; emptiedAt?: number; drep?: boolean; noDRepKeys?: { registration: FundingTx } } = {}) {
   const used = options.funding ?? funding;
-  const { reader } = testReader([used]);
+  const { reader } = testReader(options.noDRepKeys ? [used, options.noDRepKeys.registration] : [used]);
   if (options.emptiedAt !== undefined) vi.mocked(reader.history).mockResolvedValue([{ txHash: used.id, blockHeight: 100, blockTime: options.emptiedAt / 1000 }]);
+  if (options.noDRepKeys) vi.mocked(reader.history).mockResolvedValue([{ txHash: options.noDRepKeys.registration.id, blockHeight: 90, blockTime: 1 }]);
+  // A restored vault: this device holds none of the owners' DRep keys, so it has no DRep script.
+  const shownRecord = options.noDRepKeys ? { ...record, drep: undefined } : record;
+  const shownContext = options.noDRepKeys ? await spendContextOf(shownRecord) : context;
   const spend: GovProposalSpend = {
-    load: ref({ status: 'ready', record, context, reader, knownVaults: [] }),
+    load: ref({ status: 'ready', record: shownRecord, context: shownContext, reader, knownVaults: [] }),
     wallet: computed(() => ({ type: 'Normal', encryptedPrivateKey: 'x', chain: 'cardano', network: 'Preprod' })),
     walletId: computed(() => WALLET_ID),
     currentSlot: computed(() => 70_000_000),
@@ -137,6 +143,21 @@ describe('closing out a vault', () => {
     expect(byTest('close-out-retire-drep')).not.toBeNull();
     expect(byTest('close-out-sheets')).toBeNull();
     expect(byTest('close-out-closed')).toBeNull();
+  });
+
+  it('finds the DRep of a vault whose DRep keys this device does not hold, from the vault’s history, and retires it first', async () => {
+    const built = await buildVaultStake({
+      context,
+      utxos: await testReader([funding]).reader.utxos(context.baseAddress),
+      action: { kind: 'drep_register', depositLovelace: 2_000_000n },
+      protocolParameters: TEST_PARAMS,
+      currentSlot: 70_000_000,
+    });
+    const registration: FundingTx = { id: built.txId, cbor: unsignedTransaction(built.bodyCbor), utxos: [] };
+    await mountDialog({ drep: true, noDRepKeys: { registration } });
+    await setDestination(payeeAddress('a1'));
+    expect(byTest('close-out-drep')).not.toBeNull();
+    expect(byTest('close-out-sheets')).toBeNull();
   });
 
   it('drops the built sweep the moment the destination changes, and saves the destination the signed batch pays', async () => {

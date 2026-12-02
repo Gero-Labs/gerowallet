@@ -482,6 +482,8 @@ describe('GeroVault proposals, two owners on two devices', () => {
     await new Promise(resolve => setTimeout(resolve, TIP_SETTLE_MS + 100));
     await settle();
     expect(screen().get('[data-test="proposal-state"]').text()).not.toBe('gerovault.proposals.state.confirmed');
+    // And the row in the list behind it, a submitted request whose transaction is gone.
+    expect(dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-state"]`).text()).not.toBe('gerovault.proposals.state.confirmed');
     dana.wrapper.unmount();
   }, 20_000);
 

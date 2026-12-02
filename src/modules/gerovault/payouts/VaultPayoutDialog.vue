@@ -203,6 +203,11 @@ const spendCap = useVaultSpendCap();
 const capCleared = shallowRef<readonly SpendReview[] | null>(null);
 /** Parts already proposed, by transaction id: a retry after a failure goes on from the first one left. */
 const proposedByTx = new Map<string, string>();
+/**
+ * Which run of the check may publish: every edit and every new run moves it on, so a run that
+ * started for an earlier list never publishes that list's parts, reviews or cap answer.
+ */
+let checkGeneration = 0;
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 const signing = ref(false);
 const signError = ref<string | null>(null);
@@ -230,7 +235,11 @@ const adaOf = (lovelace: bigint): string => adaText(lovelace);
 
 /** Reads the list, and builds it into proposals only when every row and the vault's holdings allow. */
 async function check(): Promise<void> {
+  const mine = ++checkGeneration;
+  const stale = (): boolean => mine !== checkGeneration;
   const current = ready.value;
+  // This run owns the loading state now; an earlier run left it as it was.
+  splitting.value = false;
   parts.value = [];
   reviews.value = [];
   capCleared.value = null;
@@ -257,31 +266,35 @@ async function check(): Promise<void> {
       currentSlot: slot,
       txCbor: current.reader.txCbor,
     });
-    if (text.value.trim() === '' || list.value !== parsed) return;
+    if (stale() || text.value.trim() === '' || list.value !== parsed) return;
     if (split.ok === false) {
       splitError.value = t(`gerovault.payout.splitFailed.${split.reason}`);
       return;
     }
+    const reviewed = await Promise.all(split.parts.map(part => reviewBundle(part.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
+    if (stale()) return;
     parts.value = split.parts;
-    reviews.value = await Promise.all(split.parts.map(part => reviewBundle(part.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
+    reviews.value = reviewed;
     if (reviews.value.some(r => r.status !== 'ready')) {
       splitError.value = t('gerovault.payout.refused');
       return;
     }
     const planned = reviews.value;
     const capped = await spendCap.check(current.record, planned);
-    if (reviews.value !== planned) return;
+    if (stale() || reviews.value !== planned) return;
     if (capped) splitError.value = depositBlockMessage(capped, t);
     else capCleared.value = planned;
   } finally {
-    splitting.value = false;
+    if (!stale()) splitting.value = false;
   }
 }
 const checkSoon = debounce(() => { void check(); }, 400);
 watch(text, () => {
   progress.value = '';
   signError.value = null;
-  // The list on screen is no longer the one built: nothing stays signable until it is built again.
+  // The list on screen is no longer the one built: nothing stays signable until it is built again,
+  // and a check still running for the earlier list publishes nothing.
+  checkGeneration++;
   parts.value = [];
   reviews.value = [];
   capCleared.value = null;

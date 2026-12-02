@@ -57,12 +57,14 @@ async function mountDialog(setup: Setup = {}) {
     if (stake instanceof Error) throw stake;
     return { active: stake.registered, pool_id: null, drep_id: null, withdrawable_amount: stake.rewards };
   });
+  // The vault's history, read for a DRep registration when this device holds no DRep keys: none here.
+  const historyReader = { history: vi.fn(async () => []), txCbor: vi.fn(async () => new Map<string, string>()) };
   const drepSource = vi.fn(async () => {
     if (setup.drep instanceof Error) throw setup.drep;
     return setup.drep ? { registered: true, deposit: '500000000', votes: [] } : null;
   });
   const wrapper = mount(VaultRemoveDialog, {
-    props: { isOpen: true, record: setup.record ?? record, walletId: 7, balance: { lovelace: setup.lovelace ?? 0n, assets: [] }, stakeSource, drepSource },
+    props: { isOpen: true, record: setup.record ?? record, walletId: 7, balance: { lovelace: setup.lovelace ?? 0n, assets: [] }, stakeSource, drepSource, historyReader },
     global: {
       plugins: [createTestVuetify(), router],
       provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient },

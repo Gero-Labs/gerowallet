@@ -86,6 +86,7 @@
         <GNote role="status" icon="mdi-account-voice">{{ $t('gerovault.closeOut.drepFirst', { amount: drepRefundText }) }}</GNote>
         <GButton tier="primary" :disabled="!gov.signsHere.value" data-test="close-out-retire-drep" @click="retireOpen = true">{{ $t('gerovault.drep.retire') }}</GButton>
       </div>
+      <GNote v-if="drep?.unchecked && stage !== 'closed'" role="status" data-test="close-out-drep-unchecked">{{ $t('gerovault.closeOut.drepUnchecked') }}</GNote>
       <GNote v-if="stage === 'needs_input'" role="status" data-test="close-out-needs-input">{{ $t(drep?.registered ? 'gerovault.closeOut.needsInputDRep' : 'gerovault.closeOut.needsInput') }}</GNote>
       <GNote v-if="stage === 'closed'" tone="success" role="status" data-test="close-out-closed">{{ $t('gerovault.closeOut.closed') }}</GNote>
       <GNote v-if="planError" tone="error" role="alert" data-test="close-out-plan-error">{{ planError }}</GNote>
@@ -177,6 +178,7 @@ import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/
 import VaultDRepRetireDialog from '@/modules/gerovault/governance/VaultDRepRetireDialog.vue';
 import { drepDepositOf, vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
 import { koiosDRepSource, type DRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
+import { vaultDRepFromHistory } from '@/modules/gerovault/governance/drepFromHistory';
 import { vaultRewardAccount } from '@/modules/gerovault/spend/buildStake';
 import { utxoTotal, vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
 import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
@@ -255,9 +257,14 @@ const spendCap = useVaultSpendCap();
 const capCleared = shallowRef<readonly SpendReview[] | null>(null);
 /** Batches already proposed, by transaction id: a retry after a failure goes on from the first one left. */
 const proposedByTx = new Map<string, string>();
+/** Which run of the plan may publish: every edit and every new run moves it on. */
+let planGeneration = 0;
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
-/** The vault's DRep registration as the chain has it, when the vault has a DRep script. */
-const drep = shallowRef<{ registered: boolean; depositLovelace: bigint | null } | null>(null);
+/**
+ * The vault's DRep registration as the chain has it; null for a vault that never registered one.
+ * `unchecked`: no DRep script here and a history longer than was read, so this device cannot say.
+ */
+const drep = shallowRef<{ registered: boolean; depositLovelace: bigint | null; unchecked?: boolean } | null>(null);
 const retireOpen = ref(false);
 const signing = ref(false);
 const signError = ref<string | null>(null);
@@ -363,7 +370,7 @@ async function readVault(): Promise<void> {
     ]);
     utxos.value = vaultUtxos(rows, current.context);
     account.value = stake;
-    drep.value = await readDRep(current.context.drep?.drepId);
+    drep.value = await readDRep(current.context.drep?.drepId, current.reader, current.context.baseAddress);
     emptiedAt.value = await emptiedTime(current.reader, current.context.baseAddress, utxos.value, stake.registered);
     readState.value = 'ready';
   } catch {
@@ -372,12 +379,19 @@ async function readVault(): Promise<void> {
 }
 
 /**
- * The vault's DRep record, or null for a vault with no DRep script. Read before anything is swept;
- * a record that cannot be read fails the whole read (a sweep could otherwise spend the fee of the
- * retirement that refunds the deposit).
+ * The vault's DRep record, or null for a vault that never registered one. Read before anything is
+ * swept; a record that cannot be read fails the whole read (a sweep could otherwise spend the fee
+ * of the retirement that refunds the deposit). Without a DRep script on this device (a restored
+ * vault: recovery packages carry no DRep keys) the registration is looked for in the vault's history.
  */
-async function readDRep(drepId: string | undefined): Promise<{ registered: boolean; depositLovelace: bigint | null } | null> {
-  if (!drepId) return null;
+async function readDRep(known: string | undefined, reader: VaultChainReader, address: string): Promise<{ registered: boolean; depositLovelace: bigint | null; unchecked?: boolean } | null> {
+  let drepId = known;
+  if (!drepId) {
+    const found = await vaultDRepFromHistory(reader, address);
+    if (found.kind === 'none') return null;
+    if (found.kind === 'unchecked') return { registered: false, depositLovelace: null, unchecked: true };
+    drepId = found.drepId;
+  }
   const network = (spend.wallet.value as { network?: string } | null)?.network ?? '';
   const status = vaultDRepStatusOf(await (props.drepSource ?? koiosDRepSource(network))(drepId));
   return { registered: status.registered, depositLovelace: status.depositLovelace };
@@ -387,6 +401,8 @@ function retireClosed(): void {
   void readVault();
 }
 async function plan(): Promise<void> {
+  const mine = ++planGeneration;
+  const stale = (): boolean => mine !== planGeneration;
   const current = ready.value;
   batches.value = [];
   reviews.value = [];
@@ -413,13 +429,15 @@ async function plan(): Promise<void> {
       ? { endStaking: { depositLovelace: BigInt(params.stakeKeyDeposit ?? 0), rewardsLovelace: account.value.rewardsLovelace } }
       : {}),
   });
-  if (destination.value !== dest) return;
+  if (stale() || destination.value !== dest) return;
   if (result.ok === false) {
     planError.value = t('gerovault.closeOut.planFailed');
     return;
   }
+  const reviewed = await Promise.all(result.batches.map(b => reviewBundle(b.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
+  if (stale() || destination.value !== dest) return;
   batches.value = result.batches;
-  reviews.value = await Promise.all(result.batches.map(b => reviewBundle(b.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
+  reviews.value = reviewed;
   if (reviews.value.some(r => r.status !== 'ready')) {
     planError.value = t('gerovault.payout.refused');
     return;
@@ -427,14 +445,16 @@ async function plan(): Promise<void> {
   // Every batch pays the one destination: the cap is read over all of them together.
   const planned = reviews.value;
   const capped = await spendCap.check(current.record, planned);
-  if (destination.value !== dest || reviews.value !== planned) return;
+  if (stale() || destination.value !== dest || reviews.value !== planned) return;
   if (capped) planError.value = depositBlockMessage(capped, t);
   else capCleared.value = planned;
 }
 const planSoon = debounce(() => { void plan(); }, 300);
 watch([destination, stage], () => {
   signError.value = null;
-  // What is on screen is no longer what was built: nothing stays signable until it is built again.
+  // What is on screen is no longer what was built: nothing stays signable until it is built again,
+  // and a plan still running for the earlier destination publishes nothing.
+  planGeneration++;
   batches.value = [];
   reviews.value = [];
   capCleared.value = null;

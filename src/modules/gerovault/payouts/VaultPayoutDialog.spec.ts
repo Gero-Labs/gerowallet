@@ -142,6 +142,39 @@ describe('paying contributors from a vault', () => {
     expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(true);
   });
 
+  it('never lets a check that started for an earlier list publish it after an edit', async () => {
+    // The first list's check is still reading the vault's transactions when the list changes.
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => { open = resolve; });
+    const slow = testReader([fundingTransaction([lovelaceOutput(context.baseAddress, 300_000_000n)])]).reader;
+    const read = slow.txCbor;
+    let first = true;
+    const gated = Object.assign(Object.create(slow) as VaultChainReader, {
+      txCbor: async (ids: string[]) => {
+        if (first) { first = false; await gate; }
+        return read(ids);
+      },
+    });
+    const { wrapper } = await mountDialog(gated);
+    await setField('payout-list', `${payeeAddress('a1')}, 10`);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    await setField('payout-list', `${payeeAddress('a2')}, 12`);
+    open();
+    await flushPromises();
+    await flushPromises();
+    expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(false);
+    expect(byTest('payout-sheets')).toBeNull();
+    // The list on screen is built, checked and offered, and it is what gets signed.
+    await settle();
+    const shown = Array.from(document.body.querySelectorAll('[data-test="payout-sheets"] [data-test="chunked-address"]')).map(e => e.textContent?.replace(/\s+/g, ''));
+    expect(shown).toEqual([payeeAddress('a2')]);
+    wrapper.findComponent(VaultSignPanel).vm.$emit('sign', 'right');
+    await flushPromises();
+    await flushPromises();
+    const bundle = sign.request.mock.calls[0][0].bundle as UnsignedTxBundle;
+    expect(Serialization.TransactionBody.fromCbor(HexBlob(bundle.bodyCbor)).toCore().outputs[0].value.coins).toBe(12_000_000n);
+  });
+
   it('drops what was built the moment the list changes: the old payout is never signable', async () => {
     const { wrapper } = await mountDialog();
     await setField('payout-list', `${payeeAddress('a1')}, 10`);

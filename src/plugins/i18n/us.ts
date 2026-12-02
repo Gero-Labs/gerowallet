@@ -3180,6 +3180,7 @@ export default {
   'gerovault.closeOut.needsInput': 'The vault is still registered for staking but holds nothing to pay the last request with. Send it at least 2 ADA, then end staking.',
   'gerovault.closeOut.needsInputDRep': 'The vault is still registered as a DRep but holds nothing to pay its retirement with. Send it at least 2 ADA, then retire it.',
   'gerovault.closeOut.drepFirst': 'This vault is registered as a DRep. Retire it first to get its {amount} ADA deposit back, while the vault can still pay the fee. Only the owners can retire it, never the backup holders.',
+  'gerovault.closeOut.drepUnchecked': 'This device doesn\'t hold the vault\'s DRep keys, and its history is too long to check whether it registered as a DRep. If it did, retire it before the last request, while the vault can still pay the fee.',
   'gerovault.closeOut.closed': 'Nothing is left at the vault and it isn\'t staking. You can remove it from this wallet; its signing guard stays.',
   'gerovault.closeOut.disclosure': 'A closed vault isn\'t locked on chain. Its owners can still spend from it, and anyone can still send funds there. Gero keeps watching the address and offers to sweep anything that arrives.',
   'gerovault.closeOut.everySheet': 'Each request\'s approval sheet',

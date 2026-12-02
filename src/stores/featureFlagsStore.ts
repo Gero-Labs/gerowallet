@@ -798,10 +798,20 @@ export const featureFlagsStore = {
 
   /**
    * Check if GeroVault (multisig vaults) is offered: the /vaults routes and the
-   * Vaults navigation item. Ships DARK (default false). Gates the UI only.
+   * Multisig navigation item. A kill switch: on unless the service says false. Gates the UI only.
    */
   isVaultsEnabled(): boolean {
     return featureFlagsState.flags.isVaultsEnabled;
+  },
+
+  /**
+   * Whether this build carries the local test switch (`VITE_GEROVAULT_FORCE_ON`) on. Read as a
+   * value, so the build keeps the switch's declaration where the release guard
+   * (scripts/check-gerovault-switch.mjs) finds it: used only in `||`, it is folded away and an
+   * "on" build could no longer be told from an "off" one.
+   */
+  isVaultsTestSwitchOn(): boolean {
+    return GEROVAULT_FORCED_ON;
   },
 
   /**

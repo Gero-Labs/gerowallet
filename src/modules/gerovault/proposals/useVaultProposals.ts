@@ -117,8 +117,10 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     const mayBeOnChain = (v: ProposalView): boolean => v.submitted || !refs || !(v.inputs ?? []).every(ref => refs.has(`${ref.txId}#${ref.index}`));
     // A transaction found before whose inputs are all back in the vault: a rollback, or a UTxO read
     // behind the chain. Asked about again; it stays confirmed only while the chain still serves it.
+    // Submitted or not: a submitted request that was rolled back has its inputs back too.
+    const inputsBack = (v: ProposalView): boolean => !!refs && (v.inputs ?? []).length > 0 && (v.inputs ?? []).every(ref => refs.has(`${ref.txId}#${ref.index}`));
     const recheck = new Set(views
-      .filter(v => typeof v.txId === 'string' && found.has(v.txId) && !!refs && (v.inputs ?? []).length > 0 && !mayBeOnChain(v))
+      .filter(v => typeof v.txId === 'string' && found.has(v.txId) && inputsBack(v))
       .map(v => v.txId as string));
     const ids = [...new Set([
       ...views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id)),

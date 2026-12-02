@@ -3437,6 +3437,7 @@ export default {
   'gerovault.closeOut.needsInput': 'Der Tresor ist noch für Staking registriert, hält aber nichts, um die letzte Anfrage zu bezahlen. Senden Sie mindestens 2 ADA und beenden Sie dann das Staking.',
   'gerovault.closeOut.needsInputDRep': 'Der Tresor ist noch als DRep registriert, hält aber nichts, um den Rückzug zu bezahlen. Senden Sie mindestens 2 ADA und ziehen Sie ihn dann zurück.',
   'gerovault.closeOut.drepFirst': 'Dieser Tresor ist als DRep registriert. Ziehen Sie ihn zuerst zurück, um die Kaution von {amount} ADA zurückzuerhalten, solange der Tresor die Gebühr noch bezahlen kann. Nur die Eigentümer können ihn zurückziehen, nie die Backup-Inhaber.',
+  'gerovault.closeOut.drepUnchecked': 'Dieses Gerät hat die DRep-Schlüssel des Tresors nicht, und sein Verlauf ist zu lang, um zu prüfen, ob er als DRep registriert wurde. Falls ja, ziehen Sie ihn vor der letzten Anfrage zurück, solange der Tresor die Gebühr noch bezahlen kann.',
   'gerovault.closeOut.closed': 'Im Tresor ist nichts mehr und er stakt nicht. Sie können ihn aus dieser Wallet entfernen; sein Signaturschutz bleibt.',
   'gerovault.closeOut.disclosure': 'Ein aufgelöster Tresor ist auf der Chain nicht gesperrt. Seine Eigentümer können weiterhin ausgeben, und jeder kann weiterhin Guthaben dorthin senden. Gero beobachtet die Adresse weiter und bietet an, alles Eingehende abzuheben.',
   'gerovault.closeOut.everySheet': 'Das Freigabeblatt jeder Anfrage',

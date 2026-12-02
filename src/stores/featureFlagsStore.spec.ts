@@ -253,6 +253,8 @@ test('a local test build with VITE_GEROVAULT_FORCE_ON keeps GeroVault on whateve
     const { featureFlagsStore: forced } = await import('@/stores/featureFlagsStore');
     const service = (await import('@/services/featureFlag.service')).default;
     expect(forced.isVaultsEnabled()).toBe(true);
+    expect(forced.isVaultsTestSwitchOn()).toBe(true);
+    expect(featureFlagsStore.isVaultsTestSwitchOn()).toBe(false);
 
     vi.mocked(service.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
     forced.loadFlags();

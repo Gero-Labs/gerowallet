@@ -112,7 +112,7 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
-import type { VaultRecord } from '@/modules/gerovault/contracts';
+import type { VaultChainReader, VaultRecord } from '@/modules/gerovault/contracts';
 import type { VaultBalance } from '@/modules/gerovault/detail/balance';
 import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
@@ -122,6 +122,8 @@ import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSourc
 import { spendContextOf } from '@/modules/gerovault/spend/vaultSpendContext';
 import { vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
 import { koiosDRepSource, type DRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
+import { vaultDRepFromHistory } from '@/modules/gerovault/governance/drepFromHistory';
+import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import { UNKNOWN, confirmPhrase, holdsSomething, openProposals, typedMatches, type RemoveFacts } from './removeModel';
 
 defineOptions({ name: 'VaultRemoveDialog' });
@@ -136,6 +138,8 @@ const props = defineProps<{
   stakeSource?: StakeAccountSource;
   /** A test passes its own DRep record reader. */
   drepSource?: DRepSource;
+  /** A test passes its own history reader; otherwise the vault network's chain reader. */
+  historyReader?: Pick<VaultChainReader, 'history' | 'txCbor'>;
 }>();
 const emit = defineEmits<{ close: []; removed: [] }>();
 
@@ -186,16 +190,26 @@ async function readStake(): Promise<RemoveFacts['stake']> {
   }
 }
 
-/** Whether the vault is a registered DRep. Only owners have its DRep script; anyone else has nothing to retire. */
+/**
+ * Whether the vault is a registered DRep. Only owners can retire it; anyone else has nothing to
+ * retire. Without a DRep script on this device (a restored vault) the registration is looked for in
+ * the vault's history; a history longer than is read, or unreadable, is unknown.
+ */
 async function readDRep(): Promise<NonNullable<RemoveFacts['drep']>> {
-  let drepId: string | undefined;
+  let context: Awaited<ReturnType<typeof spendContextOf>>;
   try {
-    drepId = (await spendContextOf(props.record)).drep?.drepId;
+    context = await spendContextOf(props.record);
   } catch {
     return { known: true, value: false };
   }
-  if (!drepId) return { known: true, value: false };
   try {
+    let drepId = context.drep?.drepId;
+    if (!drepId) {
+      const found = await vaultDRepFromHistory(props.historyReader ?? createVaultChainReader(props.record.network), context.baseAddress);
+      if (found.kind === 'none') return { known: true, value: false };
+      if (found.kind === 'unchecked') return UNKNOWN;
+      drepId = found.drepId;
+    }
     const network = (walletStore.loggedWallet as { network?: string } | null | undefined)?.network ?? '';
     return { known: true, value: vaultDRepStatusOf(await (props.drepSource ?? koiosDRepSource(network))(drepId)).registered };
   } catch {
