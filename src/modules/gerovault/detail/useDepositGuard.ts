@@ -49,6 +49,7 @@ export function depositBlockMessage(block: DepositBlock, t: Translate): string {
   }
   if (block.reason === 'VALUE_UNKNOWN') return t('gerovault.release.valueUnknown', { name, cap: usdText(block.capUsd) });
   if (block.reason === 'RELEASE_CLOSED') return t('gerovault.release.depositsClosed', { name });
+  if (block.reason === 'OTHER_ADDRESS') return t('gerovault.sendGuard.otherAddress', { name });
   return t('gerovault.sendGuard.blocked', { name });
 }
 

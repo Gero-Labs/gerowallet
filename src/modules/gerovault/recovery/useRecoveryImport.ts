@@ -58,6 +58,7 @@ export type RecoveryImportStep =
  *   the exporter's), `INCONSISTENT` (the keys do not build the scripts);
  * - role keys: `KEYS_UNAVAILABLE`, `WRONG_PASSWORD`, `LOCKED`, `NOT_SUPPORTED`;
  * - the store: `ALREADY_HELD`, `STORE_UNAVAILABLE`, `SAVE_FAILED`;
+ * - `WALLET_CHANGED`: another wallet is logged in than the one the keys were checked against;
  * - `FAILED`: anything else.
  */
 export const RECOVERY_IMPORT_ERRORS = [
@@ -78,6 +79,7 @@ export const RECOVERY_IMPORT_ERRORS = [
   'ALREADY_HELD',
   'STORE_UNAVAILABLE',
   'SAVE_FAILED',
+  'WALLET_CHANGED',
   'FAILED',
 ] as const;
 export type RecoveryImportError = (typeof RECOVERY_IMPORT_ERRORS)[number];
@@ -182,6 +184,8 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
   const agreed = ref(false);
   let bytes: Uint8Array | undefined;
   let controller: AbortController | undefined;
+  /** The wallet and network the package's keys were checked against at unlock. */
+  let checkedFor: { walletId: number; network: VaultNetwork | undefined } | undefined;
 
   const needsPassword = computed(() => deps.roleKeys.needsSpendingPassword);
   const canUnlock = computed(() => Boolean(bytes) && passphrase.value.length > 0 && (!needsPassword.value || spendingPassword.value.length > 0));
@@ -334,6 +338,8 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
       return;
     }
     spendingPassword.value = '';
+    // The keys were checked against this wallet: only this wallet, on this network, saves what they proved.
+    checkedFor = { walletId: wallet.walletId, network: wallet.network };
     try {
       await restore(pkg, roleKeys, own.signal);
     } catch {
@@ -347,6 +353,7 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     const restored = candidate.value;
     const pkg = opened.value;
     if (!wallet || !restored || !pkg) return undefined;
+    if (!sameWallet(wallet)) return failWalletChanged();
     if (saved.value) return saved.value;
     step.value = 'saving';
     try {
@@ -365,6 +372,7 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
   async function acceptCandidate(): Promise<VaultRecord | undefined> {
     const wallet = deps.wallet();
     if (!wallet || !agreed.value) return undefined;
+    if (!sameWallet(wallet)) return failWalletChanged();
     const row = saved.value ?? (await saveCandidate());
     if (!row) return undefined;
     step.value = 'saving';
@@ -380,10 +388,22 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     }
   }
 
+  /** The wallet now logged is the one the package's keys were checked against. */
+  function sameWallet(wallet: { readonly walletId: number; readonly network: VaultNetwork | undefined }): boolean {
+    return checkedFor !== undefined && wallet.walletId === checkedFor.walletId && wallet.network === checkedFor.network;
+  }
+
+  /** Another wallet is logged since the keys were checked: nothing is written, and the file is opened again. */
+  function failWalletChanged(): undefined {
+    fail('WALLET_CHANGED');
+    return undefined;
+  }
+
   /** Starts again from the file: after a damaged file, another copy. */
   function reset(): void {
     controller?.abort();
     controller = undefined;
+    checkedFor = undefined;
     bytes = undefined;
     step.value = 'pick';
     error.value = undefined;

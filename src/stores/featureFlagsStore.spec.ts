@@ -164,23 +164,34 @@ test('exposes isNftMarketEnabled, defaulting to false, following the remote flag
   expect(featureFlagsStore.isNftMarketEnabled()).toBe(false);
 });
 
-test('exposes isVaultsEnabled, defaulting to false, following the remote flag and a live flip', () => {
+test('exposes isVaultsEnabled as a kill switch: on until the service says false, following a live flip', () => {
+  // On before the service answers (an outage, a fresh profile): a vault's exits and recovery never wait for it.
   featureFlagsStore.reset();
-  expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
 
+  // Anything but an explicit false keeps it on.
+  for (const value of [true, undefined, null, 'false', 0]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isVaultsEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
+  }
   vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
-    key === 'isVaultsEnabled' ? true : fallback,
+    key === 'isVaultsEnabled' ? false : fallback,
   );
   featureFlagsStore.loadFlags();
-  expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
 
   featureFlagsStore.subscribeToFlagChanges();
   const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isVaultsEnabled')?.[1];
+  listener?.(true, false);
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
   listener?.(false, true);
   expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
 
   featureFlagsStore.reset();
-  expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
 });
 
 test('isVaultsMainnetEnabled is closed until the service says true, follows a live flip, and is the kill switch', () => {
@@ -197,7 +208,7 @@ test('isVaultsMainnetEnabled is closed until the service says true, follows a li
   }
 
   vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
-    key === 'isVaultsMainnetEnabled' ? true : fallback,
+    key === 'isVaultsMainnetEnabled' ? true : key === 'isVaultsEnabled' ? false : fallback,
   );
   featureFlagsStore.loadFlags();
   expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(true);

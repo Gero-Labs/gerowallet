@@ -290,6 +290,28 @@ describe('recovery import', () => {
     expect((await vaultStore.get(id, f.id))?.status).toBe('accepted');
   });
 
+  it('writes nothing for another wallet logged in after the keys were checked, and says so', async () => {
+    const first = walletId();
+    const second = walletId();
+    let logged = first;
+    const flow = useRecoveryImport({
+      wallet: () => ({ walletId: logged, network: 'preprod' }),
+      store: vaultStore,
+      chainReader: () => mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)] }),
+      roleKeys: source(f.people[0].roleKeys),
+    });
+    await flow.pickFile(fileOf(packageFile));
+    flow.passphrase.value = PASS;
+    await flow.unlock();
+    logged = second;
+    expect(await flow.saveCandidate()).toBeUndefined();
+    expect(flow.error.value).toBe('WALLET_CHANGED');
+    flow.agreed.value = true;
+    expect(await flow.acceptCandidate()).toBeUndefined();
+    expect(await vaultStore.get(second, f.id)).toBeUndefined();
+    expect(await vaultStore.get(first, f.id)).toBeUndefined();
+  });
+
   it('says when this wallet already holds the vault', async () => {
     const { flow, id } = importFlow();
     await flow.pickFile(fileOf(packageFile));

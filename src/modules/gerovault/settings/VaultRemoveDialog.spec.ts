@@ -11,6 +11,7 @@ import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { GEROVAULT_PROPOSAL_CLIENT, ProposalClientError, type ProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { testOwner, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
+import { drepVault } from '@/modules/gerovault/governance/__fixtures__/govFixture';
 import VaultRemoveDialog from './VaultRemoveDialog.vue';
 
 enableAutoUnmount(afterEach);
@@ -28,6 +29,10 @@ interface Setup {
   stake?: { registered: boolean; rewards: string } | Error;
   leave?: () => Promise<unknown>;
   mineOpen?: number;
+  /** Another record than the plain one (a vault with DRep keys). */
+  record?: VaultRecord;
+  /** The vault's DRep record: registered, never seen (null), or unreadable. */
+  drep?: boolean | Error;
 }
 
 async function mountDialog(setup: Setup = {}) {
@@ -52,8 +57,12 @@ async function mountDialog(setup: Setup = {}) {
     if (stake instanceof Error) throw stake;
     return { active: stake.registered, pool_id: null, drep_id: null, withdrawable_amount: stake.rewards };
   });
+  const drepSource = vi.fn(async () => {
+    if (setup.drep instanceof Error) throw setup.drep;
+    return setup.drep ? { registered: true, deposit: '500000000', votes: [] } : null;
+  });
   const wrapper = mount(VaultRemoveDialog, {
-    props: { isOpen: true, record, walletId: 7, balance: { lovelace: setup.lovelace ?? 0n, assets: [] }, stakeSource },
+    props: { isOpen: true, record: setup.record ?? record, walletId: 7, balance: { lovelace: setup.lovelace ?? 0n, assets: [] }, stakeSource, drepSource },
     global: {
       plugins: [createTestVuetify(), router],
       provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient },
@@ -106,6 +115,14 @@ describe('removing a vault from this wallet', () => {
     await mountDialog({ stake: new Error('offline') });
     expect(byTest('vault-remove-typed')).not.toBeNull();
     expect(byTest('vault-remove-stake')?.textContent).toContain("Couldn't read");
+  });
+
+  it('asks for it too while the vault is a registered DRep, whose deposit only the owners can get back', async () => {
+    const { record: drepRecord } = await drepVault();
+    await mountDialog({ drep: true, record: drepRecord });
+    expect(byTest('vault-remove-drep')).not.toBeNull();
+    expect(byTest('vault-remove-holds')).not.toBeNull();
+    expect(byTest('vault-remove-typed')).not.toBeNull();
   });
 
   it('removes an empty vault without the typed name', async () => {

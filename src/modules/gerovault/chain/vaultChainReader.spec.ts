@@ -79,7 +79,23 @@ describe('vault chain reader: UTxOs', () => {
     await expect(createVaultChainReader('preprod', { http: httpAnswering({} as never) }).utxos(VAULT)).rejects.toThrow(/list/);
     const endless = { get: vi.fn(async () => ({ data: rows(1, UTXO_PAGE_SIZE) })) };
     await expect(createVaultChainReader('preprod', { http: endless as unknown as VaultReadHttp }).utxos(VAULT)).rejects.toThrow(/more than/);
-    expect(endless.get).toHaveBeenCalledTimes(MAX_UTXO_PAGES);
+    // Twenty full pages, then one more read to learn whether more follow.
+    expect(endless.get).toHaveBeenCalledTimes(MAX_UTXO_PAGES + 1);
+  });
+
+  it('reads up to the limit itself, and refuses only past it', async () => {
+    const limit = MAX_UTXO_PAGES * UTXO_PAGE_SIZE;
+    const holding = (total: number) => ({
+      get: vi.fn(async (_url: string, config?: { params?: { page?: number } }) => {
+        const page = config?.params?.page ?? 1;
+        const from = (page - 1) * UTXO_PAGE_SIZE;
+        return { data: rows(from + 1, Math.max(0, Math.min(UTXO_PAGE_SIZE, total - from))) };
+      }),
+    });
+    const read = (total: number) => createVaultChainReader('preprod', { http: holding(total) as unknown as VaultReadHttp }).utxos(VAULT);
+    expect(await read(limit - 1)).toHaveLength(limit - 1);
+    expect(await read(limit)).toHaveLength(limit);
+    await expect(read(limit + 1)).rejects.toThrow(/more than/);
   });
 
   it('passes on a provider failure other than 404', async () => {

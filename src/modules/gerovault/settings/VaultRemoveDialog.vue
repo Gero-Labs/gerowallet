@@ -31,6 +31,13 @@
           </span>
           <span class="vault-remove__value g-num" data-test="vault-remove-proposals">{{ proposalsText }}</span>
         </div>
+        <div v-if="facts.drep && (!facts.drep.known || facts.drep.value)" class="vault-remove__row">
+          <span class="vault-remove__key">
+            {{ $t('gerovault.remove.drep') }}
+            <small>{{ $t('gerovault.remove.drepHint') }}</small>
+          </span>
+          <span class="vault-remove__value" data-test="vault-remove-drep">{{ facts.drep.known ? $t('gerovault.remove.drepRegistered') : $t('gerovault.remove.unknown') }}</span>
+        </div>
       </div>
 
       <template v-if="holds">
@@ -112,6 +119,9 @@ import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient'
 import { vaultRewardAccount } from '@/modules/gerovault/spend/buildStake';
 import { adaText } from '@/modules/gerovault/spend/display';
 import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource } from '@/modules/gerovault/staking/vaultStakeAccount';
+import { spendContextOf } from '@/modules/gerovault/spend/vaultSpendContext';
+import { vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
+import { koiosDRepSource, type DRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
 import { UNKNOWN, confirmPhrase, holdsSomething, openProposals, typedMatches, type RemoveFacts } from './removeModel';
 
 defineOptions({ name: 'VaultRemoveDialog' });
@@ -124,6 +134,8 @@ const props = defineProps<{
   balance?: Pick<VaultBalance, 'lovelace' | 'assets'>;
   /** A test passes its own account reader. */
   stakeSource?: StakeAccountSource;
+  /** A test passes its own DRep record reader. */
+  drepSource?: DRepSource;
 }>();
 const emit = defineEmits<{ close: []; removed: [] }>();
 
@@ -174,6 +186,23 @@ async function readStake(): Promise<RemoveFacts['stake']> {
   }
 }
 
+/** Whether the vault is a registered DRep. Only owners have its DRep script; anyone else has nothing to retire. */
+async function readDRep(): Promise<NonNullable<RemoveFacts['drep']>> {
+  let drepId: string | undefined;
+  try {
+    drepId = (await spendContextOf(props.record)).drep?.drepId;
+  } catch {
+    return { known: true, value: false };
+  }
+  if (!drepId) return { known: true, value: false };
+  try {
+    const network = (walletStore.loggedWallet as { network?: string } | null | undefined)?.network ?? '';
+    return { known: true, value: vaultDRepStatusOf(await (props.drepSource ?? koiosDRepSource(network))(drepId)).registered };
+  } catch {
+    return UNKNOWN;
+  }
+}
+
 async function readProposals(): Promise<RemoveFacts['proposals']> {
   // A candidate has no room, so no proposals.
   if (props.record.status !== 'accepted') return { known: true, value: { open: 0, mine: 0 } };
@@ -188,9 +217,9 @@ let generation = 0;
 async function load(): Promise<void> {
   const mine = ++generation;
   const balance: RemoveFacts['balance'] = props.balance ? { known: true, value: props.balance } : UNKNOWN;
-  facts.value = { balance, stake: UNKNOWN, proposals: UNKNOWN };
-  const [stake, proposals] = await Promise.all([readStake(), readProposals()]);
-  if (mine === generation) facts.value = { balance, stake, proposals };
+  facts.value = { balance, stake: UNKNOWN, proposals: UNKNOWN, drep: UNKNOWN };
+  const [stake, proposals, drep] = await Promise.all([readStake(), readProposals(), readDRep()]);
+  if (mine === generation) facts.value = { balance, stake, proposals, drep };
 }
 
 watch(() => props.isOpen, open => {

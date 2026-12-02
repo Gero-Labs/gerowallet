@@ -106,14 +106,24 @@ export function useVaultProposals(options: VaultProposalsOptions) {
    * Asked only where the answer can change what is shown (review finding: a lookup for every proposal,
    * every 15 seconds, became one request per id once one of them was not on chain): a proposal said to
    * be sent, or one whose inputs are no longer all in the vault. While every input is still there its
-   * transaction cannot be on chain. A transaction found once is not asked about again on this page.
+   * transaction cannot be on chain. A transaction found once is not asked about again on this page,
+   * unless its inputs are all back in the vault (a rollback): then it stays confirmed only while the
+   * chain still serves it.
    */
   async function lookUpConfirmed(views: readonly ProposalView[], mine: number): Promise<void> {
     const record = options.record.value;
     if (!record || lookingUp) return;
     const refs = options.utxosKnown.value ? new Set(options.utxos.value.map(([input]) => `${String(input.txId)}#${input.index}`)) : undefined;
     const mayBeOnChain = (v: ProposalView): boolean => v.submitted || !refs || !(v.inputs ?? []).every(ref => refs.has(`${ref.txId}#${ref.index}`));
-    const ids = [...new Set(views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id)))];
+    // A transaction found before whose inputs are all back in the vault: a rollback, or a UTxO read
+    // behind the chain. Asked about again; it stays confirmed only while the chain still serves it.
+    const recheck = new Set(views
+      .filter(v => typeof v.txId === 'string' && found.has(v.txId) && !!refs && (v.inputs ?? []).length > 0 && !mayBeOnChain(v))
+      .map(v => v.txId as string));
+    const ids = [...new Set([
+      ...views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id)),
+      ...recheck,
+    ])];
     if (ids.length === 0) {
       if (!confirmed.value) confirmed.value = new Set(found);
       return;
@@ -127,6 +137,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
       for (const id of ids) {
         const cbor = served.get(id);
         if (typeof cbor === 'string' && transactionIdOf(cbor.toLowerCase()) === id) found.add(id);
+        else if (recheck.has(id)) found.delete(id);
       }
       confirmed.value = new Set(found);
     } catch {

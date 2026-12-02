@@ -20,6 +20,9 @@ import type { GovProposalSpend } from '@/modules/gerovault/governance/useVaultGo
 
 const sign = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/modules/gerovault/spend/signClient', () => ({ requestVaultWitnessFile: sign.request }));
+// The release cap's answer, held back by a test that needs it pending.
+const cap = vi.hoisted(() => ({ check: vi.fn(async (): Promise<unknown> => null) }));
+vi.mock('@/modules/gerovault/release/vaultSpendCap', () => ({ useVaultSpendCap: () => ({ check: cap.check }) }));
 
 import VaultPayoutDialog from './VaultPayoutDialog.vue';
 
@@ -37,6 +40,8 @@ beforeAll(async () => {
   ({ reader } = testReader([fundingTransaction([lovelaceOutput(context.baseAddress, 300_000_000n)])]));
 });
 beforeEach(() => {
+  cap.check.mockReset();
+  cap.check.mockImplementation(async () => null);
   sign.request.mockReset();
   sign.request.mockImplementation(async (input: { bundle: UnsignedTxBundle }) => ownerWitnessFile(owners[0], context, input.bundle));
 });
@@ -44,9 +49,9 @@ beforeEach(() => {
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const settle = async () => { await new Promise(r => setTimeout(r, 450)); await flushPromises(); await flushPromises(); };
 
-async function mountDialog() {
+async function mountDialog(vaultReader: VaultChainReader = reader) {
   const spend: GovProposalSpend = {
-    load: ref({ status: 'ready', record, context, reader, knownVaults: [] }),
+    load: ref({ status: 'ready', record, context, reader: vaultReader, knownVaults: [] }),
     wallet: computed(() => ({ type: 'Normal', encryptedPrivateKey: 'x', chain: 'cardano', network: 'Preprod' })),
     walletId: computed(() => WALLET_ID),
     currentSlot: computed(() => 70_000_000),
@@ -120,5 +125,56 @@ describe('paying contributors from a vault', () => {
     expect(client.propose).toHaveBeenCalledWith(WALLET_ID, context.vaultId, expect.objectContaining({ memo: 'Guild payroll · November' }));
     expect(client.sync).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(GEROVAULT_PROPOSAL_ROUTE));
+  });
+
+  it('offers nothing to sign while the release cap is still answering, and only once it passed', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    cap.check.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    const { wrapper } = await mountDialog();
+    await setField('payout-list', `${payeeAddress('a1')}, 10`);
+    await settle();
+    expect(cap.check).toHaveBeenCalled();
+    expect(byTest('payout-receipt')).toBeNull();
+    expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(false);
+    answer(null);
+    await flushPromises();
+    expect(byTest('payout-receipt')).not.toBeNull();
+    expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(true);
+  });
+
+  it('drops what was built the moment the list changes: the old payout is never signable', async () => {
+    const { wrapper } = await mountDialog();
+    await setField('payout-list', `${payeeAddress('a1')}, 10`);
+    await settle();
+    expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(true);
+    await setField('payout-list', `${payeeAddress('a2')}, 10`);
+    expect(byTest('payout-sheets')).toBeNull();
+    expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(false);
+  });
+
+  it('after a part fails, a retry goes on from the first part not proposed: no second request for the same transaction', async () => {
+    const funded = testReader([fundingTransaction([lovelaceOutput(context.baseAddress, 400_000_000n), lovelaceOutput(context.baseAddress, 400_000_000n)], 4)]).reader;
+    const { wrapper, client } = await mountDialog(funded);
+    const rows = Array.from({ length: 160 }, (_, i) => `${payeeAddress(i % 2 === 0 ? 'a1' : 'a2')}, 1.5`).join('\n');
+    await setField('payout-list', rows);
+    await settle();
+    await vi.waitFor(() => expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(true));
+    let calls = 0;
+    client.propose.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 2) throw new Error('relay down');
+      return { proposalId: `${calls}`.padStart(32, '0') };
+    });
+    wrapper.findComponent(VaultSignPanel).vm.$emit('sign', 'right');
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await flushPromises();
+    wrapper.findComponent(VaultSignPanel).vm.$emit('sign', 'right');
+    await vi.waitFor(() => expect(calls).toBe(3));
+    await flushPromises();
+    // Two parts: the first went out once, and only the second was proposed again.
+    const proposed = (client.propose.mock.calls as unknown as Array<[number, string, { bundle: { txId: string } }]>).map(c => c[2].bundle.txId);
+    expect(proposed).toHaveLength(3);
+    expect(proposed[2]).toBe(proposed[1]);
+    expect(proposed[0]).not.toBe(proposed[1]);
   });
 });

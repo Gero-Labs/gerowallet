@@ -84,3 +84,23 @@ describe('a vault whose dated backup path is open (GV-70)', () => {
     expect(mountSheet(null).find('[data-test="sheet-backup-open"]').exists()).toBe(false);
   });
 });
+
+describe('the approval sheet’s governance anchors', () => {
+  const URL = 'https://example.org/rationale.json';
+  const withVote = (dataHash: string): SpendReviewReady => ({
+    ...review(null),
+    votes: [{ vote: 'yes', actionTxId: 'cd'.repeat(32), actionIndex: 0, voter: { kind: 'drep_script', hash: 'ef'.repeat(28) }, anchor: { url: URL, dataHash } }] as unknown as SpendReviewReady['votes'],
+  });
+  const mountVote = (dataHash: string) => mount(SpendApprovalSheet, {
+    props: { review: withVote(dataHash), network: 'preprod', paymentScriptHash: 'cd'.repeat(28) },
+    global: { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } },
+  });
+
+  it('shows the hash a vote commits to, whole and outside the Details layer: one link with two documents reads differently', () => {
+    const one = mountVote('11'.repeat(32)).get('[data-test="sheet-vote-anchor-hash"]').text();
+    const two = mountVote('22'.repeat(32)).get('[data-test="sheet-vote-anchor-hash"]').text();
+    expect(one).toContain('11'.repeat(32));
+    expect(two).toContain('22'.repeat(32));
+    expect(one).not.toBe(two);
+  });
+});

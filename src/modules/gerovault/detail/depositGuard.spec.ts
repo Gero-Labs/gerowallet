@@ -53,12 +53,22 @@ describe('paymentScriptHashOf', () => {
 });
 
 describe('depositGuard', () => {
-  it('blocks the vault address with its own stake part, and with none or another', async () => {
-    for (const address of [f.address, enterprise, foreignStake]) {
+  it('blocks the vault address with its own stake part while unverified, and its script with none or another always', async () => {
+    expect(await depositGuard(f.address, [accepted()], 'preprod')).toEqual({
+      blocked: true, vaultId: f.id, vaultName: 'Treasury', reason: 'NOT_VERIFIED',
+    });
+    for (const address of [enterprise, foreignStake]) {
       expect(await depositGuard(address, [accepted()], 'preprod')).toEqual({
-        blocked: true, vaultId: f.id, vaultName: 'Treasury', reason: 'NOT_VERIFIED',
+        blocked: true, vaultId: f.id, vaultName: 'Treasury', reason: 'OTHER_ADDRESS',
       });
     }
+  });
+
+  it('never sends to the vault’s script under another stake part, verified or not: no vault screen reads it there', async () => {
+    for (const address of [enterprise, foreignStake]) {
+      expect(await depositGuard(address, [accepted()], 'preprod', async () => true)).toMatchObject({ blocked: true, reason: 'OTHER_ADDRESS' });
+    }
+    expect(await depositGuard(f.address, [accepted()], 'preprod', async () => true)).toEqual({ blocked: false });
   });
 
   it('names each reason the funding gate gives', async () => {

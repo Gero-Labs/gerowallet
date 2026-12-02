@@ -25,12 +25,15 @@ export interface RemoveFacts {
   readonly balance: Read<Pick<VaultBalance, 'lovelace' | 'assets'>>;
   readonly stake: Read<Pick<VaultStakeAccount, 'registered' | 'rewardsLovelace'>>;
   readonly proposals: Read<OpenProposals>;
+  /** Registered as a DRep: its deposit is refunded only by the owners' retirement. Absent: not read. */
+  readonly drep?: Read<boolean>;
 }
 
-/** Whether the vault may still hold something: ADA, tokens, a registered stake or rewards. */
-export function holdsSomething(facts: Pick<RemoveFacts, 'balance' | 'stake'>): boolean {
-  const { balance, stake } = facts;
+/** Whether the vault may still hold something: ADA, tokens, a registered stake or rewards, a DRep deposit. */
+export function holdsSomething(facts: Pick<RemoveFacts, 'balance' | 'stake' | 'drep'>): boolean {
+  const { balance, stake, drep } = facts;
   if (!balance.known || !stake.known) return true;
+  if (drep && (!drep.known || drep.value)) return true;
   return balance.value.lovelace > 0n || balance.value.assets.length > 0 || stake.value.registered || stake.value.rewardsLovelace > 0n;
 }
 

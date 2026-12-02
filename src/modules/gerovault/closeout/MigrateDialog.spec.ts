@@ -69,8 +69,9 @@ async function mountDialog(extra: Record<string, unknown> = {}) {
   const client = { propose: vi.fn(async () => ({ proposalId: 'ef'.repeat(16) })), sync: vi.fn(async () => ({ room: { available: true } })) };
   const update = vi.fn(async () => record);
   const accountSource = vi.fn(async () => ({ active: false, pool_id: null, drep_id: null, withdrawable_amount: '0' }));
+  const drepSource = vi.fn(async () => null);
   const wrapper = mount(VaultCloseOutDialog, {
-    props: { isOpen: true, vaultId: record.vaultId, spend, accountSource, store: { update } as unknown as VaultStore, now: () => NOW, mode: 'migrate', ...extra },
+    props: { isOpen: true, vaultId: record.vaultId, spend, accountSource, drepSource, store: { update } as unknown as VaultStore, now: () => NOW, mode: 'migrate', ...extra },
     global: {
       plugins: [createTestVuetify(), router],
       provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient },

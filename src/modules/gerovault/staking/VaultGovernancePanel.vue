@@ -76,6 +76,8 @@
               <span class="t-caption">{{ $t('gerovault.gov.make.profileCaption') }}</span>
             </div>
           </div>
+          <!-- The dated backup path moves the vault's funds, never its DRep: the DRep script is the owners' alone. -->
+          <GNote v-if="hasBackupPath" role="status" data-test="vault-gov-make-backup-note">{{ $t('gerovault.gov.make.backupNote') }}</GNote>
           <div class="vault-gov__actions">
             <GButton tier="secondary" :disabled="!drepId || drepState === 'loading'" data-test="vault-gov-register" @click="openBecomeDRep()">{{ $t('gerovault.gov.make.propose') }}</GButton>
             <span class="t-caption">{{ $t(drepId ? 'gerovault.gov.make.opens' : 'gerovault.gov.make.keysFirst') }}</span>
@@ -287,6 +289,7 @@ const threshold = computed(() => ready.value?.context.threshold ?? 0);
 const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
 const vaultName = computed(() => ready.value?.record.name ?? '');
 const drepId = computed(() => ready.value?.context.drep?.drepId ?? null);
+const hasBackupPath = computed(() => !!ready.value?.record.participants.some(p => p.role === 'backupHolder'));
 const shortId = (id: string): string => `${id.slice(0, 10)}…${id.slice(-6)}`;
 
 // ---- The vault's stake account (its vote delegate and rewards) and its ADA. ----

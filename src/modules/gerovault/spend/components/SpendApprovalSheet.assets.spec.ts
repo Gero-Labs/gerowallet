@@ -88,7 +88,26 @@ describe('the approval sheet with tokens and NFTs', () => {
     expect(lines[0]).not.toContain('500000000');
     expect(lines[1]).toContain('gerovault.assets.nft');
     expect(stranger.find('[data-test="vault-asset-line-unverified"]').exists()).toBe(true);
-    expect(dana.find('[data-test="vault-asset-line-unverified"]').exists()).toBe(false);
+    const [token, nft] = dana.findAll('[data-test="vault-asset-line"]');
+    expect(token.find('[data-test="vault-asset-line-unverified"]').exists()).toBe(false);
+    // A single unit of a collection nobody vouches for: one unit says nothing about who issued it.
+    expect(nft.find('[data-test="vault-asset-line-unverified"]').exists()).toBe(true);
+  });
+
+  it('marks an unknown single unit Unverified, and checks the name decoded from its bytes for a lookalike', async () => {
+    const UNKNOWN_POLICY = 'cc'.repeat(28);
+    // No metadata: the line's name is the asset name's bytes, "Harbor Keys".
+    const harbor = Buffer.from('Harbor Keys').toString('hex');
+    const unknownReview: SpendReviewReady = {
+      ...review,
+      outputs: [{ index: 0, kind: 'external', address: DANA, value: { lovelace: 1_500_000n, tokens: [{ policyId: UNKNOWN_POLICY, assetNameHex: harbor, quantity: 1n }] }, hasDatum: false, hasReferenceScript: false }] as SpendReviewReady['outputs'],
+      leaves: { lovelace: 1_810_000n, tokens: [{ policyId: UNKNOWN_POLICY, assetNameHex: harbor, quantity: 1n }] },
+    };
+    const wrapper = mount(SpendApprovalSheet, { props: { review: unknownReview, network: 'preprod', paymentScriptHash: 'cd'.repeat(28) }, global });
+    await flushPromises();
+    const line = wrapper.get('[data-test="sheet-output"] [data-test="vault-asset-line"]');
+    expect(line.find('[data-test="vault-asset-line-unverified"]').exists()).toBe(true);
+    expect(line.get('[data-test="vault-asset-line-lookalike"]').text()).toContain('"name":"Harbor Keys"');
   });
 
   it('shows the policy and the base units of a token in the Details layer', () => {

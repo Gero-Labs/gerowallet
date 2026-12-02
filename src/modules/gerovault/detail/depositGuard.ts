@@ -8,6 +8,10 @@
  * not verified all block. An address that matches no stored vault is never blocked: the wallet
  * knows nothing about other people's vaults.
  *
+ * Only the vault's own address takes a deposit (`OTHER_ADDRESS`): its script under another stake part
+ * (or none) is the vault's money too, but no balance, cap, spend or claim reads it there, so the
+ * funds would vanish from every vault screen.
+ *
  * The release gate comes first (`RELEASE_CLOSED`): on a network closed to new value (mainnet while
  * `isVaultsMainnetEnabled` is off or unknown, `releaseGate.ts`) this wallet sends nothing to any
  * vault it stores there, verified or not. Spending from the vault is never part of this guard.
@@ -17,7 +21,7 @@
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { fundingState, noFundingVerifier, type FundingBlockReason, type FundingVerifier } from './verification';
-import { paymentScriptHashOf } from './scriptAddress';
+import { paymentScriptHashOf, stakeScriptHashOf } from './scriptAddress';
 import { checkVaultCap, releaseCapUsd, type VaultHolding } from '@/modules/gerovault/release/releaseCaps';
 
 export { anyScriptAddress, paymentScriptHashOf } from './scriptAddress';
@@ -29,8 +33,11 @@ export type DepositGuardResult =
     readonly vaultId: string;
     /** The record's own name, raw: screens show it through `displayLabel`. */
     readonly vaultName: string | undefined;
-    /** `RELEASE_CLOSED`: the vault's network is closed to new value in this release. */
-    readonly reason: FundingBlockReason | 'RELEASE_CLOSED';
+    /**
+     * `RELEASE_CLOSED`: the vault's network is closed to new value in this release.
+     * `OTHER_ADDRESS`: the vault's script under another stake part, which the vault screens never read.
+     */
+    readonly reason: FundingBlockReason | 'RELEASE_CLOSED' | 'OTHER_ADDRESS';
   };
 
 /** Whether a network is open to new value (the release gate). The guard's default is open: the caller decides. */
@@ -57,6 +64,7 @@ export async function depositGuard(
     if (record.network !== walletNetwork || record.paymentScriptHash?.toLowerCase() !== hash) continue;
     const name = typeof record.name === 'string' && record.name.length > 0 ? record.name : undefined;
     if (!networkOpen(record.network)) return { blocked: true, vaultId: record.vaultId, vaultName: name, reason: 'RELEASE_CLOSED' };
+    if (stakeScriptHashOf(address) !== record.stakeScriptHash?.toLowerCase()) return { blocked: true, vaultId: record.vaultId, vaultName: name, reason: 'OTHER_ADDRESS' };
     const state = await fundingState(record, verifier);
     if (state.verified === false) {
       return { blocked: true, vaultId: record.vaultId, vaultName: name, reason: state.reason };

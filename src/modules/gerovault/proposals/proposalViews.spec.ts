@@ -475,6 +475,13 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(screen().get('[data-test="proposal-history-link"]').attributes('href')).toContain(`/vaults/${room.id}/history?tx=${sentId}`);
     // And the row behind the dialog.
     expect(dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"] [data-test="proposal-state"]`).text()).toBe('gerovault.proposals.state.confirmed');
+
+    // A rollback: the inputs are still in the vault and the chain no longer serves the transaction.
+    vi.mocked(reader.txCbor).mockImplementation(async () => new Map());
+    chainTip.value = `tip-${Date.now()}-rollback`;
+    await new Promise(resolve => setTimeout(resolve, TIP_SETTLE_MS + 100));
+    await settle();
+    expect(screen().get('[data-test="proposal-state"]').text()).not.toBe('gerovault.proposals.state.confirmed');
     dana.wrapper.unmount();
   }, 20_000);
 

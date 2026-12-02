@@ -83,6 +83,10 @@ const topCollections = ref<TopCollectionRef[] | null>(null);
 watch(() => props.value.tokens.some(t => t.quantity === 1n), (hasNft) => {
   if (hasNft && topCollections.value === null) void loadTopNftCollections().then(list => { topCollections.value = list ?? []; });
 }, { immediate: true });
+/** The policy is one of the well-known collections. */
+function isTopCollection(policyId: string): boolean {
+  return !!topCollections.value?.some(c => c.policyId.toLowerCase() === policyId.toLowerCase());
+}
 function lookalikeOf(policyId: string, name: string, collection: string | undefined): string {
   const top = topCollections.value;
   if (!top || top.length === 0) return '';
@@ -109,9 +113,14 @@ const lines = computed(() => props.value.tokens.map((token, i) => {
     decimals: decimals ?? 0,
     rawOnly: !nft && decimals === undefined,
     amount: exactQuantityText(token.quantity, decimals ?? 0),
-    // As the holdings rows decide it (holdingRow): the market's word, then the registry's.
-    verified: nft ? !(info?.isScam) : (market?.verified ?? registry?.verified ?? false) || isRealFiAsset(unit),
-    lookalike: nft ? lookalikeOf(token.policyId, info?.name ?? '', info?.collection) : '',
+    // A token: the market's word, then the registry's. An NFT: a single unit says nothing about who
+    // issued it, so only a collection the market knows (or lists among the top ones) counts, and never
+    // one flagged as a scam. Anything else keeps its Unverified chip.
+    verified: nft
+      ? !info?.isScam && (market?.verified === true || isTopCollection(token.policyId))
+      : (market?.verified ?? registry?.verified ?? false) || isRealFiAsset(unit),
+    // Checked against the name shown, the one decoded from the asset's bytes too.
+    lookalike: nft ? lookalikeOf(token.policyId, info?.name ?? tokenName(token), info?.collection) : '',
     priceUsd: market?.price ?? 0,
   };
 }));

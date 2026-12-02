@@ -132,6 +132,8 @@
               {{ $t(certificate.kind === 'drep_registration' ? 'gerovault.spend.sheet.drep.deposit' : 'gerovault.spend.sheet.stake.deposit', { amount: adaText(certificate.deposit.lovelace) }) }}
             </span>
             <span v-if="'anchor' in certificate && certificate.anchor" class="t-caption approval-sheet__pool" data-test="sheet-drep-anchor">{{ certificate.anchor.url }}</span>
+            <!-- What the certificate commits to is the document's hash, not its link: shown whole, always. -->
+            <span v-if="'anchor' in certificate && certificate.anchor" class="t-caption g-mono approval-sheet__pool" data-test="sheet-drep-anchor-hash">{{ $t('gerovault.spend.sheet.anchorHash', { hash: certificate.anchor.dataHash }) }}</span>
             <span v-if="'refund' in certificate" class="t-body g-num approval-sheet__value" data-test="sheet-stake-refund">
               {{ $t('gerovault.spend.sheet.stake.refund', { amount: adaText(certificate.refund.lovelace) }) }}
             </span>
@@ -143,6 +145,7 @@
           <dd class="approval-sheet__destination">
             <span class="g-mono t-caption approval-sheet__pool">{{ vote.actionTxId }}#{{ vote.actionIndex }}</span>
             <span v-if="vote.anchor" class="t-caption approval-sheet__pool">{{ $t('gerovault.spend.sheet.rationale', { url: vote.anchor.url }) }}</span>
+            <span v-if="vote.anchor" class="t-caption g-mono approval-sheet__pool" data-test="sheet-vote-anchor-hash">{{ $t('gerovault.spend.sheet.anchorHash', { hash: vote.anchor.dataHash }) }}</span>
           </dd>
         </div>
         <div v-if="review.stake.withdrawnLovelace > 0n" class="approval-sheet__row" data-test="sheet-rewards">

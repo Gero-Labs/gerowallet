@@ -202,6 +202,13 @@ describe('where a close-out stands', () => {
     expect(closeOutStage({ ...base, utxoCount: 0, stakeRegistered: false, startedAt: at })).toBe('closed');
   });
 
+  it('retires a registered DRep before anything else, and is never closed while it is one', () => {
+    expect(closeOutStage({ ...base, utxoCount: 3, stakeRegistered: false, drepRegistered: true })).toBe('retire_drep');
+    expect(closeOutStage({ ...base, utxoCount: 1, onlyKept: true, stakeRegistered: true, drepRegistered: true })).toBe('retire_drep');
+    // Nothing left to pay the retirement with: a deposit is needed first.
+    expect(closeOutStage({ ...base, utxoCount: 0, stakeRegistered: false, drepRegistered: true })).toBe('needs_input');
+  });
+
   it('sweeps a vault that does not stake at once, and a later deposit again', () => {
     expect(closeOutStage({ ...base, utxoCount: 3, stakeRegistered: false })).toBe('sweep');
   });

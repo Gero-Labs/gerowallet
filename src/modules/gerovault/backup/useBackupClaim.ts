@@ -9,25 +9,41 @@
  * wallet's signature comes from the worker (which holds the claim to the date again), other backup
  * holders' signatures come as witness files, and each transaction goes out through the same
  * reader. No step reads or writes a Gero service.
+ *
+ * A claim that needs several backup holders is built once, by one of them: the others open its
+ * signing files here (`openBundles`), see each transaction as this device decodes it, sign, and
+ * save their witness files (`exportWitness`) for whoever submits.
  */
 import { computed, ref, shallowRef } from 'vue';
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import { backupPathSlotAt, type VaultNetwork } from '@/shared/gerovault';
 import type { UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
-import type { SweepBatch } from '@/modules/gerovault/closeout/sweep';
-import { reviewBundle } from '@/modules/gerovault/spend/review';
+import { reviewBundle, type SpendReview, type SpendReviewReady } from '@/modules/gerovault/spend/review';
 import { backupSpendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
-import { bundleFileName, signingFileText } from '@/modules/gerovault/spend/bundle';
-import { addSignature, assembleTransaction, emptyCollection, parseWitnessFile, signingProgress, verifyWitnessFile, type SignatureCollection } from '@/modules/gerovault/spend/witnesses';
+import { bundleFileName, checkBundleForVault, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
+import { needsPasswordToo } from '@/modules/gerovault/spend/display';
+import { addSignature, assembleTransaction, emptyCollection, parseWitnessFile, signingProgress, verifyWitnessFile, witnessFileName, type SignatureCollection } from '@/modules/gerovault/spend/witnesses';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import type { IndependentChainReader } from '@/modules/gerovault/chain/koiosChainReader';
 import { planClaim, type ClaimRefusal, type ClaimStake } from './claim';
 
 export type ClaimPhase = 'loading' | 'before' | 'ready' | 'planning' | 'planned' | 'signing' | 'submitting' | 'done' | 'error';
 
-/** What the screen says went wrong. */
-export type ClaimError = ClaimRefusal | 'unreadable' | 'not_backup_holder' | 'refused' | 'sign_failed' | 'witness' | 'submit';
+/**
+ * What the screen says went wrong. `password_too`: a PassKey wallet that also set a spending
+ * password types it too; `bundle`: a signing file that is not one of this vault's claims.
+ */
+export type ClaimError = ClaimRefusal | 'unreadable' | 'not_backup_holder' | 'refused' | 'sign_failed' | 'password_too' | 'witness' | 'bundle' | 'submit';
+
+/** One transaction of the claim, built here or opened from another backup holder's signing file. */
+export interface ClaimTx {
+  readonly bundle: UnsignedTxBundle;
+  /** This device's review of it, held to the date: what the sheet shows. */
+  readonly review: SpendReviewReady;
+  /** It ends the vault's staking: sent last. */
+  readonly endsStaking: boolean;
+}
 
 export interface ClaimDeps {
   readonly record: VaultRecord;
@@ -57,8 +73,14 @@ export function useBackupClaim(deps: ClaimDeps) {
   const context = shallowRef<VaultSpendContext | null>(null);
   const holdings = shallowRef<ClaimHoldings | null>(null);
   const destination = ref(deps.ownAddress);
-  const batches = shallowRef<readonly SweepBatch[]>([]);
+  const batches = shallowRef<readonly ClaimTx[]>([]);
+  /** `built`: planned on this device; `opened`: another backup holder's signing files. */
+  const source = ref<'built' | 'opened' | null>(null);
   const collections = shallowRef<readonly SignatureCollection[]>([]);
+  /** This wallet's own witness file for each transaction, once signed: what `exportWitness` saves. */
+  const ownFiles = shallowRef<readonly (VaultWitnessFile | undefined)[]>([]);
+  /** The last attempt said this PassKey wallet also needs its spending password. */
+  const passwordToo = ref(false);
   const submitted = shallowRef<readonly string[]>([]);
   /** The slot every claim transaction starts at: at or after the date's. */
   const validFrom = ref<number | null>(null);
@@ -118,18 +140,71 @@ export function useBackupClaim(deps: ClaimDeps) {
         return fail(plan.reason, detailOf(plan.error));
       }
       // The sheet this device shows, held to the date: the same check the worker makes before it signs.
+      const planned: ClaimTx[] = [];
       for (const batch of plan.batches) {
         const review = await reviewBundle(batch.bundle, ctx, { currentSlot });
-        if (review.status !== 'ready') return fail('refused', review.refusals.map(r => r.code).join(','));
+        if (review.status !== 'ready') return fail('refused', refusalCodes(review));
+        planned.push({ bundle: batch.bundle, review, endsStaking: batch.endsStaking });
       }
-      batches.value = plan.batches;
+      take(planned, 'built');
       validFrom.value = plan.invalidBefore;
-      collections.value = plan.batches.map(b => emptyCollection(b.bundle));
       error.value = null;
       phase.value = 'planned';
     } catch (e) {
       fail('unreadable', detailOf(e));
     }
+  }
+
+  function take(txs: readonly ClaimTx[], from: 'built' | 'opened'): void {
+    batches.value = txs;
+    source.value = from;
+    collections.value = txs.map(tx => emptyCollection(tx.bundle));
+    ownFiles.value = txs.map(() => undefined);
+  }
+
+  /**
+   * Another backup holder's claim, opened from its signing files (one per transaction): each read as
+   * a file is read, held to this vault and to the date, and reviewed on this device before anything
+   * is offered to sign. The files of one claim may come in several picks; the one that ends staking
+   * is kept last. Nothing is opened over a claim built here.
+   */
+  async function openBundles(texts: readonly string[]): Promise<boolean> {
+    const ctx = context.value;
+    const opening = phase.value === 'ready' || (phase.value === 'planned' && source.value === 'opened');
+    if (!ctx || !opening || texts.length === 0) return false;
+    const currentSlot = clockSlot();
+    const next: ClaimTx[] = source.value === 'opened' ? [...batches.value] : [];
+    try {
+      for (const text of texts) {
+        const bundle = parseUnsignedBundle(text);
+        checkBundleForVault(bundle, ctx);
+        if (next.some(tx => tx.bundle.txId === bundle.txId)) continue;
+        const review = await reviewBundle(bundle, ctx, { currentSlot });
+        if (review.status !== 'ready') {
+          error.value = { code: 'refused', detail: refusalCodes(review) };
+          return false;
+        }
+        next.push({ bundle, review, endsStaking: review.stake.certificates.some(c => c.kind === 'stake_deregistration') });
+      }
+    } catch (e) {
+      error.value = { code: 'bundle', ...(detailOf(e) ? { detail: detailOf(e) } : {}) };
+      return false;
+    }
+    // Staking ends last, as the claim's builder orders it; otherwise in the order the files came.
+    const ordered = [...next.filter(tx => !tx.endsStaking), ...next.filter(tx => tx.endsStaking)];
+    const kept = new Map(batches.value.map((tx, i) => [tx.bundle.txId, { collection: collections.value[i], file: ownFiles.value[i] }]));
+    batches.value = ordered;
+    source.value = 'opened';
+    collections.value = ordered.map(tx => kept.get(tx.bundle.txId)?.collection ?? emptyCollection(tx.bundle));
+    ownFiles.value = ordered.map(tx => kept.get(tx.bundle.txId)?.file);
+    const starts = ordered.map(tx => tx.review.invalidBefore).filter((slot): slot is number => slot !== null);
+    validFrom.value = starts.length > 0 ? Math.max(...starts) : null;
+    // The field shows where the opened claim pays: it was chosen by the holder who built it.
+    const paid = ordered.flatMap(tx => tx.review.outputs.filter(o => o.kind !== 'change').map(o => o.address));
+    if (paid.length > 0) destination.value = paid[0];
+    error.value = null;
+    phase.value = 'planned';
+    return true;
   }
 
   const progress = computed(() => (context.value ? collections.value.map(c => signingProgress(c, context.value as VaultSpendContext)) : []));
@@ -145,9 +220,11 @@ export function useBackupClaim(deps: ClaimDeps) {
     if (!ctx || phase.value !== 'planned') return;
     phase.value = 'signing';
     try {
-      let next = [...collections.value];
+      const next = [...collections.value];
+      const files = [...ownFiles.value];
       for (let i = 0; i < batches.value.length; i++) {
         const bundle = batches.value[i].bundle;
+        if (files[i]) continue;
         const file = await deps.sign({
           walletId: deps.walletId,
           vaultId: ctx.vaultId,
@@ -156,13 +233,22 @@ export function useBackupClaim(deps: ClaimDeps) {
           ...(rootKeyBytes ? { privateKeyBytes: Array.from(rootKeyBytes) } : {}),
         });
         next[i] = addSignature(next[i], await verifyWitnessFile(file, bundle, ctx)).collection;
+        files[i] = file;
+        // Kept as each one is signed: a failure further on keeps what is already signed.
+        collections.value = [...next];
+        ownFiles.value = [...files];
       }
-      collections.value = next;
       phase.value = 'planned';
       error.value = null;
+      passwordToo.value = false;
     } catch (e) {
       phase.value = 'planned';
-      error.value = { code: 'sign_failed', ...(detailOf(e) ? { detail: detailOf(e) } : {}) };
+      if (needsPasswordToo(e)) {
+        passwordToo.value = true;
+        error.value = { code: 'password_too' };
+      } else {
+        error.value = { code: 'sign_failed', ...(detailOf(e) ? { detail: detailOf(e) } : {}) };
+      }
     } finally {
       rootKeyBytes?.fill(0);
     }
@@ -186,6 +272,12 @@ export function useBackupClaim(deps: ClaimDeps) {
       error.value = { code: 'witness', ...(detailOf(e) ? { detail: detailOf(e) } : {}) };
       return false;
     }
+  }
+
+  /** This wallet's witness file for one transaction, for the backup holder who submits. */
+  function exportWitness(i: number): { name: string; text: string } | null {
+    const file = ownFiles.value[i];
+    return file ? { name: witnessFileName(file), text: signingFileText(file) } : null;
   }
 
   /** The signing bundle of one transaction, for a backup holder who signs elsewhere. */
@@ -214,7 +306,14 @@ export function useBackupClaim(deps: ClaimDeps) {
     }
   }
 
-  return { phase, error, context, holdings, destination, batches, validFrom, collections, progress, complete, signedHere, submitted, load, prepare, signHere, importWitness, exportBundle, submitAll };
+  return {
+    phase, error, context, holdings, destination, batches, source, validFrom, collections, progress, complete, signedHere, passwordToo, submitted,
+    load, prepare, openBundles, signHere, importWitness, exportBundle, exportWitness, submitAll,
+  };
+}
+
+function refusalCodes(review: SpendReview): string {
+  return review.status === 'refused' ? review.refusals.map(r => r.code).join(',') : '';
 }
 
 /** The vault's reward address, bech32, from its stake script hash. */

@@ -168,7 +168,8 @@ export function createVaultChainReader(network: VaultNetwork, options: VaultChai
   async function utxos(address: string, read: VaultReadOptions = {}): Promise<Cardano.Utxo[]> {
     assertAddress(address, network);
     const found = new Map<string, Cardano.Utxo>();
-    for (let page = 1; page <= MAX_UTXO_PAGES; page++) {
+    // One page past the last: twenty full pages are the limit itself, refused only when more follow.
+    for (let page = 1; page <= MAX_UTXO_PAGES + 1; page++) {
       let rows: unknown;
       try {
         ({ data: rows } = await client().get(`/api/addresses/${encodeURIComponent(address)}/utxos`, {
@@ -181,6 +182,10 @@ export function createVaultChainReader(network: VaultNetwork, options: VaultChai
         throw error;
       }
       if (!Array.isArray(rows)) throw new Error('Nexus answered the UTxO read with something other than a list');
+      if (page > MAX_UTXO_PAGES) {
+        if (rows.length === 0) return [...found.values()];
+        break;
+      }
       const converted = convertNexusUtxos(rows);
       // The converter skips a row it cannot read; for a vault that would read as a smaller balance and
       // as a proposal input spent. A read is whole or it fails (review finding).

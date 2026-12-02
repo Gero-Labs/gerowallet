@@ -215,7 +215,9 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isMidnightSponsoredFeesEnabled: false,
     isNftMarketEnabled: false,
     isMultiAccountEnabled: false,
-    isVaultsEnabled: GEROVAULT_FORCED_ON,
+    // A kill switch, on until the service says otherwise: a vault's exits and its independent
+    // recovery must never wait for the flag service (an outage, a fresh profile).
+    isVaultsEnabled: true,
     isVaultsMainnetEnabled: false,
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
@@ -322,7 +324,8 @@ export const featureFlagsStore = {
     // Multi-account ships DARK (default false); UI-only gate.
     featureFlagsState.flags.isMultiAccountEnabled = featureFlagService.getFlag('isMultiAccountEnabled', false);
     // GeroVault ships DARK (default false); UI-only gate for the routes and the nav item.
-    featureFlagsState.flags.isVaultsEnabled = GEROVAULT_FORCED_ON || featureFlagService.getFlag('isVaultsEnabled', false);
+    // Only an explicit false hides Multisig (a kill switch, as isAnnouncementsEnabled).
+    featureFlagsState.flags.isVaultsEnabled = GEROVAULT_FORCED_ON || featureFlagService.getFlag<boolean>('isVaultsEnabled', true) !== false;
     // GeroVault on mainnet stays CLOSED (default false) until the service says true, exactly.
     featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
     // Cardholder-details step ships ON; only an explicit false from the service turns it off.
@@ -454,7 +457,7 @@ export const featureFlagsStore = {
       featureFlagsState.flags['isMultiAccountEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isVaultsEnabled', (newValue) => {
-      featureFlagsState.flags['isVaultsEnabled'] = GEROVAULT_FORCED_ON || newValue === true;
+      featureFlagsState.flags['isVaultsEnabled'] = GEROVAULT_FORCED_ON || newValue !== false;
     });
     featureFlagService.onFlagChange('isVaultsMainnetEnabled', (newValue) => {
       featureFlagsState.flags['isVaultsMainnetEnabled'] = newValue === true;
@@ -851,7 +854,7 @@ export const featureFlagsStore = {
       isMidnightSponsoredFeesEnabled: false,
       isNftMarketEnabled: false,
       isMultiAccountEnabled: false,
-      isVaultsEnabled: GEROVAULT_FORCED_ON,
+      isVaultsEnabled: true,
       isVaultsMainnetEnabled: false,
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,

@@ -21,6 +21,7 @@
           type="button"
           role="radio"
           :aria-checked="destinationText === vault.address"
+          :disabled="signing"
           class="close-out__vault"
           :class="{ 'close-out__vault--on': destinationText === vault.address }"
           data-test="migrate-vault"
@@ -49,8 +50,8 @@
           data-test="close-out-destination"
         />
         <div class="close-out__picks">
-          <button v-if="ownAddress" type="button" class="close-out__pick" data-test="close-out-pick-wallet" @click="destinationText = ownAddress">{{ $t('gerovault.closeOut.pickWallet') }}</button>
-          <button v-for="vault in otherVaults" :key="vault.vaultId" type="button" class="close-out__pick" data-test="close-out-pick-vault" @click="destinationText = vault.address">
+          <button v-if="ownAddress" type="button" class="close-out__pick" :disabled="signing" data-test="close-out-pick-wallet" @click="destinationText = ownAddress">{{ $t('gerovault.closeOut.pickWallet') }}</button>
+          <button v-for="vault in otherVaults" :key="vault.vaultId" type="button" class="close-out__pick" :disabled="signing" data-test="close-out-pick-vault" @click="destinationText = vault.address">
             {{ vault.label }}
           </button>
         </div>
@@ -80,17 +81,26 @@
       <GNote v-if="stage === 'sweep' && keepsForStaking || stage === 'waiting'" role="status" icon="mdi-clock-outline" data-test="close-out-waiting">
         {{ $t('gerovault.closeOut.waiting', { date: endFromText, kept: keptText }) }}
       </GNote>
-      <GNote v-if="stage === 'needs_input'" role="status" data-test="close-out-needs-input">{{ $t('gerovault.closeOut.needsInput') }}</GNote>
+      <!-- A registered DRep first: its deposit comes back only through the owners' retirement, paid from the vault. -->
+      <div v-if="stage === 'retire_drep'" class="close-out__drep" data-test="close-out-drep">
+        <GNote role="status" icon="mdi-account-voice">{{ $t('gerovault.closeOut.drepFirst', { amount: drepRefundText }) }}</GNote>
+        <GButton tier="primary" :disabled="!gov.signsHere.value" data-test="close-out-retire-drep" @click="retireOpen = true">{{ $t('gerovault.drep.retire') }}</GButton>
+      </div>
+      <GNote v-if="stage === 'needs_input'" role="status" data-test="close-out-needs-input">{{ $t(drep?.registered ? 'gerovault.closeOut.needsInputDRep' : 'gerovault.closeOut.needsInput') }}</GNote>
       <GNote v-if="stage === 'closed'" tone="success" role="status" data-test="close-out-closed">{{ $t('gerovault.closeOut.closed') }}</GNote>
       <GNote v-if="planError" tone="error" role="alert" data-test="close-out-plan-error">{{ planError }}</GNote>
       <GNote role="status" data-test="close-out-disclosure">{{ $t(migrate ? 'gerovault.migrate.disclosure' : 'gerovault.closeOut.disclosure') }}</GNote>
 
       <!-- Every proposal as this device decoded it, each destination in full, before anything is signed (GV-62). -->
       <section v-if="receipt && ready" class="close-out__sheets" :aria-label="$t('gerovault.closeOut.everySheet')" data-test="close-out-sheets">
-        <h3 class="t-label close-out__sheets-title">{{ $t('gerovault.closeOut.everySheet') }}</h3>
+        <div class="close-out__sheets-head">
+          <h3 class="t-label close-out__sheets-title">{{ $t('gerovault.closeOut.everySheet') }}</h3>
+          <!-- The policy, the name's bytes and the exact base units of every token: as the Spend screen offers them. -->
+          <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+        </div>
         <div v-for="(batch, k) in batches" :key="batch.bundle.txId" class="close-out__sheet">
           <span v-if="batches.length > 1" class="t-caption">{{ $t('gerovault.closeOut.partHeading', { k: k + 1, n: batches.length }) }}</span>
-          <SpendApprovalSheet nested :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
+          <SpendApprovalSheet nested :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
         </div>
       </section>
 
@@ -124,6 +134,13 @@
         @sign="(password: string, bytes?: Uint8Array) => proposeAll(password, bytes)"
       />
     </div>
+    <VaultDRepRetireDialog
+      v-if="retireOpen"
+      :is-open="retireOpen"
+      :spend="spend"
+      :refund-lovelace="drepRefund"
+      @close="retireClosed()"
+    />
   </BaseDialog>
 </template>
 
@@ -146,6 +163,8 @@ import { HexBlob } from '@cardano-sdk/util';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import DetailsToggle from '@/shared/components/DetailsToggle.vue';
+import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
@@ -155,6 +174,9 @@ import type { VaultChainReader, VaultStore } from '@/modules/gerovault/contracts
 import { GEROVAULT_CREATE_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
+import VaultDRepRetireDialog from '@/modules/gerovault/governance/VaultDRepRetireDialog.vue';
+import { drepDepositOf, vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
+import { koiosDRepSource, type DRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
 import { vaultRewardAccount } from '@/modules/gerovault/spend/buildStake';
 import { utxoTotal, vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
 import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
@@ -164,7 +186,7 @@ import { adaText } from '@/modules/gerovault/spend/display';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource, type VaultStakeAccount } from '@/modules/gerovault/staking/vaultStakeAccount';
-import { closeOutStage, endStakingFrom, type CloseOutStage } from './closeOutModel';
+import { closeOutStage, endStakingFrom, type CloseOutFacts, type CloseOutStage } from './closeOutModel';
 import { readCloseOutDestination } from './destination';
 import { KEEP_FOR_STAKING_LOVELACE, planSweep, keptForStaking, type SweepBatch } from './sweep';
 import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
@@ -178,6 +200,8 @@ const props = defineProps<{
   /** A test passes its own; otherwise the vault's spend context is loaded here. */
   spend?: GovProposalSpend & { reload?: () => Promise<void> };
   accountSource?: StakeAccountSource;
+  /** A test passes its own; otherwise the vault's DRep record from Koios. */
+  drepSource?: DRepSource;
   store?: VaultStore;
   now?: () => number;
   /** `migrate`: move everything to another vault this wallet accepted (GV-32). */
@@ -224,6 +248,17 @@ const reviews = shallowRef<readonly SpendReview[]>([]);
 const planError = ref<string | null>(null);
 // The release cap (GV-37) of the vault a close-out or a migration pays into, when it is one of this wallet's.
 const spendCap = useVaultSpendCap();
+/**
+ * The reviews the release cap passed, the very array: nothing is offered to sign until the cap has
+ * answered for these transactions, and an edit drops it at once.
+ */
+const capCleared = shallowRef<readonly SpendReview[] | null>(null);
+/** Batches already proposed, by transaction id: a retry after a failure goes on from the first one left. */
+const proposedByTx = new Map<string, string>();
+const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
+/** The vault's DRep registration as the chain has it, when the vault has a DRep script. */
+const drep = shallowRef<{ registered: boolean; depositLovelace: bigint | null } | null>(null);
+const retireOpen = ref(false);
 const signing = ref(false);
 const signError = ref<string | null>(null);
 const progress = ref('');
@@ -258,15 +293,20 @@ const targetMemoName = computed(() => {
 const stage = computed<CloseOutStage | null>(() => {
   const current = ready.value;
   if (!current || readState.value !== 'ready' || !account.value) return null;
-  return closeOutStage({
+  const facts: CloseOutFacts = {
     network: current.context.network,
     utxoCount: utxos.value.length,
     onlyKept: utxos.value.length === 1 && keptForStaking(utxos.value) !== undefined,
     stakeRegistered: account.value.registered,
     ...(waitingFrom.value !== undefined ? { startedAt: waitingFrom.value } : {}),
+    ...(drep.value?.registered ? { drepRegistered: true } : {}),
     now: now(),
-  });
+  };
+  return closeOutStage(facts);
 });
+/** What retiring the DRep refunds: the deposit its registration paid, as the chain's record says. */
+const drepRefund = computed(() => drep.value?.depositLovelace ?? drepDepositOf(spend.protocolParameters.value));
+const drepRefundText = computed(() => adaText(drepRefund.value));
 const keepsForStaking = computed(() => !!account.value?.registered);
 const kept = computed(() => (keepsForStaking.value && stage.value !== 'end_staking' ? keptForStaking(utxos.value) : undefined));
 const keptText = computed(() => adaText(kept.value ? BigInt(kept.value[1].value.coins) : KEEP_FOR_STAKING_LOVELACE));
@@ -323,6 +363,7 @@ async function readVault(): Promise<void> {
     ]);
     utxos.value = vaultUtxos(rows, current.context);
     account.value = stake;
+    drep.value = await readDRep(current.context.drep?.drepId);
     emptiedAt.value = await emptiedTime(current.reader, current.context.baseAddress, utxos.value, stake.registered);
     readState.value = 'ready';
   } catch {
@@ -330,10 +371,26 @@ async function readVault(): Promise<void> {
   }
 }
 
+/**
+ * The vault's DRep record, or null for a vault with no DRep script. Read before anything is swept;
+ * a record that cannot be read fails the whole read (a sweep could otherwise spend the fee of the
+ * retirement that refunds the deposit).
+ */
+async function readDRep(drepId: string | undefined): Promise<{ registered: boolean; depositLovelace: bigint | null } | null> {
+  if (!drepId) return null;
+  const network = (spend.wallet.value as { network?: string } | null)?.network ?? '';
+  const status = vaultDRepStatusOf(await (props.drepSource ?? koiosDRepSource(network))(drepId));
+  return { registered: status.registered, depositLovelace: status.depositLovelace };
+}
+function retireClosed(): void {
+  retireOpen.value = false;
+  void readVault();
+}
 async function plan(): Promise<void> {
   const current = ready.value;
   batches.value = [];
   reviews.value = [];
+  capCleared.value = null;
   planError.value = null;
   const dest = destination.value;
   if (!current || !dest?.ok || !account.value || (stage.value !== 'sweep' && stage.value !== 'end_staking')) return;
@@ -372,13 +429,21 @@ async function plan(): Promise<void> {
   const capped = await spendCap.check(current.record, planned);
   if (destination.value !== dest || reviews.value !== planned) return;
   if (capped) planError.value = depositBlockMessage(capped, t);
+  else capCleared.value = planned;
 }
 const planSoon = debounce(() => { void plan(); }, 300);
-watch([destination, stage], () => { signError.value = null; planSoon(); });
+watch([destination, stage], () => {
+  signError.value = null;
+  // What is on screen is no longer what was built: nothing stays signable until it is built again.
+  batches.value = [];
+  reviews.value = [];
+  capCleared.value = null;
+  planSoon();
+});
 
 const receipt = computed(() => {
   const rs = reviews.value;
-  if (batches.value.length === 0 || rs.length !== batches.value.length || rs.some(r => r.status !== 'ready') || planError.value) return null;
+  if (batches.value.length === 0 || rs.length !== batches.value.length || rs.some(r => r.status !== 'ready') || planError.value || capCleared.value !== rs) return null;
   let fees = 0n;
   let leaves = 0n;
   for (const r of rs) {
@@ -393,10 +458,11 @@ const receipt = computed(() => {
  * Remembers the destination, when the close-out started (the first time), the vault a migration
  * moves to, and the transactions proposed for it (kept across runs to the same destination).
  */
-async function remember(txIds: readonly string[] = []): Promise<void> {
+async function remember(txIds: readonly string[] = [], signed?: typeof destination.value): Promise<void> {
   const current = ready.value;
   const id = spend.walletId.value;
-  const dest = destination.value;
+  // A proposal's own destination, the one its transactions pay, never what the field says since.
+  const dest = signed ?? destination.value;
   if (!current || id === null || !dest?.ok) return;
   const previous = current.record.closeOut;
   const earlier = previous?.destination === dest.address ? previous.batchTxIds ?? [] : [];
@@ -421,8 +487,11 @@ async function startWaiting(): Promise<void> {
 async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<void> {
   const current = ready.value;
   const id = spend.walletId.value;
+  // What is on screen, frozen for this signature: the batches the cap passed and their destination.
   const all = batches.value;
-  if (!current || id === null || signing.value || all.length === 0) {
+  const frozen = reviews.value;
+  const dest = destination.value;
+  if (!current || id === null || signing.value || all.length === 0 || !dest?.ok || capCleared.value !== frozen || frozen.length !== all.length) {
     rootKeyBytes?.fill(0);
     return;
   }
@@ -439,6 +508,18 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
     }
     for (let i = 0; i < all.length; i++) {
       progress.value = all.length > 1 ? t('gerovault.payout.progress', { done: i, total: all.length }) : '';
+      const txId = all[i].bundle.txId;
+      // Proposed by an earlier attempt: the co-owners already have it, and a second request is never sent.
+      const earlier = proposedByTx.get(txId);
+      if (earlier) {
+        proposed.push(earlier);
+        continue;
+      }
+      // Each sheet was reviewed for exactly this transaction, to this destination.
+      if (batches.value !== all || destination.value !== dest || frozen[i]?.txId !== txId) {
+        signError.value = t('gerovault.payout.changed');
+        return;
+      }
       const memo = migrate.value
         ? (all.length > 1 ? t('gerovault.migrate.memoPart', { name: targetMemoName.value, k: i + 1, n: all.length }) : t('gerovault.migrate.memo', { name: targetMemoName.value }))
         : all[i].endsStaking
@@ -454,8 +535,9 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
         signError.value = gov.error.value;
         return;
       }
+      proposedByTx.set(txId, detail.proposalId);
       proposed.push(detail.proposalId);
-      await remember(all.slice(0, proposed.length).map(b => b.bundle.txId));
+      await remember(all.slice(0, proposed.length).map(b => b.bundle.txId), dest);
     }
     progress.value = '';
     const vaultId = current.context.vaultId;
@@ -486,6 +568,8 @@ watch(stage, async next => {
 function reset(): void {
   batches.value = [];
   reviews.value = [];
+  capCleared.value = null;
+  proposedByTx.clear();
   planError.value = null;
   signError.value = null;
   progress.value = '';
@@ -526,7 +610,9 @@ function close(): void {
 .close-out__dot--on { border-color: var(--g-accent); color: var(--g-accent); }
 .close-out__dot--done { border-color: var(--g-success-line); color: var(--g-success); background: var(--g-success-fill); }
 .close-out__sheets { display: flex; flex-direction: column; gap: var(--g-s-3); }
+.close-out__sheets-head { display: flex; align-items: center; justify-content: space-between; gap: var(--g-s-2); }
 .close-out__sheets-title { margin: 0; }
+.close-out__drep { display: flex; flex-direction: column; align-items: flex-start; gap: var(--g-s-2); }
 .close-out__sheet { display: flex; flex-direction: column; gap: var(--g-s-2); }
 .close-out__receipt { display: flex; flex-direction: column; padding: var(--g-s-2) var(--g-s-4); }
 .close-out__rrow { display: flex; justify-content: space-between; align-items: baseline; gap: var(--g-s-4); padding: var(--g-s-2) 0; color: var(--g-text-1); }

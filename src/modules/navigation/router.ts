@@ -521,7 +521,7 @@ const router = createRouter({
  * Check if a route is under maintenance
  * This matches the underMaintenance logic from NavigationDrawer
  */
-function isRouteUnderMaintenance(routeName: string | null | undefined): boolean {
+export function isRouteUnderMaintenance(routeName: string | null | undefined): boolean {
   if (!routeName) return false;
 
   // Route-specific maintenance checks

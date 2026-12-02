@@ -22,6 +22,17 @@ export function paymentScriptHashOf(address: string | null | undefined): string 
   return credential.type === Cardano.CredentialType.ScriptHash ? credential.hash.toLowerCase() : undefined;
 }
 
+/** The lowercase stake script hash of a base address whose stake part is a script, else undefined (enterprise, pointer, key stake). */
+export function stakeScriptHashOf(address: string | null | undefined): string | undefined {
+  if (typeof address !== 'string' || address.trim() === '') return undefined;
+  try {
+    const stake = Cardano.Address.fromString(address.trim())?.getProps().delegationPart;
+    return stake?.type === Cardano.CredentialType.ScriptHash ? stake.hash.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether any of the addresses is locked by a script: only those can be a vault's. */
 export function anyScriptAddress(addresses: Iterable<string | null | undefined>): boolean {
   for (const address of addresses) if (paymentScriptHashOf(address) !== undefined) return true;

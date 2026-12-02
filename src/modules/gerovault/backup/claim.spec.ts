@@ -15,7 +15,7 @@ import { backupSpendContextOf, spendContextOf, type VaultSpendContext } from '@/
 import { addSignature, assembleTransaction, emptyCollection, verifyWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type TestOwner } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { ownerWitnessFile } from '@/modules/gerovault/governance/__fixtures__/govFixture';
-import { planClaim } from './claim';
+import { CLAIM_START_LAG_SLOTS, planClaim } from './claim';
 
 const AFTER = 100_000_000;
 const NOW_SLOT = AFTER + 3_600;
@@ -89,6 +89,21 @@ describe('planning a claim', () => {
     expect(body.withdrawals?.[0].quantity).toBe(5_000_000n);
     expect(body.outputs).toHaveLength(1);
     expect(body.outputs[0].address).toBe(payeeAddress());
+  });
+
+  it('stays signable days and months after the date: the start follows the clock, an hour behind, never before the date', async () => {
+    const DAY = 24 * 3600;
+    const funding = fundingTransaction([lovelaceOutput(holder.baseAddress, 20_000_000n)]);
+    const { reader } = testReader([funding]);
+    const utxos = await reader.utxos(holder.baseAddress);
+    for (const days of [1, 7, 8, 180]) {
+      const currentSlot = AFTER + days * DAY;
+      const plan = await planClaim({ context: holder, utxos, destination: payeeAddress(), protocolParameters: TEST_PARAMS, currentSlot, stake: null, txCbor: reader.txCbor });
+      if (plan.ok !== true) throw new Error(`day ${days}: ${plan.reason}`);
+      expect(plan.invalidBefore).toBe(currentSlot - CLAIM_START_LAG_SLOTS);
+      const review = await reviewBundle(plan.batches[0].bundle, holder, { currentSlot });
+      expect(review.status === 'refused' ? review.refusals.map(r => r.code) : review.status).toBe('ready');
+    }
   });
 });
 

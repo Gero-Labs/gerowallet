@@ -47,7 +47,7 @@ beforeEach(() => {
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const settle = async () => { await new Promise(r => setTimeout(r, 450)); await flushPromises(); await flushPromises(); };
 
-async function mountDialog(options: { registered?: boolean; funding?: FundingTx; emptiedAt?: number } = {}) {
+async function mountDialog(options: { registered?: boolean; funding?: FundingTx; emptiedAt?: number; drep?: boolean } = {}) {
   const used = options.funding ?? funding;
   const { reader } = testReader([used]);
   if (options.emptiedAt !== undefined) vi.mocked(reader.history).mockResolvedValue([{ txHash: used.id, blockHeight: 100, blockTime: options.emptiedAt / 1000 }]);
@@ -73,8 +73,9 @@ async function mountDialog(options: { registered?: boolean; funding?: FundingTx;
   };
   const update = vi.fn(async () => record);
   const accountSource = vi.fn(async () => ({ active: options.registered ?? false, pool_id: null, drep_id: null, withdrawable_amount: '0' }));
+  const drepSource = vi.fn(async () => (options.drep ? { registered: true, deposit: '500000000', votes: [] } : null));
   const wrapper = mount(VaultCloseOutDialog, {
-    props: { isOpen: true, vaultId: record.vaultId, spend, accountSource, store: { update } as unknown as VaultStore, now: () => NOW },
+    props: { isOpen: true, vaultId: record.vaultId, spend, accountSource, drepSource, store: { update } as unknown as VaultStore, now: () => NOW },
     global: {
       plugins: [createTestVuetify(), router],
       provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient },
@@ -126,6 +127,32 @@ describe('closing out a vault', () => {
     expect(byTest('close-out-waiting')).toBeNull();
     expect(byTest('close-out-start')).toBeNull();
     expect(byTest('close-out-sheets')?.querySelectorAll('[data-test="sheet-close-out"]')).toHaveLength(1);
+  });
+
+  it('retires a registered DRep first: no sweep is built or signable while its deposit waits', async () => {
+    await mountDialog({ drep: true });
+    await setDestination(payeeAddress('a1'));
+    expect(byTest('close-out-drep')?.textContent).toContain('gerovault.closeOut.drepFirst');
+    expect(byTest('close-out-drep')?.textContent).toContain('500');
+    expect(byTest('close-out-retire-drep')).not.toBeNull();
+    expect(byTest('close-out-sheets')).toBeNull();
+    expect(byTest('close-out-closed')).toBeNull();
+  });
+
+  it('drops the built sweep the moment the destination changes, and saves the destination the signed batch pays', async () => {
+    const { wrapper, update } = await mountDialog();
+    await setDestination(payeeAddress('a1'));
+    expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(true);
+    const field = document.body.querySelector('[data-test="close-out-destination"] input') as HTMLInputElement;
+    field.value = payeeAddress('a2');
+    field.dispatchEvent(new Event('input'));
+    await flushPromises();
+    expect(byTest('close-out-sheets')).toBeNull();
+    expect(wrapper.findComponent(VaultSignPanel).exists()).toBe(false);
+    await settle();
+    wrapper.findComponent(VaultSignPanel).vm.$emit('sign', 'right');
+    await vi.waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update).toHaveBeenCalledWith(WALLET_ID, context.vaultId, expect.objectContaining({ closeOut: expect.objectContaining({ destination: payeeAddress('a2') }) }));
   });
 
   it('keeps one UTxO while the vault stakes, and says from when staking can end', async () => {

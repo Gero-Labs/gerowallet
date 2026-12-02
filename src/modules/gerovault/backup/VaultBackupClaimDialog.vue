@@ -48,7 +48,26 @@
           data-test="backup-claim-destination"
         />
 
+        <!-- Another backup holder built the claim: its signing files open here, each reviewed on this device. -->
+        <label v-if="canOpenFiles" class="backup-claim__import" data-test="backup-claim-open">
+          <span class="t-body-sm">{{ $t('gerovault.claim.openFile') }}</span>
+          <small class="t-caption backup-claim__muted">{{ $t('gerovault.claim.openFileHint') }}</small>
+          <input type="file" accept=".json,application/json" multiple data-test="backup-claim-open-file" @change="openFiles($event)">
+        </label>
+
         <template v-if="claim.batches.value.length > 0">
+          <!-- Every transaction as this device decoded it, each destination in full, before anything is signed (GV-62). -->
+          <section v-if="claim.context.value" class="backup-claim__sheets" :aria-label="$t('gerovault.claim.everySheet')" data-test="backup-claim-sheets">
+            <div class="backup-claim__sheets-head">
+              <h3 class="t-label backup-claim__sheets-title">{{ $t('gerovault.claim.everySheet') }}</h3>
+              <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+            </div>
+            <div v-for="(b, i) in claim.batches.value" :key="b.bundle.txId" class="backup-claim__sheet">
+              <span v-if="claim.batches.value.length > 1" class="t-caption">{{ $t('gerovault.claim.batch', { k: i + 1, n: claim.batches.value.length }) }}</span>
+              <SpendApprovalSheet nested :details="detailsVisible" :review="b.review" :network="claim.context.value.network" :payment-script-hash="claim.context.value.paymentScriptHash" />
+            </div>
+          </section>
+
           <dl class="glass-tier backup-claim__rows" data-test="backup-claim-receipt">
             <div><dt class="t-body-sm">{{ $t('gerovault.claim.transactions', { n: claim.batches.value.length }) }}<small class="t-caption backup-claim__muted">{{ $t(endsStaking ? 'gerovault.claim.stakingLast' : 'gerovault.claim.noStaking') }}</small></dt><dd class="t-body-sm g-num">{{ adaText(totalOut) }}</dd></div>
             <div><dt class="t-body-sm">{{ $t('gerovault.claim.fees') }}</dt><dd class="t-body-sm g-num">{{ adaText(totalFee) }}</dd></div>
@@ -60,7 +79,9 @@
             <div v-for="(b, i) in claim.batches.value" :key="b.bundle.txId" class="backup-claim__batch">
               <span class="t-caption g-mono">{{ $t('gerovault.claim.batch', { k: i + 1, n: claim.batches.value.length }) }} · {{ b.bundle.txId.slice(0, 12) }}…</span>
               <span class="t-caption">{{ $t('gerovault.claim.batchSigned', { collected: claim.progress.value[i]?.collected ?? 0, threshold: backupThreshold }) }}</span>
-              <GButton v-if="backupThreshold > 1" compact tier="tertiary" data-test="backup-claim-export" @click="exportBundle(i)">{{ $t('gerovault.claim.export') }}</GButton>
+              <GButton v-if="backupThreshold > 1 && claim.source.value === 'built'" compact tier="tertiary" data-test="backup-claim-export" @click="exportBundle(i)">{{ $t('gerovault.claim.export') }}</GButton>
+              <!-- This holder's signature, saved for the holder who submits. -->
+              <GButton v-if="backupThreshold > 1 && ownSigned(i)" compact tier="tertiary" data-test="backup-claim-save-witness" @click="exportWitness(i)">{{ $t('gerovault.claim.saveWitness') }}</GButton>
             </div>
             <label v-if="backupThreshold > 1" class="backup-claim__import">
               <span class="t-body-sm">{{ $t('gerovault.claim.import') }}</span>
@@ -79,6 +100,7 @@
       <VaultSignPanel
         v-if="claim.phase.value === 'planned' && !claim.signedHere.value"
         :support="support"
+        :password-too="claim.passwordToo.value"
         @sign="(password: string, bytes?: Uint8Array) => claim.signHere(password, bytes)"
       />
       <div v-else-if="claim.phase.value === 'signing' || claim.phase.value === 'submitting'" class="g-skeleton backup-claim__skeleton" role="status" :aria-label="$t('common.loading')"></div>
@@ -107,16 +129,19 @@ import { computed, onMounted } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import DetailsToggle from '@/shared/components/DetailsToggle.vue';
+import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { backupPathOpensAtMs, displayLabel } from '@/shared/gerovault';
 import { walletStore } from '@/stores/walletStore';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
+import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import { adaText } from '@/modules/gerovault/spend/display';
 import { saveTextFile, readTextFile } from '@/modules/gerovault/spend/files';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { signerSupport } from '@/modules/gerovault/spend/signer';
-import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
+import { MAX_BUNDLE_FILE_BYTES, MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
 import { createKoiosChainReader, type IndependentChainReader } from '@/modules/gerovault/chain/koiosChainReader';
 import { useBackupClaim, type ClaimDeps } from './useBackupClaim';
 
@@ -166,9 +191,15 @@ const holdsText = computed(() => {
   if (!h) return '';
   return h.tokens > 0 ? t('gerovault.claim.holdsValue', { ada: adaText(h.lovelace), tokens: h.tokens }) : adaText(h.lovelace);
 });
+const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 const endsStaking = computed(() => claim.batches.value.some(b => b.endsStaking));
-const totalOut = computed(() => claim.batches.value.reduce((sum, b) => sum + b.built.output.lovelace, 0n));
-const totalFee = computed(() => claim.batches.value.reduce((sum, b) => sum + b.built.fee, 0n));
+// What the claim pays out and its fees, from this device's own review of each transaction.
+const totalOut = computed(() => claim.batches.value.reduce((sum, b) => sum + b.review.outputs.filter(o => o.kind !== 'change').reduce((s, o) => s + o.value.lovelace, 0n), 0n));
+const totalFee = computed(() => claim.batches.value.reduce((sum, b) => sum + b.review.fee, 0n));
+/** Opening another holder's signing files: before anything is built here, or adding to a claim already opened. */
+const canOpenFiles = computed(() => backupThreshold.value > 1
+  && (claim.phase.value === 'ready' || (claim.phase.value === 'planned' && claim.source.value === 'opened')));
+const ownSigned = (i: number): boolean => claim.exportWitness(i) !== null;
 const validFrom = computed(() => (claim.validFrom.value === null ? '' : claim.validFrom.value.toLocaleString('en-US')));
 const collected = computed(() => Math.min(...claim.progress.value.map(p => p.collected), backupThreshold.value));
 
@@ -178,7 +209,9 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   before_date: 'gerovault.claim.error.beforeDate',
   refused: 'gerovault.claim.error.refused',
   sign_failed: 'gerovault.claim.error.sign',
+  password_too: 'gerovault.spend.sign.passkeyPasswordToo',
   witness: 'gerovault.claim.error.witness',
+  bundle: 'gerovault.claim.error.bundle',
   submit: 'gerovault.claim.error.submit',
   nothing: 'gerovault.claim.error.nothing',
   funds: 'gerovault.claim.error.funds',
@@ -194,6 +227,22 @@ const errorText = computed(() => {
 function exportBundle(i: number): void {
   const file = claim.exportBundle(i);
   if (file) saveTextFile(file.name, file.text);
+}
+
+function exportWitness(i: number): void {
+  const file = claim.exportWitness(i);
+  if (file) saveTextFile(file.name, file.text);
+}
+
+async function openFiles(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const texts: string[] = [];
+  for (const file of Array.from(input.files ?? [])) {
+    const text = await readTextFile(file, MAX_BUNDLE_FILE_BYTES);
+    if (text !== null) texts.push(text);
+  }
+  input.value = '';
+  await claim.openBundles(texts);
 }
 
 async function importFiles(event: Event): Promise<void> {
@@ -263,6 +312,25 @@ async function importFiles(event: Event): Promise<void> {
   gap: var(--g-s-2);
 }
 .backup-claim__import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+}
+.backup-claim__sheets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+}
+.backup-claim__sheets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-2);
+}
+.backup-claim__sheets-title {
+  margin: 0;
+}
+.backup-claim__sheet {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);

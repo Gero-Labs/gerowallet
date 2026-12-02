@@ -9,6 +9,9 @@
  *   and sends what is left, the refund included.
  * - `needs_input`: the stake is registered but the vault holds nothing to pay a transaction with.
  * - `closed`: nothing left and not staking. A later deposit turns it back into `sweep`.
+ * - `retire_drep`: the vault is a registered DRep. Its deposit is refunded only by a retirement the
+ *   owners sign, and only while the vault can still pay that transaction's fee, so it comes first:
+ *   nothing is swept before it (the backup holders cannot retire it: the DRep script is the owners').
  */
 import type { VaultNetwork } from '@/shared/gerovault';
 
@@ -22,7 +25,7 @@ export const EPOCH_MS: Readonly<Record<VaultNetwork, number>> = {
   preview: 24 * 3600 * 1000,
 };
 
-export type CloseOutStage = 'sweep' | 'waiting' | 'end_staking' | 'needs_input' | 'closed';
+export type CloseOutStage = 'retire_drep' | 'sweep' | 'waiting' | 'end_staking' | 'needs_input' | 'closed';
 
 export interface CloseOutFacts {
   readonly network: VaultNetwork;
@@ -31,6 +34,8 @@ export interface CloseOutFacts {
   /** The vault holds only the small UTxO kept to pay for ending staking (`keptForStaking`). */
   readonly onlyKept?: boolean;
   readonly stakeRegistered: boolean;
+  /** The vault is registered as a DRep: its deposit waits for a retirement. */
+  readonly drepRegistered?: boolean;
   /** When this device started the close-out (ms), if it did. */
   readonly startedAt?: number;
   readonly now: number;
@@ -42,6 +47,7 @@ export function endStakingFrom(startedAt: number, network: VaultNetwork): number
 }
 
 export function closeOutStage(facts: CloseOutFacts): CloseOutStage {
+  if (facts.drepRegistered) return facts.utxoCount > 0 ? 'retire_drep' : 'needs_input';
   if (!facts.stakeRegistered) return facts.utxoCount > 0 ? 'sweep' : 'closed';
   const waited = facts.startedAt !== undefined && facts.now >= endStakingFrom(facts.startedAt, facts.network);
   if (facts.utxoCount === 0) return 'needs_input';

@@ -151,6 +151,68 @@ describe('the claim, step by step', () => {
     expect(await claim.importWitness(JSON.stringify(ownerWitnessFile(holders[1], two, bundle)))).toBe(true);
     expect(claim.complete.value).toBe(true);
   });
+
+  it('with two backup holders needed: the second holder opens the first one’s claim file on its own device, signs it, and the first holder sends it', async () => {
+    const recordB = await testVaultRecord(owners, 2, owners.length + 1, { backup: { holders, threshold: 2, afterSlot: AFTER }, status: 'candidate' });
+    const two = await backupSpendContextOf(record2);
+    const fundTwo = fundingTransaction([lovelaceOutput(two.baseAddress, 30_000_000n)], 3);
+    // Holder A builds the claim and signs it.
+    const a = fakeKoios(two.baseAddress, fundTwo, { status: 'registered', rewards_available: '1000000', deposit: '2000000' });
+    const signA = vi.fn(async (input: { bundle: Parameters<typeof ownerWitnessFile>[2] }) => ownerWitnessFile(holders[0], two, input.bundle));
+    const claimA = useBackupClaim({ record: record2, walletId: 9, reader: a.reader, sign: signA as never, ownAddress: payeeAddress(), now: () => NOW });
+    await claimA.load();
+    await claimA.prepare();
+    await claimA.signHere('right');
+    const files = claimA.batches.value.map((_, i) => claimA.exportBundle(i)!.text);
+
+    // Holder B, on another device with its own state, opens those files, sees the same destination, and signs.
+    const twoB = await backupSpendContextOf(recordB);
+    expect(twoB.self.credential).toBe(holders[1].credential);
+    const b = fakeKoios(two.baseAddress, fundTwo, { status: 'registered', rewards_available: '1000000', deposit: '2000000' });
+    const signB = vi.fn(async (input: { bundle: Parameters<typeof ownerWitnessFile>[2] }) => ownerWitnessFile(holders[1], twoB, input.bundle));
+    const claimB = useBackupClaim({ record: recordB, walletId: 10, reader: b.reader, sign: signB as never, ownAddress: 'addr_test1_not_used', now: () => NOW });
+    await claimB.load();
+    expect(claimB.phase.value).toBe('ready');
+    // A file of another vault, or garbage, is refused before anything is offered.
+    expect(await claimB.openBundles(['{"type":"nope"}'])).toBe(false);
+    expect(claimB.error.value?.code).toBe('bundle');
+    // The files may come one at a time; the one that ends staking stays last.
+    for (const text of [...files].reverse()) expect(await claimB.openBundles([text])).toBe(true);
+    expect(claimB.phase.value).toBe('planned');
+    expect(claimB.source.value).toBe('opened');
+    expect(claimB.batches.value.map(tx => tx.bundle.txId)).toEqual(claimA.batches.value.map(tx => tx.bundle.txId));
+    expect(claimB.destination.value).toBe(payeeAddress());
+    await claimB.signHere('right');
+    expect(signB).toHaveBeenCalledTimes(files.length);
+    const witnesses = claimB.batches.value.map((_, i) => claimB.exportWitness(i));
+    expect(witnesses.every(w => w !== null && /\.json$/.test(w.name))).toBe(true);
+
+    // Back on A: B's witness files complete the claim, and it goes out.
+    for (const w of witnesses) expect(await claimA.importWitness(w!.text)).toBe(true);
+    expect(claimA.complete.value).toBe(true);
+    await claimA.submitAll();
+    expect(claimA.phase.value).toBe('done');
+    expect(a.submitted).toHaveLength(files.length);
+  });
+
+  it('asks a PassKey wallet that also set a spending password for it, and signs once it is typed', async () => {
+    const { reader } = fakeKoios(holder.baseAddress, funding, { status: 'not registered', rewards_available: '0', deposit: '0' });
+    const sign = vi.fn(async (input: { password?: string; bundle: Parameters<typeof ownerWitnessFile>[2] }) => {
+      if (!input.password) throw Object.assign(new Error('wrong password'), { code: 'wrong-password', detail: 'password-required' });
+      return ownerWitnessFile(holders[0], holder, input.bundle);
+    });
+    const claim = useBackupClaim({ record: record1, walletId: 9, reader, sign: sign as never, ownAddress: payeeAddress(), now: () => NOW });
+    await claim.load();
+    await claim.prepare();
+    await claim.signHere('', new Uint8Array(32).fill(7));
+    expect(claim.error.value?.code).toBe('password_too');
+    expect(claim.passwordToo.value).toBe(true);
+    expect(claim.signedHere.value).toBe(false);
+    await claim.signHere('typed', new Uint8Array(32).fill(7));
+    expect(claim.error.value).toBeNull();
+    expect(claim.passwordToo.value).toBe(false);
+    expect(claim.signedHere.value).toBe(true);
+  });
 });
 
 describe('the countdown card for a backup holder', () => {

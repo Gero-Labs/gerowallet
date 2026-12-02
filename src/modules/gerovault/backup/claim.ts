@@ -5,7 +5,7 @@
  * the claimant too.
  *
  * It is the close-out's sweep (`closeout/sweep.ts`) on the backup path: each transaction starts at
- * the date's slot, as the script requires, and is signed by
+ * or after the date's slot, as the script requires (an hour behind the clock), and is signed by
  * the backup threshold of backup holders. A vault with more UTxOs than one transaction holds is
  * claimed in several; the one that ends staking is the last.
  *
@@ -19,6 +19,9 @@ import { readCloseOutDestination } from '@/modules/gerovault/closeout/destinatio
 import { planSweep, type SweepBatch } from '@/modules/gerovault/closeout/sweep';
 import type { SpendProtocolParameters } from '@/modules/gerovault/spend/buildSpend';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+
+/** How far a claim's validity starts behind the network's clock once the date has passed. */
+export const CLAIM_START_LAG_SLOTS = 60 * 60;
 
 /** The vault's stake account as the reader reports it. */
 export interface ClaimStake {
@@ -67,6 +70,11 @@ export async function planClaim(input: ClaimInput): Promise<ClaimPlan> {
   const destination = readCloseOutDestination(input.destination, context, []);
   if (destination.ok !== true || destination.kind !== 'key') return { ok: false, reason: 'destination' };
   const stake = input.stake;
+  // An hour behind the clock, never before the date. Not the clock itself: the ledger's tip runs
+  // behind it, and a start past the tip is refused (seen on preprod). Not the date itself either:
+  // every signer refuses a start more than seven days old (`MAX_VALIDITY_SLOTS`), and a claim may
+  // come months after the date.
+  const invalidBefore = Math.max(after, input.currentSlot - CLAIM_START_LAG_SLOTS);
   const plan = await planSweep({
     context,
     utxos: input.utxos,
@@ -74,11 +82,9 @@ export async function planClaim(input: ClaimInput): Promise<ClaimPlan> {
     protocolParameters: input.protocolParameters,
     currentSlot: input.currentSlot,
     txCbor: input.txCbor,
-    // Valid from the date's slot itself, the earliest the script allows. Not from the clock: the
-    // ledger's tip runs seconds behind it, and a start past the tip is refused (seen on preprod).
-    invalidBefore: after,
+    invalidBefore,
     ...(stake?.registered ? { endStaking: { depositLovelace: stake.depositLovelace, rewardsLovelace: stake.rewardsLovelace } } : {}),
   });
   if (plan.ok !== true) return { ok: false, reason: plan.reason, ...(plan.error !== undefined ? { error: plan.error } : {}) };
-  return { ok: true, batches: plan.batches, invalidBefore: after, endsStaking: plan.batches.some(b => b.endsStaking) };
+  return { ok: true, batches: plan.batches, invalidBefore, endsStaking: plan.batches.some(b => b.endsStaking) };
 }

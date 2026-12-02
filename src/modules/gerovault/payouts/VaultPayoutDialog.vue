@@ -16,7 +16,7 @@
         <div class="payout__row">
           <label class="t-body-sm payout__strong" for="payout-list">{{ $t('gerovault.payout.list') }}</label>
           <input ref="fileInput" type="file" accept=".csv,.txt,text/csv,text/plain" class="payout__file" data-test="payout-file" @change="importFile($event)">
-          <GButton tier="tertiary" compact data-test="payout-import" @click="fileInput?.click()">{{ $t('gerovault.payout.import') }}</GButton>
+          <GButton tier="tertiary" compact :disabled="signing" data-test="payout-import" @click="fileInput?.click()">{{ $t('gerovault.payout.import') }}</GButton>
         </div>
         <v-textarea
           id="payout-list"
@@ -27,6 +27,7 @@
           rows="5"
           auto-grow
           hide-details
+          :disabled="signing"
           :placeholder="$t('gerovault.payout.placeholder')"
           data-test="payout-list"
         />
@@ -92,10 +93,14 @@
 
       <!-- Every payment as this device decoded it, each destination in full, before anything is signed (GV-62). -->
       <section v-if="receipt && ready" class="payout__sheets" :aria-label="$t('gerovault.payout.everyPayment')" data-test="payout-sheets">
-        <h3 class="t-label payout__sheets-title">{{ $t('gerovault.payout.everyPayment') }}</h3>
+        <div class="payout__sheets-head">
+          <h3 class="t-label payout__sheets-title">{{ $t('gerovault.payout.everyPayment') }}</h3>
+          <!-- The policy, the name's bytes and the exact base units of every token: as the Spend screen offers them. -->
+          <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+        </div>
         <div v-for="(part, k) in parts" :key="part.bundle.txId" class="payout__sheet">
           <span v-if="parts.length > 1" class="t-caption">{{ $t('gerovault.payout.partHeading', { k: k + 1, n: parts.length, range: `${part.rows[0].line}–${part.rows[part.rows.length - 1].line}` }) }}</span>
-          <SpendApprovalSheet nested :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
+          <SpendApprovalSheet nested :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
         </div>
       </section>
 
@@ -107,6 +112,7 @@
         variant="outlined"
         density="compact"
         :maxlength="MAX_MEMO_CHARS - 16"
+        :disabled="signing"
         data-test="payout-memo"
       />
 
@@ -137,12 +143,14 @@
  * proposed to the co-owners. Nothing is built while a row is wrong, and nothing is sent before the
  * owner signs. The note goes to the co-owners with each proposal; it is not put on chain.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import debounce from 'lodash/debounce';
 import { useRouter } from 'vue-router';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import DetailsToggle from '@/shared/components/DetailsToggle.vue';
+import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
 import { GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
@@ -188,6 +196,14 @@ const splitting = ref(false);
 const splitError = ref<string | null>(null);
 // The release cap (GV-37) of any vault of this wallet the list pays.
 const spendCap = useVaultSpendCap();
+/**
+ * The reviews the release cap passed, the very array: nothing is offered to sign until the cap has
+ * answered for these transactions, and an edit drops it at once.
+ */
+const capCleared = shallowRef<readonly SpendReview[] | null>(null);
+/** Parts already proposed, by transaction id: a retry after a failure goes on from the first one left. */
+const proposedByTx = new Map<string, string>();
+const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 const signing = ref(false);
 const signError = ref<string | null>(null);
 const progress = ref('');
@@ -217,6 +233,7 @@ async function check(): Promise<void> {
   const current = ready.value;
   parts.value = [];
   reviews.value = [];
+  capCleared.value = null;
   splitError.value = null;
   if (!current || !text.value.trim()) {
     list.value = null;
@@ -253,7 +270,9 @@ async function check(): Promise<void> {
     }
     const planned = reviews.value;
     const capped = await spendCap.check(current.record, planned);
-    if (reviews.value === planned && capped) splitError.value = depositBlockMessage(capped, t);
+    if (reviews.value !== planned) return;
+    if (capped) splitError.value = depositBlockMessage(capped, t);
+    else capCleared.value = planned;
   } finally {
     splitting.value = false;
   }
@@ -262,6 +281,10 @@ const checkSoon = debounce(() => { void check(); }, 400);
 watch(text, () => {
   progress.value = '';
   signError.value = null;
+  // The list on screen is no longer the one built: nothing stays signable until it is built again.
+  parts.value = [];
+  reviews.value = [];
+  capCleared.value = null;
   checkSoon();
 });
 
@@ -306,7 +329,7 @@ const receipt = computed(() => {
   const l = list.value;
   const ps = parts.value;
   const rs = reviews.value;
-  if (!l || ps.length === 0 || rs.length !== ps.length || rs.some(r => r.status !== 'ready') || splitError.value) return null;
+  if (!l || ps.length === 0 || rs.length !== ps.length || rs.some(r => r.status !== 'ready') || splitError.value || capCleared.value !== rs) return null;
   let fees = 0n;
   let leaves = 0n;
   for (const r of rs) {
@@ -334,8 +357,10 @@ const blockReason = computed(() => (receipt.value && !gov.signsHere.value
 async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<void> {
   const current = ready.value;
   const id = props.spend.walletId.value;
+  // The parts on screen, frozen for this signature: only what the cap passed and the sheets show.
   const all = parts.value;
-  if (!current || id === null || signing.value || all.length === 0) {
+  const frozen = reviews.value;
+  if (!current || id === null || signing.value || all.length === 0 || capCleared.value !== frozen || frozen.length !== all.length) {
     rootKeyBytes?.fill(0);
     return;
   }
@@ -354,6 +379,18 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
     const note = memo.value.trim() || t('gerovault.payout.defaultMemo', { n: list.value?.rows.length ?? 0 });
     for (let i = 0; i < all.length; i++) {
       progress.value = all.length > 1 ? t('gerovault.payout.progress', { done: i, total: all.length }) : '';
+      const txId = all[i].bundle.txId;
+      // Proposed by an earlier attempt: the co-owners already have it, and a second request is never sent.
+      const earlier = proposedByTx.get(txId);
+      if (earlier) {
+        proposed.push(earlier);
+        continue;
+      }
+      // Each sheet was reviewed for exactly this transaction.
+      if (parts.value !== all || frozen[i]?.txId !== txId) {
+        signError.value = t('gerovault.payout.changed');
+        return;
+      }
       const partMemo = all.length > 1 ? `${note} · ${i + 1}/${all.length}` : note;
       if (!(await gov.prepareBundle(all[i].bundle, partMemo.slice(0, MAX_MEMO_CHARS)))) {
         signError.value = gov.error.value;
@@ -365,6 +402,7 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
         signError.value = gov.error.value;
         return;
       }
+      proposedByTx.set(txId, detail.proposalId);
       proposed.push(detail.proposalId);
     }
     progress.value = '';
@@ -388,6 +426,8 @@ function reset(): void {
   list.value = null;
   parts.value = [];
   reviews.value = [];
+  capCleared.value = null;
+  proposedByTx.clear();
   splitError.value = null;
   signError.value = null;
   progress.value = '';
@@ -428,6 +468,7 @@ function close(): void {
 .payout__rv { color: var(--g-text-1); text-align: right; }
 .payout__loading { display: flex; }
 .payout__sheets { display: flex; flex-direction: column; gap: var(--g-s-3); max-height: 420px; overflow-y: auto; }
+.payout__sheets-head { display: flex; align-items: center; justify-content: space-between; gap: var(--g-s-2); }
 .payout__sheets-title { margin: 0; }
 .payout__sheet { display: flex; flex-direction: column; gap: var(--g-s-1); }
 .payout__skeleton { height: 120px; width: 100%; border-radius: var(--g-r-card); }
