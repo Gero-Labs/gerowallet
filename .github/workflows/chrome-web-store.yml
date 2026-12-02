@@ -603,7 +603,6 @@ jobs:
       contents: write # the v<version> tag ("Tag the release") and the release that carries the package and its SHA-256
       id-token: write # GitHub's OIDC token for "Get a store access token" and for the provenance attestation's signature
       attestations: write # the provenance attestation (release integrity, #1731)
-      artifact-metadata: write # the attestation's artifact storage record
     env:
       RELEASE_VERSION: ${{ inputs.version }}
       SUBMISSION: ${{ inputs.submission }}
@@ -676,8 +675,11 @@ jobs:
 
       # Release integrity (#1731): a signed SLSA build provenance attestation for the exact ZIP
       # the store gets, naming this workflow run and commit. Made before the upload, so no
-      # package reaches the store without one. Public for this repository; anyone can check a
-      # ZIP with `gh attestation verify Gero-v<version>.zip --repo Gero-Labs/gerowallet`.
+      # package reaches the store without one. Public for this repository; anyone can check a ZIP
+      # with `gh attestation verify` naming this workflow and development (runbook: Release integrity),
+      # which no other workflow or branch of the repository can pass.
+      # (create-storage-record is the action's default but needs push-to-registry, which is off here:
+      # no artifact-metadata permission is asked for.)
       - name: Attest the package's build provenance
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -734,14 +736,20 @@ jobs:
           dir="$(mktemp -d)"
           cp "candidate/release-evidence/${name}" "${dir}/${name}"
           echo "${ZIP_SHA256}  ${name}" > "${dir}/${name}.sha256"
-          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          # Only a release that does not exist is created; any other failure to read it stops here,
+          # never a second draft for the same tag.
+          if view_error="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1 > /dev/null)"; then
+            echo "Release ${tag} exists"
+          elif printf '%s' "$view_error" | grep -qi 'release not found'; then
             printf '%s\n' \
               "SHA-256 of ${name}, the package uploaded to the Chrome Web Store: \`${ZIP_SHA256}\`" \
               "" \
-              "Check a copy: \`gh attestation verify ${name} --repo ${GITHUB_REPOSITORY}\` (build provenance: ${ATTESTATION_URL})" \
+              "Check a copy: \`gh attestation verify ${name} --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/chrome-web-store.yml --source-ref refs/heads/development\` (build provenance: ${ATTESTATION_URL})" \
               > "${dir}/notes.md"
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
               --title "Gero ${RELEASE_VERSION}" --notes-file "${dir}/notes.md"
+          else
+            echo "::error::Could not read release ${tag}: ${view_error}" >&2; exit 1
           fi
           existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           if printf '%s\n' "$existing" | grep -qxF "$name"; then

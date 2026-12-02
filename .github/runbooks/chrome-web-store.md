@@ -41,9 +41,11 @@ Every release publishes, for the exact ZIP the store receives (decided 26 Nov 20
 Anyone can check a copy of the package:
 
 ```
-gh attestation verify Gero-v<version>.zip --repo Gero-Labs/gerowallet
+gh attestation verify Gero-v<version>.zip --repo Gero-Labs/gerowallet --signer-workflow Gero-Labs/gerowallet/.github/workflows/chrome-web-store.yml --source-ref refs/heads/development
 sha256sum -c Gero-v<version>.zip.sha256
 ```
+
+`--signer-workflow` and `--source-ref` matter: with `--repo` alone, an attestation made by any workflow on any branch of this repository would pass. Releases run from `development`; a release run from another branch is checked with that branch in `--source-ref`.
 
 The run's summary lists the SHA-256 and the attestation's link.
 
@@ -183,7 +185,7 @@ Each run writes a summary. The upload job keeps the store's answer as the artifa
 | The upload failed | The commit is already tagged. The tag stays on that commit, so once the cause is fixed in the store or its settings, run the release again on the same commit. |
 | "Attest the package's build provenance" fails | Nothing was uploaded, and the commit is tagged. A `not allowed` message means the repository's allowed actions do not include `actions/attest` (allow it, pinned by SHA as the workflow does); otherwise it is usually GitHub's side (Sigstore or the attestations API). Run the release again on the same commit. |
 | "Publish the package and its SHA-256 on the GitHub release" fails | The store already has the package; don't run the workflow again. With `not this package`, someone attached another file under that name: find out why before anything else. Otherwise attach `Gero-v<version>.zip` (from the run's `gero-extension-<commit>` artifact, `release-evidence/`) and a `.sha256` file with the SHA-256 from the run summary to release `v<version>` by hand. |
-| The upload succeeded but the submission failed | The listing's draft now holds the new package, and the commit is tagged. Submit that draft from the Developer Dashboard; don't run the workflow again. |
+| The upload succeeded but the submission failed | The listing's draft now holds the new package, and the commit is tagged; its provenance is attested, but "Publish the package and its SHA-256 on the GitHub release" did not run. Submit that draft from the Developer Dashboard; don't run the workflow again. Then attach `Gero-v<version>.zip` and its `.sha256` to release `v<version>` by hand, as in the row below. |
 | "Get a store access token" fails with `Permission 'iam.serviceAccounts.getAccessToken' denied`, "permission denied on resource (or it may not exist)" or `unauthorized_client` | Google refused this job. Check that `CWS_WIF_PROVIDER` is the exact provider path (project number, pool `github`, provider `gerowallet`), that the provider's attribute condition names this repository and `chrome-web-store-production`, that the run used that environment, and that the service account has the `roles/iam.workloadIdentityUser` binding for `attribute.repository/Gero-Labs/gerowallet`. The commit is already tagged; once fixed, run the release again on the same commit. |
 | `The action google-github-actions/auth … is not allowed` | The repository's or organization's allowed actions (Settings → Actions → General) do not include it. Allow `google-github-actions/auth`. Actions must be pinned to a full commit SHA, as the workflow does. |
 | `… is not in this environment's CWS_RELEASERS and may not release` | Someone outside the list started or re-ran the release. Nothing was tagged or uploaded. One of the listed releasers starts it again. To change who may release, an administrator edits `CWS_RELEASERS` and the required reviewers together. |
