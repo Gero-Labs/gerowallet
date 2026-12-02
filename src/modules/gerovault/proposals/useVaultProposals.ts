@@ -16,7 +16,7 @@ import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
 import { notifyInboxStore, type NotifyInboxItem } from '@/stores/notifyInboxStore';
 import { useProposalClient, type ProposalListing, type ProposalView, type RoomView } from './proposalClient';
-import { proposalRow, rowSummary, summarySlot, type ProposalRow, type RowSummary, type VaultChainFacts, trackSpentInputs } from './proposalModel';
+import { proposalRow, rollbackRechecks, rowSummary, summarySlot, type ProposalRow, type RowSummary, type VaultChainFacts, trackSpentInputs } from './proposalModel';
 
 /** How often an open inbox pulls its room without a push, and while one of its own uploads is still going. */
 export const PROPOSAL_POLL_MS = 60_000;
@@ -107,7 +107,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
    * every 15 seconds, became one request per id once one of them was not on chain): a proposal said to
    * be sent, or one whose inputs are no longer all in the vault. While every input is still there its
    * transaction cannot be on chain. A transaction found once is not asked about again on this page,
-   * unless its inputs are all back in the vault (a rollback): then it stays confirmed only while the
+   * unless one of its inputs is back in the vault (a rollback): then it stays confirmed only while the
    * chain still serves it.
    */
   async function lookUpConfirmed(views: readonly ProposalView[], mine: number): Promise<void> {
@@ -115,13 +115,9 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     if (!record || lookingUp) return;
     const refs = options.utxosKnown.value ? new Set(options.utxos.value.map(([input]) => `${String(input.txId)}#${input.index}`)) : undefined;
     const mayBeOnChain = (v: ProposalView): boolean => v.submitted || !refs || !(v.inputs ?? []).every(ref => refs.has(`${ref.txId}#${ref.index}`));
-    // A transaction found before whose inputs are all back in the vault: a rollback, or a UTxO read
-    // behind the chain. Asked about again; it stays confirmed only while the chain still serves it.
-    // Submitted or not: a submitted request that was rolled back has its inputs back too.
-    const inputsBack = (v: ProposalView): boolean => !!refs && (v.inputs ?? []).length > 0 && (v.inputs ?? []).every(ref => refs.has(`${ref.txId}#${ref.index}`));
-    const recheck = new Set(views
-      .filter(v => typeof v.txId === 'string' && found.has(v.txId) && inputsBack(v))
-      .map(v => v.txId as string));
+    // Found before, with an input back in the vault: asked about again (`rollbackRechecks`); it stays
+    // confirmed only while the chain still serves it.
+    const recheck = rollbackRechecks(views, found, refs);
     const ids = [...new Set([
       ...views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id)),
       ...recheck,

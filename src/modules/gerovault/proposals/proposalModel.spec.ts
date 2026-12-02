@@ -9,6 +9,7 @@ import {
   filterRows,
   proposalErrorText,
   proposalRow,
+  rollbackRechecks,
   rowSummary,
   stateTone,
   suggestedRejectReason,
@@ -113,6 +114,21 @@ describe('a proposal row', () => {
     expect(row({ signed: [DANA, ME] }, chain(NOW + 5_000 + 5 * 60_000)).state).toBe('stale');
     // Already spent when the page first looked: never timed, judged at once.
     expect(trackSpentInputs([view()], new Set(), new Set(), new Map(), NOW)).toBeUndefined();
+  });
+  it('asks again about a transaction found before when any of its inputs is back in the vault', () => {
+    const one = { txId: 'dd'.repeat(32), index: 0 };
+    const two = { txId: 'ee'.repeat(32), index: 1 };
+    const found = new Set([TX]);
+    const twoInputs = view({ inputs: [one, two] });
+    // One input back, the other spent again since: a rollback all the same.
+    expect(rollbackRechecks([twoInputs], found, new Set([`${one.txId}#0`]))).toEqual(new Set([TX]));
+    // A submitted request too.
+    expect(rollbackRechecks([view({ inputs: [one, two], submitted: true } as Partial<ProposalView>)], found, new Set([`${two.txId}#1`]))).toEqual(new Set([TX]));
+    // Every input spent: on chain as found.
+    expect(rollbackRechecks([twoInputs], found, new Set(['ff'.repeat(32) + '#0']))).toEqual(new Set());
+    // Not found before, or no UTxO read: nothing to ask again.
+    expect(rollbackRechecks([twoInputs], new Set(), new Set([`${one.txId}#0`]))).toEqual(new Set());
+    expect(rollbackRechecks([twoInputs], found, undefined)).toEqual(new Set());
   });
 });
 

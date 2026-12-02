@@ -3,7 +3,8 @@
  * the worker makes it (payment key, plus the stake and DRep keys when the body needs them). Test keys
  * only (`testOwner`).
  */
-import { Bip32PrivateKey } from '@cardano-sdk/crypto';
+import { Serialization, type Cardano } from '@cardano-sdk/core';
+import { Bip32PrivateKey, Ed25519PublicKeyHex, Ed25519SignatureHex } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import type { UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { drepWitnessNeeded, stakeWitnessNeeded } from '@/modules/gerovault/spend/stakeWitness';
@@ -31,4 +32,15 @@ export function ownerWitnessFile(owner: TestOwner, context: VaultSpendContext, b
     return { vkey: key.toPublic().hex(), signature: key.sign(HexBlob(bundle.txId)).hex() };
   });
   return createWitnessFile(bundle, { credential: owner.credential }, witnesses);
+}
+
+/** The transaction `signers` witnessed as the vault would assemble it: payment script, DRep script when the body needs it, their keys. */
+export function signedByOwners(signers: readonly TestOwner[], context: VaultSpendContext, txId: string, bodyCbor: string): string {
+  const drep = drepWitnessNeeded(bodyCbor, context);
+  const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>(signers.flatMap(owner => [0, ...(drep ? [3] : [])].map(role => {
+    const key = keyOf(owner, role);
+    return [Ed25519PublicKeyHex(key.toPublic().hex()), Ed25519SignatureHex(key.sign(HexBlob(txId)).hex())] as const;
+  })));
+  const scripts: Cardano.Script[] = [context.paymentScript, ...(drep && context.drep ? [context.drep.script] : [])];
+  return `84${bodyCbor}${Serialization.TransactionWitnessSet.fromCore({ signatures, scripts }).toCbor()}f5f6`;
 }

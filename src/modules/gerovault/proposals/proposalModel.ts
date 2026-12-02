@@ -32,6 +32,23 @@ export interface VaultChainFacts {
 }
 
 /**
+ * Transactions found on chain before that must be asked about again: any of their inputs is back in
+ * the vault. A transaction on chain spent every one of its inputs, so one input back means a rollback
+ * or a UTxO read behind the chain; the rest may already be spent again by another transaction. Submitted
+ * or not. Nothing without a UTxO read (`utxoRefs` undefined).
+ */
+export function rollbackRechecks(
+  proposals: readonly Pick<ProposalView, 'txId' | 'inputs'>[],
+  found: ReadonlySet<string>,
+  utxoRefs: ReadonlySet<string> | undefined,
+): Set<string> {
+  if (!utxoRefs) return new Set();
+  return new Set(proposals
+    .filter(v => typeof v.txId === 'string' && found.has(v.txId) && (v.inputs ?? []).some(ref => utxoRefs.has(`${ref.txId}#${ref.index}`)))
+    .map(v => v.txId as string));
+}
+
+/**
  * Updates when this page saw each proposal's inputs go from all unspent to spent. `seenUnspent`
  * (mutated) remembers the proposals whose inputs this page saw unspent; only those get a time, so
  * a proposal already spent when the page opened is judged at once. Returns the new map, or

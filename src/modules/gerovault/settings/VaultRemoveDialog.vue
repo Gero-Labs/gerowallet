@@ -122,7 +122,7 @@ import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSourc
 import { spendContextOf } from '@/modules/gerovault/spend/vaultSpendContext';
 import { vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
 import { koiosDRepSource, type DRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
-import { vaultDRepFromHistory } from '@/modules/gerovault/governance/drepFromHistory';
+import { historyDRepVault, vaultDRepFromHistory } from '@/modules/gerovault/governance/drepFromHistory';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import { UNKNOWN, confirmPhrase, holdsSomething, openProposals, typedMatches, type RemoveFacts } from './removeModel';
 
@@ -205,7 +205,7 @@ async function readDRep(): Promise<NonNullable<RemoveFacts['drep']>> {
   try {
     let drepId = context.drep?.drepId;
     if (!drepId) {
-      const found = await vaultDRepFromHistory(props.historyReader ?? createVaultChainReader(props.record.network), context.baseAddress);
+      const found = await vaultDRepFromHistory(props.historyReader ?? createVaultChainReader(props.record.network), context.baseAddress, historyDRepVault(context));
       if (found.kind === 'none') return { known: true, value: false };
       if (found.kind === 'unchecked') return UNKNOWN;
       drepId = found.drepId;

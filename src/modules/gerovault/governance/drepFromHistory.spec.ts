@@ -1,23 +1,28 @@
 // A vault whose DRep keys this device does not hold (a restored vault) is still found to be a DRep:
-// the registration is a vault transaction, read from its history and proven by its id.
+// the registration is a vault transaction, read from its history, proven by its id and signed by the
+// vault's own owners.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildVaultStake } from '@/modules/gerovault/spend/buildStake';
-import { unsignedTransaction } from '@/modules/gerovault/spend/bundle';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
-import { TEST_PARAMS, fundingTransaction, lovelaceOutput, seededRandom, testReader } from '@/modules/gerovault/spend/__fixtures__/testVault';
-import { drepVault } from './__fixtures__/govFixture';
-import { vaultDRepFromHistory } from './drepFromHistory';
+import { TEST_PARAMS, fundingTransaction, lovelaceOutput, seededRandom, testOwner, testReader, type TestOwner } from '@/modules/gerovault/spend/__fixtures__/testVault';
+import { drepVault, signedByOwners } from './__fixtures__/govFixture';
+import { historyDRepVault, vaultDRepFromHistory, type HistoryDRepVault } from './drepFromHistory';
 
+let owners: TestOwner[];
 let context: VaultSpendContext;
-let registration: { id: string; cbor: string };
+let vault: HistoryDRepVault;
+let built: { txId: string; bodyCbor: string };
 let funding: { id: string; cbor: string };
 
 beforeAll(async () => {
-  context = await spendContextOf((await drepVault()).record);
+  const made = await drepVault();
+  owners = made.owners;
+  context = await spendContextOf(made.record);
+  vault = historyDRepVault(context);
   const fund = fundingTransaction([lovelaceOutput(context.baseAddress, 600_000_000n)]);
   funding = { id: fund.id, cbor: fund.cbor };
   const { reader } = testReader([fund]);
-  const built = await buildVaultStake({
+  built = await buildVaultStake({
     context,
     utxos: await reader.utxos(context.baseAddress),
     action: { kind: 'drep_register', depositLovelace: 500_000_000n },
@@ -25,30 +30,54 @@ beforeAll(async () => {
     currentSlot: 70_000_000,
     random: seededRandom(3),
   });
-  registration = { id: built.txId, cbor: unsignedTransaction(built.bodyCbor) };
 });
 
+/** A reader whose pages hold `pages[i]` rows: one row per transaction id listed, repeats included. */
 function readerOf(pages: string[][], served: Map<string, string>) {
   return {
-    history: vi.fn(async (_address: string, options?: { page?: number }) => (pages[(options?.page ?? 1) - 1] ?? []).map(txHash => ({ txHash, blockHeight: 1, blockTime: 1 }))),
+    history: vi.fn(async (_address: string, options?: { page?: number; onPage?: (rows: number) => void }) => {
+      const rows = pages[(options?.page ?? 1) - 1] ?? [];
+      options?.onPage?.(rows.length);
+      return [...new Set(rows)].map(txHash => ({ txHash, blockHeight: 1, blockTime: 1 }));
+    }),
     txCbor: vi.fn(async (ids: string[]) => new Map(ids.filter(id => served.has(id)).map(id => [id, served.get(id) as string]))),
   };
 }
 
 describe('the vault’s DRep from its history', () => {
-  it('finds the DRep a vault transaction registered', async () => {
-    const reader = readerOf([[funding.id, registration.id]], new Map([[funding.id, funding.cbor], [registration.id, registration.cbor]]));
-    expect(await vaultDRepFromHistory(reader, context.baseAddress)).toEqual({ kind: 'found', drepId: context.drep?.drepId });
+  it('finds the DRep a registration the owners signed made', async () => {
+    const signed = signedByOwners(owners.slice(0, 2), context, built.txId, built.bodyCbor);
+    const reader = readerOf([[funding.id, built.txId]], new Map([[funding.id, funding.cbor], [built.txId, signed]]));
+    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'found', drepId: context.drep?.drepId });
+  });
+
+  it('never takes a registration the vault’s owners did not sign, or signed below their threshold', async () => {
+    // The same body, signed by one owner only: the vault cannot have made it.
+    const short = signedByOwners(owners.slice(0, 1), context, built.txId, built.bodyCbor);
+    expect(await vaultDRepFromHistory(readerOf([[built.txId]], new Map([[built.txId, short]])), context.baseAddress, vault)).toEqual({ kind: 'none' });
+    // The vault's scripts in the witness set, but signed by other keys: not the vault's owners.
+    const others = [await testOwner(7), await testOwner(8)];
+    const foreign = signedByOwners(others, context, built.txId, built.bodyCbor);
+    expect(await vaultDRepFromHistory(readerOf([[built.txId]], new Map([[built.txId, foreign]])), context.baseAddress, vault)).toEqual({ kind: 'none' });
+  });
+
+  it('pages by the rows the provider served: a full page naming fewer transactions goes on to the next', async () => {
+    const signed = signedByOwners(owners.slice(0, 2), context, built.txId, built.bodyCbor);
+    // 100 rows, one transaction: the registration is on page 2.
+    const full = Array.from({ length: 100 }, () => funding.id);
+    const reader = readerOf([full, [built.txId]], new Map([[funding.id, funding.cbor], [built.txId, signed]]));
+    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'found', drepId: context.drep?.drepId });
+    expect(reader.history).toHaveBeenCalledTimes(2);
   });
 
   it('answers none for a whole history without one, and unchecked when the history is longer than it reads', async () => {
-    expect(await vaultDRepFromHistory(readerOf([[funding.id]], new Map([[funding.id, funding.cbor]])), context.baseAddress)).toEqual({ kind: 'none' });
+    expect(await vaultDRepFromHistory(readerOf([[funding.id]], new Map([[funding.id, funding.cbor]])), context.baseAddress, vault)).toEqual({ kind: 'none' });
     const full = Array.from({ length: 100 }, () => funding.id);
-    expect(await vaultDRepFromHistory(readerOf([full, full], new Map([[funding.id, funding.cbor]])), context.baseAddress, 2)).toEqual({ kind: 'unchecked' });
+    expect(await vaultDRepFromHistory(readerOf([full, full], new Map([[funding.id, funding.cbor]])), context.baseAddress, vault, 2)).toEqual({ kind: 'unchecked' });
   });
 
   it('fails rather than answer from a transaction it could not read, or one that is not the one asked for', async () => {
-    await expect(vaultDRepFromHistory(readerOf([[registration.id]], new Map()), context.baseAddress)).rejects.toThrow(/could not be read/);
-    await expect(vaultDRepFromHistory(readerOf([[registration.id]], new Map([[registration.id, funding.cbor]])), context.baseAddress)).rejects.toThrow(/not the one/);
+    await expect(vaultDRepFromHistory(readerOf([[built.txId]], new Map()), context.baseAddress, vault)).rejects.toThrow(/could not be read/);
+    await expect(vaultDRepFromHistory(readerOf([[built.txId]], new Map([[built.txId, funding.cbor]])), context.baseAddress, vault)).rejects.toThrow(/not the one/);
   });
 });

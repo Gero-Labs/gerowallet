@@ -84,7 +84,9 @@
       <!-- A registered DRep first: its deposit comes back only through the owners' retirement, paid from the vault. -->
       <div v-if="stage === 'retire_drep'" class="close-out__drep" data-test="close-out-drep">
         <GNote role="status" icon="mdi-account-voice">{{ $t('gerovault.closeOut.drepFirst', { amount: drepRefundText }) }}</GNote>
-        <GButton tier="primary" :disabled="!gov.signsHere.value" data-test="close-out-retire-drep" @click="retireOpen = true">{{ $t('gerovault.drep.retire') }}</GButton>
+        <!-- A restored vault: the DRep script is the owners' DRep keys, shared again under Governance before it can be retired. -->
+        <GNote v-if="!drep?.keysHere" role="status" data-test="close-out-drep-keys">{{ $t('gerovault.closeOut.drepKeysFirst') }}</GNote>
+        <GButton v-else tier="primary" :disabled="!gov.signsHere.value" data-test="close-out-retire-drep" @click="retireOpen = true">{{ $t('gerovault.drep.retire') }}</GButton>
       </div>
       <GNote v-if="drep?.unchecked && stage !== 'closed'" role="status" data-test="close-out-drep-unchecked">{{ $t('gerovault.closeOut.drepUnchecked') }}</GNote>
       <GNote v-if="stage === 'needs_input'" role="status" data-test="close-out-needs-input">{{ $t(drep?.registered ? 'gerovault.closeOut.needsInputDRep' : 'gerovault.closeOut.needsInput') }}</GNote>
@@ -178,7 +180,7 @@ import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/
 import VaultDRepRetireDialog from '@/modules/gerovault/governance/VaultDRepRetireDialog.vue';
 import { drepDepositOf, vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
 import { koiosDRepSource, type DRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
-import { vaultDRepFromHistory } from '@/modules/gerovault/governance/drepFromHistory';
+import { historyDRepVault, vaultDRepFromHistory } from '@/modules/gerovault/governance/drepFromHistory';
 import { vaultRewardAccount } from '@/modules/gerovault/spend/buildStake';
 import { utxoTotal, vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
 import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
@@ -187,6 +189,7 @@ import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.
 import { adaText } from '@/modules/gerovault/spend/display';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
+import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource, type VaultStakeAccount } from '@/modules/gerovault/staking/vaultStakeAccount';
 import { closeOutStage, endStakingFrom, type CloseOutFacts, type CloseOutStage } from './closeOutModel';
 import { readCloseOutDestination } from './destination';
@@ -264,7 +267,9 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
  * The vault's DRep registration as the chain has it; null for a vault that never registered one.
  * `unchecked`: no DRep script here and a history longer than was read, so this device cannot say.
  */
-const drep = shallowRef<{ registered: boolean; depositLovelace: bigint | null; unchecked?: boolean } | null>(null);
+/** The vault as a DRep: `keysHere` when this device holds its DRep script (every owner's DRep key), which retiring needs. */
+interface CloseOutDRep { registered: boolean; depositLovelace: bigint | null; keysHere: boolean; unchecked?: boolean }
+const drep = shallowRef<CloseOutDRep | null>(null);
 const retireOpen = ref(false);
 const signing = ref(false);
 const signError = ref<string | null>(null);
@@ -370,7 +375,7 @@ async function readVault(): Promise<void> {
     ]);
     utxos.value = vaultUtxos(rows, current.context);
     account.value = stake;
-    drep.value = await readDRep(current.context.drep?.drepId, current.reader, current.context.baseAddress);
+    drep.value = await readDRep(current.context, current.reader);
     emptiedAt.value = await emptiedTime(current.reader, current.context.baseAddress, utxos.value, stake.registered);
     readState.value = 'ready';
   } catch {
@@ -382,19 +387,20 @@ async function readVault(): Promise<void> {
  * The vault's DRep record, or null for a vault that never registered one. Read before anything is
  * swept; a record that cannot be read fails the whole read (a sweep could otherwise spend the fee
  * of the retirement that refunds the deposit). Without a DRep script on this device (a restored
- * vault: recovery packages carry no DRep keys) the registration is looked for in the vault's history.
+ * vault: recovery packages carry no DRep keys) the registration is looked for in the vault's history,
+ * and `keysHere` is false: retiring needs that script, so the owners share their DRep keys again first.
  */
-async function readDRep(known: string | undefined, reader: VaultChainReader, address: string): Promise<{ registered: boolean; depositLovelace: bigint | null; unchecked?: boolean } | null> {
-  let drepId = known;
+async function readDRep(context: VaultSpendContext, reader: VaultChainReader): Promise<CloseOutDRep | null> {
+  let drepId = context.drep?.drepId;
   if (!drepId) {
-    const found = await vaultDRepFromHistory(reader, address);
+    const found = await vaultDRepFromHistory(reader, context.baseAddress, historyDRepVault(context));
     if (found.kind === 'none') return null;
-    if (found.kind === 'unchecked') return { registered: false, depositLovelace: null, unchecked: true };
+    if (found.kind === 'unchecked') return { registered: false, depositLovelace: null, keysHere: false, unchecked: true };
     drepId = found.drepId;
   }
   const network = (spend.wallet.value as { network?: string } | null)?.network ?? '';
   const status = vaultDRepStatusOf(await (props.drepSource ?? koiosDRepSource(network))(drepId));
-  return { registered: status.registered, depositLovelace: status.depositLovelace };
+  return { registered: status.registered, depositLovelace: status.depositLovelace, keysHere: !!context.drep };
 }
 function retireClosed(): void {
   retireOpen.value = false;

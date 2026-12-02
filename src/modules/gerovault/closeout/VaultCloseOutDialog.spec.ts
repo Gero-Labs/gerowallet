@@ -14,10 +14,9 @@ import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testReader, type FundingTx, type TestOwner } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import type { UnsignedTxBundle, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
-import { drepVault, ownerWitnessFile } from '@/modules/gerovault/governance/__fixtures__/govFixture';
+import { drepVault, ownerWitnessFile, signedByOwners } from '@/modules/gerovault/governance/__fixtures__/govFixture';
 import type { GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
 import { buildVaultStake } from '@/modules/gerovault/spend/buildStake';
-import { unsignedTransaction } from '@/modules/gerovault/spend/bundle';
 
 const sign = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/modules/gerovault/spend/signClient', () => ({ requestVaultWitnessFile: sign.request }));
@@ -145,7 +144,7 @@ describe('closing out a vault', () => {
     expect(byTest('close-out-closed')).toBeNull();
   });
 
-  it('finds the DRep of a vault whose DRep keys this device does not hold, from the vault’s history, and retires it first', async () => {
+  it('finds the DRep of a vault whose DRep keys this device does not hold, from the vault’s history, and asks for the keys before retiring', async () => {
     const built = await buildVaultStake({
       context,
       utxos: await testReader([funding]).reader.utxos(context.baseAddress),
@@ -153,11 +152,15 @@ describe('closing out a vault', () => {
       protocolParameters: TEST_PARAMS,
       currentSlot: 70_000_000,
     });
-    const registration: FundingTx = { id: built.txId, cbor: unsignedTransaction(built.bodyCbor), utxos: [] };
+    // The registration as it went on chain: signed by two of the three owners.
+    const registration: FundingTx = { id: built.txId, cbor: signedByOwners(owners.slice(0, 2), context, built.txId, built.bodyCbor), utxos: [] };
     await mountDialog({ drep: true, noDRepKeys: { registration } });
     await setDestination(payeeAddress('a1'));
     expect(byTest('close-out-drep')).not.toBeNull();
     expect(byTest('close-out-sheets')).toBeNull();
+    // Retiring needs the DRep script: no Retire button that could only fail, the way to restore the keys instead.
+    expect(byTest('close-out-retire-drep')).toBeNull();
+    expect(byTest('close-out-drep-keys')?.textContent).toContain('gerovault.closeOut.drepKeysFirst');
   });
 
   it('drops the built sweep the moment the destination changes, and saves the destination the signed batch pays', async () => {

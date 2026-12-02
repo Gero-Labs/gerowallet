@@ -3117,6 +3117,7 @@ export default {
   'gerovault.closeOut.needsInputDRep': 'La bóveda sigue registrada como DRep pero no tiene con qué pagar su retiro. Envíale al menos 2 ADA y luego retírala.',
   'gerovault.closeOut.drepFirst': 'Esta bóveda está registrada como DRep. Retírala primero para recuperar su depósito de {amount} ADA, mientras la bóveda todavía puede pagar la comisión. Solo los propietarios pueden retirarla, nunca los titulares de respaldo.',
   'gerovault.closeOut.drepUnchecked': 'Este dispositivo no tiene las claves DRep de la bóveda, y su historial es demasiado largo para comprobar si se registró como DRep. Si lo hizo, retírala antes de la última solicitud, mientras la bóveda todavía puede pagar la comisión.',
+  'gerovault.closeOut.drepKeysFirst': 'Este dispositivo no tiene las claves DRep de la bóveda, así que todavía no puede retirarla. En Gobernanza, en «La bóveda como DRep», cada propietario vuelve a compartir su clave DRep. Luego vuelve aquí para retirarla.',
   'gerovault.closeOut.closed': 'No queda nada en la bóveda y no hace staking. Puedes quitarla de esta billetera; su protección de firma se mantiene.',
   'gerovault.closeOut.disclosure': 'Una bóveda cerrada no queda bloqueada en la cadena. Sus propietarios aún pueden gastar de ella y cualquiera puede seguir enviándole fondos. Gero sigue vigilando la dirección y ofrece retirar todo lo que llegue.',
   'gerovault.closeOut.everySheet': 'La hoja de aprobación de cada solicitud',
