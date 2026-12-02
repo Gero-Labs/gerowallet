@@ -2,8 +2,7 @@
   <BaseDialog
     :title="t('settings.recoveryPhrase')"
     :subtitle="backup ? t('settings.seedPhraseMasterKey') : t('settings.walletBackupRequired')"
-    style="opacity: 0.9"
-    content-class="rounded-xxl dialogStyle darken"
+    solid
     :is-open="props.isOpen"
     @close="approval.invalidate(); $emit('close')"
     scrollable
@@ -26,7 +25,7 @@
             :complete="step > 1"
             :value="1"
           >
-            Seed Phrase
+            {{ t('navigation.seedPhraseStep') }}
           </v-stepper-item>
           <v-divider></v-divider>
           <v-stepper-item
@@ -34,7 +33,7 @@
             :complete="step > 2"
             :value="2"
           >
-            Confirm Phrase
+            {{ t('navigation.confirmPhrase') }}
           </v-stepper-item>
         </v-stepper-header>
       </v-stepper>
@@ -173,50 +172,46 @@
             </v-form>
           </v-stepper-window-item>
 
-          <v-stepper-window-item :value="2" style="text-align: -webkit-center;" class="pa-0">
-            <v-form ref="form" :model-value="valid2" style="padding-top: 12px; padding-bottom: 12px">
-              <v-card flat class="transparent d-flex row fill-height" style="max-width: 556px; min-height: 500px;">
-                <v-card-text class="px-0 d-flex row justify-space-around mt-2">
-                  <v-card-text class="pa-0">
-                    <h2 class="text-left px-0 pt-0 pb-1 white--text" style="width: 100%">Please click on each word in the correct order.</h2>
-                    <v-card flat class="mt-3" style="background-color: transparent!important;">
-                      <v-row no-gutters>
-                        <v-col class="pa-2" cols="12" md="3" sm="3" v-for="(item,index) in seedPhraseReplaced" :key="index">
-                          <v-chip :color="item.state ? '#2f9cac' : '#5553'" class="justify-center" size="large" style="width: 100%; height: 30px" @click="fillNext(index)" :disabled="!item.state">
-                            <span :style="!item.state ? {color: '#515151'} : {color: 'inherit'}">{{ item.word }}</span>
-                          </v-chip>
-                        </v-col>
-                      </v-row>
-                    </v-card>
-                  </v-card-text>
-                  <v-card flat variant="outlined" class="mb-4" style="background-color: transparent!important;">
-                    <v-row no-gutters>
-                      <v-col class="pa-2 px-1" cols="12" md="3" sm="4" v-for="(item,index) in seedPhraseToConfirm" :key="index">
-                        <div style="display: flex; line-height: 2.14">
-                          <span style="color: #2f9cac; min-width: 22px">
-                            {{ (index + 1) }}&nbsp;
-                          </span>
-                          <v-chip v-if="typeof item === 'object'" color="#2f9cac" style="width: 100%; height: 30px" @click="removeWord(item, index)">
-                            {{ item.word }}
-                          </v-chip>
-                          <v-chip  v-else :color="isNextToFill(index) ? '#898989' : '#5553'" size="large" :variant="item === '' ? 'outlined' : 'tonal'" style="width: 100%; height: 30px">
-                            {{ item }}
-                          </v-chip>
-                        </div>
-                      </v-col>
-                    </v-row>
-                  </v-card>
-                  <div style="width: 100%" class="text-right">
-                    <v-spacer></v-spacer>
-                    <v-btn color="primary" variant="text" plain :disabled="!seedPhraseReplaced.some(item => !item.state)" @click="reset">
-                      <v-icon size="small">
-                        mdi-reload
-                      </v-icon>
-                      Reset
-                    </v-btn>
+          <v-stepper-window-item :value="2" class="pa-0">
+            <v-form ref="form" :model-value="valid2">
+              <!-- Fill the blanks: the missing words, tapped in order. A picked word goes back with a tap. -->
+              <div class="backup-confirm" data-test="backup-confirm">
+                <p class="t-body backup-confirm__hint">{{ t('backupDialog.confirm.hint') }}</p>
+                <ol class="backup-confirm__slots">
+                  <li v-for="(item, index) in seedPhraseToConfirm" :key="index" class="backup-confirm__slot">
+                    <span class="t-caption g-num backup-confirm__n">{{ index + 1 }}</span>
+                    <button
+                      v-if="typeof item === 'object'"
+                      type="button"
+                      class="t-body-sm backup-confirm__word backup-confirm__word--picked"
+                      :aria-label="t('backupDialog.confirm.remove', { word: item.word })"
+                      @click="removeWord(item, index)"
+                    >{{ item.word }}</button>
+                    <span
+                      v-else-if="item === ''"
+                      class="backup-confirm__word backup-confirm__word--blank"
+                      :class="{ 'backup-confirm__word--next': isNextToFill(index) }"
+                      :aria-label="t('backupDialog.confirm.blank')"
+                    />
+                    <span v-else class="t-body-sm backup-confirm__word">{{ item }}</span>
+                  </li>
+                </ol>
+                <div class="backup-confirm__choices">
+                  <div class="backup-confirm__bank" role="group" :aria-label="t('backupDialog.confirm.choices')">
+                    <button
+                      v-for="(item, index) in seedPhraseReplaced"
+                      :key="index"
+                      type="button"
+                      class="t-body-sm backup-confirm__choice"
+                      :disabled="!item.state"
+                      @click="fillNext(index)"
+                    >{{ item.word }}</button>
                   </div>
-                </v-card-text>
-              </v-card>
+                  <GButton tier="tertiary" compact :disabled="!seedPhraseReplaced.some(item => !item.state)" @click="reset">
+                    <v-icon size="small" start aria-hidden="true">mdi-reload</v-icon>{{ t('backupDialog.confirm.reset') }}
+                  </GButton>
+                </div>
+              </div>
             </v-form>
           </v-stepper-window-item>
         </v-stepper-window>
@@ -232,7 +227,7 @@
         elevation="0"
         :loading="loading"
       >
-        Back
+        {{ t('common.back') }}
       </v-btn>
       <v-btn
         color="primary"
@@ -241,7 +236,7 @@
         :disabled="isDisabled"
         :loading="loading"
       >
-        Continue
+        {{ t('common.continue') }}
       </v-btn>
     </v-card-actions>
   </BaseDialog>
@@ -250,6 +245,7 @@
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { computed, getCurrentInstance, nextTick, ref, toRefs, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import GButton from '@/shared/components/GButton/GButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import * as bip39 from 'bip39';
 import rules from '@/utils/rules';
@@ -382,8 +378,13 @@ const backupWalletStep1 = (): Promise<void> => approval.run(async () => {
 const backupWalletStep2 = (): Promise<void> => approval.run(async () => {
   const current = approval.capture();
   if ((await vmProxy.$refs['form'].validate()).valid && current()) {
-    // Set backup status using walletStore setBackup function
-    WalletStore.setBackup(true);
+    // Close only once the flag is stored: whoever opened this dialog reads it again on close.
+    try {
+      await WalletStore.setBackup(true);
+    } catch {
+      vmProxy.$snackbar?.setError(t('walletLibrary.saveFailed'));
+      return;
+    }
     emit('close')
     resetDialog()
     nextTick(() => {
@@ -533,5 +534,107 @@ const back = (): void => {
 
 </script>
 <style scoped>
-
+/* Step 2: the phrase with its blanks, then the missing words to tap. */
+.backup-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-4);
+  width: 100%;
+  max-width: 556px; /* step 1's phrase card */
+  min-height: 500px; /* and its height: the dialog keeps one size across the two steps */
+  margin: 0 auto;
+  padding: var(--g-s-3) 0;
+  text-align: left;
+}
+.backup-confirm__hint {
+  margin: 0;
+  color: var(--g-text-1);
+}
+.backup-confirm__slots {
+  display: grid;
+  /* The same columns as the phrase on step 1 (v-col cols=12 sm=4 md=3): 4, 3 below md, 1 below sm. */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--g-s-2) var(--g-s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (max-width: 959.98px) {
+  .backup-confirm__slots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 599.98px) {
+  .backup-confirm__slots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.backup-confirm__slot {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
+  min-width: 0;
+}
+.backup-confirm__n {
+  flex: 0 0 auto;
+  min-width: 2ch;
+  text-align: right;
+  color: var(--g-text-3);
+}
+.backup-confirm__word {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--g-s-3);
+  overflow: hidden;
+  border: 1px solid var(--g-hairline-1);
+  border-radius: var(--g-r-pill);
+  background: var(--g-raised);
+  color: var(--g-text-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.backup-confirm__word--blank {
+  border-style: dashed;
+  border-color: var(--g-hairline-3);
+  background: none;
+}
+.backup-confirm__word--next {
+  border-style: solid;
+  border-color: var(--g-accent);
+}
+.backup-confirm__word--picked {
+  border-color: var(--g-accent);
+  color: var(--g-text-1);
+  cursor: pointer;
+}
+.backup-confirm__choices {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+}
+.backup-confirm__bank {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+}
+.backup-confirm__choice {
+  height: 36px;
+  padding: 0 var(--g-s-4);
+  border: 1px solid var(--g-accent);
+  border-radius: var(--g-r-pill);
+  background: var(--g-overlay);
+  color: var(--g-text-1);
+  cursor: pointer;
+}
+.backup-confirm__choice:disabled {
+  border-color: var(--g-hairline-1);
+  background: none;
+  color: var(--g-text-3);
+  cursor: default;
+}
 </style>

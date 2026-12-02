@@ -182,7 +182,12 @@
       :model-value="quickActionState.activeDialog === dialogs.SEND"
       @update:model-value="val => !val && closeDialog()"
     />
-    <SendDialog v-else :isOpen="quickActionState.activeDialog === dialogs.SEND" @close="closeDialog"></SendDialog>
+    <SendDialog
+      v-else
+      :isOpen="quickActionState.activeDialog === dialogs.SEND"
+      :initial-address="quickActionState.sendAddress ?? undefined"
+      @close="closeDialog"
+    ></SendDialog>
     <PerpetualsDialog v-if="!isPerpetualsDisabled" :visible="quickActionState.activeDialog === dialogs.PERPETUALS" @update:visible="val => !val && closeDialog()"></PerpetualsDialog>
   </div>
 </template>

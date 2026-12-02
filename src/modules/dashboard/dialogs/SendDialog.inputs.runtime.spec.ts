@@ -82,6 +82,7 @@ vi.mock('../components/SendRecipientCard.vue', () => ({ default: {
     <button data-max @click="$emit('setMax', { tokenIndex: 0 })">Max</button>
     <button data-entire @click="$emit('sendEntireWallet')">Entire</button>
     <span data-collectibles>{{ Object.keys(recipient.selectedCollectibles).length }}</span>
+    <span data-recipient-address>{{ recipient.address }}</span>
   </div>`,
 } }));
 
@@ -128,6 +129,21 @@ async function openSend() {
 }
 
 describe('Quick Send inputs', () => {
+  it('opens with the address it is given as the first recipient (a vault Deposit), and empty without one', async () => {
+    const vaultAddress = 'addr_test1xrq40wyqkwmx0nj9sjh3hr2evpcdd599zk4pgdpdrwfr08wswt0xrfxsztxcn4wq6wyhy8zdwfn2pe8usfrh60ddvwpqur3x4h';
+    const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: false }, global: {
+      plugins: [createTestVuetify()], mocks: { $t: (key: string) => key },
+    } });
+    await wrapper.setProps({ isOpen: true, initialAddress: vaultAddress });
+    await flushPromises();
+    expect(dialog().get('[data-recipient-address]').text()).toBe(vaultAddress);
+
+    await wrapper.setProps({ isOpen: false, initialAddress: undefined });
+    await wrapper.setProps({ isOpen: true });
+    await flushPromises();
+    expect(dialog().get('[data-recipient-address]').text()).toBe('');
+  });
+
   it('never offers Nexus a UTxO that a submitted transaction already spends', async () => {
     walletStore.utxos = [utxo(1, 5_000_000), utxo(2, 6_000_000), utxo(3, 7_000_000)] as never;
     walletStore.transactions = [{ pending: true, tx_timestamp: Math.floor(Date.now() / 1000), body: { inputs: [{ txId: txId(2), index: 0 }] } }];

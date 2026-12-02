@@ -63,7 +63,7 @@
             <div class="recent-tx-label-row">
               <span class="recent-tx-label">{{ statusLabel(tx) }}</span>
               <v-progress-circular
-                v-if="tx.pending"
+                v-if="tx.pending && !isPendingTooLong(tx)"
                 indeterminate
                 :size="12"
                 :width="2"
@@ -109,6 +109,7 @@ import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import time from '@/plugins/time';
 import { buildBasicStatus, getTransactionColor } from '@/modules/dashboard/utils/transactionStatus';
+import { isPendingTooLong } from '@/modules/dashboard/utils/transactionClassifier';
 
 const { t } = useTranslation();
 const { transactions, loggedWallet } = toRefs(walletStore);
@@ -169,6 +170,8 @@ function closeDetails() {
 }
 
 function statusLabel(tx: StoredTransaction): string {
+  // As in Transactions: pending for more than an hour, it never reached the chain.
+  if (isPendingTooLong(tx)) return t('transactions.failedTransaction');
   const status = buildBasicStatus(tx, t);
   return status || t('transactions.transaction');
 }

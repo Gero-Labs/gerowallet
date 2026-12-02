@@ -55,13 +55,17 @@ const model = (overrides: Partial<TxFlowModel> = {}): TxFlowModel => ({
   ...overrides,
 });
 
-const mountDiagram = async (props: Partial<{
+type Extra = Partial<{
   model: TxFlowModel;
+  labels: Record<string, string>;
+  subLabels: Record<string, string>;
+  accents: Record<string, string>;
   currencySymbol: string;
   currencySuffix: string;
   decimals: number;
   fractionDigits: number;
-}> = {}) => {
+}>;
+const mountDiagram = async (props: Extra = {}) => {
   const wrapper = mount(TxFlowDiagram, {
     props: {
       model: model(),
@@ -177,6 +181,108 @@ describe('TxFlowDiagram', () => {
       narrow.unmount();
       wide.unmount();
     }
+  });
+
+  describe('a caller\'s own names (the vault\'s History)', () => {
+    const small = () => model({
+      inputs: [node('in:mine', 'own', 10_000_000), node('in:paid', 'other', 2_000_000)],
+      outputs: [node('out:other', 'other', 11_800_000), node('out:pool', 'script', 5_000_000), node('src:fee', 'fee', 200_000)],
+    });
+    const names = (wrapper: Awaited<ReturnType<typeof mountDiagram>>) => wrapper.findAll('.tx-flow__name').map((el) => el.text());
+    const subs = (wrapper: Awaited<ReturnType<typeof mountDiagram>>) => wrapper.findAll('.tx-flow__sub').map((el) => el.text());
+    const colours = (wrapper: Awaited<ReturnType<typeof mountDiagram>>) =>
+      wrapper.findAll('.tx-flow__box').map((el) => /--flow-c:\s*([^;]+)/.exec(el.attributes('style') ?? '')?.[1]?.trim());
+
+    it('is unchanged without them: each box keeps its kind\'s name, its short address and its kind\'s colour', async () => {
+      const plain = await mountDiagram({ model: small() });
+      const empty = await mountDiagram({ model: small(), labels: {}, subLabels: {}, accents: {} });
+      try {
+        expect(names(plain)).toEqual(['governance.you', 'transactions.flow.address', 'transactions.flow.address', 'transactions.flow.contract', 'signTx.networkFee']);
+        expect(subs(plain)).toEqual(['addr1in:mine', 'addr1in:paid', 'addr1out:other', 'addr1out:pool', 'transactions.flow.toNetwork']);
+        expect(colours(plain)).toEqual(['var(--g-accent)', 'var(--g-text-3)', 'var(--g-text-3)', 'var(--g-info)', 'var(--g-warning)']);
+        expect(plain.findAll('.tx-flow__sub--text')).toHaveLength(0);
+        expect(plain.findAll('.tx-flow__ada')).toHaveLength(5);
+        expect(plain.find('.tx-flow__box--unchecked').exists()).toBe(false);
+        // Passing nothing and passing empty maps draw the same thing.
+        expect(empty.html()).toBe(plain.html());
+      } finally {
+        plain.unmount();
+        empty.unmount();
+      }
+    });
+
+    it('names a box by its address, writes the caller\'s line under it, and colours it and its band', async () => {
+      const wrapper = await mountDiagram({
+        model: small(),
+        labels: { 'addr1in:mine': 'This vault', 'addr1in:paid': 'Main wallet' },
+        subLabels: { 'in:paid': 'Your wallet', 'src:fee': 'From the vault' },
+        accents: { 'addr1in:paid': 'var(--g-success)' },
+      });
+      try {
+        expect(names(wrapper)).toEqual(['This vault', 'Main wallet', 'transactions.flow.address', 'transactions.flow.contract', 'signTx.networkFee']);
+        // No line given for the vault's box: its short address stays.
+        expect(subs(wrapper)).toEqual(['addr1in:mine', 'Your wallet', 'addr1out:other', 'addr1out:pool', 'From the vault']);
+        expect(wrapper.findAll('.tx-flow__sub--text').map((el) => el.text())).toEqual(['Your wallet', 'From the vault']);
+        expect(colours(wrapper)).toEqual(['var(--g-accent)', 'var(--g-success)', 'var(--g-text-3)', 'var(--g-info)', 'var(--g-warning)']);
+        expect(wrapper.findAll('.tx-flow__band')[1].attributes('style')).toContain('var(--g-success)');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('draws inputs nobody checked as one dashed box with their count and no amount', async () => {
+      const unchecked: FlowNode = { key: 'in:unchecked', kind: 'unchecked', address: '', lovelace: 0, count: 2, tokens: [] };
+      const wrapper = await mountDiagram({ model: model({ inputs: [node('in:mine', 'own', 10_000_000), unchecked], outputs: [node('out:other', 'other', 9_800_000), node('src:fee', 'fee', 200_000)] }) });
+      try {
+        const box = wrapper.get('.tx-flow__box--unchecked');
+        expect(box.find('.tx-flow__name').text()).toBe('transactions.flow.unchecked');
+        expect(box.find('.tx-flow__sub').text()).toBe('transactions.flow.uncheckedCount {"count":2}');
+        expect(box.find('.tx-flow__ada').exists()).toBe(false);
+        expect(box.find('.tx-flow__count').exists()).toBe(false);
+        expect(box.text()).not.toContain('₳');
+        // Its band is an outline: no amount stands behind it.
+        const band = wrapper.get('.tx-flow__band--unchecked');
+        expect(band.attributes('style')).toContain('fill: none');
+        expect(wrapper.findAll('.tx-flow__band')).toHaveLength(4);
+        await box.trigger('pointerenter', { pointerType: 'mouse' });
+        expect(wrapper.find('.tx-flow__info').text()).toBe('transactions.flow.unchecked · transactions.flow.uncheckedCount {"count":2}');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('traces a token no checked input holds to the unchecked inputs, never to Minted', async () => {
+      const unchecked: FlowNode = { key: 'in:unchecked', kind: 'unchecked', address: '', lovelace: 0, count: 1, tokens: [] };
+      const wrapper = await mountDiagram({
+        model: model({
+          inputs: [node('in:mine', 'own', 10_000_000), unchecked],
+          outputs: [node('out:other', 'other', 9_800_000, [{ unit: 'VLT', quantity: 1 }]), node('src:fee', 'fee', 200_000)],
+        }),
+      });
+      try {
+        await wrapper.find('.tx-flow__chip[data-chip]').trigger('pointerenter', { pointerType: 'mouse' });
+        await nextTick();
+        const info = wrapper.find('.tx-flow__info').text();
+        expect(info).toContain('"from":"transactions.flow.unchecked"');
+        expect(info).not.toContain('transactions.flow.minted');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('writes no amount for unchecked inputs in the compact form either', async () => {
+      canvasWidth = 400;
+      const unchecked: FlowNode = { key: 'in:unchecked', kind: 'unchecked', address: '', lovelace: 0, count: 1, tokens: [] };
+      const wrapper = await mountDiagram({ model: model({ inputs: [unchecked], outputs: [node('out:mine', 'own', 9_800_000), node('src:fee', 'fee', 200_000)] }) });
+      canvasWidth = 600;
+      try {
+        expect(wrapper.get('.tx-flow__box--unchecked').text()).not.toContain('₳');
+        expect(wrapper.get('.tx-flow__box--unchecked .tx-flow__sub').text()).toBe('transactions.flow.uncheckedCount {"count":1}');
+        expect(wrapper.get('.tx-flow__box--own .tx-flow__sub').text()).toContain('₳');
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 
   it('pins a tapped box, which a second tap clears; a touch pointer does not hover', async () => {

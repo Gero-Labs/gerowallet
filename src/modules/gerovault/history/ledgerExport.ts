@@ -1,0 +1,296 @@
+/**
+ * Exporting a vault's ledger (GV-45, phase 1): Gero JSON, Gero CSV and Koinly's universal CSV, from
+ * this device's own reading of each transaction (`ledger.ts`), as the design canvas's "Export
+ * ledger" draws it. Pure.
+ *
+ * - Gero CSV is one row per event and per asset leg, under the design's header (`GERO_CSV_HEADER`).
+ *   Columns this device cannot fill yet (the fiat value at the time, its rate, the slot, on-chain
+ *   signers, the executor) are left empty: a value is never invented, and unpriced is never zero.
+ * - A transaction this device could not read is a provider-only row: its id and time, no amounts,
+ *   marked. Koinly gets no row for it.
+ * - Settled at 15 blocks, final at 2,160 (DECISION 13): every row carries its depth and status, and
+ *   a row not yet settled is marked, never left out.
+ * - Memos and who approved come from this device only (DECISION 12): exported only when asked.
+ * - The wallet exports classified events and never computes tax (DECISION 11).
+ * - A cell that a spreadsheet would read as a formula (`=`, `+`, `-`, `@`, a tab or a return first)
+ *   is written with a leading `'`: memos are the owners' own text.
+ */
+import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
+import type { TokenAmount } from '@/shared/gerovault/decode';
+import type { HistoryProposal } from './historyDisplay';
+import type { LedgerEntry } from './ledger';
+
+/** Received (DECISION 13): 15 blocks deep. */
+export const SETTLED_DEPTH = 15;
+/** Final: 2,160 blocks deep. */
+export const FINAL_DEPTH = 2160;
+
+export type ExportFormat = 'gero_json' | 'gero_csv' | 'koinly_csv';
+export type ExportStatus = 'pending' | 'settled' | 'final';
+export type ExportKind = 'received' | 'sent' | 'moved' | 'provider_only';
+
+export interface ExportOptions {
+  /** The owners' memos, as this device holds them. */
+  readonly memos: boolean;
+  /** Who approved: the owners whose signatures this device holds (device-side). */
+  readonly approvers: boolean;
+}
+
+export interface ExportRow {
+  readonly txHash: string;
+  /** Unix seconds, or null when the provider did not say. */
+  readonly blockTime: number | null;
+  readonly blockHeight: number | null;
+  /** Blocks deep, or null without a height or a tip. */
+  readonly depth: number | null;
+  readonly status: ExportStatus;
+  /** Read on this device from the transaction itself. */
+  readonly reconciled: boolean;
+  readonly kind: ExportKind;
+  readonly lovelaceIn: bigint;
+  readonly lovelaceOut: bigint;
+  readonly tokensIn: readonly TokenAmount[];
+  readonly tokensOut: readonly TokenAmount[];
+  /** The fee the vault paid: zero when another party spent. */
+  readonly feeLovelace: bigint;
+  /** Who sent it, or the first address paid. */
+  readonly counterparty: string;
+  readonly memo?: string;
+  readonly proposer?: string;
+  readonly approvers?: readonly string[];
+}
+
+export interface ExportSummary {
+  readonly total: number;
+  readonly reconciled: number;
+  readonly providerOnly: number;
+  /** Fewer than 15 blocks deep. */
+  readonly notSettled: number;
+  readonly rolledBack: number;
+}
+
+export function depthOf(blockHeight: number | null, tipHeight: number | null): number | null {
+  return blockHeight === null || tipHeight === null ? null : Math.max(0, tipHeight - blockHeight + 1);
+}
+
+export function statusOf(blockHeight: number | null, tipHeight: number | null): ExportStatus {
+  const depth = depthOf(blockHeight, tipHeight);
+  if (depth === null) return 'pending';
+  return depth >= FINAL_DEPTH ? 'final' : depth >= SETTLED_DEPTH ? 'settled' : 'pending';
+}
+
+/** The rows, newest first as History lists them. */
+export function exportRows(
+  history: readonly VaultHistoryEntry[],
+  entries: ReadonlyMap<string, LedgerEntry>,
+  proposals: ReadonlyMap<string, HistoryProposal>,
+  tipHeight: number | null,
+  options: ExportOptions,
+  ownerName: (credential: string) => string,
+): ExportRow[] {
+  return history.map(item => {
+    const hash = item.txHash.toLowerCase();
+    const entry = entries.get(hash);
+    const proposal = proposals.get(hash);
+    const extra = {
+      ...(options.memos && proposal?.memo ? { memo: proposal.memo } : {}),
+      ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposal.proposer ? { proposer: ownerName(proposal.proposer) } : {}) } : {}),
+    };
+    const base = {
+      txHash: hash,
+      blockTime: item.blockTime,
+      blockHeight: item.blockHeight,
+      depth: depthOf(item.blockHeight, tipHeight),
+      status: statusOf(item.blockHeight, tipHeight),
+    };
+    if (!entry || entry.kind === 'unknown' || !entry.amount) {
+      return { ...base, reconciled: false, kind: 'provider_only' as const, lovelaceIn: 0n, lovelaceOut: 0n, tokensIn: [], tokensOut: [], feeLovelace: 0n, counterparty: '', ...extra };
+    }
+    const received = entry.kind === 'received';
+    const sent = entry.kind === 'sent';
+    return {
+      ...base,
+      reconciled: true,
+      kind: entry.kind,
+      lovelaceIn: received ? entry.amount.lovelace : 0n,
+      lovelaceOut: sent ? entry.amount.lovelace : 0n,
+      tokensIn: received ? entry.amount.tokens : [],
+      tokensOut: sent ? entry.amount.tokens : [],
+      feeLovelace: entry.feeFromVault ? entry.fee : 0n,
+      counterparty: entry.kind === 'moved' ? '' : entry.counterparty?.address ?? '',
+      ...extra,
+    };
+  });
+}
+
+export function exportSummary(rows: readonly ExportRow[]): ExportSummary {
+  return {
+    total: rows.length,
+    reconciled: rows.filter(r => r.reconciled).length,
+    providerOnly: rows.filter(r => !r.reconciled).length,
+    notSettled: rows.filter(r => r.status === 'pending').length,
+    rolledBack: 0,
+  };
+}
+
+/** The tokens the rows move: none has a price on this device yet, so each is an empty fiat cell. */
+export function unpricedTokens(rows: readonly ExportRow[]): TokenAmount[] {
+  const seen = new Map<string, TokenAmount>();
+  for (const r of rows) for (const t of [...r.tokensIn, ...r.tokensOut]) seen.set(tokenUnit(t), t);
+  return [...seen.values()];
+}
+
+// -------------------------------------------------------------------------------------------------
+// Writing
+
+/** Lovelace as ADA with all six decimals: "12.500000". */
+export function adaText(lovelace: bigint): string {
+  const negative = lovelace < 0n;
+  const abs = negative ? -lovelace : lovelace;
+  return `${negative ? '-' : ''}${abs / 1_000_000n}.${(abs % 1_000_000n).toString().padStart(6, '0')}`;
+}
+
+/** "2026-11-30 14:05:09 UTC", Koinly's date; empty without a time. */
+export function utcText(blockTime: number | null): string {
+  if (blockTime === null) return '';
+  return `${new Date(blockTime * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+}
+
+const isoText = (blockTime: number | null): string => (blockTime === null ? '' : new Date(blockTime * 1000).toISOString());
+
+/** A token as a file names it: the policy id, a dot, the asset name in hex. */
+export const tokenUnit = (token: TokenAmount): string => `${token.policyId}.${token.assetNameHex}`;
+
+/** One CSV cell: quoted when needed, and never read as a formula. A plain number (a negative amount) is left as it is. */
+export function csvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) && !/^-?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+const csvLine = (cells: readonly string[]): string => cells.map(csvCell).join(',');
+
+/** Gero CSV's header, as the design's Details layer shows it. */
+export const GERO_CSV_HEADER = [
+  'id', 'vault_id', 'time', 'block', 'slot', 'depth', 'status', 'supersedes', 'type', 'category', 'counterparty', 'label',
+  'asset', 'amount', 'fee_ada', 'fiat_at_tx', 'fiat_ccy', 'rate_source', 'rate_time', 'proposer', 'approvers', 'signers',
+  'executor', 'delegate_key', 'order_id', 'memo',
+] as const;
+
+/** Koinly's universal CSV header. */
+export const KOINLY_HEADER = ['Date', 'Sent Amount', 'Sent Currency', 'Received Amount', 'Received Currency', 'Fee Amount', 'Fee Currency', 'Net Worth Amount', 'Net Worth Currency', 'Label', 'Description', 'TxHash'] as const;
+
+/** The category of an event: what a tax tool reads it as. Classification, never tax. */
+function categoryOf(kind: ExportKind): string {
+  return kind === 'received' ? 'deposit' : kind === 'sent' ? 'payment' : kind === 'moved' ? 'internal' : '';
+}
+
+/** One event's legs: ADA first, then each token, signed (in +, out −). */
+function legsOf(r: ExportRow): { asset: string; amount: string }[] {
+  const legs: { asset: string; amount: string }[] = [];
+  if (r.lovelaceIn > 0n) legs.push({ asset: 'ADA', amount: adaText(r.lovelaceIn) });
+  if (r.lovelaceOut > 0n) legs.push({ asset: 'ADA', amount: `-${adaText(r.lovelaceOut)}` });
+  for (const t of r.tokensIn) legs.push({ asset: tokenUnit(t), amount: t.quantity.toString() });
+  for (const t of r.tokensOut) legs.push({ asset: tokenUnit(t), amount: `-${t.quantity.toString()}` });
+  return legs;
+}
+
+export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: ExportOptions): string {
+  const lines: string[] = [csvLine(GERO_CSV_HEADER)];
+  for (const r of rows) {
+    // A fee-only move and a provider-only row still get one row, with no asset leg.
+    const legs = legsOf(r);
+    (legs.length > 0 ? legs : [{ asset: '', amount: '' }]).forEach((leg, i) => lines.push(csvLine([
+      `${r.txHash}#${i}`, vaultId, isoText(r.blockTime), r.blockHeight === null ? '' : String(r.blockHeight), '',
+      r.depth === null ? '' : String(r.depth), r.reconciled ? r.status : 'provider_only', '', r.kind, categoryOf(r.kind), r.counterparty, '',
+      leg.asset, leg.amount, i === 0 && r.feeLovelace > 0n ? adaText(r.feeLovelace) : '', '', '', '', '',
+      options.approvers ? r.proposer ?? '' : '', options.approvers ? (r.approvers ?? []).join('; ') : '', '',
+      '', '', '', options.memos ? r.memo ?? '' : '',
+    ])));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+export interface ExportMeta {
+  readonly vaultId: string;
+  readonly network: string;
+  readonly exportedAt: number;
+  readonly tipHeight: number | null;
+}
+
+export function geroJson(rows: readonly ExportRow[], meta: ExportMeta, options: ExportOptions): string {
+  const tokens = (list: readonly TokenAmount[]) => list.map(t => ({ policyId: t.policyId, assetNameHex: t.assetNameHex, quantity: t.quantity.toString() }));
+  return `${JSON.stringify({
+    format: 'gero-vault-ledger/v1',
+    vaultId: meta.vaultId,
+    network: meta.network,
+    exportedAt: new Date(meta.exportedAt).toISOString(),
+    tipHeight: meta.tipHeight,
+    settledDepth: SETTLED_DEPTH,
+    finalDepth: FINAL_DEPTH,
+    options,
+    summary: exportSummary(rows),
+    rows: rows.map(r => ({
+      txHash: r.txHash,
+      time: isoText(r.blockTime) || null,
+      blockHeight: r.blockHeight,
+      depth: r.depth,
+      status: r.reconciled ? r.status : 'provider_only',
+      reconciled: r.reconciled,
+      kind: r.kind,
+      category: categoryOf(r.kind) || null,
+      lovelaceIn: r.lovelaceIn.toString(),
+      lovelaceOut: r.lovelaceOut.toString(),
+      tokensIn: tokens(r.tokensIn),
+      tokensOut: tokens(r.tokensOut),
+      feeLovelace: r.feeLovelace.toString(),
+      counterparty: r.counterparty || null,
+      fiat: null,
+      ...(r.memo !== undefined ? { memo: r.memo } : {}),
+      ...(r.proposer !== undefined ? { proposer: r.proposer } : {}),
+      ...(r.approvers !== undefined ? { approvers: r.approvers } : {}),
+    })),
+  }, null, 2)}\n`;
+}
+
+/** Koinly reads a token by its name when it has one, else by its unit. */
+const koinlyCurrency = (token: TokenAmount, name: (token: TokenAmount) => string): string => name(token) || tokenUnit(token);
+
+/**
+ * Koinly's universal CSV: one row per asset that moved (ADA first), the vault's fee on the first row
+ * of a transaction, a fee-only move as a cost. Net Worth is left empty: no price snapshot yet.
+ */
+export function koinlyCsv(rows: readonly ExportRow[], options: Pick<ExportOptions, 'memos'>, tokenName: (token: TokenAmount) => string): string {
+  const lines: string[] = [csvLine(KOINLY_HEADER)];
+  // Oldest first, as Koinly imports.
+  for (const r of [...rows].reverse()) {
+    if (!r.reconciled) continue;
+    const date = utcText(r.blockTime);
+    const description = options.memos ? r.memo ?? '' : '';
+    const fee = r.feeLovelace > 0n ? adaText(r.feeLovelace) : '';
+    const legs: { sent?: [string, string]; received?: [string, string] }[] = [];
+    if (r.lovelaceOut > 0n) legs.push({ sent: [adaText(r.lovelaceOut), 'ADA'] });
+    for (const t of r.tokensOut) legs.push({ sent: [t.quantity.toString(), koinlyCurrency(t, tokenName)] });
+    if (r.lovelaceIn > 0n) legs.push({ received: [adaText(r.lovelaceIn), 'ADA'] });
+    for (const t of r.tokensIn) legs.push({ received: [t.quantity.toString(), koinlyCurrency(t, tokenName)] });
+    if (legs.length === 0) {
+      // A move within the vault: only its fee left.
+      if (fee) lines.push(csvLine([date, fee, 'ADA', '', '', '', '', '', '', 'cost', description, r.txHash]));
+      continue;
+    }
+    legs.forEach((leg, i) => lines.push(csvLine([
+      date,
+      leg.sent?.[0] ?? '', leg.sent?.[1] ?? '',
+      leg.received?.[0] ?? '', leg.received?.[1] ?? '',
+      i === 0 ? fee : '', i === 0 && fee ? 'ADA' : '',
+      '', '',
+      '', description, r.txHash,
+    ])));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/** The file name: the vault's short id, the format and the day. */
+export function exportFileName(vaultId: string, format: ExportFormat, at: number): string {
+  const day = new Date(at).toISOString().slice(0, 10);
+  const kind = format === 'koinly_csv' ? 'koinly' : 'ledger';
+  return `gerovault-${vaultId.slice(0, 8)}-${kind}-${day}.${format === 'gero_json' ? 'json' : 'csv'}`;
+}

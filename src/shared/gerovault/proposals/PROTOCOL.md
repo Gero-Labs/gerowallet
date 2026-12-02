@@ -1,0 +1,355 @@
+# gero-vault/v1 proposals: routing a native-vault spend between owners
+
+Status: draft, 29 Nov 2026 (GV-24 and GV-25 for phase 1 native vaults). Extension first; the formats
+may change until GV-07 (#1675) freezes the transcript with iOS. Builds on the invitation protocol
+(`../invite/PROTOCOL.md`, "INVITE-PROTOCOL" below) and the manifest (`../manifest.ts`).
+
+**Decided 29 Nov 2026 (product owner): transport is gero-sync's REST notify API, not WebSocket
+rooms.** Spec §5.1 items 1 to 5 are met this way: every request is signed by the device's relay key
+with a single-use nonce (`RequestAuthenticator`), items live in Postgres (durable, every pod sees
+them), a device pulls from its own cursor (replay), and a push wakes it. Spec §5.1 gets an amendment.
+
+---
+
+## 1. Model in one page
+
+- A **vault room** is gero-sync's mailbox for one vault. Every owner device that holds the vault's
+  accepted manifest can compute the room's id and its token (section 3), joins it, and reads its
+  items from a cursor. gero-sync never learns the vault id, a key, an amount or an address.
+- A **proposal** is an `UnsignedTxBundle` (the spend-by-file bundle, `modules/gerovault/contracts.ts`)
+  sealed under a fresh content key `K`. `K` is wrapped to every device the manifest lists as a
+  key-wrap recipient (`keyWrapRecipients(manifest)`: every bound device of every owner), the
+  proposer's own devices included.
+- Every item is a **frame**: canonical CBOR, signed by the sender's **vault device key** (the
+  Ed25519 key in its binding, INVITE-PROTOCOL 9.1). A receiver accepts a frame only from a device
+  `bound` in the manifest it accepted (`deviceStanding`), for that manifest, never replayed.
+- Owners sign on their own device after the approval sheet (the existing review and
+  `GEROVAULT_SIGN_VAULT_BUNDLE`). The witness travels back as a frame encrypted under `K`.
+- Any owner device that holds `threshold` valid witnesses can submit. It posts `submitted`.
+- **Vaults whose owners do not all have a bound device** (made from pasted keys) get no room:
+  they keep the signing-file path. Files and rooms are interchangeable for one proposal: a witness
+  file imported for a room proposal counts, and is not re-posted.
+
+```
+proposer device                    gero-sync (room)                    other owner devices
+build spend, review, sign own
+POST items freeze, chunk…, sign ─►  log seq 41..44; push {vault_proposal, roomId, seq} ─► wake
+                                    GET items/after/{cursor} ◄─────────────────────────── pull
+                                                                         verify, decrypt, review
+                                    POST item sign ◄────────────────────────────────────── sign
+pull ◄─ push ──────────────────────
+2 of 2: submit, POST submitted ──►  log; push ───────────────────────────────────────────► "Sent"
+```
+
+---
+
+## 2. Encodings
+
+- Canonical CBOR as INVITE-PROTOCOL 2.1 (RFC 8949 4.2.1 deterministic, definite lengths, no
+  floats, no tags). Readers re-encode and require byte equality (`BAD_FRAME` otherwise).
+- base64url without padding for `frame` in JSON. Hex is lowercase.
+- `vaultId` 32 bytes, `manifestHash` 32 bytes (`manifestHash(manifest)`), `proposalId` 16 random
+  bytes, `deviceId` 16 bytes (`SHA-256(ed25519Pub)[0:16]`, the binding's).
+- BLAKE2b-256 is `blake2b(…, 32)`; tags are ASCII and prefixed to the bytes they hash.
+
+## 3. The vault room
+
+```
+roomToken = BLAKE2b-256("gero-vault/v1|room-token|" || manifestHash(first accepted manifest))
+roomId    = hex( SHA-256("gero-vault/v1|room-id|" || roomToken)[0:16] )
+```
+
+- The manifest is known only to its participants (it travels sealed, INVITE-PROTOCOL 9.4), so only
+  they can compute the token. gero-sync checks `roomId` against the token (SHA-256, no BLAKE2b on
+  the server) and keeps neither: it stores `SHA-256(roomToken)` to tell later joiners apart from a
+  guess, nothing else.
+- Phase 1 manifests have version 1 only, and the room is that manifest's: a client recomputes it
+  from the manifest it holds and never trusts a stored room (a vault set up again with the same
+  owners has the same vault id, another manifest, and so another room). How a device that first
+  sees a vault at a later version finds the room comes with manifest revisions; until then such a
+  device has no room.
+- A device joins every room of every vault it holds with a manifest in which it is `bound`
+  (on start, after saving or storing a vault, after `final`). It leaves a room when the vault is
+  deleted from every wallet of the device.
+
+## 4. Frames
+
+```
+Frame = {
+  v: 1,
+  type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel" | "announce",
+  network: tstr,              ; WIRE_NETWORK value of the vault
+  vaultId: bstr 32,
+  manifestHash: bstr 32,      ; of the manifest the sender holds and accepted
+  proposalId: bstr 16,
+  from: bstr 16,              ; sender deviceId
+  nonce: bstr 24,             ; random, unique per frame
+  body: map,                  ; by type, below
+  sig: bstr 64                ; Ed25519 by the sender's vault device key
+}
+frameDigest = BLAKE2b-256("gero-vault/v1|frame|" || canonicalCBOR(Frame without sig))
+```
+
+`sig` is over `frameDigest`. One frame per item, sealed in its envelope (4.0); a frame is at
+most 65,472 bytes, so its envelope fits gero-sync's 65,536.
+
+### 4.0 Envelope (decided 30 Nov 2026, review of #1800)
+
+gero-sync never receives a frame as it is: every item's `frame` is an **envelope**, sealed under a
+key only the owners' devices compute. Without it the frame's readable fields (`network`, `vaultId`,
+`manifestHash`, `from`, and in a `freeze` every recipient device id) were stored by the relay as
+sent, which tied its records to one vault on chain, and `manifestHash` of a first manifest is all
+the room token needs (section 3).
+
+```
+envelopeKey = BLAKE2b-256("gero-vault/v1|room-envelope|" || manifestHash(first accepted manifest))
+Envelope    = { v: 2, n: bstr 24, ct: bstr }            ; canonical CBOR, at most 65,536 bytes
+ct          = XChaCha20-Poly1305(envelopeKey, n, "gero-vault/v1|envelope|" || roomId, Frame)
+```
+
+`n` is 24 random bytes per envelope; `roomId` is the room's 16 bytes. The room token is the same
+hash under another tag and gero-sync reads it when a device joins: it does not give this key. A
+receiver opens the envelope before anything else (`BAD_FRAME`/`DECRYPT_FAILED`, detail `envelope`),
+then reads and checks the frame inside exactly as below. What travels beside it (`proposalId`,
+`kind`) stays a routing hint, refused when it disagrees with the frame (4.5). Reference:
+`envelope.ts`.
+
+### 4.1 Encryption
+
+**Content key.** `K` = 32 random bytes per proposal, made by the proposer.
+
+**Wraps** (one per recipient device, spec 5.6, the sealing of INVITE-PROTOCOL 3.2 with its own
+labels):
+
+```
+e = 32 random bytes; E = X25519(e, 9); R = recipient binding x25519Pub
+ss       = X25519(e, R)                                          refuse if all zero
+wrapKey  = HKDF-SHA256(IKM = ss, salt = proposalId,
+                       info = "gero-vault/v1|wrap|" || vaultId || proposalId || from || to || E || R, L = 32)
+wN       = 24 random bytes
+wrapAAD  = "gero-vault/v1|wrap|" || vaultId || proposalId || to
+wk       = XChaCha20-Poly1305(wrapKey, wN, wrapAAD, K)           (48 bytes)
+Wrap     = { to: bstr 16, eph: bstr 32, n: bstr 24, wk: bstr 48 }
+```
+
+`from` and `to` are device ids. R must be usable (INVITE-PROTOCOL 3.1).
+
+**Sealed part** (every encrypted body below):
+
+```
+aad(type, seq) = "gero-vault/v1|" || type || "|" || vaultId || proposalId || uint32be(seq)
+Sealed = { n: bstr 24, ct: bstr }     ; ct = XChaCha20-Poly1305(K, n, aad, plaintext)
+```
+
+`seq` is the chunk index for `chunk`, and 0 for every other type.
+
+### 4.2 `freeze` (proposer → all)
+
+```
+body = {
+  wraps: [Wrap…],                     ; sorted by `to`, bytewise; no duplicates
+  recipientSetHash: bstr 32,          ; BLAKE2b-256("gero-vault/v1|recipients|" || canonicalCBOR([to…] sorted))
+  chunks: uint (1 .. 96),
+  size: uint (1 .. 4,194,304),        ; plaintext bytes
+  plainHash: bstr 32,                 ; BLAKE2b-256("gero-vault/v1|proposal|" || plaintext)
+  head: Sealed                        ; ProposalHead, aad("freeze", 0)
+}
+ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 UTF-16 code units),
+                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32) }
+plaintext    = the bundle file bytes exactly as the spend-by-file path writes them (`signingFileText`, UTF-8)
+```
+
+- The plaintext is cut into `chunks` pieces of at most 49,152 bytes, in order. Each is a `chunk`
+  frame: `body = { seq: uint (0 .. chunks−1), part: Sealed }` with `aad("chunk", seq)`.
+- `expiresAt` = the bundle's validity upper bound as unix seconds. It is what a device shows until
+  the bundle is whole; from then on the device's OWN reading of the body's `invalid_hereafter` is
+  authoritative for display and lifecycle, whatever the head says. A body without a validity
+  upper bound is refused (`BAD_FRAME`). The proposer's own witness follows as a `sign` frame.
+- Every `chunk` comes from the device that sent the `freeze` (another sender: `BAD_FRAME`).
+- **Receiver checks:** sender `bound`, owner role; `wraps` cover exactly the `to` ids of
+  `keyWrapRecipients(manifest)` (else `SUBSET_MISMATCH`); `recipientSetHash` recomputes; its own wrap
+  opens `K` (else `DECRYPT_FAILED`); `head` opens. After every chunk arrived: each opens, the
+  concatenation has `size` bytes and hashes to `plainHash` (`DIGEST_MISMATCH`), the bundle reads
+  (`parseUnsignedBundle`) and belongs to this vault (`checkBundleForVault`), and its `txId` and
+  `signingBundleHash` equal the head's (`DIGEST_MISMATCH`).
+- `hints` (GV-102, added 1 Dec 2026; absent when there is none, so a head without hints is the
+  same bytes as before): for each payment the proposer typed as an ADA Handle, the output index and
+  the handle (lowercase, `$`, 1 to 15 of `a-z 0-9 . - _`, optionally `@` and a root of the same
+  form), in increasing output order, once per output. Malformed, unordered or repeated: `BAD_FRAME`.
+  A hint is never proof. A receiver drops a hint whose output does not exist or is not an outside
+  payment (change, another of the owner's vaults), resolves every other handle ITSELF and compares
+  the answer with the output's address: equal, it says the handle still points there; different,
+  it warns that the payment goes to the address and not to the handle's new holder, and signing
+  waits for the owner to confirm they checked the address; no answer, it says the handle was not
+  checked. Contact names never travel. A receiver written before this field refuses a head that
+  carries it (`BAD_FRAME`): every client must read it before GV-07 freezes the format.
+- **One freeze per `proposalId`.** A second, different freeze for the same id: both are refused
+  and the proposal shows `CONFLICT`.
+
+### 4.3 `sign` (any owner → all)
+
+`body = { part: Sealed }`, `aad("sign", 0)`, plaintext = the witness file bytes as the
+spend-by-file path writes them (`signingFileText(createWitnessFile(…))`). Checks: sender `bound`; the witness file's `signerKeyHash` is the
+**sender's own owner credential** (a device posts only its owner's witness, else
+`NOT_OWN_WITNESS`); then the import checks of the spend-by-file path (`parseWitnessFile`,
+`verifyWitnessFile`: `bundleHash`, keys of this vault, signatures over `txId`). A later valid `sign` of the same owner changes nothing (the first
+counts).
+
+### 4.4 `reject`, `submitted`, `cancel`
+
+- `reject`: `body = { part: Sealed }`, plaintext CBOR `{ reason: tstr }`, one of
+  `declined_by_owner`, `digest_mismatch`, `input_unresolved`, `policy_violation`, `expired`,
+  `state_stale`. Shown on the proposal; it does not end it (any `threshold` owners can still sign).
+- `submitted`: `body = { part: Sealed }`, plaintext CBOR `{ txId: bstr 32 }` equal to the
+  proposal's (`DIGEST_MISMATCH` otherwise). Advisory, a hint: the receiver confirms it on chain
+  before it shows "Sent", words a notification as the sender's claim, and, when the chain does not
+  hold the transaction a short while after the frame arrived, offers Sign and Submit again.
+- `cancel`: `body = {}`. Only from a device of the **proposer's owner** (the owner whose device sent
+  the `freeze`). Advisory (spec 5.7): honest devices stop offering Sign and Submit; the signed body
+  stays valid until `expiresAt`. The UI never calls it a revocation.
+
+### 4.5 Replay and order
+
+A device keeps every `(vaultId, proposalId, nonce)` it accepted, across restarts, and refuses a
+repeat silently. Items may arrive in any order and more than once: a frame of ANY type that arrives
+before its freeze is held, and a `sign` also until the bundle is whole (per proposal at most 96
+chunks, 64 signs, 64 rejects, 8 submitted and 8 cancels, for 7 days). A device keeps at most 241
+nonces per proposal (the sum of every type's limit) and takes nothing beyond that.
+
+### 4.6 Lifecycle (computed on each device, never trusted from the relay)
+
+`collecting` (fewer than `threshold` valid witnesses) → `ready` → `submitted` (this device
+submitted, or a `submitted` frame and the transaction is not yet seen) → `confirmed` (seen on chain).
+Side exits: `expired` (now past `expiresAt`), `stale` (an input is no longer in the vault's UTxO
+set and the transaction is not on chain), `cancelled`, `conflict`. A device does not call a proposal
+`stale` while the vault's UTxO set holds an output of its own transaction, nor for the submitted
+grace after it watched the inputs go spent: providers report the spend before the transaction, and
+the proposal is shown `submitted` until the lookup confirms it or the grace ends. Signatures are bound to the body
+(`txId`); a rebuilt spend is a new proposal.
+
+### 4.7 `announce` (any owner → all; GV-93)
+
+A vault announcement that belongs to no proposal: today an owner's DRep key announcement
+(`src/shared/gerovault/drepKeys.ts`). `body = { announcement: bstr 1..4096 }`, in the clear inside
+the frame (the envelope, 4.0, seals the whole frame). `proposalId` is fresh and random per
+announcement and names no proposal; nothing of 4.2 to 4.6 applies to it, and no nonce is kept.
+
+A receiver checks the frame as any other (4.0, 4.5's sender rules: bound, as an owner), then:
+
+- the announcement decodes and names the **sender device's owner** as its credential (a device
+  speaks only for its own owner: `NOT_BOUND`, detail `announce_other_owner`, otherwise);
+- the vault store verifies it again against the vault (vault id, network, owner, the owner's
+  CIP-8 attestation by the vault payment key, the DRep key's own signature) and keeps each owner's
+  FIRST key: a different later key for the same owner is dropped (`DREP_KEY_CONFLICT`), one that
+  does not verify too (`DREP_KEY_INVALID`);
+- a repeat (the key the device already holds for that owner) changes nothing and tells nobody.
+
+A co-owner's new key is told as `drepKey` ("{name} shared their DRep key for {vault}"), a "Needs
+you" row while this device's owner has not shared theirs, opening the vault's Governance tab. The
+copy-and-paste text (`gerovault-drep-key:`) remains for an owner whose device has no room or did
+not read it within the room's retention (5.7).
+
+## 5. gero-sync API
+
+All routes under `/api/notify/v1`, signed and checked exactly like INVITE-PROTOCOL 7.1 (relay-key
+signature, nonce, registered device, no query strings, JSON, `serverTime` in every success body).
+Body limit for these routes: **98,304 bytes**. Behind the switch `NOTIFY_VAULT_ROOMS_ENABLED`
+(404 `not_found` for every route while off).
+
+### 5.1 `PUT /vault-rooms/{roomId}/member`
+
+Body `{ "roomToken": hex32 }`. `roomId` must equal `hex(SHA-256("gero-vault/v1|room-id|" ||
+token)[0:16])` (else `invalid_field: roomToken`). Creates the room on first use (stores
+`SHA-256(token)`), adds the caller. Idempotent. 200 `{ roomId, lastSeq, createdAt, serverTime }`.
+`createdAt` is when the room row was created (ms). A room that lost every member is deleted
+(5.2); joined again later it is a NEW room: another `createdAt`, and `seq` starts again at 1. A
+device stores `createdAt` beside its cursor and, when it differs, starts its cursor again at 0 (it
+does not rely on `lastSeq < cursor` alone). Its accepted nonces stay, so nothing is taken twice.
+Limits: 64 members per room (`limit_exceeded`, `details.limit = "membersPerRoom"`), 200 rooms per
+device (`"roomsPerDevice"`).
+
+### 5.2 `DELETE /vault-rooms/{roomId}/member`
+
+Removes the caller. Always 204 (a caller that was no member, or a room that is gone, too). A room
+with no member is deleted with its items.
+
+### 5.3 `GET /vault-rooms`
+
+The caller's rooms: `{ rooms: [{ roomId, lastSeq, createdAt }], serverTime }`. A device compares
+`createdAt` with the one it stored (5.1) and `lastSeq` with its cursors, and pulls only what moved.
+
+### 5.4 `POST /vault-rooms/{roomId}/items`
+
+Members only (`not_found` otherwise). Body
+`{ "proposalId": hex16, "kind": "freeze"|"chunk"|"sign"|"reject"|"submitted"|"cancel"|"announce", "frame": base64url }`.
+The server checks shapes and sizes only (frame 1 .. 65,536 bytes decoded); it never decodes the
+frame, which is an envelope (4.0) it cannot open. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `chunk`, 64 `sign`,
+64 `reject`, 8 `submitted`, 8 `cancel`, 1 `announce` (each announcement has its own proposal id)
+(`limit_exceeded`, `details.limit = "<kind>PerProposal"`).
+201 `{ seq, serverTime }`; `seq` grows by one per room. Then a push (5.6) to every other member.
+
+### 5.5 `GET /vault-rooms/{roomId}/items/after/{seq}`
+
+Members only. Items with a larger `seq`, in order:
+`{ items: [{ seq, proposalId, kind, frame, createdAt }], more: bool, serverTime }`, at most 100
+items or 1,048,576 bytes of frames per page (at least one item). gero-sync serves them in `seq`
+order, but a client MUST NOT depend on it: it takes a page's items in any order and moves its
+cursor to the page's largest `seq`. `{seq}` is a canonical decimal
+≥ 0 (no leading zeros). The sender of an item is not given (the frame names its device).
+
+### 5.6 Push
+
+Category **`vault_proposal`**. Joining the room is the opt-in: there is no per-device switch for
+this category. One type `t: "vault_proposal"` to each member device except the sender, with only
+`roomId` and `seq` beside the standard envelope. **No push for a `chunk` item**; every other kind
+pushes, and the pushes of one room are coalesced to the newest `seq`. So a proposer posts the
+`freeze`, then the chunks, then its own `sign`; a receiver that pulls on the `freeze` push before
+the chunks are complete keeps the partial proposal and finishes it on the next pull.
+`e = hex(SHA-256("vault_proposal|" + roomId))[0:32]` (one notification per room), `exp` = now + 7
+days. Clients pull and decrypt before showing text, else the generic line ("A vault has a new
+proposal").
+
+### 5.7 Limits and retention
+
+- Rate limits: 300 items per device per hour, 3,000 items per room per day, 64 MiB of frames per
+  room (`rate_limited` with `Retry-After`; storage: `limit_exceeded`, `"bytesPerRoom"`). Counted
+  as in the vault-invite limits: only a request that is taken uses the allowance.
+- gero-sync's per-address limit (120 requests per 10 minutes) also applies to the room routes. A
+  client paces its uploads: on a 429 it honours `Retry-After` and goes on from the frame it
+  stopped at (it never starts the proposal again), and shows the upload as in progress meanwhile.
+  A typical proposal is one or a few chunks; a 4 MiB one is about 90 posts.
+- A proposal's items are deleted 30 days after its last item, and at most 45 days after its
+  `freeze`. Rooms with no member are deleted with their items.
+
+### 5.8 What gero-sync sees
+
+Which relay devices share a room, when items arrive, their kinds and sizes, and how many owners
+sign. Never the vault id, a manifest or its hash, a device id of the vault, a key, an address, an
+amount or a memo: those are inside the envelope (4.0). It can drop, delay,
+reorder or repeat items: a missing chunk leaves a proposal incomplete, a missing sign leaves it
+collecting, a repeat is ignored by nonce. It cannot forge a frame (device signatures), read one
+(wraps), move one to another vault or proposal (AAD binds vault, proposal, type and seq), or make a
+device sign anything it did not review on its own screen.
+
+## 6. Error codes (client)
+
+`BAD_FRAME`, `NOT_BOUND` (sender removed, lapsed or unknown), `MANIFEST_STALE` (another
+`manifestHash`), `WRONG_VAULT`, `WRONG_NETWORK`, `SUBSET_MISMATCH`, `DECRYPT_FAILED`,
+`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`.
+
+Which code for the cases the sections above do not name:
+
+| Case | Code |
+| --- | --- |
+| The signature is not the sender device's | `BAD_FRAME` |
+| The item's `proposalId` or `kind` beside the frame disagrees with the frame | `BAD_FRAME` |
+| A `chunk` from another device than the freeze's | `BAD_FRAME` |
+| The plaintext does not read as a bundle, or its body has no validity upper bound | `BAD_FRAME` |
+| A witness file that does not read, a key that is not that owner's, a bad signature | `BAD_FRAME` |
+| A witness file made for another transaction | `DIGEST_MISMATCH` |
+| A `submitted` that names another transaction id | `DIGEST_MISMATCH` |
+| The bundle or a witness names another vault / another network | `WRONG_VAULT` / `WRONG_NETWORK` |
+| `recipientSetHash` does not recompute | `SUBSET_MISMATCH` |
+| The sender is bound, but not as an owner (a backup holder, a viewer) | `NOT_BOUND` |
+| A `cancel` from an owner other than the proposer's | `NOT_BOUND` |
+| An `announce` whose announcement names another owner than the sender device's | `NOT_BOUND` |
