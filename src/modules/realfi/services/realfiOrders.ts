@@ -46,6 +46,8 @@ export type RealFiOrderFailure =
   | 'build-failed'
   | 'wrong-password'
   | 'sign-failed'
+  /** The Ledger could not be reached; the error's message says what to do. Nothing was signed. */
+  | 'device-unreachable'
   | 'submit-failed'
   | 'submit-unconfirmed';
 

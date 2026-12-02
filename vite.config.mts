@@ -10,6 +10,7 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import copy from 'rollup-plugin-copy';
 import { existsSync, createReadStream, readFileSync } from 'node:fs';
 import { forbidRemoteCode } from './scripts/remote-code-guard.mjs';
+import { keepGlobalUrlPlugin } from './scripts/keep-global-url.mjs';
 import { OFFSCREEN_PROVER_PAGE, offscreenProverStandsAlone } from './scripts/offscreen-prover-guard.mjs';
 import { localeMessagesPlugin } from './scripts/i18n-compiler.mjs';
 import { bringSdkPatch } from './scripts/bring-sdk-patch.mjs';
@@ -150,6 +151,9 @@ export const sharedConfig: UserConfig = {
     // Bring origins. Fails the build if the SDK no longer matches the reviewed one.
     bringSdkPatch,
     forbidRemoteCode,
+    // Vite's `new URL("<asset>", import.meta.url)` on globalThis.URL: a merged chunk can
+    // declare its own `URL` (uuid's namespace id) and leave the page blank (2026-11-29).
+    keepGlobalUrlPlugin,
     // Fails the build if the offscreen Midnight prover page imports any app chunk.
     offscreenProverStandsAlone,
     localeMessagesPlugin(),
@@ -261,6 +265,8 @@ export const sharedConfig: UserConfig = {
     plugins: () => [
       stubEffectApiDocs,
       wasm(),
+      // Worker bundles are built apart from the page chunks: same guard (see sharedConfig).
+      keepGlobalUrlPlugin,
       // topLevelAwait() // Temporarily disabled
     ],
   },

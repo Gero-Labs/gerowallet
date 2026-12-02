@@ -290,7 +290,6 @@ import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { coalesceValueQuantities } from '@cardano-sdk/core';
 import { MessageTypes } from '@/models/MessageTypes';
 import ledgerUtils from '@/shared/utils/ledger';
-import { DeviceStatusError } from '@cardano-foundation/ledgerjs-hw-app-cardano';
 import ledger from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -800,16 +799,10 @@ const sign = () => approval.run(async () => {
     } catch (e: unknown) {
     if (e instanceof StaleApprovalError) return;
       hardwareLoading.setLoading(false);
-      if (e instanceof DeviceStatusError) {
-        const error: DeviceStatusError = e;
-        switch (error.code) {
-          case 0x5515:
-          case 0x6E11:
-            snackbar.setError(String(t('wallet.ledgerDeviceLocked')));
-            break;
-          default:
-            snackbar.setError(String(t('wallet.ledgerDeviceError', { message: error.message })));
-        }
+      // A Ledger's own status (a rejection on the device, a locked device), however the SDK
+      // wrapped it; anything else as the other signers' errors are shown.
+      if (ledgerUtils.ledgerDeviceStatus(e)) {
+        snackbar.setError(ledgerUtils.classifyLedgerError(e).message);
       } else {
         debugLog('[SIGN] Transaction error:', e);
         snackbar.setError(signErrorText(e, t('errors.unknownError')));

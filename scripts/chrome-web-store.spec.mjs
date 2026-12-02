@@ -174,6 +174,12 @@ describe('releaseToStore', () => {
     expect(result).toMatchObject({ submission: 'staged', upload: { uploadState: 'SUCCEEDED', crxVersion: '2.8.0' }, submissionState: 'PENDING_REVIEW' });
   });
 
+  it('publishes on approval by default, to everyone when no percentage is given', async () => {
+    const { calls, client } = fakeStore();
+    await release(client, { submission: 'publish' });
+    expect(JSON.parse(calls[2].body)).toEqual({ publishType: 'DEFAULT_PUBLISH' });
+  });
+
   it('publishes on approval, to a percentage when one is given', async () => {
     const { calls, client } = fakeStore();
     await release(client, { submission: 'publish', deployPercentage: 10 });
