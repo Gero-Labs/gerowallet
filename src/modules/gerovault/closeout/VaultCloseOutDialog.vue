@@ -83,7 +83,8 @@
       </GNote>
       <!-- A registered DRep first: its deposit comes back only through the owners' retirement, paid from the vault. -->
       <div v-if="stage === 'retire_drep'" class="close-out__drep" data-test="close-out-drep">
-        <GNote v-if="drep?.registered" role="status" icon="mdi-account-voice">{{ $t('gerovault.closeOut.drepFirst', { amount: drepRefundText }) }}</GNote>
+        <!-- The refund is quoted only for the DRep the owners' keys name: a history candidate may be another DRep. -->
+        <GNote v-if="drep?.registered && drep.keysHere" role="status" icon="mdi-account-voice">{{ $t('gerovault.closeOut.drepFirst', { amount: drepRefundText }) }}</GNote>
         <!-- A restored vault: the DRep script is the owners' DRep keys, shared again under Governance before it can be retired or ruled out. -->
         <GNote v-if="drepUnresolved" role="status" :data-test="`close-out-drep-${drepUnresolved}`">{{ $t(`gerovault.closeOut.${drepUnresolved}`) }}</GNote>
         <GButton v-else tier="primary" :disabled="!gov.signsHere.value" data-test="close-out-retire-drep" @click="retireOpen = true">{{ $t('gerovault.drep.retire') }}</GButton>

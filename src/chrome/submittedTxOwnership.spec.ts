@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
-import { Ed25519PublicKey, type Ed25519PublicKeyHex, type Ed25519SignatureHex } from '@cardano-sdk/crypto';
+import { Ed25519PublicKey, ready, type Ed25519PublicKeyHex, type Ed25519SignatureHex } from '@cardano-sdk/crypto';
 import { submittedTxConcernsWallet } from './submittedTxOwnership';
+
+// Hashing needs libsodium loaded: without this, the file loads only when an earlier file in the same worker happened to load it.
+await ready();
 
 const PAY_KEY = 'a1'.repeat(32);
 const STAKE_KEY = 'b2'.repeat(32);

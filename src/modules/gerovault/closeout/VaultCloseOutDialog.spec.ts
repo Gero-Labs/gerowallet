@@ -178,6 +178,8 @@ describe('closing out a vault', () => {
     // Retiring needs the DRep script: no Retire button that could only fail, the way to restore the keys instead.
     expect(byTest('close-out-retire-drep')).toBeNull();
     expect(byTest('close-out-drep-drepKeysFirst')?.textContent).toContain('gerovault.closeOut.drepKeysFirst');
+    // No refund promised for a DRep this device has not tied to the vault.
+    expect(byTest('close-out-drep')?.textContent).not.toContain('gerovault.closeOut.drepFirst');
   });
 
   it('waits for the owners’ DRep keys before sweeping past a registration the chain says retired: it may not be the vault’s', async () => {
