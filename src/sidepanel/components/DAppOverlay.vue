@@ -2827,7 +2827,9 @@ async function signLedger() {
     if (e instanceof StaleApprovalError) return;
     ledgerUtils.ledgerErrorHandling(e);
     console.error('[DApp] Ledger sign error:', e);
-    signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || 'Ledger signing failed';
+    signError.value = ledgerUtils.ledgerSignErrorText(
+      e, (e instanceof Error ? friendlyDappTxError(e) : '') || t('wallet.ledgerSigningFailed'),
+    );
   } finally {
     signing.value = false;
     hardwareLoading.end();
@@ -2864,7 +2866,7 @@ async function signTrezor() {
       })), approvalCurrent)) as BackgroundResponse<SignTxResponse>;
 
     if (!response.data.success) {
-      throw new Error(response.data.error || 'Trezor signing failed');
+      throw new Error(response.data.error || t('wallet.trezorSigningFailed'));
     }
 
     const signaturesArray = response.data.signatures as unknown as Array<[string, string]>;
@@ -2878,9 +2880,9 @@ async function signTrezor() {
     console.error('[DApp] Trezor sign error:', e);
     const message = e instanceof Error ? e.message : '';
     if (message.includes('Failure_ActionCancelled') || message.includes('cancelled')) {
-      signError.value = 'Transaction cancelled on Trezor';
+      signError.value = t('wallet.trezorTransactionCancelled');
     } else {
-      signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || 'Trezor signing failed';
+      signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || t('wallet.trezorSigningFailed');
     }
   } finally {
     signing.value = false;
@@ -3235,7 +3237,7 @@ async function signDataHw() {
         })), approvalCurrent)) as BackgroundResponse<{ success: boolean; signatureData?: { signatureHex: string; signingPublicKeyHex: string }; error?: string }>;
 
       if (!response.data.success || !response.data.signatureData) {
-        throw new Error(response.data.error || 'Trezor signing failed');
+        throw new Error(response.data.error || t('wallet.trezorSigningFailed'));
       }
       await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
       if (currentRequest.value !== signingRequest) return;
@@ -3269,7 +3271,9 @@ async function signDataHw() {
     if (e instanceof StaleApprovalError) return;
     if (!isTrezor) ledgerUtils.ledgerErrorHandling(e);
     console.error('[DApp] HW sign data error:', e);
-    signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || 'Signing failed';
+    const fallback = (e instanceof Error ? friendlyDappTxError(e) : '')
+      || t(isTrezor ? 'wallet.trezorSigningFailed' : 'wallet.ledgerSigningFailed');
+    signError.value = isTrezor ? fallback : ledgerUtils.ledgerSignErrorText(e, fallback);
   } finally {
     signing.value = false;
     hardwareLoading.end();

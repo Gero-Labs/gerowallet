@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { deferred, dialogControls } from '@test/helpers/dialogControls';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { DeviceStatusError } from '@cardano-foundation/ledgerjs-hw-app-cardano';
+import { errors } from '@cardano-sdk/key-management';
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(), returnData: vi.fn(), ledger: vi.fn(), trezor: vi.fn(), background: vi.fn(),
@@ -20,7 +22,11 @@ vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({
 vi.mock('@/services/cip45/signingAuthorization', () => ({ validateCip45Signing: mocks.authorize }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: mocks.error } }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { begin: mocks.begin, end: mocks.end, setLoading: mocks.setLoading } }));
-vi.mock('@/shared/utils/ledger', () => ({ default: { txToLedger: mocks.ledger } }));
+// The real error mapping (ledgerDeviceStatus, classifyLedgerError), the device call mocked.
+vi.mock('@/shared/utils/ledger', async original => {
+  const actual = (await original<{ default: object }>()).default;
+  return { default: { ...actual, txToLedger: mocks.ledger } };
+});
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: mocks.trezor }));
 vi.mock('@/chrome/cardanoJsSdkCbor', () => ({ deserializeCardanoJsSdkTx: () => ({ body: { inputs: [], outputs: [], fee: 170000n }, witness: {} }) }));
 vi.mock('@/shared/utils/txApprovalSummary', () => ({ approvalContextFromKeys: () => ({}), approvalDepositsFrom: () => ({}), approvalMarketContext: () => ({}), buildTxApprovalSummary: () => mocks.summary(), toTransactionDetailsCardProps: () => null }));
@@ -245,6 +251,17 @@ describe('signing errors', () => {
     fail(device, 'Device rejected synthetic test request');
     await sign(device);
     expect(mocks.error).toHaveBeenCalledExactlyOnceWith('Device rejected synthetic test request');
+  });
+
+  // Issue 1432: the SDK wraps a rejection on the device, so the snackbar showed
+  // "Ledger transport failed due to …" instead of the rejection.
+  it.each([
+    ['app 8', () => new errors.TransportError('Ledger transport failed', new DeviceStatusError(0x6985))],
+    ['app 7', () => new errors.AuthenticationError('Transaction signing aborted', new DeviceStatusError(0x6e09))],
+  ])('ledger shows a rejection on the device (%s) as the rejection, not the SDK\'s wrapped message', async (_app, wrapped) => {
+    mocks.ledger.mockRejectedValueOnce(wrapped());
+    await sign('ledger');
+    expect(mocks.error).toHaveBeenCalledExactlyOnceWith(i18n.t('wallet.ledgerTransactionRejected'));
   });
 
   it('shows the localized unknown error when the failure carries no message', async () => {

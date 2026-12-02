@@ -75,6 +75,18 @@ describe('useRealFiOrder', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('reports a Ledger it could not reach with the message the user can act on', async () => {
+    const { DeviceConnectError } = await import('@/shared/composables/useHardwareTxSigner');
+    signTx.mockRejectedValue(new DeviceConnectError('No Ledger device found.'));
+    const order = useRealFiOrder({ signTx });
+
+    await expect(order.run(STAKE)).resolves.toBeNull();
+
+    expect(order.stage.value).toBe('error');
+    expect(order.error.value).toMatchObject({ reason: 'device-unreachable', message: 'No Ledger device found.' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('treats a dismissed prompt as a change of mind, not a failure', async () => {
     signTx.mockRejectedValue(new SigningCancelled());
     const order = useRealFiOrder({ signTx });

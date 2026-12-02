@@ -15,6 +15,7 @@ const { send, walletState, flags, dispatchTrezor, txToLedger, createKeystoneSign
   txToLedger: vi.fn(),
   createKeystoneSignRequest: vi.fn(),
 }));
+const { connectViaUSB, connectViaBT, releaseTransport } = vi.hoisted(() => ({ connectViaUSB: vi.fn(), connectViaBT: vi.fn(), releaseTransport: vi.fn() }));
 
 vi.mock('@/chrome/messaging', () => ({
   Messaging: { sendToBackgroundFromOptions: (...args: unknown[]) => send(...args) },
@@ -22,7 +23,18 @@ vi.mock('@/chrome/messaging', () => ({
 vi.mock('@/stores/walletStore', () => ({ walletStore: walletState }));
 vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { state: { flags } } }));
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: (...args: unknown[]) => dispatchTrezor(...args) }));
-vi.mock('@/shared/utils/ledger', () => ({ default: { txToLedger: (...args: unknown[]) => txToLedger(...args) } }));
+vi.mock('@/shared/utils/ledger', () => ({
+  default: {
+    txToLedger: (...args: unknown[]) => txToLedger(...args),
+    connectViaUSB: (...args: unknown[]) => connectViaUSB(...args),
+    connectViaBT: (...args: unknown[]) => connectViaBT(...args),
+    releaseTransport: (...args: unknown[]) => releaseTransport(...args),
+    classifyLedgerError: (e: { message?: string }) =>
+      e?.message?.includes('No device selected')
+        ? { message: 'No Ledger device found.', recognized: true }
+        : { message: e?.message ?? '', recognized: false },
+  },
+}));
 vi.mock('@/shared/utils/keystone', () => ({
   createKeystoneSignRequest: (...args: unknown[]) => createKeystoneSignRequest(...args),
   // The answer reader (request id or hash binding) is keystoneTxWitnessSet.spec.ts's subject.
@@ -41,7 +53,7 @@ vi.mock('@cardano-sdk/core', async () => {
   };
 });
 
-import { signsOnDevice, useHardwareTxSigner } from './useHardwareTxSigner';
+import { DeviceConnectError, signsOnDevice, useHardwareTxSigner } from './useHardwareTxSigner';
 import { MessageTypes } from '@/models/MessageTypes';
 import { CIP113_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
 
@@ -85,6 +97,65 @@ describe('useHardwareTxSigner', () => {
     bluetooth = true;
     await signer.sign(TX_CBOR);
     expect(txToLedger.mock.calls[1][3]).toBe(false);
+  });
+
+  it('connects a Ledger on the transport the signature will use, and no other wallet', async () => {
+    connectViaUSB.mockReset().mockResolvedValue({});
+    connectViaBT.mockReset().mockResolvedValue({});
+    walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
+    let bluetooth = false;
+    const signer = useHardwareTxSigner({ getIsBT: () => bluetooth });
+
+    await signer.connect();
+    expect(connectViaUSB).toHaveBeenCalledTimes(1);
+    bluetooth = true;
+    await signer.connect();
+    expect(connectViaBT).toHaveBeenCalledTimes(1);
+
+    for (const type of ['Normal', 'Trezor', 'Keystone']) {
+      walletState.loggedWallet = { type, chain: 'Cardano', network: 'Preprod' };
+      await signer.connect();
+    }
+    expect(connectViaUSB).toHaveBeenCalledTimes(1);
+    expect(connectViaBT).toHaveBeenCalledTimes(1);
+    expect(txToLedger).not.toHaveBeenCalled();
+  });
+
+  it('reports a Ledger it could not reach as a DeviceConnectError, never with the raw transport text', async () => {
+    walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
+    const signer = useHardwareTxSigner();
+
+    connectViaUSB.mockReset().mockRejectedValueOnce(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));
+    await expect(signer.connect()).rejects.toMatchObject({ name: 'DeviceConnectError', message: 'No Ledger device found.' });
+
+    connectViaUSB.mockRejectedValueOnce(new Error('TypeError at chrome-extension://abc/assets/ledger.js:10:4'));
+    const raw = await signer.connect().catch((e: unknown) => e);
+    expect(raw).toBeInstanceOf(DeviceConnectError);
+    expect((raw as Error).message).not.toContain('chrome-extension');
+  });
+
+  it('frees a Ledger\'s connection on release, and holds none for other wallets', async () => {
+    releaseTransport.mockReset().mockResolvedValue(undefined);
+    walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
+    const signer = useHardwareTxSigner();
+    await signer.release();
+    expect(releaseTransport).toHaveBeenCalledTimes(1);
+    const link = { id: 'opened' };
+    await signer.release(link as never);
+    expect(releaseTransport).toHaveBeenLastCalledWith(link);
+    releaseTransport.mockClear();
+    for (const type of ['Normal', 'Trezor', 'Keystone']) {
+      walletState.loggedWallet = { type, chain: 'Cardano', network: 'Preprod' };
+      await signer.release();
+    }
+    expect(releaseTransport).not.toHaveBeenCalled();
+  });
+
+  it('passes a closed Bluetooth picker through as the cancel it is', async () => {
+    walletState.loggedWallet = { type: 'Ledger', chain: 'Cardano', network: 'Preprod' };
+    const cancel = new DOMException('User cancelled the requestDevice() chooser.', 'NotFoundError');
+    connectViaBT.mockReset().mockRejectedValueOnce(cancel);
+    await expect(useHardwareTxSigner({ getIsBT: () => true }).connect()).rejects.toBe(cancel);
   });
 
   it('passes a Ledger refusal through unchanged', async () => {
