@@ -3492,6 +3492,7 @@ export default {
   'transactions.flow.minted': 'Acuñado',
   'transactions.flow.burned': 'Quemado',
   'transactions.flow.hint': 'Pasa el cursor sobre un recuadro o un token para seguirlo',
+  'transactions.flow.open': 'Ver diagrama de flujo',
   'transactions.flow.ariaLabel': 'Cómo se movió el valor en esta transacción',
   'transactions.flow.unknownInput': 'No está en esta billetera',
   'transactions.flow.unknownInputHint': 'Otra billetera o un contrato',

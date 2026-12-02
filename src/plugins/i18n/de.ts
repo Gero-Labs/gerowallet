@@ -4080,6 +4080,7 @@ export default {
   'transactions.flow.minted': 'Geprägt',
   'transactions.flow.burned': 'Verbrannt',
   'transactions.flow.hint': 'Fahren Sie über ein Feld oder einen Token, um ihn zu verfolgen',
+  'transactions.flow.open': 'Flussdiagramm anzeigen',
   'transactions.flow.ariaLabel': 'Wie sich der Wert in dieser Transaktion bewegt hat',
   'transactions.flow.unknownInput': 'Nicht in dieser Wallet',
   'transactions.flow.unknownInputHint': 'Andere Wallet oder ein Vertrag',
