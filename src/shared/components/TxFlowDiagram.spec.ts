@@ -55,7 +55,16 @@ const model = (overrides: Partial<TxFlowModel> = {}): TxFlowModel => ({
   ...overrides,
 });
 
-type Extra = Partial<{ model: TxFlowModel; labels: Record<string, string>; subLabels: Record<string, string>; accents: Record<string, string> }>;
+type Extra = Partial<{
+  model: TxFlowModel;
+  labels: Record<string, string>;
+  subLabels: Record<string, string>;
+  accents: Record<string, string>;
+  currencySymbol: string;
+  currencySuffix: string;
+  decimals: number;
+  fractionDigits: number;
+}>;
 const mountDiagram = async (props: Extra = {}) => {
   const wrapper = mount(TxFlowDiagram, {
     props: {
@@ -98,7 +107,7 @@ describe('TxFlowDiagram', () => {
   it('traces a token to every box that holds it', async () => {
     const wrapper = await mountDiagram();
     try {
-      await wrapper.find('.tx-flow__chip[data-chip]').trigger('mouseenter');
+      await wrapper.find('.tx-flow__chip[data-chip]').trigger('pointerenter', { pointerType: 'mouse' });
       await nextTick();
       const lit = wrapper.findAll('.tx-flow__box--hi');
       expect(lit).toHaveLength(2);
@@ -235,7 +244,7 @@ describe('TxFlowDiagram', () => {
         const band = wrapper.get('.tx-flow__band--unchecked');
         expect(band.attributes('style')).toContain('fill: none');
         expect(wrapper.findAll('.tx-flow__band')).toHaveLength(4);
-        await box.trigger('mouseenter');
+        await box.trigger('pointerenter', { pointerType: 'mouse' });
         expect(wrapper.find('.tx-flow__info').text()).toBe('transactions.flow.unchecked · transactions.flow.uncheckedCount {"count":2}');
       } finally {
         wrapper.unmount();
@@ -255,5 +264,82 @@ describe('TxFlowDiagram', () => {
         wrapper.unmount();
       }
     });
+  });
+
+  it('pins a tapped box, which a second tap clears; a touch pointer does not hover', async () => {
+    const wrapper = await mountDiagram();
+    try {
+      const mine = () => wrapper.findAll('.tx-flow__box').find((box) => box.classes().includes('tx-flow__box--own'))!;
+      await mine().trigger('pointerenter', { pointerType: 'touch' });
+      expect(wrapper.findAll('.tx-flow__box--hi')).toHaveLength(0);
+
+      await mine().trigger('click');
+      expect(mine().classes()).toEqual(expect.arrayContaining(['tx-flow__box--hi', 'tx-flow__box--pinned']));
+      expect(wrapper.findAll('.tx-flow__box--hi')).toHaveLength(1);
+      expect(wrapper.find('.tx-flow__band--hi').exists()).toBe(true);
+      expect(wrapper.find('.tx-flow__info').text()).toContain('governance.you');
+
+      await mine().trigger('click');
+      expect(wrapper.findAll('.tx-flow__box--hi')).toHaveLength(0);
+      expect(wrapper.find('.tx-flow__info').text()).toBe('transactions.flow.hint');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps a gutter for the ribbons in a narrow side panel', async () => {
+    // 260px: two boxes at the wide minimum (120px) would leave 20px, under the 12px bar plus its bands.
+    canvasWidth = 260;
+    const wrapper = await mountDiagram();
+    canvasWidth = 600;
+    try {
+      const widths = wrapper.findAll('.tx-flow__box').map((box) => parseFloat((box.element as HTMLElement).style.width));
+      expect(widths.length).toBeGreaterThan(0);
+      for (const width of widths) expect(width).toBe(96);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('formats amounts in the units it is given (satoshis as BTC)', async () => {
+    const wrapper = await mountDiagram({
+      model: model({
+        inputs: [node('in:btc', 'other', 150_000_000)],
+        outputs: [node('out:btc', 'own', 149_998_500), node('src:fee', 'fee', 1_500)],
+      }),
+      currencySymbol: '',
+      currencySuffix: ' BTC',
+      decimals: 8,
+      fractionDigits: 8,
+    });
+    try {
+      const amounts = wrapper.findAll('.tx-flow__ada').map((amount) => amount.text());
+      expect(amounts).toEqual(['1.5 BTC', '1.499985 BTC', '0.000015 BTC']);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('a tapped chip pins its token in place of a pinned box', async () => {
+    const wrapper = await mountDiagram();
+    try {
+      await wrapper.findAll('.tx-flow__box').find((box) => box.classes().includes('tx-flow__box--own'))!.trigger('click');
+      await wrapper.find('.tx-flow__chip[data-chip]').trigger('click');
+      expect(wrapper.findAll('.tx-flow__box--pinned')).toHaveLength(0);
+      expect(wrapper.findAll('.tx-flow__box--hi')).toHaveLength(2);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps the ADA defaults: two decimals, shortened from 100,000', async () => {
+    const wrapper = await mountDiagram({
+      model: model({ inputs: [node('in:a', 'other', 1_260_000_000_000)], outputs: [node('src:fee', 'fee', 172_000)] }),
+    });
+    try {
+      expect(wrapper.findAll('.tx-flow__ada').map((amount) => amount.text())).toEqual(['₳1.26M', '₳0.17']);
+    } finally {
+      wrapper.unmount();
+    }
   });
 });
