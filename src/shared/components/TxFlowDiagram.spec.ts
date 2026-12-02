@@ -179,6 +179,20 @@ describe('TxFlowDiagram', () => {
     }
   });
 
+  it('keeps a gutter for the ribbons in a narrow side panel', async () => {
+    // 260px: two boxes at the wide minimum (120px) would leave 20px, under the 12px bar plus its bands.
+    canvasWidth = 260;
+    const wrapper = await mountDiagram();
+    canvasWidth = 600;
+    try {
+      const widths = wrapper.findAll('.tx-flow__box').map((box) => parseFloat((box.element as HTMLElement).style.width));
+      expect(widths.length).toBeGreaterThan(0);
+      for (const width of widths) expect(width).toBe(96);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('formats amounts in the units it is given (satoshis as BTC)', async () => {
     const wrapper = await mountDiagram({
       model: model({
