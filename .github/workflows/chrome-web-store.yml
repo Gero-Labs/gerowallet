@@ -13,7 +13,8 @@
 # 4. With dry_run=false, the upload job runs in the chrome-web-store-<channel> environment.
 #    Its required reviewers are the release authorization, only the people in its
 #    CWS_RELEASERS variable may start a release, and its store credentials exist only
-#    there. It tags the commit v<version>, then uploads the same ZIP and submits it.
+#    there. It tags the commit v<version>, attests the ZIP's build provenance, uploads that
+#    same ZIP and submits it, then publishes the ZIP and its SHA-256 on release v<version>.
 #
 # Nothing is rebuilt, edited or repacked after step 1.
 # Setup and recovery: .github/runbooks/chrome-web-store.md
@@ -599,8 +600,10 @@ jobs:
     # are the store credentials for this channel's listing.
     environment: chrome-web-store-${{ inputs.channel }}
     permissions:
-      contents: write # the v<version> tag only; see "Tag the release"
-      id-token: write # GitHub's OIDC token for "Get a store access token"; no other step uses it
+      contents: write # the v<version> tag ("Tag the release") and the release that carries the package and its SHA-256
+      id-token: write # GitHub's OIDC token for "Get a store access token" and for the provenance attestation's signature
+      attestations: write # the provenance attestation (release integrity, #1731)
+      artifact-metadata: write # the attestation's artifact storage record
     env:
       RELEASE_VERSION: ${{ inputs.version }}
       SUBMISSION: ${{ inputs.submission }}
@@ -671,6 +674,16 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${tag}" -f sha="$tag_object" > /dev/null
           echo "Tagged ${GITHUB_SHA} as ${tag}"
 
+      # Release integrity (#1731): a signed SLSA build provenance attestation for the exact ZIP
+      # the store gets, naming this workflow run and commit. Made before the upload, so no
+      # package reaches the store without one. Public for this repository; anyone can check a
+      # ZIP with `gh attestation verify Gero-v<version>.zip --repo Gero-Labs/gerowallet`.
+      - name: Attest the package's build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: candidate/release-evidence/Gero-v${{ inputs.version }}.zip
+
       # Keyless store credentials (Workload Identity Federation): Google trades this job's
       # OIDC token for a one-hour access token of the release service account. Google's
       # provider admits only this repository's jobs in the chrome-web-store-production
@@ -705,6 +718,51 @@ jobs:
             --expected-id "$EXTENSION_ID" --submission "$SUBMISSION" --report store-evidence/submission.json)
           if [ -n "$DEPLOY_PERCENTAGE" ]; then args+=(--deploy-percentage "$DEPLOY_PERCENTAGE"); fi
           node scripts/chrome-web-store.mjs "${args[@]}"
+
+      # Release integrity (#1731): the uploaded ZIP and its SHA-256 on the GitHub release of its
+      # tag. A release that does not exist yet is made as a draft (its notes are written and
+      # published when the store version goes live); one that exists gets the two files. A file
+      # of the same name that is not this ZIP is never replaced: the step fails instead.
+      - name: Publish the package and its SHA-256 on the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP_SHA256: ${{ needs.verify.outputs.zip_sha256 }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          tag="v${RELEASE_VERSION}"
+          name="Gero-v${RELEASE_VERSION}.zip"
+          dir="$(mktemp -d)"
+          cp "candidate/release-evidence/${name}" "${dir}/${name}"
+          echo "${ZIP_SHA256}  ${name}" > "${dir}/${name}.sha256"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            printf '%s\n' \
+              "SHA-256 of ${name}, the package uploaded to the Chrome Web Store: \`${ZIP_SHA256}\`" \
+              "" \
+              "Check a copy: \`gh attestation verify ${name} --repo ${GITHUB_REPOSITORY}\` (build provenance: ${ATTESTATION_URL})" \
+              > "${dir}/notes.md"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "Gero ${RELEASE_VERSION}" --notes-file "${dir}/notes.md"
+          fi
+          existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          if printf '%s\n' "$existing" | grep -qxF "$name"; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "${dir}/attached"
+            if ! echo "${ZIP_SHA256}  ${dir}/attached/${name}" | sha256sum -c --quiet -; then
+              echo "::error::Release ${tag} already has a ${name} that is not this package; nothing was replaced" >&2; exit 1
+            fi
+            echo "Release ${tag} already has this ${name}"
+          else
+            gh release upload "$tag" "${dir}/${name}" --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release upload "$tag" "${dir}/${name}.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          {
+            echo "### Release integrity"
+            echo ""
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| ${name} SHA-256 | \`${ZIP_SHA256}\` |"
+            echo "| Build provenance | ${ATTESTATION_URL} |"
+            echo "| GitHub release | ${tag} (a new one stays a draft until its notes are published) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # The report holds store states and versions only: no token or credential.
       - name: Keep the store's answer
