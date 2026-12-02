@@ -5,10 +5,15 @@
  * vault transaction: its certificate is in the vault's own history.
  *
  * Every transaction is read by its id and kept only when its bytes hash to that id. A registration
- * counts only when it is the vault's own (`ownedByVault`): at least `threshold` of the owners'
- * payment keys signed that transaction, and the registered credential is a script in its witness
- * set of the vault's DRep shape (`threshold` of one key per owner). Anyone can put a DRep
- * registration in a transaction that pays the vault; only the owners can sign one that spends it.
+ * is a `candidate` (`candidateOf`) when at least `threshold` of the owners' payment keys signed that
+ * transaction, and the registered script is either in its witness set with the vault's DRep shape
+ * (`threshold` of one key per owner) or not in it at all (given by a reference input, CIP-33, which
+ * is not read here). Anyone can put a DRep registration in a transaction that pays the vault; only
+ * the owners can sign one that spends it.
+ *
+ * A candidate is never proof that it is the vault's DRep: the same owners may have co-signed another
+ * DRep's registration. Only the script derived from the owners' DRep keys says which DRep is the
+ * vault's, so a caller treats a candidate as unresolved until those keys are on the device.
  *
  * Paging follows the rows the provider served, not the transactions they name: one transaction is
  * one row per input or output the address has in it, so a full page can name fewer than a page of
@@ -21,9 +26,12 @@ import { verifyEd25519 } from '@/shared/gerovault';
 import type { VaultChainReader } from '@/modules/gerovault/contracts';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 
-/** `found`: the DRep a vault transaction registered; `none`: no registration in the whole history. */
+/**
+ * `candidate`: the newest DRep registration the owners signed, maybe the vault's; `none`: no such
+ * registration in the whole history; `unchecked`: the history is longer than was read.
+ */
 export type HistoryDRep =
-  | { readonly kind: 'found'; readonly drepId: string }
+  | { readonly kind: 'candidate'; readonly drepId: string }
   | { readonly kind: 'none' }
   | { readonly kind: 'unchecked' };
 
@@ -57,8 +65,8 @@ function vaultDRepShape(script: Cardano.NativeScript, vault: HistoryDRepVault): 
     && script.scripts.every(s => s.kind === Cardano.NativeScriptKind.RequireSignature);
 }
 
-/** The vault DRep this transaction registered, when at least `threshold` owners signed it. */
-async function ownedByVault(tx: Serialization.Transaction, id: string, vault: HistoryDRepVault): Promise<string | undefined> {
+/** The DRep this transaction registered that may be the vault's, when at least `threshold` owners signed it. */
+async function candidateOf(tx: Serialization.Transaction, id: string, vault: HistoryDRepVault): Promise<string | undefined> {
   const core = tx.toCore();
   const registered = (core.body.certificates ?? []).flatMap(certificate => (
     certificate.__typename === Cardano.CertificateType.RegisterDelegateRepresentative
@@ -77,10 +85,14 @@ async function ownedByVault(tx: Serialization.Transaction, id: string, vault: Hi
     if (await verifyEd25519(hexBytes(key), hexBytes(String(signature)), message)) signed++;
   }
   if (signed < vault.threshold) return undefined;
-  const shaped = new Set((core.witness.scripts ?? [])
-    .filter((script): script is Cardano.NativeScript => script.__type === Cardano.ScriptType.Native && vaultDRepShape(script, vault))
-    .map(script => String(Serialization.NativeScript.fromCore(script).hash()).toLowerCase()));
-  return registered.find(hash => shaped.has(hash));
+  // The witness set's scripts by hash, and whether each has the vault's DRep shape. A registered
+  // script missing from them came by reference: its shape is not known here, so it stays a candidate.
+  const embedded = new Map<string, boolean>();
+  for (const script of core.witness.scripts ?? []) {
+    if (script.__type !== Cardano.ScriptType.Native) continue;
+    embedded.set(String(Serialization.NativeScript.fromCore(script).hash()).toLowerCase(), vaultDRepShape(script, vault));
+  }
+  return registered.find(hash => embedded.get(hash) !== false);
 }
 
 export async function vaultDRepFromHistory(
@@ -103,8 +115,8 @@ export async function vaultDRepFromHistory(
       const tx = Serialization.Transaction.fromCbor(Serialization.TxCBOR(cbor.toLowerCase()));
       if (String(tx.getId()).toLowerCase() !== id) throw new Error('A transaction of the vault is not the one asked for');
       read.add(id);
-      const hash = await ownedByVault(tx, id, vault);
-      if (hash) return { kind: 'found', drepId: drepScriptId(hash) };
+      const hash = await candidateOf(tx, id, vault);
+      if (hash) return { kind: 'candidate', drepId: drepScriptId(hash) };
     }
     if (rows < PAGE_SIZE) return { kind: 'none' };
   }

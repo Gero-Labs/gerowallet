@@ -493,7 +493,8 @@ const info = computed(() => {
     const names = (side: FlowNode[]) =>
       [...new Set(holders.filter((node) => side.includes(node)).map(nodeLabel))].join(', ');
     // With an input of unknown value, a token no known input holds may come from it: not "Minted"
-    const unknownInput = inputs.value.find((node) => node.kind === 'unknown');
+    // (the signing screen's unknown inputs, or the vault History's unchecked ones)
+    const unknownInput = inputs.value.find((node) => node.kind === 'unknown' || node.kind === 'unchecked');
     return t('transactions.flow.trace', {
       token: props.tokenInfo(unit).name,
       from: names(inputs.value) || (unknownInput ? nodeLabel(unknownInput) : t('transactions.flow.minted')),

@@ -3,6 +3,7 @@
 // vault's own owners.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildVaultStake } from '@/modules/gerovault/spend/buildStake';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, seededRandom, testOwner, testReader, type TestOwner } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { drepVault, signedByOwners } from './__fixtures__/govFixture';
@@ -10,12 +11,14 @@ import { historyDRepVault, vaultDRepFromHistory, type HistoryDRepVault } from '.
 
 let owners: TestOwner[];
 let context: VaultSpendContext;
+let record: VaultRecord;
 let vault: HistoryDRepVault;
 let built: { txId: string; bodyCbor: string };
 let funding: { id: string; cbor: string };
 
 beforeAll(async () => {
   const made = await drepVault();
+  record = made.record;
   owners = made.owners;
   context = await spendContextOf(made.record);
   vault = historyDRepVault(context);
@@ -45,10 +48,18 @@ function readerOf(pages: string[][], served: Map<string, string>) {
 }
 
 describe('the vault’s DRep from its history', () => {
-  it('finds the DRep a registration the owners signed made', async () => {
+  it('names the DRep a registration the owners signed made, as a candidate', async () => {
     const signed = signedByOwners(owners.slice(0, 2), context, built.txId, built.bodyCbor);
     const reader = readerOf([[funding.id, built.txId]], new Map([[funding.id, funding.cbor], [built.txId, signed]]));
-    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'found', drepId: context.drep?.drepId });
+    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'candidate', drepId: context.drep?.drepId });
+  });
+
+  it('keeps a registration whose DRep script came by reference, which it cannot read, as a candidate', async () => {
+    // Signed by the owners, with no DRep script in the witness set (CIP-33 reference input).
+    const noScript = await spendContextOf({ ...record, drep: undefined });
+    const byReference = signedByOwners(owners.slice(0, 2), noScript, built.txId, built.bodyCbor);
+    const reader = readerOf([[built.txId]], new Map([[built.txId, byReference]]));
+    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'candidate', drepId: context.drep?.drepId });
   });
 
   it('never takes a registration the vault’s owners did not sign, or signed below their threshold', async () => {
@@ -66,7 +77,7 @@ describe('the vault’s DRep from its history', () => {
     // 100 rows, one transaction: the registration is on page 2.
     const full = Array.from({ length: 100 }, () => funding.id);
     const reader = readerOf([full, [built.txId]], new Map([[funding.id, funding.cbor], [built.txId, signed]]));
-    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'found', drepId: context.drep?.drepId });
+    expect(await vaultDRepFromHistory(reader, context.baseAddress, vault)).toEqual({ kind: 'candidate', drepId: context.drep?.drepId });
     expect(reader.history).toHaveBeenCalledTimes(2);
   });
 

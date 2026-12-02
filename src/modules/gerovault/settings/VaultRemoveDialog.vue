@@ -211,7 +211,11 @@ async function readDRep(): Promise<NonNullable<RemoveFacts['drep']>> {
       drepId = found.drepId;
     }
     const network = (walletStore.loggedWallet as { network?: string } | null | undefined)?.network ?? '';
-    return { known: true, value: vaultDRepStatusOf(await (props.drepSource ?? koiosDRepSource(network))(drepId)).registered };
+    const registered = vaultDRepStatusOf(await (props.drepSource ?? koiosDRepSource(network))(drepId)).registered;
+    // A DRep found in the history is only a candidate (the owners may have signed another DRep's
+    // registration): registered, it is held; retired, the vault's own may still be, so unknown.
+    if (!context.drep && !registered) return UNKNOWN;
+    return { known: true, value: registered };
   } catch {
     return UNKNOWN;
   }

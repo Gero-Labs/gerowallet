@@ -251,6 +251,25 @@ describe('TxFlowDiagram', () => {
       }
     });
 
+    it('traces a token no checked input holds to the unchecked inputs, never to Minted', async () => {
+      const unchecked: FlowNode = { key: 'in:unchecked', kind: 'unchecked', address: '', lovelace: 0, count: 1, tokens: [] };
+      const wrapper = await mountDiagram({
+        model: model({
+          inputs: [node('in:mine', 'own', 10_000_000), unchecked],
+          outputs: [node('out:other', 'other', 9_800_000, [{ unit: 'VLT', quantity: 1 }]), node('src:fee', 'fee', 200_000)],
+        }),
+      });
+      try {
+        await wrapper.find('.tx-flow__chip[data-chip]').trigger('pointerenter', { pointerType: 'mouse' });
+        await nextTick();
+        const info = wrapper.find('.tx-flow__info').text();
+        expect(info).toContain('"from":"transactions.flow.unchecked"');
+        expect(info).not.toContain('transactions.flow.minted');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
     it('writes no amount for unchecked inputs in the compact form either', async () => {
       canvasWidth = 400;
       const unchecked: FlowNode = { key: 'in:unchecked', kind: 'unchecked', address: '', lovelace: 0, count: 1, tokens: [] };
