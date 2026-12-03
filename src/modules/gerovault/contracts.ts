@@ -357,7 +357,10 @@ export interface KeylessVaultRecord {
   readonly stakeScriptCbor: string;
   readonly paymentScriptHash: string;
   readonly stakeScriptHash: string;
-  /** The accepted manifest revision: a keyless device knows the vault only through it. */
+  /**
+   * The vault's first manifest (version 1): a keyless device knows the vault only through it. Later
+   * revisions wait for the revision channel (#1936).
+   */
   readonly manifest: StoredManifest;
   /**
    * The user compared this vault's verification number with the person who invited them: when
@@ -392,9 +395,7 @@ export interface KeylessVaultInput {
 export interface KeylessVaultPatch {
   /** Null removes the name. */
   readonly name?: string | null;
-  /** A later revision of the manifest (never an older one or another of the same version). */
-  readonly manifest?: string;
-  /** Must name the digest of the manifest stored after this patch. */
+  /** Must name the stored manifest's verification digest. */
   readonly verified?: KeylessVerification;
 }
 

@@ -22,6 +22,7 @@ import type { KeylessVaultRecord, UnsignedTxBundle, VaultRecord, VaultWitnessFil
 import { SIGNING_FILE_VERSION, UNSIGNED_BUNDLE_TYPE, signingBundleHash } from '@/modules/gerovault/contracts';
 import { parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
+import { actsAsScriptDRep } from '@/modules/gerovault/spend/stakeWitness';
 import { keylessReadContextOf, spendContextOf, type VaultReadContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { keylessManifestVerified } from '@/modules/gerovault/keyless/keylessAck';
 import { WIRE_NETWORK, decodeManifest, deviceStanding, lapsedAdmissions, type OwnerDeviceBinding, type VaultManifest } from '@/shared/gerovault';
@@ -91,7 +92,7 @@ import {
 import type { InviteKv } from '@/services/vaultInvites/inviteRecords';
 import { ProposalApiError, type ProposalApi, type RoomItem } from './proposalApi';
 import { bundleExpiresAt, readProposalBundle, readProposalWitness } from './proposalChecks';
-import { createProposalRecords, type StoredSealed, type StoredNote, type EvidenceFrame, type HeldFrame, type PendingEvent, type RequestClosedAs, type RequestRecord, type StoredProposal, type StoredRoom } from './proposalRecords';
+import { MAX_SEALED_PER_PROPOSER, createProposalRecords, type StoredSealed, type StoredNote, type EvidenceFrame, type HeldFrame, type PendingEvent, type RequestClosedAs, type RequestRecord, type StoredProposal, type StoredRoom } from './proposalRecords';
 
 /**
  * Why a vault has no room on this device (it keeps the signing-file path):
@@ -521,6 +522,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // ---------------------------------------------------------------------------------------------
   // Which vault, and whether it has a room here
 
+  /** Keyless acknowledgements that passed in this worker (`gatherKeyless`). */
+  const keylessAcks = new Set<string>();
+
   /** What a vault's record gives a room target before the room itself: keyed or keyless. */
   interface Gathered {
     readonly record: TargetRecord;
@@ -577,7 +581,13 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (standing.binding.x25519Pub !== bytesToHex(inviteKey.publicKey)) return 'device_not_bound';
     if (!manifestHasRoom(manifest)) return 'owners_without_device';
     const device = { ed25519Pub: bytesToHex(deviceKey.publicKey), x25519Pub: bytesToHex(inviteKey.publicKey) };
-    if (!(await keylessManifestVerified(record, device))) return 'not_verified';
+    // The acknowledgement verifies every signature of the manifest: made once per manifest, device
+    // and compared number in this worker, not on every list, sync and push.
+    const ackKey = `${record.vaultId}|${record.role}|${record.manifest.hash}|${device.ed25519Pub}|${device.x25519Pub}|${record.verified?.digest ?? ''}`;
+    if (!keylessAcks.has(ackKey)) {
+      if (!(await keylessManifestVerified(record, device))) return 'not_verified';
+      keylessAcks.add(ackKey);
+    }
     try {
       return { record, keyless: true, manifest, binding: standing.binding, deviceKey, inviteKey, context: await keylessReadContextOf(record) };
     } catch {
@@ -808,6 +818,26 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     for (const list of byDevice.values()) {
       list.sort((a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) || a.firstSeenAt - b.firstSeenAt || (a.proposalId < b.proposalId ? -1 : 1));
       for (const p of list.slice(MAX_OPEN_PER_PROPOSER)) waiting.add(p.proposalId);
+    }
+    return waiting;
+  }
+
+  /**
+   * A viewer's rows of a proposer device beyond its oldest `MAX_OPEN_PER_PROPOSER` open ones, by room
+   * `seq`, as owners' devices hold them back (PROTOCOL 4.8). A viewer cannot read expiry, so it counts
+   * a request open until it is cancelled, reported sent or in conflict: it shows no more, and at
+   * times fewer, of a proposer's requests than an owner's device does.
+   */
+  function waitingSealed(rows: readonly StoredSealed[]): Set<string> {
+    const byDevice = new Map<string, StoredSealed[]>();
+    for (const r of rows) {
+      if (r.role !== 'proposer' || r.cancelled || r.submitted || r.conflict) continue;
+      byDevice.set(r.from, [...(byDevice.get(r.from) ?? []), r]);
+    }
+    const waiting = new Set<string>();
+    for (const list of byDevice.values()) {
+      list.sort((a, b) => a.seq - b.seq || (a.proposalId < b.proposalId ? -1 : 1));
+      for (const r of list.slice(MAX_OPEN_PER_PROPOSER)) waiting.add(r.proposalId);
     }
     return waiting;
   }
@@ -1090,8 +1120,25 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         if (!row.conflict) await records.setSealed({ ...row, conflict: true, updatedAt: now() });
         return { code: 'CONFLICT' };
       }
-      checkFreezeWraps(frame, t.ctx);
+      // A request this device let go (pruned or evicted) is never made new again by a room read again.
+      if ((await records.sealedGone(t.room.vaultId)).includes(proposalId)) return { code: 'REPLAY', detail: 'gone' };
       const byProposer = sender.role === 'proposer';
+      if (byProposer) {
+        const fromIt = (await records.sealedAll(t.room.vaultId)).filter(r => r.role === 'proposer' && r.from === from).length;
+        if (fromIt >= MAX_SEALED_PER_PROPOSER) return { code: 'dropped', detail: 'proposer_limit' };
+      }
+      // Wraps that are not the manifest's make the request invalid on every owner's device: kept
+      // here as invalid (not shown), so a second freeze under the id is a conflict there and here.
+      let invalid = false;
+      let refusal: Outcome | undefined;
+      try {
+        checkFreezeWraps(frame, t.ctx);
+      } catch (error) {
+        // A proposer's freeze that does not check out is not kept by owners' devices either.
+        if (byProposer) throw error;
+        invalid = true;
+        refusal = refusalOf(error);
+      }
       await records.setSealed({
         vaultId: t.room.vaultId,
         proposalId,
@@ -1103,13 +1150,15 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         ...(byProposer ? { label: sender.label } : {}),
         signed: [],
         rejected: [],
+        ...(invalid ? { invalid: true as const } : {}),
         firstSeenAt: now(),
         updatedAt: now(),
       });
-      return { code: 'ok' };
+      return refusal ?? { code: 'ok' };
     }
     if (!row) return { code: 'dropped', detail: 'before_freeze' };
     if (row.conflict) return { code: 'CONFLICT' };
+    if (row.invalid) return { code: 'dropped', detail: 'invalid' };
     // checkSender takes nothing but a freeze, chunk or cancel from a proposer: every other act is an owner's.
     const credential = sender.credential ?? '';
     const act = { credential, deviceId: from, at: now() };
@@ -1262,7 +1311,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         let more = false;
         for (let pages = 0; pages < MAX_PAGES_PER_PULL; pages++) {
           const page = await deps.api.after(t.room.roomId, t.room.cursor);
-          for (const item of page.items) {
+          // In room order: the relay may serve a page in any order, and an act read before its
+          // request's freeze would be held (owners) or not kept at all (a viewer).
+          for (const item of [...page.items].sort((a, b) => a.seq - b.seq)) {
             const outcome = await applyItem(t, item, events);
             if (outcome.code !== 'ok' && outcome.code !== 'held' && outcome.code !== 'REPLAY') log(`room item refused: ${outcome.code}${outcome.detail ? ` (${outcome.detail})` : ''}`);
           }
@@ -1448,7 +1499,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
     }
     if (t.binding.role === 'viewer') {
-      const sealed = (await records.sealedAll(vaultId)).sort((a, b) => b.seq - a.seq || b.firstSeenAt - a.firstSeenAt).map(r => sealedView(r, t));
+      const rows = (await records.sealedAll(vaultId)).filter(r => !r.invalid || r.conflict);
+      const waiting = waitingSealed(rows);
+      const sealed = rows.filter(r => !waiting.has(r.proposalId)).sort((a, b) => b.seq - a.seq || b.firstSeenAt - a.firstSeenAt).map(r => sealedView(r, t));
       return { room: { ...roomView(t, syncError), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) }, proposals: [], records: [], sealed };
     }
     const live = await records.proposals(vaultId);
@@ -1604,6 +1657,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       return fail('BUNDLE_INVALID', { reason: (error as { detail?: string } | null)?.detail ?? 'unreadable' });
     }
     if (bundle.vaultId !== t.room.vaultId || bundle.network !== t.record.network) return fail('BUNDLE_INVALID', { reason: 'other_vault' });
+    // A keyless proposer (GV-153) knows no DRep keys of the owners, so it could never read their
+    // witnesses of a DRep act: such a request would show no signature here forever. Not prepared.
+    if (t.keyless && actsAsScriptDRep(bundle.bodyCbor)) return fail('BUNDLE_INVALID', { reason: 'drep_keyless' });
     const plaintext = utf8.encode(text);
     if (plaintext.length > MAX_PLAINTEXT_BYTES) return fail('BUNDLE_INVALID', { reason: 'size' });
     const expiresAt = bundleExpiresAt(bundle);

@@ -15,7 +15,9 @@ export async function keylessManifestVerified(record: KeylessVaultRecord | undef
   try {
     if (!record || record.kind !== 'keyless' || !record.verified) return false;
     const decoded = decodeManifest(record.manifest.cbor);
-    if (decoded.ok !== true || decoded.manifest.vaultId !== record.vaultId || decoded.manifest.network !== record.network) return false;
+    // Version 1 only, as the owners' funding gate: with no accepted history a later revision cannot
+    // be acknowledged (`UNKNOWN_VAULT`), and keyless devices get revisions only with #1936.
+    if (decoded.ok !== true || decoded.manifest.version !== 1 || decoded.manifest.vaultId !== record.vaultId || decoded.manifest.network !== record.network) return false;
     const ack = await checkManifestBeforeAck({
       manifest: decoded.manifest,
       network: record.network,

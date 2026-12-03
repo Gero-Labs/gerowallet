@@ -39,6 +39,7 @@ export const RECORD_PREFIX = 'vaultRequestRecord:';
 export const EVIDENCE_PREFIX = 'vaultRequestEvidence:';
 export const NOTE_PREFIX = 'vaultNote:';
 export const SEALED_PREFIX = 'vaultSealedRequest:';
+export const SEALED_GONE_PREFIX = 'vaultSealedGone:';
 
 /** One owner's act on a request a viewer device saw (GV-153): who, from which device, when this device saw it. */
 export interface SealedAct {
@@ -72,12 +73,21 @@ export interface StoredSealed {
   readonly cancelled?: SealedAct;
   readonly submitted?: SealedAct;
   readonly conflict?: true;
+  /** Its first freeze did not carry the manifest's wraps: not shown; a second freeze makes it a conflict, as on owners' devices. */
+  readonly invalid?: true;
   readonly firstSeenAt: number;
   readonly updatedAt: number;
 }
 
-/** Requests a viewer device keeps per vault; past it the oldest go first. */
+/** Requests a viewer device keeps per vault; past it a proposer device's go first, then the least recently changed. */
 export const MAX_SEALED_PER_VAULT = 500;
+/** Requests a viewer device keeps from one proposer device; a further freeze from it is not kept. */
+export const MAX_SEALED_PER_PROPOSER = 50;
+/**
+ * Ids of requests a viewer device let go (pruned or evicted), kept per vault as
+ * `vaultSealedGone:<vaultId>` so a room read again from the start never brings them back as new.
+ */
+export const MAX_SEALED_GONE = 4000;
 
 /**
  * A note an owner put on a vault transaction (GV-114): `vaultNote:<vaultId>:<noteId>`. Its text is the
@@ -331,13 +341,22 @@ export interface ProposalRecords {
   removeNotes(vaultId: string): Promise<void>;
   sealed(vaultId: string, proposalId: string): Promise<StoredSealed | undefined>;
   sealedAll(vaultId: string): Promise<StoredSealed[]>;
-  /** Keeps a viewer's row; a new one past `MAX_SEALED_PER_VAULT` drops the least recently changed. */
+  /** Keeps a viewer's row; a new one past `MAX_SEALED_PER_VAULT` drops a proposer device's first, then the least recently changed. */
   setSealed(row: StoredSealed): Promise<void>;
+  /** One row (its id is remembered as gone), or with no id every row of the vault and the ids remembered. */
   removeSealed(vaultId: string, proposalId?: string): Promise<void>;
+  /** The ids of requests this viewer device let go (`MAX_SEALED_GONE`). */
+  sealedGone(vaultId: string): Promise<readonly string[]>;
 }
 
 export function createProposalRecords(kv: InviteKv): ProposalRecords {
   const id = (vaultId: string, proposalId: string) => `${vaultId}:${proposalId}`;
+  async function gone(vaultId: string, ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const key = `${SEALED_GONE_PREFIX}${vaultId}`;
+    const held = (await kv.get<string[]>(key)) ?? [];
+    await kv.set(key, [...held.filter(x => !ids.includes(x)), ...ids].slice(-MAX_SEALED_GONE));
+  }
   return {
     room: vaultId => kv.get<StoredRoom>(`${ROOM_PREFIX}${vaultId}`),
     rooms: async () => (await kv.entries(ROOM_PREFIX)).map(([, v]) => v as StoredRoom),
@@ -401,7 +420,11 @@ export function createProposalRecords(kv: InviteKv): ProposalRecords {
         const held = (await kv.entries(`${SEALED_PREFIX}${row.vaultId}:`)).map(([, v]) => v as StoredSealed);
         const over = held.length - MAX_SEALED_PER_VAULT + 1;
         if (over > 0) {
-          for (const old of [...held].sort((a, b) => a.updatedAt - b.updatedAt).slice(0, over)) await kv.remove(`${SEALED_PREFIX}${id(old.vaultId, old.proposalId)}`);
+          // A proposer device's rows go first: a flood of its requests never pushes the owners' out.
+          const order = [...held].sort((a, b) => Number(a.role !== 'proposer') - Number(b.role !== 'proposer') || a.updatedAt - b.updatedAt);
+          const out = order.slice(0, over);
+          for (const old of out) await kv.remove(`${SEALED_PREFIX}${id(old.vaultId, old.proposalId)}`);
+          await gone(row.vaultId, out.map(o => o.proposalId));
         }
       }
       await kv.set(key, row);
@@ -409,9 +432,12 @@ export function createProposalRecords(kv: InviteKv): ProposalRecords {
     async removeSealed(vaultId, proposalId) {
       if (proposalId !== undefined) {
         await kv.remove(`${SEALED_PREFIX}${id(vaultId, proposalId)}`);
+        await gone(vaultId, [proposalId]);
         return;
       }
       for (const [key] of await kv.entries(`${SEALED_PREFIX}${vaultId}:`)) await kv.remove(key);
+      await kv.remove(`${SEALED_GONE_PREFIX}${vaultId}`);
     },
+    sealedGone: async vaultId => (await kv.get<string[]>(`${SEALED_GONE_PREFIX}${vaultId}`)) ?? [],
   };
 }

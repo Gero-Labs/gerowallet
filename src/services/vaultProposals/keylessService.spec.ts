@@ -11,8 +11,10 @@ import { cancelFrameOf, encodeFrame, envelopeKeyOfFirstManifest, newProposalFram
 import { toBase64Url } from '@/shared/gerovault/invite/codec';
 import { fixedBytes, fixedRandom, testRoom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { FakeRooms } from './__fixtures__/fakeRooms';
-import { RIGHT, TIP_MS, keylessRecordFor, makeDevice, makeKeylessDevice, testSpend, witnessBy, type HarnessDevice, type KeylessHarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
-import { SEALED_PREFIX, type StoredSealed } from './proposalRecords';
+import { RIGHT, TIP_MS, keylessRecordFor, makeDevice, makeKeylessDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type KeylessHarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
+import { memoryInviteKv } from '@/services/vaultInvites/inviteRecords';
+import { actsAsScriptDRep } from '@/modules/gerovault/spend/stakeWitness';
+import { MAX_SEALED_PER_PROPOSER, MAX_SEALED_PER_VAULT, ROOM_PREFIX, SEALED_GONE_PREFIX, SEALED_PREFIX, createProposalRecords, type StoredSealed } from './proposalRecords';
 import { PROPOSAL_RETENTION_MS, ProposalServiceError } from './proposalService';
 
 let clock = TIP_MS + 60_000;
@@ -66,6 +68,23 @@ function posted(device: RoomDevice, proposalId: string, make: (origin: FrameOrig
   const sealed = sealEnvelope(encodeFrame(signed), envelopeKeyOfFirstManifest(room.manifest), roomId(), crypto.getRandomValues(new Uint8Array(24)));
   return { kind: signed.type, proposalId, frame: toBase64Url(sealed) };
 }
+
+/** A freeze by `device` under `proposalId`, wrapped to `recipients` (the manifest's own by default), sealed for the room. */
+function freezeItem(device: RoomDevice, proposalId: string, label: string, recipients = wrapRecipientsOf(room.manifest, room.proposers.includes(device) ? device.binding.deviceId : undefined)) {
+  const origin: FrameOrigin = { network: room.ctx.network, vaultId: room.ctx.vaultId, manifestHash: room.ctx.manifestHash, proposalId: Uint8Array.from(Buffer.from(proposalId, 'hex')), from: device.deviceId };
+  const [freeze] = newProposalFrames({
+    origin,
+    recipients,
+    plaintext: new TextEncoder().encode('{"vector":true}\n'),
+    head: { txId: '11'.repeat(32), bundleHash: '22'.repeat(32), expiresAt: 1_900_000_000, memo: label },
+    contentKey: fixedBytes(`freeze ${label}`),
+    random: fixedRandom(`freeze ${label}`),
+  });
+  const sealed = sealEnvelope(encodeFrame(signFrame(freeze, device.sign)), envelopeKeyOfFirstManifest(room.manifest), roomId(), crypto.getRandomValues(new Uint8Array(24)));
+  return { kind: 'freeze', proposalId, frame: toBase64Url(sealed) };
+}
+
+const pid = (n: number) => n.toString(16).padStart(32, '0');
 
 describe('a viewer device (GV-153)', () => {
   it('joins the room and sees who made each request and which owners acted, never its contents', async () => {
@@ -213,6 +232,86 @@ describe('a viewer device (GV-153)', () => {
   });
 });
 
+describe('a viewer device, against a relay and a proposer that misbehave (GV-153 review)', () => {
+  it('takes a page in room order: an act served before its request\u2019s freeze still counts', async () => {
+    const { adam, dana, viewer } = await setup();
+    await viewer.service.sync(ids(viewer));
+    const made = await adam.service.propose({ ...ids(adam), bundle: JSON.parse(spend.text) as unknown, memo: '' });
+    await dana.service.sync(ids(dana));
+    await dana.service.reject({ ...ids(dana), proposalId: made.proposalId, reason: 'policy_violation' });
+    rooms.serveHook = (device, items) => (device === viewer.name ? [...items].reverse() : items);
+    const row = (await viewer.service.sync(ids(viewer))).sealed?.[0];
+    expect(row).toMatchObject({ proposalId: made.proposalId, rejected: [{ credential: room.people[1].credential }] });
+  });
+
+  it('takes a freeze once, and lets no proposer device make someone else\u2019s request a conflict', async () => {
+    const { adam, viewer } = await setup();
+    await viewer.service.sync(ids(viewer));
+    const made = await adam.service.propose({ ...ids(adam), bundle: JSON.parse(spend.text) as unknown, memo: '' });
+    await viewer.service.sync(ids(viewer));
+    const first = rooms.rooms.get(roomId())?.items.find(i => i.kind === 'freeze');
+    rooms.inject(roomId(), { kind: 'freeze', proposalId: made.proposalId, frame: first?.frame as string });
+    rooms.inject(roomId(), freezeItem(room.proposers[0], made.proposalId, 'hijack'));
+    const row = (await viewer.service.sync(ids(viewer))).sealed?.[0];
+    expect(row?.state).toBe('collecting');
+    expect(viewer.logs.some(l => l.includes('proposer_conflict'))).toBe(true);
+  });
+
+  it('keeps a request whose first freeze was invalid hidden, and a second freeze under its id a conflict, as owners do', async () => {
+    const { viewer } = await setup();
+    await viewer.service.sync(ids(viewer));
+    const id = pid(7);
+    rooms.inject(roomId(), freezeItem(room.devices[0], id, 'narrow', wrapRecipientsOf(room.manifest).slice(0, 1)));
+    expect((await viewer.service.sync(ids(viewer))).sealed).toEqual([]);
+    rooms.inject(roomId(), freezeItem(room.devices[1], id, 'second'));
+    expect((await viewer.service.sync(ids(viewer))).sealed?.map(r => r.state)).toEqual(['conflict']);
+  });
+
+  it('shows a proposer device\u2019s oldest five open requests, keeps at most fifty, and shows the next when one closes', async () => {
+    const { viewer } = await setup();
+    await viewer.service.sync(ids(viewer));
+    for (let n = 1; n <= MAX_SEALED_PER_PROPOSER + 2; n++) rooms.inject(roomId(), freezeItem(room.proposers[0], pid(n), `flood ${n}`));
+    const listing = await viewer.service.sync(ids(viewer));
+    expect(listing.sealed?.map(r => r.proposalId).sort()).toEqual([1, 2, 3, 4, 5].map(pid));
+    expect([...viewer.kv.map.keys()].filter(k => k.startsWith(SEALED_PREFIX))).toHaveLength(MAX_SEALED_PER_PROPOSER);
+    expect(viewer.logs.some(l => l.includes('proposer_limit'))).toBe(true);
+    rooms.inject(roomId(), posted(room.proposers[0], pid(1), o => cancelFrameOf(o, fixedRandom('proposer withdraws'))));
+    const after = await viewer.service.sync(ids(viewer));
+    expect(after.sealed?.filter(r => r.state === 'collecting').map(r => r.proposalId).sort()).toEqual([2, 3, 4, 5, 6].map(pid));
+  });
+
+  it('evicts a proposer device\u2019s rows before the owners\u2019, and never brings back a request it let go', async () => {
+    const kv = memoryInviteKv();
+    const records = createProposalRecords(kv);
+    const row = (n: number, role: 'owner' | 'proposer', updatedAt: number): StoredSealed => ({
+      vaultId: room.id, proposalId: pid(n), seq: n, from: 'aa'.repeat(16), freezeNonce: 'bb'.repeat(24), credential: role === 'owner' ? room.people[0].credential : '', role, signed: [], rejected: [], firstSeenAt: updatedAt, updatedAt,
+    });
+    await records.setSealed(row(1, 'proposer', 10_000));
+    for (let n = 2; n <= MAX_SEALED_PER_VAULT; n++) await records.setSealed(row(n, 'owner', n));
+    await records.setSealed(row(MAX_SEALED_PER_VAULT + 1, 'owner', 20_000));
+    const kept = (await records.sealedAll(room.id)).map(r => r.proposalId);
+    expect(kept).toHaveLength(MAX_SEALED_PER_VAULT);
+    expect(kept).not.toContain(pid(1));
+    expect(kept).toContain(pid(2));
+    expect(await records.sealedGone(room.id)).toEqual([pid(1)]);
+  });
+
+  it('does not bring back a pruned request when the room is read again from the start', async () => {
+    const { adam, viewer } = await setup();
+    await viewer.service.sync(ids(viewer));
+    const made = await adam.service.propose({ ...ids(adam), bundle: JSON.parse(spend.text) as unknown, memo: '' });
+    await viewer.service.sync(ids(viewer));
+    clock += PROPOSAL_RETENTION_MS + 1;
+    await viewer.service.syncAll();
+    expect((await viewer.service.list(ids(viewer))).sealed).toEqual([]);
+    expect(viewer.kv.map.get(`${SEALED_GONE_PREFIX}${room.id}`)).toEqual([made.proposalId]);
+    // The cursor starts again (a room made anew, a relay that forgot): the old freeze is read once more.
+    const stored = viewer.kv.map.get(`${ROOM_PREFIX}${room.id}`) as { cursor: number };
+    viewer.kv.map.set(`${ROOM_PREFIX}${room.id}`, { ...stored, cursor: 0 });
+    expect((await viewer.service.sync(ids(viewer))).sealed).toEqual([]);
+  });
+});
+
 describe('which keyless records have a room (GV-153)', () => {
   it('waits until the verification number was compared, for this very manifest', async () => {
     const unverified = await makeKeylessDevice(rooms, now, room, 'viewer', room.viewers[0], { verified: false });
@@ -234,7 +333,28 @@ describe('which keyless records have a room (GV-153)', () => {
     const removed = nextRevisionRemovingDevice(room.manifest, { deviceId: room.devices[0].binding.deviceId, removal: removalBy(room.people[0], room.id, room.devices[0].binding), revisedAt: VECTOR_REVISED_AT + 60 });
     const lapsed = await makeKeylessDevice(rooms, now, room, 'viewer', room.viewers[0], { record: keylessRecordFor(room, 'viewer', room.viewers[0], { manifest: removed }) });
     expect(verificationDigest(removed)).toBe(verificationDigest(room.manifest));
-    expect((await lapsed.service.list(ids(lapsed))).room.available).toBe(false);
+    expect((await lapsed.service.list(ids(lapsed))).room).toEqual({ available: false, reason: 'device_not_bound' });
+  });
+});
+
+describe('a keyed and a keyless record of one vault (GV-153)', () => {
+  it('reads the keyed record first: a viewer device under it has no room', async () => {
+    const viewer = await makeKeylessDevice(rooms, now, room, 'viewer', room.viewers[0], { deps: {} });
+    const keyed = await recordFor(room, 0);
+    const both = await makeKeylessDevice(rooms, now, room, 'viewer', room.viewers[0], {
+      deps: {
+        vaults: {
+          walletIds: async () => [viewer.walletId],
+          list: async () => [keyed],
+          get: async () => keyed,
+          update: async () => undefined,
+          remove: async () => undefined,
+          keyless: { list: async () => [...viewer.keyless.values()], get: async (_w, id) => viewer.keyless.get(id), remove: async () => true },
+        },
+        manifestVerified: async () => true,
+      },
+    });
+    expect((await both.service.list(ids(both))).room).toEqual({ available: false, reason: 'device_not_bound' });
   });
 });
 
@@ -246,6 +366,8 @@ describe('a proposer device with a keyless record (GV-153)', () => {
     expect(made).toMatchObject({ status: 'open', signed: [], preparedBy: { label: 'Proposer 9', standing: 'bound' } });
     expect(await code(bookkeeper.service.sign({ ...ids(bookkeeper), proposalId: made.proposalId, txId: made.txId, password: RIGHT }))).toBe('PROPOSER_DEVICE');
     expect(await code(bookkeeper.service.addNote({ ...ids(bookkeeper), txId: spend.bundle.txId, text: 'x' }))).toBe('PROPOSER_DEVICE');
+    // A plain payment is no DRep act; a DRep act is refused before anything is sent (keyless proposers know no DRep keys).
+    expect(actsAsScriptDRep(spend.bundle.bodyCbor)).toBe(false);
 
     await dana.service.sync(ids(dana));
     await signIn(dana, made.proposalId);

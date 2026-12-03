@@ -13,11 +13,11 @@
  * A keyless device knows the vault only through its manifest, so everything but the name and the
  * verification mark is taken from the manifest, and checked on every write:
  * - the manifest decodes and describes this vault on this network, and its scripts give the id;
+ * - the manifest is version 1: a keyless device joins at setup (decision A), and later revisions
+ *   wait for the revision channel (#1936), which also brings the history its acknowledgement needs;
  * - the manifest binds `deviceId` in `role` (a viewer among the viewers, a proposer among the
- *   proposers), and on `add` that binding stands (not lapsed);
- * - a later manifest never goes back to an older revision, or to another of the same version, and
- *   still names this device in its role;
- * - a verification mark names the verification digest of the manifest stored with it.
+ *   proposers), and that binding stands (not lapsed);
+ * - a verification mark names the verification digest of the stored manifest.
  *
  * A wallet holds a vault keyed or keyless, never both: `add` refuses a vault the `vaults` table
  * holds (a removed vault's tombstone aside). Every failure is a `VaultStoreError`, and a database
@@ -55,7 +55,7 @@ const HEX32 = /^[0-9a-f]{64}$/;
 const NETWORKS: readonly VaultNetwork[] = ['mainnet', 'preprod', 'preview'];
 const ROLES: readonly KeylessRole[] = ['viewer', 'proposer'];
 const INPUT_KEYS: readonly string[] = ['vaultId', 'network', 'role', 'deviceId', 'manifest', 'name', 'verified'];
-const PATCH_KEYS: readonly string[] = ['name', 'manifest', 'verified'];
+const PATCH_KEYS: readonly string[] = ['name', 'verified'];
 
 function invalid(message: string): never {
   throw new VaultStoreError('INVALID_INPUT', message);
@@ -120,6 +120,10 @@ function readManifest(hex: unknown, vault: { vaultId: string; network: VaultNetw
   if (decoded.ok === false) throw new VaultStoreError('MANIFEST_INVALID', `The manifest does not decode (${decoded.code})`);
   const { manifest } = decoded;
   if (manifest.vaultId !== vault.vaultId || manifest.network !== vault.network) throw new VaultStoreError('MANIFEST_INVALID', 'The manifest describes another vault');
+  // A keyless device joins at setup (GV-153 decision A), so it holds the first manifest. Later
+  // revisions reach it only with the revision channel (#1936), which brings the history its own
+  // acknowledgement needs (`checkManifestBeforeAck` takes a later version only on top of one).
+  if (manifest.version !== 1) throw new VaultStoreError('MANIFEST_INVALID', 'A keyless device holds the first manifest of the vault');
   if (vaultIdOf(manifestScripts(manifest), vault.network) !== vault.vaultId) throw new VaultStoreError('VAULT_ID_MISMATCH', 'The vault id is not the one the manifest\'s scripts give');
   const binding = keylessBinding(manifest, vault.role, vault.deviceId);
   if (!binding) throw new VaultStoreError('MANIFEST_INVALID', `The manifest does not bind this device as a ${vault.role}`);
@@ -137,12 +141,6 @@ function readVerified(value: unknown, manifest: VaultManifest): KeylessVerificat
   if (typeof digest !== 'string' || !HEX32.test(digest)) invalid('A verification digest is 32 bytes of lowercase hex');
   if (digest !== verificationDigest(manifest)) throw new VaultStoreError('MANIFEST_INVALID', 'The verification names another manifest\'s number');
   return { at, digest };
-}
-
-function assertNoRollback(current: StoredManifest, next: StoredManifest): void {
-  if (next.version < current.version || (next.version === current.version && next.hash !== current.hash)) {
-    throw new VaultStoreError('MANIFEST_ROLLBACK', 'The manifest is older than the stored one, or another revision of its version');
-  }
 }
 
 async function list(walletId: number): Promise<readonly KeylessVaultRecord[]> {
@@ -196,33 +194,17 @@ async function add(walletId: number, input: KeylessVaultInput): Promise<KeylessV
 
 async function update(walletId: number, vaultId: string, patch: KeylessVaultPatch): Promise<KeylessVaultRecord> {
   assertVaultId(vaultId);
-  if (!patch || typeof patch !== 'object' || Object.keys(patch).some(k => !PATCH_KEYS.includes(k))) invalid('Only the name, the manifest and the verification change');
-  // Read and checked outside the transaction (decoding is synchronous, but kept out of Dexie's scope),
-  // then written only if the row is still the one it was checked against.
-  const current = await get(walletId, vaultId);
-  if (!current) throw new VaultStoreError('NOT_FOUND', 'This wallet does not follow this vault');
-  let manifest = current.manifest;
-  let decoded: VaultManifest | undefined;
-  if (patch.manifest !== undefined) {
-    const read = readManifest(patch.manifest, current, false);
-    assertNoRollback(current.manifest, read.stored);
-    manifest = read.stored;
-    decoded = read.manifest;
-  }
-  const next: { -readonly [K in keyof KeylessVaultRecord]: KeylessVaultRecord[K] } = { ...current, manifest };
-  if (patch.name === null) delete next.name;
-  else if (patch.name !== undefined) next.name = optionalName(patch.name);
-  if (patch.verified !== undefined) {
-    next.verified = readVerified(patch.verified, decoded ?? readManifest(manifest.cbor, current, false).manifest);
-  }
-  // A kept verification is not checked against a new revision here: the number covers the scripts
-  // and the keys, fixed for a vault id, and the room compares the digest again on every use.
-  next.updatedAt = Math.max(Date.now(), current.updatedAt);
+  if (!patch || typeof patch !== 'object' || Object.keys(patch).some(k => !PATCH_KEYS.includes(k))) invalid('Only the name and the verification change');
+  const name = patch.name === null || patch.name === undefined ? patch.name : optionalName(patch.name);
+  // Read, checked and written in one transaction: the checks below are synchronous.
   return withTables(walletId, 'rw', async table => {
-    const again = await table.get(vaultId);
-    if (!again || again.updatedAt !== current.updatedAt || again.manifest.hash !== current.manifest.hash) {
-      throw new VaultStoreError('STORE_UNAVAILABLE', 'The keyless vault changed while it was being updated');
-    }
+    const current = await table.get(vaultId);
+    if (!current) throw new VaultStoreError('NOT_FOUND', 'This wallet does not follow this vault');
+    const next: { -readonly [K in keyof KeylessVaultRecord]: KeylessVaultRecord[K] } = { ...current };
+    if (name === null) delete next.name;
+    else if (name !== undefined) next.name = name;
+    if (patch.verified !== undefined) next.verified = readVerified(patch.verified, readManifest(current.manifest.cbor, current, false).manifest);
+    next.updatedAt = Math.max(Date.now(), current.updatedAt + 1);
     await table.put(next);
     return next;
   });

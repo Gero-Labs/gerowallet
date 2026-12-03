@@ -363,13 +363,22 @@ checked frame says outside its sealed parts:
 
 - **Receiver checks:** as for every frame, `checkSender` (2: network, vault, manifest hash, sender
   `bound`, signature; a proposer only for `freeze`, `chunk`, `cancel`). A `freeze` must also carry
-  exactly the wraps of 4.2 (`SUBSET_MISMATCH`), which a viewer checks without opening any.
+  exactly the wraps of 4.2 (`SUBSET_MISMATCH`), which a viewer checks without opening any. An
+  owner's freeze that fails it is kept as invalid and not shown, so a second freeze under its id is
+  a conflict, as on an owner's device; a proposer's is not kept. Items of a page are taken in `seq`
+  order (5.5 allows any order on the wire).
 - **What it keeps:** per request, the freeze's sender device (and its owner, or a proposer device's
   label), the freeze's nonce (a second, different freeze under the id makes the request a
   conflict; a proposer device never makes someone else's request one), and one act per owner and
   kind: `sign`, `reject`, and the first `submitted` and `cancel` (a `cancel` only from whoever made
   the request, as in 4.4 and 4.8), each with the time this device saw it. Nothing before the
   request's `freeze` is kept, chunks are ignored, and `announce` and `note` items are not for it.
+- **Bounds:** at most 500 requests per vault (past it a proposer device's go first, then the least
+  recently changed), at most 50 from one proposer device (a further freeze is not kept), and a
+  proposer device's requests are shown as owners' devices show them, the oldest 5 open by `seq`
+  (4.8); a viewer cannot read expiry, so it counts a request open until it is cancelled, sent or
+  in conflict. The ids of requests it let go are kept (at most 4,000), so a room read again from
+  the start never shows them as new.
 - **What it never has:** the amount, the outputs, the memo, the reference, the transaction id, the
   witnesses. A `sign` it counts is an owner's device saying it signed, not a witness it verified;
   an owner's device may still refuse that witness. Its lifecycle is the frames': `collecting`,

@@ -108,29 +108,18 @@ describe('keyless vault store', () => {
     expect(await keylessVaultStore.list(wallet)).toEqual([]);
   });
 
-  it('refuses a device whose admission has lapsed when it is first kept, and keeps it through a later revision', async () => {
+  it('refuses a device whose admission has lapsed, and any manifest but the first', async () => {
     const lapsed = lapsedRevision();
     const wallet = walletId();
     expect(await refusal(keylessVaultStore.add(wallet, input({}, lapsed)))).toBe('MANIFEST_INVALID');
     expect(await refusal(keylessVaultStore.add(wallet, input({ role: 'proposer', deviceId: proposerId() }, lapsed)))).toBe('MANIFEST_INVALID');
-    // Kept while it stood: the revision is accepted (the room then refuses it: `deviceStanding`).
-    await keylessVaultStore.add(wallet, input());
-    const updated = await keylessVaultStore.update(wallet, room.id, { manifest: encodeManifest(lapsed) });
-    expect(updated.manifest).toMatchObject({ version: 2, hash: manifestHash(lapsed) });
-  });
-
-  it('never goes back to an older revision or to another of the same version', async () => {
-    const wallet = walletId();
-    await keylessVaultStore.add(wallet, input());
+    // A later revision in which this device still stands: not until the revision channel (#1936).
     const second = nextManifestRevision(room.manifest, { roles: {}, revisedAt: VECTOR_REVISED_AT + 30 });
-    const fork = nextManifestRevision(room.manifest, { roles: {}, revisedAt: VECTOR_REVISED_AT + 31 });
-    await keylessVaultStore.update(wallet, room.id, { manifest: encodeManifest(second) });
-    expect(await refusal(keylessVaultStore.update(wallet, room.id, { manifest: encodeManifest(room.manifest) }))).toBe('MANIFEST_ROLLBACK');
-    expect(await refusal(keylessVaultStore.update(wallet, room.id, { manifest: encodeManifest(fork) }))).toBe('MANIFEST_ROLLBACK');
-    // A revision that no longer names this device in its role is not this device's.
-    const without = nextManifestRevision(second, { roles: { viewers: [] }, revisedAt: VECTOR_REVISED_AT + 90 });
-    expect(await refusal(keylessVaultStore.update(wallet, room.id, { manifest: encodeManifest(without) }))).toBe('MANIFEST_INVALID');
-    expect((await keylessVaultStore.get(wallet, room.id))?.manifest.version).toBe(2);
+    expect(await refusal(keylessVaultStore.add(wallet, input({}, second)))).toBe('MANIFEST_INVALID');
+    await keylessVaultStore.add(wallet, input());
+    // The manifest does not change through `update`.
+    expect(await refusal(keylessVaultStore.update(wallet, room.id, { manifest: encodeManifest(second) } as never))).toBe('INVALID_INPUT');
+    expect((await keylessVaultStore.get(wallet, room.id))?.manifest.version).toBe(1);
   });
 
   it('keeps a verification only for the digest of the stored manifest', async () => {
@@ -142,10 +131,10 @@ describe('keyless vault store', () => {
     expect(await refusal(keylessVaultStore.update(wallet, room.id, { verified: { at: 0, digest } }))).toBe('INVALID_INPUT');
     const verified = await keylessVaultStore.update(wallet, room.id, { verified: { at: 1_800_000_000_000, digest } });
     expect(verified.verified).toEqual({ at: 1_800_000_000_000, digest });
-    // A revision with the same keyed roles keeps the number, so the verification stays.
-    const second = nextManifestRevision(room.manifest, { roles: {}, revisedAt: VECTOR_REVISED_AT + 30 });
-    expect(verificationDigest(second)).toBe(digest);
-    expect((await keylessVaultStore.update(wallet, room.id, { manifest: encodeManifest(second) })).verified).toEqual(verified.verified);
+    // Updates never go back in time, even in the same millisecond.
+    const again = await keylessVaultStore.update(wallet, room.id, { name: 'Same ms' });
+    expect(again.updatedAt).toBeGreaterThan(verified.updatedAt);
+    expect(again.verified).toEqual(verified.verified);
   });
 
   it('holds a vault keyed or keyless, never both', async () => {
