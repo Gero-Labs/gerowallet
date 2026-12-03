@@ -4,7 +4,12 @@ import './backgroundLocales';
 import '@/api/signedFetchInstall';
 import { validateMidnightConnectorTransfer, syncedMidnightShieldedBalances, transferOutputTotals } from '@/chains/midnight/midnightConnectorTransfer';
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
-import { acceptMidnightProverPort, makeDappBrowserProvingProvider, runDeviceSelfTest } from '@/chains/midnight/midnightDeviceProver';
+import {
+  acceptMidnightProverPort,
+  dropDappJobsForOrigin,
+  makeDappBrowserProvingProvider,
+  runDeviceSelfTest,
+} from '@/chains/midnight/midnightDeviceProver';
 import { deleteDappJobsForOrigin } from '@/chains/midnight/midnightDappProvingStaging';
 import { dappBrowserProvingOffered, threadedProvingOffered } from '@/chains/midnight/midnightProvingFlags';
 import { midnightShieldedKeysHosted } from '@/chains/midnight/midnightZkKeys';
@@ -8679,7 +8684,8 @@ function requireMidnightProvingOrigin(
   if (!origin || !WalletStore.isWhitelisted(origin)) {
     if (origin) {
       midnightProvingUploads?.dropOrigin(origin);
-      // Browser jobs staged for the browser prover (midnightDappProvingStaging.ts) go too.
+      // Jobs queued for the browser prover (bytes in worker memory) and those staged for it go too.
+      dropDappJobsForOrigin(origin);
       void deleteDappJobsForOrigin(origin).catch(() => undefined);
     }
     return refuse('Not connected. Call connect() first');

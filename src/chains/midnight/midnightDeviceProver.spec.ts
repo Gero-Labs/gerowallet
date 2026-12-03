@@ -3,14 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   acceptMidnightProverPort,
   DAPP_BROWSER_LOAD_TIMEOUT_MS,
+  DAPP_BROWSER_JOBS_MAX_PER_ORIGIN,
+  DAPP_STAGE_TIMEOUT_MS,
   DappBrowserProvingError,
   DeviceProvingError,
+  dropDappJobsForOrigin,
   isRetryableDappBrowserError,
   makeDappBrowserProvingProvider,
   makeDeviceProvingProvider,
   resetDeviceProverForTests,
 } from './midnightDeviceProver';
-import { deleteDappJob, stageDappJob } from './midnightDappProvingStaging';
+import { deleteDappJob, stageDappJob, sweepDappJobs } from './midnightDappProvingStaging';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -26,6 +29,7 @@ import { walletProverFor } from './midnightProvingTarget';
 vi.mock('./midnightDappProvingStaging', () => ({
   stageDappJob: vi.fn(),
   deleteDappJob: vi.fn(),
+  sweepDappJobs: vi.fn(),
 }));
 
 const EXTENSION_ID = 'gero-test-extension';
@@ -188,6 +192,7 @@ describe('makeDappBrowserProvingProvider', () => {
     jobs = 0;
     vi.mocked(stageDappJob).mockReset().mockImplementation(async () => { jobs += 1; return `job-${jobs}`; });
     vi.mocked(deleteDappJob).mockReset().mockResolvedValue(undefined);
+    vi.mocked(sweepDappJobs).mockReset().mockResolvedValue(0);
     closeDocument = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('chrome', {
       runtime: {
@@ -369,6 +374,192 @@ describe('makeDappBrowserProvingProvider', () => {
     remote.reply({ type: 'started', id: idOf(remote.posted[2]) });
     remote.reply(proofReply(remote.posted[2], [2]));
     await expect(b).resolves.toEqual(new Uint8Array([2]));
+  });
+});
+
+describe('DApp browser jobs: limits, disconnects and the document lifecycle', () => {
+  const ORIGIN = 'https://dapp.example';
+  const OTHER = 'https://other.example';
+  const PROOF_TIMEOUT = 300_000;
+  const material = () => ({ ir: new Uint8Array([1, 1]), proverKey: new Uint8Array([2, 2]), verifierKey: new Uint8Array([3, 3]) });
+  const idOf = (request: MidnightProverRequest) => (request as { id: number }).id;
+  let remote: ReturnType<typeof fakePort>;
+  let jobs: number;
+  let documentOpen: boolean;
+  let finishClose: (() => void) | undefined;
+  let createDocument: ReturnType<typeof vi.fn>;
+  let closeDocument: ReturnType<typeof vi.fn>;
+  let nextRemote: ReturnType<typeof fakePort> | undefined;
+
+  beforeEach(() => {
+    resetDeviceProverForTests();
+    jobs = 0;
+    vi.mocked(stageDappJob).mockReset().mockImplementation(async () => { jobs += 1; return `job-${jobs}`; });
+    vi.mocked(deleteDappJob).mockReset().mockResolvedValue(undefined);
+    vi.mocked(sweepDappJobs).mockReset().mockResolvedValue(0);
+    documentOpen = true;
+    finishClose = undefined;
+    nextRemote = undefined;
+    // Chrome's offscreen API: one document at a time, and closing takes a while.
+    createDocument = vi.fn(async () => {
+      if (documentOpen) throw new Error('Only a single offscreen document may be created.');
+      documentOpen = true;
+      nextRemote = fakePort(ownSender);
+      acceptMidnightProverPort(nextRemote.port);
+    });
+    closeDocument = vi.fn(() => new Promise<void>((resolve) => {
+      finishClose = () => { documentOpen = false; resolve(); };
+    }));
+    vi.stubGlobal('chrome', {
+      runtime: {
+        id: EXTENSION_ID,
+        getURL: (path: string) => `chrome-extension://${EXTENSION_ID}/${path}`,
+        getContexts: vi.fn(async () => (documentOpen ? [{}] : [])),
+      },
+      offscreen: { createDocument, closeDocument, Reason: { WORKERS: 'WORKERS' } },
+    });
+    remote = fakePort(ownSender);
+    acceptMidnightProverPort(remote.port);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetDeviceProverForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it('a wallet proof queued behind a timed-out DApp job waits for the old document to close, then opens a new one', async () => {
+    vi.useFakeTimers();
+    const dapp = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    dapp.setKeyMaterial('counter/increment', material());
+    const stuck = dapp.prove(new Uint8Array([1]), 'counter/increment').catch((e: unknown) => e);
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(1));
+    const wallet = makeDeviceProvingProvider({ shielded: false }).prove(new Uint8Array([2]), 'midnight/dust/spend');
+    const walletSettled = wallet.catch((e: unknown) => e);
+
+    await vi.advanceTimersByTimeAsync(DAPP_BROWSER_LOAD_TIMEOUT_MS);
+    expect(await stuck).toMatchObject({ kind: 'timeout' });
+    expect(closeDocument).toHaveBeenCalledTimes(1);
+    // The old document is still closing: nothing is created on top of it.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(createDocument).not.toHaveBeenCalled();
+
+    finishClose?.();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(nextRemote?.posted).toHaveLength(1));
+    expect(createDocument).toHaveBeenCalledTimes(1);
+    expect(nextRemote?.posted[0]).toMatchObject({ type: 'prove', keyLocation: 'midnight/dust/spend' });
+    nextRemote?.reply({ type: 'result', id: idOf(nextRemote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([7])) });
+    expect(await walletSettled).toEqual(new Uint8Array([7]));
+  });
+
+  it('refuses a DApp job above the per-origin limit before staging it, other origins unaffected', async () => {
+    const dapp = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    dapp.setKeyMaterial('counter/increment', material());
+    const waiting = Array.from({ length: DAPP_BROWSER_JOBS_MAX_PER_ORIGIN }, (_, i) =>
+      dapp.prove(new Uint8Array([i]), 'counter/increment').catch((e: unknown) => e));
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(1));
+
+    const refused = await dapp.prove(new Uint8Array([99]), 'counter/increment').catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(DappBrowserProvingError);
+    expect(refused).toMatchObject({ kind: 'failed', message: expect.stringMatching(/Too many proofs waiting from this site/) });
+    const builtinRefused = await dapp.prove(new Uint8Array([98]), 'midnight/dust/spend').catch((e: unknown) => e);
+    expect(builtinRefused).toMatchObject({ kind: 'failed' });
+    expect(stageDappJob).toHaveBeenCalledTimes(1);
+
+    // Another site still queues.
+    const other = makeDappBrowserProvingProvider({ origin: OTHER, timeoutMs: PROOF_TIMEOUT });
+    other.setKeyMaterial('counter/increment', material());
+    const otherJob = other.prove(new Uint8Array([5]), 'counter/increment').catch((e: unknown) => e);
+
+    // A finished job frees a slot.
+    remote.reply({ type: 'started', id: idOf(remote.posted[0]) });
+    remote.reply({ type: 'result', id: idOf(remote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([1])) });
+    expect(await waiting[0]).toEqual(new Uint8Array([1]));
+    const admitted = dapp.prove(new Uint8Array([100]), 'counter/increment').catch((e: unknown) => e);
+    // The next ORIGIN job is running now; the other 14 and the newly admitted one are queued.
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(2));
+    expect(dropDappJobsForOrigin(ORIGIN)).toBe(DAPP_BROWSER_JOBS_MAX_PER_ORIGIN - 1);
+    expect(await admitted).toMatchObject({ kind: 'crashed' });
+    remote.reply({ type: 'started', id: idOf(remote.posted[1]) });
+    remote.reply({ type: 'result', id: idOf(remote.posted[1]), ok: true, proof: bytesToBase64(new Uint8Array([2])) });
+    expect(await waiting[1]).toEqual(new Uint8Array([2]));
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(3));
+    remote.reply({ type: 'started', id: idOf(remote.posted[2]) });
+    remote.reply({ type: 'result', id: idOf(remote.posted[2]), ok: true, proof: bytesToBase64(new Uint8Array([5])) });
+    expect(await otherJob).toEqual(new Uint8Array([5]));
+    // Every slot is free again.
+    expect(dropDappJobsForOrigin(ORIGIN)).toBe(0);
+  });
+
+  it('drops a disconnected site\'s queued jobs, wipes their bytes and leaves the running job alone', async () => {
+    const dapp = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    const running = material();
+    dapp.setKeyMaterial('counter/increment', running);
+    const runningPreimage = new Uint8Array([7, 7, 7]);
+    const first = dapp.prove(runningPreimage, 'counter/increment');
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(1));
+
+    const queuedMaterial = material();
+    const second = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    second.setKeyMaterial('counter/increment', queuedMaterial);
+    const queuedPreimage = new Uint8Array([9, 9, 9]);
+    const queued = second.prove(queuedPreimage, 'counter/increment').catch((e: unknown) => e);
+    const queuedBuiltinPreimage = new Uint8Array([4, 4]);
+    const queuedBuiltin = second.prove(queuedBuiltinPreimage, 'midnight/dust/spend').catch((e: unknown) => e);
+    const otherSite = makeDappBrowserProvingProvider({ origin: OTHER, timeoutMs: PROOF_TIMEOUT });
+    otherSite.setKeyMaterial('counter/increment', material());
+    const otherQueued = otherSite.prove(new Uint8Array([3]), 'counter/increment');
+
+    expect(dropDappJobsForOrigin(ORIGIN)).toBe(2);
+    for (const settled of [await queued, await queuedBuiltin]) {
+      expect(settled).toBeInstanceOf(DappBrowserProvingError);
+      expect(settled).toMatchObject({ kind: 'crashed', message: expect.stringMatching(/the site disconnected/) });
+    }
+    expect([...queuedPreimage, ...queuedBuiltinPreimage, ...queuedMaterial.ir, ...queuedMaterial.proverKey!, ...queuedMaterial.verifierKey!]
+      .every((b) => b === 0)).toBe(true);
+    expect([...runningPreimage]).toEqual([7, 7, 7]);
+    expect([...running.ir]).toEqual([1, 1]);
+
+    remote.reply({ type: 'started', id: idOf(remote.posted[0]) });
+    remote.reply({ type: 'result', id: idOf(remote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([1])) });
+    await expect(first).resolves.toEqual(new Uint8Array([1]));
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(2));
+    expect(stageDappJob).toHaveBeenCalledTimes(2);
+    remote.reply({ type: 'started', id: idOf(remote.posted[1]) });
+    remote.reply({ type: 'result', id: idOf(remote.posted[1]), ok: true, proof: bytesToBase64(new Uint8Array([3])) });
+    await expect(otherQueued).resolves.toEqual(new Uint8Array([3]));
+  });
+
+  it('a staging store that never answers fails the job as crashed and frees the lane', async () => {
+    vi.useFakeTimers();
+    let lateStage: ((id: string) => void) | undefined;
+    vi.mocked(stageDappJob).mockImplementationOnce(() => new Promise<string>((resolve) => { lateStage = resolve; }));
+    const dapp = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    dapp.setKeyMaterial('counter/increment', material());
+    const hung = dapp.prove(new Uint8Array([1]), 'counter/increment').catch((e: unknown) => e);
+    const wallet = makeDeviceProvingProvider({ shielded: false }).prove(new Uint8Array([2]), 'midnight/dust/spend');
+    await vi.advanceTimersByTimeAsync(DAPP_STAGE_TIMEOUT_MS);
+    expect(await hung).toMatchObject({ kind: 'crashed' });
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(1));
+    expect(remote.posted[0]).toMatchObject({ type: 'prove', keyLocation: 'midnight/dust/spend' });
+    remote.reply({ type: 'result', id: idOf(remote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([2])) });
+    await expect(wallet).resolves.toEqual(new Uint8Array([2]));
+    // A row the store writes after all is deleted, never left for a worker.
+    lateStage?.('job-late');
+    await vi.waitFor(() => expect(deleteDappJob).toHaveBeenCalledWith('job-late'));
+  });
+
+  it('sweeps rows a crash left behind before staging a job', async () => {
+    const dapp = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    dapp.setKeyMaterial('counter/increment', material());
+    vi.mocked(sweepDappJobs).mockRejectedValueOnce(new Error('no database'));
+    const proving = dapp.prove(new Uint8Array([1]), 'counter/increment');
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(1));
+    expect(sweepDappJobs).toHaveBeenCalledWith(600_000);
+    remote.reply({ type: 'started', id: idOf(remote.posted[0]) });
+    remote.reply({ type: 'result', id: idOf(remote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([1])) });
+    await expect(proving).resolves.toEqual(new Uint8Array([1]));
   });
 });
 

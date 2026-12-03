@@ -243,6 +243,8 @@ describe('DApp proofs can use the browser prover', () => {
     const body = fn('requireMidnightProvingOrigin');
     expect(body).toContain('midnightProvingUploads?.dropOrigin(origin);');
     expect(body).toContain('void deleteDappJobsForOrigin(origin).catch(() => undefined);');
+    // Jobs queued for the browser prover (their bytes held in worker memory) are dropped as well.
+    expect(body).toContain('dropDappJobsForOrigin(origin);');
   });
 
   it('the getProvingProvider preflight is offered the browser', () => {
