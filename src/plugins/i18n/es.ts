@@ -7749,6 +7749,7 @@ export default {
   'midnight.proofServerPage.notMidnightBody': 'La configuración de pruebas criptográficas solo se aplica a billeteras de Midnight. Cambia a una billetera de Midnight para configurarla.',
   'midnight.proofServerPage.activeBadge': 'Activo',
   'midnight.proofServerPage.remoteCardBody': 'No requiere configuración. Los envíos públicos generan la prueba de su comisión en este dispositivo; las pruebas de los envíos de tokens privados se generan en los servidores de Gero.',
+  'midnight.proofServerPage.dappBrowserNote': 'Cuando ningún servidor de pruebas responde, las pruebas de los sitios conectados se generan en este navegador.',
   'midnight.proofServerPage.zkpaasCardBody': 'Necesita una clave de API de Arkhia. Los datos de entrada de prueba de cada envío, claves secretas incluidas, van a Arkhia, no a Gero. Arkhia afirma que funciona en hardware confidencial; Gero no lo verifica.',
   'midnight.proofServerPage.localCardBody': 'Mantiene tus datos de entrada de prueba en esta computadora. Requiere Docker en ejecución aquí.',
   'midnight.proofServerPage.widgetStatus': 'Estado',

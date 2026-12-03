@@ -7867,6 +7867,7 @@ export default {
   'midnight.proofServerPage.notMidnightBody': 'Die Proof-Server-Einstellung gilt nur für Midnight-Wallets. Wechsle zu einer Midnight-Wallet, um sie zu konfigurieren.',
   'midnight.proofServerPage.activeBadge': 'Aktiv',
   'midnight.proofServerPage.remoteCardBody': 'Keine Einrichtung nötig. Öffentliche Transaktionen beweisen ihre Gebühr auf diesem Gerät; Transaktionen mit privaten Token werden auf Geros Servern bewiesen.',
+  'midnight.proofServerPage.dappBrowserNote': 'Wenn kein Proof-Server antwortet, werden die Beweise verbundener Seiten in diesem Browser erstellt.',
   'midnight.proofServerPage.zkpaasCardBody': 'Benötigt einen Arkhia-API-Key. Die Beweiseingaben jeder Transaktion, Geheimschlüssel eingeschlossen, gehen an Arkhia, nicht an Gero. Arkhia gibt an, auf vertraulicher Hardware zu laufen; Gero überprüft das nicht.',
   'midnight.proofServerPage.localCardBody': 'Behält deine Beweiseingaben auf diesem Computer. Erfordert, dass Docker hier läuft.',
   'midnight.proofServerPage.widgetStatus': 'Status',

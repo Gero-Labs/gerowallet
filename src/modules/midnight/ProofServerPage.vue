@@ -103,6 +103,17 @@
                 </GButton>
               </template>
             </div>
+            <!-- Gero Cloud only: with the flag on, a connected site's proof is
+                 made in this browser when no proof server answers. -->
+            <GNote
+              v-if="proofServerMode === 'remote' && dappBrowserProving"
+              icon="mdi-information-outline"
+              role="status"
+              class="mb-4"
+              data-testid="ps-dapp-browser-note"
+            >
+              {{ t('midnight.proofServerPage.dappBrowserNote') }}
+            </GNote>
             <ShieldedProvingConsentDialog
               :is-open="consentOpen"
               :provider="remoteProver === 'zkpaas' ? 'zkpaas' : 'cloud'"
@@ -474,6 +485,7 @@ import ProverSpeedCompare from '@/modules/midnight/ProverSpeedCompare.vue';
 import { helperErrorCopyKey } from '@/chains/midnight/geroProverState';
 import ShieldedProvingConsentDialog from '@/modules/dashboard/dialogs/ShieldedProvingConsentDialog.vue';
 import { midnightStore } from '@/stores/midnightStore';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { hasMidnightProvingConsent } from '@/chains/midnight/midnightProvingConsent';
 
 const { t } = useTranslation();
@@ -531,6 +543,7 @@ const remoteProverConsented = computed(() => !!remoteProver.value
 const consentOpen = ref(false);
 
 /** There is a choice of how this computer proves: at least one no-Docker way is on offer. */
+const dappBrowserProving = computed(() => featureFlagsStore.isMidnightDappBrowserProvingEnabled());
 const engineChoice = computed(() => !!helperOffered?.value || !!browserOffered?.value);
 
 /** A history row's error: Gero Prover records a code, said here in the user's language. */
