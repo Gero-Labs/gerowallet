@@ -13,6 +13,7 @@ import {
   encodeHead,
   frameDigest,
   newProposalFrames,
+  noteFrameOf,
   partAad,
   plaintextHash,
   recipientSetHash,
@@ -74,6 +75,14 @@ function compute(): Record<string, unknown> {
       chunk: hex(encodeFrame(chunk)),
       cancelDigest: hex(frameDigest(cancel)),
       cancel: hex(encodeFrame(signFrame(cancel, adam.sign))),
+    },
+    reference: {
+      note: 'GV-114: a head with a reference. A client written before it refuses the head (BAD_FRAME); a head without one is the same bytes as before.',
+      headCbor: hex(encodeHead({ ...head, ref: 'INV-2026-042' })),
+    },
+    noteFrame: {
+      note: 'GV-114: a note on a vault transaction, sealed to every owner device; posted under the item kind announce (PROTOCOL 5.4).',
+      frame: hex(encodeFrame(signFrame(noteFrameOf(room.origin(adam, fixedBytes('vector note id', 16)), wrapRecipientsOf(room.manifest), { txId: '33'.repeat(32), text: 'Vector note', ref: 'RMA-7' }, fixedBytes('vector note key'), fixedRandom('vector note')), adam.sign))),
     },
     proposer: {
       note: 'GV-111: a manifest with a proposer. A client written before the role refuses it whole (roles and bindings are read with exact key sets); a client with the role accepts the freeze below from the proposer device and refuses a sign, reject, submitted or announce from it.',

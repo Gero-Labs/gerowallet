@@ -44,7 +44,7 @@
             </router-link>
           </GNote>
 
-          <div v-if="proposerName || memoText || detail.preparedBy" class="proposal-dialog__about">
+          <div v-if="proposerName || memoText || detail.preparedBy || detail.reference" class="proposal-dialog__about">
             <p v-if="proposerName" class="t-body-sm proposal-dialog__line" data-test="proposal-about">
               {{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}
             </p>
@@ -60,6 +60,10 @@
             <!-- The proposer's note, whole: a claim by a co-owner, shown as text only. -->
             <p v-if="memoText" class="t-body-sm proposal-dialog__line" data-test="proposal-note">
               <span class="proposal-dialog__label">{{ $t('gerovault.proposals.memoLabel') }}</span> {{ memoText }}
+            </p>
+            <!-- The proposer's reference (GV-114): their text, never a verified fact. -->
+            <p v-if="detail.reference" class="t-body-sm proposal-dialog__line" data-test="proposal-reference">
+              <span class="proposal-dialog__label">{{ $t('gerovault.proposals.referenceLabel') }}</span> {{ displayLabel(detail.reference) }}
             </p>
           </div>
 

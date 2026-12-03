@@ -79,7 +79,7 @@ roomId    = hex( SHA-256("gero-vault/v1|room-id|" || roomToken)[0:16] )
 ```
 Frame = {
   v: 1,
-  type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel" | "announce",
+  type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel" | "announce" | "note",
   network: tstr,              ; WIRE_NETWORK value of the vault
   vaultId: bstr 32,
   manifestHash: bstr 32,      ; of the manifest the sender holds and accepted
@@ -157,7 +157,7 @@ body = {
   head: Sealed                        ; ProposalHead, aad("freeze", 0)
 }
 ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 UTF-16 code units),
-                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32) }
+                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32), ? ref: tstr (1 .. 64 UTF-16 code units) }
 plaintext    = the bundle file bytes exactly as the spend-by-file path writes them (`signingFileText`, UTF-8)
 ```
 
@@ -185,6 +185,11 @@ plaintext    = the bundle file bytes exactly as the spend-by-file path writes th
   waits for the owner to confirm they checked the address; no answer, it says the handle was not
   checked. Contact names never travel. A receiver written before this field refuses a head that
   carries it (`BAD_FRAME`): every client must read it before GV-07 freezes the format.
+- `ref` (GV-114, added 3 Dec 2026; absent when there is none, so a head without it is the same
+  bytes as before): the proposer's reference, an invoice or order number. 1 to 64 UTF-16 code
+  units, no control character (C0, C1), no bidi control (U+200E, U+200F, U+202A to U+202E, U+2066 to
+  U+2069), no space at either end; otherwise `BAD_FRAME`. A claim, shown as the proposer's text. A
+  receiver written before this field refuses a head that carries it (`BAD_FRAME`).
 - **One freeze per `proposalId`.** A second, different freeze for the same id: both are refused
   and the proposal shows `CONFLICT`.
 
@@ -319,6 +324,28 @@ Not in this revision: how a proposer device is invited and holds a vault without
 record with no `self` key, an invitation for a participant without a vault key, and the proposer's
 Send screen) follows in its own issue; until then no app can set a proposer up.
 
+### 4.9 `note` (any owner → all; GV-114, added 3 Dec 2026)
+
+Any owner's note about a vault transaction, a deposit included: a correction, an explanation, a
+reference added after the fact. It belongs to no proposal (`proposalId` is fresh and random, the note's
+id) and never changes a request's memo.
+
+```
+body = { wraps: [Wrap…], recipientSetHash: bstr 32, part: Sealed }     ; wraps and hash as in 4.2
+NotePayload = { txId: bstr 32, text: tstr (1 .. 280 UTF-16 code units, not only spaces), ? ref: tstr }
+```
+
+- A fresh content key `K` is wrapped to exactly `keyWrapRecipients(manifest)` (the owners' devices,
+  the sender's included; never a proposer or a viewer), and `part` is the NotePayload sealed under
+  it with `aad("note", 0)`. `ref` follows the rules of 4.2. At most 2,048 bytes of payload.
+- **Receiver checks:** sender `bound` as an owner (a proposer or viewer: `NOT_BOUND`); wraps and
+  `recipientSetHash` as in 4.2 (`SUBSET_MISMATCH`); its own wrap opens `K` and the part opens
+  (`DECRYPT_FAILED`); the payload reads, canonically (`BAD_FRAME`). The first note under an id counts.
+- It travels under the item kind `announce` (5.4): gero-sync never reads the frame and takes one item
+  of that kind per id. The receiver reads the type from the signed frame; an item of kind `announce`
+  may carry an `announce` or a `note`.
+- A client written before this section refuses the frame type (`BAD_FRAME`, detail `type`).
+
 ## 5. gero-sync API
 
 All routes under `/api/notify/v1`, signed and checked exactly like INVITE-PROTOCOL 7.1 (relay-key
@@ -354,7 +381,8 @@ Members only (`not_found` otherwise). Body
 `{ "proposalId": hex16, "kind": "freeze"|"chunk"|"sign"|"reject"|"submitted"|"cancel"|"announce", "frame": base64url }`.
 The server checks shapes and sizes only (frame 1 .. 65,536 bytes decoded); it never decodes the
 frame, which is an envelope (4.0) it cannot open. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `chunk`, 64 `sign`,
-64 `reject`, 8 `submitted`, 8 `cancel`, 1 `announce` (each announcement has its own proposal id)
+64 `reject`, 8 `submitted`, 8 `cancel`, 1 `announce` (each announcement, and each `note` of 4.9, which
+travels under this kind, has its own proposal id)
 (`limit_exceeded`, `details.limit = "<kind>PerProposal"`).
 201 `{ seq, serverTime }`; `seq` grows by one per room. Then a push (5.6) to every other member.
 

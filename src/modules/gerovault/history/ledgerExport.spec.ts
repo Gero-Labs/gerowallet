@@ -75,7 +75,7 @@ describe('the ledger export', () => {
   it('writes Gero CSV under the design’s header, one row per asset leg, fiat cells empty and memos never run', () => {
     const lines = geroCsv(exportRows(history, entries, proposals, TIP, ALL, names), VAULT_ID, ALL).trimEnd().split('\r\n');
     expect(lines[0]).toBe(GERO_CSV_HEADER.join(','));
-    expect(lines[0]).toBe('id,vault_id,time,block,slot,depth,status,supersedes,type,category,counterparty,label,asset,amount,fee_ada,fiat_at_tx,fiat_ccy,rate_source,rate_time,proposer,approvers,signers,executor,delegate_key,order_id,memo');
+    expect(lines[0]).toBe('id,vault_id,time,block,slot,depth,status,supersedes,type,category,counterparty,label,asset,amount,fee_ada,fiat_at_tx,fiat_ccy,rate_source,rate_time,proposer,approvers,signers,executor,delegate_key,order_id,memo,notes');
     const cells = (line: string) => line.split(',');
     // Provider-only: no asset, no amount, marked.
     expect(cells(lines[1]).slice(5, 9)).toEqual(['4', 'provider_only', '', 'provider_only']);

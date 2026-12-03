@@ -35,6 +35,28 @@ export const CHUNK_PREFIX = 'vaultProposalChunk:';
 export const BUNDLE_PREFIX = 'vaultProposalBundle:';
 export const RECORD_PREFIX = 'vaultRequestRecord:';
 export const EVIDENCE_PREFIX = 'vaultRequestEvidence:';
+export const NOTE_PREFIX = 'vaultNote:';
+
+/**
+ * A note an owner put on a vault transaction (GV-114): `vaultNote:<vaultId>:<noteId>`. Its text is the
+ * author's, shown as theirs; the frame it came in is kept as its evidence (GV-113). Kept and removed
+ * with the request records. Never a key.
+ */
+export interface StoredNote {
+  readonly vaultId: string;
+  /** The note frame's `proposalId`: random, names the note. */
+  readonly noteId: string;
+  readonly txId: string;
+  readonly text: string;
+  readonly ref?: string;
+  /** The author: an owner's payment key hash, and the device that sent it. */
+  readonly credential: string;
+  readonly deviceId: string;
+  /** When this device accepted or sent it (ms). */
+  readonly at: number;
+  /** The signed frame, base64url. */
+  readonly frame: string;
+}
 
 /** Frames kept per proposal: one per frame a proposal can have that is not a chunk (PROTOCOL 4.5). */
 export const MAX_EVIDENCE_FRAMES = 1 + 64 + 64 + 8 + 8;
@@ -204,6 +226,8 @@ export interface RequestRecord {
   readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
   /** The proposer's note: a claim, shown only through `displayLabel`. */
   readonly memo: string;
+  /** The proposer's reference (GV-114): a claim. */
+  readonly reference?: string;
   /**
    * The proposer's owner and the device that sent the freeze; for a proposer device (GV-111), its
    * role and label instead of a credential.
@@ -247,6 +271,10 @@ export interface ProposalRecords {
   addEvidence(vaultId: string, proposalId: string, item: EvidenceFrame): Promise<void>;
   /** The evidence of every proposal of a vault. */
   removeEvidence(vaultId: string): Promise<void>;
+  notes(vaultId: string): Promise<StoredNote[]>;
+  /** Keeps a note once: a second note under the same id is ignored. */
+  addNote(note: StoredNote): Promise<void>;
+  removeNotes(vaultId: string): Promise<void>;
 }
 
 export function createProposalRecords(kv: InviteKv): ProposalRecords {
@@ -286,6 +314,15 @@ export function createProposalRecords(kv: InviteKv): ProposalRecords {
     },
     async removeEvidence(vaultId) {
       for (const [key] of await kv.entries(`${EVIDENCE_PREFIX}${vaultId}:`)) await kv.remove(key);
+    },
+    notes: async vaultId => (await kv.entries(`${NOTE_PREFIX}${vaultId}:`)).map(([, v]) => v as StoredNote),
+    async addNote(note) {
+      const key = `${NOTE_PREFIX}${id(note.vaultId, note.noteId)}`;
+      if (await kv.get(key)) return;
+      await kv.set(key, note);
+    },
+    async removeNotes(vaultId) {
+      for (const [key] of await kv.entries(`${NOTE_PREFIX}${vaultId}:`)) await kv.remove(key);
     },
   };
 }

@@ -52,6 +52,8 @@ describe('vault proposal handlers', () => {
       leave: { walletId: 3, vaultId: 'v' },
       activity: { walletId: 3, vaultId: 'v' },
       exportActivity: { walletId: 3, vaultId: 'v' },
+      notes: { walletId: 3, vaultId: 'v' },
+      addNote: { walletId: 3, vaultId: 'v', txId: 't' },
     });
   });
 
