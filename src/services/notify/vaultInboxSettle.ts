@@ -2,8 +2,9 @@
  * Vault rows of the bell's "Needs you" section that no longer need anything (GeroVault): an
  * invitation accepted, declined or expired, a setup already approved, a proposal signed, submitted
  * or closed. The row is set once, when its push arrives, so without this it stayed there after the
- * owner answered. Each row is asked again of the service that owns it; a row whose answer is
- * unknown (the vault or invitation is not readable here, a lookup failed) stays as it is.
+ * owner answered. Each row is asked again of the service that owns it. A row whose answer is
+ * unknown stays as it is: a proposal of a vault this device cannot read, or a lookup that failed.
+ * An invitation this device no longer holds is not unknown: it waits for nothing, and leaves.
  *
  * Background only.
  */

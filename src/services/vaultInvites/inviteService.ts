@@ -2310,10 +2310,6 @@ export function createInviteService(deps: InviteServiceDeps) {
   // ---- push --------------------------------------------------------------------------------
 
   /**
-   * A `vault_invite` / `vault_response` push: fetch and open what it points at, so the notification
-   * says who and what. `null` when nothing opened (the generic line is shown then).
-   */
-  /**
    * Whether the invitation a bell row names still waits for this device: open and not expired, or
    * joined with this device's approval of the setup still to give. From this device's records only
    * (an answer here updates them at once); one it no longer holds waits for nothing.
@@ -2326,6 +2322,10 @@ export function createInviteService(deps: InviteServiceDeps) {
     return joinLink(r) === 'needsApproval';
   }
 
+  /**
+   * A `vault_invite` / `vault_response` push: fetch and open what it points at, so the notification
+   * says who and what. `null` when nothing opened (the generic line is shown then).
+   */
   async function forPush(t: string, setupId: string): Promise<
     | { kind: 'invite'; ref: string; inviter: string; vault: string; known: boolean }
     | { kind: 'joined' | 'declined' | 'linked'; setupId: string; cosigner: string; vault: string }
