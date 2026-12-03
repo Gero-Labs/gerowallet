@@ -348,6 +348,7 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   announcement: (aid, kind) => announcementHooks.forPush(aid, kind),
   vaultInvite: (t, setupId) => vaultInviteHooks.forPush(t, setupId),
   vaultProposal: (roomId, seq) => vaultProposalHooks.forPush(roomId, seq),
+  settleVaultRows: () => vaultProposalHooks.settle(),
   locale: storedLocale,
   tokenInfo: storedTokenInfo,
   walletName: storedWalletName,
@@ -367,15 +368,11 @@ vaultProposalHooks.settle = () => notifyStore.settleVaultRows(async () => {
 
 /**
  * The reminder alarm (`VAULT_REMINDER_ALARM`): every reminder due now is shown once, as a vault push
- * is, unless its vault has reminders switched off. Never throws.
+ * is, unless its vault has reminders switched off; then the bell's vault rows are settled. Never throws.
  */
 export async function vaultReminders(): Promise<void> {
   try {
-    for (const reminder of await vaultProposalHooks.reminders()) {
-      if (reminder.muted) continue;
-      await notifyPushHandlers.showVaultReminder(reminder);
-    }
-    await vaultProposalHooks.settle();
+    await notifyPushHandlers.showVaultReminders(await vaultProposalHooks.reminders());
   } catch (e) { log(`vault reminders failed: ${String(e)}`); }
 }
 

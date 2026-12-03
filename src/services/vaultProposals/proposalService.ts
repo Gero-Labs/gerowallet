@@ -317,9 +317,8 @@ export interface ProposalService {
   forPush(roomId: string, seq: number): Promise<ProposalPushLookup | null>;
   /**
    * The open requests that ask something of this device's owner, from what this device holds (no
-   * pull). Not serialised with the other operations: a read during a pull may miss its last item,
-   * and the next call sees it. Never throws: null when the vaults or the records cannot be read
-   * (not "nothing waits", which would clear every "Needs you" row).
+   * pull). Never throws: null when a vault or the records cannot be read (not "nothing waits",
+   * which would clear its "Needs you" rows).
    */
   waiting(): Promise<WaitingProposal[] | null>;
   /**
@@ -1222,18 +1221,20 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // Every room of the device
 
   /** Every vault some wallet of this device holds, and the first wallet a room resolves for. */
-  async function holdings(): Promise<{ held: Set<string>; targets: Target[] }> {
+  /** `unread`: a vault whose room could not be worked out (an error, not a reason): its target is missing. */
+  async function holdings(): Promise<{ held: Set<string>; targets: Target[]; unread: boolean }> {
     const held = new Set<string>();
     const targets = new Map<string, Target>();
+    let unread = false;
     for (const walletId of await deps.vaults.walletIds()) {
       for (const record of await deps.vaults.list(walletId)) {
         held.add(record.vaultId);
         if (targets.has(record.vaultId) || record.status !== 'accepted' || !record.manifest) continue;
-        const found = await resolve(walletId, record.vaultId).catch(() => undefined);
+        const found = await resolve(walletId, record.vaultId).catch(() => { unread = true; return undefined; });
         if (found?.ok) targets.set(record.vaultId, found.target);
       }
     }
-    return { held, targets: [...targets.values()] };
+    return { held, targets: [...targets.values()], unread };
   }
 
   async function prune(vaultId: string): Promise<void> {
@@ -1347,17 +1348,19 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
    */
   function needOf(t: Target, p: StoredProposal): OwnerNeed | null {
     if (!p.freeze || !p.complete || p.conflict || p.invalid || p.cancelled || p.submitted || p.uploadFailed) return null;
-    if (p.expiresAt === undefined || now() >= p.expiresAt * 1000) return null;
+    if (p.expiresAt === undefined || now() >= p.expiresAt * 1000 || p.rebuiltAs !== undefined) return null;
     const me = t.binding.credential as string;
     if (!t.context.owners.includes(me)) return null;
     if (signedOwners(t, p).size >= t.context.threshold) return 'submit';
-    if (p.rebuiltAs !== undefined || p.witnesses.some(w => w.credential === me) || p.rejects.some(r => r.credential === me)) return null;
+    if (p.witnesses.some(w => w.credential === me) || p.rejects.some(r => r.credential === me)) return null;
     return 'sign';
   }
 
   async function waitingRequests(): Promise<WaitingProposal[] | null> {
     try {
-      const { targets } = await holdings();
+      const { targets, unread } = await holdings();
+      // A vault left out would read as "nothing waits" for it, and clear its rows.
+      if (unread) return null;
       const out: WaitingProposal[] = [];
       for (const t of targets) {
         for (const p of await records.proposals(t.record.vaultId)) {
@@ -1406,7 +1409,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       await syncAll();
       const out: ProposalReminder[] = [];
       for (const { t, p, kind, slots } of await dueReminders()) {
-        await reminderRecords.mark(p.vaultId, p.proposalId, slots);
+        // Not marked: not told now, and due again at the next check.
+        try { await reminderRecords.mark(p.vaultId, p.proposalId, slots); } catch (error) { log(`vault reminder mark: ${apiCode(error)}`); continue; }
         out.push({
           ...(t.record.notifications?.reminders === false ? { muted: true } : {}),
           kind,
@@ -1507,7 +1511,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     leave: input => serial(() => leave(input)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
-    waiting: () => waitingRequests(),
+    waiting: () => serial(waitingRequests),
     reminders: () => serial(reminders),
   };
 }

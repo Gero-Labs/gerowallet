@@ -18,7 +18,7 @@
 import { pushStrings } from '@/plugins/i18n/push';
 import { displayLabel } from '@/shared/gerovault/labels';
 import type { PushLookup, StoredAnnouncement } from '@/services/announcements/announcementStore';
-import { announcementTag, parsePushPayload, type PushPayload } from './notifyPayload';
+import { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE, announcementTag, parsePushPayload, vaultReminderTag, type PushPayload } from './notifyPayload';
 import { pushLocale, renderPush, routeFor, type NotificationData, type NotifyAsset, type RenderedPush, type RouteIntent, type TokenLookup } from './notifyRender';
 import type { NotifyStore } from './notifyStore';
 
@@ -73,12 +73,7 @@ export interface VaultReminderLookup {
   readonly who: string;
 }
 
-/** The type of a reminder's bell row and notification; one per request (`vault_reminder:<proposalId>`). */
-export const VAULT_REMINDER_TYPE = 'vault_reminder';
-export const vaultReminderTag = (proposalId: string): string => `${VAULT_REMINDER_TYPE}:${proposalId}`;
-
-/** The push type of GeroVault proposals (`gerovault/proposals/PROTOCOL.md` 5.6). */
-export const VAULT_PROPOSAL_PUSH_TYPE = 'vault_proposal';
+export { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE, vaultReminderTag };
 
 /** The two push types of GeroVault invitations (`gerovault/invite/PROTOCOL.md` 7.8). */
 export const VAULT_PUSH_TYPES: readonly string[] = ['vault_invite', 'vault_response', 'vault_setup_state'];
@@ -122,6 +117,12 @@ export interface NotifyPushDeps {
    * failing or null: the generic line ("A vault has a new signing request").
    */
   vaultProposal?: (roomId: string, seq: number) => Promise<VaultProposalPushLookup | null>;
+  /**
+   * Holds the bell's vault request rows to what each request still asks of this owner (GV-30),
+   * after a vault push added its row: a cancel, a send or a signature it pulled may close a request
+   * an older row still asks about. Absent: nothing is settled. Never fatal.
+   */
+  settleVaultRows?: () => Promise<void>;
   iconUrl: string;
   now?: () => number;
   log?: (message: string) => void;
@@ -135,6 +136,8 @@ export interface NotifyPushHandlers {
    * notifications turned on (a reminder is the wallet's own, so it never asks for a permission).
    */
   showVaultReminder(reminder: VaultReminderLookup): Promise<void>;
+  /** Shows each reminder not `muted` (one failing does not stop the others), then settles the bell's vault rows. Never throws. */
+  showVaultReminders(reminders: readonly (VaultReminderLookup & { readonly muted?: boolean })[]): Promise<void>;
   handleNotificationClick(notification: { data?: unknown; tag?: string; close(): void }): Promise<RouteIntent>;
 }
 
@@ -317,6 +320,8 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     const data: NotificationData = { v: p.v, t: p.t, c: p.c || VAULT_PROPOSAL_PUSH_TYPE, w: '', e: tag, d: 'vault', x, walletId: null, degraded: found ? 'none' : 'generic' };
     await deps.store.markSeen(tag, now());
     await deps.store.addInbox({ e: tag, t: p.t, c: data.c, d: 'vault', x, walletId: null, walletName: null, title, body, ts: timestamp, readAt: null, needsYou });
+    // After the add, so this row is judged too (a request it names may have closed meanwhile).
+    if (deps.settleVaultRows) await deps.settleVaultRows().catch((e: unknown) => { log(`vault rows settle failed: ${String(e)}`); });
     let presented = false;
     try {
       presented = await deps.presentToPages({ e: tag, title, body, route, walletId: null });
@@ -350,8 +355,21 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     log(`vault reminder shown: ${reminder.kind} inPage=${presented}`);
   }
 
+  async function showVaultReminders(reminders: readonly (VaultReminderLookup & { readonly muted?: boolean })[]): Promise<void> {
+    try {
+      for (const reminder of reminders) {
+        if (reminder.muted) continue;
+        // One that cannot be shown does not take the others with it.
+        try { await showVaultReminder(reminder); } catch (e) { log(`vault reminder failed: ${String(e)}`); }
+      }
+    } finally {
+      if (deps.settleVaultRows) await deps.settleVaultRows().catch((e: unknown) => { log(`vault rows settle failed: ${String(e)}`); });
+    }
+  }
+
   return {
     showVaultReminder,
+    showVaultReminders,
     async handlePush(text) {
       const parsed = parsePushPayload(text ?? '');
       if (parsed.ok && parsed.payload.t === 'announcement') return handleAnnouncementPush(parsed.payload);

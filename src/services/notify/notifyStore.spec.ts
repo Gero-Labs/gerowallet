@@ -194,6 +194,25 @@ describe('vault request rows follow the request (GV-30)', () => {
     expect(byE.get('k')?.needsYou).toBe(true);
   });
 
+  it('keeps one Needs you row per request, the newest, and gives a row stored before `need` what it asks', async () => {
+    const store = createNotifyStore(memoryNotifyStorage());
+    await store.addInbox({ ...row('p1', 'vault_proposal', 'aa'.repeat(16), 'sign'), ts: 1 });
+    await store.addInbox({ ...row('r1', 'vault_reminder', 'aa'.repeat(16), 'sign'), ts: 2 });
+    await store.addInbox({ ...row('p2', 'vault_proposal', 'bb'.repeat(16)), ts: 1 });
+    await store.settleVaultRows(async () => new Map([[`${V}:${'aa'.repeat(16)}`, 'sign'], [`${V}:${'bb'.repeat(16)}`, 'sign']]));
+    const byE = new Map((await store.getInbox()).map((i) => [i.e, i]));
+    expect(byE.get('r1')?.needsYou).toBe(true);
+    expect(byE.get('p1')?.needsYou).toBe(false);
+    expect(byE.get('p2')).toMatchObject({ needsYou: true, x: { need: 'sign' } });
+
+    // A push after the reminder: the push is the row now, and the reminder goes.
+    await store.addInbox({ ...row('p3', 'vault_proposal', 'aa'.repeat(16), 'sign'), ts: 3 });
+    await store.settleVaultRows(async () => new Map([[`${V}:${'aa'.repeat(16)}`, 'sign'], [`${V}:${'bb'.repeat(16)}`, 'sign']]));
+    const after = new Map((await store.getInbox()).map((i) => [i.e, i]));
+    expect(after.get('p3')?.needsYou).toBe(true);
+    expect(after.has('r1')).toBe(false);
+  });
+
   it('changes nothing when what waits cannot be read, and does not ask when no row needs it', async () => {
     const store = createNotifyStore(memoryNotifyStorage());
     let asked = 0;

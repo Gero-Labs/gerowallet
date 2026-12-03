@@ -15,6 +15,7 @@
 //   notifyIntro           the offer to turn notifications on: shown / dismissed / answered per wallet (notifyIntro.ts)
 
 import { NOTIFY_INTRO_KEY, readIntroState, type NotifyIntroState } from './notifyIntro';
+import { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE } from './notifyPayload';
 import { privateNotifyStorage } from './notifyStorage';
 import type { NotifyConfig, WalletPrefs } from './notifyTypes';
 
@@ -123,8 +124,8 @@ export interface NotifyInboxItem {
 
 export const INBOX_MAX = 50;
 /** The bell rows of vault requests: a `vault_proposal` push, and this device's own reminder (GV-30). */
-const VAULT_PROPOSAL_ROW = 'vault_proposal';
-const VAULT_REMINDER_ROW = 'vault_reminder';
+const VAULT_PROPOSAL_ROW = VAULT_PROPOSAL_PUSH_TYPE;
+const VAULT_REMINDER_ROW = VAULT_REMINDER_TYPE;
 export const SEEN_MAX = 200;
 export const SEEN_TTL_MS = 48 * 3_600_000;
 
@@ -183,7 +184,8 @@ export interface NotifyStore {
   /**
    * Vault request rows (GV-30) whose request no longer asks anything of this owner leave "Needs
    * you": a push row moves to Activity, a reminder row goes (also once its request asks for a send
-   * rather than this owner's signature). `open` names the requests that still
+   * rather than this owner's signature). A request keeps one "Needs you" row, its newest, with what
+   * it asks now in `x.need`. `open` names the requests that still
    * do (`vaultId:proposalId` -> `sign` | `submit`), read under the inbox's own lock so a row added
    * meanwhile is never judged on an older answer; null (could not be read) changes nothing.
    */
@@ -298,16 +300,29 @@ export function createNotifyStore(storage: NotifyStorage = privateNotifyStorage,
       if (!all.some((i) => i.needsYou && request(i) !== null)) return;
       const still = await open();
       if (!still) return;
+      // A reminder asks for a signature only: once the request asks for none, it goes.
+      const asks = (i: NotifyInboxItem, key: string): boolean => {
+        const need = still.get(key);
+        return need !== undefined && (i.t !== VAULT_REMINDER_ROW || need === 'sign');
+      };
+      // One "Needs you" row per request: the newest that still asks (a reminder, or a push after it).
+      const newest = new Map<string, NotifyInboxItem>();
+      for (const i of all) {
+        const key = request(i);
+        if (!i.needsYou || key === null || !asks(i, key)) continue;
+        const held = newest.get(key);
+        if (!held || i.ts > held.ts) newest.set(key, i);
+      }
       let changed = false;
       const next: NotifyInboxItem[] = [];
       for (const i of all) {
         const key = request(i);
         if (!i.needsYou || key === null) { next.push(i); continue; }
         const need = still.get(key);
-        // A reminder asks for a signature only: once the request asks for none, it goes.
-        if (need !== undefined && (i.t !== VAULT_REMINDER_ROW || need === 'sign')) {
-          // The same request, asking something else now (enough signatures: send it).
-          if (i.x?.['need'] !== undefined && i.x['need'] !== need) { next.push({ ...i, x: { ...i.x, need } }); changed = true; } else next.push(i);
+        const keep = newest.get(key) === i;
+        if (keep) {
+          // The same request, asking something else now (enough signatures: send it), or a row stored before `need`.
+          if (i.x?.['need'] !== need) { next.push({ ...i, x: { ...i.x, need } }); changed = true; } else next.push(i);
           continue;
         }
         changed = true;

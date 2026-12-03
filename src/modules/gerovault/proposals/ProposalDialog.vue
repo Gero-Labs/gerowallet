@@ -247,6 +247,7 @@ import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersC
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import { useDecideQuery } from '@/modules/gerovault/proposals/useDecideQuery';
 import { countdown, countdownText, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import { canRevoke, liveInputs, liveSharing, movesNothing, proposalLabel, sharingInputs, spentBy } from '@/modules/gerovault/proposals/revokeModel';
 import { ProposalClientError, useProposalClient, type ProposalDetail, type ProposalView, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
@@ -714,12 +715,7 @@ function closeDecision(): void {
 // Reject from the bell (GV-30, `?decide=reject`): the sheet loads, then its reasons open on top,
 // once, and only where Reject is offered here anyway.
 const route = useRoute();
-let decideAsked = route.query['decide'] === 'reject';
-watch(canReject, (can) => {
-  if (!can || !decideAsked) return;
-  decideAsked = false;
-  openDecision('reject');
-}, { immediate: true });
+useDecideQuery(route, query => router.replace({ query }), canReject, () => openDecision('reject'));
 
 async function decide(reason: RejectReason | null): Promise<void> {
   const current = ready.value;

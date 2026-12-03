@@ -1103,6 +1103,22 @@ describe('what a request asks of this owner, and repeat reminders (GV-30)', () =
     expect(await dana3.service.reminders()).toEqual([]);
   });
 
+  it('cannot tell what waits when a vault cannot be read, and asks nothing for a request rebuilt here', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const broken = await makeDevice(rooms, now, two, 1, two.devices[1], { deps: { manifestVerified: async () => { throw new Error('db'); } } });
+    expect(await broken.service.waiting()).toBeNull();
+
+    // Dana signs (2 of 2: ready to send), then Adam rebuilds it on his device: his copy asks nothing.
+    await signIn(dana, two, proposalId, RIGHT);
+    await adam.service.sync(ids(adam, two));
+    expect(await adam.service.waiting()).toEqual([{ vaultId: two.id, proposalId, need: 'submit' }]);
+    const stored = adam.kv.map.get(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`) as Record<string, unknown>;
+    adam.kv.map.set(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`, { ...stored, rebuiltAs: 'cd'.repeat(16) });
+    expect(await adam.service.waiting()).toEqual([]);
+  });
+
   it('marks a reminder of a vault with reminders switched off as muted, and tells it once all the same', async () => {
     const [adam, dana] = await devices(two);
     await proposeBy(adam, two, spend2);

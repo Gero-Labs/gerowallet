@@ -52,6 +52,12 @@ export interface PushDetails {
   need?: string;
 }
 
+/** The push type of GeroVault proposals (`gerovault/proposals/PROTOCOL.md` 5.6). */
+export const VAULT_PROPOSAL_PUSH_TYPE = 'vault_proposal';
+/** The type of a vault request reminder's bell row and notification (GV-30): one per request, never a push. */
+export const VAULT_REMINDER_TYPE = 'vault_reminder';
+export const vaultReminderTag = (proposalId: string): string => `${VAULT_REMINDER_TYPE}:${proposalId}`;
+
 export interface PushPayload {
   v: number;
   t: string;

@@ -87,8 +87,8 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
   return get;
 }
 
-/** The operations after which what a request asks of this owner may have changed. */
-const SETTLING: readonly (keyof ProposalService)[] = ['sync', 'syncAll', 'sign', 'addWitness', 'reject', 'cancel', 'markSubmitted', 'leave'];
+/** The operations after which what a request asks of this owner may have changed (`propose`: a rebuild closes the old one). */
+const SETTLING: readonly (keyof ProposalService)[] = ['sync', 'syncAll', 'propose', 'sign', 'addWitness', 'reject', 'cancel', 'markSubmitted', 'leave'];
 
 /**
  * The service, with the bell's vault rows held to it after each operation that can change what a

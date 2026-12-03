@@ -279,7 +279,8 @@ function open(item: NotifyInboxItem, decide?: 'reject') {
   const route = decide && vaultNeed(item) === 'sign' && routed.dashboard.includes('/proposal/') ? { ...routed, dashboard: `${routed.dashboard}?decide=${decide}` } : routed;
   if (route.settingsTab) void requestSettingsTabOnLoad({ tab: route.settingsTab });
   if (inSheet.value) {
-    if (route.settingsTab || route.sidepanel === null) { void openFullDashboard(`#${route.dashboard}`); return; }
+    // A vault request's actions are hand-offs to its sheet: an open dashboard tab goes there too.
+    if (route.settingsTab || route.sidepanel === null) { void openFullDashboard(`#${route.dashboard}`, vaultNeed(item) !== null); return; }
     if (router && router.currentRoute.value.fullPath !== route.sidepanel) router.push(route.sidepanel).catch(() => undefined);
     return;
   }

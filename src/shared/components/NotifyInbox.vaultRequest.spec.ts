@@ -78,6 +78,7 @@ describe('NotifyInbox vault request actions', () => {
     hoisted.items = [request('sign')];
     const { view } = render('sidepanel');
     await view.find('[data-test="inbox-vault-reject"]').trigger('click');
-    expect(openFullDashboard).toHaveBeenCalledWith(`#${SHEET}?decide=reject`);
+    // Forced: an open dashboard tab on another page goes to the sheet too.
+    expect(openFullDashboard).toHaveBeenCalledWith(`#${SHEET}?decide=reject`, true);
   });
 });

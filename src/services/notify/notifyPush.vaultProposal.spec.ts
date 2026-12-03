@@ -178,8 +178,42 @@ describe('vault request reminders and the last signature (GV-30)', () => {
 
   it('carries no amount, address or memo in what it shows (only the two labels)', async () => {
     const h = harness(null);
+    await h.store.updateDevice({ browserEnabled: true });
     await h.handlers.showVaultReminder(reminder);
     const [row] = await h.store.getInbox();
     expect(Object.keys(row.x ?? {}).sort()).toEqual(['need', 'proposalId', 'vaultId']);
+    expect(row.title).toBe('Your signature is still needed');
+    expect(strip(row.body)).toBe('Adam is still waiting for your signature on a payment from Ops petty cash');
+    const [, options] = (h.deps.showNotification as ReturnType<typeof vi.fn>).mock.calls[0] as [string, { body: string; data: Record<string, unknown> }];
+    expect(strip(options.body)).toBe(strip(row.body));
+    expect(options.data).toEqual({ v: 1, t: 'vault_reminder', c: 'vault_proposal', w: '', e: `vault_reminder:${PROPOSAL}`, d: 'vault', x: { vaultId: VAULT, proposalId: PROPOSAL, need: 'sign' }, walletId: null, degraded: 'none' });
+  });
+
+  it('settles the bell after a vault push added its row, so an older row of a closed request leaves Needs you', async () => {
+    const h = harness(found({ kind: 'cancelled', who: 'Adam', needsMe: false }));
+    const settled: number[] = [];
+    h.deps.settleVaultRows = vi.fn(async () => { settled.push((await h.store.getInbox()).length); });
+    const handlers = createNotifyPushHandlers(h.deps);
+    await handlers.handlePush(push());
+    // Called once, after the push's own row was added.
+    expect(settled).toEqual([1]);
+  });
+
+  it('shows every reminder not switched off, one failing does not stop the next, and settles after', async () => {
+    const h = harness(null);
+    const settle = vi.fn(async () => undefined);
+    h.deps.settleVaultRows = settle;
+    let calls = 0;
+    const present = h.deps.presentToPages as ReturnType<typeof vi.fn>;
+    present.mockImplementation(async () => { calls++; if (calls === 1) throw new Error('page gone'); return true; });
+    h.deps.store = { ...h.store, addInbox: vi.fn(async (item) => { if (item.e === `vault_reminder:${'01'.repeat(16)}`) throw new Error('disk'); await h.store.addInbox(item); }) };
+    const handlers = createNotifyPushHandlers(h.deps);
+    await handlers.showVaultReminders([
+      { ...reminder, proposalId: '01'.repeat(16) },
+      { ...reminder, proposalId: '02'.repeat(16), muted: true },
+      { ...reminder, proposalId: '03'.repeat(16) },
+    ]);
+    expect((await h.store.getInbox()).map(i => i.e)).toEqual([`vault_reminder:${'03'.repeat(16)}`]);
+    expect(settle).toHaveBeenCalledTimes(1);
   });
 });
