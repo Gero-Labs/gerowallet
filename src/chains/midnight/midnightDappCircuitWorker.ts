@@ -31,7 +31,7 @@ import {
 } from './midnightDeviceProverProtocol';
 import { DappCircuitError, makeDappKeyMaterial } from './midnightDappKeyMaterial';
 import { sweepDappJobs, takeDappJob, type StagedDappJob } from './midnightDappProvingStaging';
-import { readVerifiedZkFile, type ZkirKeyMaterialProvider } from './midnightZkKeyMaterial';
+import { readVerifiedZkFile, type FetchZkFile, type ZkirKeyMaterialProvider } from './midnightZkKeyMaterial';
 import { MIDNIGHT_SRS_FILES } from './midnightZkKeys';
 import { fetchZkFile } from './midnightZkFileFetch';
 import type { ThreadedProvingUnavailable } from './midnightZkirThreads';
@@ -154,10 +154,11 @@ async function loadZkirFor(version: ZkirVersion, threaded: boolean): Promise<Dap
   return { zkir: await import('@midnight-ntwrk/zkir-v2'), threads: 1 };
 }
 
-function readPinnedSrs(k: number): Promise<Uint8Array> {
+/** The pinned, verified parameters for size k (bundled for k <= 13). The worker's `readSrs`. */
+export function readPinnedSrs(k: number, fetchFile: FetchZkFile = fetchZkFile): Promise<Uint8Array> {
   const file = MIDNIGHT_SRS_FILES[k];
   if (!file) return Promise.reject(new DappCircuitError('failed', `No pinned parameters for k=${k}`));
-  return readVerifiedZkFile(fetchZkFile, file);
+  return readVerifiedZkFile(fetchFile, file);
 }
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -171,7 +172,7 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
       sweepJobs: (maxAgeMs) => sweepDappJobs(maxAgeMs),
       takeJob: takeDappJob,
       loadZkir: loadZkirFor,
-      readSrs: readPinnedSrs,
+      readSrs: (k) => readPinnedSrs(k),
       reply: (message) => self.postMessage(message),
     });
   };

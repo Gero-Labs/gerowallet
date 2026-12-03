@@ -7,7 +7,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { env } from 'node:process';
 import { describe, expect, it, vi } from 'vitest';
+import { readPinnedSrs } from './midnightDappCircuitWorker';
 import { DappCircuitError, makeDappKeyMaterial } from './midnightDappKeyMaterial';
+import type { MidnightZkFile } from './midnightZkKeys';
 import { zkirVersionOf } from './midnightZkirVersion';
 
 const ir = new Uint8Array([1, 2, 3]);
@@ -60,7 +62,12 @@ describe('makeDappKeyMaterial', () => {
     const zkir = await import('@midnightntwrk/zkir-v3');
     const k = zkir.Zkir.deserialize(fixtureIr).getK();
     expect(k).toBe(6);
-    const km = makeDappKeyMaterial({ ir: fixtureIr, proverKey: fixtureProver, verifierKey: fixtureVerifier }, 'increment', k, vi.fn());
+    const fromAssets = async (file: MidnightZkFile) =>
+      new Uint8Array(await readFile(join(__dirname, '../../assets/midnight-zk', file.name)));
+    const readSrs = vi.fn((size: number) => readPinnedSrs(size, fromAssets));
+    const km = makeDappKeyMaterial({ ir: fixtureIr, proverKey: fixtureProver, verifierKey: fixtureVerifier }, 'increment', k, readSrs);
+    // The bundled k=6 parameters, verified against their pin.
+    await expect(km.getParams(6)).resolves.toHaveLength(192 * 2 ** 6 + 388);
     const material = await km.lookupKey('increment');
     expect(material?.ir).toBe(fixtureIr);
     expect(material?.proverKey.length).toBeGreaterThan(0);

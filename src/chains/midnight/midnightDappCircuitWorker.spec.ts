@@ -3,8 +3,11 @@
 // The per-job DApp circuit worker, with every outside effect injected: the
 // staging store, the zkir module, the parameter read and the reply channel.
 
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { handleDappRequest, type DappWorkerDeps, type DappZkir } from './midnightDappCircuitWorker';
+import { handleDappRequest, readPinnedSrs, type DappWorkerDeps, type DappZkir } from './midnightDappCircuitWorker';
+import { MIDNIGHT_SRS_FILES, type MidnightZkFile } from './midnightZkKeys';
 import type { MidnightDappProverRequest, MidnightProverReply } from './midnightDeviceProverProtocol';
 import type { StagedDappJob } from './midnightDappProvingStaging';
 
@@ -150,5 +153,47 @@ describe('handleDappRequest', () => {
     const reply = failure(replies);
     expect(reply).toEqual({ type: 'result', id: 7, ok: false, error: 'parameters unavailable', code: 'failed' });
     expect(Array.from(staged!.preimage)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('proves a small (k=6) circuit with the bundled, verified k=6 parameters', async () => {
+    const { deps, replies } = setup({ k: 6 });
+    const fetchFile = vi.fn(fromDisk);
+    deps.readSrs = vi.fn((k: number) => readPinnedSrs(k, fetchFile));
+    await handleDappRequest(prove, deps);
+    expect(replies.map((r) => r.type)).toEqual(['started', 'result']);
+    expect(replies[1]).toMatchObject({ ok: true });
+    expect(deps.readSrs).toHaveBeenCalledWith(6);
+    expect(fetchFile).toHaveBeenCalledWith(MIDNIGHT_SRS_FILES[6]);
+  });
+});
+
+const ASSETS = join(__dirname, '../../assets/midnight-zk');
+async function fromDisk(file: MidnightZkFile): Promise<Uint8Array> {
+  return new Uint8Array(await readFile(join(ASSETS, file.name)));
+}
+
+describe('readPinnedSrs', () => {
+  it('reads every bundled size k=1..13 and checks it against its pin', async () => {
+    for (let k = 1; k <= 13; k += 1) {
+      await expect(readPinnedSrs(k, fromDisk)).resolves.toHaveLength(192 * 2 ** k + 388);
+    }
+  });
+
+  it('refuses tampered bytes', async () => {
+    const tampered = async (file: MidnightZkFile) => {
+      const bytes = await fromDisk(file);
+      bytes[10] ^= 0xff;
+      return bytes;
+    };
+    await expect(readPinnedSrs(6, tampered)).rejects.toThrow(/does not match its pinned hash/);
+  });
+
+  it('has no parameters past k=15 or below k=1', async () => {
+    const fetchFile = vi.fn(fromDisk);
+    for (const k of [0, 16]) {
+      const error = await readPinnedSrs(k, fetchFile).catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: 'failed' });
+    }
+    expect(fetchFile).not.toHaveBeenCalled();
   });
 });
