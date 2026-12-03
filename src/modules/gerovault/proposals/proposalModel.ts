@@ -13,8 +13,12 @@ import { canSignIn, canSubmitIn, isClosedState, proposalState, type ProposalChai
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import { ProposalClientError, type ProposalView, type RoomUnavailable } from './proposalClient';
 
-/** A lifecycle state, or one of the two a proposal has before it can be reviewed at all. */
-export type ProposalDisplayState = ProposalState | 'receiving' | 'invalid';
+/**
+ * A lifecycle state, one of the two a proposal has before it can be reviewed at all, or `closed`: a
+ * record (GV-112) of a request that was still open when this device let it go (its vault was removed
+ * or set up again), which this device can no longer follow.
+ */
+export type ProposalDisplayState = ProposalState | 'receiving' | 'invalid' | 'closed';
 
 export type ProposalFilter = 'all' | 'needsMe' | 'closed';
 export const PROPOSAL_FILTERS: readonly ProposalFilter[] = ['all', 'needsMe', 'closed'];
@@ -128,10 +132,11 @@ export function proposalRow(view: ProposalView, context: Pick<VaultSpendContext,
     });
     if (view.status === 'incomplete' && (state === 'collecting' || state === 'ready')) state = 'receiving';
   }
-  const lifecycle = state === 'receiving' || state === 'invalid' ? undefined : state;
   // A record (GV-112) is closed whatever its state reads: its working data is gone, so nothing can be signed or sent.
   const archived = view.archived === true;
-  const closed = archived || state === 'invalid' || (lifecycle !== undefined && isClosedState(lifecycle));
+  if (archived && (state === 'collecting' || state === 'ready' || state === 'receiving')) state = 'closed';
+  const lifecycle = state === 'receiving' || state === 'invalid' || state === 'closed' ? undefined : state;
+  const closed = archived || state === 'invalid' || state === 'closed' || (lifecycle !== undefined && isClosedState(lifecycle));
   const canSign = !archived && lifecycle !== undefined && canSignIn(lifecycle) && !ownSigned;
   const canSubmit = !archived && lifecycle !== undefined && canSubmitIn(lifecycle);
   return { view, state, closed, signed, threshold: context.threshold, ownSigned, ownRejected, needsMe: canSubmit || (canSign && !ownRejected), canSign, canSubmit };

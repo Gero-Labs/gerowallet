@@ -147,21 +147,23 @@ describe('the on-chain signers (GV-112)', () => {
     expect(verifiedSigners('00', tx.id)).toEqual([]);
   });
 
-  it('writes the vault\u2019s participants who signed into `signers`, whatever the options, and nobody else', async () => {
+  it('writes the vault\u2019s participants who signed into `signers`, whatever the options, named only when asked, and nobody else', async () => {
     await ready();
     const [a, b, stranger] = [key(1), key(2), key(4)];
     const credentials = new Map([[hashOf(a), 'aa'], [hashOf(b), 'bb']]);
     const signed = new Map(entries);
     signed.set(hash(2), { ...(entries.get(hash(2)) as LedgerEntry), signers: [hashOf(a), hashOf(stranger)] });
+    // Named only when who approved is asked for: otherwise by key hash, as the chain names them.
+    expect(exportRows(history, signed, new Map(), TIP, ALL, names, k => credentials.get(k)).find(r => r.txHash === hash(2))?.signers).toEqual(['Adam']);
     const rows = exportRows(history, signed, new Map(), TIP, NONE, names, k => credentials.get(k));
     const row = rows.find(r => r.txHash === hash(2));
-    expect(row?.signers).toEqual(['Adam']);
+    expect(row?.signers).toEqual(['aa']);
     expect(rows.find(r => r.txHash === hash(1))).not.toHaveProperty('signers');
     const csv = geroCsv(rows, VAULT_ID, NONE).split('\r\n');
     const line = csv.find(l => l.startsWith(`${hash(2)}#0`)) as string;
-    expect(line.split(',')[GERO_CSV_HEADER.indexOf('signers')]).toBe('Adam');
+    expect(line.split(',')[GERO_CSV_HEADER.indexOf('signers')]).toBe('aa');
     const json = JSON.parse(geroJson(rows, { vaultId: VAULT_ID, network: 'preprod', exportedAt: 0, tipHeight: TIP }, NONE)) as { rows: { txHash: string; signers?: string[]; approvers?: string[] }[] };
-    expect(json.rows.find(r => r.txHash === hash(2))).toMatchObject({ signers: ['Adam'] });
+    expect(json.rows.find(r => r.txHash === hash(2))).toMatchObject({ signers: ['aa'] });
     expect(json.rows.find(r => r.txHash === hash(2))).not.toHaveProperty('approvers');
   });
 });

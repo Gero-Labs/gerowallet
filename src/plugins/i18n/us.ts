@@ -3334,6 +3334,7 @@ export default {
   'gerovault.proposals.state.conflict': 'Conflict',
   'gerovault.proposals.state.receiving': 'Receiving',
   'gerovault.proposals.state.invalid': 'Not verified',
+  'gerovault.proposals.state.closed': 'Closed here',
   'gerovault.proposals.sync.checking': 'Checking for new requests',
   'gerovault.proposals.sync.rateLimited': 'Sending is paced. It continues by itself in a moment.',
   'gerovault.proposals.sync.unavailable': 'Requests between devices are not switched on yet. This is what this device holds.',

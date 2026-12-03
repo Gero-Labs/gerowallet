@@ -3270,6 +3270,7 @@ export default {
   'gerovault.proposals.state.conflict': 'Conflicto',
   'gerovault.proposals.state.receiving': 'Recibiendo',
   'gerovault.proposals.state.invalid': 'No verificada',
+  'gerovault.proposals.state.closed': 'Cerrada aquí',
   'gerovault.proposals.sync.checking': 'Buscando solicitudes nuevas',
   'gerovault.proposals.sync.rateLimited': 'El envío va por partes. Continúa solo en un momento.',
   'gerovault.proposals.sync.unavailable': 'Las solicitudes entre dispositivos aún no están activadas. Esto es lo que tiene este dispositivo.',

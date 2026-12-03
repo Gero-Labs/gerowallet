@@ -101,6 +101,12 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   let generation = 0;
   /** Transactions this page found on chain for the current vault: never asked about again. */
   let found = new Set<string>();
+  /**
+   * Records (GV-112) past their validity whose transaction the chain did not hold when asked: it can
+   * never get there now, so it is not asked about again on this page (review finding: the batch grew
+   * with every record).
+   */
+  let absent = new Set<string>();
   /** One lookup at a time: a block, a push and the timer asking together make one request. */
   let lookingUp = false;
 
@@ -122,9 +128,10 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     // confirmed only while the chain still serves it.
     const recheck = rollbackRechecks(views, found, refs);
     const ids = [...new Set([
-      ...views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id)),
+      ...views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id) && !absent.has(id)),
       ...recheck,
     ])];
+    const pastValidity = new Set(views.filter(v => v.archived && v.expiresAt !== undefined && now() >= v.expiresAt * 1000).map(v => v.txId));
     if (ids.length === 0) {
       if (!confirmed.value) confirmed.value = new Set(found);
       return;
@@ -139,6 +146,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
         const cbor = served.get(id);
         if (typeof cbor === 'string' && transactionIdOf(cbor.toLowerCase()) === id) found.add(id);
         else if (recheck.has(id)) found.delete(id);
+        else if (pastValidity.has(id)) absent.add(id);
       }
       confirmed.value = new Set(found);
     } catch {
@@ -199,6 +207,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     context.value = undefined;
     confirmed.value = undefined;
     found = new Set();
+    absent = new Set();
     summaries.value = new Map();
     state.value = 'loading';
     if (walletId === undefined || !record) return;

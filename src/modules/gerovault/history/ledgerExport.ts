@@ -7,8 +7,9 @@
  *   Columns this device cannot fill yet (the fiat value at the time, its rate, the slot, the
  *   executor) are left empty: a value is never invented, and unpriced is never zero.
  * - `signers` are the vault's participants whose witness in the transaction itself verifies over its
- *   id (`verifiedSigners`): chain data, filled whatever the options. `approvers` and `proposer` are
- *   this device's record of the request (GV-112), and kept after the request's working data is gone.
+ *   id (`verifiedSigners`): chain data, so always filled, by their payment key hash; by the names
+ *   this device gives them only when the options ask for who approved. `approvers` and `proposer`
+ *   are this device's record of the request (GV-112), kept after the request's working data is gone.
  * - A transaction this device could not read is a provider-only row: its id and time, no amounts,
  *   marked. Koinly gets no row for it.
  * - Settled at 15 blocks, final at 2,160 (DECISION 13): every row carries its depth and status, and
@@ -61,7 +62,7 @@ export interface ExportRow {
   readonly memo?: string;
   readonly proposer?: string;
   readonly approvers?: readonly string[];
-  /** The vault's participants who signed the transaction on chain, named. Absent: none known. */
+  /** The vault's participants who signed the transaction on chain: named, or by key hash without approvers. Absent: none known. */
   readonly signers?: readonly string[];
 }
 
@@ -99,7 +100,8 @@ export function exportRows(
     const hash = item.txHash.toLowerCase();
     const entry = entries.get(hash);
     const proposal = proposals.get(hash);
-    const signers = [...new Set((entry?.signers ?? []).map(participantOf).filter((c): c is string => c !== undefined))].map(ownerName);
+    // Names are this device's: written only when asked for, as for the approvers; the key hashes are the chain's.
+    const signers = [...new Set((entry?.signers ?? []).map(participantOf).filter((c): c is string => c !== undefined))].map(c => (options.approvers ? ownerName(c) : c));
     const extra = {
       ...(options.memos && proposal?.memo ? { memo: proposal.memo } : {}),
       ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposal.proposer ? { proposer: ownerName(proposal.proposer) } : {}) } : {}),

@@ -554,8 +554,27 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
    */
   async function retire(p: StoredProposal, fallback: RequestClosedAs): Promise<void> {
     const record = recordOf(p, closedAsOf(p, fallback));
-    if (record) await records.setRecord(record);
+    if (record) await records.setRecord(mergedRecord(await records.record(p.vaultId, p.proposalId), record));
     await records.removeProposal(p.vaultId, p.proposalId);
+  }
+
+  /**
+   * A record already kept wins (review finding): it is never replaced by another transaction under
+   * the same id, and for the same one only what it lacks is added (a signer, a reject, a cancel or a
+   * submit it did not have), with its own times kept.
+   */
+  function mergedRecord(kept: RequestRecord | undefined, next: RequestRecord): RequestRecord {
+    if (!kept) return next;
+    if (kept.txId !== next.txId || kept.proposer.credential !== next.proposer.credential) return kept;
+    const added = <T extends { readonly credential: string }>(a: readonly T[], b: readonly T[]): T[] => [...a, ...b.filter(x => !a.some(y => y.credential === x.credential))];
+    return {
+      ...kept,
+      proposedHere: kept.proposedHere || next.proposedHere,
+      signers: added(kept.signers, next.signers),
+      rejects: added(kept.rejects, next.rejects),
+      ...(kept.cancelled ?? next.cancelled ? { cancelled: kept.cancelled ?? next.cancelled } : {}),
+      ...(kept.submitted ?? next.submitted ? { submitted: kept.submitted ?? next.submitted } : {}),
+    };
   }
 
   async function storedBundle(p: Pick<StoredProposal, 'vaultId' | 'proposalId'>): Promise<UnsignedTxBundle> {
@@ -632,6 +651,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const accept = () => { p.nonces.push(nonce); };
 
     if (frame.type === 'freeze') {
+      // A proposal id this device holds a record of is closed for good (GV-112): its freeze, replayed
+      // from the room's log or posted again by a device, never opens it again or shadows the record.
+      // Nothing is kept for it: the draft stays unsaved.
+      if (!p.freeze && !p.conflict && !p.invalid && await records.record(p.vaultId, p.proposalId)) return { code: 'REPLAY', detail: 'recorded' };
       // One freeze per proposal id: a second, different one refuses both.
       if (p.freeze || p.conflict || p.invalid) {
         accept();
@@ -978,7 +1001,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   /** The vault's records whose proposal this device no longer holds, newest first. */
   async function recordViews(vaultId: string, live: readonly StoredProposal[]): Promise<ProposalView[]> {
-    const held = new Set(live.map(p => p.proposalId));
+    // A frame held without its freeze (a late sign for a retired id) is no proposal yet: it hides nothing.
+    const held = new Set(live.filter(shown).map(p => p.proposalId));
     return (await records.records(vaultId)).filter(r => !held.has(r.proposalId)).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(recordView);
   }
 
@@ -1384,6 +1408,12 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         if (unsent > 0) return fail('UNSENT', { proposals: unsent });
         cancelled = owed;
       }
+    }
+    // The owner's choice to keep the records is on the room before anything is removed: a worker
+    // stopped from here on still keeps them (review finding). A vault held again clears it (`resolve`).
+    if (keepRecords) {
+      const room = await records.room(vaultId);
+      if (room && !room.keepRecords) await records.setRoom({ ...room, keepRecords: true });
     }
     // The tombstone first, so no sync joins the room again while it is being left.
     await deps.vaults.remove(walletId, vaultId);

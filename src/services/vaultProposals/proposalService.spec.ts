@@ -1187,12 +1187,16 @@ describe('a closed request keeps its record (GV-112)', () => {
     clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
     await dana.service.syncAll();
     // The record was written and the worker stopped before the working data went.
+    const first = stored(dana, proposalId);
     dana.kv.map.set(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`, working);
     const listing = await dana.service.list(ids(dana, two));
     expect(listing.proposals.map(p => p.proposalId)).toEqual([proposalId]);
     expect(listing.records).toEqual([]);
+    clock += 60_000;
     await dana.service.syncAll();
     expect((await dana.service.list(ids(dana, two))).records.map(r => r.proposalId)).toEqual([proposalId]);
+    // The record kept wins: written again, nothing of it changes.
+    expect(stored(dana, proposalId)).toEqual(first);
   });
 
   it('removes the records with the vault, unless the owner keeps them', async () => {
@@ -1232,6 +1236,47 @@ describe('a closed request keeps its record (GV-112)', () => {
     expect(stored(dana, open.proposalId)).toMatchObject({ closedAs: 'cancelled', memo: 'Still open' });
     // Sent, its validity not passed yet: how it stood when the vault was removed. The chain says the rest.
     expect(stored(dana, proposalId)).toMatchObject({ closedAs: 'vault_removed', submitted: { here: false } });
+  });
+
+  it('never lets the room\u2019s old frames open a recorded request again, or hide or overwrite its record (review finding)', async () => {
+    const { adam, dana, proposalId, expiresAt } = await confirmedRequest();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    const kept = stored(dana, proposalId);
+    const record = dana.records.get(two.id) as VaultRecord;
+    // Removed with the records kept, then added back: the room is read again from the start, and
+    // gero-sync still serves the request's freeze, chunk and signatures.
+    await dana.service.leave({ ...ids(dana, two), keepRecords: true });
+    dana.records.set(two.id, record);
+    const listing = await dana.service.sync(ids(dana, two));
+    expect(rooms.rooms.get(roomIdOf(two))?.items.some(i => i.proposalId === proposalId && i.kind === 'freeze')).toBe(true);
+    expect(listing.proposals).toEqual([]);
+    expect(listing.records.map(r => r.proposalId)).toEqual([proposalId]);
+    // A late frame alone (Adam's device signs it again) hides nothing either.
+    rooms.inject(roomIdOf(two), frameBy(two, adam.device, proposalId, origin => cancelFrameOf(origin, fixedRandom('late cancel'))));
+    expect((await dana.service.sync(ids(dana, two))).records.map(r => r.proposalId)).toEqual([proposalId]);
+    clock += PROPOSAL_RETENTION_MS * 2;
+    await dana.service.syncAll();
+    expect(stored(dana, proposalId)).toEqual(kept);
+  });
+
+  it('keeps the records when the worker stops part way through a removal that kept them (review finding)', async () => {
+    const { dana, expiresAt } = await confirmedRequest();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    // The device's wallet list cannot be read right after the vault was removed: the leave stops there.
+    let failing = false;
+    const walletIds = async () => {
+      if (failing) throw new Error('wallets unreadable');
+      return [dana.walletId];
+    };
+    const again = await makeDevice(rooms, now, two, 1, two.devices[1], { deps: { vaults: { walletIds, list: async id => (id === dana.walletId ? [...dana.records.values()] : []), get: async (id, v) => (id === dana.walletId ? dana.records.get(v) : undefined), update: async () => undefined, remove: async (_id, v) => { dana.records.delete(v); failing = true; } } } });
+    for (const [k, v] of dana.kv.map) again.kv.map.set(k, v);
+    again.records.clear();
+    await expect(again.service.leave({ ...ids(again, two), keepRecords: true })).rejects.toThrow();
+    failing = false;
+    await again.service.syncAll();
+    expect([...again.kv.map.keys()].filter(k => k.startsWith(RECORD_PREFIX))).toHaveLength(1);
   });
 
   it('drops the records of a vault no wallet of the device holds any more', async () => {

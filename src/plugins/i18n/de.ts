@@ -3591,6 +3591,7 @@ export default {
   'gerovault.proposals.state.conflict': 'Konflikt',
   'gerovault.proposals.state.receiving': 'Empfang',
   'gerovault.proposals.state.invalid': 'Nicht geprüft',
+  'gerovault.proposals.state.closed': 'Hier geschlossen',
   'gerovault.proposals.sync.checking': 'Suche nach neuen Anfragen',
   'gerovault.proposals.sync.rateLimited': 'Das Senden wird gedrosselt. Es geht gleich von selbst weiter.',
   'gerovault.proposals.sync.unavailable': 'Anfragen zwischen Geräten sind noch nicht eingeschaltet. Dies ist der Stand auf diesem Gerät.',
