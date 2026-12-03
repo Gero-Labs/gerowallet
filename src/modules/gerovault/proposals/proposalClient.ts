@@ -10,11 +10,11 @@ import { inject, type InjectionKey } from 'vue';
 import { Messaging } from '@/chrome/messaging';
 import type { VaultProposalMessage } from '@/chrome/vaultProposalMessages';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import type { LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
+import type { ActivityEntryView, LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
 
-export type { LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
+export type { ActivityEntryView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
 
 /**
  * A background code (`ProposalErrorCode`), a code of the wallet's signing flow (`wrong-password`,
@@ -70,6 +70,10 @@ export interface ProposalClient {
    * tombstone kept. Its request records go too unless `keepRecords` (GV-112).
    */
   leave(walletId: number, vaultId: string, keepRecords?: boolean): Promise<LeaveResult>;
+  /** The vault's activity log (GV-113). */
+  activity(walletId: number, vaultId: string): Promise<{ readonly entries: readonly ActivityEntryView[] }>;
+  /** The activity log as a file to save (`gero-vault-activity/v1`); memos only when asked. */
+  exportActivity(walletId: number, vaultId: string, memos: boolean): Promise<{ readonly text: string }>;
 }
 
 export function createProposalClient(send: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request)): ProposalClient {
@@ -100,6 +104,8 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     markSubmitted: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_SUBMITTED', { walletId, vaultId, proposalId }),
     announceDRepKey: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ANNOUNCE_DREP_KEY', { walletId, vaultId }),
     leave: (walletId, vaultId, keepRecords) => call('GEROVAULT_PROPOSAL_LEAVE', { walletId, vaultId, ...(keepRecords ? { keepRecords: true } : {}) }),
+    activity: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ACTIVITY', { walletId, vaultId }),
+    exportActivity: (walletId, vaultId, memos) => call('GEROVAULT_PROPOSAL_EXPORT_ACTIVITY', { walletId, vaultId, memos }),
   };
 }
 

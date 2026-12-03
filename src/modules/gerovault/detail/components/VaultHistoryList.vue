@@ -47,6 +47,7 @@
             @click="filter = f"
           >{{ $t(`gerovault.history.filter.${f}`) }}</button>
         </div>
+        <GButton tier="tertiary" compact data-test="vault-history-activity" @click="$emit('activity')">{{ $t('gerovault.activity.open') }}</GButton>
         <GButton tier="secondary" compact data-test="vault-history-export" @click="$emit('export')">{{ $t('gerovault.export.open') }}</GButton>
       </div>
     </div>
@@ -353,7 +354,7 @@ const props = withDefaults(defineProps<{
   detailsVisible: false,
   now: () => Date.now(),
 });
-defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void; (e: 'export'): void }>();
+defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void; (e: 'export'): void; (e: 'activity'): void }>();
 
 const { t, tc } = useTranslation();
 const panelId = useId();

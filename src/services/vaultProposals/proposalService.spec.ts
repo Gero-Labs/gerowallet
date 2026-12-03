@@ -26,6 +26,8 @@ import {
   signFrameOf,
   submittedFrameOf,
   wrapRecipientsOf,
+  verifyActivityExport,
+  type ActivityExport,
   type Frame,
   type FrameOrigin,
   type UnsignedFrame,
@@ -33,7 +35,7 @@ import {
 import { fixedBytes, fixedRandom, roomDevice, testRoom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
 import { NAMES, RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
-import { BUNDLE_PREFIX, CHUNK_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
+import { BUNDLE_PREFIX, CHUNK_PREFIX, EVIDENCE_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
 import type { RoomTransport } from './proposalApi';
 import { MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPOSAL_RETENTION_MS, ProposalServiceError, type ProposalDetail } from './proposalService';
 import { historyProposalsOf } from '@/modules/gerovault/history/useHistoryProposals';
@@ -1439,5 +1441,83 @@ describe('a proposer device (GV-111)', () => {
     expect(record.proposer).toEqual({ deviceId: prop.proposers[0].binding.deviceId, role: 'proposer', label: 'Proposer 9' });
     expect((await dana.service.list(pids(dana))).records[0]).toMatchObject({ preparedBy: { label: 'Proposer 9', standing: 'bound' } });
     expect(historyProposalsOf((await dana.service.list(pids(dana))))).toEqual(new Map([[made.txId, expect.objectContaining({ preparedBy: { label: 'Proposer 9', standing: 'bound' } })]]));
+  });
+});
+
+describe('the activity log (GV-113)', () => {
+  /** Adam proposes with his signature, Dana signs, Adam submits. */
+  async function confirmed(): Promise<{ adam: HarnessDevice; dana: HarnessDevice; proposalId: string; expiresAt: number }> {
+    const [adam, dana] = await devices(two);
+    const { proposalId, expiresAt } = await proposeBy(adam, two, spend2, 'Q4 payroll');
+    await dana.service.sync(ids(dana, two));
+    await signIn(dana, two, proposalId);
+    await adam.service.sync(ids(adam, two));
+    await adam.service.markSubmitted({ ...ids(adam, two), proposalId });
+    await dana.service.sync(ids(dana, two));
+    return { adam, dana, proposalId, expiresAt: expiresAt as number };
+  }
+  const [adamDevice, danaDevice] = [0, 1];
+
+  it('lists who proposed, signed and submitted, from which device, each backed by the signed frame it came in', async () => {
+    const { dana, proposalId } = await confirmed();
+    const { entries } = await dana.service.activity(ids(dana, two));
+    expect(entries.map(e => [e.kind, e.credential ?? '', e.device?.deviceId ?? '', e.via ?? '', e.proof])).toEqual([
+      ['proposed', two.people[0].credential, two.devices[adamDevice].binding.deviceId, '', 'signed'],
+      ['signed', two.people[0].credential, two.devices[adamDevice].binding.deviceId, 'room', 'signed'],
+      ['signed', two.people[1].credential, two.devices[danaDevice].binding.deviceId, 'own', 'signed'],
+      ['submitted', '', two.devices[adamDevice].binding.deviceId, '', 'signed'],
+    ]);
+    expect(entries.every(e => e.proposalId === proposalId && e.memo === 'Q4 payroll' && e.txId === spend2.bundle.txId)).toBe(true);
+    expect(entries[0].device).toMatchObject({ label: two.devices[adamDevice].binding.label, removed: false });
+  });
+
+  it('keeps the proof after the request\u2019s working data is gone, and drops it with the vault unless kept', async () => {
+    const { dana, expiresAt } = await confirmed();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    expect((await dana.service.activity(ids(dana, two))).entries.map(e => e.proof)).toEqual(['signed', 'signed', 'signed', 'signed']);
+    await dana.service.leave(ids(dana, two));
+    expect([...dana.kv.map.keys()].filter(k => k.startsWith(EVIDENCE_PREFIX))).toEqual([]);
+  });
+
+  it('shows a signature imported by file as by file, its device unknown, never as device-signed', async () => {
+    const [adam] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await adam.service.addWitness({ ...ids(adam, two), proposalId, witnessFile: signingFileText(witnessBy(two, 1, spend2.bundle)) });
+    const filed = (await adam.service.activity(ids(adam, two))).entries.find(e => e.kind === 'signed' && e.credential === two.people[1].credential);
+    expect(filed).toMatchObject({ via: 'file', proof: 'file' });
+    expect(filed).not.toHaveProperty('device');
+  });
+
+  it('exports a log that verifies offline against the manifest inside it, memos only when asked', async () => {
+    const { dana } = await confirmed();
+    const { text } = await dana.service.exportActivity({ ...ids(dana, two), memos: false });
+    expect(text).not.toContain('Q4 payroll');
+    expect(await verifyActivityExport(text)).toMatchObject({ manifestOk: true, ok: true, unproven: 0 });
+    expect((await verifyActivityExport(text)).frames).toHaveLength(4);
+    expect((await dana.service.exportActivity({ ...ids(dana, two), memos: true })).text).toContain('Q4 payroll');
+    expect(await code(dana.service.exportActivity({ ...ids(dana, two), memos: 'yes' }))).toBe('INVALID_INPUT');
+  });
+
+  it('names what is wrong with an export: an altered frame, a frame of an unbound device, an act that is not the frame\u2019s', async () => {
+    const { dana, proposalId } = await confirmed();
+    const file = JSON.parse((await dana.service.exportActivity(ids(dana, two))).text) as ActivityExport;
+    const verdicts = async (f: ActivityExport) => (await verifyActivityExport(JSON.stringify(f))).frames.map(x => x.verdict);
+    const withEntry = (i: number, change: (e: ActivityExport['requests'][number]['entries'][number]) => object): ActivityExport =>
+      ({ ...file, requests: [{ ...file.requests[0], entries: file.requests[0].entries.map((e, k) => (k === i ? { ...e, ...change(e) } : e)) }] });
+    // One byte of the signature flipped.
+    const flipped = (hex: string) => `${hex.slice(0, -2)}${hex.slice(-2) === '00' ? '01' : '00'}`;
+    expect((await verdicts(withEntry(1, e => ({ frame: flipped(e.frame as string) }))))[1]).toBe('bad_signature');
+    // A frame for this vault and proposal, signed by a device no manifest of the vault names.
+    const stranger = await roomDevice(77, two.id, two.people[0]);
+    const forged = frameBy(two, stranger, proposalId, origin => cancelFrameOf(origin, fixedRandom('stranger cancel')));
+    expect((await verdicts(withEntry(3, () => ({ kind: 'cancelled', deviceId: bytesToHex(stranger.deviceId), frame: bytesToHex(encodeFrame(forged.signed)) }))))[3]).toBe('unknown_device');
+    // The frame of a signature claimed as a rejection, and two entries' frames swapped.
+    expect((await verdicts(withEntry(1, () => ({ kind: 'rejected' }))))[1]).toBe('mismatch');
+    const swapped: ActivityExport = { ...file, requests: [{ ...file.requests[0], entries: [file.requests[0].entries[1], file.requests[0].entries[0], ...file.requests[0].entries.slice(2)].map((e, i) => ({ ...e, frame: file.requests[0].entries[i].frame })) }] };
+    expect((await verdicts(swapped)).slice(0, 2)).toEqual(['mismatch', 'mismatch']);
+    // Not an export, or a manifest of another vault: refused whole.
+    expect(await verifyActivityExport('{}')).toMatchObject({ manifestOk: false, ok: false });
+    expect(await verifyActivityExport(JSON.stringify({ ...file, vaultId: 'ab'.repeat(32) }))).toMatchObject({ manifestOk: false });
   });
 });
