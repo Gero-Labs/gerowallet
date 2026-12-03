@@ -488,6 +488,35 @@ describe('preflightDappProving', () => {
   });
 });
 
+describe('runDappProvingProve consent on a parked retry', () => {
+  it('a consent revoked while parked stops the retry from reaching zkPaaS', async () => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u1', 'preimage', bytes('pre'));
+    const { deps, built } = fakeDeps({ prove: async () => { throw new Error('network error contacting proof server /prove'); } });
+    // The request starts on the local server with a zkPaaS grant on record.
+    const live = { ...ctx, provingConsent: ZKPAAS_CONSENT as unknown, tabId: 5 };
+    deps.park = new ProvingPark({
+      preflight: async () => true,
+      // While the prompt is up the user revokes the grant and switches to zkPaaS.
+      prompt: async () => {
+        live.provingConsent = null;
+        live.proofServer = { ...localPref, mode: 'zkpaas', zkpaasApiKey: 'KEY' };
+        return 'retry';
+      },
+      isUnreachable: () => true,
+      now: Date.now,
+    });
+
+    const err = await runDappProvingProve(store, deps, live, { uploadId: 'u1', keyLocation: 'midnight/x' }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(DappProvingUnavailableError);
+    expect((err as Error).message).toMatch(/Arkhia/);
+    // Only the first (local) attempt built a prover: nothing was sent to Arkhia.
+    expect(built.map((b) => b.url)).toEqual(['http://localhost:6300']);
+  });
+});
+
 describe('runDappProvingProve park gating (canPrompt)', () => {
   it('fails at once without prompting when the tab has no visible side panel', async () => {
     const { ProvingPark } = await import('./midnightProvingPark');

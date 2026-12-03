@@ -8810,9 +8810,10 @@ async function handleMidnightDappProving(
           sdkNetworkId: midnightSdkNetworkId(wallet.network),
           // The payload codec follows the chain's ledger.
           ledger: await resolveMidnightLedger(wallet.network),
-          // Read when each attempt resolves its target, so a parked retry follows a changed choice.
+          // Both read when each attempt resolves its target, so a parked retry follows a changed
+          // choice and never uses a remote-prover grant the user has since revoked.
           get proofServer() { return midnightStore.proofServer; },
-          provingConsent: midnightStore.shieldedProvingConsent,
+          get provingConsent() { return midnightStore.shieldedProvingConsent; },
           tabId: request.send?.tab?.id,
         },
         request.data,

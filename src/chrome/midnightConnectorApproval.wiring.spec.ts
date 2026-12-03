@@ -255,6 +255,9 @@ describe('DApp proofs can use the browser prover', () => {
     expect(body).toContain('checkHealth: checkDappProvingHealth');
     // The preference is read when each attempt resolves, so a parked retry sees a change.
     expect(body).toContain('get proofServer() { return midnightStore.proofServer; }');
+    // The consent decision must follow the same live read, or a retry after a revoke uses the old grant.
+    expect(body).toContain('get provingConsent() { return midnightStore.shieldedProvingConsent; }');
+    expect(body).not.toContain('provingConsent: midnightStore.shieldedProvingConsent,');
   });
 
   it('the park retries a browser prover that timed out or stopped', () => {

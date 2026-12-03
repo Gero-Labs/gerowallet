@@ -7673,7 +7673,7 @@ export default {
   'midnight.connector.parkedNotificationMessage': 'Öffne die GeroWallet-Seitenleiste, um die Anfrage zu prüfen.',
   'midnight.connector.provingServerBodyLocal': '{domain} hat deine Wallet gebeten, eine Transaktion zu beweisen, aber dein lokaler Proof-Server unter {url} hat nicht geantwortet.',
   'midnight.connector.provingServerBodyZkpaas': '{domain} hat deine Wallet gebeten, eine Transaktion zu beweisen, aber Arkhia zkPaaS hat nicht geantwortet. Prüfe API-Schlüssel und Endpunkt in den Proof-Server-Einstellungen.',
-  'midnight.connector.provingServerBodyBrowser': 'GeroWallet konnte diesen Beweis nicht im Browser abschließen ({detail}). Versuchen Sie es erneut oder starten Sie einen lokalen Proof-Server.',
+  'midnight.connector.provingServerBodyBrowser': 'GeroWallet konnte diesen Beweis nicht im Browser abschließen ({detail}). Versuche es erneut oder starte einen lokalen Proof-Server.',
   'midnight.connector.provingServerStillDown': 'Weiterhin keine Antwort von {url}.',
   'midnight.connector.provingServerHint': 'Starte einen lokalen Proof-Server oder wähle in den Proof-Server-Einstellungen eine andere Option und versuche es dann erneut.',
   'midnight.connector.provingServerRetry': 'Erneut versuchen',
