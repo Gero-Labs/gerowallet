@@ -48,6 +48,8 @@ export interface PushDetails {
   proposalId?: string;
   /** The vault tab such a push opens instead of a proposal (`governance` for a co-owner's DRep key). */
   vaultTab?: string;
+  /** What that vault request asks of this owner, `sign` or `submit` (the worker's own reading, never the push's): the bell's inline actions. */
+  need?: string;
 }
 
 export interface PushPayload {

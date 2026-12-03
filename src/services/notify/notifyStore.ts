@@ -122,6 +122,9 @@ export interface NotifyInboxItem {
 }
 
 export const INBOX_MAX = 50;
+/** The bell rows of vault requests: a `vault_proposal` push, and this device's own reminder (GV-30). */
+const VAULT_PROPOSAL_ROW = 'vault_proposal';
+const VAULT_REMINDER_ROW = 'vault_reminder';
 export const SEEN_MAX = 200;
 export const SEEN_TTL_MS = 48 * 3_600_000;
 
@@ -177,6 +180,14 @@ export interface NotifyStore {
   /** Mark one row (`e`) or every row (null) read. */
   markInboxRead(e: string | null, now: number): Promise<void>;
   clearInbox(): Promise<void>;
+  /**
+   * Vault request rows (GV-30) whose request no longer asks anything of this owner leave "Needs
+   * you": a push row moves to Activity, a reminder row goes (also once its request asks for a send
+   * rather than this owner's signature). `open` names the requests that still
+   * do (`vaultId:proposalId` -> `sign` | `submit`), read under the inbox's own lock so a row added
+   * meanwhile is never judged on an older answer; null (could not be read) changes nothing.
+   */
+  settleVaultRows(open: () => Promise<ReadonlyMap<string, string> | null>): Promise<void>;
   /** The offer to turn notifications on (notifyIntro.ts): a complete state, never missing a field. */
   getIntro(): Promise<NotifyIntroState>;
   /** Merge: `offered` entries are added to, never replaced. */
@@ -277,6 +288,35 @@ export function createNotifyStore(storage: NotifyStorage = privateNotifyStorage,
       await write(KEYS.inbox, all.map((i) => ((e === null || i.e === e) && i.readAt === null ? { ...i, readAt: now } : i)));
     }),
     clearInbox: () => serial(KEYS.inbox, () => write(KEYS.inbox, null)),
+    settleVaultRows: (open) => serial(KEYS.inbox, async () => {
+      const all = await getInbox();
+      const request = (i: NotifyInboxItem): string | null => {
+        const vaultId = i.x?.['vaultId'];
+        const proposalId = i.x?.['proposalId'];
+        return i.d === 'vault' && (i.t === VAULT_PROPOSAL_ROW || i.t === VAULT_REMINDER_ROW) && typeof vaultId === 'string' && typeof proposalId === 'string' ? `${vaultId}:${proposalId}` : null;
+      };
+      if (!all.some((i) => i.needsYou && request(i) !== null)) return;
+      const still = await open();
+      if (!still) return;
+      let changed = false;
+      const next: NotifyInboxItem[] = [];
+      for (const i of all) {
+        const key = request(i);
+        if (!i.needsYou || key === null) { next.push(i); continue; }
+        const need = still.get(key);
+        // A reminder asks for a signature only: once the request asks for none, it goes.
+        if (need !== undefined && (i.t !== VAULT_REMINDER_ROW || need === 'sign')) {
+          // The same request, asking something else now (enough signatures: send it).
+          if (i.x?.['need'] !== undefined && i.x['need'] !== need) { next.push({ ...i, x: { ...i.x, need } }); changed = true; } else next.push(i);
+          continue;
+        }
+        changed = true;
+        if (i.t === VAULT_REMINDER_ROW) continue;
+        const { need: _need, ...x } = i.x ?? {};
+        next.push({ ...i, needsYou: false, x });
+      }
+      if (changed) await write(KEYS.inbox, next);
+    }),
     getIntro: async () => readIntroState(await read(KEYS.intro, undefined as unknown, (v): v is unknown => true)),
     updateIntro: (patch) => serial(KEYS.intro, async () => {
       const current = readIntroState(await read(KEYS.intro, undefined as unknown, (v): v is unknown => true));

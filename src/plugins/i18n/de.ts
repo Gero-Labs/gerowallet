@@ -3347,6 +3347,8 @@ export default {
   'gerovault.settings.notify.sent.hint': 'Ein Miteigentümer meldet, dass eine Anfrage gesendet wurde',
   'gerovault.settings.notify.governance.title': 'Governance',
   'gerovault.settings.notify.governance.hint': 'Ein Miteigentümer teilt seinen DRep-Schlüssel',
+  'gerovault.settings.notify.reminders.title': 'Erinnerungen',
+  'gerovault.settings.notify.reminders.hint': 'Eine Anfrage wartet noch auf Ihre Signatur: einmal am Tag und noch einmal 2 Stunden bevor sie abläuft. Angezeigt von diesem Browser, solange er geöffnet ist',
   'gerovault.settings.notify.failed': 'Diese Änderung konnte nicht gespeichert werden. Versuchen Sie es erneut.',
   'gerovault.settings.settle.title': 'Wann eine Zahlung zählt',
   'gerovault.settings.settle.received': 'Empfangen',

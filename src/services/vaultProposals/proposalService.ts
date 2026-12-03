@@ -76,6 +76,7 @@ import type { InviteKv } from '@/services/vaultInvites/inviteRecords';
 import { ProposalApiError, type ProposalApi, type RoomItem } from './proposalApi';
 import { bundleExpiresAt, readProposalBundle, readProposalWitness } from './proposalChecks';
 import { createProposalRecords, type HeldFrame, type PendingEvent, type StoredProposal, type StoredRoom } from './proposalRecords';
+import { createReminderRecords, reminderDue, type ReminderKind } from './proposalReminders';
 
 /**
  * Why a vault has no room on this device (it keeps the signing-file path):
@@ -257,6 +258,35 @@ export interface ProposalPushLookup {
   readonly who: string;
   /** This device's owner has not signed a proposal that still collects signatures. */
   readonly needsMe: boolean;
+  /** What is asked of this device's owner (`needsMe`): their signature, or a send now that enough owners signed. */
+  readonly need?: OwnerNeed;
+  /** A `signed` event after which this owner's signature is the last one the vault needs. */
+  readonly completes?: boolean;
+}
+
+/** What an open request asks of this device's owner: a signature, or (enough owners signed) a send. */
+export type OwnerNeed = 'sign' | 'submit';
+
+/** An open request that asks something of this device's owner (`ProposalService.waiting`). */
+export interface WaitingProposal {
+  readonly vaultId: string;
+  readonly proposalId: string;
+  readonly need: OwnerNeed;
+}
+
+/** A reminder due for a request still waiting for this device's owner's signature (`ProposalService.reminders`). */
+export interface ProposalReminder {
+  readonly kind: ReminderKind;
+  /** This owner switched reminders off for the vault: nothing is shown (the slot is marked all the same). */
+  readonly muted?: boolean;
+  readonly vaultId: string;
+  readonly proposalId: string;
+  /** The vault's local name, or empty. */
+  readonly vault: string;
+  /** The label of the owner who proposed (a claim), or empty. */
+  readonly who: string;
+  /** Unix seconds. */
+  readonly expiresAt: number;
 }
 
 export interface ProposalService {
@@ -285,6 +315,19 @@ export interface ProposalService {
   syncAll(): Promise<void>;
   /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
   forPush(roomId: string, seq: number): Promise<ProposalPushLookup | null>;
+  /**
+   * The open requests that ask something of this device's owner, from what this device holds (no
+   * pull). Not serialised with the other operations: a read during a pull may miss its last item,
+   * and the next call sees it. Never throws: null when the vaults or the records cannot be read
+   * (not "nothing waits", which would clear every "Needs you" row).
+   */
+  waiting(): Promise<WaitingProposal[] | null>;
+  /**
+   * The reminders due now (`proposalReminders.ts`), each marked told before it is returned, so it
+   * is never given twice. When one is due the rooms are read first, so a signature made on another
+   * device of this owner stops it. Never throws.
+   */
+  reminders(): Promise<ProposalReminder[]>;
 }
 
 interface Target {
@@ -352,6 +395,7 @@ function apiCode(error: unknown): string {
 
 export function createProposalService(deps: ProposalServiceDeps): ProposalService {
   const records = createProposalRecords(deps.kv);
+  const reminderRecords = createReminderRecords(deps.kv);
   const log = deps.log ?? (() => undefined);
   const now = deps.now;
 
@@ -1290,6 +1334,96 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
   }
 
+  /** The vault's owners whose valid witness this device holds for `p`. */
+  function signedOwners(t: Target, p: StoredProposal): Set<string> {
+    return new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
+  }
+
+  /**
+   * What an open request asks of this device's owner: `submit` once enough owners signed (any
+   * owner can send it), `sign` while this owner has neither signed nor rejected it, else nothing.
+   * A request that is incomplete, refused, cancelled, said to be sent, given up, rebuilt here or
+   * past its expiry asks nothing.
+   */
+  function needOf(t: Target, p: StoredProposal): OwnerNeed | null {
+    if (!p.freeze || !p.complete || p.conflict || p.invalid || p.cancelled || p.submitted || p.uploadFailed) return null;
+    if (p.expiresAt === undefined || now() >= p.expiresAt * 1000) return null;
+    const me = t.binding.credential as string;
+    if (!t.context.owners.includes(me)) return null;
+    if (signedOwners(t, p).size >= t.context.threshold) return 'submit';
+    if (p.rebuiltAs !== undefined || p.witnesses.some(w => w.credential === me) || p.rejects.some(r => r.credential === me)) return null;
+    return 'sign';
+  }
+
+  async function waitingRequests(): Promise<WaitingProposal[] | null> {
+    try {
+      const { targets } = await holdings();
+      const out: WaitingProposal[] = [];
+      for (const t of targets) {
+        for (const p of await records.proposals(t.record.vaultId)) {
+          const need = needOf(t, p);
+          if (need) out.push({ vaultId: p.vaultId, proposalId: p.proposalId, need });
+        }
+      }
+      return out;
+    } catch (error) {
+      log(`vault requests waiting: ${apiCode(error)}`);
+      return null;
+    }
+  }
+
+  interface DueReminder {
+    readonly t: Target;
+    readonly p: StoredProposal;
+    readonly kind: ReminderKind;
+    readonly slots: readonly string[];
+  }
+
+  async function dueReminders(): Promise<DueReminder[]> {
+    const { targets } = await holdings();
+    const out: DueReminder[] = [];
+    for (const t of targets) {
+      for (const p of await records.proposals(t.record.vaultId)) {
+        if (needOf(t, p) !== 'sign' || p.expiresAt === undefined) continue;
+        const due = reminderDue(p.firstSeenAt, p.expiresAt, now(), await reminderRecords.told(p.vaultId, p.proposalId));
+        if (due) out.push({ t, p, ...due });
+      }
+    }
+    return out;
+  }
+
+  async function reminders(): Promise<ProposalReminder[]> {
+    try {
+      // Records of requests this device no longer holds go first.
+      const keep = new Set<string>();
+      for (const room of await records.rooms()) {
+        for (const p of await records.proposals(room.vaultId)) keep.add(`${p.vaultId}:${p.proposalId}`);
+      }
+      await reminderRecords.prune(keep);
+      if ((await dueReminders()).length === 0) return [];
+      // Something is due: read the rooms first, so a signature, a rejection or a cancel that
+      // reached gero-sync since the last pull stops the reminder.
+      await syncAll();
+      const out: ProposalReminder[] = [];
+      for (const { t, p, kind, slots } of await dueReminders()) {
+        await reminderRecords.mark(p.vaultId, p.proposalId, slots);
+        out.push({
+          ...(t.record.notifications?.reminders === false ? { muted: true } : {}),
+          kind,
+          vaultId: p.vaultId,
+          proposalId: p.proposalId,
+          vault: t.record.name ?? '',
+          who: t.context.participants.find(x => x.credential === p.freeze?.proposerCredential)?.label ?? '',
+          expiresAt: p.expiresAt as number,
+        });
+      }
+      return out;
+    } catch (error) {
+      log(`vault reminders: ${apiCode(error)}`);
+      return [];
+    }
+  }
+
   const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 5, submitted: 4, sign: 3, reject: 2, cancel: 1, announce: 0, chunk: 0 };
 
   async function forPush(roomId: string, _seq: number): Promise<ProposalPushLookup | null> {
@@ -1329,9 +1463,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
       const p = await records.proposal(t.room.vaultId, event.proposalId);
       if (!p || !shown(p)) return null;
-      const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
+      const owners = signedOwners(t, p);
       const ready = owners.size >= t.context.threshold;
-      const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
+      // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
+      const need = event.type === 'submitted' ? null : needOf(t, p);
       const kind: ProposalPushLookup['kind'] = event.type === 'freeze' ? 'proposed'
         : event.type === 'sign' ? (ready ? 'ready' : 'signed')
           : event.type === 'submitted' ? 'submitted'
@@ -1344,8 +1479,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         proposalId: p.proposalId,
         vault: t.record.name ?? '',
         who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
-        // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
-        needsMe: open && event.type !== 'submitted' && !p.submitted && (ready || !owners.has(t.binding.credential as string)),
+        needsMe: need !== null,
+        ...(need ? { need } : {}),
+        ...(event.type === 'sign' && need === 'sign' && owners.size === t.context.threshold - 1 ? { completes: true } : {}),
       };
     } catch (error) {
       log(`vault proposal push: ${apiCode(error)}`);
@@ -1371,5 +1507,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     leave: input => serial(() => leave(input)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
+    waiting: () => waitingRequests(),
+    reminders: () => serial(reminders),
   };
 }

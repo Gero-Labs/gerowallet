@@ -204,7 +204,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -711,6 +711,16 @@ function openDecision(mode: 'reject' | 'cancel'): void {
 function closeDecision(): void {
   if (busy.value !== 'decision') decision.value = null;
 }
+// Reject from the bell (GV-30, `?decide=reject`): the sheet loads, then its reasons open on top,
+// once, and only where Reject is offered here anyway.
+const route = useRoute();
+let decideAsked = route.query['decide'] === 'reject';
+watch(canReject, (can) => {
+  if (!can || !decideAsked) return;
+  decideAsked = false;
+  openDecision('reject');
+}, { immediate: true });
+
 async function decide(reason: RejectReason | null): Promise<void> {
   const current = ready.value;
   const id = walletId.value;

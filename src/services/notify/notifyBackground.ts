@@ -357,6 +357,28 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   log,
 });
 
+// ---- GeroVault request reminders and the bell's vault rows (GV-30) -----------------------------
+
+/** The bell's vault request rows follow what each request still asks of this device's owner. */
+vaultProposalHooks.settle = () => notifyStore.settleVaultRows(async () => {
+  const waiting = await vaultProposalHooks.waiting();
+  return waiting ? new Map(waiting.map((w) => [`${w.vaultId}:${w.proposalId}`, w.need])) : null;
+});
+
+/**
+ * The reminder alarm (`VAULT_REMINDER_ALARM`): every reminder due now is shown once, as a vault push
+ * is, unless its vault has reminders switched off. Never throws.
+ */
+export async function vaultReminders(): Promise<void> {
+  try {
+    for (const reminder of await vaultProposalHooks.reminders()) {
+      if (reminder.muted) continue;
+      await notifyPushHandlers.showVaultReminder(reminder);
+    }
+    await vaultProposalHooks.settle();
+  } catch (e) { log(`vault reminders failed: ${String(e)}`); }
+}
+
 /**
  * Top-level, synchronous: an MV3 worker woken by a push only sees listeners added in
  * the first turn. Feature-detected: a no-op where the worker has no push registration.
