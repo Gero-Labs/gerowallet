@@ -19,6 +19,7 @@ import { Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
+import { debugLog } from '@/utils/debug';
 import type { Wallet } from '@/models/types';
 import type { UnsignedTxBundle, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
@@ -61,7 +62,11 @@ const fail = (code: LedgerVaultErrorCode): never => {
 
 /** The worker's answer, or a `VaultSpendError`: its own codes map as the software signer's do. */
 async function call<T>(send: Send, method: string, data: Record<string, unknown>): Promise<T> {
-  const reply = await send({ method, data }).catch(() => undefined) as { data?: { success?: unknown; result?: unknown; error?: unknown; detail?: unknown } } | undefined;
+  const reply = await send({ method, data }).catch((error: unknown) => {
+    // Why the worker did not answer, for support: the method and the error's name only, never the request.
+    debugLog(`GeroVault Ledger: ${method} got no answer (${error instanceof Error ? error.name : typeof error})`);
+    return undefined;
+  }) as { data?: { success?: unknown; result?: unknown; error?: unknown; detail?: unknown } } | undefined;
   const answer = reply?.data;
   if (!answer) throw new VaultSpendError('UNSUPPORTED_WALLET', 'The background did not answer', 'unavailable');
   if (answer.success === true) return answer.result as T;
@@ -113,6 +118,8 @@ export async function signVaultBundleOnLedger(
   const request = await ledgerVaultSignRequest(plan.bodyCbor, plan);
 
   ledgerPrompt.current = { step: 'sign', sign: devicePreview(plan) };
+  // A device call that fails after BEGIN leaves the worker's allowance used until it expires: the
+  // retry prepares again, which replaces it (one allowance per wallet), so it never blocks a retry.
   let witnesses: { role: VaultWitnessRole; vkey: string; signature: string }[];
   try {
     witnesses = await deps.device(async (device) => {
