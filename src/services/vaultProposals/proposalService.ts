@@ -31,7 +31,6 @@ import {
   HELD_TTL_MS,
   MAX_HELD_CHUNKS,
   MAX_HELD_SIGNS,
-  MAX_DAILY_PER_PROPOSER,
   MAX_MEMO_CHARS,
   MAX_OPEN_PER_PROPOSER,
   MAX_PLAINTEXT_BYTES,
@@ -105,7 +104,7 @@ export type RoomUnavailable = 'no_vault' | 'not_accepted' | 'no_manifest' | 'no_
  * - `NOT_AT_THRESHOLD`: fewer valid signatures than the vault needs;
  * - `BUNDLE_INVALID`, `WITNESS_INVALID`: what the page handed over does not check out (`details`);
  * - `PROPOSER_DEVICE`: this device is bound as a proposer (GV-111): it signs, rejects and submits nothing;
- * - `RATE_LIMITED`: this proposer device has as many requests open, or sent today, as owner devices accept.
+ * - `RATE_LIMITED`: this proposer device has as many requests open as owner devices show (`MAX_OPEN_PER_PROPOSER`).
  */
 export type ProposalErrorCode =
   | 'INVALID_INPUT'
@@ -275,6 +274,8 @@ export interface ProposalPushLookup {
   readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
   /** This owner switched this kind of event off for this vault (GV-35): shown quietly, as a generic line. */
   readonly muted?: boolean;
+  /** `who` is a proposer device's label (GV-111), not an owner's: the line says its role. */
+  readonly byProposer?: true;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -606,17 +607,32 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // ---------------------------------------------------------------------------------------------
   // Receiving (PROTOCOL 4.2 to 4.5)
 
-  /**
-   * A proposer device's requests this device accepted: as many open (not cancelled, in conflict or
-   * past their validity) as `MAX_OPEN_PER_PROPOSER`, or as many in the last 24 hours as
-   * `MAX_DAILY_PER_PROPOSER` (PROTOCOL 4.8). Records count for the day, never as open.
-   */
+  /** A proposer's request that still counts against its limit: not cancelled, sent, in conflict, invalid or past its validity. */
+  const countsOpen = (p: StoredProposal): boolean => !p.cancelled && !p.submitted && !p.conflict && !p.invalid
+    && !(p.expiresAt !== undefined && now() >= p.expiresAt * 1000);
+
+  /** This proposer device already has `MAX_OPEN_PER_PROPOSER` requests open: it sends no more (PROTOCOL 4.8). */
   async function proposerLimitReached(vaultId: string, deviceId: string): Promise<boolean> {
-    const mine = (await records.proposals(vaultId)).filter(p => p.freeze?.from === deviceId);
-    const open = mine.filter(p => !p.cancelled && !p.conflict && !p.invalid && !(p.expiresAt !== undefined && now() >= p.expiresAt * 1000));
-    const recorded = (await records.records(vaultId)).filter(r => r.proposer.deviceId === deviceId);
-    const today = [...mine.map(p => p.firstSeenAt), ...recorded.map(r => r.firstSeenAt)].filter(at => now() - at < DAY_MS);
-    return open.length >= MAX_OPEN_PER_PROPOSER || today.length >= MAX_DAILY_PER_PROPOSER;
+    return (await records.proposals(vaultId)).filter(p => p.freeze?.from === deviceId && countsOpen(p)).length >= MAX_OPEN_PER_PROPOSER;
+  }
+
+  /**
+   * The proposer requests an owner device does not show yet (PROTOCOL 4.8): per proposer device, the
+   * open ones beyond the oldest `MAX_OPEN_PER_PROPOSER` by room order. They are kept, and show as the
+   * earlier ones close. Decided from the log alone, so devices holding the same log agree.
+   */
+  function waitingProposerRequests(live: readonly StoredProposal[]): Set<string> {
+    const byDevice = new Map<string, StoredProposal[]>();
+    for (const p of live) {
+      if (p.freeze?.proposerRole !== 'proposer' || !countsOpen(p)) continue;
+      byDevice.set(p.freeze.from, [...(byDevice.get(p.freeze.from) ?? []), p]);
+    }
+    const waiting = new Set<string>();
+    for (const list of byDevice.values()) {
+      list.sort((a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) || a.firstSeenAt - b.firstSeenAt || (a.proposalId < b.proposalId ? -1 : 1));
+      for (const p of list.slice(MAX_OPEN_PER_PROPOSER)) waiting.add(p.proposalId);
+    }
+    return waiting;
   }
 
   function hold(p: Draft, frame: Frame, encoded: string): Outcome {
@@ -696,8 +712,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         accept();
         return { code: 'dropped', detail: 'not_for_proposer' };
       }
-      // One proposer device puts at most so many requests in front of the owners (PROTOCOL 4.8).
-      if (fromProposer && !p.freeze && !p.conflict && !p.invalid && await proposerLimitReached(t.room.vaultId, sender.deviceId)) return { code: 'RATE_LIMITED' };
+      // A proposer device never makes someone else's request a conflict (review finding): a second
+      // freeze from it under an id another device froze is refused, and the request is untouched.
+      if (fromProposer && (p.freeze ? p.freeze.from !== sender.deviceId : p.conflict || !!p.invalid)) return { code: 'NOT_BOUND', detail: 'proposer_conflict' };
       // One freeze per proposal id: a second, different one refuses both.
       if (p.freeze || p.conflict || p.invalid) {
         accept();
@@ -723,8 +740,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         p.expiresAt = opened.head.expiresAt;
       } catch (error) {
         const refusal = refusalOf(error);
-        p.invalid = { code: refusal.code as ProposalRefusalCode, ...(refusal.detail ? { detail: refusal.detail } : {}) };
         p.held = [];
+        // A proposer's freeze that does not open is not kept or shown (review finding): it would list
+        // as an unattributed "not verified" row that no limit counts. Its nonce alone stays.
+        if (fromProposer) return refusal;
+        p.invalid = { code: refusal.code as ProposalRefusalCode, ...(refusal.detail ? { detail: refusal.detail } : {}) };
         return refusal;
       }
       await drain(t, p, events);
@@ -844,6 +864,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const before = JSON.stringify(p);
     // Held frames keep the frame itself (opened), as the drain reads them.
     const outcome = await take(t, p, frame, toBase64Url(opened.value), events).catch(refusalOf);
+    // Where its freeze sits in the room's log: the order a proposer's requests are shown in.
+    if (frame.type === 'freeze' && p.freeze && p.seq === undefined) p.seq = item.seq;
     if (JSON.stringify(p) !== before) await save(p);
     return outcome;
   }
@@ -987,9 +1009,16 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // Views
 
   /** How a proposer device stands in the manifest now (GV-111). */
+  // Lapsed admissions need the scripts parsed: worked out once per manifest, not per row.
+  const lapsedCache = new WeakMap<VaultManifest, readonly string[]>();
   function proposerStanding(manifest: VaultManifest, deviceId: string): 'bound' | 'lapsed' | 'removed' {
     if (!proposerBinding(manifest, deviceId)) return 'removed';
-    return lapsedAdmissions(manifest).includes(deviceId) ? 'lapsed' : 'bound';
+    let lapsed = lapsedCache.get(manifest);
+    if (!lapsed) {
+      lapsed = lapsedAdmissions(manifest);
+      lapsedCache.set(manifest, lapsed);
+    }
+    return lapsed.includes(deviceId) ? 'lapsed' : 'bound';
   }
 
   function preparedByOf(manifest: VaultManifest, deviceId: string, label: string): NonNullable<ProposalView['preparedBy']> {
@@ -1106,7 +1135,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
     }
     const live = await records.proposals(vaultId);
-    const proposals = live.filter(shown).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(p => viewOf(p, t.manifest));
+    // A proposer's requests beyond its limit wait (PROTOCOL 4.8): kept, not shown until earlier ones close.
+    const waiting = waitingProposerRequests(live);
+    const proposals = live.filter(p => shown(p) && !waiting.has(p.proposalId)).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(p => viewOf(p, t.manifest));
     return { room: { ...roomView(t, syncError), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) }, proposals, records: await recordViews(vaultId, live, t.manifest) };
   }
 
@@ -1573,6 +1604,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
       const p = await records.proposal(t.room.vaultId, event.proposalId);
       if (!p || !shown(p)) return null;
+      // A proposer's request over its limit waits unseen: no push for it either.
+      if (waitingProposerRequests(await records.proposals(t.room.vaultId)).has(p.proposalId)) return null;
+      const byProposer = p.freeze?.proposerRole === 'proposer' && (event.type === 'freeze' || event.type === 'cancel');
       const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
       const ready = owners.size >= t.context.threshold;
       const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
@@ -1589,8 +1623,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         vault: t.record.name ?? '',
         // A proposer device (GV-111) is named by its own label: it is no participant.
         who: t.context.participants.find(x => x.credential === event.credential)?.label ?? (event.type === 'freeze' || event.type === 'cancel' ? p.freeze?.proposerLabel ?? '' : ''),
-        // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
-        needsMe: open && event.type !== 'submitted' && !p.submitted && (ready || !owners.has(t.binding.credential as string)),
+        ...(byProposer ? { byProposer: true as const } : {}),
+        // A `submitted` is another owner's word, not the chain's: it never asks for this owner. A
+        // proposer device signs and submits nothing: nothing ever waits for it.
+        needsMe: t.binding.role !== 'proposer' && open && event.type !== 'submitted' && !p.submitted && (ready || !owners.has(t.binding.credential as string)),
       };
     } catch (error) {
       log(`vault proposal push: ${apiCode(error)}`);

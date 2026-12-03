@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { bytesToHex } from '../cbor';
 import {
+  checkManifestRevision,
   decodeManifest,
   deviceStanding,
   encodeManifest,
@@ -160,5 +161,25 @@ describe('frames from a proposer device', () => {
     const removedCtx = roomContext(removed);
     const [after] = freezeOf({ ...three, ctx: removedCtx, manifest: removed, origin: (d, id) => ({ network: removedCtx.network, vaultId: removedCtx.vaultId, manifestHash: removedCtx.manifestHash, proposalId: id, from: d.deviceId }) }, proposer, wrapRecipientsOf(removed));
     expect(await refusal(checkSender(after, removedCtx))).toBe('NOT_BOUND:unknown');
+  });
+});
+
+describe('a proposer across revisions', () => {
+  it('is admitted again after a lapse by bound owner devices only, never by a removed one', async () => {
+    const proposer = three.proposers[0];
+    // Owner 2's admitting device goes: the proposer lapses (one owner of the two the vault needs).
+    const lapsed = nextRevisionRemovingDevice(three.manifest, { deviceId: three.devices[1].binding.deviceId, removal: removalBy(three.people[1], three.id, three.devices[1].binding), revisedAt: VECTOR_REVISED_AT + 60 });
+    expect(lapsedAdmissions(lapsed)).toEqual([proposer.binding.deviceId]);
+    const withAdmissions = (admitters: number[]) => signedBinding({ vaultId: three.id, role: 'proposer', device: 9, label: 'Proposer 9', admitters, x25519Pub: proposer.binding.x25519Pub });
+    const revise = async (admitters: number[]) => nextManifestRevision(lapsed, { roles: { proposers: [{ devices: [await withAdmissions(admitters)] }] }, revisedAt: VECTOR_REVISED_AT + 120 });
+    // Admitted again by owners 1 and 3, both bound: accepted, and it stands again.
+    const readmitted = await revise([1, 3]);
+    expect(checkManifestRevision(lapsed, readmitted)).toEqual({ ok: true });
+    expect(deviceStanding(readmitted, proposer.binding.ed25519Pub)).toMatchObject({ status: 'bound' });
+    // Admitted anew with the removed device among the admitters: refused (`nextManifestRevision` checks the revision).
+    await expect(revise([1, 2, 3])).rejects.toThrow('ADMITTED_BY_REMOVED_DEVICE');
+    // While it still stands, its admissions are carried forward as they are: changing them is refused.
+    const changed = await withAdmissions([1, 3]);
+    expect(() => nextManifestRevision(three.manifest, { roles: { proposers: [{ devices: [changed] }] }, revisedAt: VECTOR_REVISED_AT + 60 })).toThrow('AUTHORISATION_CHANGED');
   });
 });

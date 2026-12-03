@@ -159,6 +159,8 @@ export interface StoredProposal {
   /** Why the last frame gero-sync refused was dropped (its code). */
   readonly sendError?: string;
   readonly proposedHere: boolean;
+  /** The room item `seq` its freeze came in (absent for this device's own): the order a proposer's requests are shown in (GV-111). */
+  readonly seq?: number;
   readonly firstSeenAt: number;
   readonly updatedAt: number;
 }

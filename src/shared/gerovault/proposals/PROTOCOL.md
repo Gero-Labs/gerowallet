@@ -286,8 +286,8 @@ proposerAdmissionDigest = BLAKE2b-256("gero-vault/v1|proposer-admission|" || bin
 - A proposer binding receives **no key wrap** for anyone else's request
   (`keyWrapRecipients` is unchanged), so it never reads the vault's other requests or memos.
 - **An older client refuses, never misreads**: a client written before this section reads `roles`
-  with six keys, so a manifest that has a `proposers` key does not re-encode to the same bytes
-  (`NOT_CANONICAL`) and is refused whole. A client written before the role refuses a binding whose
+  with exactly six keys, so a manifest that has a `proposers` key is refused whole (`SCHEMA_INVALID`,
+  roles has an unknown field). A client written before the role refuses a binding whose
   `role` is `"proposer"` (`FIELD_INVALID`).
 
 **Frames from a proposer device** (receiver checks, `checkSender(frame, ctx)`):
@@ -301,10 +301,16 @@ proposerAdmissionDigest = BLAKE2b-256("gero-vault/v1|proposer-admission|" || bin
 
 - A request a proposer froze starts at **0 signatures**: the proposer's freeze is never followed by
   a `sign` of its own (it has no vault key), and the receiver never counts one.
-- **Per-proposer limit** (each owner device, on what it accepts): at most
-  `MAX_OPEN_PER_PROPOSER` = 5 of a proposer's requests open at once (not cancelled, not past their
-  validity), and at most `MAX_DAILY_PER_PROPOSER` = 20 accepted in 24 hours. A freeze beyond
-  either is dropped (`RATE_LIMITED`); nothing of it is kept, and the proposer is not told.
+- **Per-proposer limit** (each owner device, on what it shows): of one proposer's requests that are
+  open (not cancelled, sent, in conflict or past their validity), only the oldest
+  `MAX_OPEN_PER_PROPOSER` = 5 by room order (`seq` of the freeze) are shown and pushed; the rest are
+  kept and wait, and show as earlier ones close. Decided from the log alone, so every owner device
+  that read the same log shows the same requests, and nothing is lost to a device that was offline.
+  A proposer device refuses to send a sixth (`RATE_LIMITED`). Storage is bounded by gero-sync's own
+  per-device limits (5.7).
+- A proposer **never makes someone else's request a conflict**: a freeze from a proposer device
+  under an id another device froze is refused (`NOT_BOUND`, detail `proposer_conflict`) and that
+  request is untouched. A proposer's freeze that does not open is not kept or shown.
 - The worker of a proposer device has no signing path: it never asks the wallet's signing flow,
   posts no `sign`, `reject`, `submitted` or `announce`, and a page's witness file sent with a
   proposal is refused.
@@ -399,7 +405,7 @@ device sign anything it did not review on its own screen.
 
 `BAD_FRAME`, `NOT_BOUND` (sender removed, lapsed or unknown), `MANIFEST_STALE` (another
 `manifestHash`), `WRONG_VAULT`, `WRONG_NETWORK`, `SUBSET_MISMATCH`, `DECRYPT_FAILED`,
-`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`, `RATE_LIMITED` (a proposer over its limit, 4.8).
+`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`, `RATE_LIMITED` (a proposer device's own refusal to send over its limit, 4.8).
 
 Which code for the cases the sections above do not name:
 

@@ -3290,7 +3290,7 @@ export default {
   'gerovault.proposals.error.notProposer': 'Solo el propietario que la solicitó puede cancelarla.',
   'gerovault.proposals.error.unavailable': 'La billetera no respondió. Inténtalo de nuevo.',
   'gerovault.proposals.proposedBy': 'Solicitado por {name}',
-  'gerovault.proposals.preparedBy': 'Preparada por {name} (proponente, no puede firmar)',
+  'gerovault.proposals.preparedBy': 'Preparado por {name} (proponente, no puede firmar)',
   'gerovault.proposals.row.proposer': '{name} (proponente)',
   'gerovault.proposals.proposerNote': 'Un proponente prepara solicitudes y no tiene ninguna llave de la bóveda. Este rol lo aplican las apps de Gero, no la blockchain: cualquier umbral de propietarios puede gastar igualmente.',
   'gerovault.proposals.proposerGone': 'Este proponente ya no está admitido en la bóveda. Lo que preparó todavía se puede firmar, así que revísalo con el mismo cuidado que cualquier solicitud.',

@@ -1367,19 +1367,45 @@ describe('a proposer device (GV-111)', () => {
     expect((await dana.service.sync(pids(dana))).proposals.find(p => p.proposalId === mine.proposalId)?.cancelled).toBe(true);
   });
 
-  it('is held to a limit by every owner device: five open requests, twenty a day', async () => {
-    const { dana, bookkeeper } = await setup();
-    for (let i = 0; i < 5; i++) await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` });
-    // Its own device stops it first.
+  /** A freeze the proposer device signs for `proposalId`, posted to the room as another build would. */
+  function proposerFreeze(proposalId: string, memo: string, recipients = wrapRecipientsOf(prop.manifest, prop.proposers[0].binding.deviceId)) {
+    const origin = prop.origin(prop.proposers[0], hexToBytes(proposalId) as Uint8Array);
+    const [freeze] = newProposalFrames({ origin, recipients, plaintext: new TextEncoder().encode(propSpend.text), head: { txId: propSpend.bundle.txId, bundleHash: signingBundleHash(propSpend.bundle.vaultId, propSpend.bundle.bodyCbor), expiresAt: Math.floor(clock / 1000) + 3600, memo }, contentKey: fixedBytes(`${memo} key`), random: fixedRandom(memo) });
+    return frameBy(prop, prop.proposers[0], proposalId, () => freeze);
+  }
+
+  it('shows five of a proposer’s open requests on every owner device, the same five, and the rest as earlier ones close', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) made.push((await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` })).proposalId);
+    // Its own device refuses a sixth.
     expect(await code(bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'One too many' }))).toBe('RATE_LIMITED');
-    // A sixth freeze posted anyway (another build, or a device that ignores the rule) is dropped.
+    // A sixth posted anyway (another build) waits on the owners' devices: kept, not shown.
     const sixth = bytesToHex(fixedBytes('sixth proposal', 16));
-    const origin: FrameOrigin = { ...prop.origin(prop.proposers[0], hexToBytes(sixth) as Uint8Array) };
-    const [freeze] = newProposalFrames({ origin, recipients: wrapRecipientsOf(prop.manifest, prop.proposers[0].binding.deviceId), plaintext: new TextEncoder().encode(propSpend.text), head: { txId: propSpend.bundle.txId, bundleHash: signingBundleHash(propSpend.bundle.vaultId, propSpend.bundle.bodyCbor), expiresAt: Math.floor(clock / 1000) + 3600, memo: 'Sixth' }, contentKey: fixedBytes('sixth key'), random: fixedRandom('sixth') });
-    rooms.inject(roomIdOf(prop), frameBy(prop, prop.proposers[0], sixth, () => freeze));
-    const listing = await dana.service.sync(pids(dana));
-    expect(listing.proposals).toHaveLength(5);
-    expect(dana.logs.some(l => l.includes('RATE_LIMITED'))).toBe(true);
+    rooms.inject(roomIdOf(prop), proposerFreeze(sixth, 'Sixth'));
+    const shownTo = async (d: HarnessDevice) => (await d.service.sync(pids(d))).proposals.map(p => p.proposalId).sort();
+    expect(await shownTo(adam)).toEqual([...made].sort());
+    // The proposer withdraws its first; Dana's device was offline all along and reads everything now.
+    await bookkeeper.service.cancel({ ...pids(bookkeeper), proposalId: made[0] });
+    const now5 = [...made.slice(1), sixth].sort();
+    expect((await shownTo(dana)).filter(id => id !== made[0])).toEqual(now5);
+    expect((await shownTo(adam)).filter(id => id !== made[0])).toEqual(now5);
+  });
+
+  it('never lets a proposer make someone else’s request a conflict, nor show a freeze that does not open (review findings)', async () => {
+    const { adam, dana } = await setup();
+    const owners = await adam.service.propose({ ...pids(adam), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Owners only', witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) });
+    await dana.service.sync(pids(dana));
+    // The proposer posts a freeze under the owners' request id.
+    rooms.inject(roomIdOf(prop), proposerFreeze(owners.proposalId, 'Hijack'));
+    const seen = (await dana.service.sync(pids(dana))).proposals.find(p => p.proposalId === owners.proposalId);
+    expect(seen).toMatchObject({ status: 'open', memo: 'Owners only' });
+    expect(dana.logs.some(l => l.includes('proposer_conflict'))).toBe(true);
+    expect((await signIn(dana, prop, owners.proposalId)).signed).toHaveLength(2);
+    // A freeze from the proposer that leaves an owner device out of its wraps does not open: nothing is listed.
+    const junk = bytesToHex(fixedBytes('junk proposal', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(junk, 'Junk', wrapRecipientsOf(prop.manifest).filter(r => bytesToHex(r.deviceId) !== prop.devices[1].binding.deviceId)));
+    expect((await dana.service.sync(pids(dana))).proposals.map(p => p.proposalId)).not.toContain(junk);
   });
 
   it('stays signable, marked, after the owners remove the proposer, and the removed device can post nothing more', async () => {
