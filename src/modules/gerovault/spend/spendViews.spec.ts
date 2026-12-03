@@ -383,6 +383,21 @@ describe('GeroVault spend screens', () => {
     expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
   });
 
+  it('offers a Keystone wallet Sign on Keystone (GV-108)', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Keystone' };
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('5');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await vi.waitFor(async () => {
+      await settle();
+      expect(spend.find('[data-test="sign-keystone-button"]').exists()).toBe(true);
+    }, { timeout: 10_000 });
+    expect(spend.get('[data-test="sign-keystone-button"]').text()).toContain('gerovault.keystone.sign.button');
+    expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
+  });
+
   it('tells a Trezor wallet that vault signing is not available yet', async () => {
     const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
     walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Trezor' };

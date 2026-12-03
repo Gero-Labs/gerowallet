@@ -74,17 +74,20 @@ async function codeOf(work: Promise<unknown>): Promise<string | undefined> {
 }
 
 describe('which wallets hold vault keys', () => {
-  it('takes account #0 of a recovery-phrase, Google or Ledger wallet', () => {
+  it('takes account #0 of a recovery-phrase, Google, Ledger or Keystone wallet', () => {
     expect(canHoldVaultKeys(wallet())).toBe(true);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Google, encryptionMethod: 'mpc' }))).toBe(true);
     expect(canHoldVaultKeys(wallet({ encryptionMethod: 'prf' }))).toBe(true);
     // GV-105: a Ledger's vault keys stay on the device.
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(true);
+    // GV-108: so do a Keystone's.
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(true);
   });
 
-  it('refuses Trezor, Keystone, watch, legacy Google, other chains and added accounts', () => {
+  it('refuses Trezor, watch, legacy Google, other chains and added accounts', () => {
     expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(false);
-    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone, accountIndex: 1 }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone, parentWalletId: 3 }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, chain: Blockchain.BITCOIN }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, accountIndex: 1 }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, parentWalletId: 3 }))).toBe(false);
@@ -135,6 +138,8 @@ describe('the background flow', () => {
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 8, password: 'right' }, deps(wallet()).deps))).toBe('not-found');
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: '7', password: 'right' }, deps(wallet()).deps))).toBe('not-found');
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 7, password: 'right' }, deps(wallet({ type: WalletType.Trezor })).deps))).toBe('not-supported');
+    // A Keystone's account key comes from the device in its page, never from the worker.
+    expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 7, password: 'right' }, deps(wallet({ type: WalletType.Keystone })).deps))).toBe('not-supported');
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 7, password: 'right' }, deps(wallet({ accountIndex: 2 })).deps))).toBe('not-supported');
   });
 });

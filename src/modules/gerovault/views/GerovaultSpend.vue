@@ -256,6 +256,7 @@
       </div>
     </template>
     <LedgerPromptSheet v-if="support === 'ledger'" />
+    <KeystonePromptSheet v-if="support === 'keystone'" />
   </div>
 </template>
 
@@ -314,6 +315,7 @@ import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile, wi
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
 

@@ -32,7 +32,7 @@ function ledgerAuthOf(value: unknown): LedgerKeyAuth | undefined {
 
 /**
  * The credential in a request: a password string, a PassKey wallet's root key as a byte array, or
- * a Ledger wallet's public account keys with the id of the page that reaches the device.
+ * a Ledger or Keystone wallet's public account keys with the id of the page that reaches the device.
  */
 export function authOf(data: Data): VaultKeyAuth {
   const password = typeof data['password'] === 'string' ? data['password'] : undefined;
@@ -41,7 +41,14 @@ export function authOf(data: Data): VaultKeyAuth {
     ? Uint8Array.from(raw as number[])
     : undefined;
   const ledger = ledgerAuthOf(data['ledger']);
-  return { ...(password ? { password } : {}), ...(privateKeyBytes ? { privateKeyBytes } : {}), ...(ledger ? { ledger } : {}) };
+  // A Keystone's credential has the Ledger's shape (GV-108); the service takes each only for its own wallet type.
+  const keystone = ledgerAuthOf(data['keystone']);
+  return {
+    ...(password ? { password } : {}),
+    ...(privateKeyBytes ? { privateKeyBytes } : {}),
+    ...(ledger ? { ledger } : {}),
+    ...(keystone ? { keystone } : {}),
+  };
 }
 
 export const VAULT_INVITE_ROUTES: Readonly<Record<VaultInviteMessage, (service: InviteService, data: Data) => Promise<unknown>>> = {

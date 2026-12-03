@@ -209,6 +209,7 @@
     />
     <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
     <LedgerPromptSheet v-if="linkKeySource === 'ledger'" />
+    <KeystonePromptSheet v-if="linkKeySource === 'keystone'" />
   </div>
 </template>
 
@@ -237,8 +238,9 @@ import { walletStore } from '@/stores/walletStore';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
-import { InviteClientError, inviteClient, ledgerAuth, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
+import { InviteClientError, inviteClient, keystoneAuth, ledgerAuth, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
@@ -375,7 +377,8 @@ async function linkThisDevice(password: string): Promise<void> {
   if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
   const auth = e.keySource === 'passkey' ? await passKeyAuth(logged)
     : e.keySource === 'ledger' ? await ledgerAuth(logged)
-      : e.keySource === 'password' ? { password } : {};
+      : e.keySource === 'keystone' ? await keystoneAuth(logged)
+        : e.keySource === 'password' ? { password } : {};
   await inviteClient.unlockVaultLink(e.walletId, vaultId.value, auth);
   linkOpen.value = false;
   await reload();

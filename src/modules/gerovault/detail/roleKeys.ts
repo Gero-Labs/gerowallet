@@ -33,7 +33,9 @@ export interface VaultRoleKeysSource {
 /** What a role key source reads of the logged-in wallet. */
 export type RoleKeysWallet = Pick<Wallet, 'id' | 'publicKey' | 'encryptionMethod' | 'webAuthnCredentialId' | 'webAuthnTransports' | 'prfEncryptedPrivateKey'>
   & { readonly type?: Wallet['type'] }
-  & { readonly secretsWalletId?: number };
+  & { readonly secretsWalletId?: number }
+  /** A Keystone wallet's master fingerprint: the device's answer must carry it. */
+  & { readonly xfp?: string };
 
 export interface WalletRoleKeysDeps {
   /** The background's `GEROVAULT_DERIVE_ACCOUNT_KEY` (create/ownAccountKey.ts). */
@@ -42,15 +44,19 @@ export interface WalletRoleKeysDeps {
   readonly passKey: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
   /** A Ledger wallet's account key, exported from the device in this page (GV-105). */
   readonly ledger?: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
+  /** A Keystone wallet's account key, exported from the device by QR code in this page (GV-108). */
+  readonly keystone?: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
 }
 
 const defaultWalletDeps: WalletRoleKeysDeps = {
   request: async (walletId, password) => (await import('@/modules/gerovault/create/ownAccountKey')).requestMultisigAccountKey(walletId, password),
   passKey: async wallet => (await import('@/modules/gerovault/create/ownAccountKey')).passKeyMultisigAccountKey(wallet),
   ledger: async wallet => (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(wallet),
+  keystone: async wallet => (await import('@/modules/gerovault/keystone/keystoneAttester')).keystoneMultisigAccountKey(wallet),
 };
 
 const isLedger = (wallet: RoleKeysWallet): boolean => wallet.type === WalletType.Ledger;
+const isKeystone = (wallet: RoleKeysWallet): boolean => wallet.type === WalletType.Keystone;
 
 const isPassKey = (wallet: RoleKeysWallet): boolean =>
   wallet.encryptionMethod === 'prf' || (!!wallet.prfEncryptedPrivateKey && !!wallet.webAuthnCredentialId);
@@ -59,8 +65,9 @@ const isPassKey = (wallet: RoleKeysWallet): boolean =>
 function roleKeysFailure(error: unknown): RoleKeysError {
   if (error instanceof RoleKeysError) return error;
   const code = (error as { code?: unknown })?.code;
-  // The Ledger could not be read (not connected, the app closed or too old, refused).
+  // The device could not be read (a Ledger not connected, its app closed or too old, refused; a Keystone's QR closed).
   if (typeof code === 'string' && code.startsWith('LEDGER_')) return new RoleKeysError('UNAVAILABLE', 'The Ledger did not give the vault keys');
+  if (typeof code === 'string' && code.startsWith('KEYSTONE_')) return new RoleKeysError('UNAVAILABLE', 'The Keystone did not give the vault keys');
   if (code === 'wrong-password') return new RoleKeysError('WRONG_PASSWORD', 'The spending password was refused');
   if (code === 'locked') return new RoleKeysError('LOCKED', 'The wallet\'s session is locked');
   if (code === 'unavailable') return new RoleKeysError('UNAVAILABLE', 'This build cannot read the wallet\'s vault keys');
@@ -77,7 +84,7 @@ export function walletRoleKeysSource(currentWallet: () => RoleKeysWallet | null 
   return Object.freeze({
     get needsSpendingPassword(): boolean {
       const wallet = currentWallet();
-      return !!wallet && wallet.encryptionMethod !== 'mpc' && !isPassKey(wallet) && !isLedger(wallet);
+      return !!wallet && wallet.encryptionMethod !== 'mpc' && !isPassKey(wallet) && !isLedger(wallet) && !isKeystone(wallet);
     },
     async roleKeys({ walletId, spendingPassword }: { readonly walletId: number; readonly spendingPassword?: string }): Promise<RoleKeys> {
       const wallet = currentWallet();
@@ -87,6 +94,9 @@ export function walletRoleKeysSource(currentWallet: () => RoleKeysWallet | null 
         if (isLedger(wallet)) {
           if (!deps.ledger) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
           account = await deps.ledger(wallet);
+        } else if (isKeystone(wallet)) {
+          if (!deps.keystone) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
+          account = await deps.keystone(wallet);
         } else {
           account = isPassKey(wallet) ? await deps.passKey(wallet) : await deps.request(walletId, spendingPassword);
         }

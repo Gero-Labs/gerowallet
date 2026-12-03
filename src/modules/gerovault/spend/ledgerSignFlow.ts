@@ -16,7 +16,9 @@
  *    must verify over the transaction id (`verifyOwnWitness`); then the witness file is made here.
  *
  * The page never decides what is signed: it relays the body the worker checked and the witnesses
- * the device returned. Kept free of page-only imports: the background imports this file.
+ * the device returned. A Keystone (GV-108) signs through the same three steps, under its own message
+ * types and allowances (`deps.walletType`): its page shows the body as a full sign request.
+ * Kept free of page-only imports: the background imports this file.
  */
 import { Ed25519PublicKey, Ed25519PublicKeyHex, ready } from '@cardano-sdk/crypto';
 import type { UnsignedTxBundle, VaultVkeyWitness, VaultWitnessFile } from '@/modules/gerovault/contracts';
@@ -43,6 +45,8 @@ export interface LedgerVaultSignPlan {
   readonly roles: readonly LedgerWitnessRole[];
   /** The vault's own address (bech32): an output paying it is the change. */
   readonly vaultAddress: string;
+  /** The key hash the vault record holds for this owner in each role: a Keystone request names them. */
+  readonly keyHashes: Readonly<Partial<Record<LedgerWitnessRole, string>>>;
 }
 
 interface Allowance {
@@ -99,6 +103,8 @@ export type LedgerVaultAllowances = ReturnType<typeof createLedgerVaultAllowance
 export interface LedgerVaultSignDeps extends Pick<SignVaultBundleDeps, 'getVault' | 'acceptedVaults' | 'currentSlot' | 'clockSlot' | 'now'> {
   wallet(): (SignBundleWallet & { readonly accountIndex?: number; readonly parentWalletId?: number }) | null | undefined;
   readonly allowances: LedgerVaultAllowances;
+  /** The device these steps sign on: a Ledger unless said otherwise. */
+  readonly walletType?: typeof WalletType.Ledger | typeof WalletType.Keystone;
 }
 
 const fail = (code: ConstructorParameters<typeof SignVaultBundleError>[0], detail?: string): never => {
@@ -109,7 +115,7 @@ function ledgerWallet(input: { readonly walletId?: unknown }, deps: LedgerVaultS
   const wallet = deps.wallet();
   if (!wallet || typeof input?.walletId !== 'number' || wallet.id !== input.walletId) return fail('not-found');
   // Account #0 only: the vault keys belong to the device, as for every wallet (canHoldVaultKeys).
-  if (wallet.type !== WalletType.Ledger || (wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
+  if (wallet.type !== (deps.walletType ?? WalletType.Ledger) || (wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
   return wallet;
 }
 
@@ -126,16 +132,25 @@ export async function prepareLedgerVaultSign(
     if (!context.self.drepKeyHash) return fail('key-mismatch', 'This owner has no DRep key in the vault');
     roles.push('drep');
   }
+  const keyHashes = { payment: context.self.credential, stake: context.self.stakeKeyHash, ...(context.self.drepKeyHash ? { drep: context.self.drepKeyHash } : {}) };
   deps.allowances.grant({
     walletId: wallet.id,
     vaultId: record.vaultId,
     txId: bundle.txId,
     roles,
-    keyHashes: { payment: context.self.credential, stake: context.self.stakeKeyHash, ...(context.self.drepKeyHash ? { drep: context.self.drepKeyHash } : {}) },
+    keyHashes,
     bundle,
     context,
   }, deps.now?.() ?? Date.now());
-  return { txId: bundle.txId, bodyCbor: bundle.bodyCbor, network: record.network, ownIndex: context.ownIndex, roles, vaultAddress: context.baseAddress };
+  return {
+    txId: bundle.txId,
+    bodyCbor: bundle.bodyCbor,
+    network: record.network,
+    ownIndex: context.ownIndex,
+    roles,
+    vaultAddress: context.baseAddress,
+    keyHashes: Object.fromEntries(roles.map(role => [role, keyHashes[role]])),
+  };
 }
 
 /** Step 2: right before the device call. Throws `not-authorized` unless `txId` was just prepared and not begun. */

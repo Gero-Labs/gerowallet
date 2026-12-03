@@ -9,6 +9,8 @@ import type { TokenAmount } from '@/shared/gerovault/decode';
 import { VaultSpendError, type VaultSpendErrorCode } from './errors';
 import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
 import { isLedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KEYSTONE_VAULT_ERROR_KEYS } from '@/modules/gerovault/keystone/messages';
+import { isKeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
 import type { SpendRefusalCode, SpendWarningCode } from './review';
 import type { WitnessRefusalReason } from './witnesses';
 import type { VaultSpendParticipant } from './vaultSpendContext';
@@ -81,6 +83,7 @@ const ERROR_KEYS: Readonly<Record<VaultSpendErrorCode, string>> = {
   WRONG_PASSWORD: 'gerovault.spend.error.wrongPassword',
   KEY_MISMATCH: 'gerovault.spend.error.keyMismatch',
   LEDGER: 'gerovault.ledger.error.unreachable',
+  KEYSTONE: 'gerovault.keystone.error.unreachable',
 };
 
 /** The text key of a spend error code. */
@@ -159,6 +162,7 @@ export function errorText(error: unknown, t: Translate): string {
   }
   if (error.code === 'WITNESS_INVALID') return t(witnessReasonKey(error.detail));
   if (error.code === 'LEDGER') return t(isLedgerVaultErrorCode(error.detail) ? LEDGER_VAULT_ERROR_KEYS[error.detail] : errorKey(error.code));
+  if (error.code === 'KEYSTONE') return t(isKeystoneVaultErrorCode(error.detail) ? KEYSTONE_VAULT_ERROR_KEYS[error.detail] : errorKey(error.code));
   return t(errorKey(error.code));
 }
 

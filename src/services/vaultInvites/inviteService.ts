@@ -75,6 +75,7 @@ import type { VaultStore } from '@/modules/gerovault/contracts';
 import type { Wallet } from '@/models/types';
 import { OwnAccountKeyError, canHoldVaultKeys } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { LedgerVaultError, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KeystoneVaultError, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
 import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, type DeviceVaultKey } from './deviceVaultKey';
@@ -120,7 +121,9 @@ export type InviteErrorCode =
   /** gero-sync refused the answer: the inviter's device has no invite key there (yet). */
   | 'OWNER_UNREACHABLE'
   /** A Ledger wallet's device refused, could not be reached or answered something unusable (GV-105). */
-  | LedgerVaultErrorCode;
+  | LedgerVaultErrorCode
+  /** The same for a Keystone wallet's device (GV-108). */
+  | KeystoneVaultErrorCode;
 
 export class InviteServiceError extends Error {
   constructor(
@@ -336,7 +339,7 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
 }
 
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
-  if (error instanceof InviteServiceError || error instanceof LedgerVaultError) throw error;
+  if (error instanceof InviteServiceError || error instanceof LedgerVaultError || error instanceof KeystoneVaultError) throw error;
   if (error instanceof OwnAccountKeyError) {
     if (error.code === 'wrong-password' || error.code === 'cancelled') return fail('WRONG_PASSWORD');
     if (error.code === 'throttled') return fail('THROTTLED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);

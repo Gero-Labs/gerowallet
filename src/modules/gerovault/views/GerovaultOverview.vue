@@ -63,6 +63,7 @@
 
     <RecoveryImportDialog v-if="importOpen" :is-open="importOpen" @close="importOpen = false" @saved="onSaved" />
     <LedgerPromptSheet v-if="eligibility.ok && eligibility.keySource === 'ledger'" />
+    <KeystonePromptSheet v-if="eligibility.ok && eligibility.keySource === 'keystone'" />
   </div>
 </template>
 
@@ -81,8 +82,9 @@ import VaultListCard from '@/modules/gerovault/detail/components/VaultListCard.v
 import RecoveryImportDialog from '@/modules/gerovault/recovery/RecoveryImportDialog.vue';
 import VaultInvitationsSettings from '@/modules/gerovault/invites/VaultInvitationsSettings.vue';
 import VaultInvitationsPanel from '@/modules/gerovault/invites/VaultInvitationsPanel.vue';
-import { inviteClient, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import { inviteClient, keystoneAuth, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
 import { createEligibility } from '@/modules/gerovault/create/eligibility';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
@@ -120,6 +122,7 @@ async function inviteAuth(password: string): Promise<InviteAuth> {
   if (!e.ok || !logged) throw new OwnAccountKeyError('not-found');
   if (e.keySource === 'passkey') return passKeyAuth(logged);
   if (e.keySource === 'ledger') return ledgerAuth(logged);
+  if (e.keySource === 'keystone') return keystoneAuth(logged);
   return e.keySource === 'password' ? { password } : {};
 }
 
@@ -129,6 +132,7 @@ async function unlockAccountKey(password: string): Promise<MultisigAccountPublic
   if (!e.ok || !logged) throw new OwnAccountKeyError('not-found');
   if (e.keySource === 'passkey') return passKeyMultisigAccountKey(logged);
   if (e.keySource === 'ledger') return (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(logged);
+  if (e.keySource === 'keystone') return (await import('@/modules/gerovault/keystone/keystoneAttester')).keystoneMultisigAccountKey(logged);
   return requestMultisigAccountKey(e.walletId, e.keySource === 'password' ? password : undefined);
 }
 
