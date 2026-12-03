@@ -1,0 +1,131 @@
+<template>
+  <!-- Download tax CSV, as the Tax design canvas draws it: the format, what the file holds, its first line. -->
+  <BaseDialog :is-open="isOpen" size="md" :min-height="0" :title="$t('gerovault.tax.export.title')" :subtitle="subtitle" @close="emit('close')">
+    <div class="tax-export" data-test="tax-export">
+      <div class="tax-export__field">
+        <span class="t-label">{{ $t('gerovault.export.format') }}</span>
+        <div class="tax-export__formats" role="radiogroup" :aria-label="$t('gerovault.export.format')">
+          <button
+            v-for="f in FORMATS"
+            :key="f"
+            type="button"
+            role="radio"
+            :aria-checked="format === f"
+            class="tax-export__format"
+            :class="{ 'tax-export__format--on': format === f }"
+            :data-test="`tax-export-format-${f}`"
+            @click="format = f"
+          >
+            <span class="t-body tax-export__strong">{{ $t(`gerovault.tax.export.${f}`) }}</span>
+            <span class="g-mono tax-export__hint">{{ $t(`gerovault.tax.export.${f}Hint`) }}</span>
+          </button>
+        </div>
+      </div>
+
+      <dl class="glass-tier tax-export__summary" data-test="tax-export-summary">
+        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.window') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.windowValue', days) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.valuesIn') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.valuesInValue', { currency: summary.currency }) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.rows') }}</dt><dd class="g-mono" data-test="tax-export-rows">{{ $t('gerovault.tax.export.rowsValue', { legs: legCount, events: summary.events }) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.coverage.noPrice') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.emptyCell', { n: summary.coverage.noPriceLegs }) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.coverage.unclassified') }}</dt><dd class="g-mono">{{ summary.coverage.unclassified }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.memos') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.memosNo') }}</dd></div>
+      </dl>
+
+      <div v-if="detailsVisible" class="glass-tier tax-export__preview" data-test="tax-export-header">
+        <span class="t-label">{{ $t('gerovault.tax.export.firstLine') }}</span>
+        <span class="g-mono tax-export__hint">{{ header }}</span>
+      </div>
+
+      <p class="t-caption tax-export__text">{{ $t('gerovault.tax.export.about') }}</p>
+      <GNote v-if="problem" tone="error" role="alert" data-test="tax-export-problem">{{ $t('gerovault.tax.export.failed') }}</GNote>
+
+      <div class="tax-export__foot">
+        <DetailsToggle v-model="detailsOn" :peeking="peeking" />
+        <div class="tax-export__buttons">
+          <GButton tier="secondary" @click="emit('close')">{{ $t('common.cancel') }}</GButton>
+          <GButton tier="primary" data-test="tax-export-download" @click="download()">{{ $t('gerovault.tax.export.download') }}</GButton>
+        </div>
+      </div>
+    </div>
+  </BaseDialog>
+</template>
+
+<script setup lang="ts">
+/**
+ * The tax CSV (`taxCsv.ts`), written on this device from every page already read: Nexus's own
+ * columns, or Koinly's universal format. Memos and proposal titles never go into it.
+ */
+import { computed, ref } from 'vue';
+import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import DetailsToggle from '@/shared/components/DetailsToggle.vue';
+import GButton from '@/shared/components/GButton/GButton.vue';
+import GNote from '@/shared/components/GNote.vue';
+import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import { downloadRecoveryFile } from '@/modules/gerovault/recovery/exportRecord';
+import { KOINLY_TAX_HEADER, NEXUS_TAX_CSV_HEADER, taxCsv, taxFileName, type TaxCsvFormat } from './taxCsv';
+import { windowDays } from './taxDisplay';
+import type { TaxPage } from './taxPage';
+import { allEvents, type TaxSummary } from './taxSummary';
+
+defineOptions({ name: 'VaultTaxExportDialog' });
+
+const props = defineProps<{
+  isOpen: boolean;
+  vaultId: string;
+  /** Already safe to show. */
+  vaultName: string;
+  /** The preset and year, as the file name carries them ("GB 2025–26"). */
+  label: string;
+  pages: readonly TaxPage[];
+  summary: TaxSummary;
+  /** A test hands the file in here instead of downloading it. */
+  save?: (bytes: Uint8Array, fileName: string) => void;
+}>();
+const emit = defineEmits<{ close: [] }>();
+
+const FORMATS: readonly TaxCsvFormat[] = ['nexus', 'koinly'];
+const { t } = useTranslation();
+const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.tax.export');
+const format = ref<TaxCsvFormat>('nexus');
+const problem = ref(false);
+
+const events = computed(() => allEvents(props.pages));
+const legCount = computed(() => events.value.reduce((n, e) => n + e.legs.length, 0));
+const days = computed(() => windowDays(props.summary.window));
+const subtitle = computed(() => t('gerovault.tax.export.subtitle', { vault: props.vaultName, label: props.label, n: props.summary.events }));
+const header = computed(() => (format.value === 'koinly' ? KOINLY_TAX_HEADER : NEXUS_TAX_CSV_HEADER).join(', '));
+
+function download(): void {
+  problem.value = false;
+  try {
+    const text = taxCsv(format.value, events.value, props.summary.currency);
+    (props.save ?? downloadRecoveryFile)(new TextEncoder().encode(text), taxFileName(props.vaultId, props.label, props.summary.window, format.value));
+    emit('close');
+  } catch {
+    problem.value = true;
+  }
+}
+</script>
+
+<style scoped>
+.tax-export { display: flex; flex-direction: column; gap: var(--g-s-4); }
+.tax-export__text { margin: 0; color: var(--g-text-3); }
+.tax-export__field { display: flex; flex-direction: column; gap: var(--g-s-2); }
+.tax-export__strong { color: var(--g-text-1); }
+.tax-export__formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--g-s-2); }
+.tax-export__format { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-control); border: 1px solid var(--g-hairline-2); background: transparent; text-align: left; cursor: pointer; min-width: 0; }
+.tax-export__format--on { border-color: var(--g-accent); }
+.tax-export__hint { color: var(--g-text-2); font-size: 12px; overflow-wrap: anywhere; }
+.tax-export__summary { margin: 0; display: flex; flex-direction: column; padding: 0 var(--g-s-4); }
+.tax-export__row { display: flex; justify-content: space-between; align-items: center; gap: var(--g-s-3); padding: var(--g-s-3) 0; }
+.tax-export__row + .tax-export__row { border-top: 1px solid var(--g-hairline-1); }
+.tax-export__row dt { color: var(--g-text-2); }
+.tax-export__row dd { margin: 0; color: var(--g-text-1); text-align: right; }
+.tax-export__preview { display: flex; flex-direction: column; gap: var(--g-s-2); padding: var(--g-s-3) var(--g-s-4); }
+.tax-export__foot { display: flex; justify-content: space-between; align-items: center; gap: var(--g-s-3); flex-wrap: wrap; }
+.tax-export__buttons { display: flex; gap: var(--g-s-2); }
+@media (max-width: 600px) {
+  .tax-export__formats { grid-template-columns: minmax(0, 1fr); }
+}
+</style>

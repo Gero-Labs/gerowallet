@@ -74,6 +74,14 @@
     :details-visible="detailsVisible"
   />
 
+  <!-- History › Tax: Nexus's tax data for the vault (`?view=tax`). -->
+  <VaultTaxPanel
+    v-else-if="tab === 'history' && record && view && historyView === 'tax'"
+    :record="record"
+    :others="taxOthers"
+    :proposals="view.proposalsByTx.value"
+    @view="setHistoryView"
+  />
   <!-- History: transactions that touched the vault address, from the chain reader. -->
   <VaultHistoryList
     v-else-if="tab === 'history' && record && view"
@@ -92,6 +100,8 @@
     :open="openTx"
     :details-visible="detailsVisible"
     :tip-height="tipHeight"
+    :view-switch="record.status === 'accepted'"
+    @view="setHistoryView"
     @retry="view.chain.refresh()"
     @more="view.chain.loadMoreHistory()"
     @open="openHistoryRow"
@@ -146,6 +156,9 @@ import type { HistoryNames } from '@/modules/gerovault/history/historyDisplay';
 import { vaultBaseAddress } from '@/modules/gerovault/spend/vaultSpendContext';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue';
+import VaultTaxPanel from '@/modules/gerovault/tax/VaultTaxPanel.vue';
+import type { HistoryView } from '@/modules/gerovault/tax/HistoryViewSwitch.vue';
+import { otherTaxVaults, type TaxVault } from '@/modules/gerovault/tax/taxVaults';
 import { networkStore } from '@/stores/networkStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
 import VaultBackupCountdown from '@/modules/gerovault/backup/VaultBackupCountdown.vue';
@@ -213,6 +226,8 @@ const historyNames = computed(() => {
 // A migration (GV-32): the vaults that moved to this one, and the one this one moved to, by address.
 const gerovaultStore = useGerovaultStore();
 const migrationNames = ref<Pick<HistoryNames, 'migratedFrom' | 'migratedTo'>>({});
+/** The other mainnet vaults of this wallet, which History › Tax can read together with this one. */
+const taxOthers = ref<readonly TaxVault[]>([]);
 watch([walletId, () => record.value?.vaultId, () => record.value?.closeOut?.toVaultId], async ([id, vaultId, to]) => {
   if (id === undefined || !vaultId) return;
   try {
@@ -225,8 +240,10 @@ watch([walletId, () => record.value?.vaultId, () => record.value?.closeOut?.toVa
       ...(from.size > 0 ? { migratedFrom: from } : {}),
       ...(target ? { migratedTo: { address: addressOf(target), name: nameOf(target) } } : {}),
     };
+    taxOthers.value = otherTaxVaults(vaults, vaultId, nameOf);
   } catch {
     migrationNames.value = {};
+    taxOthers.value = [];
   }
 }, { immediate: true });
 function ownerName(credential: string): string {
@@ -254,6 +271,13 @@ async function loadAllHistory(): Promise<void> {
   for (let page = 0; page < EXPORT_MAX_PAGES && v.chain.historyMore.value; page++) await v.chain.loadMoreHistory();
   const until = Date.now() + EXPORT_READ_WAIT_MS;
   while (v.ledger.reading.value.size > 0 && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 250));
+}
+
+/** History's view, as the route names it (`?view=tax`); the ledger otherwise. */
+const historyView = computed<HistoryView>(() => (route.query['view'] === 'tax' && record.value?.status === 'accepted' ? 'tax' : 'ledger'));
+function setHistoryView(next: HistoryView): void {
+  const { view: _view, tx: _tx, ...rest } = route.query;
+  void router.replace({ query: next === 'tax' ? { ...rest, view: 'tax' } : rest }).catch(() => undefined);
 }
 
 /** The transaction whose details are open, as the route names it (`?tx=`): the Last activity tile and a proposal link here. */

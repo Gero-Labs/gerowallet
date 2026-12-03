@@ -9,6 +9,8 @@
         <div class="vault-history__head">
           <h2 class="t-heading">{{ $t('gerovault.tabs.history') }}</h2>
           <InfoTooltip :label="$t('gerovault.detail.history.aboutLabel')" :text="$t('gerovault.detail.history.about')" />
+          <!-- Ledger or Tax (Nexus's tax data, `VaultTaxPanel`). -->
+          <HistoryViewSwitch v-if="viewSwitch" class="vault-history__view" :model-value="'ledger'" @update:model-value="$emit('view', $event)" />
         </div>
         <!-- What this device checked, of the rows shown. -->
         <span v-if="hasRows" class="vault-history__checked">
@@ -302,6 +304,7 @@ import { balanceChange, dayNet, groupByDay, monthKey, nameInitials, settlementTe
 import type { LedgerEntry, LedgerPolicyArea } from '@/modules/gerovault/history/ledger';
 import { flowUnit, ledgerFlow, ledgerFlowLabels, uncheckedInputs } from '@/modules/gerovault/history/ledgerFlow';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import HistoryViewSwitch, { type HistoryView } from '@/modules/gerovault/tax/HistoryViewSwitch.vue';
 import { adaText, tokenName } from '@/modules/gerovault/spend/display';
 import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
@@ -334,9 +337,12 @@ const props = withDefaults(defineProps<{
   detailsVisible?: boolean;
   /** The chain tip's block height, for each row's depth; null while unknown. */
   tipHeight?: number | null;
+  /** Shows the Ledger / Tax switch. */
+  viewSwitch?: boolean;
   /** Injected in tests. */
   now?: () => number;
 }>(), {
+  viewSwitch: false,
   tipHeight: null,
   vaultId: '',
   ledger: () => new Map(),
@@ -349,7 +355,7 @@ const props = withDefaults(defineProps<{
   detailsVisible: false,
   now: () => Date.now(),
 });
-defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void; (e: 'export'): void }>();
+defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void; (e: 'export'): void; (e: 'view', view: HistoryView): void }>();
 
 const { t, tc } = useTranslation();
 const panelId = useId();
@@ -653,6 +659,9 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+.vault-history__view {
+  margin-left: var(--g-s-3);
 }
 .vault-history__head,
 .vault-history__checked {
