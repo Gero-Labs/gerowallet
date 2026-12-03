@@ -575,7 +575,8 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
         // A Ledger signs the bundle this sheet read (GV-106), through the worker's Ledger entry; the
         // witness file then reaches the room as an imported one does, checked by the worker again.
         const active = bundle.value;
-        if (!active || active.txId !== review.value.txId) return;
+        // The proposal changed under the sheet: said, not signed (the sheet reads it again).
+        if (!active || active.txId !== review.value.txId) throw new VaultSpendError('BUNDLE_INVALID', 'The sheet no longer shows this proposal');
         const file = await requestVaultWitnessFile({ walletId: id, vaultId: current.context.vaultId, bundle: active });
         detail.value = await client.addWitness(id, current.context.vaultId, proposalId.value, signingFileText(file));
         return;

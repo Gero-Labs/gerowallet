@@ -3,10 +3,13 @@
 // and only witnesses at the asked roles with the record's keys turn into a witness file. Keys are
 // generated here; the "device" signs with the owner's test root key.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { Cardano } from '@cardano-sdk/core';
+import { Bip32PrivateKey, Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { DREP_ROLE, ROLE } from '@/shared/gerovault';
 import type { UnsignedTxBundle, VaultRecord } from '@/modules/gerovault/contracts';
 import { WalletType } from '@/models/types';
 import { buildVaultSpend } from './buildSpend';
+import { buildVaultStake, type VaultStakeAction } from './buildStake';
 import { createUnsignedBundle } from './bundle';
 import {
   LEDGER_VAULT_ALLOWANCE_TTL_MS,
@@ -129,5 +132,79 @@ describe('a vault signature on the Ledger, worker side', () => {
     expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle }, worker(1, { ...LEDGER, accountIndex: 1 }).deps))).toBe('not-supported');
     expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle: { ...bundle, type: 'other' } }, worker(1).deps))).toBe('bundle-invalid');
     expect(await code(prepareLedgerVaultSign({ walletId: LEDGER.id, vaultId: 'ab'.repeat(32), bundle }, worker(1).deps))).toBe('not-found');
+  });
+});
+
+describe('the keys a Ledger is asked for, and what it must sign', () => {
+  const HARDENED = 0x80000000;
+  const POOL = Cardano.PoolId.fromKeyHash(Ed25519KeyHashHex('ab'.repeat(28)));
+  let drepRecords: VaultRecord[];
+
+  beforeAll(async () => {
+    // Every owner's DRep key at `m/1854'/1815'/0'/3/i`, as the DRep key exchange carries it.
+    const keys = Object.fromEntries(owners.map(o => [o.credential, Bip32PrivateKey.fromBytes(o.rootKey).derive([HARDENED + 1854, HARDENED + 1815, HARDENED, DREP_ROLE, o.index]).toPublic().toRawKey().hex()]));
+    drepRecords = records.map(r => ({ ...r, drep: { keys } }));
+  });
+
+  async function propose(action: VaultStakeAction): Promise<UnsignedTxBundle> {
+    const proposer = await spendContextOf(drepRecords[0]);
+    const funding = fundingTransaction([lovelaceOutput(proposer.baseAddress, 600_000_000n)]);
+    const { reader } = testReader([funding]);
+    const built = await buildVaultStake({ context: proposer, utxos: await reader.utxos(proposer.baseAddress), action, protocolParameters: TEST_PARAMS, currentSlot: TIP, random: seededRandom(3) });
+    return createUnsignedBundle(proposer, built, reader.txCbor, 1_700_000_000_000);
+  }
+
+  function drepWorker() {
+    const deps: LedgerVaultSignDeps = {
+      wallet: () => LEDGER as never,
+      getVault: async (walletId, vaultId) => (walletId === LEDGER.id && vaultId === drepRecords[1].vaultId ? drepRecords[1] : undefined),
+      acceptedVaults: async () => [drepRecords[1]],
+      currentSlot: () => TIP + 30,
+      now: () => 1_700_000_005_000,
+      allowances: createLedgerVaultAllowances(),
+    };
+    return deps;
+  }
+
+  async function witness(bundle: UnsignedTxBundle, role: 'payment' | 'stake' | 'drep', message = bundle.txId) {
+    const context = await spendContextOf(drepRecords[1]);
+    const [number, hash] = role === 'payment' ? [ROLE.PAYMENT, context.self.credential] : role === 'stake' ? [ROLE.STAKE, context.self.stakeKeyHash] : [DREP_ROLE, context.self.drepKeyHash as string];
+    const signed = await signWithRootKey(owners[1].rootKey, owners[1].index, hash, message, number);
+    return { role, vkey: signed.vkey, signature: signed.signature };
+  }
+
+  it('asks for the DRep key when the vault acts as a DRep, and takes its witness', async () => {
+    const bundle = await propose({ kind: 'drep_register', depositLovelace: 500_000_000n });
+    const deps = drepWorker();
+    const target = { walletId: LEDGER.id, vaultId: drepRecords[1].vaultId };
+    expect((await prepareLedgerVaultSign({ ...target, bundle }, deps)).roles).toEqual(['payment', 'drep']);
+    beginLedgerVaultSign({ ...target, txId: bundle.txId }, deps);
+    const file = await finishLedgerVaultSign({ ...target, txId: bundle.txId, witnesses: [await witness(bundle, 'payment'), await witness(bundle, 'drep')] }, deps);
+    expect(file.signerKeyHash).toBe(owners[1].credential);
+  });
+
+  it('asks for the stake key when the vault delegates its stake, and refuses the transaction without it', async () => {
+    const bundle = await propose({ kind: 'delegate', poolId: POOL });
+    const target = { walletId: LEDGER.id, vaultId: drepRecords[1].vaultId };
+    const deps = drepWorker();
+    expect((await prepareLedgerVaultSign({ ...target, bundle }, deps)).roles).toEqual(['payment', 'stake']);
+    beginLedgerVaultSign({ ...target, txId: bundle.txId }, deps);
+    expect(await code(finishLedgerVaultSign({ ...target, txId: bundle.txId, witnesses: [await witness(bundle, 'payment')] }, deps))).toBe('key-mismatch');
+
+    const again = drepWorker();
+    await prepareLedgerVaultSign({ ...target, bundle }, again);
+    beginLedgerVaultSign({ ...target, txId: bundle.txId }, again);
+    const file = await finishLedgerVaultSign({ ...target, txId: bundle.txId, witnesses: [await witness(bundle, 'payment'), await witness(bundle, 'stake')] }, again);
+    expect(file.signerKeyHash).toBe(owners[1].credential);
+  });
+
+  it('refuses a witness by the right key over another message', async () => {
+    const bundle = await propose({ kind: 'delegate', poolId: POOL });
+    const target = { walletId: LEDGER.id, vaultId: drepRecords[1].vaultId };
+    const deps = drepWorker();
+    await prepareLedgerVaultSign({ ...target, bundle }, deps);
+    beginLedgerVaultSign({ ...target, txId: bundle.txId }, deps);
+    const forged = [await witness(bundle, 'payment', 'ef'.repeat(32)), await witness(bundle, 'stake')];
+    expect(await code(finishLedgerVaultSign({ ...target, txId: bundle.txId, witnesses: forged }, deps))).toBe('key-mismatch');
   });
 });
