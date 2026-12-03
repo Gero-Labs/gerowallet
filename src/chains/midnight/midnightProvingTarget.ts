@@ -265,10 +265,10 @@ export interface DappProvingTarget {
    */
   source: 'local' | 'zkpaas' | 'default' | 'browser';
   /**
-   * Only on a `browser` target: whether the wallet may prove shielded work in
-   * the browser for this DApp (the `isMidnightShieldedDeviceProvingEnabled`
-   * decision, carried for the code that proves). `url` is empty: nothing is
-   * sent anywhere.
+   * Only on a `browser` target: whether this build hosts the shielded (Zswap)
+   * key set, copied from the offer (`midnightShieldedKeysHosted()` in the
+   * worker). Informational: the Zswap routing decision reads the offer itself
+   * (midnightDappProving.ts). `url` is empty: nothing is sent anywhere.
    */
   shieldedHosted?: boolean;
 }

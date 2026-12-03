@@ -542,8 +542,8 @@ const remoteProverConsented = computed(() => !!remoteProver.value
   && hasMidnightProvingConsent(midnightStore.shieldedProvingConsent, remoteProver.value));
 const consentOpen = ref(false);
 
-/** There is a choice of how this computer proves: at least one no-Docker way is on offer. */
 const dappBrowserProving = computed(() => featureFlagsStore.isMidnightDappBrowserProvingEnabled());
+/** There is a choice of how this computer proves: at least one no-Docker way is on offer. */
 const engineChoice = computed(() => !!helperOffered?.value || !!browserOffered?.value);
 
 /** A history row's error: Gero Prover records a code, said here in the user's language. */
