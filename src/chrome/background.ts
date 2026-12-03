@@ -3610,6 +3610,17 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
   }
 });
 
+// The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
+app.addToOptions(MessageTypes.NOTIFY_INBOX_SETTLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    await notifyActions.inboxSettle();
+    sendResponse(crossDeviceReply(request.id, { success: true }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
 app.addToOptions(MessageTypes.NOTIFY_INBOX_CLEAR, async (request, sendResponse) => {
   try {
     await booted();

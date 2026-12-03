@@ -523,6 +523,34 @@ describe('push text', () => {
   });
 });
 
+describe('a bell row of an invitation', () => {
+  it('waits while the invitation is open, and no longer once it is answered or expired', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2]);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(true);
+    expect(await dana.service.inboxNeedsYou('unknown-ref')).toBe(false);
+    expect(await dana.service.inboxNeedsYou(7)).toBe(false);
+
+    clock += 8 * 86_400_000;
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(false);
+  });
+
+  it('no longer waits once this device accepted', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2]);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    await dana.service.accept({ ref: invite.ref, walletId: 2, auth: RIGHT });
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(false);
+  });
+});
+
 describe('a vault key held on a Ledger (GV-105)', () => {
   const refusing = (key: VaultKeyMaterial): VaultKeyMaterial => ({
     ...key,

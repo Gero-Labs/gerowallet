@@ -163,5 +163,9 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
     if (!(await vaultInvitesAvailable())) return;
     await (await get()).syncAll();
   };
+  vaultInviteHooks.inboxNeedsYou = async (ref) => {
+    if (!(await vaultInvitesAvailable())) return null;
+    return (await get()).inboxNeedsYou(ref);
+  };
   return get;
 }

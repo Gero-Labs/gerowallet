@@ -285,6 +285,12 @@ export interface ProposalService {
   syncAll(): Promise<void>;
   /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
   forPush(roomId: string, seq: number): Promise<ProposalPushLookup | null>;
+  /**
+   * Whether a bell row (a proposal, or the DRep key a co-owner asked for: `governance`) still waits
+   * for this device's owner, from what this device holds; null when the vault is not one it can
+   * read (the row stays as it is).
+   */
+  inboxNeedsMe(vaultId: unknown, proposalId: unknown, governance: boolean): Promise<boolean | null>;
 }
 
 interface Target {
@@ -1292,6 +1298,31 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 5, submitted: 4, sign: 3, reject: 2, cancel: 1, announce: 0, chunk: 0 };
 
+  /**
+   * A proposal still asks this device's owner: it collects signatures (complete, not conflicting,
+   * invalid, cancelled or expired, and not marked submitted) and this owner has not signed, or the
+   * threshold is met and it waits to be submitted.
+   */
+  function proposalNeedsMe(t: Target, p: StoredProposal): boolean {
+    const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
+    const ready = owners.size >= t.context.threshold;
+    const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
+    return open && !p.submitted && (ready || !owners.has(t.binding.credential as string));
+  }
+
+  async function inboxNeedsMe(vaultId: unknown, proposalId: unknown, governance: boolean): Promise<boolean | null> {
+    if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return null;
+    const t = (await holdings()).targets.find(x => x.room.vaultId === vaultId);
+    if (!t) return null;
+    if (governance) {
+      const record = await deps.vaults.get(t.walletId, vaultId);
+      return record?.drep?.keys[t.binding.credential as string] === undefined;
+    }
+    if (typeof proposalId !== 'string') return null;
+    const p = await records.proposal(vaultId, proposalId);
+    return !!p && shown(p) && proposalNeedsMe(t, p);
+  }
+
   async function forPush(roomId: string, _seq: number): Promise<ProposalPushLookup | null> {
     try {
       if (typeof roomId !== 'string' || !HEX16.test(roomId)) return null;
@@ -1329,9 +1360,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
       const p = await records.proposal(t.room.vaultId, event.proposalId);
       if (!p || !shown(p)) return null;
-      const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
-      const ready = owners.size >= t.context.threshold;
-      const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
+      const ready = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c))).size >= t.context.threshold;
       const kind: ProposalPushLookup['kind'] = event.type === 'freeze' ? 'proposed'
         : event.type === 'sign' ? (ready ? 'ready' : 'signed')
           : event.type === 'submitted' ? 'submitted'
@@ -1345,7 +1374,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         vault: t.record.name ?? '',
         who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
         // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
-        needsMe: open && event.type !== 'submitted' && !p.submitted && (ready || !owners.has(t.binding.credential as string)),
+        needsMe: event.type !== 'submitted' && proposalNeedsMe(t, p),
       };
     } catch (error) {
       log(`vault proposal push: ${apiCode(error)}`);
@@ -1371,5 +1400,6 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     leave: input => serial(() => leave(input)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
+    inboxNeedsMe: (vaultId, proposalId, governance) => serial(() => inboxNeedsMe(vaultId, proposalId, governance)),
   };
 }
