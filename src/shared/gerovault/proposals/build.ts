@@ -28,9 +28,14 @@ export interface WrapRecipient {
   readonly x25519Pub: Uint8Array;
 }
 
-/** The key-wrap recipients of a manifest as bytes, sorted by device id: who a freeze wraps `K` to. */
-export function wrapRecipientsOf(manifest: VaultManifest): WrapRecipient[] {
-  return keyWrapRecipients(manifest)
+/**
+ * The key-wrap recipients of a manifest as bytes, sorted by device id: who a freeze wraps `K` to.
+ * A proposer device (`fromProposer`, its device id) adds itself: it is no key-wrap recipient of
+ * anyone else's request (PROTOCOL 4.8).
+ */
+export function wrapRecipientsOf(manifest: VaultManifest, fromProposer?: string): WrapRecipient[] {
+  const own = fromProposer ? (manifest.roles.proposers ?? []).flatMap(e => e.devices).filter(b => b.deviceId === fromProposer) : [];
+  return [...keyWrapRecipients(manifest), ...own]
     .map(b => ({ deviceId: hexToBytes(b.deviceId) as Uint8Array, x25519Pub: hexToBytes(b.x25519Pub) as Uint8Array }))
     .sort((a, b) => compareBytes(a.deviceId, b.deviceId));
 }

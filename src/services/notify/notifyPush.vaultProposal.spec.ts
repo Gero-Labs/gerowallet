@@ -66,6 +66,13 @@ describe('vault proposal push', () => {
     expect((await h.store.getInbox())[0].needsYou).toBe(false);
   });
 
+  it('names a proposer device with its role, never as a co-owner (GV-111)', async () => {
+    const h = harness(found({ who: 'Bookkeeper', byProposer: true }));
+    expect(strip((await h.handlers.handlePush(push())).body)).toBe('Bookkeeper (proposer) asks the owners to sign a payment from Ops petty cash');
+    const de = harness(found({ who: 'Bookkeeper', byProposer: true }), 'de');
+    expect(strip((await de.handlers.handlePush(push())).body)).toContain('Bookkeeper (Antragsteller)');
+  });
+
   it('words a co-owner DRep key, opens the vault Governance tab and asks this owner for theirs', async () => {
     const h = harness(found({ kind: 'drepKey', proposalId: '', who: 'Dana', needsMe: true }));
     const r = await h.handlers.handlePush(push());

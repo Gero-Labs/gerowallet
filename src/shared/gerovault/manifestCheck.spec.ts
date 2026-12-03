@@ -226,6 +226,25 @@ describe('signatures', () => {
     expect(await check(ok, owner(0))).toMatchObject({ ok: true });
   });
 
+  it('refuse a proposer whose admission signature does not verify, and accept one the owner threshold signed (GV-111)', async () => {
+    // The owners' bound devices, as test device numbers: the proposer is admitted by all of them.
+    const ownerDevices = new Set(base.roles.owners.flatMap(e => e.devices.map(d => d.deviceId)));
+    const admitters: number[] = [];
+    for (let n = 1; n <= 16; n++) if (ownerDevices.has(deviceIdOf((await testDevice(n)).ed25519Pub))) admitters.push(n);
+    const admitted = await signedBinding({ vaultId: id, role: 'proposer', device: 78, label: 'Bookkeeper', admitters });
+    const ok = normalizeManifest({ ...base, roles: { ...base.roles, proposers: [{ devices: [admitted] }] } });
+    expect(await check(ok, owner(0))).toMatchObject({ ok: true });
+    // One admission carries another owner device's signature: it names a device that did not sign.
+    const admissions = admitted.admissions ?? [];
+    const swapped = { ...admitted, admissions: admissions.map((a, i) => (i === 0 ? { ...a, signature: admissions[1].signature } : a)) };
+    const forged = normalizeManifest({ ...base, roles: { ...base.roles, proposers: [{ devices: [swapped] }] } });
+    expect(await check(forged, owner(0))).toEqual({ ok: false, code: 'ADMISSION_INVALID' });
+    // An admission made for this binding in another vault does not verify here.
+    const elsewhere = await signedBinding({ vaultId: 'ab'.repeat(32), role: 'proposer', device: 78, label: 'Bookkeeper', admitters });
+    const replayed = normalizeManifest({ ...base, roles: { ...base.roles, proposers: [{ devices: [{ ...admitted, admissions: elsewhere.admissions }] }] } });
+    expect(await check(replayed, owner(0))).toEqual({ ok: false, code: 'ADMISSION_INVALID' });
+  });
+
   it('refuse an external entry whose import attestation does not verify', async () => {
     const m = newManifest({
       vault,

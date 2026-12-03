@@ -46,6 +46,8 @@ export interface VaultProposalPushLookup {
   readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
   /** This owner switched this kind of event off for the vault (GV-35). */
   readonly muted?: boolean;
+  /** `who` is a proposer device's label (GV-111): the line names its role. */
+  readonly byProposer?: true;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -276,7 +278,8 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
                   : strings.PUSH_VAULT_PROPOSAL_CANCELLED;
       // Both names are claims (a participant label, a local vault name): shown through displayLabel.
       body = template
-        .replace('{name}', found.who ? displayLabel(found.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+        // A proposer device (GV-111) is named with its role: it is no co-owner and signs nothing.
+        .replace('{name}', found.who ? (found.byProposer ? strings.PUSH_VAULT_PROPOSER.replace('{name}', displayLabel(found.who)) : displayLabel(found.who)) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
         .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     }
     // A DRep key opens the vault's Governance tab, where the keys are listed; anything else its proposal.

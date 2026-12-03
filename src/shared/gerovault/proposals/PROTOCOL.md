@@ -23,6 +23,8 @@ them), a device pulls from its own cursor (replay), and a push wakes it. Spec §
 - Every item is a **frame**: canonical CBOR, signed by the sender's **vault device key** (the
   Ed25519 key in its binding, INVITE-PROTOCOL 9.1). A receiver accepts a frame only from a device
   `bound` in the manifest it accepted (`deviceStanding`), for that manifest, never replayed.
+- A **proposer** device (4.8) may prepare a request too: it holds no vault key, its request starts
+  at 0 signatures, and the owners sign it as any other.
 - Owners sign on their own device after the approval sheet (the existing review and
   `GEROVAULT_SIGN_VAULT_BUNDLE`). The witness travels back as a frame encrypted under `K`.
 - Any owner device that holds `threshold` valid witnesses can submit. It posts `submitted`.
@@ -249,6 +251,74 @@ you" row while this device's owner has not shared theirs, opening the vault's Go
 copy-and-paste text (`gerovault-drep-key:`) remains for an owner whose device has no room or did
 not read it within the room's retention (5.7).
 
+### 4.8 Proposers (GV-111, added 3 Dec 2026)
+
+A **proposer** is a device that prepares requests and holds no vault key (Safe's proposers,
+Fireblocks' initiators). Who may propose is **a rule of the Gero clients, not of the chain**: a
+native script names only the keys that must sign, so any owner threshold can still spend without
+any proposer, and a proposer can never move funds. The apps say so wherever the role is shown.
+
+**In the manifest** (`manifest.ts`):
+
+```
+roles.proposers: [ProposerEntry]      ; written ONLY when non-empty: a manifest without proposers
+                                      ; encodes exactly as before, so its hash and its room do not change
+ProposerEntry = { devices: [OwnerDeviceBinding] }      ; exactly one device: a proposer IS one device
+OwnerDeviceBinding (role "proposer") = the binding of a viewer (no credential, vaultKeys {},
+  attestation {}, admittedBy {}) plus
+  admissions: [{ deviceId: bstr 16, signature: bstr 64 }]   ; sorted by deviceId, no duplicates;
+                                      ; written only on a proposer binding
+proposerAdmissionDigest = BLAKE2b-256("gero-vault/v1|proposer-admission|" || bindingDigest)
+```
+
+- **Admitted by the owner threshold**, not by one owner: a proposer can put text in front of every
+  owner. Each admission is an owner device's Ed25519 signature over `proposerAdmissionDigest`; the
+  admitting devices must belong to at least `threshold` distinct owners (the payment script's
+  required count). In a first manifest every admitting device is bound; in a revision one may have
+  been removed since, and its key is read from its tombstone.
+- **Lapsed**: when fewer than `threshold` distinct owners still have a bound admitting device, the
+  proposer's standing is `lapsed` (as a viewer's) and its frames are refused until owners admit it
+  again.
+- **Removed**: an owners' revision drops the entry (no tombstone, as for a viewer). Its standing is
+  then `unknown`: every frame it sends afterwards is refused. Requests it sent before stay where
+  they are and stay signable: every owner reviews every request on their own device anyway. Each
+  is shown as prepared by a proposer that is no longer in the vault.
+- A proposer binding receives **no key wrap** for anyone else's request
+  (`keyWrapRecipients` is unchanged), so it never reads the vault's other requests or memos.
+- **An older client refuses, never misreads**: a client written before this section reads `roles`
+  with exactly six keys, so a manifest that has a `proposers` key is refused whole (`SCHEMA_INVALID`,
+  roles has an unknown field). A client written before the role refuses a binding whose
+  `role` is `"proposer"` (`FIELD_INVALID`).
+
+**Frames from a proposer device** (receiver checks, `checkSender(frame, ctx)`):
+
+| Frame | From a bound proposer device |
+|---|---|
+| `freeze` | accepted, with the checks of 4.2, except that its wraps must cover `keyWrapRecipients(manifest)` **plus the proposer's own device** (so it can show its own request) |
+| `chunk` | accepted, from the device that sent the freeze (4.2) |
+| `cancel` | accepted only for a request that same device froze |
+| `sign`, `reject`, `submitted`, `announce` | refused, `NOT_BOUND` detail `proposer` |
+
+- A request a proposer froze starts at **0 signatures**: the proposer's freeze is never followed by
+  a `sign` of its own (it has no vault key), and the receiver never counts one.
+- **Per-proposer limit** (each owner device, on what it shows): of one proposer's requests that are
+  open (not cancelled, sent, in conflict or past their validity), only the oldest
+  `MAX_OPEN_PER_PROPOSER` = 5 by room order (`seq` of the freeze) are shown and pushed; the rest are
+  kept and wait, and show as earlier ones close. Decided from the log alone, so every owner device
+  that read the same log shows the same requests, and nothing is lost to a device that was offline.
+  A proposer device refuses to send a sixth (`RATE_LIMITED`). Storage is bounded by gero-sync's own
+  per-device limits (5.7).
+- A proposer **never makes someone else's request a conflict**: a freeze from a proposer device
+  under an id another device froze is refused (`NOT_BOUND`, detail `proposer_conflict`) and that
+  request is untouched. A proposer's freeze that does not open is not kept or shown.
+- The worker of a proposer device has no signing path: it never asks the wallet's signing flow,
+  posts no `sign`, `reject`, `submitted` or `announce`, and a page's witness file sent with a
+  proposal is refused.
+
+Not in this revision: how a proposer device is invited and holds a vault without a key (a vault
+record with no `self` key, an invitation for a participant without a vault key, and the proposer's
+Send screen) follows in its own issue; until then no app can set a proposer up.
+
 ## 5. gero-sync API
 
 All routes under `/api/notify/v1`, signed and checked exactly like INVITE-PROTOCOL 7.1 (relay-key
@@ -335,7 +405,7 @@ device sign anything it did not review on its own screen.
 
 `BAD_FRAME`, `NOT_BOUND` (sender removed, lapsed or unknown), `MANIFEST_STALE` (another
 `manifestHash`), `WRONG_VAULT`, `WRONG_NETWORK`, `SUBSET_MISMATCH`, `DECRYPT_FAILED`,
-`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`.
+`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`, `RATE_LIMITED` (a proposer device's own refusal to send over its limit, 4.8).
 
 Which code for the cases the sections above do not name:
 
@@ -351,5 +421,7 @@ Which code for the cases the sections above do not name:
 | The bundle or a witness names another vault / another network | `WRONG_VAULT` / `WRONG_NETWORK` |
 | `recipientSetHash` does not recompute | `SUBSET_MISMATCH` |
 | The sender is bound, but not as an owner (a backup holder, a viewer) | `NOT_BOUND` |
+| A `sign`, `reject`, `submitted` or `announce` from a proposer device (4.8) | `NOT_BOUND` (detail `proposer`) |
+| A `cancel` from a proposer device for a request another device froze | `NOT_BOUND` |
 | A `cancel` from an owner other than the proposer's | `NOT_BOUND` |
 | An `announce` whose announcement names another owner than the sender device's | `NOT_BOUND` |
