@@ -129,16 +129,19 @@ export function proposalRow(view: ProposalView, context: Pick<VaultSpendContext,
     if (view.status === 'incomplete' && (state === 'collecting' || state === 'ready')) state = 'receiving';
   }
   const lifecycle = state === 'receiving' || state === 'invalid' ? undefined : state;
-  const closed = state === 'invalid' || (lifecycle !== undefined && isClosedState(lifecycle));
-  const canSign = lifecycle !== undefined && canSignIn(lifecycle) && !ownSigned;
-  const canSubmit = lifecycle !== undefined && canSubmitIn(lifecycle);
+  // A record (GV-112) is closed whatever its state reads: its working data is gone, so nothing can be signed or sent.
+  const archived = view.archived === true;
+  const closed = archived || state === 'invalid' || (lifecycle !== undefined && isClosedState(lifecycle));
+  const canSign = !archived && lifecycle !== undefined && canSignIn(lifecycle) && !ownSigned;
+  const canSubmit = !archived && lifecycle !== undefined && canSubmitIn(lifecycle);
   return { view, state, closed, signed, threshold: context.threshold, ownSigned, ownRejected, needsMe: canSubmit || (canSign && !ownRejected), canSign, canSubmit };
 }
 
+/** Records of requests whose working data is gone (GV-112) are listed under Closed only. */
 export function filterRows(rows: readonly ProposalRow[], filter: ProposalFilter): ProposalRow[] {
   if (filter === 'needsMe') return rows.filter(row => row.needsMe);
   if (filter === 'closed') return rows.filter(row => row.closed);
-  return [...rows];
+  return rows.filter(row => row.view.archived !== true);
 }
 
 /** The tone of a state's chip: what waits for someone, what went through, what can no longer be sent as it is. */

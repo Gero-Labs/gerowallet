@@ -1,11 +1,15 @@
 // The ledger export (GV-45), to the design's "Export ledger": rows from this device's reading,
 // provider-only rows without amounts, depth and status from the tip with unsettled rows marked (never
 // left out), memos and approvers only when asked, Gero CSV one row per event and asset leg under the
-// design's header, unpriced cells empty, Koinly's universal CSV, formula cells neutralised.
+// design's header, unpriced cells empty, Koinly's universal CSV, formula cells neutralised, and the
+// vault's signers read from the transaction's own witnesses (GV-112).
 import { describe, expect, it } from 'vitest';
+import { Cardano, Serialization } from '@cardano-sdk/core';
+import { Ed25519PrivateKey, ready, type Ed25519PublicKeyHex, type Ed25519SignatureHex } from '@cardano-sdk/crypto';
+import { HexBlob } from '@cardano-sdk/util';
 import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import type { HistoryProposal } from './historyDisplay';
-import type { LedgerEntry } from './ledger';
+import { verifiedSigners, type LedgerEntry } from './ledger';
 import { GERO_CSV_HEADER, csvCell, exportFileName, exportRows, exportSummary, geroCsv, geroJson, koinlyCsv, statusOf, unpricedTokens, type ExportOptions } from './ledgerExport';
 
 const POLICY = 'cd'.repeat(28);
@@ -110,5 +114,54 @@ describe('the ledger export', () => {
     expect(csvCell('a,b')).toBe('"a,b"');
     expect(csvCell('plain')).toBe('plain');
     expect(exportFileName(VAULT_ID, 'koinly_csv', Date.UTC(2026, 11, 1))).toBe('gerovault-abababab-koinly-2026-12-01.csv');
+  });
+});
+
+describe('the on-chain signers (GV-112)', () => {
+  /** A transaction whose witnesses are `signers`' signatures over its id, and one forged witness when asked. */
+  async function signedTx(signers: readonly Ed25519PrivateKey[], forged?: Ed25519PrivateKey): Promise<{ id: string; cbor: string }> {
+    const body = {
+      inputs: [{ txId: Cardano.TransactionId('e'.repeat(64)), index: 0 }],
+      outputs: [{ address: Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: 'aa'.repeat(28) as unknown as Cardano.Credential['hash'] }).toAddress().toBech32() as unknown as Cardano.PaymentAddress, value: { coins: 2_000_000n } }],
+      fee: 180_000n,
+    };
+    const unsigned = Serialization.Transaction.fromCore({ id: Cardano.TransactionId('0'.repeat(64)), body, witness: { signatures: new Map() } });
+    const id = String(unsigned.getId());
+    const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>();
+    for (const key of signers) signatures.set(key.toPublic().hex(), key.sign(HexBlob(id)).hex());
+    // A key that signed something else: present in the witness set, never a signer.
+    if (forged) signatures.set(forged.toPublic().hex(), forged.sign(HexBlob('f'.repeat(64))).hex());
+    const tx = Serialization.Transaction.fromCore({ id: Cardano.TransactionId(id), body, witness: { signatures } });
+    return { id, cbor: tx.toCbor() };
+  }
+  const key = (byte: number) => Ed25519PrivateKey.fromNormalBytes(new Uint8Array(32).fill(byte));
+  const hashOf = (k: Ed25519PrivateKey) => k.toPublic().hash().hex();
+
+  it('names only the keys whose witness verifies over the transaction id', async () => {
+    await ready();
+    const [a, b, c] = [key(1), key(2), key(3)];
+    const tx = await signedTx([a, b], c);
+    expect(verifiedSigners(tx.cbor, tx.id)).toEqual([hashOf(a), hashOf(b)].sort());
+    // Other bytes for the id asked: nobody.
+    expect(verifiedSigners(tx.cbor, hash(9))).toEqual([]);
+    expect(verifiedSigners('00', tx.id)).toEqual([]);
+  });
+
+  it('writes the vault\u2019s participants who signed into `signers`, whatever the options, and nobody else', async () => {
+    await ready();
+    const [a, b, stranger] = [key(1), key(2), key(4)];
+    const credentials = new Map([[hashOf(a), 'aa'], [hashOf(b), 'bb']]);
+    const signed = new Map(entries);
+    signed.set(hash(2), { ...(entries.get(hash(2)) as LedgerEntry), signers: [hashOf(a), hashOf(stranger)] });
+    const rows = exportRows(history, signed, new Map(), TIP, NONE, names, k => credentials.get(k));
+    const row = rows.find(r => r.txHash === hash(2));
+    expect(row?.signers).toEqual(['Adam']);
+    expect(rows.find(r => r.txHash === hash(1))).not.toHaveProperty('signers');
+    const csv = geroCsv(rows, VAULT_ID, NONE).split('\r\n');
+    const line = csv.find(l => l.startsWith(`${hash(2)}#0`)) as string;
+    expect(line.split(',')[GERO_CSV_HEADER.indexOf('signers')]).toBe('Adam');
+    const json = JSON.parse(geroJson(rows, { vaultId: VAULT_ID, network: 'preprod', exportedAt: 0, tipHeight: TIP }, NONE)) as { rows: { txHash: string; signers?: string[]; approvers?: string[] }[] };
+    expect(json.rows.find(r => r.txHash === hash(2))).toMatchObject({ signers: ['Adam'] });
+    expect(json.rows.find(r => r.txHash === hash(2))).not.toHaveProperty('approvers');
   });
 });
