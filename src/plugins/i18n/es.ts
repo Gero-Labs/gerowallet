@@ -2998,6 +2998,7 @@ export default {
   'gerovault.ledger.export.body': 'Conecta tu Ledger por USB, desbloquéalo y abre la app de Cardano. Es posible que tu Ledger te pida permiso para exportar claves públicas.',
   'gerovault.ledger.minVersion': 'Requiere la app de Cardano 8.0.4 o posterior.',
   'gerovault.ledger.error.unsignable': 'Esta solicitud no se puede firmar en un Ledger: el dispositivo la leería de otra forma. Pide al propietario que la propuso que la cree de nuevo en Gero.',
+  'gerovault.ledger.error.unsignableBuild': 'Tu Ledger no puede firmar esta solicitud tal como Gero la creó, así que no se propuso. Avísale al soporte de Gero.',
   'gerovault.ledger.error.hashMismatch': 'Tu Ledger calculó una transacción distinta de esta solicitud, así que su firma no se guardó.',
   'gerovault.ledger.error.wrongPath': 'Tu Ledger firmó con una clave que no se pidió, así que no se guardó nada. Inténtalo de nuevo.',
   'gerovault.ledger.error.expired': 'Esta solicitud de firma esperó demasiado. Empieza a firmar de nuevo.',

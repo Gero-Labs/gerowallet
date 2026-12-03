@@ -231,6 +231,7 @@ import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { readTextFile, saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
 import { signerSupport } from '@/modules/gerovault/spend/signer';
+import { assertOwnLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { participantByCredential } from '@/modules/gerovault/spend/vaultSpendContext';
 import {
@@ -701,6 +702,7 @@ async function revoke(): Promise<void> {
       currentSlot: currentSlot.value,
     });
     const revokeBundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
+    await assertOwnLedgerCanSign(wallet.value, current.context, [revokeBundle]);
     startSpendSession(spendSessionKey(id, current.context.vaultId), revokeBundle);
     await router.push({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: current.context.vaultId }, query: { revokes: view.proposalId } });
   } catch (error) {

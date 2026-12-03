@@ -172,7 +172,7 @@ export async function isLedgerSignable(
   vault: { readonly network: VaultNetwork; readonly ownIndex: number; readonly roles: readonly VaultWitnessRole[] },
 ): Promise<LedgerSignability> {
   const bytes = hexToBytes(bodyCbor);
-  const problem = bytes ? canonicalProblem(bytes) : 'not hex';
+  const problem = bytes ? (canonicalProblem(bytes) ?? bodyShapeProblem(bytes)) : 'not hex';
   if (problem) return { ok: false, reason: 'NOT_CANONICAL', detail: problem };
   let scriptProblem: string | null;
   try {
@@ -193,6 +193,113 @@ export async function isLedgerSignable(
     return { ok: false, reason: 'REFUSED_BY_APP', detail: error instanceof Error ? error.message : String(error) };
   }
   return { ok: true };
+}
+
+// ---- what the device writes back ---------------------------------------------------------------
+
+/** Body fields that are sets: one `tagCborSets` flag (read off the inputs) tags every one of them on the device. */
+const SET_FIELDS = new Set([0, 4, 13, 14, 18, 20]);
+/** Body fields the ledger rules require non-empty; an empty one would not come back from the mapping as it was. */
+const NON_EMPTY_FIELDS = new Set([0, 4, 5, 9, 13, 14, 18, 19, 20]);
+const OUTPUTS = 1;
+const MINT = 9;
+const COLLATERAL_RETURN = 16;
+
+/**
+ * Why a canonical body would not be the body the device builds again from the mapped request, or
+ * null. The device re-encodes the body from ledgerjs's fields, and those come from the SDK's core
+ * value: sets tagged all alike, by the inputs; an output's tokens as a flat list (an empty token map,
+ * or a policy with no tokens, is lost); empty collections and zero quantities have no place in it.
+ * Such a body would be signed only to be refused for a different transaction id afterwards.
+ * `bytes` must already be canonical (`canonicalProblem`).
+ */
+export function bodyShapeProblem(bytes: Uint8Array): string | null {
+  const top = argument(bytes, 0);
+  if (top.major !== 5) return 'body is not a map';
+  let p = top.next;
+  let tagged: boolean | undefined;
+  for (let i = 0; i < top.value; i++) {
+    const key = argument(bytes, p);
+    if (key.major !== 0) return 'body key is not a number';
+    let at = key.next;
+    const end = item(bytes, at, 0);
+    let head = argument(bytes, at);
+    if (head.major === 6) {
+      if (head.value !== 258 || !SET_FIELDS.has(key.value)) return `field ${key.value} is tagged`;
+      at = head.next;
+      head = argument(bytes, at);
+    }
+    if (SET_FIELDS.has(key.value)) {
+      const isTagged = at !== key.next;
+      if (tagged !== undefined && tagged !== isTagged) return 'sets tagged differently';
+      tagged = isTagged;
+    }
+    if (NON_EMPTY_FIELDS.has(key.value) && (head.major === 4 || head.major === 5) && head.value === 0) return `field ${key.value} is empty`;
+    const fieldProblem = key.value === OUTPUTS ? outputsProblem(bytes, at)
+      : key.value === COLLATERAL_RETURN ? outputProblem(bytes, at)
+        : key.value === MINT ? tokensProblem(bytes, at)
+          : null;
+    if (fieldProblem) return `field ${key.value}: ${fieldProblem}`;
+    p = end;
+  }
+  return null;
+}
+
+function outputsProblem(bytes: Uint8Array, at: number): string | null {
+  const list = argument(bytes, at);
+  if (list.major !== 4) return 'not a list';
+  let p = list.next;
+  for (let i = 0; i < list.value; i++) {
+    const problem = outputProblem(bytes, p);
+    if (problem) return `output ${i}: ${problem}`;
+    p = item(bytes, p, 0);
+  }
+  return null;
+}
+
+/** An output's amount: `[address, amount, …]` or `{0: address, 1: amount, …}`. */
+function outputProblem(bytes: Uint8Array, at: number): string | null {
+  const head = argument(bytes, at);
+  if (head.major === 4) return head.value >= 2 ? amountProblem(bytes, item(bytes, head.next, 0)) : 'too short';
+  if (head.major !== 5) return 'not an output';
+  let p = head.next;
+  for (let i = 0; i < head.value; i++) {
+    const key = argument(bytes, p);
+    const valueAt = item(bytes, p, 0);
+    if (key.major === 0 && key.value === 1) return amountProblem(bytes, valueAt);
+    p = item(bytes, valueAt, 0);
+  }
+  return null;
+}
+
+function amountProblem(bytes: Uint8Array, at: number): string | null {
+  const head = argument(bytes, at);
+  if (head.major === 0) return null;
+  if (head.major !== 4 || head.value !== 2) return 'amount is not [coin, tokens]';
+  return tokensProblem(bytes, item(bytes, head.next, 0));
+}
+
+/** `{ policy: { name: quantity } }`, with every map non-empty and no zero quantity. */
+function tokensProblem(bytes: Uint8Array, at: number): string | null {
+  const policies = argument(bytes, at);
+  if (policies.major !== 5) return 'tokens are not a map';
+  if (policies.value === 0) return 'empty token map';
+  let p = policies.next;
+  for (let i = 0; i < policies.value; i++) {
+    const namesAt = item(bytes, p, 0);
+    const names = argument(bytes, namesAt);
+    if (names.major !== 5) return 'policy tokens are not a map';
+    if (names.value === 0) return 'a policy with no tokens';
+    let q = names.next;
+    for (let j = 0; j < names.value; j++) {
+      const quantityAt = item(bytes, q, 0);
+      const quantity = argument(bytes, quantityAt);
+      if (quantity.major === 0 && quantity.value === 0) return 'a zero quantity';
+      q = item(bytes, quantityAt, 0);
+    }
+    p = q;
+  }
+  return null;
 }
 
 // ---- canonical CBOR (CIP-21) -------------------------------------------------------------------

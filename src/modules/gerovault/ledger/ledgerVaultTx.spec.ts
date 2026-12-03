@@ -13,7 +13,7 @@ import { buildVaultStake, type VaultStakeAction } from '@/modules/gerovault/spen
 import { drepWitnessNeeded, stakeWitnessNeeded } from '@/modules/gerovault/spend/stakeWitness';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRandom, testOwner, testVaultRecord, type TestOwner } from '@/modules/gerovault/spend/__fixtures__/testVault';
-import { canonicalProblem, isLedgerSignable, ledgerVaultSignRequest, vaultWitnessPath, vaultWitnessRoleOf, type VaultWitnessRole } from './ledgerVaultTx';
+import { bodyShapeProblem, canonicalProblem, isLedgerSignable, ledgerVaultSignRequest, vaultWitnessPath, vaultWitnessRoleOf, type VaultWitnessRole } from './ledgerVaultTx';
 
 const TIP = 60_000_000;
 const H = 0x80000000;
@@ -127,6 +127,39 @@ describe('what a Ledger cannot sign', () => {
     expect(canonicalProblem(Uint8Array.from([0xf5]))).toBe('float or simple value');
     expect(canonicalProblem(Uint8Array.from([0x00, 0x00]))).toBe('trailing bytes');
     expect(canonicalProblem(Uint8Array.from([0xd9, 0x01, 0x02, 0x81, 0x00]))).toBeNull();
+  });
+
+  it('is a body the device would write back differently', async () => {
+    // Hand-written bodies: {0: inputs, 1: outputs, 2: fee, …}, in canonical CBOR.
+    const input = `825820${'34'.repeat(32)}00`;
+    const policy = `581c${'ab'.repeat(28)}`;
+    const tokens = (names: string) => `a1${policy}${names}`;
+    const output = (amount: string) => `82581d60${'cd'.repeat(28)}${amount}`;
+    const body = (fields: string, count: number, inputs = `81${input}`) => Uint8Array.from(Buffer.from(`a${count}00${inputs}${fields}`, 'hex'));
+    const withAmount = (amount: string) => body(`0181${output(amount)}0200`, 3);
+    const cert = `82008201581c${'ef'.repeat(28)}`;
+
+    expect(bodyShapeProblem(withAmount(`821a001e8480${tokens('a143474552182a')}`))).toBeNull();
+    expect(bodyShapeProblem(body(`0181${output('1a001e8480')}0200`, 3, `d9010281${input}`))).toBeNull();
+    expect(bodyShapeProblem(withAmount('821a001e8480a0'))).toBe('field 1: output 0: empty token map');
+    expect(bodyShapeProblem(withAmount(`821a001e8480${tokens('a0')}`))).toBe('field 1: output 0: a policy with no tokens');
+    expect(bodyShapeProblem(withAmount(`821a001e8480${tokens('a14347455200')}`))).toBe('field 1: output 0: a zero quantity');
+    // A map output (Babbage), its amount at key 1.
+    expect(bodyShapeProblem(body(`0181a200581d60${'cd'.repeat(28)}01821a001e8480a00200`, 3))).toBe('field 1: output 0: empty token map');
+    // Sets tagged unlike the inputs, an empty set, a tag where no set is.
+    expect(bodyShapeProblem(body(`018002000481${cert}`, 4, `d9010281${input}`))).toBe('sets tagged differently');
+    expect(bodyShapeProblem(body('018002000480', 4))).toBe('field 4 is empty');
+    expect(bodyShapeProblem(body('0180020004d9010280', 4, `d9010281${input}`))).toBe('field 4 is empty');
+    expect(bodyShapeProblem(body('018002d9010200', 3))).toBe('field 2 is tagged');
+    // Minting nothing of a token.
+    expect(bodyShapeProblem(body(`0180020009${tokens('a14347455200')}`, 4))).toBe('field 9: a zero quantity');
+
+    // isLedgerSignable says so before anything else is tried.
+    const funding = fundingTransaction([lovelaceOutput(plain.baseAddress, 40_000_000n)]);
+    const built = await buildVaultSpend({ context: plain, utxos: funding.utxos, recipients: [{ address: payeeAddress(), lovelace: 10_000_000n }], protocolParameters: TEST_PARAMS, currentSlot: TIP });
+    expect(bodyShapeProblem(Uint8Array.from(Buffer.from(built.bodyCbor, 'hex')))).toBeNull();
+    const emptyTokens = Buffer.from(withAmount('821a001e8480a0')).toString('hex');
+    expect(await isLedgerSignable(emptyTokens, { network: 'preprod', ownIndex: 0, roles: ['payment'] })).toEqual({ ok: false, reason: 'NOT_CANONICAL', detail: 'field 1: output 0: empty token map' });
   });
 
   it('is a certificate on a key credential, which multisig mode refuses', async () => {

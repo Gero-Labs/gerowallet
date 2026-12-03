@@ -56,6 +56,7 @@ export const LEDGER_ATTEST_PORT = 'gerovault-ledger-attest';
  * - `LEDGER_BAD_SIGNATURE`: what came back does not verify; nothing was sent.
  * - `LEDGER_SCRIPT_MISMATCH`: the device computed another script hash than the vault record holds.
  * - `LEDGER_UNSIGNABLE`: a vault transaction the Ledger cannot sign (`isLedgerSignable`); nothing was asked of it.
+ * - `LEDGER_UNSIGNABLE_BUILD`: the same, found while a Ledger owner builds a request: it is not proposed.
  * - `LEDGER_HASH_MISMATCH`: the device computed another transaction id than the request's; no witness is kept.
  * - `LEDGER_WRONG_PATH`: the device returned a witness for a key that was not asked; none is kept.
  * - `LEDGER_EXPIRED`: the worker's allowance for this transaction is gone (used, or older than 5 minutes).
@@ -69,6 +70,7 @@ export type LedgerVaultErrorCode =
   | 'LEDGER_BAD_SIGNATURE'
   | 'LEDGER_SCRIPT_MISMATCH'
   | 'LEDGER_UNSIGNABLE'
+  | 'LEDGER_UNSIGNABLE_BUILD'
   | 'LEDGER_HASH_MISMATCH'
   | 'LEDGER_WRONG_PATH'
   | 'LEDGER_EXPIRED';
@@ -82,6 +84,7 @@ export const LEDGER_VAULT_ERROR_CODES: readonly LedgerVaultErrorCode[] = Object.
   'LEDGER_BAD_SIGNATURE',
   'LEDGER_SCRIPT_MISMATCH',
   'LEDGER_UNSIGNABLE',
+  'LEDGER_UNSIGNABLE_BUILD',
   'LEDGER_HASH_MISMATCH',
   'LEDGER_WRONG_PATH',
   'LEDGER_EXPIRED',

@@ -3319,6 +3319,7 @@ export default {
   'gerovault.ledger.export.body': 'Verbinden Sie Ihren Ledger per USB, entsperren Sie ihn und öffnen Sie die Cardano-App. Ihr Ledger fragt eventuell, ob er öffentliche Schlüssel exportieren darf.',
   'gerovault.ledger.minVersion': 'Benötigt die Cardano-App 8.0.4 oder neuer.',
   'gerovault.ledger.error.unsignable': 'Diese Anfrage kann nicht auf einem Ledger signiert werden: Das Gerät würde sie anders lesen. Bitten Sie den Eigentümer, der sie vorgeschlagen hat, sie in Gero neu zu erstellen.',
+  'gerovault.ledger.error.unsignableBuild': 'Ihr Ledger kann diese Anfrage so, wie Gero sie erstellt hat, nicht signieren. Sie wurde daher nicht vorgeschlagen. Bitte informieren Sie den Gero-Support.',
   'gerovault.ledger.error.hashMismatch': 'Ihr Ledger hat eine andere Transaktion berechnet als diese Anfrage, daher wurde seine Signatur nicht übernommen.',
   'gerovault.ledger.error.wrongPath': 'Ihr Ledger hat mit einem Schlüssel signiert, der nicht angefragt war, daher wurde nichts übernommen. Versuchen Sie es erneut.',
   'gerovault.ledger.error.expired': 'Diese Signaturanfrage hat zu lange gewartet. Beginnen Sie das Signieren erneut.',

@@ -3062,6 +3062,7 @@ export default {
   'gerovault.ledger.export.body': 'Connect your Ledger by USB, unlock it and open the Cardano app. Your Ledger may ask you to allow exporting public keys.',
   'gerovault.ledger.minVersion': 'Needs the Cardano app 8.0.4 or later.',
   'gerovault.ledger.error.unsignable': 'This request can\'t be signed on a Ledger: the device would read it differently. Ask the owner who proposed it to build it again in Gero.',
+  'gerovault.ledger.error.unsignableBuild': 'Your Ledger can\'t sign this request as Gero built it, so it was not proposed. Please tell Gero support.',
   'gerovault.ledger.error.hashMismatch': 'Your Ledger computed a different transaction than this request, so its signature was not kept.',
   'gerovault.ledger.error.wrongPath': 'Your Ledger signed with a key that was not asked for, so nothing was kept. Try again.',
   'gerovault.ledger.error.expired': 'This signing request waited too long. Start signing again.',

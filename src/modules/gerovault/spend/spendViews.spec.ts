@@ -371,7 +371,12 @@ describe('GeroVault spend screens', () => {
     await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
     await spend.get('[data-test="recipient-ada"] input').setValue('5');
     await spend.get('[data-test="spend-form"] form').trigger('submit');
-    await settle();
+    // The build first checks the body against the Ledger (`assertOwnLedgerCanSign`), which loads ledgerjs.
+    await vi.waitFor(async () => {
+      await settle();
+      expect(spend.find('[data-test="sign-ledger-button"]').exists()).toBe(true);
+    }, { timeout: 10_000 });
+    expect(spend.find('[data-test="build-error"]').exists()).toBe(false);
     expect(spend.get('[data-test="sign-ledger-button"]').text()).toContain('gerovault.ledger.sign.button');
     expect(spend.find('[data-test="sign-ledger-check-hint"]').exists()).toBe(true);
     expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);

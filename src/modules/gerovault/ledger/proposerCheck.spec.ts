@@ -1,0 +1,46 @@
+// A Ledger owner's own request is checked against their device before it is proposed; any other
+// wallet's is not (a co-owner's Ledger is checked when they sign).
+import { beforeAll, describe, expect, it } from 'vitest';
+import { WalletType } from '@/models/types';
+import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
+import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
+import { assertOwnLedgerCanSign, ownLedgerCanSign } from './proposerCheck';
+
+const LEDGER = { type: WalletType.Ledger } as never;
+const SOFTWARE = { type: WalletType.Normal, encryptedPrivateKey: 'x' } as never;
+let context: VaultSpendContext;
+let built: { bodyCbor: string };
+
+beforeAll(async () => {
+  const owners = [await testOwner(1), await testOwner(2)];
+  context = await spendContextOf(await testVaultRecord(owners, 2, 0));
+  const funding = fundingTransaction([lovelaceOutput(context.baseAddress, 40_000_000n)]);
+  built = await buildVaultSpend({ context, utxos: funding.utxos, recipients: [{ address: payeeAddress(), lovelace: 10_000_000n }], protocolParameters: TEST_PARAMS, currentSlot: 60_000_000 });
+});
+
+/** The same body with the payee's 10 ADA amount written as `[coin, {}]`: canonical, but the device would write it back as a bare coin. */
+function withEmptyTokenMap(): string {
+  const coin = '1a00989680';
+  expect(built.bodyCbor.split(coin)).toHaveLength(2);
+  return built.bodyCbor.replace(coin, `82${coin}a0`);
+}
+
+describe("a Ledger owner's own request", () => {
+  it('passes a body the device can sign', async () => {
+    expect(await ownLedgerCanSign(LEDGER, context, [built])).toBe(true);
+    await expect(assertOwnLedgerCanSign(LEDGER, context, [built])).resolves.toBeUndefined();
+  });
+
+  it('is refused, before it is proposed, when the device would not sign it', async () => {
+    const unsignable = { bodyCbor: withEmptyTokenMap() };
+    expect(unsignable.bodyCbor).not.toBe(built.bodyCbor);
+    expect(await ownLedgerCanSign(LEDGER, context, [built, unsignable])).toBe(false);
+    await expect(assertOwnLedgerCanSign(LEDGER, context, [unsignable])).rejects.toMatchObject({ code: 'LEDGER', detail: 'LEDGER_UNSIGNABLE_BUILD' });
+  });
+
+  it('is not checked for any other wallet', async () => {
+    expect(await ownLedgerCanSign(SOFTWARE, context, [{ bodyCbor: withEmptyTokenMap() }])).toBe(true);
+    expect(await ownLedgerCanSign(null, context, [{ bodyCbor: 'zz' }])).toBe(true);
+  });
+});

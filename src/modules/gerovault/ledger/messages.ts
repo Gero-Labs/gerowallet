@@ -18,6 +18,7 @@ export const LEDGER_VAULT_ERROR_KEYS: Readonly<Record<LedgerVaultErrorCode, stri
   LEDGER_BAD_SIGNATURE: 'gerovault.ledger.error.badSignature',
   LEDGER_SCRIPT_MISMATCH: 'gerovault.ledger.error.scriptMismatch',
   LEDGER_UNSIGNABLE: 'gerovault.ledger.error.unsignable',
+  LEDGER_UNSIGNABLE_BUILD: 'gerovault.ledger.error.unsignableBuild',
   LEDGER_HASH_MISMATCH: 'gerovault.ledger.error.hashMismatch',
   LEDGER_WRONG_PATH: 'gerovault.ledger.error.wrongPath',
   LEDGER_EXPIRED: 'gerovault.ledger.error.expired',

@@ -28,6 +28,7 @@ import { errorText, needsPasswordToo } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
 import { signerSupport, type VaultSignerSupport } from '@/modules/gerovault/spend/signer';
+import { assertOwnLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import type { VaultSpendLoad } from '@/modules/gerovault/spend/useVaultSpend';
@@ -94,6 +95,7 @@ export function useVaultGovProposal(spend: GovProposalSpend) {
       const utxos = vaultUtxos(await current.reader.utxos(current.context.baseAddress), current.context);
       const built = await buildVaultStake({ context: current.context, utxos, action, protocolParameters: params, currentSlot: slot });
       const bundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
+      await assertOwnLedgerCanSign(spend.wallet.value as Parameters<typeof signerSupport>[0], current.context, [bundle]);
       const review = await reviewBundle(bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults });
       prepared.value = Object.freeze({ action, bundle, review, memo });
       phase.value = 'ready';
