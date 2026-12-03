@@ -15,7 +15,7 @@ import { InviteDevice, InviteVaultKeys, inviteVault } from '../bindings';
 import { MAX_INVITE_LIFETIME_S } from '../constants';
 import { bytesToHex } from '../codec';
 import { KeylessAcceptBody, KeylessJoiner, encodeKeylessBindingMessage, encodeSignedKeylessAccept, keylessAcceptDigest, keylessAdmissionSubject, keylessBindingSubject, keylessBody } from '../keyless';
-import { InviteBody, acceptMac, encodeSignedInvite, inviteDigest, inviteSubject, revokeHashOf } from '../payloads';
+import { AcceptBody, InviteBody, acceptMac, acceptSubject, encodeSignedAccept, encodeSignedInvite, inviteDigest, inviteSubject, revokeHashOf } from '../payloads';
 import { x25519PublicKey } from '../seal';
 import { encodeBindingMessage, encodeSetupState } from '../setupState';
 
@@ -208,6 +208,46 @@ export async function buildKeylessVectors(input: KeylessVectorInputs): Promise<R
     input: hex(encodeSetupState({ setupId, seq: 1, status: 'bindings', manifest: ownersManifest(now + 3600, { viewers: [{ devices: [viewerBinding] }] }), proposers: [joiners.proposer] })),
     code: 'BAD_MANIFEST',
   });
+  // An owner ACCEPT answering the viewer invitation (target `ownerAccept`: openSignedAccept with that
+  // invitation's context and its role): refused before anything else, though it is well signed.
+  const ownerAnswer: AcceptBody = {
+    network: NETWORK, setupId, invite: hexToBytes(inviteDigest(invites.viewer)) as Uint8Array, label: 'Carla',
+    stakeCredential: new Uint8Array(28).fill(7), vaultKeys: rawKeys(cosigner),
+    device: { ed25519Pub: devices.cosigner.ed25519Pub, x25519Pub: devices.cosigner.x25519Pub }, acceptedAt: now + 600,
+  };
+  const ownerAnswerDigest = acceptSubject(ownerAnswer).digest;
+  negative.push({
+    target: 'ownerAccept',
+    name: 'an owner ACCEPT answering a viewer invitation',
+    input: hex(encodeSignedAccept(ownerAnswer, attestationBy(cosigner, acceptSubject(ownerAnswer), 'cip8'), acceptMac(macKey, ownerAnswerDigest), owners.cosigner)),
+    code: 'BAD_FIELD',
+    field: 'role',
+  });
+  // More keyless states (target `keylessState`, the viewer's context) and owner states (`ownerState`).
+  negative.push({
+    target: 'keylessState',
+    name: 'a bindings state without the inviter\u2019s binding',
+    input: hex(encodeSetupState({ setupId, seq: 1, status: 'bindings', manifest: newManifest({ vault: vault.scripts, network: 'preprod', owners: [{ vaultKeys: initiator.vaultKeys }, { vaultKeys: cosigner.vaultKeys }], revisedAt: now + 3600 }) })),
+    code: 'BAD_MANIFEST',
+    field: 'inviter-unbound',
+  });
+  negative.push({
+    target: 'keylessState',
+    name: 'a viewer admitted by an owner device that is not the inviter\u2019s',
+    input: hex(encodeSetupState({ setupId, seq: 2, status: 'final', manifest: ownersManifest(now + 7200, { viewers: [{ devices: [{ ...viewerBinding, admittedBy: { deviceId: owners.cosigner.deviceId, signature: hex(sign(viewerAdmissionDigest(viewerBody), devices.cosigner.secret)) } }] }] }) })),
+    code: 'BAD_BINDING',
+    field: 'viewer.admittedBy',
+  });
+  negative.push({
+    target: 'ownerState',
+    name: 'proposer admissions that are viewer admissions (another role)',
+    input: hex(encodeSetupState({ setupId, seq: 2, status: 'final', manifest: ownersManifest(now + 7200, { proposers: [{ devices: [{ ...proposerBinding, admissions: [devices.initiator, devices.cosigner].map(d => ({ deviceId: deviceIdOf(hex(d.ed25519Pub)), signature: hex(sign(viewerAdmissionDigest(proposerBody), d.secret)) })).sort((a, b) => (a.deviceId < b.deviceId ? -1 : 1)) }] }] }) })),
+    code: 'BAD_BINDING',
+    field: 'proposer.admissions',
+  });
+  // A role invitation opened by a client that answers as an owner only (target `inviteOpen`: openSignedInvite, default roles).
+  negative.push({ target: 'inviteOpen', name: 'a viewer invitation, opened as an owner\u2019s', input: hex(signedInvites.viewer), code: 'BAD_FIELD', field: 'body.role' });
+  negative.push({ target: 'inviteOpen', name: 'a proposer invitation, opened as an owner\u2019s', input: hex(signedInvites.proposer), code: 'BAD_FIELD', field: 'body.role' });
   // INVITE (target `invite`: decodeSignedInvite): a keyless invitation goes by QR or link only.
   const i = invites.viewer;
   const sig = attestationBy(initiator, inviteSubject(i), 'cip8');

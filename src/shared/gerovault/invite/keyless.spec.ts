@@ -10,7 +10,7 @@ import { encodeCanonicalCbor } from '../canonicalCbor';
 import { decodeManifest, deviceIdOf, encodeParticipantBinding } from '../manifest';
 import { decodeKeylessBindingMessage, decodeSignedKeylessAccept, keylessBody } from './keyless';
 import { decodeSignedAccept } from './payloads';
-import { decodeBindingMessage, decodeSetupState, encodeSetupState, openSetupState } from './setupState';
+import { decodeBindingMessage, decodeSetupState, encodeSetupState, fitsSetupState, openSetupState } from './setupState';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const V: any = JSON.parse(readFileSync(resolve(__dirname, '__fixtures__/invite-vectors.json'), 'utf8'));
@@ -55,6 +55,14 @@ describe('keyless payloads (GV-153)', () => {
     expect(decodeSetupState(raw([one, one]))).toMatchObject({ ok: false, code: 'BAD_FIELD', field: 'proposers.order' });
   });
 
+  it('says whether a state fits the cap before the initiator sends it', () => {
+    const state = decodeSetupState(hex(K.final.cbor));
+    if (!state.ok || state.value.status === 'cancelled') throw new Error('vector');
+    expect(fitsSetupState({ setupId, seq: 2, status: 'final', manifest: state.value.manifest })).toBe(true);
+    // A state its own reader would refuse (proposers in a final state) does not fit either.
+    expect(fitsSetupState({ setupId, seq: 2, status: 'final', manifest: state.value.manifest, proposers: [proposer()] })).toBe(false);
+  });
+
   it('takes admissions in one order, one per proposer', () => {
     const decoded = decodeBindingMessage(hex(K.bindingsRound.cosignerBinding.cbor));
     expect(decoded.ok && decoded.value.admissions).toHaveLength(1);
@@ -66,9 +74,13 @@ describe('keyless payloads (GV-153)', () => {
   });
 
   it('lets a two-owner cosigner take a bindings state only when it names a proposer to admit', async () => {
-    const owner = { setupId, network: V.network, owners: 2, threshold: 2, ownKeys: keys('cosigner'), inviterKeys: keys('initiator'), ownDevice: device('cosigner') };
+    const owner = { setupId, network: V.network, owners: 2, threshold: 2, ownKeys: keys('cosigner'), inviterKeys: keys('initiator'), ownDevice: device('cosigner'), allowKeyless: true };
     expect((await openSetupState(hex(K.bindingsRound.toCosigner.cbor), owner)).ok).toBe(true);
     expect(await openSetupState(hex(K.bindingsRound.toKeyless.cbor), owner)).toEqual({ ok: false, code: 'BAD_FIELD', field: 'status' });
+    // A client that does not show keyless joiners takes neither the proposers to admit nor a final manifest with them.
+    const { allowKeyless: _a, ...plain } = owner;
+    expect(await openSetupState(hex(K.bindingsRound.toCosigner.cbor), plain)).toEqual({ ok: false, code: 'BAD_FIELD', field: 'proposers' });
+    expect(await openSetupState(hex(K.final.cbor), { ...plain, appliedSeq: 1 })).toEqual({ ok: false, code: 'BAD_MANIFEST', field: 'roles' });
     // A keyless device takes it to sign its binding, and needs no vault keys of its own.
     const viewer = { setupId, network: V.network, owners: 2, threshold: 2, keyless: { role: 'viewer' as const }, inviterKeys: keys('initiator'), ownDevice: device('viewer') };
     expect((await openSetupState(hex(K.bindingsRound.toKeyless.cbor), viewer)).ok).toBe(true);
@@ -77,6 +89,8 @@ describe('keyless payloads (GV-153)', () => {
     // Neither own keys nor a keyless role: the reader has nothing to check this device against.
     const { keyless: _k, ...none } = viewer;
     expect(await openSetupState(hex(K.final.cbor), none)).toEqual({ ok: false, code: 'BAD_FIELD', field: 'expectation' });
+    // Both: the reader would not know which to check.
+    expect(await openSetupState(hex(K.final.cbor), { ...viewer, ownKeys: keys('cosigner') })).toEqual({ ok: false, code: 'BAD_FIELD', field: 'expectation' });
   });
 });
 

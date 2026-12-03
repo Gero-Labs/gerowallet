@@ -927,8 +927,9 @@ them itself, through the same relay:
   devices' keys, both role invitations, both keyless ACCEPTs (digest, device signature, MAC), the
   keyless body digests, the `bindings` state to the cosigner (with the proposer to admit) and to the
   keyless devices, the cosigner's BINDING with its admission (and its size), both keyless BINDINGs,
-  the `final` state; and its own `negative` list of 23 inputs (targets: `keylessAccept`,
-  `keylessBinding`, `admissions`, `keylessState`, `ownerState`, `invite`). Plaintexts only: the seal
+  the `final` state; and its own `negative` list of 29 inputs (targets: `keylessAccept`,
+  `keylessBinding`, `admissions`, `keylessState`, `ownerState`, `ownerAccept`, `invite`,
+  `inviteOpen`; a case with a `field` must be refused for that rule). Plaintexts only: the seal
   is that of section 3, with the kinds named in section 12.
 
 Every secret is `BLAKE2b-256("gero-vault-invite vectors|<label>")`; the vault keys are the manifest
@@ -951,8 +952,16 @@ bytes: an INVITE without `role`, an ACCEPT, a BINDING without `admissions` and a
 
 `role: "viewer" | "proposer"` (4.1). An invitation with a role is a link copy: `invitee` absent
 (`BAD_FIELD`). One QR or link per keyless invitee, as for an owner. At most 20 viewers and 10
-proposers per setup (the manifest's bounds); they take no owner slot and the relay waits for owners
-only.
+proposers per setup (the manifest's bounds, and the size of 12.7); they take no owner slot and the
+relay waits for owners only. One device joins a setup once, in one role: the initiator refuses a
+second ACCEPT from a device key already in the setup.
+
+- **Opening fails closed.** `openSignedInvite` (and `openLinkInvite`) refuse an invitation with a
+  role unless the caller lists that role (`roles`; owner only by default): `BAD_FIELD`, `body.role`.
+  A client without this section therefore never answers a viewer's or proposer's link as an owner.
+- **An owner ACCEPT never answers it.** The initiator opens a response to a role invitation with
+  `inviteRole` set, and `openSignedAccept` then refuses whatever it holds (`BAD_FIELD`, `role`): the
+  holder of a viewer link has its MAC key, and could otherwise seat itself as an owner.
 
 ### 12.2 KEYLESS ACCEPT (keyless joiner → initiator; sealed as KIND `ACCEPT`)
 
@@ -1013,7 +1022,8 @@ is in the setup, **two owners included**:
 
 ### 12.5 Admission and the final manifest
 
-- A **viewer** is admitted by the initiator's device (`admittedBy`, over `viewerAdmissionDigest`).
+- A **viewer** is admitted by the initiator's device (`admittedBy`, over `viewerAdmissionDigest`);
+  `openSetupState` takes no other admitter (`BAD_BINDING`, `viewer.admittedBy`).
 - A **proposer** needs admissions from owner devices of at least `threshold` distinct owners (the
   initiator's and the cosigners'), as the manifest requires (GV-111).
 - `final` carries every keyless joiner whose `deviceSig` arrived and whose admissions are complete;
@@ -1024,7 +1034,19 @@ is in the setup, **two owners included**:
 `openSetupState` takes `viewers` and `proposers` in a `final` manifest (never in `bindings`:
 `BAD_MANIFEST`), and verifies each binding's `deviceSig` and each admission by a device the
 manifest binds to an owner (`BAD_BINDING`). A keyless device checks with `keyless: { role }`
-instead of its own vault keys. In `final`, its own binding must be there in that role with exactly
+instead of its own vault keys (both, or neither: `BAD_FIELD`, `expectation`).
+
+- **Owners opt in.** An owner's client takes proposers to admit and keyless entries only with
+  `allowKeyless` (else `BAD_FIELD` `proposers`, `BAD_MANIFEST` `roles`): one that cannot show who
+  else joins never accepts them unseen. The same refusal is what a client written before this
+  section answers, so a setup with keyless joiners finishes only when every owner's client
+  implements it; until clients say so in their ACCEPT (an open question), the initiator offers
+  viewers and proposers only where its owners run such a client, and shows an owner whose client
+  refuses the state as waiting.
+- **Every state names the inviter.** A `bindings` or `final` state must carry the inviter's own
+  attested binding (`BAD_MANIFEST`, `inviter-unbound`), as 9.4 says it does. Without it a state is
+  anybody's: it could ask a keyless device to sign for a vault the inviter never set up, or stall
+  any device with a high `seq`. In `final`, its own binding must be there in that role with exactly
 its device keys (`BAD_MANIFEST`, detail `own-device`: it was left out). After `final` it
 acknowledges the manifest as a keyless participant and keeps it as a keyless record
 (`keylessVaultStore`, #1939). It compares the verification number with the initiator as an owner
@@ -1032,8 +1054,14 @@ does; the number covers the keyed roles only.
 
 ### 12.7 Sizes
 
-A CIP-8 binding with one admission is 846 bytes (vectors). Ten admissions add about 900. That fits
-the BINDING cap of 3,072 bytes (gero-sync: 3,088 of ciphertext) with the extension's CIP-8 bindings.
-An expired-transaction binding with ten admissions could exceed it: a client that makes those sends
-fewer admissions, or the cap is raised with gero-sync first.
+- **BINDING.** A CIP-8 binding with one admission is 846 bytes (vectors); ten admissions add about
+  900. That fits the BINDING cap of 3,072 bytes (gero-sync: 3,088 of ciphertext) with the
+  extension's CIP-8 bindings. An expired-transaction binding with ten admissions could exceed it: a
+  client that makes those sends fewer admissions, or the cap is raised with gero-sync first.
+- **SETUP_STATE.** A viewer entry is about 480 bytes and a proposer entry about 460 plus 104 per
+  admission. Twenty owners alone are about 19 KiB (9.4), so the full 20 viewers and 10 proposers do
+  not fit the 32,768-byte cap for a large vault. The initiator checks the final state before it
+  sends it (`fitsSetupState`) and leaves out the keyless joiners that do not fit (last joined
+  first), telling the initiator; it stops offering keyless invitations once the owners and the
+  keyless joiners so far would not leave room for another. The cap is not raised.
 

@@ -452,12 +452,23 @@ function checkWindow(issuedAt: number, expiresAt: number, now: number): void {
 export async function openSignedInvite(
   bytes: Uint8Array,
   now: number,
-  expect: { readonly setupId?: Uint8Array; readonly network?: InviteNetwork; readonly replyKey?: Uint8Array } = {},
+  expect: {
+    readonly setupId?: Uint8Array;
+    readonly network?: InviteNetwork;
+    readonly replyKey?: Uint8Array;
+    /**
+     * The roles the caller can answer (GV-153, section 12). Owner only by default: an invitation
+     * that names a viewer or a proposer is refused (`BAD_FIELD`, `body.role`) unless its role is
+     * listed, so a client that does not handle keyless joining never answers one as an owner.
+     */
+    readonly roles?: readonly ('owner' | KeylessInviteRole)[];
+  } = {},
 ): Promise<InviteResult<SignedInvite>> {
   const decoded = decodeSignedInvite(bytes);
   if (decoded.ok === false) return decoded;
   return attemptAsync(async () => {
     const { body, sig, digest } = decoded.value;
+    if (!(expect.roles ?? ['owner']).includes(body.role ?? 'owner')) refuse('BAD_FIELD', 'body.role');
     if (expect.setupId && !sameBytes(expect.setupId, body.setupId)) refuse('WRONG_SETUP');
     if (expect.network && expect.network !== body.network) refuse('WRONG_NETWORK');
     if (expect.replyKey && !sameBytes(expect.replyKey, body.replyKey)) refuse('BAD_KEY', 'body.replyKey');
@@ -487,11 +498,18 @@ export async function openSignedAccept(
     readonly inviteExpiresAt: number;
     readonly macKey?: Uint8Array;
     readonly vault: { readonly owners: number; readonly threshold: number; readonly inviterKeys: InviteVaultKeys };
+    /**
+     * The role the invitation answered named, when it named one (GV-153): an owner ACCEPT never
+     * answers it (`BAD_FIELD`, `role`), whatever it carries. A keyless joiner answers with a keyless
+     * ACCEPT (`openSignedKeylessAccept`).
+     */
+    readonly inviteRole?: KeylessInviteRole;
   },
 ): Promise<InviteResult<SignedAccept>> {
   const decoded = decodeSignedAccept(bytes);
   if (decoded.ok === false) return decoded;
   return attemptAsync(async () => {
+    if (expect.inviteRole !== undefined) refuse('BAD_FIELD', 'role');
     const { body, sig, mac, binding, digest } = decoded.value;
     if (!sameBytes(body.setupId, expect.setupId)) refuse('WRONG_SETUP');
     if (body.network !== expect.network) refuse('WRONG_NETWORK');

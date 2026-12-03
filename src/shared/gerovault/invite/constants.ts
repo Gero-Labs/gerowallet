@@ -106,7 +106,10 @@ export type ParticipantStatus = (typeof PARTICIPANT_STATUSES)[number];
 /** The roles an invitation may name besides owner (GV-153, section 12): they hold no vault key. */
 export const KEYLESS_ROLES = ['viewer', 'proposer'] as const;
 export type KeylessInviteRole = (typeof KEYLESS_ROLES)[number];
-/** Keyless participants one setup admits: the manifest's own bounds (`MAX_VIEWERS`, `MAX_PROPOSERS`). */
+/**
+ * Keyless participants one setup admits at most: the manifest's own bounds (`MAX_VIEWERS`,
+ * `MAX_PROPOSERS`). The SETUP-STATE cap binds first for a large vault (`fitsSetupState`, section 12.7).
+ */
 export const MAX_SETUP_VIEWERS = 20;
 export const MAX_SETUP_PROPOSERS = 10;
 

@@ -245,6 +245,19 @@ export function encodeSetupState(message: { readonly setupId: Uint8Array; readon
   return checked(encodeCanonicalCbor(value), decodeSetupState);
 }
 
+/**
+ * Whether a SETUP_STATE with this manifest (and proposers) fits the 32,768-byte cap (GV-153,
+ * section 12.7). Viewers and proposers make the final manifest larger: an initiator includes only
+ * as many keyless entries as fit, and leaves the rest out, rather than failing at the last step.
+ */
+export function fitsSetupState(message: { readonly setupId: Uint8Array; readonly seq: number; readonly status: ManifestStatus; readonly manifest: VaultManifest; readonly proposers?: readonly KeylessJoiner[] }): boolean {
+  try {
+    return encodeSetupState(message).length <= MAX_PLAINTEXT_BYTES['SETUP-STATE'];
+  } catch {
+    return false;
+  }
+}
+
 /** Structure of a SETUP_STATE: the envelope, and a manifest that decodes canonically (no signature check). */
 export function decodeSetupState(bytes: Uint8Array): InviteResult<SetupStateMessage | SetupCancelMessage> {
   return attempt(() => {
@@ -290,6 +303,13 @@ export interface SetupStateExpectation {
    * `final` binding is in that role, and a `bindings` state asks it to sign its binding body.
    */
   readonly keyless?: { readonly role: KeylessInviteRole };
+  /**
+   * An owner's client that handles keyless joiners (GV-153): it takes proposers to admit in a
+   * `bindings` state and viewers and proposers in `final`, and shows them. Without it both are
+   * refused (`BAD_FIELD` `proposers`, `BAD_MANIFEST` `roles`), so a client that cannot show who
+   * else joins never accepts them unseen.
+   */
+  readonly allowKeyless?: boolean;
   /** The inviter's vault keys, from the checked INVITE. */
   readonly inviterKeys: InviteVaultKeys;
   /** This device's keys: a `final` manifest must hold its binding (under its owner, or in its keyless role). */
@@ -337,15 +357,20 @@ export async function openSetupState(bytes: Uint8Array, expect: SetupStateExpect
       if (!expect.revokeHash || !sameBytes(sha256(state.secret), expect.revokeHash)) refuse('BAD_REVOKE');
       return state;
     }
+    // An owner checks its own keys, a keyless device its role: exactly one of them.
+    if (!expect.keyless === !expect.ownKeys) return refuse('BAD_FIELD', 'expectation');
     const { manifest } = state;
     if (manifest.network !== vaultNetworkOf(expect.network)) refuse('WRONG_NETWORK');
     if (manifest.version !== 1 || manifest.prevManifestHash !== undefined) refuse('BAD_MANIFEST', 'version');
     const roles = manifest.roles;
     // Owners, and in the final manifest the viewers and proposers who joined (GV-153).
     const keylessEntries = roles.viewers.length + (roles.proposers?.length ?? 0);
-    if (roles.backupHolders.length || roles.guardians.length || roles.delegates.length || roles.external.length || (status === 'bindings' && keylessEntries > 0)) {
+    const takesKeyless = expect.keyless !== undefined || expect.allowKeyless === true;
+    if (roles.backupHolders.length || roles.guardians.length || roles.delegates.length || roles.external.length
+      || (keylessEntries > 0 && (status === 'bindings' || !takesKeyless))) {
       refuse('BAD_MANIFEST', 'roles');
     }
+    if (state.proposers?.length && !expect.allowKeyless) refuse('BAD_FIELD', 'proposers');
     const template = manifestTemplate(manifest);
     if (template.kind !== 'standard' || template.threshold !== expect.threshold) refuse('BAD_MANIFEST', 'template');
     if (roles.owners.length !== expect.owners) refuse('BAD_MANIFEST', 'owners');
@@ -355,10 +380,14 @@ export async function openSetupState(bytes: Uint8Array, expect: SetupStateExpect
 
     const keysOf = (payment: string, stake: string): InviteVaultKeys => ({ payment: hexToBytes(payment) as Uint8Array, stake: hexToBytes(stake) as Uint8Array });
     const entryOf = (keys: InviteVaultKeys) => roles.owners.find(e => e.vaultKeys.payment === bytesToHex(keys.payment) && e.vaultKeys.stake === bytesToHex(keys.stake));
-    if (!expect.keyless && !expect.ownKeys) return refuse('BAD_FIELD', 'expectation');
-    const own = expect.ownKeys && !expect.keyless ? entryOf(expect.ownKeys) : undefined;
+    const own = expect.ownKeys ? entryOf(expect.ownKeys) : undefined;
     if (!expect.keyless && !own) return refuse('BAD_MANIFEST', 'own');
-    if (!entryOf(expect.inviterKeys)) refuse('BAD_MANIFEST', 'inviter');
+    const inviter = entryOf(expect.inviterKeys);
+    if (!inviter) return refuse('BAD_MANIFEST', 'inviter');
+    // Every state carries the inviter's own binding (9.4), attested by the inviter's vault payment
+    // key and checked below: without it a state is anybody's, and could stall this device with a
+    // high `seq` or ask a keyless device to sign for a vault the inviter never set up.
+    if (inviter.devices.length === 0) refuse('BAD_MANIFEST', 'inviter-unbound');
 
     // The scripts and the vault id, from the owners' keys alone: nothing of the sender's is taken.
     let built;
@@ -385,8 +414,11 @@ export async function openSetupState(bytes: Uint8Array, expect: SetupStateExpect
       const key = admission ? ownerDevice.get(admission.deviceId) : undefined;
       return key !== undefined && verifyEd25519(hexToBytes(key) as Uint8Array, hexToBytes(admission?.signature ?? '') ?? new Uint8Array(), hexToBytes(digest) as Uint8Array);
     };
+    // A viewer is admitted by the inviter's device (section 12.5).
+    const inviterDevices = new Set(inviter.devices.map(d => d.deviceId));
     for (const binding of roles.viewers.flatMap(e => e.devices)) {
       if (!(await verifyDeviceSignature(binding))) refuse('BAD_BINDING', 'viewer.deviceSig');
+      if (!inviterDevices.has(binding.admittedBy?.deviceId ?? '')) refuse('BAD_BINDING', 'viewer.admittedBy');
       if (!(await admittedBy(binding, binding.admittedBy, viewerAdmissionDigest(binding)))) refuse('BAD_BINDING', 'viewer.admittedBy');
     }
     for (const binding of (roles.proposers ?? []).flatMap(e => e.devices)) {

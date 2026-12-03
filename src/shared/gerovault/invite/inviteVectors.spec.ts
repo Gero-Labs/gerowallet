@@ -369,7 +369,7 @@ describe('invite vectors: viewers and proposers at setup (GV-153)', () => {
   };
   const stateContext = (role?: 'viewer') => ({
     setupId, network: V.network, owners: 2, threshold: 2, inviterKeys: keys('initiator'),
-    ...(role ? { keyless: { role }, ownDevice: device(role) } : { ownKeys: keys('cosigner'), ownDevice: device('cosigner') }),
+    ...(role ? { keyless: { role }, ownDevice: device(role) } : { ownKeys: keys('cosigner'), ownDevice: device('cosigner'), allowKeyless: true }),
   });
 
   it('a keyless ACCEPT is signed by the joining device over its tagged digest, with the link MAC', () => {
@@ -382,9 +382,11 @@ describe('invite vectors: viewers and proposers at setup (GV-153)', () => {
 
   it('the keyless invitations name their role and no invitee, and open', async () => {
     for (const role of ['viewer', 'proposer'] as const) {
-      const opened = await openSignedInvite(hex(K.invites[role].signedCbor), V.now + 60, { setupId });
+      const opened = await openSignedInvite(hex(K.invites[role].signedCbor), V.now + 60, { setupId, roles: [role] });
       expect(opened.ok && opened.value.body.role).toBe(role);
       expect(opened.ok && opened.value.body.invitee).toBeUndefined();
+      // A client that answers as an owner only never opens it.
+      expect(await openSignedInvite(hex(K.invites[role].signedCbor), V.now + 60, { setupId })).toEqual({ ok: false, code: 'BAD_FIELD', field: 'body.role' });
     }
   });
 
@@ -415,18 +417,26 @@ describe('invite vectors: viewers and proposers at setup (GV-153)', () => {
   });
 
   it('has a case for every target', () => {
-    expect([...new Set(K.negative.map((c: any) => c.target))].sort()).toEqual(['admissions', 'invite', 'keylessAccept', 'keylessBinding', 'keylessState', 'ownerState']);
+    expect([...new Set(K.negative.map((c: any) => c.target))].sort()).toEqual(['admissions', 'invite', 'inviteOpen', 'keylessAccept', 'keylessBinding', 'keylessState', 'ownerAccept', 'ownerState']);
   });
 
   for (const c of (K?.negative ?? []) as any[]) {
     it(`${c.target}: ${c.name}`, async () => {
-      let r: { ok: boolean; code?: string };
-      if (c.target === 'keylessAccept') r = await openSignedKeylessAccept(hex(c.input), c.now ?? V.now + 600, acceptContext('viewer'));
+      let r: { ok: boolean; code?: string; field?: string };
+      if (c.target === 'ownerAccept') {
+        r = await openSignedAccept(hex(c.input), V.now + 600, {
+          setupId, network: V.network, inviteDigest: K.invites.viewer.digest, inviteExpiresAt: K.invites.viewer.expiresAt, macKey: hex(K.macKey),
+          vault: { owners: 2, threshold: 2, inviterKeys: keys('initiator') }, inviteRole: 'viewer',
+        });
+      } else if (c.target === 'inviteOpen') r = await openSignedInvite(hex(c.input), V.now + 60, { setupId });
+      else if (c.target === 'keylessAccept') r = await openSignedKeylessAccept(hex(c.input), c.now ?? V.now + 600, acceptContext('viewer'));
       else if (c.target === 'keylessBinding') r = await openKeylessBindingMessage(hex(c.input), keylessBindingContext);
       else if (c.target === 'admissions') r = await openBindingMessage(hex(c.input), admissionContext);
       else if (c.target === 'invite') r = decodeSignedInvite(hex(c.input));
       else r = await openSetupState(hex(c.input), stateContext(c.target === 'keylessState' ? 'viewer' : undefined));
       expect(r.ok === false && r.code).toBe(c.code);
+      // Where a case names the rule it breaks, it is refused for that rule and not another.
+      if (c.field !== undefined) expect(r.field).toBe(c.field);
     });
   }
 });
