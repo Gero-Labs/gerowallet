@@ -46,6 +46,8 @@ export interface VaultProposalPushLookup {
   readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
   /** This owner switched this kind of event off for the vault (GV-35). */
   readonly muted?: boolean;
+  /** `who` is a proposer device's label (GV-111): the line names its role. */
+  readonly byProposer?: true;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
