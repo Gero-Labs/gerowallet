@@ -4,6 +4,7 @@
  */
 import { reactive } from 'vue';
 import type { AttestedDigest } from '@/shared/gerovault';
+import type { DevicePreview } from './devicePreview';
 
 export interface LedgerPrompt {
   /** `export`: the account public keys; `attest`: a digest to sign; `script`: a vault script's hash; `sign`: a vault transaction. */
@@ -16,14 +17,8 @@ export interface LedgerPrompt {
   /** For `script`: which script, and the hash the device should end on (the vault record's). */
   readonly role?: 'payment' | 'stake';
   readonly hash?: string;
-  /** For `sign`: what the device will show, in its order (GV-106). */
-  readonly sign?: {
-    readonly outputs: readonly { readonly address: string; readonly ada: string; readonly assets: number; readonly change: boolean }[];
-    readonly fee: string;
-    readonly paths: readonly (readonly number[])[];
-    /** The transaction has a validity start (a backup holder's claim): the device shows it in expert mode only. */
-    readonly validFrom: boolean;
-  };
+  /** For `sign`: what the device will show (GV-106). */
+  readonly sign?: DevicePreview;
   /** Where this request sits in a run of several on the device ("Step 2 of 3"), when it is one. */
   readonly progress?: { readonly n: number; readonly total: number };
 }

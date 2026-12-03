@@ -27,10 +27,44 @@
           <li v-for="(output, i) in prompt.sign.outputs" :key="i" class="ledger-prompt__output">
             <span class="g-mono t-caption ledger-prompt__address">{{ output.address }}</span>
             <span class="t-body-sm g-num">{{ $t('gerovault.ledger.sign.ada', { amount: output.ada }) }}</span>
-            <span v-if="output.assets > 0" class="t-caption ledger-prompt__muted">{{ $t('gerovault.ledger.sign.tokens', { count: output.assets }) }}</span>
             <span v-if="output.change" class="t-caption ledger-prompt__change" data-test="ledger-prompt-change">{{ $t('gerovault.ledger.sign.change') }}</span>
+            <span v-for="token in output.tokens" :key="token.fingerprint" class="ledger-prompt__token" data-test="ledger-prompt-token">
+              <span class="g-mono t-caption">{{ token.fingerprint }}</span>
+              <span class="t-caption g-num">{{ token.quantity }}</span>
+            </span>
           </li>
         </ol>
+        <dl v-if="prompt.sign.certificates.length || prompt.sign.withdrawals.length || prompt.sign.votes.length" class="ledger-prompt__facts">
+          <template v-if="prompt.sign.certificates.length">
+            <dt class="t-label">{{ $t('gerovault.ledger.sign.certificates') }}</dt>
+            <dd data-test="ledger-prompt-certificates">
+              <span v-for="(cert, i) in prompt.sign.certificates" :key="i" class="ledger-prompt__line">
+                <span class="t-body-sm">{{ $t(CERTIFICATE_KEYS[cert.kind]) }}</span>
+                <span v-if="cert.pool" class="g-mono t-caption ledger-prompt__muted">{{ cert.pool }}</span>
+                <span v-if="cert.drep" class="t-caption ledger-prompt__muted" :class="{ 'g-mono': cert.drep.id }">{{ cert.drep.id ?? $t(DREP_KEYS[cert.drep.fixed ?? 'abstain']) }}</span>
+                <span v-if="cert.deposit" class="t-caption g-num ledger-prompt__muted">{{ $t('gerovault.ledger.sign.deposit', { amount: cert.deposit }) }}</span>
+              </span>
+            </dd>
+          </template>
+          <template v-if="prompt.sign.withdrawals.length">
+            <dt class="t-label">{{ $t('gerovault.ledger.sign.withdrawals') }}</dt>
+            <dd data-test="ledger-prompt-withdrawals">
+              <span v-for="w in prompt.sign.withdrawals" :key="w.account" class="ledger-prompt__line">
+                <span class="g-mono t-caption">{{ w.account }}</span>
+                <span class="t-body-sm g-num">{{ $t('gerovault.ledger.sign.ada', { amount: w.ada }) }}</span>
+              </span>
+            </dd>
+          </template>
+          <template v-if="prompt.sign.votes.length">
+            <dt class="t-label">{{ $t('gerovault.ledger.sign.votes') }}</dt>
+            <dd data-test="ledger-prompt-votes">
+              <span v-for="v in prompt.sign.votes" :key="v.action" class="ledger-prompt__line">
+                <span class="g-mono t-caption">{{ v.action }}</span>
+                <span class="t-body-sm">{{ $t(VOTE_KEYS[v.vote]) }}</span>
+              </span>
+            </dd>
+          </template>
+        </dl>
         <dl class="ledger-prompt__facts">
           <dt class="t-label">{{ $t('gerovault.ledger.sign.fee') }}</dt>
           <dd class="t-body-sm g-num" data-test="ledger-prompt-fee">{{ $t('gerovault.ledger.sign.ada', { amount: prompt.sign.fee }) }}</dd>
@@ -40,6 +74,7 @@
           </dd>
         </dl>
         <p v-if="drepAboveZero" class="t-caption ledger-prompt__muted" data-test="ledger-prompt-drep-path">{{ $t('gerovault.ledger.sign.drepPath') }}</p>
+        <p v-if="prompt.sign.more" class="t-caption ledger-prompt__muted" data-test="ledger-prompt-more">{{ $t('gerovault.ledger.sign.more') }}</p>
         <p v-if="prompt.sign.validFrom" class="t-caption ledger-prompt__muted" data-test="ledger-prompt-valid-from">{{ $t('gerovault.ledger.sign.expertMode') }}</p>
       </template>
       <template v-else-if="prompt?.step === 'script'">
@@ -62,6 +97,7 @@ import { computed, ref } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { LEDGER_ATTEST_KIND_KEYS } from './messages';
 import { ledgerPrompt, type LedgerPrompt } from './ledgerPrompt';
+import type { PreviewCertificateKind, PreviewDRep } from './devicePreview';
 
 /**
  * What the Ledger is being asked while it waits for the owner (GV-105): the account keys, or an
@@ -79,6 +115,22 @@ const TITLE_KEYS: Readonly<Record<LedgerPrompt['step'], string>> = {
   script: 'gerovault.ledger.check.title',
   sign: 'gerovault.ledger.sign.title',
 };
+const CERTIFICATE_KEYS: Readonly<Record<PreviewCertificateKind, string>> = {
+  stakeRegister: 'gerovault.ledger.sign.cert.stakeRegister',
+  stakeDeregister: 'gerovault.ledger.sign.cert.stakeDeregister',
+  stakeDelegate: 'gerovault.ledger.sign.cert.stakeDelegate',
+  voteDelegate: 'gerovault.ledger.sign.cert.voteDelegate',
+  stakeVoteDelegate: 'gerovault.ledger.sign.cert.stakeVoteDelegate',
+  drepRegister: 'gerovault.ledger.sign.cert.drepRegister',
+  drepRetire: 'gerovault.ledger.sign.cert.drepRetire',
+  drepUpdate: 'gerovault.ledger.sign.cert.drepUpdate',
+  other: 'gerovault.ledger.sign.cert.other',
+};
+const DREP_KEYS: Readonly<Record<NonNullable<PreviewDRep['fixed']>, string>> = {
+  abstain: 'gerovault.staking.voteAbstain',
+  noConfidence: 'gerovault.staking.voteNoConfidence',
+};
+const VOTE_KEYS = { yes: 'governance.voteChoice.yes', no: 'governance.voteChoice.no', abstain: 'governance.voteChoice.abstain' } as const;
 const HARDENED = 0x80000000;
 /** `m/1854'/1815'/0'/0/3` from BIP32 numbers. */
 const formatPath = (path: readonly number[]): string => ['m', ...path.map(n => (n >= HARDENED ? `${n - HARDENED}'` : String(n)))].join('/');
@@ -126,6 +178,21 @@ const grouped = (hex: string | undefined): string => (hex ?? '').match(/.{1,4}/g
 }
 .ledger-prompt__path {
   display: block;
+}
+.ledger-prompt__token {
+  display: flex;
+  flex: 1 1 100%;
+  gap: var(--g-s-2);
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.ledger-prompt__line {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.ledger-prompt__line + .ledger-prompt__line {
+  margin-top: var(--g-s-2);
 }
 .ledger-prompt__facts {
   display: grid;

@@ -5,9 +5,9 @@
  * 1. PREPARE: the worker checks the request as for any signer and answers the body, the vault index,
  *    the witness roles and the vault's address; it allows that one transaction.
  * 2. Before the device is asked: the body must be one a Ledger can sign (`isLedgerSignable`), or the
- *    owner is told so and nothing is sent to it. The sheet then lists what the device will show, in
- *    its order: each output (the change back to the vault marked, which the device cannot do), the
- *    fee, and each witness path.
+ *    owner is told so and nothing is sent to it. The sheet then lists what the device will show
+ *    (`devicePreview.ts`): each output with its tokens (the change back to the vault marked, which
+ *    the device cannot do), the fee, certificates, withdrawals, votes, and each witness path.
  * 3. The device: the version check and the wallet's own keys (`exportVaultAccountKeys`, the account
  *    keys that also give each witness its public key), BEGIN (the worker uses the allowance up), then
  *    `signTransaction` in multisig mode with the vault paths only. The device's transaction id must
@@ -15,8 +15,6 @@
  * 4. FINISH: the worker checks each witness against the vault record and makes the witness file.
  */
 import { Bip32PublicKey, Bip32PublicKeyHex, ready } from '@cardano-sdk/crypto';
-import { Serialization } from '@cardano-sdk/core';
-import { HexBlob } from '@cardano-sdk/util';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { debugLog } from '@/utils/debug';
@@ -26,7 +24,7 @@ import { signingFileText } from '@/modules/gerovault/spend/bundle';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { parseWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import { DREP_ROLE, ROLE, type VaultNetwork } from '@/shared/gerovault';
-import { formatLovelaceAsAda } from '@/shared/utils/format';
+import { devicePreview } from './devicePreview';
 import { assertOwnLedger } from './ledgerAttester';
 import { ledgerPrompt } from './ledgerPrompt';
 import { exportVaultAccountKeys, ledgerVaultFailure, withLedgerVaultDevice, type LedgerVaultDevice } from './ledgerVaultDevice';
@@ -87,22 +85,6 @@ async function call<T>(send: Send, method: string, data: Record<string, unknown>
 
 const ROLE_NUMBER: Readonly<Record<VaultWitnessRole, number>> = { payment: ROLE.PAYMENT, stake: ROLE.STAKE, drep: DREP_ROLE };
 
-/** What the device will show, in its order, for the sheet. */
-function devicePreview(plan: LedgerSignPlan) {
-  const body = Serialization.TransactionBody.fromCbor(HexBlob(plan.bodyCbor)).toCore();
-  return {
-    outputs: body.outputs.map(output => ({
-      address: output.address,
-      ada: formatLovelaceAsAda(output.value.coins),
-      assets: output.value.assets?.size ?? 0,
-      change: output.address === plan.vaultAddress,
-    })),
-    fee: formatLovelaceAsAda(body.fee),
-    paths: plan.roles.map(role => vaultWitnessPath(role, plan.ownIndex)),
-    validFrom: body.validityInterval?.invalidBefore !== undefined,
-  };
-}
-
 /** This wallet's witness file for `bundle`, signed on its Ledger. Throws `VaultSpendError`. */
 export async function signVaultBundleOnLedger(
   input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle; readonly wallet: Pick<Wallet, 'publicKey'> },
@@ -117,7 +99,7 @@ export async function signVaultBundleOnLedger(
   if (!(await isLedgerSignable(plan.bodyCbor, plan)).ok) return fail('LEDGER_UNSIGNABLE');
   const request = await ledgerVaultSignRequest(plan.bodyCbor, plan);
 
-  ledgerPrompt.current = { step: 'sign', sign: devicePreview(plan) };
+  ledgerPrompt.current = { step: 'sign', sign: devicePreview({ ...plan, paths: plan.roles.map(role => vaultWitnessPath(role, plan.ownIndex)) }) };
   // A device call that fails after BEGIN leaves the worker's allowance used until it expires: the
   // retry prepares again, which replaces it (one allowance per wallet), so it never blocks a retry.
   let witnesses: { role: VaultWitnessRole; vkey: string; signature: string }[];
