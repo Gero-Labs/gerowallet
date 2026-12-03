@@ -39,6 +39,15 @@
               :invite="inviteProps"
               @show-qr="qrOpen = true"
             />
+            <InviteSetupStatus
+              v-if="setupStarted"
+              :slots="flow.setup.value?.slots ?? []"
+              :ready="flow.cosignersReady.value"
+              :building="flow.building.value"
+              :rate-limited="flow.busyUntil.value !== null"
+              :refresh="flow.refreshSetup"
+              @continue="flow.goToVerify()"
+            />
             <GNote v-if="setupStarted" icon="mdi-information-outline" role="status" data-test="create-can-close">
               {{ $t('gerovault.invite.setup.canClose', { name: displayLabel(flow.setup.value?.name ?? '') }) }}
             </GNote>
@@ -162,6 +171,7 @@ import type { CreateEntryState } from '@/modules/gerovault/create/createEntry';
 import { sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
+import InviteSetupStatus from '@/modules/gerovault/invites/InviteSetupStatus.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
 import { inviteClient, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
