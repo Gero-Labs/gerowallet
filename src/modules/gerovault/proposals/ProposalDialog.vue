@@ -71,6 +71,7 @@
               <span>{{ review.status === 'ready' ? $t('gerovault.spend.sheet.proven', { count: review.inputCount }) : $t('gerovault.proposals.dialog.blocked') }}</span>
             </p>
             <SpendApprovalSheet
+              :address-book="addressBook"
               nested
               :review="review"
               :network="ready.context.network"
@@ -204,6 +205,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import { useRouter } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -282,6 +284,8 @@ const router = useRouter();
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(walletId, computed(() => ready.value?.context ?? null));
 const support = computed(() => signerSupport(wallet.value));
 /** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
 const canSignHere = computed(() => support.value === 'software' || support.value === 'passkey');

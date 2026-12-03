@@ -75,9 +75,11 @@
                 ? $t('gerovault.spend.sheet.toVaultScriptOtherStake')
                 : handleChecks.get(output.index)
                   ? $t('gerovault.spend.sheet.toContact', { name: handleChecks.get(output.index)!.handle })
-                  : contactName(output)
-                    ? $t('gerovault.spend.sheet.toContact', { name: contactName(output) })
-                    : $t('gerovault.spend.sheet.to') }}
+                  : bookEntry(output)
+                    ? $t('gerovault.spend.sheet.toContact', { name: displayLabel(bookEntry(output)!.label) })
+                    : contactName(output)
+                      ? $t('gerovault.spend.sheet.toContact', { name: contactName(output) })
+                      : $t('gerovault.spend.sheet.to') }}
             <!-- A label never replaces the address, and says where it came from (GV-62). -->
             <span v-if="output.kind === 'other_vault'" class="t-caption approval-sheet__label-source" data-test="sheet-label-source">
               {{ $t('gerovault.spend.sheet.labelSource') }}
@@ -86,8 +88,12 @@
             <StateChip v-if="handleChecks.get(output.index)" :tone="checkTone(handleChecks.get(output.index)!.check)" class="approval-sheet__handle-chip" data-test="sheet-handle-check">
               {{ $t(checkKey(handleChecks.get(output.index)!.check)) }}
             </StateChip>
+            <!-- The vault's shared address book (GV-33): an owner's name for the address, never proof, never a rule. -->
+            <span v-if="output.kind === 'external' && bookEntry(output)" class="t-caption approval-sheet__label-source" data-test="sheet-book-source">
+              {{ bookEntry(output)!.byYou ? $t('gerovault.spend.sheet.bookSourceYou') : $t('gerovault.spend.sheet.bookSource', { name: bookAuthor(bookEntry(output)!) }) }}
+            </span>
             <!-- A contact name is this device's label, never proof of who holds the address. -->
-            <span v-if="output.kind === 'external'" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
+            <span v-else-if="output.kind === 'external'" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
               {{ contactName(output) ? $t('gerovault.spend.sheet.contactSource') : $t('gerovault.spend.sheet.notContact') }}
             </span>
           </dt>
@@ -112,6 +118,10 @@
               compact
               class="approval-sheet__assets"
             />
+            <!-- A destination no owner named in the vault's book: a warning to check it, nothing it blocks. -->
+            <GNote v-if="output.kind === 'external' && addressBook && !bookEntry(output)" icon="mdi-alert-outline" data-test="sheet-book-new">
+              {{ $t('gerovault.spend.sheet.bookNew') }}
+            </GNote>
             <GNote v-for="warning in warningsFor(output.index)" :key="warning.code" icon="mdi-alert-outline">
               {{ $t(warningKey(warning.code)) }}
             </GNote>
@@ -233,6 +243,7 @@ import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
 import { resolveHandle } from '@/modules/gerovault/spend/recipient/recipientModel';
 import { useHandleChecks, type HandleCheck } from '@/modules/gerovault/spend/recipient/useHandleChecks';
+import type { SheetBookEntry } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 
 const props = withDefaults(defineProps<{
   review: SpendReview;
@@ -252,7 +263,12 @@ const props = withDefaults(defineProps<{
   hints?: readonly RecipientHint[];
   /** Test seam: the handle service. */
   resolver?: typeof resolveHandle;
-}>(), { details: false, nested: false, backupOpenSinceMs: undefined, hints: undefined, resolver: undefined });
+  /**
+   * The vault's shared address book (GV-33), or null where the vault has none here: then the sheet
+   * says nothing about it. Names only: a native script never checks where funds go.
+   */
+  addressBook?: readonly SheetBookEntry[] | null;
+}>(), { details: false, nested: false, backupOpenSinceMs: undefined, hints: undefined, resolver: undefined, addressBook: null });
 
 /** Signing waits while a handle points elsewhere now and its owner has not said they checked the address. */
 const emit = defineEmits<{ (e: 'handles-blocked', blocked: boolean): void }>();
@@ -271,8 +287,14 @@ function payeeName(output: ReviewOutput): string {
   if (output.kind === 'other_vault') return vaultName(output);
   const handle = handleChecks.value.get(output.index)?.handle;
   if (handle) return handle;
+  const booked = bookEntry(output);
+  if (booked) return displayLabel(booked.label);
   return contactName(output) || t('gerovault.sheet.anAddress', { tail: output.address.slice(-6) });
 }
+
+/** The vault's address book entry for an external address, from this device's copy of the book. */
+const bookEntry = (output: ReviewOutput): SheetBookEntry | undefined => (output.kind === 'external' ? props.addressBook?.find(e => e.address === output.address) : undefined);
+const bookAuthor = (entry: SheetBookEntry): string => (entry.by ? displayLabel(entry.by) : t('gerovault.addressBook.aCoOwner'));
 
 /** This device's own contact name for an external address, never one the proposer sent. */
 const contactName = (output: ReviewOutput): string => {
