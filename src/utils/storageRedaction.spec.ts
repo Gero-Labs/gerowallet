@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   SECRET_CONFIG_KEYS,
+  WALLET_RECORD_KEY_FIELDS,
   WALLET_RECORD_SECRET_FIELDS,
   redactWalletConfig,
   redactWalletRecord,
   redactWalletRecords,
+  stripWalletSecrets,
+  stripWalletSecretsFromAll,
 } from './storageRedaction';
 import { CONFIG_SECRET_FIELDS } from '@/shared/utils/walletSecretFields';
 import { GROUP_SECRET_FIELDS } from '@/shared/utils/walletAccount';
@@ -28,15 +31,17 @@ const record = {
 };
 
 describe('storage redaction', () => {
-  it('takes every encrypted secret and secret hash off a wallet record and keeps the rest', () => {
+  it('takes every encrypted secret, secret hash and account key off a wallet record and keeps the rest', () => {
     const redacted = redactWalletRecord(record);
     WALLET_RECORD_SECRET_FIELDS.forEach((field) => expect(redacted).not.toHaveProperty(field));
-    expect(redacted).toEqual({ id: 3, name: 'Main', chain: 'Cardano', publicKey: 'xpub1', encryptionMethod: 'prf', webAuthnCredentialId: 'cred' });
+    WALLET_RECORD_KEY_FIELDS.forEach((field) => expect(redacted).not.toHaveProperty(field));
+    expect(redacted).toEqual({ id: 3, name: 'Main', chain: 'Cardano', encryptionMethod: 'prf', webAuthnCredentialId: 'cred' });
     // The store keeps its own copy.
     expect(record.encryptedPrivateKey).toBe('k');
+    expect(record.publicKey).toBe('xpub1');
   });
 
-  it('returns a record without secrets unchanged, and passes null through', () => {
+  it('returns a record without secrets or keys unchanged, and passes null through', () => {
     const plain = { id: 1, name: 'Watch' };
     expect(redactWalletRecord(plain)).toBe(plain);
     expect(redactWalletRecord(null)).toBeNull();
@@ -44,8 +49,27 @@ describe('storage redaction', () => {
 
   it('redacts every record of a wallet map', () => {
     const out = redactWalletRecords({ 3: record, 4: { ...record, id: 4 } });
-    expect(JSON.stringify(out)).not.toMatch(/"(k|m|pk|pm|hash|s|sn)"/);
+    expect(JSON.stringify(out)).not.toMatch(/"(k|m|pk|pm|hash|s|sn|xpub1)"/);
     expect(Object.keys(out)).toEqual(['3', '4']);
+  });
+
+  it('takes the account key off whatever a chain keeps in it', () => {
+    // Midnight keeps the account's addresses there, with the Cardano account key beside them.
+    const midnight = { id: 5, chain: 'Midnight', publicKey: JSON.stringify({ unshielded: 'mn_addr1', cardanoXpub: 'xpub-twin' }) };
+    expect(JSON.stringify(redactWalletRecord(midnight))).not.toContain('xpub-twin');
+    expect(redactWalletRecord({ id: 6, chain: 'Bitcoin', publicKey: 'zpub6' })).toEqual({ id: 6, chain: 'Bitcoin' });
+  });
+
+  it('keeps the account key in the copy only the extension can read, without the secrets', () => {
+    const own = stripWalletSecrets(record);
+    WALLET_RECORD_SECRET_FIELDS.forEach((field) => expect(own).not.toHaveProperty(field));
+    expect(own).toEqual({ id: 3, name: 'Main', chain: 'Cardano', publicKey: 'xpub1', encryptionMethod: 'prf', webAuthnCredentialId: 'cred' });
+    expect(stripWalletSecrets(null)).toBeNull();
+
+    const all = stripWalletSecretsFromAll({ 3: record, 4: { ...record, id: 4 } });
+    expect(JSON.stringify(all)).not.toMatch(/"(k|m|pk|pm|hash|s|sn)"/);
+    expect(Object.values(all).map((w) => w.publicKey)).toEqual(['xpub1', 'xpub1']);
+    expect(stripWalletSecretsFromAll(null)).toEqual({});
   });
 
   it('takes the secret config rows off a config map', () => {

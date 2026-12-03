@@ -463,19 +463,42 @@ export class StorePersister {
    * what `redact` takes out. Both happen once, on the first start of a release.
    */
   private adoptStoredRecord(stored: State | null, trusted: TrustedCopy): void {
-    let dirty = false;
-    if (this.trustedFields.size > 0 && !trusted.adopted && !trusted.failed) {
-      // Every trusted field, as hydration left it: from the private store, the record
-      // an older release wrote, or the default.
-      this.trustedFields.forEach((field) => this.trustedDirty.add(field));
-      this.adoptionPending = true;
-      dirty = true;
-    }
+    let dirty = this.adoptTrusted(trusted);
     if (stored && this.holdsRedacted(stored)) {
       this.compactDirty = true;
       dirty = true;
     }
     if (dirty) this.schedule(0);
+  }
+
+  /** Mark the trusted fields for their first write to the private store. True when there is one to make. */
+  private adoptTrusted(trusted: TrustedCopy): boolean {
+    if (this.trustedFields.size === 0 || trusted.adopted || trusted.failed) return false;
+    // Every trusted field, as hydration left it: from the private store, the record
+    // an older release wrote, or the default.
+    this.trustedFields.forEach((field) => this.trustedDirty.add(field));
+    this.adoptionPending = true;
+    return true;
+  }
+
+  /**
+   * Write `stored` back with what `redact` takes out removed, and every other field as
+   * it was stored. For hydrateWith(): its store restores some fields only, so a write
+   * from the store's state would save defaults over the rest of the record.
+   */
+  private async rewriteStoredRedacted(stored: State): Promise<void> {
+    const record: State = {};
+    for (const [field, value] of Object.entries(stored)) {
+      // An inline bulk field (old format) is not redacted, and moves out on its own path.
+      const kept = this.bulkFields.has(field) ? value : this.redactCompact(field, value);
+      if (kept !== undefined) record[field] = kept;
+    }
+    try {
+      await this.compact.set(this.options.storeName, JSON.parse(JSON.stringify(record, this.options.replacer)));
+    } catch (error) {
+      // The next compact write takes it out instead.
+      console.error(`Failed to rewrite ${this.options.storeName}:`, error);
+    }
   }
 
   /**
@@ -619,7 +642,12 @@ export class StorePersister {
       } catch (error) {
         console.error(`Failed to hydrate ${this.options.storeName}:`, error);
       }
-      if (migrate) this.adoptStoredRecord(stored, trusted);
+      if (migrate) {
+        // Still inside the read no write may overtake (see flush), so this is the record
+        // as stored, changed only by what `redact` takes out.
+        if (stored && this.holdsRedacted(stored)) await this.rewriteStoredRedacted(stored);
+        if (this.adoptTrusted(trusted)) this.schedule(0);
+      }
       if (bulk && record) {
         const full = await withTimeout(this.withBulk(record), BULK_HYDRATE_TIMEOUT_MS);
         if (full) {

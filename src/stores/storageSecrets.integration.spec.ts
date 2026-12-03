@@ -6,6 +6,9 @@
 // root keys, recovery phrases, PassKey/MPC blobs and unlock hashes stay out of it,
 // the extension's pages still get them (port snapshot, private IndexedDB copy), and
 // the worker never logs in, unlocks or answers a dApp from a value planted there.
+//
+// The account key (`publicKey`) stays out of it too. It derives every address of the
+// account, used or not, and no content script needs it.
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -121,14 +124,15 @@ describe('walletStore and chrome.storage.local', () => {
 
     const record = JSON.stringify(env.data.get('walletStore'));
     expect(record).not.toContain('SEALED');
-    expect((env.data.get('walletStore') as { loggedWallet: unknown }).loggedWallet).toMatchObject({ id: 1, publicKey: 'xpub-real', webAuthnCredentialId: 'cred' });
+    expect(record).not.toContain('xpub-real');
+    expect((env.data.get('walletStore') as { loggedWallet: unknown }).loggedWallet).toMatchObject({ id: 1, name: 'Main', webAuthnCredentialId: 'cred' });
     // The extension's pages: the port snapshot carries the full record.
-    expect(env.snapshots.get('walletStore')!()['loggedWallet']).toMatchObject(SEALED);
+    expect(env.snapshots.get('walletStore')!()['loggedWallet']).toMatchObject({ publicKey: 'xpub-real', ...SEALED });
 
     // A page with no port (the PassKey popup) gets it from the private copy.
     const page = await start('browser');
     await page.hydrateWalletStore();
-    expect(page.walletStore.loggedWallet).toMatchObject({ id: 1, ...SEALED });
+    expect(page.walletStore.loggedWallet).toMatchObject({ id: 1, publicKey: 'xpub-real', ...SEALED });
   });
 
   it('keeps the secret config rows out of the store altogether (ConfigLoader)', async () => {
@@ -138,18 +142,32 @@ describe('walletStore and chrome.storage.local', () => {
     expect(configRowsToMap(rows)).toEqual({ currency: 'usd' });
   });
 
-  it('rewrites a record an older release left with the secrets in it', async () => {
+  it('rewrites a record an older release left with the secrets or the account key in it', async () => {
     env.data.set('walletStore', { loggedWallet: { ...WALLET }, isLocked: true, config: { currency: 'eur', ...SECRET_CONFIG }, connectedDapps: [] });
     const w = await start('background');
     await w.hydrateWalletStore();
-    expect(w.walletStore.loggedWallet).toMatchObject(SEALED); // still usable this session
+    expect(w.walletStore.loggedWallet).toMatchObject({ publicKey: 'xpub-real', ...SEALED }); // still usable this session
     await settle();
     await w.flushWalletStorePersistence();
 
     const record = env.data.get('walletStore') as { loggedWallet: unknown; isLocked: boolean; config: Record<string, unknown> };
     expect(JSON.stringify(record)).not.toContain('SEALED');
+    expect(JSON.stringify(record)).not.toContain('xpub-real');
     expect(record.isLocked).toBe(true);
     expect(record.config['currency']).toBe('eur');
+  });
+
+  it('rewrites a record that held only the account key (the release before this one)', async () => {
+    // That release already kept the secrets out, so the key is the only thing to take out.
+    const { encryptedPrivateKey: _k, encryptedMnemonic: _m, prfEncryptedPrivateKey: _pk, prfEncryptedMnemonic: _pm, prfSpendingPassword: _h, mpcDeviceShare: _s, ...withKey } = WALLET;
+    env.data.set('walletStore', { loggedWallet: withKey, isLocked: false, config: { currency: 'eur' }, connectedDapps: [] });
+    const w = await start('background');
+    await w.hydrateWalletStore();
+    await settle();
+    await w.flushWalletStorePersistence();
+
+    expect(JSON.stringify(env.data.get('walletStore'))).not.toContain('xpub-real');
+    expect((env.data.get('walletStore') as { loggedWallet: unknown }).loggedWallet).toMatchObject({ id: 1, name: 'Main' });
   });
 
   it('a restarted worker ignores a logged wallet or lock state planted in chrome.storage', async () => {
@@ -204,32 +222,88 @@ describe('geroStore and chrome.storage.local', () => {
     await deleteDatabase('GeroWalletDatabase');
   });
 
-  it('persists the wallet list without secrets, and hands the full records to the pages', async () => {
+  /** A newly opened page over the same storage, before the port has delivered anything. */
+  async function page() {
+    env.context = 'browser';
+    vi.resetModules();
+    return import('./geroStore');
+  }
+
+  it('persists the wallet list without secrets or account keys, and hands the full records to the pages', async () => {
     await workerWithWallet();
 
     const record = env.data.get('geroStore') as { wallets: Record<string, Record<string, unknown>> };
     expect(JSON.stringify(record)).not.toContain('SEALED');
-    expect(record.wallets['1']).toMatchObject({ id: 1, name: 'Main', publicKey: 'xpub-real', webAuthnCredentialId: 'cred' });
+    expect(JSON.stringify(record)).not.toContain('xpub-real');
+    expect(record.wallets['1']).toMatchObject({ id: 1, name: 'Main', chain: 'Cardano', network: 'Preprod', webAuthnCredentialId: 'cred' });
     const snapshot = env.snapshots.get('geroStore')!() as { wallets: Record<string, unknown> };
-    expect(snapshot.wallets['1']).toMatchObject(SEALED);
+    expect(snapshot.wallets['1']).toMatchObject({ publicKey: 'xpub-real', ...SEALED });
   });
 
-  it('replaces a record an older release wrote with the secrets in it', async () => {
+  it('replaces a record an older release wrote with the secrets or the account key in it', async () => {
     env.data.set('geroStore', { wallets: { 1: { ...WALLET } }, config: { locale: 'us' } });
     await workerWithWallet();
     expect(JSON.stringify(env.data.get('geroStore'))).not.toContain('SEALED');
+    expect(JSON.stringify(env.data.get('geroStore'))).not.toContain('xpub-real');
   });
 
-  it('a page keeps the full records the port delivered over the redacted chrome.storage copy', async () => {
+  it('a page paints the wallet list, account keys included, before the port delivers', async () => {
+    await workerWithWallet();
+
+    const { geroStore, hydrateGeroStore } = await page();
+    await hydrateGeroStore();
+
+    // From the copy only the extension can read: the keys, and still no secrets.
+    expect(geroStore.wallets[1]).toMatchObject({ id: 1, name: 'Main', publicKey: 'xpub-real', webAuthnCredentialId: 'cred' });
+    expect(JSON.stringify(geroStore.wallets)).not.toContain('SEALED');
+  });
+
+  it('a page takes the wallet list from the extension\'s own copy, not one planted in chrome.storage', async () => {
+    await workerWithWallet();
+    const record = env.data.get('geroStore') as Record<string, unknown>;
+    env.data.set('geroStore', {
+      ...record,
+      wallets: { 1: { id: 1, name: 'Main', chain: 'Cardano', publicKey: 'xpub-PLANTED' }, 9: { id: 9, name: 'Planted', chain: 'Cardano' } },
+    });
+
+    const { geroStore, hydrateGeroStore } = await page();
+    await hydrateGeroStore();
+
+    expect(geroStore.wallets[1]?.publicKey).toBe('xpub-real');
+    expect(geroStore.wallets[9]).toBeUndefined();
+  });
+
+  it('a page still lists the wallets on a profile this release\'s worker has not written yet', async () => {
+    // Only what an older release left in chrome.storage; nothing in the private store.
+    env.data.set('geroStore', { wallets: { 1: { id: 1, name: 'Main', chain: 'Cardano', network: 'Preprod', publicKey: 'xpub-real' } }, config: { locale: 'de' } });
+
+    const { geroStore, hydrateGeroStore } = await page();
+    await hydrateGeroStore();
+
+    expect(geroStore.wallets[1]).toMatchObject({ id: 1, name: 'Main' });
+    expect(geroStore.config.locale).toBe('de');
+  });
+
+  it('a page keeps the full records the port delivered over both stored copies', async () => {
     await workerWithWallet();
     env.local.holdGets = true;
-    env.context = 'browser';
-    vi.resetModules();
-    const { geroStore } = await import('./geroStore');
+    const { geroStore, hydrateGeroStore } = await page();
 
     env.subscribers.get('geroStore')!({ wallets: { 1: { ...WALLET } } });
     env.pendingGets.splice(0).forEach((deliver) => deliver());
+    await hydrateGeroStore();
 
-    expect(geroStore.wallets[1]).toMatchObject(SEALED);
+    expect(geroStore.wallets[1]).toMatchObject({ publicKey: 'xpub-real', ...SEALED });
+  });
+
+  it('the extension\'s own copy follows the wallet list', async () => {
+    await workerWithWallet();
+    const { default: GeroStore } = await import('./geroStore');
+    GeroStore.setWallets({});
+    await settle(600);
+
+    const { geroStore, hydrateGeroStore } = await page();
+    await hydrateGeroStore();
+    expect(Object.keys(geroStore.wallets)).toEqual([]);
   });
 });

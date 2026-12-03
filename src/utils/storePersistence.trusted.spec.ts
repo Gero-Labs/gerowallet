@@ -210,6 +210,27 @@ describe('StorePersister redaction and trusted fields', () => {
     expect(applied!['loggedWallet']).toEqual(WALLET);
   });
 
+  it('hydrateWith rewrites an old record without the secrets, and keeps the fields the store did not restore', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+
+    // A store that restores some fields only: `theme` stays at its default ('dark').
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrateWith((stored) => {
+      worker.loggedWallet = (stored?.['loggedWallet'] as Wallet | undefined) ?? null;
+      worker.isLocked = stored?.['isLocked'] === true;
+    }, { migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+
+    const record = compact.data.get('testStore') as Store;
+    expect(JSON.stringify(record)).not.toContain('cipher-1');
+    expect(record.loggedWallet).toEqual({ id: 1, name: 'Main' });
+    // As stored, not the default this store happens to hold.
+    expect(record.theme).toBe('light');
+    expect(JSON.parse(trusted.data.get('store:testStore.loggedWallet')!)).toEqual(WALLET);
+  });
+
   it('hydrateWith({ bulk }) hands back the bulk fields as stored, before any write can replace them', async () => {
     const state = fresh();
     const p = persisterFor(state, compact, bulk, trusted);

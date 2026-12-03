@@ -17,7 +17,8 @@ import { childAccounts } from '@/shared/utils/walletAccount';
 import { getContextType } from '@/utils/storageSync';
 import storeMessaging from '@/services/storeMessaging.service';
 import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
-import { redactWalletRecords } from '@/utils/storageRedaction';
+import { redactWalletRecords, stripWalletSecretsFromAll } from '@/utils/storageRedaction';
+import { getPrivate, setPrivate } from '@/utils/privateStore';
 
 export interface GeroStore {
   wallets: Record<number, Wallet>;
@@ -38,12 +39,68 @@ export const geroStore: GeroStore =  reactive<GeroStore>({
 const STORE_NAME = 'geroStore';
 const context = getContextType();
 
+/**
+ * The wallet list in the extension's private IndexedDB (privateStore.ts): the records
+ * without their secrets, account keys included. A page paints its wallet list from it
+ * until the port delivers the full records. The chrome.storage.local copy carries no
+ * account key (see persistedState), and a content script can rewrite it.
+ */
+const OWN_WALLETS_KEY = 'store:geroStore.wallets';
+
+/** The chrome.storage.local record, or null when there is none or it cannot be read. */
+function readStoredRecord(): Promise<Record<string, unknown> | null> {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(STORE_NAME, (result) => {
+        const stored: unknown = chrome.runtime?.lastError ? null : result?.[STORE_NAME];
+        resolve(stored && typeof stored === 'object' ? (stored as Record<string, unknown>) : null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/** The private copy of the wallet list, or null when there is none or it cannot be read. */
+async function readOwnWallets(): Promise<Record<number, Wallet> | null> {
+  try {
+    const own = await getPrivate<unknown>(OWN_WALLETS_KEY);
+    return own && typeof own === 'object' && !Array.isArray(own) ? (own as Record<number, Wallet>) : null;
+  } catch {
+    // Report the operation only, never stored wallet contents.
+    console.warn('Could not read the wallet list from the private store');
+    return null;
+  }
+}
+
+/**
+ * A page's first state, before the port delivers: the small fields from
+ * chrome.storage.local, and the wallet list from the private copy. Only a profile this
+ * release's worker has not written yet falls back to the chrome.storage wallet list.
+ * `delivered` are the fields the port has already delivered, which are fresher.
+ */
+async function hydrateFromStorage(delivered: ReadonlySet<string>): Promise<void> {
+  const state = geroStore as unknown as Record<string, unknown>;
+  // Both reads start now; the small fields do not wait for IndexedDB.
+  const ownWallets = readOwnWallets();
+  const stored = await readStoredRecord();
+  if (stored) {
+    Object.keys(stored).forEach((key) => {
+      if (key !== 'wallets' && key in geroStore && !delivered.has(key)) state[key] = stored[key];
+    });
+  }
+  const wallets = (await ownWallets) ?? stored?.['wallets'];
+  if (wallets && typeof wallets === 'object' && !delivered.has('wallets')) state['wallets'] = wallets;
+}
+
+let hydration: Promise<void> | null = null;
+
 // Initialize messaging based on context
 // IMPORTANT: Only browser context subscribes to background updates
 // Background context directly updates local store via broadcastFromBackground()
 if (context === 'browser') {
-  // Fields the port has delivered. The chrome.storage copy is older, and its wallets
-  // carry no secrets (see persistedState), so it must never overwrite them.
+  // Fields the port has delivered. Both stored copies are older, and their wallets
+  // carry no secrets (see persistedState), so they must never overwrite them.
   const deliveredFields = new Set<string>();
 
   // Browser context: Subscribe to updates from background
@@ -58,16 +115,17 @@ if (context === 'browser') {
     });
   });
 
-  // Initial hydration from chrome.storage (fallback for initial state)
-  chrome.storage.local.get(STORE_NAME, (result) => {
-    const stored = result[STORE_NAME] as Partial<GeroStore> | undefined;
-    if (!stored) return;
-    Object.keys(stored).forEach(key => {
-      if (key in geroStore && !deliveredFields.has(key)) {
-        geroStore[key] = stored[key as keyof GeroStore];
-      }
-    });
-  });
+  // Initial hydration from the persisted copies (fallback for initial state)
+  hydration = hydrateFromStorage(deliveredFields);
+}
+
+/**
+ * Resolves once a page's store holds what was persisted (hydrateFromStorage). The page
+ * entry points wait for it before they mount; the port can deliver fresher values at
+ * any time. Resolves at once in the worker, whose store is filled from gero-db.
+ */
+export function hydrateGeroStore(): Promise<void> {
+  return hydration ?? Promise.resolve();
 }
 
 // Serializer function for complex data types (used with JSON.stringify replacer)
@@ -100,11 +158,52 @@ const walletsHydratedPromise = new Promise<void>((resolve) => { resolveWalletsHy
 /**
  * What the worker writes to chrome.storage.local. Every content script can read that
  * area, so the wallet records go without their encrypted keys, recovery phrases and
- * PassKey/MPC blobs (storageRedaction.ts). The extension's pages get the full records
- * over the store-sync port: the snapshot below, then every broadcast.
+ * PassKey/MPC blobs, and without their account keys (storageRedaction.ts). The
+ * extension's pages get the full records over the store-sync port: the snapshot
+ * below, then every broadcast. Until then they paint from the private copy.
  */
 function persistedState(): GeroStore {
   return { ...geroStore, wallets: redactWalletRecords(geroStore.wallets) };
+}
+
+/** JSON of the wallet list as last handed to the private store, to skip an identical write. */
+let lastOwnWalletsJson: string | null = null;
+
+/** Keep the private copy of the wallet list (OWN_WALLETS_KEY) in step with the store. */
+function persistOwnWallets(): void {
+  let json: string;
+  try {
+    json = JSON.stringify(stripWalletSecretsFromAll(geroStore.wallets), serializeValue);
+  } catch (error) {
+    console.error('Failed to serialize the wallet list for the private store:', error);
+    return;
+  }
+  if (json === lastOwnWalletsJson) return;
+  const previous = lastOwnWalletsJson;
+  lastOwnWalletsJson = json;
+  setPrivate(OWN_WALLETS_KEY, JSON.parse(json)).catch((error: unknown) => {
+    // The next change writes it again. Until then a page falls back to the port.
+    if (lastOwnWalletsJson === json) lastOwnWalletsJson = previous;
+    console.error('Failed to persist the wallet list to the private store:', error);
+  });
+}
+
+/**
+ * Write the store to both places a page reads at start. `changed` names the fields
+ * of the update, for the error message only.
+ *
+ * CRITICAL: uses the current in-memory store as the base to avoid race conditions.
+ * DO NOT use chrome.storage.local.get() here: it races the liveQuery.
+ */
+function persistNow(changed: string[]): void {
+  try {
+    chrome.storage.local.set({
+      [STORE_NAME]: JSON.parse(JSON.stringify(persistedState(), serializeValue))
+    });
+  } catch (error) {
+    console.error('Failed to persist gero store to storage:', changed, error);
+  }
+  persistOwnWallets();
 }
 
 if (context === 'background') {
@@ -144,16 +243,7 @@ function broadcastFromBackground(updates: Partial<GeroStore>, immediate = false)
         clearTimeout(storageWriteTimeout);
         storageWriteTimeout = null;
       }
-      try {
-        // CRITICAL: Use the current in-memory store state as the base to avoid race conditions
-        // DO NOT use chrome.storage.local.get() - it causes race conditions with liveQuery
-        const finalState = persistedState();
-        chrome.storage.local.set({
-          [STORE_NAME]: JSON.parse(JSON.stringify(finalState, serializeValue))
-        });
-      } catch (error) {
-        console.error('Failed to persist gero store to storage (immediate):', Object.keys(updates), error);
-      }
+      persistNow(Object.keys(updates));
     } else {
       // Debounced storage write to reduce I/O operations during rapid updates
       // This batches multiple updates together while maintaining data consistency
@@ -162,16 +252,7 @@ function broadcastFromBackground(updates: Partial<GeroStore>, immediate = false)
       }
 
       storageWriteTimeout = setTimeout(() => {
-        try {
-          // CRITICAL: Use the current in-memory store state as the base to avoid race conditions
-          // DO NOT use chrome.storage.local.get() - it causes race conditions with liveQuery
-          const finalState = persistedState();
-          chrome.storage.local.set({
-            [STORE_NAME]: JSON.parse(JSON.stringify(finalState, serializeValue))
-          });
-        } catch (error) {
-          console.error('Failed to persist gero store to storage:', Object.keys(updates), error);
-        }
+        persistNow(Object.keys(updates));
       }, 300); // 300ms debounce - balances performance with data safety
     }
   }
