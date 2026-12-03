@@ -4053,6 +4053,7 @@ export default {
   'gerovault.create.own.problem.indexSpace': 'Diese Wallet hat keinen freien Tresorindex mehr.',
   'gerovault.create.own.problem.history': 'Ihr Tresorverlauf auf diesem Gerät konnte nicht gelesen werden.',
   'gerovault.create.own.problem.store': 'Ihre Tresore auf diesem Gerät konnten nicht gelesen werden. Versuchen Sie es erneut.',
+  'gerovault.create.own.problem.chainScan': 'Es konnte nicht geprüft werden, ob Tresore auf der Blockchain bereits Schlüssel dieser Wallet verwenden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.',
   'gerovault.create.own.problem.sameKeyWallet': 'Eine andere Wallet auf diesem Gerät verwendet dieselbe Wiederherstellungsphrase, und ihre Tresore konnten nicht gelesen werden. Diese Tresore verwenden dieselben Schlüssel, daher kann ein neuer Tresor erst eigene Schlüssel erhalten, wenn sie gelesen werden können. Versuchen Sie es erneut.',
   'gerovault.create.cosigner.title': 'Mitunterzeichner {n}',
   'gerovault.create.cosigner.source': 'Wallet des Mitunterzeichners',

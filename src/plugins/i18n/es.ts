@@ -3732,6 +3732,7 @@ export default {
   'gerovault.create.own.problem.indexSpace': 'Esta billetera no tiene más índices de bóveda.',
   'gerovault.create.own.problem.history': 'No se pudo leer tu historial de bóvedas en este dispositivo.',
   'gerovault.create.own.problem.store': 'No se pudieron leer tus bóvedas en este dispositivo. Inténtalo de nuevo.',
+  'gerovault.create.own.problem.chainScan': 'No se pudo comprobar en la blockchain si alguna bóveda ya usa las claves de esta billetera. Revisa tu conexión e inténtalo de nuevo.',
   'gerovault.create.own.problem.sameKeyWallet': 'Otra billetera en este dispositivo usa la misma frase de recuperación y no se pudieron leer sus bóvedas. Esas bóvedas usan las mismas claves, así que una bóveda nueva no puede tener claves propias hasta que se puedan leer. Inténtalo de nuevo.',
   'gerovault.create.cosigner.title': 'Cofirmante {n}',
   'gerovault.create.cosigner.source': 'Billetera del cofirmante',
