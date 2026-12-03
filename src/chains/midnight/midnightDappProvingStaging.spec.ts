@@ -58,3 +58,57 @@ describe('midnightDappProvingStaging', () => {
     expect(await takeDappJob(fresh)).toBeDefined();
   });
 });
+
+const DB = 'gero-midnight-dapp-proving';
+const del = () => new Promise<void>((res, rej) => {
+  const r = indexedDB.deleteDatabase(DB);
+  r.onsuccess = () => res();
+  r.onerror = () => rej(r.error);
+});
+const precreate = (withStore: boolean) => new Promise<void>((res, rej) => {
+  const r = indexedDB.open(DB, 1);
+  r.onupgradeneeded = () => { if (withStore) r.result.createObjectStore('jobs'); };
+  r.onsuccess = () => { r.result.close(); res(); };
+  r.onerror = () => rej(r.error);
+});
+
+describe('schema repair on open', () => {
+  it('adds the origin index to an existing v1 database without it', async () => {
+    await del();
+    await precreate(true);
+    const id = await stageDappJob({ origin: 'https://a', preimage: bytes(1) });
+    expect(await deleteDappJobsForOrigin('https://a')).toBe(1);
+    expect(await takeDappJob(id)).toBeUndefined();
+  });
+
+  it('creates the store in an existing v1 database without it', async () => {
+    await del();
+    await precreate(false);
+    const id = await stageDappJob({ origin: 'https://a', preimage: bytes(1) });
+    expect(await takeDappJob(id)).toBeDefined();
+  });
+
+  it('completes once a held connection closes and leaks none', async () => {
+    await del();
+    await precreate(true);
+    const held = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open(DB);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    // The repair open must wait for this connection; close it shortly after.
+    const job = stageDappJob({ origin: 'https://a', preimage: bytes(1) });
+    setTimeout(() => held.close(), 20);
+    const id = await job;
+    expect(await takeDappJob(id)).toBeDefined();
+    // A later upgrade is not blocked by a connection left open by the module.
+    const blocked = await new Promise<boolean>((res, rej) => {
+      let wasBlocked = false;
+      const r = indexedDB.open(DB, 99);
+      r.onblocked = () => { wasBlocked = true; };
+      r.onsuccess = () => { r.result.close(); res(wasBlocked); };
+      r.onerror = () => rej(r.error);
+    });
+    expect(blocked).toBe(false);
+  });
+});

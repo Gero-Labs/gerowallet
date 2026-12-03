@@ -11,7 +11,6 @@
 // a worker, so its imports stay empty. The schema is applied on every open.
 
 const DB_NAME = 'gero-midnight-dapp-proving';
-const DB_VERSION = 1;
 const STORE = 'jobs';
 const ORIGIN_INDEX = 'origin';
 
@@ -24,21 +23,45 @@ export interface StagedDappJob {
   createdAt: number;
 }
 
-function openDb(): Promise<IDBDatabase> {
+function ensureSchema(db: IDBDatabase, tx: IDBTransaction | null): void {
+  if (!tx) return;
+  const store = db.objectStoreNames.contains(STORE) ? tx.objectStore(STORE) : db.createObjectStore(STORE);
+  if (!store.indexNames.contains(ORIGIN_INDEX)) store.createIndex(ORIGIN_INDEX, ORIGIN_INDEX);
+}
+
+function openAt(version?: number): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    const req = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
+    req.onupgradeneeded = () => ensureSchema(req.result, req.transaction);
+    req.onsuccess = () => {
       const db = req.result;
-      const tx = req.transaction;
-      const store = db.objectStoreNames.contains(STORE)
-        ? tx!.objectStore(STORE)
-        : db.createObjectStore(STORE);
-      if (!store.indexNames.contains(ORIGIN_INDEX)) store.createIndex(ORIGIN_INDEX, ORIGIN_INDEX);
+      // A later upgrade must never wait on a connection we left open.
+      db.onversionchange = () => db.close();
+      resolve(db);
     };
-    req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error('staging open failed'));
-    req.onblocked = () => reject(new Error('staging open blocked'));
+    // No onblocked handler: the request stays pending and completes once the
+    // blocker closes, so it can never succeed with a connection nobody owns.
   });
+}
+
+function schemaComplete(db: IDBDatabase): boolean {
+  if (!db.objectStoreNames.contains(STORE)) return false;
+  const tx = db.transaction(STORE, 'readonly');
+  const ok = tx.objectStore(STORE).indexNames.contains(ORIGIN_INDEX);
+  tx.abort();
+  return ok;
+}
+
+// The schema is checked on EVERY open: onupgradeneeded fires only on a version
+// change, so a database that exists without the store or the index is
+// upgraded to the next version here.
+async function openDb(): Promise<IDBDatabase> {
+  const db = await openAt();
+  if (schemaComplete(db)) return db;
+  const next = db.version + 1;
+  db.close();
+  return openAt(next);
 }
 
 // Runs `work` in one readwrite transaction and resolves with its result once
