@@ -13,6 +13,8 @@ import { parseInviteLink } from './link';
 import { InviteBody, decodeSignedInvite, openRevoke, openSignedAccept, openSignedInvite } from './payloads';
 import { openBindingMessage, openSetupState } from './setupState';
 import { WireDelivery, WireSealed } from './seal';
+import { openKeylessBindingMessage, openSignedKeylessAccept } from './keyless';
+import { deviceIdOf } from '../manifest';
 
 /**
  * PROVISIONAL vectors of `gero-vault-invite/v1` (`PROTOCOL.md` section 11), for gero-sync, iOS and
@@ -342,6 +344,88 @@ describe('invite vectors: device bindings and the setup state', () => {
       if (c.target === 'accept' || c.target === 'acceptThree') r = await openSignedAccept(hex(c.input), V.now + 3600, acceptContext(c.target === 'accept' ? 2 : 3));
       else if (c.target === 'binding') r = await openBindingMessage(hex(c.input), bindingContext);
       else r = await openSetupState(hex(c.input), cosignerOf(c.target === 'setupState' ? 3 : 2, c.appliedSeq));
+      expect(r.ok === false && r.code).toBe(c.code);
+    });
+  }
+});
+
+describe('invite vectors: viewers and proposers at setup (GV-153)', () => {
+  const setupId = V.setupId ? hex(V.setupId) : new Uint8Array(16);
+  // Read at collect time: before the file has the section (a first write), nothing is run against it.
+  const K = V.keyless ?? { negative: [] };
+  const device = (who: string) => ({ ed25519Pub: hex(K.devices[who].ed25519Pub), x25519Pub: hex(K.devices[who].x25519Pub) });
+  const keys = (who: 'initiator' | 'cosigner') => ({ payment: hex(K.owners[who].payment), stake: hex(K.owners[who].stake) });
+  const joiner = (role: 'viewer' | 'proposer') => ({ role, label: K.joiners[role].label, device: device(role) });
+  const acceptContext = (role: 'viewer' | 'proposer') => ({
+    setupId, network: V.network, inviteDigest: K.invites[role].digest, inviteExpiresAt: K.invites[role].expiresAt, role, macKey: hex(K.macKey),
+  });
+  const keylessBindingContext = {
+    setupId, vaultId: K.vaultId, sentSeq: 1,
+    joinerOf: (deviceId: string) => (['viewer', 'proposer'] as const).map(joiner).find(j => deviceIdOf(toHex(j.device.ed25519Pub)) === deviceId),
+  };
+  const admissionContext = {
+    setupId, network: V.network, vaultId: K.vaultId, sentSeq: 1, get proposers() { return [joiner('proposer')]; },
+    ownerOf: (payment: string) => (K.owners.cosigner.payment === payment ? { vaultKeys: keys('cosigner'), device: device('cosigner') } : undefined),
+  };
+  const stateContext = (role?: 'viewer') => ({
+    setupId, network: V.network, owners: 2, threshold: 2, inviterKeys: keys('initiator'),
+    ...(role ? { keyless: { role }, ownDevice: device(role) } : { ownKeys: keys('cosigner'), ownDevice: device('cosigner') }),
+  });
+
+  it('a keyless ACCEPT is signed by the joining device over its tagged digest, with the link MAC', () => {
+    for (const role of ['viewer', 'proposer'] as const) {
+      const a = K.accepts[role];
+      expect(sodium.crypto_sign_verify_detached(hex(a.deviceSig), hex(a.digest), hex(K.devices[role].ed25519Pub))).toBe(true);
+      expect(toHex(hmac(hex(K.macKey), cat(ascii('gero-vault-invite/v1|ACCEPT-MAC|'), hex(a.digest))))).toBe(a.mac);
+    }
+  });
+
+  it('the keyless invitations name their role and no invitee, and open', async () => {
+    for (const role of ['viewer', 'proposer'] as const) {
+      const opened = await openSignedInvite(hex(K.invites[role].signedCbor), V.now + 60, { setupId });
+      expect(opened.ok && opened.value.body.role).toBe(role);
+      expect(opened.ok && opened.value.body.invitee).toBeUndefined();
+    }
+  });
+
+  it('opens both keyless ACCEPTs, the keyless BINDINGs and the cosigner\u2019s admission', async () => {
+    for (const role of ['viewer', 'proposer'] as const) {
+      const opened = await openSignedKeylessAccept(hex(K.accepts[role].signedCbor), V.now + 600, acceptContext(role));
+      expect(opened.ok && opened.value.digest).toBe(K.accepts[role].digest);
+      const bound = await openKeylessBindingMessage(hex(K.bindingsRound.keylessBindings[role]), keylessBindingContext);
+      expect(bound.ok && bound.value.joiner.role).toBe(role);
+    }
+    const answer = await openBindingMessage(hex(K.bindingsRound.cosignerBinding.cbor), admissionContext);
+    expect(answer.ok && answer.value.admissions?.length).toBe(1);
+    // The binding with its admission stays inside the BINDING cap.
+    expect(K.bindingsRound.cosignerBinding.plaintextBytes).toBeLessThanOrEqual(3072);
+  });
+
+  it('the bindings state asks the cosigner to admit the proposer, and the final manifest holds both keyless entries', async () => {
+    const asked = await openSetupState(hex(K.bindingsRound.toCosigner.cbor), stateContext());
+    expect(asked.ok && asked.value.status !== 'cancelled' && asked.value.proposers?.map(p => p.label)).toEqual(['Bookkeeper']);
+    const viewerAsked = await openSetupState(hex(K.bindingsRound.toKeyless.cbor), stateContext('viewer'));
+    expect(viewerAsked.ok && viewerAsked.value.status).toBe('bindings');
+    for (const context of [stateContext(), stateContext('viewer')]) {
+      const final = await openSetupState(hex(K.final.cbor), context);
+      expect(final.ok && final.value.status !== 'cancelled' && [final.value.manifest.roles.viewers.length, final.value.manifest.roles.proposers?.length]).toEqual([1, 1]);
+    }
+    // The digests a keyless binding body gives, and its admission digest by role.
+    expect(K.bodies.viewer.admissionDigest).not.toBe(K.bodies.proposer.admissionDigest);
+  });
+
+  it('has a case for every target', () => {
+    expect([...new Set(K.negative.map((c: any) => c.target))].sort()).toEqual(['admissions', 'invite', 'keylessAccept', 'keylessBinding', 'keylessState', 'ownerState']);
+  });
+
+  for (const c of (K?.negative ?? []) as any[]) {
+    it(`${c.target}: ${c.name}`, async () => {
+      let r: { ok: boolean; code?: string };
+      if (c.target === 'keylessAccept') r = await openSignedKeylessAccept(hex(c.input), c.now ?? V.now + 600, acceptContext('viewer'));
+      else if (c.target === 'keylessBinding') r = await openKeylessBindingMessage(hex(c.input), keylessBindingContext);
+      else if (c.target === 'admissions') r = await openBindingMessage(hex(c.input), admissionContext);
+      else if (c.target === 'invite') r = decodeSignedInvite(hex(c.input));
+      else r = await openSetupState(hex(c.input), stateContext(c.target === 'keylessState' ? 'viewer' : undefined));
       expect(r.ok === false && r.code).toBe(c.code);
     });
   }

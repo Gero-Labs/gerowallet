@@ -29,6 +29,9 @@ export const PAYLOAD_KIND = Object.freeze({
   LINK: 'link',
   BINDING: 'binding',
   SETUP_STATE: 'setup-state',
+  /** A viewer's or proposer's ACCEPT and BINDING (GV-153, section 12): no vault key, signed by the device. */
+  ACCEPT_KEYLESS: 'accept-keyless',
+  BINDING_KEYLESS: 'binding-keyless',
 } as const);
 
 /** `blake2b-256(tag || canonical CBOR of the body)`: what the vault payment key attests. */
@@ -36,6 +39,7 @@ export const INVITE_DIGEST_TAG = `${INVITE_PROTOCOL}|INVITE|`;
 export const ACCEPT_DIGEST_TAG = `${INVITE_PROTOCOL}|ACCEPT|`;
 /** HMAC-SHA256 input prefix of an ACCEPT that came through a QR or link. */
 export const ACCEPT_MAC_TAG = `${INVITE_PROTOCOL}|ACCEPT-MAC|`;
+export const ACCEPT_KEYLESS_DIGEST_TAG = `${INVITE_PROTOCOL}|ACCEPT-KEYLESS|`;
 /** HKDF info prefix of a per-recipient wrap key. */
 export const WRAP_INFO_TAG = `${INVITE_PROTOCOL}|WRAP|`;
 /** HKDF info of the three capability derivations. */
@@ -99,6 +103,13 @@ export const PARTICIPANT_STATUSES = ['waiting', 'accepted', 'verified'] as const
 export type ParticipantStatus = (typeof PARTICIPANT_STATUSES)[number];
 
 /** An ADA Handle as the inviter typed it: `$` and 1 to 15 of a-z, 0-9, `-`, `_`, `.`. */
+/** The roles an invitation may name besides owner (GV-153, section 12): they hold no vault key. */
+export const KEYLESS_ROLES = ['viewer', 'proposer'] as const;
+export type KeylessInviteRole = (typeof KEYLESS_ROLES)[number];
+/** Keyless participants one setup admits: the manifest's own bounds (`MAX_VIEWERS`, `MAX_PROPOSERS`). */
+export const MAX_SETUP_VIEWERS = 20;
+export const MAX_SETUP_PROPOSERS = 10;
+
 export const HANDLE_PATTERN = /^\$[a-z0-9_.-]{1,15}$/;
 
 /** Wire names of the networks, as the manifest and the notify API write them. */
