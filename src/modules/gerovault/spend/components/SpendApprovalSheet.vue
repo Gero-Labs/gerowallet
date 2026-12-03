@@ -92,8 +92,12 @@
             <span v-if="output.kind === 'external' && bookEntry(output)" class="t-caption approval-sheet__label-source" data-test="sheet-book-source">
               {{ bookEntry(output)!.byYou ? $t('gerovault.spend.sheet.bookSourceYou') : $t('gerovault.spend.sheet.bookSource', { name: bookAuthor(bookEntry(output)!) }) }}
             </span>
+            <!-- This device's own contact is never hidden by a co-owner's name: shown beside it when they differ. -->
+            <span v-if="output.kind === 'external' && bookEntry(output) && contactName(output) && contactName(output) !== displayLabel(bookEntry(output)!.label)" class="t-caption approval-sheet__label-source" data-test="sheet-also-contact">
+              {{ $t('gerovault.spend.sheet.alsoContact', { name: contactName(output) }) }}
+            </span>
             <!-- A contact name is this device's label, never proof of who holds the address. -->
-            <span v-else-if="output.kind === 'external'" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
+            <span v-else-if="output.kind === 'external' && !bookEntry(output)" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
               {{ contactName(output) ? $t('gerovault.spend.sheet.contactSource') : $t('gerovault.spend.sheet.notContact') }}
             </span>
           </dt>
@@ -121,6 +125,13 @@
             <!-- A destination no owner named in the vault's book: a warning to check it, nothing it blocks. -->
             <GNote v-if="output.kind === 'external' && addressBook && !bookEntry(output)" icon="mdi-alert-outline" data-test="sheet-book-new">
               {{ $t('gerovault.spend.sheet.bookNew') }}
+            </GNote>
+            <!-- A name from the proposer, or a new one, is the one a takeover of one owner's device would add. -->
+            <GNote v-else-if="bookEntry(output)?.caution" icon="mdi-alert-outline" data-test="sheet-book-caution">
+              {{ $t('gerovault.spend.sheet.bookCaution', { name: bookAuthor(bookEntry(output)!), date: bookDate(bookEntry(output)!) }) }}
+            </GNote>
+            <GNote v-if="bookEntry(output) && bookNameTwice(bookEntry(output)!)" icon="mdi-alert-outline" data-test="sheet-book-twice">
+              {{ $t('gerovault.spend.sheet.bookTwice') }}
             </GNote>
             <GNote v-for="warning in warningsFor(output.index)" :key="warning.code" icon="mdi-alert-outline">
               {{ $t(warningKey(warning.code)) }}
@@ -295,6 +306,12 @@ function payeeName(output: ReviewOutput): string {
 /** The vault's address book entry for an external address, from this device's copy of the book. */
 const bookEntry = (output: ReviewOutput): SheetBookEntry | undefined => (output.kind === 'external' ? props.addressBook?.find(e => e.address === output.address) : undefined);
 const bookAuthor = (entry: SheetBookEntry): string => (entry.by ? displayLabel(entry.by) : t('gerovault.addressBook.aCoOwner'));
+const bookDate = (entry: SheetBookEntry): string => new Date(entry.at).toLocaleDateString(undefined, { dateStyle: 'medium' });
+/** Another address in the book has the same name (case and spacing aside): a lookalike entry. */
+const bookNameTwice = (entry: SheetBookEntry): boolean => {
+  const name = entry.label.trim().toLowerCase();
+  return !!props.addressBook?.some(e => e.address !== entry.address && e.label.trim().toLowerCase() === name);
+};
 
 /** This device's own contact name for an external address, never one the proposer sent. */
 const contactName = (output: ReviewOutput): string => {

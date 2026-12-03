@@ -15,30 +15,14 @@
     <ul v-if="view && view.entries.length > 0" class="address-book__list">
       <li v-for="entry in view.entries" :key="entry.address" class="address-book__entry" data-test="address-book-entry">
         <div class="address-book__who">
-          <template v-if="editing === entry.address">
-            <v-text-field
-              v-model="editLabel"
-              :label="$t('gerovault.addressBook.label')"
-              density="compact"
-              variant="outlined"
-              hide-details="auto"
-              autocomplete="off"
-              :error-messages="editError ? [editError] : []"
-              data-test="address-book-edit-label"
-              @keydown.enter.prevent="saveRename(entry.address)"
-            />
-          </template>
-          <span v-else class="t-body address-book__label" data-test="address-book-label">{{ displayLabel(entry.label) }}</span>
+          <span class="t-body address-book__label" data-test="address-book-label">{{ displayLabel(entry.label) }}</span>
           <ChunkedAddress :address="entry.address" class="t-caption" />
           <span class="t-caption address-book__by" data-test="address-book-by">{{ authorText(entry.author) }}</span>
         </div>
-        <!-- The actions keep their place: an edit or a confirm swaps what the slot holds, never where. -->
+        <!-- The actions keep their place: a confirm swaps what the slot holds, never where. A rename
+             happens in the form below, so no row changes height. -->
         <div v-if="view.canEdit" class="address-book__actions">
-          <template v-if="editing === entry.address">
-            <GButton tier="primary" compact :loading="busy === entry.address" data-test="address-book-save" @click="saveRename(entry.address)">{{ $t('common.save') }}</GButton>
-            <GButton tier="tertiary" compact :disabled="busy !== null" @click="cancelEdit()">{{ $t('common.cancel') }}</GButton>
-          </template>
-          <template v-else-if="removing === entry.address">
+          <template v-if="removing === entry.address">
             <span class="t-caption">{{ $t('gerovault.addressBook.confirmRemove') }}</span>
             <GButton tier="destructive" compact :loading="busy === entry.address" data-test="address-book-confirm-remove" @click="remove(entry.address)">{{ $t('common.remove') }}</GButton>
             <GButton tier="tertiary" compact :disabled="busy !== null" @click="removing = null">{{ $t('common.cancel') }}</GButton>
@@ -51,9 +35,15 @@
       </li>
     </ul>
     <p v-else-if="view" class="t-caption address-book__text" data-test="address-book-empty">{{ $t('gerovault.addressBook.empty') }}</p>
+    <p v-else-if="!loadFailed" class="t-caption address-book__text" role="status" data-test="address-book-loading">{{ $t('gerovault.addressBook.loading') }}</p>
+    <div v-if="loadFailed" class="address-book__failed">
+      <GNote tone="error" role="alert" data-test="address-book-load-error">{{ $t('gerovault.addressBook.error.load') }}</GNote>
+      <GButton tier="secondary" compact :disabled="loading" data-test="address-book-retry" @click="load()">{{ $t('common.retry') }}</GButton>
+    </div>
     <GNote v-if="listError" tone="error" role="alert" data-test="address-book-list-error">{{ listError }}</GNote>
 
-    <form v-if="view?.available && view.canEdit" class="glass-tier address-book__add" data-test="address-book-add" @submit.prevent="add()">
+    <!-- Add, or rename the entry chosen above: the same form, its button in the same place. -->
+    <form v-if="view?.available && view.canEdit" class="glass-tier address-book__add" data-test="address-book-add" @submit.prevent="editing ? saveRename() : add()">
       <v-text-field
         v-model="newAddress"
         :label="$t('gerovault.addressBook.address')"
@@ -63,6 +53,7 @@
         spellcheck="false"
         autocomplete="off"
         class="g-mono"
+        :readonly="editing !== null"
         data-test="address-book-new-address"
       />
       <v-text-field
@@ -74,7 +65,12 @@
         autocomplete="off"
         data-test="address-book-new-label"
       />
-      <GButton tier="secondary" type="submit" :loading="busy === 'add'" :disabled="busy !== null || !newAddress.trim() || !newLabel.trim()" data-test="address-book-add-button">{{ $t('common.add') }}</GButton>
+      <div class="address-book__form-actions">
+        <GButton tier="secondary" type="submit" :loading="busy === 'add'" :disabled="busy !== null || !newAddress.trim() || !newLabel.trim()" data-test="address-book-add-button">
+          {{ editing ? $t('gerovault.addressBook.save') : $t('common.add') }}
+        </GButton>
+        <GButton v-if="editing" tier="tertiary" :disabled="busy !== null" data-test="address-book-cancel-edit" @click="cancelEdit()">{{ $t('common.cancel') }}</GButton>
+      </div>
       <GNote v-if="addError" tone="error" role="alert" class="address-book__add-error" data-test="address-book-add-error">{{ addError }}</GNote>
     </form>
   </section>
@@ -108,9 +104,10 @@ const newAddress = ref('');
 const newLabel = ref('');
 const addError = ref<string | null>(null);
 const listError = ref<string | null>(null);
+const loading = ref(false);
+const loadFailed = ref(false);
+/** The entry being renamed in the form, by address. */
 const editing = ref<string | null>(null);
-const editLabel = ref('');
-const editError = ref<string | null>(null);
 const removing = ref<string | null>(null);
 
 function authorText(credential: string): string {
@@ -127,11 +124,14 @@ function errorText(error: unknown): string {
 }
 
 async function load(): Promise<void> {
+  loading.value = true;
   try {
     view.value = await client.addressBook(props.walletId, props.vaultId, true);
-    listError.value = null;
-  } catch (error) {
-    listError.value = errorText(error);
+    loadFailed.value = false;
+  } catch {
+    loadFailed.value = view.value === null;
+  } finally {
+    loading.value = false;
   }
 }
 
@@ -153,31 +153,35 @@ async function add(): Promise<void> {
 function startEdit(address: string, label: string): void {
   removing.value = null;
   editing.value = address;
-  editLabel.value = label;
-  editError.value = null;
+  newAddress.value = address;
+  newLabel.value = label;
+  addError.value = null;
 }
 
 function cancelEdit(): void {
   editing.value = null;
-  editError.value = null;
+  newAddress.value = '';
+  newLabel.value = '';
+  addError.value = null;
 }
 
-async function saveRename(address: string): Promise<void> {
-  if (busy.value) return;
-  busy.value = address;
-  editError.value = null;
+async function saveRename(): Promise<void> {
+  const address = editing.value;
+  if (busy.value || !address) return;
+  busy.value = 'add';
+  addError.value = null;
   try {
-    view.value = await client.setAddressBookEntry(props.walletId, props.vaultId, address, editLabel.value);
-    editing.value = null;
+    view.value = await client.setAddressBookEntry(props.walletId, props.vaultId, address, newLabel.value);
+    cancelEdit();
   } catch (error) {
-    editError.value = errorText(error);
+    addError.value = errorText(error);
   } finally {
     busy.value = null;
   }
 }
 
 function startRemove(address: string): void {
-  editing.value = null;
+  if (editing.value) cancelEdit();
   removing.value = address;
 }
 
@@ -260,8 +264,17 @@ onMounted(() => { void load(); });
   padding: var(--g-s-3);
   border-radius: var(--g-r-control);
 }
+.address-book__form-actions {
+  display: flex;
+  gap: var(--g-s-1);
+}
 .address-book__add-error {
   grid-column: 1 / -1;
+}
+.address-book__failed {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
 }
 @media (max-width: 720px) {
   .address-book__add {

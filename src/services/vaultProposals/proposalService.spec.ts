@@ -1078,6 +1078,9 @@ describe('the shared address book (GV-33)', () => {
     rooms.inject(roomId, opBy(two, two.devices[0], { ...base, vaultId: three.id, address: testnet('d4'), author: two.people[0].credential, label: 'Elsewhere', at: clock }));
     expect(await book(dana, two)).toEqual([['Newer', two.people[0].credential]]);
     expect(dana.logs.some(l => l.includes('NOT_BOUND (announce_other_owner)'))).toBe(true);
+    // The one dated ahead is held, not lost: taken once this clock reaches it.
+    clock += 60 * 60_000;
+    expect((await book(dana, two)).map(([label]) => label).sort()).toEqual(['Future', 'Newer']);
     expect(dana.logs.some(l => l.includes('WRONG_VAULT'))).toBe(true);
     // The DRep keys are untouched by address book announcements.
     expect(dana.records.get(two.id)?.drep).toBeUndefined();
@@ -1103,9 +1106,40 @@ describe('the shared address book (GV-33)', () => {
     clock += ADDRESS_BOOK_RESHARE_MS;
     await adam.service.syncAll();
     expect(announces()).toBe(2);
-    // The same operation: a device that reads only the newer item holds the same entry.
+    // gero-sync forgot the first item (retention): a device that reads only the re-share holds the same entry.
+    const room = rooms.rooms.get(roomIdOf(two))!;
+    room.items.splice(room.items.findIndex(i => i.kind === 'announce'), 1);
     const late = await makeDevice(rooms, now, two, 1, two.devices[1]);
     expect(await book(late, two)).toEqual([['Acme', two.people[0].credential]]);
+  });
+
+  it('keys an address typed in upper case as the same entry, and refuses a new one when the book is full', async () => {
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME().toUpperCase(), label: 'Acme' });
+    clock += 1_000;
+    const renamed = await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme Ltd' });
+    expect(renamed.entries.map(e => [e.address, e.label])).toEqual([[ACME(), 'Acme Ltd']]);
+
+    const stored = adam.kv.map.get(`${ADDRESS_BOOK_PREFIX}${two.id}`) as { entries: unknown[] };
+    const nth = (n: number) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(n.toString(16).padStart(56, '0')) }).toAddress().toBech32();
+    const filler = Array.from({ length: 256 - 1 }, (_, i) => ({ address: nth(i + 1), label: `E${i}`, author: two.people[0].credential, at: 1, digest: `${i}`.padStart(64, '0'), op: '' }));
+    adam.kv.map.set(`${ADDRESS_BOOK_PREFIX}${two.id}`, { ...stored, entries: [...stored.entries, ...filler] });
+    const posts = rooms.rooms.get(roomIdOf(two))?.items.length;
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: testnet('fe'), label: 'One more' }))).toBe('INVALID_INPUT');
+    expect(rooms.rooms.get(roomIdOf(two))?.items.length).toBe(posts);
+  });
+
+  it('tells a co-owner’s change by a silent push, and a mere re-share by a silent line with no row', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    const push = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(push.roomId, push.seq)).toEqual({ kind: 'addressBook', vaultId: two.id, proposalId: '', vault: 'Ops petty cash', who: 'Adam', needsMe: false });
+    expect(await dana.service.forPush(push.roomId, push.seq)).toBeNull();
+    clock += ADDRESS_BOOK_RESHARE_MS;
+    await adam.service.syncAll();
+    const again = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(again.roomId, again.seq)).toMatchObject({ kind: 'addressBook', quiet: true });
   });
 
   it('is unavailable for a vault without a room, and forgotten with the vault', async () => {
@@ -1115,6 +1149,8 @@ describe('the shared address book (GV-33)', () => {
 
     const [adam] = await devices(two);
     await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    // A wallet that does not hold the vault is shown no counterparties, whatever this device keeps.
+    expect(await adam.service.addressBook({ walletId: 99, vaultId: two.id })).toEqual({ available: false, reason: 'no_vault', canEdit: false, entries: [] });
     await adam.service.leave(ids(adam, two));
     expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(false);
   });

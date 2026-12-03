@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
+import { bech32 } from 'bech32';
 import { encodeCanonicalCbor } from './canonicalCbor';
 import { decodeDRepKeyAnnouncement } from './drepKeys';
 import { bytesToHex } from './cbor';
 import {
   MAX_ADDRESS_BOOK_ENTRIES,
+  MAX_ADDRESS_BOOK_REMOVALS,
   addressBookAddressBytes,
+  canonicalAddressBookAddress,
   addressBookEntryOf,
   decodeAddressBookOp,
   encodeAddressBookOp,
@@ -56,6 +59,15 @@ describe('address book operations', () => {
     expect(() => decodeAddressBookOp(new Uint8Array(600))).toThrow('size');
   });
 
+  it('key an address by its canonical bech32: upper case is the same address, another prefix is refused', () => {
+    expect(canonicalAddressBookAddress(ACME.toUpperCase(), 'preprod')).toBe(ACME);
+    expect(newAddressBookOp({ ...op(), address: ACME.toUpperCase() }).op.address).toBe(ACME);
+    const bytes = addressBookAddressBytes(ACME, 'preprod') as Uint8Array;
+    const stakePrefixed = bech32.encode('stake_test', bech32.toWords(bytes), 1023);
+    expect(canonicalAddressBookAddress(stakePrefixed, 'preprod')).toBeUndefined();
+    expect(() => newAddressBookOp({ ...op(), address: stakePrefixed })).toThrow(TypeError);
+  });
+
   it('clean a new label by the write rule, and refuse one it cannot clean', () => {
     expect(newAddressBookOp({ ...op(), label: '  Acme  ' }).op.label).toBe('Acme');
     expect(() => newAddressBookOp({ ...op(), label: 'a\u0000b' })).toThrow();
@@ -81,14 +93,20 @@ describe('merging the book', () => {
     expect(shownAddressBook(book)).toEqual([]);
   });
 
-  it('holds at most its limit, dropping removals before entries', () => {
-    let book: readonly AddressBookEntry[] = [];
+  it('takes no new named address once full (never pushing one out), and drops the oldest removals beyond theirs', () => {
     const hex = (n: number) => n.toString(16).padStart(56, '0');
     const addr = (n: number) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(hex(n)) }).toAddress().toBech32();
-    book = mergeAddressBook(book, entry({ address: addr(0), label: undefined, at: 10_000 })).book;
+    let book: readonly AddressBookEntry[] = [];
     for (let i = 1; i <= MAX_ADDRESS_BOOK_ENTRIES; i++) book = mergeAddressBook(book, entry({ address: addr(i), label: `E${i}`, at: i })).book;
-    expect(book).toHaveLength(MAX_ADDRESS_BOOK_ENTRIES);
-    expect(book.some(e => e.address === addr(0))).toBe(false);
-    expect(shownAddressBook(book)).toHaveLength(MAX_ADDRESS_BOOK_ENTRIES);
+    const refused = mergeAddressBook(book, entry({ address: addr(9999), label: 'One more', at: 10_000 }));
+    expect(refused).toMatchObject({ changed: false, full: true });
+    // A rename of a held entry, or a removal, is still taken.
+    expect(mergeAddressBook(book, entry({ address: addr(1), label: 'Renamed', at: 10_000 })).changed).toBe(true);
+    expect(mergeAddressBook(book, entry({ address: addr(9999), label: undefined, at: 10_000 })).changed).toBe(true);
+
+    let removals: readonly AddressBookEntry[] = [];
+    for (let i = 0; i <= MAX_ADDRESS_BOOK_REMOVALS; i++) removals = mergeAddressBook(removals, entry({ address: addr(20_000 + i), label: undefined, at: i })).book;
+    expect(removals).toHaveLength(MAX_ADDRESS_BOOK_REMOVALS);
+    expect(removals.some(e => e.address === addr(20_000))).toBe(false);
   });
 });

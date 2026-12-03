@@ -35,8 +35,6 @@ describe('VaultAddressBookCard', () => {
     expect(strip(w.get('[data-test="address-book-label"]').text())).toBe('Acme');
     // Words the script works out are the real English (useTranslation), the template's are keys.
     expect(strip(w.get('[data-test="address-book-by"]').text())).toBe('Added by Dana');
-    // Copy review: nothing on the card calls the book a policy or a rule.
-    expect(w.text().toLowerCase()).not.toMatch(/policy|enforc/);
   });
 
   it('adds an entry for every owner and clears the form; a refused name is said under the form', async () => {
@@ -51,21 +49,23 @@ describe('VaultAddressBookCard', () => {
     await w.get('[data-test="address-book-add"]').trigger('submit');
     await flushPromises();
     expect(setAddressBookEntry).toHaveBeenLastCalledWith(1, 'ab'.repeat(32), ACME, 'Acme');
-    expect(w.get('[data-test="address-book-add-error"]').text()).toBe('Enter a name of up to 64 characters, without special characters.');
+    expect(w.get('[data-test="address-book-add-error"]').text()).toBe('Enter a shorter name, without special characters.');
     await w.get('[data-test="address-book-add"]').trigger('submit');
     await flushPromises();
     expect(w.find('[data-test="address-book-add-error"]').exists()).toBe(false);
     expect((w.get('[data-test="address-book-new-address"] input').element as HTMLInputElement).value).toBe('');
   });
 
-  it('renames and removes in place, asking before a removal for every owner', async () => {
+  it('renames in the form (no row changes height) and removes in place, asking before a removal for every owner', async () => {
     const setAddressBookEntry = vi.fn(async () => view({ entries: [{ address: ACME, label: 'Acme Ltd', author: ADAM, at: 2 }] }));
     const removeAddressBookEntry = vi.fn(async () => view({ entries: [] }));
     const w = render({ addressBook: async () => view(), setAddressBookEntry, removeAddressBookEntry });
     await flushPromises();
     await w.get('[data-test="address-book-rename"]').trigger('click');
-    await w.get('[data-test="address-book-edit-label"] input').setValue('Acme Ltd');
-    await w.get('[data-test="address-book-save"]').trigger('click');
+    expect((w.get('[data-test="address-book-new-address"] input').element as HTMLInputElement).value).toBe(ACME);
+    expect(w.get('[data-test="address-book-new-address"] input').attributes('readonly')).toBeDefined();
+    await w.get('[data-test="address-book-new-label"] input').setValue('Acme Ltd');
+    await w.get('[data-test="address-book-add"]').trigger('submit');
     await flushPromises();
     expect(setAddressBookEntry).toHaveBeenCalledWith(1, 'ab'.repeat(32), ACME, 'Acme Ltd');
     expect(w.get('[data-test="address-book-by"]').text()).toBe('Added by you');
@@ -90,13 +90,51 @@ describe('VaultAddressBookCard', () => {
   });
 });
 
+describe('the card while it reads', () => {
+  it('says it is reading, and offers Retry when the read failed', async () => {
+    let fail = true;
+    const addressBook = vi.fn(async () => { if (fail) throw new ProposalClientError('UNAVAILABLE'); return view(); });
+    const w = render({ addressBook });
+    expect(w.find('[data-test="address-book-loading"]').exists()).toBe(true);
+    await flushPromises();
+    expect(w.find('[data-test="address-book-load-error"]').exists()).toBe(true);
+    fail = false;
+    await w.get('[data-test="address-book-retry"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test="address-book-load-error"]').exists()).toBe(false);
+    expect(w.findAll('[data-test="address-book-entry"]')).toHaveLength(1);
+  });
+});
+
+describe('the address book copy (criterion: never called a policy or a rule)', () => {
+  it('has no such word in English, German or Spanish', async () => {
+    const [{ default: us }, { default: de }, { default: es }] = await Promise.all([import('@/plugins/i18n/us'), import('@/plugins/i18n/de'), import('@/plugins/i18n/es')]);
+    const ours = (catalog: Record<string, string>) => Object.entries(catalog).filter(([k]) => k.startsWith('gerovault.addressBook.') || k.startsWith('gerovault.spend.sheet.book') || k === 'gerovault.spend.sheet.alsoContact');
+    const words: Array<[Record<string, string>, RegExp]> = [
+      [us as Record<string, string>, /\b(polic|rule|enforc|whitelist|allowlist)/i],
+      [de as Record<string, string>, /(richtlinie|regel|erzwing|whitelist|positivliste)/i],
+      [es as Record<string, string>, /(pol[ií]tica|regla|imponer|lista blanca)/i],
+    ];
+    for (const [catalog, forbidden] of words) {
+      const entries = ours(catalog);
+      expect(entries.length).toBeGreaterThan(20);
+      expect(entries.filter(([, text]) => forbidden.test(text))).toEqual([]);
+    }
+  });
+});
+
 describe('sheetBook', () => {
   const context = { participants: [{ credential: ADAM, label: 'Adam' }, { credential: DANA }], self: { credential: ADAM } } as never;
   it('names each author from this device\'s view, and is null where the vault has no shared book here', () => {
-    expect(sheetBook(view({ entries: [{ address: ACME, label: 'Acme', author: ADAM, at: 1 }, { address: 'x', label: 'X', author: DANA, at: 2 }] }), context)).toEqual([
-      { address: ACME, label: 'Acme', by: 'Adam', byYou: true },
-      { address: 'x', label: 'X', by: '', byYou: false },
+    const NOW = 1_800_000_000_000;
+    const old = NOW - 10 * 24 * 60 * 60 * 1000;
+    expect(sheetBook(view({ entries: [{ address: ACME, label: 'Acme', author: ADAM, at: NOW }, { address: 'x', label: 'X', author: DANA, at: old }] }), context, undefined, NOW)).toEqual([
+      { address: ACME, label: 'Acme', by: 'Adam', byYou: true, at: NOW, caution: false },
+      { address: 'x', label: 'X', by: '', byYou: false, at: old, caution: false },
     ]);
+    // Dana proposed the payment: her name for an address is worth checking; so is any recent one.
+    expect(sheetBook(view({ entries: [{ address: 'x', label: 'X', author: DANA, at: old }] }), context, DANA, NOW)?.[0].caution).toBe(true);
+    expect(sheetBook(view({ entries: [{ address: 'x', label: 'X', author: DANA, at: NOW - 60_000 }] }), context, undefined, NOW)?.[0].caution).toBe(true);
     expect(sheetBook(view({ available: false, entries: [] }), context)).toBeNull();
     expect(sheetBook(null, context)).toBeNull();
     // Entries held from before the room went away still name destinations.

@@ -135,3 +135,25 @@ describe('the route of a proposal', () => {
     expect(isPushRoute({ dashboard: `/vaults/${VAULT}/spend`, sidepanel: null })).toBe(false);
   });
 });
+
+describe('vault address book push (GV-33)', () => {
+  it('tells a co-owner\u2019s change silently, with a row in Activity that opens Owners & policy', async () => {
+    const h = harness(found({ kind: 'addressBook', proposalId: '', who: 'Dana', needsMe: false }));
+    const r = await h.handlers.handlePush(push());
+    expect(r.title).toBe('Vault address book');
+    expect(strip(r.body)).toBe('Dana changed the address book of Ops petty cash');
+    expect(r.route).toEqual({ dashboard: `/vaults/${VAULT}/policy`, sidepanel: null });
+    expect(isPushRoute(r.route)).toBe(true);
+    expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: false, x: { vaultId: VAULT, vaultTab: 'policy' } });
+    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault address book', expect.objectContaining({ silent: true, requireInteraction: false }));
+    expect(h.deps.presentToPages).not.toHaveBeenCalled();
+  });
+
+  it('shows an entry shared again as a silent line with no row, never as a signing request', async () => {
+    const h = harness(found({ kind: 'addressBook', proposalId: '', who: 'Dana', needsMe: false, quiet: true }));
+    const r = await h.handlers.handlePush(push());
+    expect(strip(r.body)).toBe('The address book of Ops petty cash is up to date');
+    expect(await h.store.getInbox()).toEqual([]);
+    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault address book', expect.objectContaining({ silent: true }));
+  });
+});

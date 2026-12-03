@@ -17,6 +17,7 @@ vi.mock('@noble/hashes/argon2.js', async () => {
 
 import Dexie from 'dexie';
 import { Cardano } from '@cardano-sdk/core';
+import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import { blake2b } from '@noble/hashes/blake2.js';
 import {
   exportRecoveryPackage,
@@ -126,7 +127,7 @@ describe('recovery export', () => {
   });
 
   it('carries the vault\'s shared address book, oldest first, and still exports when it cannot be read (GV-33)', async () => {
-    const addr = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: byte.repeat(28) as Cardano.Hash28ByteBase16 }).toAddress().toBech32();
+    const addr = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
     const book = [{ address: addr('b2'), label: 'Payroll', at: 20 }, { address: addr('a1'), label: 'Acme', at: 10 }];
     const cases: Array<[() => Promise<typeof book>, unknown]> = [
       [async () => book, [{ address: addr('a1'), label: 'Acme' }, { address: addr('b2'), label: 'Payroll' }]],

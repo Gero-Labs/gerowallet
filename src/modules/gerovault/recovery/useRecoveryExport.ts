@@ -147,7 +147,8 @@ export function useRecoveryExport(record: () => VaultRecord | undefined, deps: R
       });
       const exportedAt = now();
       // The book is names: a package without it still restores the vault, so a read that fails leaves it out.
-      const book = await (deps.addressBook ?? ((id, vaultId) => proposalClient.addressBook(id, vaultId).then(view => view.entries)))(walletId, vault.vaultId).catch(() => []);
+      // Read after a pull of the room, so the package has what the other owners changed.
+      const book = await (deps.addressBook ?? ((id, vaultId) => proposalClient.addressBook(id, vaultId, true).then(view => view.entries)))(walletId, vault.vaultId).catch(() => []);
       const exported = await exportRecoveryPackage(recoveryContentsFromRecord(vault, exportedAt, book), passphrase, roleKeys);
       file = exported.file;
       const fileName = recoveryFileName(vault.vaultId);

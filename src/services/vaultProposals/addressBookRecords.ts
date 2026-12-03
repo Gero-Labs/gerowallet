@@ -18,6 +18,10 @@ export interface StoredAddressBook {
   readonly entries: readonly AddressBookEntry[];
   /** Operation digest -> when this device last posted it to the room (ms). */
   readonly shared?: Readonly<Record<string, number>>;
+  /** Operations dated ahead of this device's clock (hex), held and taken once the clock reaches them. */
+  readonly ahead?: readonly string[];
+  /** What another owner's device last did to the book and no notification told yet (a `vault_proposal` push takes it). */
+  readonly notice?: { readonly credential: string; readonly changed: boolean; readonly at: number };
 }
 
 export interface AddressBookRecords {
@@ -39,7 +43,10 @@ export function createAddressBookRecords(kv: InviteKv): AddressBookRecords {
       const stored = await kv.get<Partial<StoredAddressBook>>(key(vaultId));
       const entries = Array.isArray(stored?.entries) ? stored.entries.filter(isEntry) : [];
       const shared = stored?.shared && typeof stored.shared === 'object' ? stored.shared : {};
-      return { vaultId, entries, shared };
+      const ahead = Array.isArray(stored?.ahead) ? stored.ahead.filter((h): h is string => typeof h === 'string') : [];
+      const n = stored?.notice;
+      const notice = n && typeof n === 'object' && typeof n.credential === 'string' && typeof n.changed === 'boolean' && typeof n.at === 'number' ? n : undefined;
+      return { vaultId, entries, shared, ahead, ...(notice ? { notice } : {}) };
     },
     setBook: book => kv.set(key(book.vaultId), book),
     removeBook: vaultId => kv.remove(key(vaultId)),

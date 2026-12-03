@@ -42,8 +42,10 @@ export const ADDRESS_BOOK_TYPE = 'address-book';
 export const ADDRESS_BOOK_DIGEST_TAG = 'gero-vault/v1|address-book|';
 /** An operation is small: an address is at most 57 bytes, a label 64. */
 export const MAX_ADDRESS_BOOK_OP_BYTES = 512;
-/** Addresses a vault's book holds, removals included. */
+/** Named addresses a vault's book holds. A new address beyond it is not taken (an owner is told the book is full). */
 export const MAX_ADDRESS_BOOK_ENTRIES = 256;
+/** Removals kept, so an older entry does not come back; the oldest go first beyond it. */
+export const MAX_ADDRESS_BOOK_REMOVALS = 1024;
 /** How far ahead of this device's clock an operation may be dated before it is refused. */
 export const MAX_FUTURE_SKEW_MS = 10 * 60 * 1000;
 
@@ -93,6 +95,18 @@ export function addressBookAddressBytes(address: unknown, network: VaultNetwork)
   }
 }
 
+/**
+ * The address as every device keys the book by: the canonical bech32 of its bytes (`addr` /
+ * `addr_test`, lower case), or undefined. An address typed in upper case is the same address; one
+ * re-encoded under another prefix is refused, so the book never holds two rows for one address.
+ */
+export function canonicalAddressBookAddress(address: unknown, network: VaultNetwork): string | undefined {
+  const bytes = addressBookAddressBytes(address, network);
+  if (!bytes || typeof address !== 'string') return undefined;
+  const canonical = Cardano.Address.fromBytes(HexBlob(bytesToHex(bytes))).toBech32();
+  return address.toLowerCase() === canonical ? canonical : undefined;
+}
+
 function must(hex: string, length: number): Uint8Array {
   const bytes = hexToBytes(hex);
   if (!bytes || bytes.length !== length) throw new TypeError('Expected bytes');
@@ -126,11 +140,13 @@ export function encodeAddressBookOp(op: AddressBookOp): Uint8Array {
  * `GeroVaultError('INVALID_LABEL')` for a label it refuses and `TypeError` for anything else.
  */
 export function newAddressBookOp(input: Omit<AddressBookOp, 'label'> & { readonly label?: unknown }): { readonly op: AddressBookOp; readonly bytes: Uint8Array } {
+  const address = canonicalAddressBookAddress(input.address, input.network);
+  if (!address) throw new TypeError('address');
   const op: AddressBookOp = {
     network: input.network,
     vaultId: input.vaultId,
     author: input.author,
-    address: input.address,
+    address,
     ...(input.label !== undefined ? { label: writeLabel(input.label) } : {}),
     at: input.at,
   };
@@ -232,17 +248,21 @@ export function addressBookWins(a: Pick<AddressBookEntry, 'at' | 'author' | 'dig
 }
 
 /**
- * The book with `entry` merged in: it replaces the entry for its address only when it wins. Keeps at
- * most `MAX_ADDRESS_BOOK_ENTRIES` addresses, dropping the oldest removals first, then the oldest entries.
+ * The book with `entry` merged in: it replaces the entry for its address only when it wins. A new
+ * named address beyond `MAX_ADDRESS_BOOK_ENTRIES` is not taken (`full`): no named entry is ever
+ * pushed out, so a full book does not drop a different entry on each device. Beyond
+ * `MAX_ADDRESS_BOOK_REMOVALS` removals the oldest removals go.
  */
-export function mergeAddressBook(book: readonly AddressBookEntry[], entry: AddressBookEntry): { readonly book: readonly AddressBookEntry[]; readonly changed: boolean } {
+export function mergeAddressBook(book: readonly AddressBookEntry[], entry: AddressBookEntry): { readonly book: readonly AddressBookEntry[]; readonly changed: boolean; readonly full?: boolean } {
   const held = book.find(e => e.address === entry.address);
   if (held && (held.digest === entry.digest || !addressBookWins(entry, held))) return { book, changed: false };
+  const named = (e: AddressBookEntry) => e.label !== undefined;
+  if (named(entry) && !(held && named(held)) && book.filter(named).length >= MAX_ADDRESS_BOOK_ENTRIES) return { book, changed: false, full: true };
   let next = [...book.filter(e => e.address !== entry.address), entry];
-  if (next.length > MAX_ADDRESS_BOOK_ENTRIES) {
-    const byAge = [...next].sort((a, b) => (a.label === undefined ? 0 : 1) - (b.label === undefined ? 0 : 1) || a.at - b.at);
-    const drop = new Set(byAge.slice(0, next.length - MAX_ADDRESS_BOOK_ENTRIES).map(e => e.address));
-    next = next.filter(e => !drop.has(e.address));
+  const removals = next.filter(e => !named(e));
+  if (removals.length > MAX_ADDRESS_BOOK_REMOVALS) {
+    const drop = new Set([...removals].sort((a, b) => a.at - b.at).slice(0, removals.length - MAX_ADDRESS_BOOK_REMOVALS).map(e => e.address));
+    next = next.filter(e => named(e) || !drop.has(e.address));
   }
   return { book: next, changed: true };
 }

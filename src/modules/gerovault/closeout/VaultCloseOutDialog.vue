@@ -107,7 +107,7 @@
         </div>
         <div v-for="(batch, k) in batches" :key="batch.bundle.txId" class="close-out__sheet">
           <span v-if="batches.length > 1" class="t-caption">{{ $t('gerovault.closeOut.partHeading', { k: k + 1, n: batches.length }) }}</span>
-          <SpendApprovalSheet nested :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
+          <SpendApprovalSheet nested :address-book="addressBook" :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
         </div>
       </section>
 
@@ -163,6 +163,7 @@
  * started, and when the vault was first seen closed (a later deposit is then a new one).
  */
 import { computed, ref, shallowRef, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import debounce from 'lodash/debounce';
 import { useRouter } from 'vue-router';
 import { Cardano } from '@cardano-sdk/core';
@@ -228,6 +229,8 @@ const now = (): number => (props.now ?? Date.now)();
 const spend = props.spend ?? useVaultSpend(computed(() => props.vaultId));
 const gov = useVaultGovProposal(spend);
 const ready = computed(() => (spend.load.value.status === 'ready' ? spend.load.value : null));
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(spend.walletId, computed(() => ready.value?.context ?? null));
 const record = computed(() => ready.value?.record ?? null);
 const threshold = computed(() => ready.value?.context.threshold ?? 0);
 const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);

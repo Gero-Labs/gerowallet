@@ -37,6 +37,8 @@ export type PushStringKey =
   | 'PUSH_VAULT_PROPOSAL_TITLE' | 'PUSH_VAULT_PROPOSAL_BODY' | 'PUSH_VAULT_PROPOSAL_NEW' | 'PUSH_VAULT_PROPOSAL_SIGNED' | 'PUSH_VAULT_PROPOSAL_READY'
   | 'PUSH_VAULT_PROPOSAL_SENT' | 'PUSH_VAULT_PROPOSAL_REJECTED' | 'PUSH_VAULT_PROPOSAL_CANCELLED' | 'PUSH_VAULT_PROPOSAL_COOWNER' | 'PUSH_VAULT_PROPOSAL_VAULT'
   | 'PUSH_VAULT_DREP_KEY'
+  // A vault's shared address book (GV-33): a co-owner changed it, or only shared it again (silent either way).
+  | 'PUSH_VAULT_BOOK_TITLE' | 'PUSH_VAULT_BOOK_CHANGED' | 'PUSH_VAULT_BOOK_SHARED'
   | 'PUSH_AMOUNT_ADA' | 'PUSH_AMOUNT_OTHER_ONE' | 'PUSH_AMOUNT_OTHER' | 'PUSH_AMOUNT_JOIN'
   | 'PUSH_TOAST_VIEW' | 'PUSH_TOAST_DISMISS';
 
@@ -108,6 +110,9 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSAL_COOWNER: 'A co-owner',
     PUSH_VAULT_PROPOSAL_VAULT: 'your vault',
     PUSH_VAULT_DREP_KEY: '{name} shared their DRep key for {vault}',
+    PUSH_VAULT_BOOK_TITLE: 'Vault address book',
+    PUSH_VAULT_BOOK_CHANGED: '{name} changed the address book of {vault}',
+    PUSH_VAULT_BOOK_SHARED: 'The address book of {vault} is up to date',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 other token',
     PUSH_AMOUNT_OTHER: '{n} other tokens',
@@ -182,6 +187,9 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSAL_COOWNER: 'Ein Miteigentümer',
     PUSH_VAULT_PROPOSAL_VAULT: 'deinem Tresor',
     PUSH_VAULT_DREP_KEY: '{name} hat den DRep-Schlüssel für {vault} geteilt',
+    PUSH_VAULT_BOOK_TITLE: 'Tresor-Adressbuch',
+    PUSH_VAULT_BOOK_CHANGED: '{name} hat das Adressbuch von {vault} geändert',
+    PUSH_VAULT_BOOK_SHARED: 'Das Adressbuch von {vault} ist aktuell',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 weiterer Token',
     PUSH_AMOUNT_OTHER: '{n} weitere Token',
@@ -256,6 +264,9 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSAL_COOWNER: 'Un copropietario',
     PUSH_VAULT_PROPOSAL_VAULT: 'tu bóveda',
     PUSH_VAULT_DREP_KEY: '{name} compartió su clave de DRep para {vault}',
+    PUSH_VAULT_BOOK_TITLE: 'Libreta de direcciones de la bóveda',
+    PUSH_VAULT_BOOK_CHANGED: '{name} cambió la libreta de direcciones de {vault}',
+    PUSH_VAULT_BOOK_SHARED: 'La libreta de direcciones de {vault} está al día',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 token más',
     PUSH_AMOUNT_OTHER: '{n} tokens más',
