@@ -7,7 +7,7 @@ import { effectScope, nextTick, ref } from 'vue';
 import { flushPromises } from '@vue/test-utils';
 import { taxOutcome, taxRequest, type TaxTransport, type TaxTransportRequest, type TaxTransportResponse } from './taxClient';
 import {
-  clearTaxGrants, forgetGrants, GRANT_MARGIN_MS, grantsFor, heldGrant, needsGrant, readable, rememberGrant, requestTaxGrant, taxProofPayload,
+  clearTaxGrants, forgetGrants, GRANT_MARGIN_MS, grantsFor, heldGrant, needsGrant, readable, rememberGrant, requestTaxGrant, taxProofPayload, taxProofSubject,
 } from './taxGrants';
 import { readTaxWindow } from './taxReader';
 import { clearTaxCache, useTax } from './useTax';
@@ -73,8 +73,12 @@ describe('grants in memory', () => {
     expect(grantsFor([ME, VAULT_STAKE, OTHER])).toEqual({ grants: [GRANT], missing: [OTHER] });
   });
 
-  it('signs the nonce itself, as the contract asks', () => {
-    expect(taxProofPayload(NONCE.toUpperCase())).toBe(NONCE);
+  it('signs gero-tax/v1|<stake address>|<nonce> as UTF-8, the nonce exactly as given', () => {
+    const text = Buffer.from(taxProofPayload(ME, NONCE), 'hex').toString('utf8');
+    expect(text).toBe(`gero-tax/v1|${ME}|${NONCE}`);
+    expect(taxProofSubject(ME, NONCE)).toBe(text);
+    // About 136 bytes: under the Ledger app's 198-byte limit, so it is signed unhashed.
+    expect(taxProofPayload(ME, NONCE).length / 2).toBe(136);
   });
 });
 
@@ -83,7 +87,7 @@ describe('requestTaxGrant', () => {
     const { transport, requests } = transportOf([challenge, granted()]);
     const sign = vi.fn(async () => SIGNED);
     await expect(requestTaxGrant(ME, sign, transport, () => NOW)).resolves.toEqual({ kind: 'granted' });
-    expect(sign).toHaveBeenCalledWith(ME, NONCE);
+    expect(sign).toHaveBeenCalledWith(ME, taxProofPayload(ME, NONCE));
     expect(requests[0]).toMatchObject({ method: 'GET', path: '/auth/challenge' });
     expect(requests[1]).toMatchObject({
       method: 'POST',

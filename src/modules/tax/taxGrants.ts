@@ -3,8 +3,11 @@
  * for someone who proves they hold its stake key, so a stranger cannot read anyone's year on Gero's
  * Nexus key and capacity. The proof (the backend's contract):
  * 1. `GET /auth/challenge` answers a single-use nonce (64 hex), valid 120 s;
- * 2. the account's stake key signs it as a CIP-30 data signature: `signData(stake1u…, nonce)`,
- *    the payload unhashed, so the COSE `address` header is the reward address;
+ * 2. the account's stake key signs `gero-tax/v1|<stake1u…>|<nonce>` (UTF-8, unhashed) as a CIP-30
+ *    data signature on the reward address, so the COSE `address` header is that address. The
+ *    backend rebuilds the subject from that header and the nonce it gave, so a signature for
+ *    another address, another nonce or the bare nonce is refused; `gero-tax/` is a reserved
+ *    signing domain (`reservedSigningDomains.ts`), so no dApp can get one signed;
  * 3. `POST /auth/tax-grant` with `X-Wallet-Auth-Nonce`, `-Signature` (COSE_Sign1) and `-Key`
  *    (COSE_Key) answers `{ stakeAddress, grant, expiresInSeconds }`.
  * A grant is an opaque bearer token for one stake address, sent on every read in `X-Tax-Grant`.
@@ -87,9 +90,17 @@ export function grantsFor(stakeAddresses: readonly string[], now: number = Date.
   return { grants, missing };
 }
 
-/** The payload the stake key signs, hex: the nonce itself, as the backend's contract asks. */
-export function taxProofPayload(nonce: string): string {
-  return nonce.toLowerCase();
+/** The signing domain of the tax proof (reserved: no dApp gets a payload under it signed). */
+export const TAX_PROOF_DOMAIN = 'gero-tax/v1';
+
+/** What the stake key signs: `gero-tax/v1|<stake address>|<nonce>`, the nonce exactly as given. */
+export function taxProofSubject(stakeAddress: string, nonce: string): string {
+  return `${TAX_PROOF_DOMAIN}|${stakeAddress}|${nonce}`;
+}
+
+/** The subject as a CIP-30 payload: its UTF-8 bytes, hex. */
+export function taxProofPayload(stakeAddress: string, nonce: string): string {
+  return Array.from(new TextEncoder().encode(taxProofSubject(stakeAddress, nonce)), b => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** A CIP-30 `DataSignature`. */
@@ -154,7 +165,7 @@ export async function requestTaxGrant(
   const nonce = (challenge.data as Record<string, unknown> | null)?.['nonce'];
   if (typeof nonce !== 'string' || !NONCE.test(nonce)) return { kind: 'failed' };
 
-  const signed = await sign(stakeAddress, taxProofPayload(nonce));
+  const signed = await sign(stakeAddress, taxProofPayload(stakeAddress, nonce));
   if (signed === null) return { kind: 'declined' };
   if (!HEX.test(signed.signature) || !HEX.test(signed.key)) return { kind: 'failed' };
 

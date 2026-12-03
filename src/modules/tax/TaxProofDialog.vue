@@ -82,8 +82,9 @@
 
 <script setup lang="ts">
 /**
- * Signs the tax proof (`taxGrants.ts`): the logged account's stake key signs the backend's one-time
- * nonce as a CIP-30 data signature, by the wallet's own way of signing data. It is Gero's own
+ * Signs the tax proof (`taxGrants.ts`): the logged account's stake key signs
+ * `gero-tax/v1|<stake address>|<backend nonce>` as a CIP-30 data signature, by the wallet's own way
+ * of signing data. It is Gero's own
  * request, from an extension page, so it goes through the extension-only `SIGN_DATA` (as the
  * Cashback claim does), never the dApp `signData` handler. Nothing is spent.
  *

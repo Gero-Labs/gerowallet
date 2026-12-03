@@ -60,12 +60,13 @@ import ledger from '@/shared/utils/ledger';
 import { parseDataSignature } from '@/shared/utils/keystone';
 import snackbar from '@/plugins/snackbar';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
-import { clearTaxGrants, heldGrant } from './taxGrants';
+import { clearTaxGrants, heldGrant, taxProofPayload } from './taxGrants';
 import { accountStake } from './__fixtures__/taxFixtures';
 
 const ME = accountStake('11');
 const NONCE = 'ab'.repeat(32);
 const GRANT = 'cd'.repeat(32);
+const PAYLOAD = taxProofPayload(ME, NONCE);
 const KEYS = {
   payment: [], change: [], script: [], drep105: [], drep129: [], ccCold: [], ccHot: [],
   stake: [{ address: ME, cred: '11'.repeat(28), path: "m/1852'/1815'/0'/2/0" }],
@@ -146,7 +147,7 @@ describe('TaxProofDialog', () => {
     await wrapper.find('[data-testid="password"]').setValue('hunter2');
     await confirm();
     expect(send.mock.calls[0][0]).toEqual({ method: MessageTypes.VERIFY_SPENDING_PASSWORD, data: { password: 'hunter2' } });
-    expect(send.mock.calls[1][0]).toEqual({ method: MessageTypes.SIGN_DATA, data: { address: ME, payload: NONCE, password: 'hunter2', isUsb: false } });
+    expect(send.mock.calls[1][0]).toEqual({ method: MessageTypes.SIGN_DATA, data: { address: ME, payload: PAYLOAD, password: 'hunter2', isUsb: false } });
     expect(outcomes()).toEqual([{ kind: 'granted' }]);
     expect(heldGrant(ME)).toBe(GRANT);
   });
@@ -165,7 +166,7 @@ describe('TaxProofDialog', () => {
     send.mockResolvedValueOnce({ data: { signature: '84a1', key: 'a401' } });
     mountDialog({ type: WalletType.Google, encryptionMethod: 'mpc' });
     await confirm();
-    expect(send.mock.calls[0][0]).toEqual({ method: MessageTypes.SIGN_DATA, data: { address: ME, payload: NONCE, password: '', isUsb: false } });
+    expect(send.mock.calls[0][0]).toEqual({ method: MessageTypes.SIGN_DATA, data: { address: ME, payload: PAYLOAD, password: '', isUsb: false } });
     expect(outcomes()).toEqual([{ kind: 'granted' }]);
   });
 
@@ -177,7 +178,7 @@ describe('TaxProofDialog', () => {
     button.vm.$emit('click');
     button.vm.$emit('success', bytes);
     await flush();
-    expect(send.mock.calls[0][0]).toEqual({ method: MessageTypes.SIGN_DATA, data: { address: ME, payload: NONCE, password: '', isUsb: false, privateKeyBytes: [1, 2, 3] } });
+    expect(send.mock.calls[0][0]).toEqual({ method: MessageTypes.SIGN_DATA, data: { address: ME, payload: PAYLOAD, password: '', isUsb: false, privateKeyBytes: [1, 2, 3] } });
     expect([...bytes]).toEqual([0, 0, 0]);
     expect(outcomes()).toEqual([{ kind: 'granted' }]);
   });
@@ -186,7 +187,7 @@ describe('TaxProofDialog', () => {
     vi.mocked(ledger.signData).mockResolvedValueOnce({ signatureHex: '84a1', signingPublicKeyHex: 'a401', addressFieldHex: '' });
     mountDialog({ type: WalletType.Ledger });
     await confirm();
-    expect(vi.mocked(ledger.signData).mock.calls[0].slice(0, 2)).toEqual([ME, NONCE]);
+    expect(vi.mocked(ledger.signData).mock.calls[0].slice(0, 2)).toEqual([ME, PAYLOAD]);
     expect(outcomes()).toEqual([{ kind: 'granted' }]);
     wrapper.unmount();
 
@@ -209,7 +210,7 @@ describe('TaxProofDialog', () => {
     send.mockResolvedValueOnce({ data: { success: true, signatureData: { signatureHex: '84a1', signingPublicKeyHex: 'a401' } } });
     mountDialog({ type: WalletType.Trezor });
     await confirm();
-    expect(send.mock.calls[0][0]).toEqual({ method: MessageTypes.TREZOR, data: { method: 'signData', address: ME, payload: NONCE, rewardAddressHeader: true } });
+    expect(send.mock.calls[0][0]).toEqual({ method: MessageTypes.TREZOR, data: { method: 'signData', address: ME, payload: PAYLOAD, rewardAddressHeader: true } });
     expect(outcomes()).toEqual([{ kind: 'granted' }]);
   });
 
