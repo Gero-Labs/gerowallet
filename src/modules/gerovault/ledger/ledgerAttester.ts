@@ -5,8 +5,9 @@
  *
  * The page signs only what the worker asks, with the vault payment key of the index the worker
  * names (or its DRep key, for a DRep key announcement only), and relays the device's answer
- * unchanged: the worker computed the digest and verifies the signature. While the device waits for the owner, `ledgerPrompt` holds what it shows (the
- * path and the digest in hex), so the screen can show the same (`LedgerPromptSheet.vue`).
+ * unchanged: the worker computed the digest and verifies the signature. While the device waits for
+ * the owner, `ledgerPrompt` holds what it shows (the path and the digest in hex), so the screen can
+ * show the same (`LedgerPromptSheet.vue`).
  */
 import type { Wallet } from '@/models/types';
 import { Blockchain } from '@/models/types';
