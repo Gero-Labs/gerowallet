@@ -231,6 +231,37 @@ describe('StorePersister redaction and trusted fields', () => {
     expect(JSON.parse(trusted.data.get('store:testStore.loggedWallet')!)).toEqual(WALLET);
   });
 
+  it('hydrateWith takes a secret out of the old record only once the private store holds it', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    const restore = (worker: Store) => (stored: Record<string, unknown> | null) => {
+      worker.loggedWallet = (stored?.['loggedWallet'] as Wallet | undefined) ?? null;
+      worker.isLocked = stored?.['isLocked'] === true;
+    };
+
+    // What the private store held at the moment the record was rewritten.
+    let heldAtRewrite: string | undefined;
+    const set = compact.set.bind(compact);
+    compact.set = async (key, value) => {
+      heldAtRewrite = trusted.data.get('store:testStore.loggedWallet');
+      await set(key, value);
+    };
+    const first = fresh();
+    await persisterFor(first, compact, bulk, trusted).hydrateWith(restore(first), { migrate: true });
+    expect(JSON.parse(heldAtRewrite!)).toEqual(WALLET);
+    expect(JSON.stringify(compact.data.get('testStore'))).not.toContain('cipher-1');
+
+    // A private store that cannot be written: the record keeps the only copy.
+    compact = new MemoryCompact();
+    trusted = new MemoryTrusted();
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    trusted.write = async () => { throw new Error('IndexedDB unavailable'); };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const second = fresh();
+    await persisterFor(second, compact, bulk, trusted).hydrateWith(restore(second), { migrate: true });
+    expect((compact.data.get('testStore') as Store).loggedWallet).toEqual(WALLET);
+    vi.restoreAllMocks();
+  });
+
   it('hydrateWith({ bulk }) hands back the bulk fields as stored, before any write can replace them', async () => {
     const state = fresh();
     const p = persisterFor(state, compact, bulk, trusted);

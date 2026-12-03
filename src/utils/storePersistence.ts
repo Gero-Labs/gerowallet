@@ -482,6 +482,21 @@ export class StorePersister {
   }
 
   /**
+   * Write the trusted fields marked by adoptTrusted() to the private store now. For
+   * hydrateWith(), which holds every other write back while it runs. A failed write
+   * leaves `adoptionPending` set and is retried like any other.
+   */
+  private async adoptNow(): Promise<void> {
+    while (this.inFlight) await this.inFlight;
+    const fields = [...this.trustedDirty];
+    this.trustedDirty.clear();
+    this.inFlight = this.write([], false, fields).finally(() => {
+      this.inFlight = null;
+    });
+    await this.inFlight;
+  }
+
+  /**
    * Write `stored` back with what `redact` takes out removed, and every other field as
    * it was stored. For hydrateWith(): its store restores some fields only, so a write
    * from the store's state would save defaults over the rest of the record.
@@ -643,10 +658,17 @@ export class StorePersister {
         console.error(`Failed to hydrate ${this.options.storeName}:`, error);
       }
       if (migrate) {
-        // Still inside the read no write may overtake (see flush), so this is the record
-        // as stored, changed only by what `redact` takes out.
-        if (stored && this.holdsRedacted(stored)) await this.rewriteStoredRedacted(stored);
-        if (this.adoptTrusted(trusted)) this.schedule(0);
+        const adopting = this.adoptTrusted(trusted);
+        // Not from a private store that could not be read: what it holds is unknown.
+        if (stored && !trusted.failed && this.holdsRedacted(stored)) {
+          // The private store first, as in write(): what `redact` takes out of a trusted
+          // field must be held there before it leaves the record.
+          if (adopting) await this.adoptNow();
+          // Still inside the read no write may overtake (see flush), so this is the
+          // record as stored, changed only by what `redact` takes out.
+          if (!this.adoptionPending) await this.rewriteStoredRedacted(stored);
+        }
+        if (this.adoptionPending || this.trustedDirty.size > 0) this.schedule(0);
       }
       if (bulk && record) {
         const full = await withTimeout(this.withBulk(record), BULK_HYDRATE_TIMEOUT_MS);
