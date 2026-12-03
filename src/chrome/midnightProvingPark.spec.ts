@@ -9,12 +9,13 @@ class Down extends Error {}
 
 function harness(opts: { preflight?: boolean[]; answers?: ParkAnswer[] } = {}) {
   const preflights = [...(opts.preflight ?? [])];
+  const preflighted: DappProvingTarget[] = [];
   const answers = [...(opts.answers ?? [])];
   const prompts: ProvingParkPayload[] = [];
   let clock = 1_000;
   const pendingResolvers: Array<(a: ParkAnswer) => void> = [];
   const deps: ParkDeps = {
-    preflight: async () => (preflights.length ? preflights.shift()! : true),
+    preflight: async (t) => { preflighted.push(t); return preflights.length ? preflights.shift()! : true; },
     prompt: async (_ctx, payload) => {
       prompts.push(payload);
       if (answers.length) return answers.shift()!;
@@ -23,10 +24,10 @@ function harness(opts: { preflight?: boolean[]; answers?: ParkAnswer[] } = {}) {
     isUnreachable: (e) => e instanceof Down,
     now: () => clock,
   };
-  return { deps, prompts, pendingResolvers, advance: (ms: number) => { clock += ms; }, park: new ProvingPark(deps) };
+  return { deps, prompts, preflighted, pendingResolvers, advance: (ms: number) => { clock += ms; }, park: new ProvingPark(deps) };
 }
 
-const ctx = (tabId = 1) => ({ origin: 'https://dapp.example', tabId, target });
+const ctx = (tabId = 1) => ({ origin: 'https://dapp.example', tabId, resolveTarget: async () => target });
 
 describe('ProvingPark.run', () => {
   it('runs the op straight away when the server answers', async () => {
@@ -107,5 +108,34 @@ describe('ProvingPark.run', () => {
     const h = harness({ preflight: [false] });
     h.deps.prompt = async () => { throw new Error('wallet_changed_during_request'); };
     await expect(h.park.run(ctx(), async () => 'x')).rejects.toBeInstanceOf(ProvingParkCancelled);
+  });
+
+  it('resolves the target again before every attempt and hands it to the op', async () => {
+    const h = harness({ answers: ['retry'] });
+    const browser: DappProvingTarget = { url: '', source: 'browser', shieldedHosted: false };
+    const targets = [browser, target];
+    const resolveTarget = vi.fn(async () => targets.shift()!);
+    const seen: DappProvingTarget[] = [];
+    const op = vi.fn(async (t: DappProvingTarget) => {
+      seen.push(t);
+      if (t.source === 'browser') throw new Down('In-browser proving stopped: released');
+      return 'proof';
+    });
+    await expect(h.park.run({ origin: 'https://dapp.example', tabId: 1, resolveTarget }, op)).resolves.toBe('proof');
+    expect(resolveTarget).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual([browser, target]);
+    // The browser needs no server: only the second (server) target was health-checked.
+    expect(h.preflighted).toEqual([target]);
+  });
+
+  it('never health-checks a browser target, and its prompt carries the failure, not an empty URL', async () => {
+    const h = harness({ preflight: [false, false], answers: ['cancel'] });
+    const browser: DappProvingTarget = { url: '', source: 'browser', shieldedHosted: false };
+    const op = async () => { throw new Down('In-browser proving took too long'); };
+    const err = await h.park.run({ origin: 'https://dapp.example', tabId: 1, resolveTarget: async () => browser }, op).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProvingParkCancelled);
+    expect(h.preflighted).toEqual([]);
+    expect(h.prompts).toEqual([{ website: 'https://dapp.example', url: '', source: 'browser', detail: 'In-browser proving took too long', attempt: 1 }]);
+    expect(h.prompts[0].detail).not.toContain('/health');
   });
 });

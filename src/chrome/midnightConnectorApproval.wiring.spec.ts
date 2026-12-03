@@ -228,3 +228,47 @@ describe('balanceSealedTransaction: checked before prompting, shown in the balan
     expect(read('chrome/config.ts')).toContain("balanceSealedTransaction: 'midnight_balanceSealedTransaction',");
   });
 });
+
+// The behaviour is in midnightDappProving.spec.ts and midnightProvingPark.spec.ts;
+// these pin that the worker wires the browser prover into DApp proofs.
+describe('DApp proofs can use the browser prover', () => {
+  const bg = read('chrome/background.ts');
+  const fn = (name: string) => {
+    const start = bg.indexOf(`function ${name}(`);
+    expect(start, name).toBeGreaterThan(-1);
+    return bg.slice(start, bg.indexOf('\n}\n', start));
+  };
+
+  it('a refused origin loses its staged browser jobs as well as its uploads', () => {
+    const body = fn('requireMidnightProvingOrigin');
+    expect(body).toContain('midnightProvingUploads?.dropOrigin(origin);');
+    expect(body).toContain('void deleteDappJobsForOrigin(origin).catch(() => undefined);');
+  });
+
+  it('the getProvingProvider preflight is offered the browser', () => {
+    expect(handler(bg, 'getProvingProvider')).toContain('browser: { offered: dappBrowserProvingAvailability }');
+  });
+
+  it('every proof request gets the browser prover and the Gero Cloud health check', () => {
+    const body = fn('handleMidnightDappProving');
+    expect(body).toContain('browser: { offered: dappBrowserProvingAvailability, makeProvider: makeDappBrowserProvider }');
+    expect(body).toContain('checkHealth: checkDappProvingHealth');
+    // The preference is read when each attempt resolves, so a parked retry sees a change.
+    expect(body).toContain('get proofServer() { return midnightStore.proofServer; }');
+  });
+
+  it('the park retries a browser prover that timed out or stopped', () => {
+    expect(fn('loadMidnightProvingPark')).toContain('isUnreachable: (error) => midnightDappProving.isParkableDappProvingError(error, isProverNetworkError)');
+  });
+
+  it('a browser failure is reported to site activity as a proof failure', () => {
+    expect(fn('handleMidnightDappProving')).toContain("reason: error instanceof mod.DappProvingFailedError ? 'proof-server' : 'other',");
+  });
+
+  it('the panel prompt for a browser failure names the failure, never an empty URL', () => {
+    const panel = read('sidepanel/components/DAppOverlay.vue');
+    expect(panel).toContain("browser: 'midnight.connector.provingServerBodyBrowser',");
+    expect(panel).toContain('{ domain: makeTransferDomain, url: provingServerPayload.url, detail: provingServerPayload.detail }');
+    expect(panel).toContain("v-if=\"(provingServerPayload.attempt || 1) > 1 && provingServerPayload.source !== 'browser'\"");
+  });
+});

@@ -7576,6 +7576,7 @@ export default {
   'midnight.connector.parkedNotificationMessage': 'Abre el panel lateral de GeroWallet para revisar la solicitud.',
   'midnight.connector.provingServerBodyLocal': '{domain} le pidió a tu billetera que genere la prueba criptográfica de una transacción, pero tu generador local de pruebas en {url} no respondió.',
   'midnight.connector.provingServerBodyZkpaas': '{domain} le pidió a tu billetera que genere la prueba criptográfica de una transacción, pero Arkhia zkPaaS no respondió. Revisa la clave de API y el endpoint en la configuración de pruebas criptográficas.',
+  'midnight.connector.provingServerBodyBrowser': 'GeroWallet no pudo terminar esta prueba criptográfica en el navegador ({detail}). Inténtalo de nuevo o inicia un generador local de pruebas.',
   'midnight.connector.provingServerStillDown': 'Sigue sin haber respuesta de {url}.',
   'midnight.connector.provingServerHint': 'Inicia un generador local de pruebas o elige otra opción en la configuración de pruebas criptográficas y vuelve a intentarlo.',
   'midnight.connector.provingServerRetry': 'Reintentar',

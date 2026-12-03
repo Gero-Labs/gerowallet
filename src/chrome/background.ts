@@ -4,7 +4,10 @@ import './backgroundLocales';
 import '@/api/signedFetchInstall';
 import { validateMidnightConnectorTransfer, syncedMidnightShieldedBalances, transferOutputTotals } from '@/chains/midnight/midnightConnectorTransfer';
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
-import { acceptMidnightProverPort, runDeviceSelfTest } from '@/chains/midnight/midnightDeviceProver';
+import { acceptMidnightProverPort, makeDappBrowserProvingProvider, runDeviceSelfTest } from '@/chains/midnight/midnightDeviceProver';
+import { deleteDappJobsForOrigin } from '@/chains/midnight/midnightDappProvingStaging';
+import { dappBrowserProvingOffered, threadedProvingOffered } from '@/chains/midnight/midnightProvingFlags';
+import { midnightShieldedKeysHosted } from '@/chains/midnight/midnightZkKeys';
 // Static, not `await import()`: see scripts/check-bundle-tdz.mjs (the background is one iife).
 import {
   helperProofProcessor, helperStatus, removeHelperKeys, runHelperSelfTest, setHelperAccelerator,
@@ -8674,12 +8677,38 @@ function requireMidnightProvingOrigin(
   };
   const origin = request.origin;
   if (!origin || !WalletStore.isWhitelisted(origin)) {
-    if (origin) midnightProvingUploads?.dropOrigin(origin);
+    if (origin) {
+      midnightProvingUploads?.dropOrigin(origin);
+      // Browser jobs staged for the browser prover (midnightDappProvingStaging.ts) go too.
+      void deleteDappJobsForOrigin(origin).catch(() => undefined);
+    }
     return refuse('Not connected. Call connect() first');
   }
   const wallet = requireMidnightWallet();
   if (!wallet) return refuse('No Midnight wallet connected');
   return { wallet, origin };
+}
+
+/**
+ * What the browser prover offers a DApp's proofs: the flags from the private
+ * store's mirror and whether this build hosts the shielded key set. Every
+ * flag only narrows; off, DApp proofs route exactly as before.
+ */
+async function dappBrowserProvingAvailability(): Promise<midnightDappProving.DappBrowserProvingAvailability> {
+  const [offered, threadedOffered] = await Promise.all([dappBrowserProvingOffered(), threadedProvingOffered()]);
+  return { offered, threadedOffered, shieldedHosted: midnightShieldedKeysHosted() };
+}
+
+/** A new browser provider for one DApp request (midnightDappProving.ts never keeps one). */
+function makeDappBrowserProvider(origin: string, threaded: boolean) {
+  return makeDappBrowserProvingProvider({ origin, threaded, timeoutMs: midnightDappProving.DAPP_PROVING_TIMEOUT_MS });
+}
+
+/** Health of a server target, as the park's preflight asks it. */
+async function checkDappProvingHealth(target: { url: string; headers?: Record<string, string>; source: string }): Promise<boolean> {
+  // midnightLocalProver stays dynamic, see loadMidnightProvingPark.
+  const { checkProofServerHealth } = await import('@/chains/midnight/midnightLocalProver');
+  return checkProofServerHealth(target.url, { headers: target.headers, acceptNotFound: target.source === 'zkpaas' });
 }
 
 app.add(MIDNIGHT_METHOD.getProvingProvider, async (request, sendResponse) => {
@@ -8691,8 +8720,6 @@ app.add(MIDNIGHT_METHOD.getProvingProvider, async (request, sendResponse) => {
       loadMidnightDappProving(),
       import('@/stores/midnightStore'),
     ]);
-    // midnightLocalProver stays dynamic, see loadMidnightProvingPark.
-    const { checkProofServerHealth } = await import('@/chains/midnight/midnightLocalProver');
     const source = await mod.preflightDappProving({
       origin,
       network: wallet.network,
@@ -8700,7 +8727,8 @@ app.add(MIDNIGHT_METHOD.getProvingProvider, async (request, sendResponse) => {
       proofServer: midnightStore.proofServer,
       provingConsent: midnightStore.shieldedProvingConsent,
     }, {
-      checkHealth: (target) => checkProofServerHealth(target.url, { headers: target.headers, acceptNotFound: target.source === 'zkpaas' }),
+      checkHealth: checkDappProvingHealth,
+      browser: { offered: dappBrowserProvingAvailability },
     });
     debugLog('🌙 connector getProvingProvider', { origin, source });
     sendResponse({ id: request.id, data: undefined, target: TARGET, sender: SENDER.extension });
@@ -8736,7 +8764,8 @@ async function loadMidnightProvingPark() {
       preflight: (target) => checkProofServerHealth(target.url, { headers: target.headers, acceptNotFound: target.source === 'zkpaas' }),
       prompt: (ctx, payload) => parkMidnightRequest('midnight_provingServer', payload, ctx.tabId)
         .then((): 'retry' => 'retry', (): 'cancel' => 'cancel'),
-      isUnreachable: isProverNetworkError,
+      // A browser prover that timed out or stopped parks like a server that did not answer.
+      isUnreachable: (error) => midnightDappProving.isParkableDappProvingError(error, isProverNetworkError),
       now: Date.now,
     });
   }
@@ -8768,14 +8797,21 @@ async function handleMidnightDappProving(
     try {
       const reply = await mod[op](
         store,
-        { makeProvider: makeLocalProvingProvider, park, canPrompt: (tabId) => miniGeroPorts.has(tabId) },
+        {
+          makeProvider: makeLocalProvingProvider,
+          park,
+          canPrompt: (tabId) => miniGeroPorts.has(tabId),
+          browser: { offered: dappBrowserProvingAvailability, makeProvider: makeDappBrowserProvider },
+          checkHealth: checkDappProvingHealth,
+        },
         {
           origin,
           network: wallet.network,
           sdkNetworkId: midnightSdkNetworkId(wallet.network),
           // The payload codec follows the chain's ledger.
           ledger: await resolveMidnightLedger(wallet.network),
-          proofServer: midnightStore.proofServer,
+          // Read when each attempt resolves its target, so a parked retry follows a changed choice.
+          get proofServer() { return midnightStore.proofServer; },
           provingConsent: midnightStore.shieldedProvingConsent,
           tabId: request.send?.tab?.id,
         },

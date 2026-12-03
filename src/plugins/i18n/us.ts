@@ -7779,6 +7779,7 @@ export default {
   'midnight.connector.parkedNotificationMessage': 'Open the GeroWallet side panel to review the request.',
   'midnight.connector.provingServerBodyLocal': '{domain} asked your wallet to prove a transaction, but your local proof server at {url} did not answer.',
   'midnight.connector.provingServerBodyZkpaas': '{domain} asked your wallet to prove a transaction, but Arkhia zkPaaS did not answer. Check the API key and endpoint in the proof-server settings.',
+  'midnight.connector.provingServerBodyBrowser': 'GeroWallet could not finish this proof in the browser ({detail}). Try again, or start a local proof server.',
   'midnight.connector.provingServerStillDown': 'Still no answer from {url}.',
   'midnight.connector.provingServerHint': 'Start a local proof server or pick another option in the proof-server settings, then retry.',
   'midnight.connector.provingServerRetry': 'Retry',

@@ -302,6 +302,21 @@ describe('makeDappBrowserProvingProvider', () => {
     expect(closeDocument).toHaveBeenCalled();
   });
 
+  it('reads a prover that never starts as crashed, so the proof can be retried', async () => {
+    resetDeviceProverForTests();
+    vi.useFakeTimers();
+    const provider = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    provider.setKeyMaterial('counter/increment', material);
+    for (const keyLocation of ['midnight/dust/spend', 'counter/increment']) {
+      const settled = provider.prove(new Uint8Array([1]), keyLocation).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const error = await settled;
+      expect(error).toMatchObject({ kind: 'crashed', message: 'The Midnight prover did not start' });
+      expect(isRetryableDappBrowserError(error)).toBe(true);
+    }
+    expect(stageDappJob).not.toHaveBeenCalled();
+  });
+
   it('maps the worker code to the error kind and a stopped prover to crashed', async () => {
     const provider = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
     provider.setKeyMaterial('counter/increment', material);

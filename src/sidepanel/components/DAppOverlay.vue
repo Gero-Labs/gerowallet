@@ -1212,8 +1212,8 @@
         </div>
 
         <div class="sign-data-message">
-          <p class="grey--text text-caption mb-2">{{ $t(provingServerBodyKey, { domain: makeTransferDomain, url: provingServerPayload.url }) }}</p>
-          <p v-if="(provingServerPayload.attempt || 1) > 1" class="grey--text text-caption mb-2">{{ $t('midnight.connector.provingServerStillDown', { url: provingServerPayload.url }) }}</p>
+          <p class="grey--text text-caption mb-2">{{ $t(provingServerBodyKey, { domain: makeTransferDomain, url: provingServerPayload.url, detail: provingServerPayload.detail }) }}</p>
+          <p v-if="(provingServerPayload.attempt || 1) > 1 && provingServerPayload.source !== 'browser'" class="grey--text text-caption mb-2">{{ $t('midnight.connector.provingServerStillDown', { url: provingServerPayload.url }) }}</p>
           <p class="grey--text text-caption mb-2">{{ $t('midnight.connector.provingServerHint') }}</p>
           <v-btn variant="text" size="small" class="px-0" :color="primaryColor" @click="openProofServerSettings">
             {{ $t('midnight.proofServer.openSettings') }}
@@ -4275,8 +4275,8 @@ const provingServerBodyKey = computed(() => ({
   default: 'midnight.connector.provingServerBodyDefault',
   local: 'midnight.connector.provingServerBodyLocal',
   zkpaas: 'midnight.connector.provingServerBodyZkpaas',
-  // A browser proof is never parked for a proof server (Task 8 wires it); read as a missing local server.
-  browser: 'midnight.connector.provingServerBodyDefault',
+  // The browser prover timed out or stopped: no URL to name, only what failed.
+  browser: 'midnight.connector.provingServerBodyBrowser',
 }[provingServerPayload.value.source ?? 'default']));
 
 function retryMidnightProving() {

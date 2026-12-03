@@ -60,6 +60,7 @@ import {
 
 /** How long the offscreen document has to connect back after it is created. */
 const CONNECT_TIMEOUT_MS = 15_000;
+const PROVER_DID_NOT_START = 'The Midnight prover did not start';
 /** Close the offscreen document (and its heap) this long after the last proof. */
 const IDLE_CLOSE_MS = 60_000;
 /**
@@ -264,7 +265,7 @@ async function ensurePort(): Promise<chrome.runtime.Port> {
     await createProverDocument();
     port = await waitForPort(CONNECT_TIMEOUT_MS);
   }
-  if (!port) throw new DeviceProvingError('The Midnight prover did not start');
+  if (!port) throw new DeviceProvingError(PROVER_DID_NOT_START);
   return port;
 }
 
@@ -375,8 +376,14 @@ function send(request: DistributiveOmit<ProofRequest, 'id'>, lane: Lane): Promis
   });
 }
 
+/**
+ * A failure before the job reached a prover. A prover page that never
+ * connected is `crashed` (another attempt starts it again); anything else
+ * (no offscreen API, a staging failure) is `failed`.
+ */
 function asDappError(e: unknown): DappBrowserProvingError {
   if (e instanceof DappBrowserProvingError) return e;
+  if (e instanceof DeviceProvingError && e.message === PROVER_DID_NOT_START) return new DappBrowserProvingError('crashed', e.message);
   return new DappBrowserProvingError('failed', e instanceof DeviceProvingError ? e.message : 'In-browser proving is unavailable');
 }
 
