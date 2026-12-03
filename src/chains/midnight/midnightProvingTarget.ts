@@ -263,7 +263,28 @@ export interface DappProvingTarget {
    * falls back to the network's default proof-server URL, the same answer
    * `getConfiguration().proverServerUri` already advertises in that mode.
    */
-  source: 'local' | 'zkpaas' | 'default';
+  source: 'local' | 'zkpaas' | 'default' | 'browser';
+  /**
+   * Only on a `browser` target: whether the wallet may prove shielded work in
+   * the browser for this DApp (the `isMidnightShieldedDeviceProvingEnabled`
+   * decision, carried for the code that proves). `url` is empty: nothing is
+   * sent anywhere.
+   */
+  shieldedHosted?: boolean;
+}
+
+/**
+ * What the browser prover needs to know to take a DApp's proofs, passed by
+ * the caller (the worker reads the flags and probes the local server).
+ */
+export interface DappBrowserProvingOffer {
+  /** `isMidnightDappBrowserProvingEnabled`: without it routing is exactly as before. */
+  offered: boolean;
+  /** "In this browser" is offered (`isMidnightThreadedProvingEnabled`). */
+  threadedOffered: boolean;
+  /** The result of a health check of the local server; absent when none was made. */
+  localServerAnswers?: boolean;
+  shieldedHosted: boolean;
 }
 
 /**
@@ -290,7 +311,19 @@ export class DappProvingUnavailableError extends Error {
  * so it requires the user's recorded zkPaaS consent, the same consent the
  * wallet's own sends require; without it the request is refused.
  */
-export function resolveDappProvingTarget(network: string, ps: ProofServerPreference, consent: unknown): DappProvingTarget {
+export function resolveDappProvingTarget(
+  network: string,
+  ps: ProofServerPreference,
+  consent: unknown,
+  browser?: DappBrowserProvingOffer,
+): DappProvingTarget {
+  if (browser?.offered && canProveOnDevice(network)) {
+    // The user chose the browser under "This computer", or is on Gero Cloud
+    // (which cannot serve a DApp's per-circuit proofs) and no local server answers.
+    const chosen = ps.mode === 'local' && ps.localEngine === 'browser' && browser.threadedOffered;
+    const fallback = ps.mode === 'remote' && browser.localServerAnswers === false;
+    if (chosen || fallback) return { url: '', source: 'browser', shieldedHosted: browser.shieldedHosted };
+  }
   const target = resolveProvingTarget(network, ps);
   if (target.kind === 'server') {
     if (target.mode === 'zkpaas' && !hasMidnightProvingConsent(consent, 'zkpaas')) {
@@ -336,6 +369,10 @@ export function describeDappProvingFailure(target: DappProvingTarget, detail: st
   if (target.source === 'zkpaas') {
     return `Arkhia zkPaaS could not generate the proof (${detail}). Check the API key in GeroWallet's Midnight proof-server settings.`;
   }
+  if (target.source === 'browser') {
+    return `GeroWallet could not make the proof in this browser (${detail}). `
+      + "Start a local proof server, or pick a proof server in GeroWallet's Midnight settings.";
+  }
   const hint = target.source === 'default'
     ? 'Start a local Midnight proof server (docker `midnightntwrk/proof-server`) or pick a proof server in GeroWallet\'s Midnight settings.'
     : 'Make sure the proof server is running, or change it in GeroWallet\'s Midnight settings.';
@@ -352,6 +389,10 @@ export function describeDappProvingUnreachable(target: DappProvingTarget): strin
   if (target.source === 'zkpaas') {
     return 'Arkhia zkPaaS did not answer, so GeroWallet cannot generate proofs for this site. '
       + "Check the Arkhia API key and endpoint in GeroWallet's Midnight proof-server settings.";
+  }
+  if (target.source === 'browser') {
+    return 'GeroWallet could not start the prover in this browser, so it cannot generate proofs for this site. '
+      + "Start a local proof server, or pick a proof server in GeroWallet's Midnight proof-server settings.";
   }
   if (target.source === 'local') {
     return `GeroWallet's local proof server at ${target.url} did not answer. `

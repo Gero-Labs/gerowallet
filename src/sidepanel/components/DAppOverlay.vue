@@ -4266,7 +4266,7 @@ async function unlockMidnightPrivateBalancePrf() {
 interface ProvingServerPayload {
   website?: string;
   url?: string;
-  source?: 'default' | 'local' | 'zkpaas';
+  source?: 'default' | 'local' | 'zkpaas' | 'browser';
   detail?: string;
   attempt?: number;
 }
@@ -4275,6 +4275,8 @@ const provingServerBodyKey = computed(() => ({
   default: 'midnight.connector.provingServerBodyDefault',
   local: 'midnight.connector.provingServerBodyLocal',
   zkpaas: 'midnight.connector.provingServerBodyZkpaas',
+  // A browser proof is never parked for a proof server (Task 8 wires it); read as a missing local server.
+  browser: 'midnight.connector.provingServerBodyDefault',
 }[provingServerPayload.value.source ?? 'default']));
 
 function retryMidnightProving() {
