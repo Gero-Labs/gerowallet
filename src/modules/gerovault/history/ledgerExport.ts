@@ -224,8 +224,11 @@ function legsOf(r: ExportRow): { asset: string; amount: string }[] {
   return legs;
 }
 
-/** A row's notes in one cell: `author: text [reference]`, separated by ` | `. */
-const notesText = (r: ExportRow): string => (r.notes ?? []).map(n => `${n.author}: ${n.text}${n.reference ? ` [${n.reference}]` : ''}`).join(' | ');
+/**
+ * A row's notes in one cell, as JSON (`[{ author, text, reference? }]`): a note's own text can never
+ * read as another note or another author (review finding). Empty without notes.
+ */
+const notesText = (r: ExportRow): string => (r.notes?.length ? JSON.stringify(r.notes) : '');
 
 export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: ExportOptions): string {
   const lines: string[] = [csvLine(GERO_CSV_HEADER)];

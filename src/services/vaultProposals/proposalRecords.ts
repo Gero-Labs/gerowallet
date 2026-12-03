@@ -56,7 +56,17 @@ export interface StoredNote {
   readonly at: number;
   /** The signed frame, base64url. */
   readonly frame: string;
+  /**
+   * This device's own note that gero-sync has not taken yet (review finding: an answer lost on the
+   * way back must not make a second note): the sealed envelope, sent again under the same id until
+   * it is taken. Absent once sent, and on every note from another device.
+   */
+  readonly pending?: string;
 }
+
+/** Notes kept per vault, and per transaction: one owner device cannot fill every device's storage. */
+export const MAX_NOTES_PER_VAULT = 2000;
+export const MAX_NOTES_PER_TX = 50;
 
 /** Frames kept per proposal: one per frame a proposal can have that is not a chunk (PROTOCOL 4.5). */
 export const MAX_EVIDENCE_FRAMES = 1 + 64 + 64 + 8 + 8;
@@ -272,8 +282,10 @@ export interface ProposalRecords {
   /** The evidence of every proposal of a vault. */
   removeEvidence(vaultId: string): Promise<void>;
   notes(vaultId: string): Promise<StoredNote[]>;
-  /** Keeps a note once: a second note under the same id is ignored. */
-  addNote(note: StoredNote): Promise<void>;
+  /** Keeps a note once (a second note under the same id is ignored), within the caps. False when not kept. */
+  addNote(note: StoredNote): Promise<boolean>;
+  /** Marks this device's own note as taken by gero-sync. */
+  noteSent(vaultId: string, noteId: string): Promise<void>;
   removeNotes(vaultId: string): Promise<void>;
 }
 
@@ -318,8 +330,18 @@ export function createProposalRecords(kv: InviteKv): ProposalRecords {
     notes: async vaultId => (await kv.entries(`${NOTE_PREFIX}${vaultId}:`)).map(([, v]) => v as StoredNote),
     async addNote(note) {
       const key = `${NOTE_PREFIX}${id(note.vaultId, note.noteId)}`;
-      if (await kv.get(key)) return;
+      if (await kv.get(key)) return false;
+      const held = (await kv.entries(`${NOTE_PREFIX}${note.vaultId}:`)).map(([, v]) => v as StoredNote);
+      if (held.length >= MAX_NOTES_PER_VAULT || held.filter(n => n.txId === note.txId).length >= MAX_NOTES_PER_TX) return false;
       await kv.set(key, note);
+      return true;
+    },
+    async noteSent(vaultId, noteId) {
+      const key = `${NOTE_PREFIX}${id(vaultId, noteId)}`;
+      const note = await kv.get<StoredNote>(key);
+      if (!note?.pending) return;
+      const { pending: _pending, ...sent } = note;
+      await kv.set(key, sent);
     },
     async removeNotes(vaultId) {
       for (const [key] of await kv.entries(`${NOTE_PREFIX}${vaultId}:`)) await kv.remove(key);

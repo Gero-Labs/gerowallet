@@ -187,8 +187,10 @@ plaintext    = the bundle file bytes exactly as the spend-by-file path writes th
   carries it (`BAD_FRAME`): every client must read it before GV-07 freezes the format.
 - `ref` (GV-114, added 3 Dec 2026; absent when there is none, so a head without it is the same
   bytes as before): the proposer's reference, an invoice or order number. 1 to 64 UTF-16 code
-  units, no control character (C0, C1), no bidi control (U+200E, U+200F, U+202A to U+202E, U+2066 to
-  U+2069), no space at either end; otherwise `BAD_FRAME`. A claim, shown as the proposer's text. A
+  units; no code point of Unicode general category Cc, Cf, Cs, Co, Zl or Zp (controls, format
+  characters such as zero-width and bidi controls, lone surrogates, private use, line and paragraph
+  separators); the first and the last code point not of category Z. Otherwise `BAD_FRAME` (vectors:
+  `reference.refusedHeads`). Unassigned code points are not named, as they differ by Unicode version. A claim, shown as the proposer's text. A
   receiver written before this field refuses a head that carries it (`BAD_FRAME`).
 - **One freeze per `proposalId`.** A second, different freeze for the same id: both are refused
   and the proposal shows `CONFLICT`.
@@ -332,18 +334,23 @@ id) and never changes a request's memo.
 
 ```
 body = { wraps: [Wrap…], recipientSetHash: bstr 32, part: Sealed }     ; wraps and hash as in 4.2
-NotePayload = { txId: bstr 32, text: tstr (1 .. 280 UTF-16 code units, not only spaces), ? ref: tstr }
+NotePayload = { txId: bstr 32, text: tstr (1 .. 280 UTF-16 code units, at least one code point
+                not of category Z or Cc), ? ref: tstr }
 ```
 
-- A fresh content key `K` is wrapped to exactly `keyWrapRecipients(manifest)` (the owners' devices,
-  the sender's included; never a proposer or a viewer), and `part` is the NotePayload sealed under
+- A fresh content key `K` is wrapped to exactly `keyWrapRecipients(manifest)` (the devices of the
+  vault's key holders, owners and backup holders, the sender's included; never a proposer or a viewer), and `part` is the NotePayload sealed under
   it with `aad("note", 0)`. `ref` follows the rules of 4.2. At most 2,048 bytes of payload.
 - **Receiver checks:** sender `bound` as an owner (a proposer or viewer: `NOT_BOUND`); wraps and
   `recipientSetHash` as in 4.2 (`SUBSET_MISMATCH`); its own wrap opens `K` and the part opens
   (`DECRYPT_FAILED`); the payload reads, canonically (`BAD_FRAME`). The first note under an id counts.
 - It travels under the item kind `announce` (5.4): gero-sync never reads the frame and takes one item
   of that kind per id. The receiver reads the type from the signed frame; an item of kind `announce`
-  may carry an `announce` or a `note`.
+  may carry an `announce` or a `note`, and an item of any other kind carrying a `note` is `BAD_FRAME`.
+- The sender keeps its note as pending until gero-sync took it, and sends the same sealed item again
+  under the same id with the next pull; `limit_exceeded` for that id means it was taken (an answer lost).
+- A device keeps at most 2,000 notes per vault and 50 per transaction. A device that receives a
+  co-owner's note pushes it as a quiet line that opens the vault's History.
 - A client written before this section refuses the frame type (`BAD_FRAME`, detail `type`).
 
 ## 5. gero-sync API

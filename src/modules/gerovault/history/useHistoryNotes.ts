@@ -3,7 +3,7 @@
  * read from the background (no room is needed to read them) and read again with the history, on a
  * vault push, and after this owner adds one.
  */
-import { shallowRef, watch, type Ref, type ShallowRef } from 'vue';
+import { ref, shallowRef, watch, type Ref, type ShallowRef } from 'vue';
 import { useProposalClient, type NoteView } from '@/modules/gerovault/proposals/proposalClient';
 import { useProposalPush } from '@/modules/gerovault/proposals/useVaultProposals';
 
@@ -18,9 +18,11 @@ export function useHistoryNotes(
   walletId: Ref<number | undefined>,
   vaultId: Ref<string | undefined>,
   mark: Ref<unknown>,
-): { readonly notesByTx: ShallowRef<ReadonlyMap<string, readonly NoteView[]>>; readonly reload: () => Promise<void> } {
+): { readonly notesByTx: ShallowRef<ReadonlyMap<string, readonly NoteView[]>>; readonly canAdd: Ref<boolean>; readonly reload: () => Promise<void> } {
   const client = useProposalClient();
   const notesByTx = shallowRef<ReadonlyMap<string, readonly NoteView[]>>(new Map());
+  /** This device can post this wallet's note to the vault's room (review finding: offered only where the worker sends it). */
+  const canAdd = ref(false);
   let generation = 0;
 
   async function reload(): Promise<void> {
@@ -29,11 +31,14 @@ export function useHistoryNotes(
     const mine = ++generation;
     if (wallet === undefined || !vault) {
       notesByTx.value = new Map();
+      canAdd.value = false;
       return;
     }
     try {
-      const { notes } = await client.notes(wallet, vault);
-      if (mine === generation) notesByTx.value = notesByTxOf(notes);
+      const [{ notes }, listing] = await Promise.all([client.notes(wallet, vault), client.list(wallet, vault)]);
+      if (mine !== generation) return;
+      notesByTx.value = notesByTxOf(notes);
+      canAdd.value = listing.room.available && listing.room.canPost === true && listing.room.proposerDevice !== true;
     } catch {
       // What was read before stays.
     }
@@ -41,5 +46,5 @@ export function useHistoryNotes(
 
   watch([walletId, vaultId, mark], () => { void reload(); }, { immediate: true });
   useProposalPush(() => { void reload(); });
-  return { notesByTx, reload };
+  return { notesByTx, canAdd, reload };
 }

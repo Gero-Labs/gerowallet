@@ -88,7 +88,7 @@
     :proposals="view.proposalsByTx.value"
     :notes="view.notesByTx.value"
     :wallet-id="walletId"
-    :can-add-note="record.status === 'accepted' && facts?.self?.role === 'owner'"
+    :can-add-note="view.canAddNote.value"
     :names="historyNames"
     :owner-name="ownerName"
     :owner-count="facts?.participants.length ?? 0"

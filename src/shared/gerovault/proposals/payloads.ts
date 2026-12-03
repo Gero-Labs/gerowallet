@@ -62,12 +62,26 @@ export interface ProposalHead {
 }
 
 /**
- * A reference as a head or a note carries it (GV-114): 1 to 64 UTF-16 code units, no control or bidi
- * control characters, no space at either end.
+ * Code points a reference never holds (PROTOCOL 4.2), by Unicode general category so every client
+ * applies the same rule: controls (Cc), format characters (Cf: zero-width, bidi controls, BOM), lone
+ * surrogates (Cs), private use (Co), and line and paragraph separators (Zl, Zp). Unassigned code
+ * points are not named, as they differ between Unicode versions.
+ */
+const NOT_IN_A_REFERENCE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u;
+/** A separator (category Z) at either end. */
+const SPACE_AT_AN_END = /^\p{Z}|\p{Z}$/u;
+
+/**
+ * A reference as a head or a note carries it (GV-114): 1 to 64 UTF-16 code units, none of
+ * `NOT_IN_A_REFERENCE`, and no separator at either end.
  */
 export function isReference(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= MAX_REFERENCE_CHARS && value.trim() === value
-    && !/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(value);
+  return typeof value === 'string' && value.length >= 1 && value.length <= MAX_REFERENCE_CHARS && !NOT_IN_A_REFERENCE.test(value) && !SPACE_AT_AN_END.test(value);
+}
+
+/** A note's text (PROTOCOL 4.9): 1 to 280 UTF-16 code units with at least one code point that is not a separator (Z) or a control (Cc). */
+export function isNoteText(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 1 && value.length <= MAX_MEMO_CHARS && /[^\p{Z}\p{Cc}]/u.test(value);
 }
 
 /** One payment typed as an ADA Handle: the output index it paid and the handle, lowercase with its `$`. */
@@ -254,7 +268,7 @@ export interface NotePayload {
 /** Throws `TypeError` for a note this client would not write. */
 export function encodeNote(note: NotePayload): Uint8Array {
   if (!HEX32.test(note.txId)) throw new TypeError('A note names a transaction id');
-  if (typeof note.text !== 'string' || note.text.trim() === '' || note.text.length > MAX_MEMO_CHARS) throw new TypeError(`A note is 1 to ${MAX_MEMO_CHARS} characters`);
+  if (!isNoteText(note.text)) throw new TypeError(`A note is 1 to ${MAX_MEMO_CHARS} characters, not only spaces`);
   if (note.ref !== undefined && !isReference(note.ref)) throw new TypeError(`A reference is 1 to ${MAX_REFERENCE_CHARS} characters of text`);
   const bytes = encodeCanonicalCbor({ txId: hexToBytes(note.txId) as Uint8Array, text: note.text, ...(note.ref !== undefined ? { ref: note.ref } : {}) });
   if (bytes.length > MAX_NOTE_BYTES) throw new TypeError('The note is too large');
@@ -267,7 +281,7 @@ export function decodeNote(bytes: Uint8Array): NotePayload {
     const f = new Fields(decodeStrict(b, MAX_NOTE_BYTES).value, ['txId', 'text'], ['ref'], 'note');
     const ref = f.has('ref') ? f.text('ref') : undefined;
     const note: NotePayload = { txId: bytesToHex(f.bytes('txId', HASH_BYTES)), text: f.text('text'), ...(ref !== undefined ? { ref } : {}) };
-    if (note.text.trim() === '' || note.text.length > MAX_MEMO_CHARS) refuseProposal('BAD_FRAME', 'note.text');
+    if (!isNoteText(note.text)) refuseProposal('BAD_FRAME', 'note.text');
     if (ref !== undefined && !isReference(ref)) refuseProposal('BAD_FRAME', 'note.ref');
     canonical(b, encodeNote(note));
     return Object.freeze(note);

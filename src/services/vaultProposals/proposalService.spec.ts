@@ -41,7 +41,7 @@ import { MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPOSAL_RETENTION_MS, Proposa
 import { historyProposalsOf } from '@/modules/gerovault/history/useHistoryProposals';
 import { notesByTxOf } from '@/modules/gerovault/history/useHistoryNotes';
 import { historyRow } from '@/modules/gerovault/history/historyDisplay';
-import { exportRows, geroCsv, geroJson, GERO_CSV_HEADER } from '@/modules/gerovault/history/ledgerExport';
+import { csvCell, exportRows, geroCsv, geroJson, koinlyCsv, GERO_CSV_HEADER } from '@/modules/gerovault/history/ledgerExport';
 import { filterRows, proposalRow } from '@/modules/gerovault/proposals/proposalModel';
 import { rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
@@ -1594,17 +1594,17 @@ describe('references and notes (GV-114)', () => {
   it('lets an owner note a deposit; the co-owner\u2019s device shows it with its author, and the export carries it', async () => {
     const [adam, dana] = await devices(two);
     const note = await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7' });
-    expect(note).toMatchObject({ txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7', credential: two.people[0].credential, mine: true });
+    expect(note).toMatchObject({ txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7', credential: two.people[0].credential, mine: true, proof: 'signed' });
+    expect(note).not.toHaveProperty('pending');
     await dana.service.sync(ids(dana, two));
     const { notes } = await dana.service.notes(ids(dana, two));
-    expect(notes).toEqual([expect.objectContaining({ txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7', credential: two.people[0].credential, deviceId: two.devices[0].binding.deviceId, mine: false })]);
+    expect(notes).toEqual([expect.objectContaining({ txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7', credential: two.people[0].credential, deviceId: two.devices[0].binding.deviceId, mine: false, proof: 'signed' })]);
     const byTx = notesByTxOf(notes);
     const rows = exportRows([{ txHash: DEPOSIT, blockHeight: 1, blockTime: 1 }], new Map(), new Map(), 2, { memos: true, approvers: false }, names, undefined, byTx);
     expect(rows[0].notes).toEqual([{ author: 'Adam', text: '=Client refund', reference: 'RMA-7' }]);
-    // A note is the owners' text: escaped against formulas, and absent unless memos are asked for.
-    const cell = geroCsv(rows, two.id, { memos: true, approvers: false }).split('\r\n')[1].split(',')[GERO_CSV_HEADER.indexOf('notes')];
-    expect(cell.startsWith("'") || cell.startsWith('"')).toBe(false);
-    expect(geroCsv(rows, two.id, { memos: true, approvers: false })).toContain('Adam: =Client refund [RMA-7]');
+    // The notes cell is JSON: a note's text can never read as another note or author.
+    const csv = geroCsv(rows, two.id, { memos: true, approvers: false });
+    expect(csv).toContain(csvCell(JSON.stringify([{ author: 'Adam', text: '=Client refund', reference: 'RMA-7' }])));
     expect(exportRows([{ txHash: DEPOSIT, blockHeight: 1, blockTime: 1 }], new Map(), new Map(), 2, { memos: false, approvers: false }, names, undefined, byTx)[0]).not.toHaveProperty('notes');
     // gero-sync learns nothing of it: not the text, the reference or the transaction.
     const sent = JSON.stringify(rooms.calls);
@@ -1625,12 +1625,54 @@ describe('references and notes (GV-114)', () => {
     expect(await code(bookkeeper.service.addNote({ walletId: bookkeeper.walletId, vaultId: prop.id, txId: DEPOSIT, text: 'x' }))).toBe('PROPOSER_DEVICE');
   });
 
-  it('keeps nothing when the room does not take the note, and drops notes with the vault unless kept', async () => {
-    const [adam] = await devices(two);
+  it('says in a push that a co-owner commented, and opens the vault\u2019s History', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'Refund' });
+    const push = rooms.pushes[rooms.pushes.length - 1];
+    expect(push).toMatchObject({ to: dana.name });
+    expect(await dana.service.forPush(push.roomId, push.seq)).toMatchObject({ kind: 'note', vaultId: two.id, who: 'Adam', needsMe: false });
+  });
+
+  it('refuses a note sent under another item kind, and keeps the first note under an id', async () => {
+    const [adam, dana] = await devices(two);
+    await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'First' });
+    const item = rooms.rooms.get(roomIdOf(two))?.items.find(i => i.kind === 'announce') as { proposalId: string; frame: string };
+    // The same sealed note relabelled as a signature: the kind beside it disagrees with the frame.
+    rooms.inject(roomIdOf(two), { proposalId: item.proposalId, kind: 'sign', frame: item.frame });
+    // And repeated as it was: the first under the id counts once.
+    rooms.inject(roomIdOf(two), { proposalId: item.proposalId, kind: 'announce', frame: item.frame });
+    await dana.service.sync(ids(dana, two));
+    expect((await dana.service.notes(ids(dana, two))).notes.map(n => n.text)).toEqual(['First']);
+    expect(dana.logs.some(l => l.includes('BAD_FRAME') && l.includes('item'))).toBe(true);
+  });
+
+  it('escapes a reference and a memo that start like a formula, in Gero CSV and in Koinly', async () => {
+    const byTx = new Map([[DEPOSIT, { proposalId: 'p', memo: '+SUM(1)', signed: [], reference: '=CMD()' }]]);
+    const history = [{ txHash: DEPOSIT, blockHeight: 1, blockTime: 1 }];
+    const rows = exportRows(history, new Map([[DEPOSIT, { txHash: DEPOSIT, kind: 'received' as const, amount: { lovelace: 1n, tokens: [] }, more: 0, fee: 0n, feeFromVault: false, inputs: [], outputs: [], left: { lovelace: 0n, tokens: [] }, arrived: { lovelace: 1n, tokens: [] } }]]), byTx, 2, { memos: true, approvers: false }, names);
+    const cells = geroCsv(rows, two.id, { memos: true, approvers: false }).split('\r\n')[1].split(',');
+    expect(cells[GERO_CSV_HEADER.indexOf('order_id')]).toBe("'=CMD()");
+    expect(cells[GERO_CSV_HEADER.indexOf('memo')]).toBe("'+SUM(1)");
+    expect(koinlyCsv(rows, { memos: true }, () => '').split('\r\n')[1]).toContain("'+SUM(1) · =CMD()");
+  });
+
+  it('keeps a note the room did not take as pending, sends it once with the next pull, and drops notes with the vault unless kept', async () => {
+    const [adam, dana] = await devices(two);
     rooms.fault = (_device, method) => (method === 'POST' ? new FakeRoomsError(503, 'unavailable') : undefined);
-    expect(await code(adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'Lost' }))).toBe('UNSENT');
+    expect(await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'Later' })).toMatchObject({ pending: true });
     rooms.fault = undefined;
-    expect((await adam.service.notes(ids(adam, two))).notes).toEqual([]);
+    await adam.service.sync(ids(adam, two));
+    expect((await adam.service.notes(ids(adam, two))).notes[0]).not.toHaveProperty('pending');
+    await dana.service.sync(ids(dana, two));
+    expect((await dana.service.notes(ids(dana, two))).notes.map(n => n.text)).toEqual(['Later']);
+    // Its answer lost: gero-sync took it, and the next send of the same id is refused. One note, not two.
+    const stored = [...adam.kv.map.entries()].find(([k]) => k.startsWith(NOTE_PREFIX)) as [string, Record<string, unknown>];
+    const posted = rooms.rooms.get(roomIdOf(two))?.items.filter(i => i.kind === 'announce').length;
+    adam.kv.map.set(stored[0], { ...stored[1], pending: rooms.rooms.get(roomIdOf(two))?.items.find(i => i.kind === 'announce')?.frame });
+    await adam.service.sync(ids(adam, two));
+    expect(rooms.rooms.get(roomIdOf(two))?.items.filter(i => i.kind === 'announce').length).toBe(posted);
+    expect((await adam.service.notes(ids(adam, two))).notes[0]).not.toHaveProperty('pending');
     await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'Kept' });
     await adam.service.leave(ids(adam, two));
     expect([...adam.kv.map.keys()].filter(k => k.startsWith(NOTE_PREFIX))).toEqual([]);

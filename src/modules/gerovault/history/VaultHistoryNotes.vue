@@ -5,9 +5,12 @@
     <ul v-if="notes.length > 0" class="vault-notes__list">
       <li v-for="note in notes" :key="note.noteId" class="t-body-sm vault-notes__note" data-test="vault-history-note">
         <span class="vault-notes__text">{{ displayLabel(note.text) }}</span>
-        <small class="vault-notes__meta">
+        <small class="vault-notes__meta" data-test="vault-history-note-meta">
           {{ $t('gerovault.notes.by', { name: ownerName(note.credential) }) }}
           <template v-if="note.reference"> · {{ $t('gerovault.notes.reference', { reference: displayLabel(note.reference) }) }}</template>
+          <template v-if="note.pending"> · {{ $t('gerovault.notes.pending') }}</template>
+          <!-- Its kept frame does not check out against the manifest now: never shown as the author's word. -->
+          <template v-if="note.proof !== 'signed'"> · {{ $t(`gerovault.activity.proof.${note.proof}`) }}</template>
         </small>
       </li>
     </ul>
@@ -62,7 +65,7 @@ import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS, MAX_REFERENCE_CHARS } from '@/shared/gerovault/proposals/constants';
-import { isReference } from '@/shared/gerovault/proposals/payloads';
+import { isNoteText, isReference } from '@/shared/gerovault/proposals/payloads';
 import { useProposalClient, type NoteView } from '@/modules/gerovault/proposals/proposalClient';
 
 defineOptions({ name: 'VaultHistoryNotes' });
@@ -87,7 +90,10 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 
 const referenceError = computed(() => (reference.value.trim() === '' || isReference(reference.value.trim()) ? '' : t('gerovault.proposals.send.referenceInvalid')));
-const canSave = computed(() => !busy.value && text.value.trim() !== '' && text.value.length <= MAX_MEMO_CHARS && !referenceError.value);
+const canSave = computed(() => !busy.value && isNoteText(text.value.trim()) && !referenceError.value);
+
+/** What a refusal means here: no room for this wallet on this device, a full vault, or anything else. */
+const ERROR_KEYS: Readonly<Record<string, string>> = { NO_ROOM: 'gerovault.notes.noRoom', NOT_OWN_DEVICE: 'gerovault.notes.noRoom', PROPOSER_DEVICE: 'gerovault.notes.noRoom' };
 
 async function save(): Promise<void> {
   if (!canSave.value || props.walletId === undefined) return;
@@ -98,8 +104,9 @@ async function save(): Promise<void> {
     cancel();
     emit('added');
   } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    problem.value = t(code === 'UNSENT' ? 'gerovault.notes.unsent' : 'gerovault.notes.failed');
+    const code = String((error as { code?: unknown } | null)?.code ?? '');
+    const field = (error as { details?: { field?: unknown } } | null)?.details?.field;
+    problem.value = t(field === 'notes_full' ? 'gerovault.notes.full' : ERROR_KEYS[code] ?? 'gerovault.notes.failed');
   } finally {
     busy.value = false;
   }

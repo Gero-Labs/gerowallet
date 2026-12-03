@@ -37,6 +37,8 @@ export interface VaultView {
   /** The owners' notes on the vault's transactions (GV-114), by transaction id. */
   readonly notesByTx: ShallowRef<ReadonlyMap<string, readonly NoteView[]>>;
   readonly reloadNotes: () => Promise<void>;
+  /** This device can post this wallet's note to the vault's room. */
+  readonly canAddNote: Ref<boolean>;
   readonly reload: () => Promise<void>;
   /** Takes a record the store just returned (after accept or update). */
   readonly replace: (next: VaultRecord) => void;
@@ -61,7 +63,7 @@ export function provideVaultView(vaultId: Ref<string>): VaultView {
   const ledger = useVaultLedger(chain.history, chain.reader, ledgerContext);
   const acceptedVaultId = computed(() => (record.value?.status === 'accepted' ? record.value.vaultId : undefined));
   const proposalsByTx = useHistoryProposals(walletId, acceptedVaultId, chain.history);
-  const { notesByTx, reload: reloadNotes } = useHistoryNotes(walletId, acceptedVaultId, chain.history);
+  const { notesByTx, canAdd: canAddNote, reload: reloadNotes } = useHistoryNotes(walletId, acceptedVaultId, chain.history);
   const verifier = useFundingVerifier();
   const linkingOf = useVaultLinking();
   const funding = ref<FundingState | undefined>(undefined);
@@ -79,7 +81,7 @@ export function provideVaultView(vaultId: Ref<string>): VaultView {
     linking.value = devices;
   }, { immediate: true });
 
-  const view: VaultView = { vaultId, walletId, state, record, facts, checks, funding, linking, chain, ledger, proposalsByTx, notesByTx, reloadNotes, reload, replace };
+  const view: VaultView = { vaultId, walletId, state, record, facts, checks, funding, linking, chain, ledger, proposalsByTx, notesByTx, reloadNotes, canAddNote, reload, replace };
   provide(GEROVAULT_VAULT_VIEW, view);
   return view;
 }

@@ -53,10 +53,12 @@ import {
   openNote,
   noteFrameOf,
   isReference,
+  isNoteText,
   proposerBinding,
   ACTIVITY_FORMAT,
   FRAME_OF_KIND,
   checkEvidence,
+  checkNoteEvidence,
   knownDevices,
   type ActivityExport,
   type ActivityKind,
@@ -312,6 +314,10 @@ export interface NoteView {
   readonly at: number;
   /** Written on this device. */
   readonly mine: boolean;
+  /** Its kept frame checked against the manifest now: only `signed` is shown as the author's. */
+  readonly proof: 'signed' | 'removed_device' | 'invalid';
+  /** This device's own note that gero-sync has not taken yet: it goes with the next pull. */
+  readonly pending?: true;
 }
 
 /** What removing a vault from a wallet did (`ProposalService.leave`, GV-90). */
@@ -325,7 +331,7 @@ export interface LeaveResult {
 /** What a `vault_proposal` push pointed at, once the room was pulled and opened. */
 export interface ProposalPushLookup {
   /** `drepKey`: a co-owner shared their DRep key (no proposal: `proposalId` is empty). */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'note';
   /** This owner switched this kind of event off for this vault (GV-35): shown quietly, as a generic line. */
   readonly muted?: boolean;
   /** `who` is a proposer device's label (GV-111), not an owner's: the line says its role. */
@@ -373,9 +379,9 @@ export interface ProposalService {
   /** The notes on the vault's transactions (GV-114), oldest first. No room is needed to read them. */
   notes(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly notes: readonly NoteView[] }>;
   /**
-   * Puts this owner's note on a vault transaction, a deposit included (GV-114): sealed to the owners'
-   * devices and posted to the room. Never changes a request's memo. `UNSENT` when gero-sync did not
-   * take it: nothing is kept then.
+   * Puts this owner's note on a vault transaction, a deposit included (GV-114): sealed to the devices
+   * of the vault's key holders and posted to the room. Never changes a request's memo. Kept at once:
+   * when gero-sync does not take it now, it is `pending` and goes with the next pull, under its own id.
    */
   addNote(input: { walletId?: unknown; vaultId?: unknown; txId?: unknown; text?: unknown; reference?: unknown }): Promise<NoteView>;
   /** Joins and pulls every room of this device, leaves the rooms of vaults it no longer holds. Never throws. */
@@ -928,15 +934,33 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
    * belongs to no proposal and keeps its frame as its evidence. A note under an id already held is
    * ignored, so a repeat or a second note under the same id changes nothing.
    */
-  async function noted(t: Target, frame: FrameOf<'note'>, encoded: string): Promise<Outcome> {
+  async function noted(t: Target, frame: FrameOf<'note'>, encoded: string, events: RoomEvent[]): Promise<Outcome> {
+    // A proposer device gets no wrap for a note: it is not for it (review finding: no refusal logged per note).
+    if (t.binding.role === 'proposer') return { code: 'dropped', detail: 'not_for_proposer' };
     const sender = await checkSender(frame, t.ctx);
     if (sender.role !== 'owner' || !sender.credential) return { code: 'NOT_BOUND', detail: 'note_not_owner' };
     const note = openNote(frame, t.ctx, t.own);
-    await records.addNote({
+    const kept = await records.addNote({
       vaultId: t.room.vaultId, noteId: bytesToHex(frame.proposalId), txId: note.txId, text: note.text, ...(note.ref !== undefined ? { ref: note.ref } : {}),
       credential: sender.credential, deviceId: sender.deviceId, at: now(), frame: encoded,
     });
-    return { code: 'ok' };
+    // A push says a co-owner added a note (review finding: it fell back to the generic request line).
+    if (kept && sender.credential !== t.binding.credential) events.push({ proposalId: bytesToHex(frame.proposalId), type: 'note', credential: sender.credential });
+    return kept ? { code: 'ok' } : { code: 'dropped', detail: 'note_kept' };
+  }
+
+  /** Sends this device's own notes gero-sync has not taken (a lost answer, a room that was away). Never twice under two ids. */
+  async function flushNotes(t: Target): Promise<void> {
+    for (const note of await records.notes(t.room.vaultId)) {
+      if (!note.pending) continue;
+      try {
+        await deps.api.post(t.room.roomId, { proposalId: note.noteId, kind: 'announce', frame: note.pending });
+      } catch (error) {
+        // gero-sync took it before (its answer was lost): one announce item per id, so a repeat is refused.
+        if (!(error instanceof ProposalApiError && (error.code === 'limit_exceeded' || error.code === 'freeze_exists'))) throw error;
+      }
+      await records.noteSent(note.vaultId, note.noteId);
+    }
   }
 
   async function applyItem(t: Target, item: RoomItem, events: RoomEvent[]): Promise<Outcome> {
@@ -954,7 +978,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const kindMatches = frame.type === item.kind || (frame.type === 'note' && item.kind === 'announce');
     if (bytesToHex(frame.proposalId) !== item.proposalId || !kindMatches) return { code: 'BAD_FRAME', detail: 'item' };
     if (frame.type === 'announce') return announced(t, frame, events).catch(refusalOf);
-    if (frame.type === 'note') return noted(t, frame, toBase64Url(opened.value)).catch(refusalOf);
+    if (frame.type === 'note') return noted(t, frame, toBase64Url(opened.value), events).catch(refusalOf);
     const p = draftOf((await records.proposal(t.room.vaultId, item.proposalId)) ?? blank(t.room.vaultId, item.proposalId));
     const before = JSON.stringify(p);
     // Held frames keep the frame itself (opened), as the drain reads them.
@@ -990,6 +1014,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   /** Posts what this device still owes the room, in order. Stops at the first frame gero-sync cannot take now. */
   async function flush(t: Target): Promise<void> {
+    await flushNotes(t);
     for (const stored of await records.proposals(t.room.vaultId)) {
       if (stored.outbox.length === 0) continue;
       const p = draftOf(stored);
@@ -1545,17 +1570,27 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // ---------------------------------------------------------------------------------------------
   // Notes on transactions (GV-114)
 
-  const noteView = (n: StoredNote, ownDevice: string | undefined): NoteView => ({
-    noteId: n.noteId, txId: n.txId, text: n.text, ...(n.ref !== undefined ? { reference: n.ref } : {}),
-    credential: n.credential, deviceId: n.deviceId, at: n.at, mine: n.deviceId === ownDevice,
-  });
+  /** A note as pages read it: whether its kept frame still checks out against the manifest (review finding), and whether it still waits to be sent. */
+  async function noteView(n: StoredNote, ownDevice: string | undefined, devices: readonly KnownDevice[], network: string): Promise<NoteView> {
+    const bytes = fromBase64Url(n.frame);
+    const verdict = bytes ? await checkNoteEvidence(bytes, devices, { vaultId: n.vaultId, network, noteId: n.noteId, deviceId: n.deviceId, credential: n.credential }) : 'not_a_frame';
+    return {
+      noteId: n.noteId, txId: n.txId, text: n.text, ...(n.ref !== undefined ? { reference: n.ref } : {}),
+      credential: n.credential, deviceId: n.deviceId, at: n.at, mine: n.deviceId === ownDevice,
+      proof: verdict === 'ok' ? 'signed' : verdict === 'unknown_device' ? 'removed_device' : 'invalid',
+      ...(n.pending ? { pending: true } : {}),
+    };
+  }
 
   async function notes(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly notes: readonly NoteView[] }> {
     const v = await logVault(input);
     const key = await deps.device.vaultKey();
     const own = key ? deviceStanding(v.manifest, bytesToHex(key.publicKey)) : undefined;
     const ownDevice = own?.status === 'bound' ? own.binding.deviceId : undefined;
-    return { notes: (await records.notes(v.vaultId)).sort((a, b) => a.at - b.at).map(n => noteView(n, ownDevice)) };
+    const devices = knownDevices(v.manifest);
+    const out: NoteView[] = [];
+    for (const n of (await records.notes(v.vaultId)).sort((a, b) => a.at - b.at)) out.push(await noteView(n, ownDevice, devices, v.network));
+    return { notes: out };
   }
 
   async function addNote(input: { walletId?: unknown; vaultId?: unknown; txId?: unknown; text?: unknown; reference?: unknown }): Promise<NoteView> {
@@ -1563,7 +1598,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     noProposer(t);
     if (!t.canPost) return fail('NOT_OWN_DEVICE');
     if (typeof input.txId !== 'string' || !HEX32.test(input.txId)) return fail('INVALID_INPUT', { field: 'txId' });
-    if (typeof input.text !== 'string' || input.text.trim() === '' || input.text.length > MAX_MEMO_CHARS) return fail('INVALID_INPUT', { field: 'text' });
+    if (!isNoteText(input.text)) return fail('INVALID_INPUT', { field: 'text' });
     const rawReference = input.reference === '' ? undefined : input.reference;
     if (rawReference !== undefined && !isReference(rawReference)) return fail('INVALID_INPUT', { field: 'reference' });
     const reference = rawReference as string | undefined;
@@ -1571,17 +1606,21 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const payload = { txId: input.txId, text: input.text, ...(reference !== undefined ? { ref: reference } : {}) };
     const frame = signed(t, noteFrameOf(originOf(t, noteId), wrapRecipientsOf(t.manifest), payload, deps.random(32), deps.random));
     const sealed = sealEnvelope(encodeFrame(frame), t.envelopeKey, t.room.roomId, deps.random(SEAL_NONCE_BYTES));
+    // Kept first, as pending: a send that fails, or whose answer is lost, goes again under the same id
+    // with the next pull (review finding), and never becomes a second note.
+    const note: StoredNote = {
+      vaultId: t.room.vaultId, noteId, txId: input.txId, text: input.text, ...(reference !== undefined ? { ref: reference } : {}),
+      credential: t.binding.credential as string, deviceId: t.binding.deviceId, at: now(), frame: toBase64Url(encodeFrame(frame)), pending: toBase64Url(sealed),
+    };
+    if (!(await records.addNote(note))) return fail('INVALID_INPUT', { field: 'notes_full' });
     try {
       await join(t);
-      // Under the kind `announce`: gero-sync takes one per id, and never reads the frame (PROTOCOL 5.4).
-      await deps.api.post(t.room.roomId, { proposalId: noteId, kind: 'announce', frame: toBase64Url(sealed) });
+      await flushNotes(t);
     } catch (error) {
       log(`vault note send: ${apiCode(error)}`);
-      return fail('UNSENT');
     }
-    const note: StoredNote = { vaultId: t.room.vaultId, noteId, txId: input.txId, text: input.text, ...(reference !== undefined ? { ref: reference } : {}), credential: t.binding.credential as string, deviceId: t.binding.deviceId, at: now(), frame: toBase64Url(encodeFrame(frame)) };
-    await records.addNote(note);
-    return noteView(note, t.binding.deviceId);
+    const kept = (await records.notes(t.room.vaultId)).find(n => n.noteId === noteId) ?? note;
+    return noteView(kept, t.binding.deviceId, knownDevices(t.manifest), WIRE_NETWORK[t.manifest.network]);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1846,7 +1885,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
   }
 
-  const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 5, submitted: 4, sign: 3, reject: 2, cancel: 1, announce: 0, chunk: 0, note: 0 };
+  const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 6, submitted: 5, sign: 4, reject: 3, cancel: 2, note: 1, announce: 0, chunk: 0 };
 
   async function forPush(roomId: string, _seq: number): Promise<ProposalPushLookup | null> {
     try {
@@ -1870,6 +1909,18 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       // Only frames of other devices make events: this device's own come back as repeats.
       const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
       if (!event) return null;
+      if (event.type === 'note') {
+        // A co-owner's note on a transaction: a quiet line that opens the vault's History.
+        return {
+          ...(t.record.notifications?.signed === false ? { muted: true } : {}),
+          kind: 'note',
+          vaultId: t.room.vaultId,
+          proposalId: '',
+          vault: t.record.name ?? '',
+          who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
+          needsMe: false,
+        };
+      }
       if (event.type === 'announce') {
         // A co-owner's DRep key: this owner is asked for theirs until it is in.
         const record = await deps.vaults.get(t.walletId, t.room.vaultId);

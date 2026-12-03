@@ -261,7 +261,7 @@
             <GButton :tier="roomAvailable ? 'secondary' : 'primary'" :disabled="proposing" :to="{ name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, params: { vaultId } }" data-test="collect">
               {{ $t('gerovault.spend.share.collect') }}
             </GButton>
-            <GButton v-if="roomAvailable" tier="primary" :loading="proposing" data-test="send-to-cosigners" @click="sendToCosigners()">
+            <GButton v-if="roomAvailable" tier="primary" :loading="proposing" :disabled="!!referenceError" data-test="send-to-cosigners" @click="sendToCosigners()">
               <v-icon size="small" start aria-hidden="true">mdi-send-outline</v-icon>{{ $t('gerovault.proposals.send.action') }}
             </GButton>
           </div>
@@ -838,9 +838,9 @@ const rebuilt = ref(false);
 /** The proposal the form was filled from: named when the new one is sent, so the old row stops offering Rebuild. */
 const rebuiltFrom = ref<string | null>(null);
 /** What an earlier proposal would fill in, held back because the form was already typed into. */
-const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string } | null>(null);
+const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string; reference: string } | null>(null);
 
-function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string): void {
+function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string, ref = ''): void {
   recipients.splice(0, recipients.length, ...drafts.map(draft => ({
     id: nextId++,
     recipient: rebuiltRecipient(draft.address),
@@ -850,6 +850,8 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
     tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity, decimals: 0, base: true })),
   })));
   memo.value = note;
+  // The reference goes with the rebuilt request too (review finding).
+  reference.value = ref;
   fieldErrors.value = {};
   rebuilt.value = true;
   rebuiltFrom.value = from;
@@ -857,7 +859,7 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
 }
 function useRebuildOffer(): void {
   const offer = rebuildOffer.value;
-  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo);
+  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo, offer.reference);
 }
 function dismissRebuildOffer(): void {
   rebuildOffer.value = null;
@@ -878,8 +880,8 @@ async function prefillFromProposal(): Promise<void> {
     if (!drafts) return;
     // Only a form nobody typed into is filled by itself (the read above takes a moment, and the
     // form is usable meanwhile); otherwise the earlier proposal is offered and the owner decides.
-    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo);
-    else rebuildOffer.value = { from, drafts, memo: old.memo };
+    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo, old.reference ?? '');
+    else rebuildOffer.value = { from, drafts, memo: old.memo, reference: old.reference ?? '' };
   } catch {
     // The form stays empty: the proposal is not on this device, or no longer reads.
   }
