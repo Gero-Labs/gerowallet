@@ -24,18 +24,13 @@ import {
   type MidnightProverRequest,
 } from './midnightDeviceProverProtocol';
 import { makePinnedKeyMaterial, type PinnedKeyMaterial } from './midnightZkKeyMaterial';
-import { fetchBytes, fetchZkFile } from './midnightZkFileFetch';
-import {
-  MIDNIGHT_ZKIR_MT,
-  MIDNIGHT_ZKIR_MT_PATH,
-  threadedProvingPlan,
-  type ThreadedProvingUnavailable,
-} from './midnightZkirThreads';
-import { startThreadedZkir, type ThreadedZkirModule } from './midnightZkirThreadsLoader';
+import { fetchZkFile } from './midnightZkFileFetch';
+import type { ThreadedProvingUnavailable } from './midnightZkirThreads';
+import { loadThreadedZkir, type ZkirV2 } from './midnightZkirThreadedLoad';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-type Zkir = typeof import('@midnight-ntwrk/zkir-v2');
+type Zkir = ZkirV2;
 
 let zkirModule: Promise<Zkir> | undefined;
 function loadZkir(): Promise<Zkir> {
@@ -46,37 +41,6 @@ function loadZkir(): Promise<Zkir> {
     });
   }
   return zkirModule;
-}
-
-/** `zkir` and `threads` when the threaded build started; else `reason`. */
-interface ThreadedLoad {
-  zkir?: Zkir;
-  threads?: number;
-  reason?: ThreadedProvingUnavailable;
-}
-
-let threadedLoad: Promise<ThreadedLoad> | undefined;
-
-/**
- * The multi-threaded prover, started once per worker, or why it cannot be
- * used (midnightZkirThreadsLoader.ts: every file of the package is hashed
- * against its pin before any of it runs). It never throws, so a browser or a
- * build without it simply proves with the standard one.
- */
-function loadThreadedZkir(): Promise<ThreadedLoad> {
-  threadedLoad ??= (async (): Promise<ThreadedLoad> => {
-    const base = new URL(MIDNIGHT_ZKIR_MT_PATH, self.location.origin);
-    const loaded = await startThreadedZkir<Zkir & ThreadedZkirModule>({
-      pkg: MIDNIGHT_ZKIR_MT,
-      plan: threadedProvingPlan(self.navigator?.hardwareConcurrency),
-      readFile: (name) => fetchBytes(new URL(name, base).toString()),
-      // Its own origin, a path fixed at build time: the glue runs unbundled so that
-      // the thread helper beside it resolves as upstream wrote it.
-      importGlue: (name) => import(/* @vite-ignore */ new URL(name, base).toString()),
-    });
-    return loaded.ok === true ? { zkir: loaded.zkir, threads: loaded.threads } : { reason: loaded.reason };
-  })();
-  return threadedLoad;
 }
 
 /** One provider per prover build and scope, so verified key bytes are reused across proofs. */
