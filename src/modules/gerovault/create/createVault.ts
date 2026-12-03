@@ -184,7 +184,7 @@ export async function allocateOwnIndexOnChain(
   invites?: Pick<ParticipantIndexHistory, 'held' | 'released'>,
 ): Promise<VaultIndexAllocation> {
   const local = ownIndexHistory(records, invites);
-  const onChain = await ownIndexesOnChain(await deriveRoleKeys(account), registered, local);
+  const onChain = await ownIndexesOnChain(account, registered, local);
   return allocateOwnIndex(records, invites, onChain);
 }
 

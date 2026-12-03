@@ -137,15 +137,30 @@ describe('unlocking this wallet\'s keys', () => {
     const registeredKeyHashes = vi.fn()
       .mockRejectedValueOnce(new Error('Nexus unreachable'))
       .mockResolvedValue(new Set<string>());
-    const { flow, unlockAccountKey } = start({ registeredKeyHashes });
+    const { flow } = start({ registeredKeyHashes });
     await flow.unlock('right');
     expect(flow.unlockProblem.value).toBe('CHAIN_UNREADABLE');
     expect(flow.own.value).toBeNull();
-    expect(unlockAccountKey).not.toHaveBeenCalled();
     await flow.unlock('right');
     expect(flow.unlockProblem.value).toBeNull();
     expect(flow.own.value?.index).toBe(1);
     expect(registeredKeyHashes).toHaveBeenCalledWith('preprod');
+  });
+
+  it('says when trying again cannot help', async () => {
+    const tooMany = Object.assign(new Error('More registrations than Nexus pages through'), { name: 'RegistrationScanError', code: 'TOO_MANY' });
+    const { flow } = start({ registeredKeyHashes: async () => { throw tooMany; } });
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBe('CHAIN_UNSUPPORTED');
+    expect(flow.own.value).toBeNull();
+  });
+
+  it('says a wrong password without waiting for the chain', async () => {
+    const registeredKeyHashes = vi.fn(() => new Promise<ReadonlySet<string>>(() => undefined));
+    const { flow } = start({ registeredKeyHashes });
+    await flow.unlock('wrong');
+    expect(flow.unlockProblem.value).toBe('wrong-password');
+    expect(registeredKeyHashes).toHaveBeenCalledTimes(1);
   });
 });
 

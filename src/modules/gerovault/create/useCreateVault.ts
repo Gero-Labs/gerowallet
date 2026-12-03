@@ -7,7 +7,7 @@
  * Dependencies are passed in, so the flow runs in a test without a wallet, a database or a page.
  */
 import { computed, getCurrentInstance, getCurrentScope, onActivated, onDeactivated, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
-import { encodeVaultPublicKeys, multisigAccountPublicKey, vaultKeyHashes, type CosignerVerification, type MultisigAccountPublicKey, type VaultNetwork } from '@/shared/gerovault';
+import { chainScanProblem, encodeVaultPublicKeys, multisigAccountPublicKey, vaultKeyHashes, type CosignerVerification, type MultisigAccountPublicKey, type VaultNetwork } from '@/shared/gerovault';
 import { InviteClientError, type InviteAuth, type InviteClient, type InviteClientCode, type LinkAnswer, type SetupViewModel } from '@/modules/gerovault/invites/inviteClient';
 import { createPoller, pauseWhileHidden, type Poller } from '@/modules/gerovault/invites/poller';
 import { vaultKeysFromRaw } from '@/modules/gerovault/invites/rawKeys';
@@ -79,7 +79,8 @@ export interface CreateVaultDeps {
   /**
    * Every key hash in a registered native script on the network (`walletRegisteredKeyHashes`), so
    * the new vault never takes an index another wallet of the same recovery phrase already used.
-   * A throw refuses the unlock (`CHAIN_UNREADABLE`); the user tries again.
+   * A throw refuses the unlock: `CHAIN_UNREADABLE` when trying again may help, `CHAIN_UNSUPPORTED`
+   * when it cannot (`chainScanProblem`).
    */
   readonly registeredKeyHashes: (network: VaultNetwork) => Promise<ReadonlySet<string>>;
   /**
@@ -151,6 +152,8 @@ export type UnlockProblem =
   | 'KEY_GROUP_UNAVAILABLE'
   /** The chain could not be checked for vaults that already use this wallet's keys. */
   | 'CHAIN_UNREADABLE'
+  /** The chain cannot be checked on this network until Gero changes (`chainScanProblem`). */
+  | 'CHAIN_UNSUPPORTED'
   | 'NETWORK'
   | 'EXPIRED';
 
@@ -174,6 +177,7 @@ function unlockProblemOf(code: InviteClientCode): UnlockProblem {
     case 'INDEX_SPACE_EXHAUSTED':
     case 'INVALID_HISTORY':
     case 'CHAIN_UNREADABLE':
+    case 'CHAIN_UNSUPPORTED':
     case 'EXPIRED':
       return code;
     case 'NETWORK':
@@ -537,19 +541,22 @@ export function useCreateVault(deps: CreateVaultDeps) {
         return;
       }
       // Registered vaults that already use this wallet's keys, from another wallet of the same
-      // recovery phrase. Without that answer no index is chosen.
-      let registered: ReadonlySet<string>;
-      try {
-        registered = await deps.registeredKeyHashes(deps.network);
-      } catch {
-        unlockProblem.value = 'CHAIN_UNREADABLE';
-        return;
-      }
+      // recovery phrase. Without that answer no index is chosen. Read while the credential is
+      // checked, so a wrong password is said at once; an unused scan still keeps its progress.
+      const scan = deps.registeredKeyHashes(deps.network);
+      scan.catch(() => undefined);
       let account: MultisigAccountPublicKey;
       try {
         account = await deps.unlockAccountKey(password);
       } catch (error) {
         unlockProblem.value = error instanceof OwnAccountKeyError ? error.code : 'not-supported';
+        return;
+      }
+      let registered: ReadonlySet<string>;
+      try {
+        registered = await scan;
+      } catch (error) {
+        unlockProblem.value = chainScanProblem(error);
         return;
       }
       const allocation = await allocateOwnIndexOnChain(account, registered, records, holds);

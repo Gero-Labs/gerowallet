@@ -4054,6 +4054,7 @@ export default {
   'gerovault.create.own.problem.history': 'Ihr Tresorverlauf auf diesem Gerät konnte nicht gelesen werden.',
   'gerovault.create.own.problem.store': 'Ihre Tresore auf diesem Gerät konnten nicht gelesen werden. Versuchen Sie es erneut.',
   'gerovault.create.own.problem.chainScan': 'Es konnte nicht geprüft werden, ob Tresore auf der Blockchain bereits Schlüssel dieser Wallet verwenden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.',
+  'gerovault.create.own.problem.chainUnsupported': 'Gero kann noch nicht jede Tresor-Registrierung in diesem Netzwerk lesen und daher keine sicheren Schlüssel für einen neuen Tresor wählen. Ein erneuter Versuch hilft nicht. Wenden Sie sich an den Gero-Support.',
   'gerovault.create.own.problem.sameKeyWallet': 'Eine andere Wallet auf diesem Gerät verwendet dieselbe Wiederherstellungsphrase, und ihre Tresore konnten nicht gelesen werden. Diese Tresore verwenden dieselben Schlüssel, daher kann ein neuer Tresor erst eigene Schlüssel erhalten, wenn sie gelesen werden können. Versuchen Sie es erneut.',
   'gerovault.create.cosigner.title': 'Mitunterzeichner {n}',
   'gerovault.create.cosigner.source': 'Wallet des Mitunterzeichners',

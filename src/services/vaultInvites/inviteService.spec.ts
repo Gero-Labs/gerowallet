@@ -258,6 +258,25 @@ describe('index allocation against the chain\'s registrations', () => {
     expect((await adam.service.holds({ walletId: 1 })).held).toEqual([]);
   });
 
+  it('says when trying again cannot help', async () => {
+    const tooMany = Object.assign(new Error('More registrations than Nexus pages through'), { name: 'RegistrationScanError', code: 'TOO_MANY' });
+    const adam = device('adam', [1], [], async () => [], async () => { throw tooMany; });
+    expect(await code(startSetup(adam))).toBe('CHAIN_UNSUPPORTED');
+    expect(adam.opened).toBe(0);
+  });
+
+  it('reads the chain outside the queue, so a slow first scan holds up no other operation', async () => {
+    let release!: (set: ReadonlySet<string>) => void;
+    const slow = new Promise<ReadonlySet<string>>(resolve => { release = resolve; });
+    let calls = 0;
+    const adam = device('adam', [1], [], async () => [], () => (++calls === 1 ? slow : Promise.resolve(new Set<string>())));
+    const first = startSetup(adam);
+    const second = await startSetup(adam);
+    expect(second.setup.ownIndex).toBe(1);
+    release(new Set<string>());
+    expect((await first).setup.ownIndex).toBe(2);
+  });
+
   it('still refuses what the device alone refuses before reading the chain', async () => {
     const scan = async () => { throw new Error('must not be asked'); };
     const unreadable = device('dana', [2], [], async () => { throw new Error('wallet list closed'); }, scan);

@@ -56,6 +56,7 @@ export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   EXPIRED: 'gerovault.invite.problem.EXPIRED',
   KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
   CHAIN_UNREADABLE: 'gerovault.create.own.problem.chainScan',
+  CHAIN_UNSUPPORTED: 'gerovault.create.own.problem.chainUnsupported',
 };
 
 export const COSIGNER_PROBLEM_KEYS: Readonly<Record<CosignerProblem, string>> = {
