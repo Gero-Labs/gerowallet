@@ -74,14 +74,20 @@ async function codeOf(work: Promise<unknown>): Promise<string | undefined> {
 }
 
 describe('which wallets hold vault keys', () => {
-  it('takes account #0 of a recovery-phrase or Google wallet', () => {
+  it('takes account #0 of a recovery-phrase, Google or Ledger wallet', () => {
     expect(canHoldVaultKeys(wallet())).toBe(true);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Google, encryptionMethod: 'mpc' }))).toBe(true);
     expect(canHoldVaultKeys(wallet({ encryptionMethod: 'prf' }))).toBe(true);
+    // GV-105: a Ledger's vault keys stay on the device.
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(true);
   });
 
-  it('refuses hardware, watch, legacy Google, other chains and added accounts', () => {
-    expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(false);
+  it('refuses Trezor, Keystone, watch, legacy Google, other chains and added accounts', () => {
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, chain: Blockchain.BITCOIN }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, accountIndex: 1 }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, parentWalletId: 3 }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Watch }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Google, encryptionMethod: 'password' }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ chain: Blockchain.BITCOIN }))).toBe(false);

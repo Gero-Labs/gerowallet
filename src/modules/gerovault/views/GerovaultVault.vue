@@ -132,6 +132,9 @@
         </GButton>
       </div>
 
+      <!-- A vault key held on a Ledger (GV-105): the device checks the vault's scripts from its own keys. -->
+      <LedgerScriptCheck v-if="linkKeySource === 'ledger' && walletStore.loggedWallet && !closedOut" :wallet="walletStore.loggedWallet" :record="record" />
+
       <!-- The release gate: this network takes no new funds from Gero builds for now (the mainnet flag is
            off, or not known yet). Only paying in is paused: the way out stays open, and is said so. -->
       <GNote v-if="releaseClosed" icon="mdi-cash-lock" role="status" data-test="vault-release-closed">
@@ -205,11 +208,12 @@
       @saved="replace"
     />
     <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
+    <LedgerPromptSheet v-if="linkKeySource === 'ledger'" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
@@ -233,7 +237,8 @@ import { walletStore } from '@/stores/walletStore';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
-import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
+import { InviteClientError, inviteClient, ledgerAuth, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
@@ -255,6 +260,9 @@ import { formatLovelaceAsAda } from '@/shared/utils/format';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
 
 defineOptions({ name: 'GerovaultVault' });
+
+// The device code loads only for a Ledger wallet (GV-105).
+const LedgerScriptCheck = defineAsyncComponent(() => import('@/modules/gerovault/ledger/LedgerScriptCheck.vue'));
 
 const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
   home: 'gerovault.tabs.home',
@@ -365,7 +373,9 @@ async function linkThisDevice(password: string): Promise<void> {
   const e = eligibility.value;
   const logged = walletStore.loggedWallet;
   if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
-  const auth = e.keySource === 'passkey' ? await passKeyAuth(logged) : e.keySource === 'password' ? { password } : {};
+  const auth = e.keySource === 'passkey' ? await passKeyAuth(logged)
+    : e.keySource === 'ledger' ? await ledgerAuth(logged)
+      : e.keySource === 'password' ? { password } : {};
   await inviteClient.unlockVaultLink(e.walletId, vaultId.value, auth);
   linkOpen.value = false;
   await reload();

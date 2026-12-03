@@ -53,6 +53,7 @@ import {
   type VerificationView,
 } from './createVault';
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
+import { LedgerVaultError, isLedgerVaultErrorCode, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import type { RenewalTerms } from '@/modules/gerovault/backup/backupCountdown';
 import { VaultKeyGroupError, resolveSameKeyWalletIds, vaultsOfRecords } from './vaultKeyGroup';
 
@@ -137,6 +138,7 @@ export type AddressActivity = 'unknown' | 'checking' | 'none' | 'used' | 'unread
 /** Why this wallet's keys could not be unlocked. */
 export type UnlockProblem =
   | OwnAccountKeyErrorCode
+  | LedgerVaultErrorCode
   | 'TOO_MANY_PENDING'
   | 'INDEX_SPACE_EXHAUSTED'
   | 'INVALID_HISTORY'
@@ -154,6 +156,7 @@ export interface DraftRow extends CosignerDraft {
 
 /** The unlock problem of an invitation error. */
 function unlockProblemOf(code: InviteClientCode): UnlockProblem {
+  if (isLedgerVaultErrorCode(code)) return code;
   switch (code) {
     case 'WRONG_PASSWORD': return 'wrong-password';
     case 'THROTTLED': return 'throttled';
@@ -528,7 +531,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
       try {
         account = await deps.unlockAccountKey(password);
       } catch (error) {
-        unlockProblem.value = error instanceof OwnAccountKeyError ? error.code : 'not-supported';
+        unlockProblem.value = error instanceof OwnAccountKeyError || error instanceof LedgerVaultError ? error.code : 'not-supported';
         return;
       }
       own.value = await ownVaultKeys(account, allocation);

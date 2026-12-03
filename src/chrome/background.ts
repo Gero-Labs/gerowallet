@@ -75,6 +75,7 @@ import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore
 import { walletManager } from '@/services/walletManager.service';
 import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
+import { createLedgerAttesterRegistry } from '@/services/vaultInvites/ledgerAttesters';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
@@ -590,6 +591,14 @@ function syncDappRequestBadge(): void {
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 chrome.runtime.onConnect.addListener((port) => { acceptMidnightProverPort(port); });
+
+// The vault pages that reach a Ledger wallet's device, for its vault key's attestations (GV-105,
+// services/vaultInvites/ledgerAttesters.ts). Our own extension pages only.
+const ledgerAttesters = createLedgerAttesterRegistry({
+  own: ownExtension,
+  random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+});
+chrome.runtime.onConnect.addListener((port) => { ledgerAttesters.accept(port); });
 
 chrome.runtime.onConnect.addListener((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative
@@ -3126,6 +3135,8 @@ const vaultInvites = createVaultInviteBackground({
       sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
       decryptRootKey: decryptPrivateKey,
       throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
+      // A Ledger wallet's vault key signs on the device, through the page that reaches it (GV-105).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     };
   },
   publishDevice: () => { void notifyReassert('settings'); },

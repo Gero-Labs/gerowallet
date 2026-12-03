@@ -42,8 +42,30 @@ async function call<T>(method: VaultInviteMessage, data: Record<string, unknown>
   throw new InviteClientError(typeof answer.error === 'string' ? answer.error as InviteErrorCode : 'SERVER', details);
 }
 
-/** The credential of one request: a password, PassKey root key bytes, or nothing (a Google session). */
-export type InviteAuth = { readonly password?: string; readonly privateKeyBytes?: number[] };
+/**
+ * The credential of one request: a password, PassKey root key bytes, a Ledger's public account keys
+ * with this page's attester (GV-105), or nothing (a Google session).
+ */
+export type InviteAuth = {
+  readonly password?: string;
+  readonly privateKeyBytes?: number[];
+  readonly ledger?: { readonly cardanoAccountKey: string; readonly multisigAccountKey: string; readonly attesterId: string };
+};
+
+/** A Ledger wallet's credential: its account keys from the device, checked as this wallet's. */
+export async function ledgerAuth(wallet: Pick<Wallet, 'publicKey'>): Promise<InviteAuth> {
+  // The device code loads only when a Ledger is used.
+  const [{ ledgerKeyAuth }, { ledgerVaultFailure }] = await Promise.all([
+    import('@/modules/gerovault/ledger/ledgerAttester'),
+    import('@/modules/gerovault/ledger/ledgerVaultDevice'),
+  ]);
+  try {
+    return { ledger: await ledgerKeyAuth(wallet) };
+  } catch (error) {
+    const failure = ledgerVaultFailure(error);
+    throw new InviteClientError(failure.code, failure.details);
+  }
+}
 
 /** A PassKey wallet's root key, for one request (`create/ownAccountKey.ts`). The request wipes the array. */
 export async function passKeyAuth(
