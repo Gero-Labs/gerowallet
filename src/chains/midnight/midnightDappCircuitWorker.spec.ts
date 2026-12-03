@@ -5,10 +5,11 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { env } from 'node:process';
 import { describe, expect, it, vi } from 'vitest';
-import { handleDappRequest, readPinnedSrs, type DappWorkerDeps, type DappZkir } from './midnightDappCircuitWorker';
+import { handleDappRequest, loadZkirFor, readPinnedSrs, type DappWorkerDeps, type DappZkir } from './midnightDappCircuitWorker';
 import { MIDNIGHT_SRS_FILES, type MidnightZkFile } from './midnightZkKeys';
-import type { MidnightDappProverRequest, MidnightProverReply } from './midnightDeviceProverProtocol';
+import { base64ToBytes, decodeCheckResult, type MidnightDappProverRequest, type MidnightProverReply } from './midnightDeviceProverProtocol';
 import type { StagedDappJob } from './midnightDappProvingStaging';
 
 const enc = new TextEncoder();
@@ -196,4 +197,68 @@ describe('readPinnedSrs', () => {
     }
     expect(fetchFile).not.toHaveBeenCalled();
   });
+});
+
+// The real path end to end: the compiled counter fixture (zkir v3, k=6), a
+// preimage the ledger handed to a ProvingProvider for a real `increment` call
+// (fixtures/dapp-counter/README.md), the real zkir loader and the bundled,
+// pinned k=6 parameters. Only the staging store and the reply channel are
+// stand-ins.
+describe.runIf(env['MIDNIGHT_PROVE'] === '1')('handleDappRequest with the real zkir-v3 prover', () => {
+  const FIXTURE = join(__dirname, 'fixtures/dapp-counter');
+  /** The binding input the ledger passed with the fixture preimage. */
+  const BINDING = '86255076168457108165277120510644778645279658785518332826257426993859562627';
+
+  async function fixtureJob(withKeys: boolean): Promise<StagedDappJob> {
+    const [preimage, ir, proverKey, verifierKey] = await Promise.all(
+      ['increment.preimage', 'increment.bzkir', 'increment.prover', 'increment.verifier']
+        .map(async (f) => new Uint8Array(await readFile(join(FIXTURE, f)))),
+    );
+    return { origin: 'https://dapp.example', preimage, ir, ...(withKeys ? { proverKey, verifierKey } : {}), createdAt: 0 };
+  }
+
+  function realDeps(staged: StagedDappJob) {
+    const replies: MidnightProverReply[] = [];
+    const deps: DappWorkerDeps = {
+      sweepJobs: async () => 0,
+      takeJob: async () => staged,
+      loadZkir: vi.fn(loadZkirFor),
+      readSrs: vi.fn((k: number) => readPinnedSrs(k, fromDisk)),
+      reply: (message) => { replies.push(message); },
+    };
+    return { deps, replies };
+  }
+
+  it('checks the preimage with the circuit alone (no prover or verifier key)', async () => {
+    const staged = await fixtureJob(false);
+    const { deps, replies } = realDeps(staged);
+    await handleDappRequest({ ...check, keyLocation: 'increment' }, deps);
+    expect(replies.map((r) => r.type)).toEqual(['started', 'result']);
+    const result = replies[1] as Extract<MidnightProverReply, { type: 'result'; ok: true }>;
+    expect(result.ok).toBe(true);
+    // `increment` takes no input and returns nothing: every slot is empty.
+    expect(decodeCheckResult(result.check!)).toEqual([undefined, undefined, undefined]);
+    expect(deps.loadZkir).toHaveBeenCalledWith(3, false);
+    expect(deps.readSrs).toHaveBeenCalledWith(6);
+    expect(staged.preimage.every((b) => b === 0)).toBe(true);
+  });
+
+  it('proves the fixture preimage, and fails a corrupted one as failed', async () => {
+    const { deps, replies } = realDeps(await fixtureJob(true));
+    const started = performance.now();
+    await handleDappRequest({ ...prove, keyLocation: 'increment', overwriteBindingInput: BINDING }, deps);
+    const elapsed = Math.round(performance.now() - started);
+    expect(replies.map((r) => r.type)).toEqual(['started', 'result']);
+    const result = replies[1] as Extract<MidnightProverReply, { type: 'result'; ok: true }>;
+    expect(result).toMatchObject({ ok: true, threads: 1 });
+    const proof = base64ToBytes(result.proof!);
+    expect(proof.length).toBeGreaterThan(1_000);
+    console.info(`[midnight-prove] dapp counter/increment (k=6): proof ${proof.length}B, prover ${result.proveMs}ms, job ${elapsed}ms`);
+
+    const corrupted = await fixtureJob(true);
+    corrupted.preimage[corrupted.preimage.length - 20] ^= 0xff;
+    const bad = realDeps(corrupted);
+    await handleDappRequest({ ...prove, keyLocation: 'increment', overwriteBindingInput: BINDING }, bad.deps);
+    expect(bad.replies.at(-1)).toMatchObject({ type: 'result', ok: false, code: 'failed' });
+  }, 120_000);
 });

@@ -143,7 +143,7 @@ export async function handleDappRequest(request: MidnightDappProverRequest, deps
 
 // ---- Worker wiring: the real staging store, zkir packages and pinned parameters.
 
-async function loadZkirFor(version: ZkirVersion, threaded: boolean): Promise<DappZkirLoad> {
+export async function loadZkirFor(version: ZkirVersion, threaded: boolean): Promise<DappZkirLoad> {
   if (version === 3) return { zkir: await import('@midnightntwrk/zkir-v3'), threads: 1 };
   if (threaded) {
     const mt = await loadThreadedZkir();
