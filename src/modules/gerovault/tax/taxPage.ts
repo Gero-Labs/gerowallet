@@ -6,7 +6,12 @@
  * cost basis or tax (its phase 2), and neither does the wallet (DECISION 11). An event or a field
  * this reader cannot read fails the whole page: a tax read with an event left out is wrong, so it is
  * never shown as complete. Enum values Nexus may add later (a new event type, price source or flag)
- * are kept as written and shown as "other", never dropped. Nexus's own text (the `note` of an
+ * are kept as written and shown as "other", never dropped.
+ *
+ * Strict only where Nexus itself writes the value (shapes, quantities, values, ids of transactions
+ * and wallets). What comes from someone else (a token's ticker and decimals, an exchange's name, a
+ * reward's type and pool as the chain records them) is kept when it reads and dropped when it does
+ * not: anyone can send a vault a token, and that must never break the year's read. Nexus's own text (the `note` of an
  * exclusion) is never kept: the screen says it in the wallet's own words.
  */
 
@@ -94,16 +99,24 @@ export class TaxPageError extends Error {
 }
 
 const ENUM = /^[A-Za-z_]{1,40}$/;
+const CHAIN_WORD = /^[A-Za-z0-9_-]{1,40}$/;
 const UPPER = /^[A-Z_]{1,40}$/;
-const INTEGER = /^\d{1,40}$/;
-const DECIMAL = /^\d{1,40}(\.\d{1,40})?$/;
+const INTEGER = /^\d{1,80}$/;
+/** `BigDecimal.toPlainString()`: no exponent, and as many digits as the value has. */
+const DECIMAL = /^\d{1,80}(\.\d{1,120})?$/;
 const UNIT = /^(lovelace|[0-9a-f]{56}[0-9a-f]{0,64})$/;
 const TX_HASH = /^[0-9a-f]{64}$/;
 const STAKE = /^stake1[0-9a-z]{53}$/;
 const CURRENCY = /^[A-Z]{3}$/;
 const CURSOR = /^[A-Za-z0-9_\-=+/.]{1,2048}$/;
-const ID = /^[0-9A-Za-z_:\-.]{1,400}$/;
-const POOL = /^pool1[0-9a-z]{1,100}$/;
+/** Built by Nexus from facts, one of which (the reward type) is the chain's: printable, no spaces. */
+const ID = /^[!-~]{1,600}$/;
+/** yaci-store keeps a pool as its 28-byte hash in hex; a bech32 id is accepted too. */
+const POOL = /^([0-9a-f]{56}|pool1[0-9a-z]{50,60})$/;
+/** Exchange names as Nexus lists them. */
+const VENUE = /^[\p{L}\p{N} ._-]{1,40}$/u;
+/** Decimals as a token's metadata states them; above this a quantity is shown raw. */
+const MAX_DECIMALS = 255;
 /** Tickers are on-chain metadata, someone else's text: short and printable only. */
 const TICKER = /^[\p{L}\p{N} ._\-$]{1,24}$/u;
 
@@ -135,11 +148,8 @@ function readLeg(raw: unknown): TaxLeg {
   const direction = raw['direction'];
   if (direction !== 'in' && direction !== 'out') throw new TaxPageError('leg.direction');
   const ticker = nullable(raw['ticker'], v => (typeof v === 'string' && TICKER.test(v) ? v : null));
-  const decimals = nullable(raw['decimals'], v => {
-    const n = intOf(v, 'leg.decimals');
-    if (n > 30) throw new TaxPageError('leg.decimals');
-    return n;
-  });
+  // A token's own metadata: kept when it reads, else unknown (the quantity is then shown raw).
+  const decimals = nullable(raw['decimals'], v => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_DECIMALS ? v : null));
   return {
     direction,
     unit: stringOf(raw['unit'], UNIT, 'leg.unit'),
@@ -162,10 +172,11 @@ function readEvent(raw: unknown): TaxEvent {
   if (!Array.isArray(flags)) throw new TaxPageError('event.flags');
   const trade = nullable(raw['trade'], v => {
     if (!isRecord(v) || !Array.isArray(v['venues'])) throw new TaxPageError('event.trade');
+    const kind = v['tradeKind'];
     return {
-      tradeKind: stringOf(v['tradeKind'], ENUM, 'event.trade.tradeKind'),
-      venues: v['venues'].map(x => stringOf(x, /^[\w .\-]{1,40}$/, 'event.trade.venues')),
-      tradePriceAda: nullable(v['tradePriceAda'], x => stringOf(x, DECIMAL, 'event.trade.tradePriceAda')),
+      tradeKind: typeof kind === 'string' && ENUM.test(kind) ? kind : 'UNKNOWN',
+      venues: v['venues'].filter((x): x is string => typeof x === 'string' && VENUE.test(x)),
+      tradePriceAda: nullable(v['tradePriceAda'], x => (typeof x === 'string' && DECIMAL.test(x) ? x : null)),
     };
   });
   const reward = nullable(raw['reward'], v => {
@@ -173,8 +184,8 @@ function readEvent(raw: unknown): TaxEvent {
     return {
       earnedEpoch: intOf(v['earnedEpoch'], 'event.reward.earnedEpoch'),
       spendableEpoch: intOf(v['spendableEpoch'], 'event.reward.spendableEpoch'),
-      rewardType: stringOf(v['rewardType'], ENUM, 'event.reward.rewardType'),
-      poolId: nullable(v['poolId'], x => stringOf(x, POOL, 'event.reward.poolId')),
+      rewardType: typeof v['rewardType'] === 'string' && CHAIN_WORD.test(v['rewardType']) ? v['rewardType'] : 'unknown',
+      poolId: nullable(v['poolId'], x => (typeof x === 'string' && POOL.test(x) ? x : null)),
     };
   });
   const transfer = nullable(raw['transfer'], v => {
@@ -188,7 +199,7 @@ function readEvent(raw: unknown): TaxEvent {
     blockTime: instant(raw['blockTime'], 'event.blockTime'),
     blockTimeUnix: intOf(raw['blockTimeUnix'], 'event.blockTimeUnix'),
     type: stringOf(raw['type'], UPPER, 'event.type'),
-    role: stringOf(raw['role'], ENUM, 'event.role'),
+    role: nullable(raw['role'], v => stringOf(v, ENUM, 'event.role')) ?? '',
     legs: legs.map(readLeg),
     trade,
     reward,

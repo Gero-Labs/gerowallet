@@ -51,16 +51,26 @@ export function defaultCurrency(code: string): string {
   return taxCountry(code)?.currency ?? 'USD';
 }
 
-/** The year whose tax year is running at `now`, as Nexus numbers it (the year it starts in). */
+/** Year, month and day of a moment in a time zone (UTC when the zone is unknown). */
+function localDate(now: number, timezone: string): { year: number; month: number; day: number } {
+  const parts = (zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date(now));
+  let list: Intl.DateTimeFormatPart[];
+  try {
+    list = parts(timezone);
+  } catch {
+    list = parts('UTC');
+  }
+  const get = (type: string): number => Number(list.find(p => p.type === type)?.value);
+  return { year: get('year'), month: get('month'), day: get('day') };
+}
+
+/** The year whose tax year is running at `now` in the country's own time zone, as Nexus numbers it (the year it starts in). */
 export function currentTaxYear(code: string, now: number): number {
   const country = taxCountry(code);
-  const today = new Date(now);
-  const year = today.getUTCFullYear();
-  if (!country) return year;
-  const month = today.getUTCMonth() + 1;
-  const day = today.getUTCDate();
-  const started = month > country.startMonth || (month === country.startMonth && day >= country.startDay);
-  return started ? year : year - 1;
+  const today = localDate(now, country?.timezone ?? 'UTC');
+  if (!country) return today.year;
+  const started = today.month > country.startMonth || (today.month === country.startMonth && today.day >= country.startDay);
+  return started ? today.year : today.year - 1;
 }
 
 /** Whether the country's tax year spans two calendar years (named "2025–26"). */

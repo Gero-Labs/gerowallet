@@ -13,6 +13,10 @@
  * - 402 (no add-on), 403 (no API key), 404 (switched off, or no such route on the proxy):
  *   `unavailable`. The vault's ledger is unaffected.
  * - anything else, a network error included: `failed`.
+ *
+ * Nexus serves 4 tax requests at a time per organization, and every wallet shares gero-backend's
+ * one key, so a page sends one tax request at a time (`TAX_REQUESTS_IN_FLIGHT`) and a request no
+ * longer wanted (another year chosen, the screen left) is aborted, not left to run.
  */
 import axios from 'axios';
 import { readTaxPage, TaxPageError, type TaxPage } from './taxPage';
@@ -44,6 +48,7 @@ export interface TaxTransportRequest {
   readonly path: string;
   readonly params?: Readonly<Record<string, string>>;
   readonly body?: unknown;
+  readonly signal?: AbortSignal;
 }
 
 /** Sends one request and answers whatever came back, any status; throws only when nothing did. */
@@ -111,6 +116,39 @@ export function taxRequest(query: TaxQuery, cursor: string | null): TaxTransport
   return { method: 'POST', path: '/api/tax/cardano/events', body };
 }
 
+/** Tax requests one page has in flight at once. */
+export const TAX_REQUESTS_IN_FLIGHT = 1;
+let inFlight = 0;
+const queue: (() => void)[] = [];
+
+/** Waits for a free slot; false when the request was aborted while it waited. */
+async function takeSlot(signal: AbortSignal | undefined): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (inFlight < TAX_REQUESTS_IN_FLIGHT) {
+    inFlight += 1;
+    return true;
+  }
+  return new Promise<boolean>(resolve => {
+    const go = (): void => {
+      signal?.removeEventListener('abort', give);
+      inFlight += 1;
+      resolve(true);
+    };
+    const give = (): void => {
+      const i = queue.indexOf(go);
+      if (i >= 0) queue.splice(i, 1);
+      resolve(false);
+    };
+    queue.push(go);
+    signal?.addEventListener('abort', give, { once: true });
+  });
+}
+
+function giveSlot(): void {
+  inFlight -= 1;
+  queue.shift()?.();
+}
+
 const http = axios.create({
   baseURL: import.meta.env['VITE_NEXUS_URL'],
   timeout: 120_000,
@@ -120,19 +158,27 @@ const http = axios.create({
 });
 
 export const axiosTaxTransport: TaxTransport = async request => {
-  const response = await http.request({ method: request.method, url: request.path, params: request.params, data: request.body });
+  const response = await http.request({ method: request.method, url: request.path, params: request.params, data: request.body, signal: request.signal });
   const headers: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(response.headers ?? {})) headers[k.toLowerCase()] = typeof v === 'string' ? v : undefined;
   return { status: response.status, headers, data: response.data };
 };
 
-/** One page, as an outcome. A request that got no answer at all is `failed`. */
-export async function fetchTaxPage(query: TaxQuery, cursor: string | null, transport: TaxTransport = axiosTaxTransport): Promise<TaxFetchOutcome> {
+/** One page, as an outcome. A request that got no answer at all, or was aborted, is `failed`. */
+export async function fetchTaxPage(
+  query: TaxQuery,
+  cursor: string | null,
+  transport: TaxTransport = axiosTaxTransport,
+  signal?: AbortSignal,
+): Promise<TaxFetchOutcome> {
+  if (!(await takeSlot(signal))) return { kind: 'failed', status: null };
   let response: TaxTransportResponse;
   try {
-    response = await transport(taxRequest(query, cursor));
+    response = await transport({ ...taxRequest(query, cursor), ...(signal ? { signal } : {}) });
   } catch {
     return { kind: 'failed', status: null };
+  } finally {
+    giveSlot();
   }
   return taxOutcome(response);
 }

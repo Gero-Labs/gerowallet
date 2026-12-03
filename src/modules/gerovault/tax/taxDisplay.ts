@@ -3,6 +3,8 @@
  * their raw amounts, and the window in its own time zone. A signed figure carries its direction in
  * the glyph (+ or −), as the rest of the wallet's deltas do. Pure but for the browser's locale.
  */
+import { Cardano } from '@cardano-sdk/core';
+import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { scaleQuantity } from './taxDecimal';
 import type { TaxAmount } from './taxSummary';
 import type { TaxWindow } from './taxPage';
@@ -100,4 +102,14 @@ export function endsEarly(window: TaxWindow): boolean {
 /** "9f2c…41ab": a hash shortened for a row. */
 export function shortHash(text: string): string {
   return text.length > 16 ? `${text.slice(0, 8)}…${text.slice(-6)}` : text;
+}
+
+/** A reward's pool as people know it (`pool1…`); Nexus passes the chain's hex hash on as it is. */
+export function poolIdText(poolId: string): string {
+  if (!/^[0-9a-f]{56}$/.test(poolId)) return poolId;
+  try {
+    return Cardano.PoolId.fromKeyHash(Ed25519KeyHashHex(poolId));
+  } catch {
+    return poolId;
+  }
 }

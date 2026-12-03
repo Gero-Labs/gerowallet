@@ -4,11 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { readTaxPage, TaxPageError, type TaxPage } from './taxPage';
 import { currentTaxYear, taxWindowParams, taxYearName, taxYears } from './taxPresets';
 import { fetchTaxPage, retryAfterMs, taxOutcome, taxRequest, type TaxFetchOutcome } from './taxClient';
-import { BUSY_BUDGET_MS, readTaxWindow, TIMEOUT_MIN_WAIT_MS } from './taxReader';
+import { BUSY_BUDGET_MS, MAX_WAIT_PER_PAGE_MS, readTaxWindow, TIMEOUT_MIN_WAIT_MS } from './taxReader';
 import { roundHalfEven, scaleQuantity, subtractDecimals, sumDecimals } from './taxDecimal';
-import { matchesFilter, summarize, taxRows } from './taxSummary';
+import { isOneWay, matchesFilter, summarize, taxRows } from './taxSummary';
+import { poolIdText } from './taxDisplay';
+import nexusPage from './__fixtures__/nexusTaxPage.json';
 import { KOINLY_TAX_HEADER, NEXUS_TAX_CSV_HEADER, koinlyTaxCsv, nexusTaxCsv, taxFileName } from './taxCsv';
-import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, page, usdmLeg, VAULT_STAKE } from './__fixtures__/taxFixtures';
+import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, page, POOL_HEX, usdmLeg, VAULT_STAKE } from './__fixtures__/taxFixtures';
 
 const read = (raw: Record<string, unknown>): TaxPage => readTaxPage(raw);
 
@@ -50,6 +52,16 @@ describe('taxPresets', () => {
     expect(currentTaxYear('AU', at('2026-06-30T12:00:00Z'))).toBe(2025);
     expect(currentTaxYear('DE', at('2026-01-01T12:00:00Z'))).toBe(2026);
     expect(currentTaxYear('OTHER', at('2026-12-03T00:00:00Z'))).toBe(2026);
+  });
+
+  it('turns the year over in the country’s own time zone, not in UTC', () => {
+    // 23:30 UTC on 5 April is already 6 April in London (summer time).
+    expect(currentTaxYear('GB', at('2026-04-05T23:30:00Z'))).toBe(2026);
+    // 15:00 UTC on 30 June is 1 July in Sydney.
+    expect(currentTaxYear('AU', at('2026-06-30T15:00:00Z'))).toBe(2026);
+    // 23:30 UTC on 31 December is already 1 January in Tokyo.
+    expect(currentTaxYear('JP', at('2026-12-31T23:30:00Z'))).toBe(2027);
+    expect(currentTaxYear('US', at('2027-01-01T03:00:00Z'))).toBe(2026);
   });
 
   it('offers the running year back to 2017', () => {
@@ -104,6 +116,46 @@ describe('taxClient', () => {
       method: 'POST', path: '/api/tax/cardano/events',
       body: { country: 'GB', taxYear: 2025, limit: 200, format: 'json', cursor: 'c1', stakeAddresses: [VAULT_STAKE, OTHER_STAKE] },
     });
+  });
+
+  it('sends one tax request at a time from a page, and passes the abort signal on', async () => {
+    const releases: (() => void)[] = [];
+    const seen: (AbortSignal | undefined)[] = [];
+    const transport = vi.fn((request: { signal?: AbortSignal }) => new Promise<{ status: number; headers: Record<string, string>; data: unknown }>(resolve => {
+      seen.push(request.signal);
+      releases.push(() => resolve({ status: 200, headers: {}, data: page([]) }));
+    }));
+    const query = { stakeAddresses: [VAULT_STAKE], window: {} };
+    const first = fetchTaxPage(query, null, transport, new AbortController().signal);
+    const second = fetchTaxPage(query, null, transport);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(seen[0]).toBeInstanceOf(AbortSignal);
+    releases[0]();
+    expect((await first).kind).toBe('page');
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+    releases[1]();
+    expect((await second).kind).toBe('page');
+  });
+
+  it('gives up a queued request that is aborted before its turn', async () => {
+    let release: () => void = () => undefined;
+    const transport = vi.fn(() => new Promise<{ status: number; headers: Record<string, string>; data: unknown }>(resolve => {
+      release = () => resolve({ status: 200, headers: {}, data: page([]) });
+    }));
+    const query = { stakeAddresses: [VAULT_STAKE], window: {} };
+    const first = fetchTaxPage(query, null, transport);
+    const controller = new AbortController();
+    const queued = fetchTaxPage(query, null, transport, controller.signal);
+    controller.abort();
+    expect(await queued).toEqual({ kind: 'failed', status: null });
+    release();
+    await first;
+    expect(transport).toHaveBeenCalledTimes(1);
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(await fetchTaxPage(query, null, transport, aborted.signal)).toEqual({ kind: 'failed', status: null });
   });
 
   it('answers failed when nothing came back', async () => {
@@ -172,6 +224,25 @@ describe('readTaxWindow', () => {
     const h = harness([{ kind: 'pending', retryAfterMs: 30_000 }, { kind: 'chainNotReady', retryAfterMs: 60_000 }, pageOf(null)]);
     expect((await readTaxWindow(h)).kind).toBe('done');
     expect(h.waits.map(w => [w.reason, w.attempt])).toEqual([['pending', 2], ['chainNotReady', 2]]);
+  });
+
+  it('runs out when 202 and 429 take turns: each reason keeps its own count', async () => {
+    const turns = Array.from({ length: 30 }, (_, i) => (i % 2 === 0
+      ? { kind: 'pending', retryAfterMs: 1000 }
+      : { kind: 'busy', retryAfterMs: 1000 }) as TaxFetchOutcome);
+    const h = harness(turns);
+    expect(await readTaxWindow(h)).toMatchObject({ kind: 'stopped', reason: 'pending' });
+    expect(h.waits.filter(w => w.reason === 'pending').map(w => w.attempt)).toEqual([2, 3, 4, 5, 6]);
+  });
+
+  it('waits no longer than the page budget in all, whatever the reasons', async () => {
+    const turns = Array.from({ length: 30 }, (_, i) => (i % 2 === 0
+      ? { kind: 'chainNotReady', retryAfterMs: 120_000 }
+      : { kind: 'pending', retryAfterMs: 120_000 }) as TaxFetchOutcome);
+    const h = harness(turns);
+    const result = await readTaxWindow(h);
+    expect(result.kind).toBe('stopped');
+    expect(h.waits.reduce((a, w) => a + w.ms, 0)).toBeLessThanOrEqual(MAX_WAIT_PER_PAGE_MS);
   });
 
   it('stops at once when the service is unavailable or the answer is wrong', async () => {
@@ -283,6 +354,7 @@ describe('summarize and taxRows', () => {
 });
 
 describe('taxCsv', () => {
+  const HOSKY_UNIT = `${'a0'.repeat(28)}484f534b59`;
   const events = [
     readTaxPage(page([
       event(1, 'RECEIVE', [adaLeg('in', 25_000_000_000, '13375.005')]),
@@ -306,29 +378,107 @@ describe('taxCsv', () => {
     expect(first[13]).toBe('13375.00');
     expect(first[14]).toBe('GBP');
     const reward = lines[2].split(',');
-    expect(reward.slice(19, 23)).toEqual(['552', '554', 'member', 'pool1abc']);
+    expect(reward.slice(19, 23)).toEqual(['552', '554', 'member', POOL_HEX]);
     expect(lines[3].split(',')[13]).toBe('');
     expect(lines[5].split(',')[13]).toBe('371.48');
     expect(lines[7]).toContain(",'-HYP,");
     expect(lines[7]).toContain(',DIRECT_SWAP,Minswap;Splash,');
   });
 
-  it('writes Koinly rows: rewards labelled, withdrawals left out, a swap on one row', () => {
-    const lines = koinlyTaxCsv(events, 'GBP').split('\r\n');
+  it('writes Koinly rows: rewards labelled, withdrawals left out, a swap on one row, tokens by unit', () => {
+    const lines = koinlyTaxCsv(events, 'GBP', VAULT_STAKE).split('\r\n');
     expect(lines[0]).toBe(KOINLY_TAX_HEADER.join(','));
     expect(lines[1]).toMatch(/^2025-04-0\d \d\d:\d\d:\d\d UTC,,,25000\.000000,ADA,,,13375\.00,GBP,,RECEIVE,0{63}1$/);
     expect(lines[2]).toContain(',reward,REWARD epoch 552,');
     expect(lines.some(l => l.includes('REWARD_WITHDRAWAL'))).toBe(false);
-    expect(lines.filter(l => l.includes(',SEND,'))).toHaveLength(2);
-    expect(lines.find(l => l.includes(',TRADE,'))).toContain(',100.000000,ADA,120000,\'-HYP,,,53.10,GBP,,TRADE,');
+    expect(lines.filter(l => l.includes(',SEND'))).toHaveLength(2);
+    expect(lines.find(l => l.includes(',TRADE'))).toContain(`,100.000000,ADA,120000,${HOSKY_UNIT},,,53.10,GBP,,TRADE · -HYP,`);
     expect(lines.find(l => l.includes(',FEE,'))).toContain(',cost,FEE,');
     expect(lines).toHaveLength(1 + 1 + 1 + 2 + 1 + 1 + 1);
   });
 
-  it('names the file by vault, preset and window', () => {
-    expect(taxFileName('ab'.repeat(32), 'GB 2025–26', { from: '2025-04-05T23:00:00Z', toExclusive: '2026-04-05T23:00:00Z' }, 'nexus'))
-      .toBe('gerovault-abababab-tax-GB-2025-26-2025-04-05_2026-04-05.csv');
-    expect(taxFileName('cd'.repeat(32), 'OTHER 2024', { from: '2024-01-01T00:00:00Z', toExclusive: '2025-01-01T00:00:00Z' }, 'koinly'))
-      .toBe('gerovault-cdcdcdcd-tax-OTHER-2024-2024-01-01_2025-01-01-koinly.csv');
+  it('never names a token by a ticker that could pass for another currency', () => {
+    const fake = readTaxPage(page([event(1, 'RECEIVE', [{ ...hoskyLeg(), ticker: 'BTC' }, { ...usdmLeg(), direction: 'in', ticker: 'USDT' }])])).events;
+    const lines = koinlyTaxCsv(fake, 'GBP', VAULT_STAKE).split('\r\n').slice(1, 3);
+    for (const l of lines) {
+      const cells = l.split(',');
+      expect(cells[4]).toMatch(/^[0-9a-f]{56,}$/);
+      expect(cells[4]).not.toMatch(/^(BTC|USDT)$/);
+    }
+    expect(lines[0]).toContain('RECEIVE · BTC');
+  });
+
+  it('keeps Koinly’s file to one vault, whose moves to another are plain sends there', () => {
+    const transfer = { transfer: { fromWallet: VAULT_STAKE, toWallet: OTHER_STAKE }, id: `${hash(9)}:${VAULT_STAKE}:transfer:${OTHER_STAKE}`, role: 'transfer' };
+    const both = readTaxPage(page([
+      event(9, 'INTERNAL_TRANSFER', [adaLeg('out', 4_300_000_000, '2150.00')], transfer),
+      event(9, 'INTERNAL_TRANSFER', [adaLeg('in', 4_300_000_000, '2150.00')], { ...transfer, wallet: OTHER_STAKE, id: `${hash(9)}:${OTHER_STAKE}:transfer:${VAULT_STAKE}` }),
+      event(10, 'RECEIVE', [adaLeg('in', 1_000_000, '0.5')], { wallet: OTHER_STAKE }),
+    ])).events;
+    const mine = koinlyTaxCsv(both, 'GBP', VAULT_STAKE).split('\r\n').filter(Boolean);
+    expect(mine).toHaveLength(2);
+    expect(mine[1]).toMatch(/,4300\.000000,ADA,,,,,2150\.00,GBP,,INTERNAL_TRANSFER,/);
+    const theirs = koinlyTaxCsv(both, 'GBP', OTHER_STAKE).split('\r\n').filter(Boolean);
+    expect(theirs).toHaveLength(3);
+    // Nexus's own format keeps every vault, with its wallet column.
+    expect(nexusTaxCsv(both, 'GBP').split('\r\n').filter(Boolean)).toHaveLength(4);
+  });
+
+  it('names the file by vault, preset and the window’s days in its own time zone', () => {
+    expect(taxFileName('ab'.repeat(32), 'GB 2025–26', { from: '2025-04-05T23:00:00Z', toExclusive: '2026-04-05T23:00:00Z', timezone: 'Europe/London' }, 'nexus'))
+      .toBe('gerovault-abababab-tax-GB-2025-26-2025-04-06_2026-04-05.csv');
+    expect(taxFileName('ab'.repeat(32), 'DE 2025', { from: '2024-12-31T23:00:00Z', toExclusive: '2025-12-31T23:00:00Z', timezone: 'Europe/Berlin' }, 'nexus', 2))
+      .toBe('gerovault-abababab-and-2-tax-DE-2025-2025-01-01_2025-12-31.csv');
+    expect(taxFileName('cd'.repeat(32), 'calendar 2024', { from: '2024-01-01T00:00:00Z', toExclusive: '2025-01-01T00:00:00Z', timezone: 'UTC' }, 'koinly', 2))
+      .toBe('gerovault-cdcdcdcd-tax-calendar-2024-2024-01-01_2024-12-31-koinly.csv');
+  });
+});
+
+describe('a page as Nexus serialises it', () => {
+  const p = readTaxPage(nexusPage);
+
+  it('reads Nexus’s own shape: omitted trade / reward / transfer, plain-string quantities, hex pools', () => {
+    expect(p.events).toHaveLength(4);
+    const [reward, refund, trade, nft] = p.events;
+    expect(reward.reward).toMatchObject({ rewardType: 'member', poolId: '0f292fcaa02b8b2f9b3c8f9fd8e0bb21abedb692a6d5058df3ef2735' });
+    expect(reward.trade).toBeNull();
+    expect(reward.legs[0].valueFiat).toBe('3.4294682350000000000000000000000000');
+    expect(refund.reward?.poolId).toBeNull();
+    expect(refund.legs[0]).toMatchObject({ quantity: '2.000000', valueAda: '2.000000', valueFiat: null });
+    expect(nft.legs[0]).toMatchObject({ ticker: null, decimals: null, quantity: '1' });
+    expect(trade.trade?.tradeKind).toBe('DIRECT_SWAP');
+  });
+
+  it('keeps third-party values it can read and drops the rest, never failing the page', () => {
+    const trade = p.events[2];
+    expect(trade.legs[1].decimals).toBe(38);
+    expect(trade.legs[1].quantity).toBe('0.00000000000000000000000000000000012345');
+    expect(trade.trade?.venues).toEqual(['Minswap', 'Spectrum']);
+    const odd = readTaxPage(page([event(1, 'REWARD', [adaLeg('in', 1, '0.01')], {
+      reward: { earnedEpoch: 1, spendableEpoch: 3, rewardType: 'mïr reward', poolId: 'pool:bad' },
+      role: null,
+    }), event(2, 'TRADE', [{ ...hoskyLeg(), decimals: 300 }, { ...hoskyLeg(), decimals: 31 }], {
+      trade: { tradeKind: 'MAYBE SWAP', venues: [42, 'Ok'], tradePriceAda: 'n/a' },
+    })]));
+    expect(odd.events[0].reward).toMatchObject({ rewardType: 'unknown', poolId: null });
+    expect(odd.events[0].role).toBe('');
+    expect(odd.events[1].legs.map(l => l.decimals)).toEqual([null, 31]);
+    expect(odd.events[1].trade).toEqual({ tradeKind: 'UNKNOWN', venues: ['Ok'], tradePriceAda: null });
+  });
+
+  it('shows a hex pool as pool1…', () => {
+    expect(poolIdText('0f292fcaa02b8b2f9b3c8f9fd8e0bb21abedb692a6d5058df3ef2735')).toMatch(/^pool1[0-9a-z]{51}$/);
+    expect(poolIdText('pool1abc')).toBe('pool1abc');
+  });
+
+  it('summarises it, values each way for a trade, and pools on the reward row', () => {
+    const s = summarize([p]);
+    expect(s?.coverage).toMatchObject({ legs: 5, pricedLegs: 2, noPriceLegs: 3, flagged: 1 });
+    const rows = taxRows(p.events, 'Europe/London');
+    const trade = rows.find(r => r.group === 'trade');
+    expect(isOneWay('trade')).toBe(false);
+    expect(trade).toMatchObject({ fiatIn: '0', fiatOut: '53.1', partlyPriced: true });
+    expect(rows.find(r => r.group === 'reward')?.pools).toEqual(['0f292fcaa02b8b2f9b3c8f9fd8e0bb21abedb692a6d5058df3ef2735']);
+    expect(['received', 'reward', 'refund', 'sent', 'fee', 'deposit'].every(g => isOneWay(g as never))).toBe(true);
   });
 });

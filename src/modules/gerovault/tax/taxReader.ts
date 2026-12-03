@@ -9,6 +9,9 @@
  * - `chainNotReady` (503): three tries.
  * - `pending` (202, prices not ready): six tries.
  * - `unavailable` and `failed` stop at once.
+ * Each reason keeps its own count while one page is asked for, whatever comes between (202 and 429
+ * taking turns still runs out), and no page waits more than `MAX_WAIT_PER_PAGE_MS` in all. The counts
+ * start again only when a page arrives.
  * A stop keeps what was read and the cursor, so "Try again" goes on from there. Every page of one
  * read must carry the same window and currency (the cursor fixes them); one that does not fails the
  * read rather than mix two windows.
@@ -52,6 +55,8 @@ export const TIMEOUT_TRIES = 3;
 export const TIMEOUT_MIN_WAIT_MS = 60_000;
 export const CHAIN_TRIES = 3;
 export const PENDING_TRIES = 6;
+/** The longest one page is waited for, whatever the reasons. */
+export const MAX_WAIT_PER_PAGE_MS = 600_000;
 /** A vault with more pages than this is not read here (200 transactions a page). */
 export const MAX_TAX_PAGES = 500;
 
@@ -65,9 +70,10 @@ export async function readTaxWindow(options: TaxReadOptions): Promise<TaxReadRes
   const stop = (reason: TaxStopReason): TaxReadResult => ({ kind: 'stopped', reason, resume: { cursor, pages: [...pages] } });
   const cancelled = (): boolean => options.cancelled?.() === true;
 
-  let tries = 0;
+  const fresh = (): Record<TaxWaitReason, number> => ({ pending: 0, busy: 0, timeout: 0, chainNotReady: 0 });
+  let tries = fresh();
   let busySince: number | null = null;
-  let lastReason: TaxWaitReason | null = null;
+  let waited = 0;
 
   for (;;) {
     if (cancelled()) return stop('cancelled');
@@ -82,9 +88,9 @@ export async function readTaxWindow(options: TaxReadOptions): Promise<TaxReadRes
       if (page.nextCursor !== null && page.nextCursor === cursor) return stop('failed');
       pages.push(page);
       cursor = page.nextCursor;
-      tries = 0;
+      tries = fresh();
       busySince = null;
-      lastReason = null;
+      waited = 0;
       options.onPage?.([...pages]);
       if (cursor === null) return { kind: 'done', pages: [...pages] };
       continue;
@@ -92,12 +98,7 @@ export async function readTaxWindow(options: TaxReadOptions): Promise<TaxReadRes
     if (outcome.kind === 'unavailable' || outcome.kind === 'failed') return stop(outcome.kind);
 
     const reason: TaxWaitReason = outcome.kind;
-    if (reason !== lastReason) {
-      tries = 0;
-      busySince = null;
-    }
-    lastReason = reason;
-    tries += 1;
+    tries[reason] += 1;
     const now = options.now();
     let delay = outcome.retryAfterMs;
     let of: number | null;
@@ -107,9 +108,11 @@ export async function readTaxWindow(options: TaxReadOptions): Promise<TaxReadRes
       of = null;
     } else {
       of = reason === 'timeout' ? TIMEOUT_TRIES : reason === 'chainNotReady' ? CHAIN_TRIES : PENDING_TRIES;
-      if (tries >= of) return stop(reason);
+      if (tries[reason] >= of) return stop(reason);
       if (reason === 'timeout') delay = Math.max(delay, TIMEOUT_MIN_WAIT_MS);
     }
-    await options.wait(delay, { reason, until: now + delay, attempt: tries + 1, of });
+    if (waited + delay > MAX_WAIT_PER_PAGE_MS) return stop(reason);
+    waited += delay;
+    await options.wait(delay, { reason, until: now + delay, attempt: tries[reason] + 1, of });
   }
 }

@@ -25,18 +25,24 @@
       <dl class="glass-tier tax-export__summary" data-test="tax-export-summary">
         <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.window') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.windowValue', days) }}</dd></div>
         <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.valuesIn') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.valuesInValue', { currency: summary.currency }) }}</dd></div>
-        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.rows') }}</dt><dd class="g-mono" data-test="tax-export-rows">{{ $t('gerovault.tax.export.rowsValue', { legs: legCount, events: summary.events }) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.rows') }}</dt><dd class="g-mono" data-test="tax-export-rows">{{ $t('gerovault.tax.export.rowsValue', { rows: rowCount, events: eventCount }) }}</dd></div>
         <div class="tax-export__row"><dt>{{ $t('gerovault.tax.coverage.noPrice') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.emptyCell', { n: summary.coverage.noPriceLegs }) }}</dd></div>
         <div class="tax-export__row"><dt>{{ $t('gerovault.tax.coverage.unclassified') }}</dt><dd class="g-mono">{{ summary.coverage.unclassified }}</dd></div>
         <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.memos') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.memosNo') }}</dd></div>
       </dl>
 
+      <!-- Both first lines are laid out in one cell and only the chosen one shows, so switching
+           formats never changes the dialog's height. -->
       <div v-if="detailsVisible" class="glass-tier tax-export__preview" data-test="tax-export-header">
         <span class="t-label">{{ $t('gerovault.tax.export.firstLine') }}</span>
-        <span class="g-mono tax-export__hint">{{ header }}</span>
+        <span class="tax-export__headers">
+          <span v-for="f in FORMATS" :key="f" class="g-mono tax-export__hint" :class="{ 'tax-export__hidden': format !== f }" :aria-hidden="format !== f">{{ HEADERS[f] }}</span>
+        </span>
       </div>
 
       <p class="t-caption tax-export__text">{{ $t('gerovault.tax.export.about') }}</p>
+      <!-- With several vaults, laid out for both formats and shown for Koinly, so the dialog keeps its height. -->
+      <p v-if="vaultNames.length > 1" class="t-caption tax-export__text" :class="{ 'tax-export__hidden': format !== 'koinly' }" :aria-hidden="format !== 'koinly'" data-test="tax-export-one-vault">{{ $t('gerovault.tax.export.koinlyOneVault', { vault: vaultNames[0] }) }}</p>
       <GNote v-if="problem" tone="error" role="alert" data-test="tax-export-problem">{{ $t('gerovault.tax.export.failed') }}</GNote>
 
       <div class="tax-export__foot">
@@ -73,10 +79,14 @@ defineOptions({ name: 'VaultTaxExportDialog' });
 const props = defineProps<{
   isOpen: boolean;
   vaultId: string;
-  /** Already safe to show. */
-  vaultName: string;
-  /** The preset and year, as the file name carries them ("GB 2025–26"). */
+  /** The vaults the read covers, this one first; already safe to show. */
+  vaultNames: readonly string[];
+  /** This vault's stake address: Koinly's file is this vault's alone. */
+  wallet: string;
+  /** The preset and year as the file name carries them ("GB 2025–26", "calendar 2025"). */
   label: string;
+  /** The preset and year as people read them ("United Kingdom 2025–26"). */
+  titleLabel: string;
   pages: readonly TaxPage[];
   summary: TaxSummary;
   /** A test hands the file in here instead of downloading it. */
@@ -90,17 +100,26 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 const format = ref<TaxCsvFormat>('nexus');
 const problem = ref(false);
 
+/** The CSV files' line end. */
+const CRLF = String.fromCharCode(13, 10);
+const HEADERS: Readonly<Record<TaxCsvFormat, string>> = { nexus: NEXUS_TAX_CSV_HEADER.join(', '), koinly: KOINLY_TAX_HEADER.join(', ') };
 const events = computed(() => allEvents(props.pages));
-const legCount = computed(() => events.value.reduce((n, e) => n + e.legs.length, 0));
+/** The file as it would be written now: its rows and events are counted from it, per format. */
+const text = computed(() => taxCsv(format.value, events.value, props.summary.currency, props.wallet));
+const rowCount = computed(() => text.value.split(CRLF).filter(Boolean).length - 1);
+const eventCount = computed(() => (format.value === 'koinly' ? events.value.filter(e => e.wallet === props.wallet).length : events.value.length));
 const days = computed(() => windowDays(props.summary.window));
-const subtitle = computed(() => t('gerovault.tax.export.subtitle', { vault: props.vaultName, label: props.label, n: props.summary.events }));
-const header = computed(() => (format.value === 'koinly' ? KOINLY_TAX_HEADER : NEXUS_TAX_CSV_HEADER).join(', '));
+const subtitle = computed(() => t('gerovault.tax.export.subtitle', {
+  vault: props.vaultNames.length > 1 ? t('gerovault.tax.export.vaults', { first: props.vaultNames[0], n: props.vaultNames.length - 1 }) : props.vaultNames[0],
+  label: props.titleLabel,
+  n: props.summary.events,
+}));
 
 function download(): void {
   problem.value = false;
   try {
-    const text = taxCsv(format.value, events.value, props.summary.currency);
-    (props.save ?? downloadRecoveryFile)(new TextEncoder().encode(text), taxFileName(props.vaultId, props.label, props.summary.window, format.value));
+    const name = taxFileName(props.vaultId, props.label, props.summary.window, format.value, props.vaultNames.length - 1);
+    (props.save ?? downloadRecoveryFile)(new TextEncoder().encode(text.value), name);
     emit('close');
   } catch {
     problem.value = true;
@@ -123,6 +142,9 @@ function download(): void {
 .tax-export__row dt { color: var(--g-text-2); }
 .tax-export__row dd { margin: 0; color: var(--g-text-1); text-align: right; }
 .tax-export__preview { display: flex; flex-direction: column; gap: var(--g-s-2); padding: var(--g-s-3) var(--g-s-4); }
+.tax-export__headers { display: grid; }
+.tax-export__headers > * { grid-area: 1 / 1; }
+.tax-export__hidden { visibility: hidden; }
 .tax-export__foot { display: flex; justify-content: space-between; align-items: center; gap: var(--g-s-3); flex-wrap: wrap; }
 .tax-export__buttons { display: flex; gap: var(--g-s-2); }
 @media (max-width: 600px) {

@@ -10,7 +10,9 @@ import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import type { TaxTransport, TaxTransportRequest, TaxTransportResponse } from './taxClient';
 import { clearVaultTaxCache } from './useVaultTax';
 import VaultTaxPanel from './VaultTaxPanel.vue';
+import { vaultStakeAddress } from './taxVaults';
 import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, page, usdmLeg } from './__fixtures__/taxFixtures';
+import nexusPage from './__fixtures__/nexusTaxPage.json';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
@@ -49,8 +51,10 @@ function transportOf(answers: TaxTransportResponse[]) {
 }
 const ok = (data: unknown): TaxTransportResponse => ({ status: 200, headers: {}, data });
 
-function mountPanel(options: { network?: string; answers?: TaxTransportResponse[]; others?: { vaultId: string; name: string; stakeAddress: string }[] } = {}) {
-  const { transport, requests } = transportOf(options.answers ?? fullYear.map(ok));
+function mountPanel(options: { network?: string; answers?: TaxTransportResponse[]; others?: { vaultId: string; name: string; stakeAddress: string }[]; transport?: TaxTransport; debounceMs?: number; now?: () => number } = {}) {
+  const made = transportOf(options.answers ?? fullYear.map(ok));
+  const transport = options.transport ?? made.transport;
+  const requests = made.requests;
   const save = vi.fn();
   const wrapper = mount(VaultTaxPanel, {
     props: {
@@ -58,8 +62,9 @@ function mountPanel(options: { network?: string; answers?: TaxTransportResponse[
       others: options.others ?? [],
       proposals: new Map([[hash(40), { proposalId: 'p1', memo: 'Studio Nine retainer', signed: [] }]]),
       transport,
-      now: () => NOW,
+      now: options.now ?? (() => NOW),
       save,
+      debounceMs: options.debounceMs ?? 0,
     },
     global: { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } },
     attachTo: document.body,
@@ -192,7 +197,7 @@ describe('VaultTaxPanel', () => {
     await wrapper.get('[data-test="vault-tax-download"]').trigger('click');
     await flushPromises();
     const dialog = document.body.querySelector('[data-test="tax-export"]');
-    expect(dialog?.textContent).toContain('gerovault.tax.export.rowsValue {"legs":8,"events":7}');
+    expect(dialog?.textContent).toContain('gerovault.tax.export.rowsValue {"rows":8,"events":7}');
     (document.body.querySelector('[data-test="tax-export-download"]') as HTMLButtonElement).click();
     await flushPromises();
     expect(save).toHaveBeenCalledTimes(1);
@@ -212,4 +217,120 @@ describe('VaultTaxPanel', () => {
     expect(new TextDecoder().decode(koinly).split('\r\n')[0]).toBe('Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Net Worth Amount,Net Worth Currency,Label,Description,TxHash');
     expect(koinlyName).toMatch(/-koinly\.csv$/);
   });
+
+  it('aborts the read a new window replaces, request included, and shows only the new one', async () => {
+    const signals: AbortSignal[] = [];
+    let call = 0;
+    const transport: TaxTransport = vi.fn((request: TaxTransportRequest) => {
+      call += 1;
+      if (request.signal) signals.push(request.signal);
+      if (call === 1) {
+        return new Promise<TaxTransportResponse>((_resolve, reject) => {
+          request.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      return Promise.resolve(ok(page([event(1, 'RECEIVE', [adaLeg('in', 7_000_000, '3.50')])])));
+    });
+    const { wrapper } = mountPanel({ transport });
+    await flushPromises();
+    expect(wrapper.find('[data-test="vault-tax-reading"]').exists()).toBe(true);
+    wrapper.findAllComponents(VSelect)[1].vm.$emit('update:modelValue', 2023);
+    await flushPromises();
+    expect(signals[0].aborted).toBe(true);
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('[data-test="vault-tax-tile-events"]').text()).toContain('1');
+  });
+
+  it('waits for the owner to stop changing the window before it reads', async () => {
+    const answers = [...fullYear.map(ok), ok(page([]))];
+    const { wrapper, requests } = mountPanel({ answers, debounceMs: 30 });
+    await flushPromises();
+    expect(requests).toHaveLength(2);
+    const year = wrapper.findAllComponents(VSelect)[1];
+    year.vm.$emit('update:modelValue', 2024);
+    year.vm.$emit('update:modelValue', 2023);
+    year.vm.$emit('update:modelValue', 2022);
+    await flushPromises();
+    expect(requests).toHaveLength(2);
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2].params?.['taxYear']).toBe('2022');
+  });
+
+  it('keeps a read for a while, reads again on request, and again once a running year has aged', async () => {
+    let clock = NOW;
+    const running = page([event(1, 'RECEIVE', [adaLeg('in', 7_000_000, '3.50')])], null, { from: '2026-01-01T00:00:00Z', toExclusive: '2026-12-03T11:45:00Z', timezone: 'UTC' });
+    const first = mountPanel({ answers: [ok(running), ok(running), ok(running)], now: () => clock });
+    await flushPromises();
+    expect(first.wrapper.find('[data-test="vault-tax-ends-early"]').exists()).toBe(true);
+    first.wrapper.unmount();
+
+    const again = mountPanel({ answers: [ok(running)], now: () => clock });
+    await flushPromises();
+    expect(again.transport).not.toHaveBeenCalled();
+    await again.wrapper.get('[data-test="vault-tax-reload"]').trigger('click');
+    await flushPromises();
+    expect(again.transport).toHaveBeenCalledTimes(1);
+    again.wrapper.unmount();
+
+    clock += 11 * 60_000;
+    const later = mountPanel({ answers: [ok(running)], now: () => clock });
+    await flushPromises();
+    expect(later.transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a trade each way, never as a gain or loss, and a reward’s pool as pool1…', async () => {
+    const { wrapper } = mountPanel({ answers: [ok(nexusPage)] });
+    await flushPromises();
+    const trade = wrapper.get('[data-test="vault-tax-row-trade"]');
+    const value = trade.get('[data-test="vault-tax-row-value"]');
+    expect(value.text()).toContain('out');
+    expect(value.text()).not.toMatch(/^[+−]/);
+    expect(value.classes()).not.toContain('delta-up');
+    expect(value.classes()).not.toContain('delta-down');
+    const tradeType = wrapper.get('[data-test="vault-tax-type-trade"]');
+    expect(tradeType.text()).toContain('out');
+    expect(tradeType.find('.delta-up, .delta-down').exists()).toBe(false);
+    await wrapper.get('[data-test="vault-tax-row-reward"]').trigger('click');
+    expect(wrapper.get('[data-test="vault-tax-pool"]').text()).toMatch(/^pool1[0-9a-z]{51}$/);
+    expect(wrapper.get('[data-test="vault-tax-scope"]').text()).toBe('gerovault.tax.notDone.scope');
+  });
+
+  it('offers no Try again after a history too long to read here', async () => {
+    let n = 0;
+    const transport: TaxTransport = vi.fn(async () => {
+      n += 1;
+      return ok(page([], `c${n}`));
+    });
+    const { wrapper } = mountPanel({ transport });
+    await vi.waitFor(() => expect(wrapper.find('[data-test="vault-tax-stopped-tooLong"]').exists()).toBe(true), { timeout: 10_000 });
+    expect(wrapper.find('[data-test="vault-tax-try-again"]').exists()).toBe(false);
+  });
+
+  it('names every vault of a read in the file dialog, and says Koinly’s file is this vault’s alone', async () => {
+    const answers = [...fullYear.map(ok), ok(page([
+      event(9, 'RECEIVE', [adaLeg('in', 1_000_000, '0.5')], { wallet: OTHER_STAKE }),
+      event(10, 'RECEIVE', [adaLeg('in', 2_000_000, '1.0')], { wallet: vaultStakeAddress({ network: 'mainnet', stakeScriptHash: STAKE_HASH }) }),
+    ]))];
+    const { wrapper, save } = mountPanel({ answers, others: [{ vaultId: 'cd'.repeat(32), name: 'Petty cash', stakeAddress: OTHER_STAKE }] });
+    await flushPromises();
+    wrapper.findAllComponents(VSelect)[3].vm.$emit('update:modelValue', ['cd'.repeat(32)]);
+    await flushPromises();
+    await wrapper.get('[data-test="vault-tax-download"]').trigger('click');
+    await flushPromises();
+    const dialog = document.body.querySelector('[data-test="tax-export"]')?.closest('.v-overlay') ?? document.body;
+    expect(dialog.textContent).toContain('Ops treasury⁩ and 1 more');
+    const note = document.body.querySelector('[data-test="tax-export-one-vault"]');
+    expect(note?.classList.contains('tax-export__hidden')).toBe(true);
+    expect(document.body.querySelector('[data-test="tax-export-rows"]')?.textContent).toContain('{"rows":2,"events":2}');
+    (document.body.querySelector('[data-test="tax-export-format-koinly"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(note?.classList.contains('tax-export__hidden')).toBe(false);
+    expect(document.body.querySelector('[data-test="tax-export-rows"]')?.textContent).toContain('{"rows":1,"events":1}');
+    (document.body.querySelector('[data-test="tax-export-download"]') as HTMLButtonElement).click();
+    await flushPromises();
+    const [bytes, name] = save.mock.calls[0] as [Uint8Array, string];
+    expect(new TextDecoder().decode(bytes)).not.toContain(OTHER_STAKE);
+    expect(name).not.toContain('-and-');
+  });
 });
+

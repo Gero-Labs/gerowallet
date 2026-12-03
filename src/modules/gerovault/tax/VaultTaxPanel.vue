@@ -85,7 +85,10 @@
         </GButton>
       </div>
 
-      <p v-if="summary" class="t-caption vault-tax__window" data-test="vault-tax-window">{{ windowText }}</p>
+      <div v-if="summary" class="vault-tax__window">
+        <p class="t-caption" data-test="vault-tax-window">{{ windowText }}</p>
+        <GButton tier="tertiary" compact data-test="vault-tax-reload" @click="tax.reload()">{{ $t('gerovault.tax.readAgain') }}</GButton>
+      </div>
       <GNote v-if="summary && endsEarly(summary.window)" tone="warning" role="status" data-test="vault-tax-ends-early">
         {{ $t('gerovault.tax.endsEarly', { year: yearName, end: windowEnd(summary.window) }) }}
       </GNote>
@@ -120,7 +123,7 @@
           <strong>{{ $t(`gerovault.tax.stopped.${stopKey(state.reason)}`) }}</strong>
           <span class="vault-tax__note-body">{{ stoppedBody }}</span>
         </GNote>
-        <div v-if="state.reason !== 'unavailable'" class="vault-tax__actions">
+        <div v-if="state.reason !== 'unavailable' && state.reason !== 'tooLong'" class="vault-tax__actions">
           <GButton tier="secondary" compact data-test="vault-tax-try-again" @click="tax.tryAgain()">{{ $t('gerovault.tax.tryAgain') }}</GButton>
         </div>
       </div>
@@ -189,6 +192,7 @@
               <h3 class="t-body vault-tax__strong">{{ $t('gerovault.tax.notDone.title') }}</h3>
               <p class="t-body-sm">{{ $t('gerovault.tax.notDone.body') }}</p>
               <p class="t-caption">{{ $t('gerovault.tax.notDone.never') }}</p>
+              <p class="t-caption" data-test="vault-tax-scope">{{ $t('gerovault.tax.notDone.scope') }}</p>
             </div>
           </div>
         </div>
@@ -265,6 +269,7 @@
                   <div v-if="row.txHash"><dt>{{ $t('gerovault.tax.fact.tx') }}</dt><dd><ExplorerLink type="tx" :id="row.txHash" x-small network="mainnet" /></dd></div>
                   <div><dt>{{ $t('gerovault.tax.fact.id') }}</dt><dd class="g-mono vault-tax__break">{{ row.idText }}</dd></div>
                   <div><dt>{{ $t('gerovault.tax.fact.type') }}</dt><dd class="g-mono">{{ row.typeText }}</dd></div>
+                  <div v-if="row.pools"><dt>{{ $t('gerovault.tax.fact.pool') }}</dt><dd class="g-mono vault-tax__break" data-test="vault-tax-pool">{{ row.pools }}</dd></div>
                 </dl>
                 <p v-for="f in row.flagTexts" :key="f" class="t-caption vault-tax__flag">{{ f }}</p>
               </div>
@@ -283,8 +288,10 @@
       v-if="exportOpen && summary"
       :is-open="exportOpen"
       :vault-id="record.vaultId"
-      :vault-name="vaultName"
-      :label="`${country} ${yearName}`"
+      :vault-names="readVaultNames"
+      :wallet="ownStake ?? ''"
+      :label="fileLabel"
+      :title-label="`${countryName} ${yearName}`"
       :pages="donePages"
       :summary="summary"
       :save="save"
@@ -316,10 +323,10 @@ import HistoryViewSwitch, { type HistoryView } from './HistoryViewSwitch.vue';
 import VaultTaxExportDialog from './VaultTaxExportDialog.vue';
 import type { TaxTransport } from './taxClient';
 import { subtractDecimals } from './taxDecimal';
-import { endsEarly, eventDay, formatAmountBothWays, formatFiat, formatQuantity, windowDays, windowEnd } from './taxDisplay';
+import { endsEarly, eventDay, formatAmountBothWays, formatFiat, formatQuantity, poolIdText, windowDays, windowEnd } from './taxDisplay';
 import type { TaxStopReason, TaxWaitReason } from './taxReader';
 import { OTHER_COUNTRY, TAX_COUNTRIES, TAX_CURRENCIES, currentTaxYear, defaultCurrency, taxCountry, taxYearName, taxYears } from './taxPresets';
-import { TAX_FILTERS, allEvents, assetName, matchesFilter, priceSourceOf, summarize, taxRows, type TaxFilter, type TaxGroup, type TaxGroupSummary, type TaxRow } from './taxSummary';
+import { TAX_FILTERS, allEvents, assetName, isOneWay, matchesFilter, priceSourceOf, summarize, taxRows, type TaxFilter, type TaxGroup, type TaxGroupSummary, type TaxRow } from './taxSummary';
 import { vaultStakeAddress, type TaxVault } from './taxVaults';
 import { useVaultTax } from './useVaultTax';
 
@@ -334,8 +341,9 @@ const props = withDefaults(defineProps<{
   /** Tests hand these in. */
   transport?: TaxTransport;
   now?: () => number;
+  debounceMs?: number;
   save?: (bytes: Uint8Array, fileName: string) => void;
-}>(), { others: () => [], proposals: () => new Map(), transport: undefined, now: undefined, save: undefined });
+}>(), { others: () => [], proposals: () => new Map(), transport: undefined, now: undefined, save: undefined, debounceMs: undefined });
 const emit = defineEmits<{ view: [view: HistoryView] }>();
 
 const { t } = useTranslation();
@@ -412,7 +420,13 @@ const stakeAddresses = computed<readonly string[]>(() => {
   const extra = props.others.filter(o => together.value.includes(o.vaultId)).map(o => o.stakeAddress);
   return [own, ...extra];
 });
-const tax = useVaultTax({ network, stakeAddresses, country, year, currency, transport: props.transport, now });
+const tax = useVaultTax({ network, stakeAddresses, country, year, currency, transport: props.transport, now, debounceMs: props.debounceMs });
+const ownStake = computed(() => vaultStakeAddress(props.record));
+/** The vaults the read covers, this one first, for the file's dialog. */
+const readVaultNames = computed(() => [vaultName.value, ...props.others.filter(o => together.value.includes(o.vaultId)).map(o => o.name)]);
+const countryName = computed(() => countryItems.value.find(c => c.value === country.value)?.title ?? country.value);
+/** The preset in the file name: the country code, or "calendar" for no country. */
+const fileLabel = computed(() => `${country.value === OTHER_COUNTRY ? 'calendar' : country.value} ${yearName.value}`);
 const state = tax.state;
 const reading = computed(() => state.value.kind === 'reading' || state.value.kind === 'waiting');
 const donePages = computed(() => (state.value.kind === 'done' ? state.value.pages : []));
@@ -459,11 +473,19 @@ const windowText = computed(() => {
   const s = summary.value;
   if (!s) return '';
   const days = windowDays(s.window);
-  return t('gerovault.tax.window', { from: days.from, to: days.to, zone: s.window.timezone, currency: s.currency, pages: s.pages, version: s.classifierVersion });
+  const readAt = state.value.kind === 'done' ? new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(state.value.readAt)) : '';
+  return t('gerovault.tax.window', { from: days.from, to: days.to, zone: s.window.timezone, currency: s.currency, pages: s.pages, version: s.classifierVersion, read: readAt });
 });
 
 const group = (g: TaxGroup): TaxGroupSummary | undefined => summary.value?.groups.find(x => x.group === g);
 const fiat = (v: string, signed = false): string => formatFiat(v, summary.value?.currency ?? 'USD', signed);
+/** Value that moved both ways (a trade, an internal transfer): each way, unsigned, never netted. */
+function bothWays(fiatIn: string, fiatOut: string): string {
+  const parts: string[] = [];
+  if (Number(fiatIn) !== 0) parts.push(t('gerovault.tax.valueIn', { value: fiat(fiatIn) }));
+  if (Number(fiatOut) !== 0) parts.push(t('gerovault.tax.valueOut', { value: fiat(fiatOut) }));
+  return parts.join(' · ') || fiat('0');
+}
 
 const tiles = computed(() => {
   const s = summary.value;
@@ -501,8 +523,8 @@ const typeRows = computed(() => (summary.value?.groups ?? []).map(g => {
     events: g.events,
     note,
     amount: amountText(g),
-    value: g.valued ? fiat(net, true) : t('gerovault.tax.notValued'),
-    tone: !g.valued || g.group === 'internal' ? '' : Number(net) > 0 ? 'delta-up' : Number(net) < 0 ? 'delta-down' : '',
+    value: !g.valued ? t('gerovault.tax.notValued') : isOneWay(g.group) ? fiat(net, true) : bothWays(g.fiatIn, g.fiatOut),
+    tone: !g.valued || !isOneWay(g.group) ? '' : Number(net) > 0 ? 'delta-up' : Number(net) < 0 ? 'delta-down' : '',
   };
 }));
 
@@ -568,8 +590,9 @@ function rowView(row: TaxRow) {
     title,
     note: notes.filter(Boolean).join(' · '),
     amounts: parts.length > 2 ? [...parts.slice(0, 2), t('gerovault.tax.moreAssets', { n: parts.length - 2 })] : parts,
-    value: row.group === 'withdrawal' ? '—' : row.value === null ? t('gerovault.tax.noValue') : fiat(row.value, true),
-    valueTone: row.value === null || row.group === 'internal' || row.group === 'withdrawal' ? 'vault-tax__dim' : Number(row.value) > 0 ? 'delta-up' : Number(row.value) < 0 ? 'delta-down' : '',
+    value: row.group === 'withdrawal' ? '—' : row.value === null ? t('gerovault.tax.noValue') : isOneWay(row.group) ? fiat(row.value, true) : bothWays(row.fiatIn, row.fiatOut),
+    valueTone: row.value === null || row.group === 'withdrawal' ? 'vault-tax__dim' : !isOneWay(row.group) ? '' : Number(row.value) > 0 ? 'delta-up' : Number(row.value) < 0 ? 'delta-down' : '',
+    pools: [...new Set(row.pools.map(poolIdText))].join(', '),
     price: row.price,
     priceWarn: row.price === 'none' || row.price === 'stale',
     txHash: row.txHash,
@@ -666,6 +689,11 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   flex: 1 1 0;
 }
 .vault-tax__window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-2);
   margin-top: calc(-1 * var(--g-s-2));
 }
 .vault-tax__tiles {

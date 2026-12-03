@@ -6,9 +6,13 @@
  *   `valueFiat` with exactly two decimals rounded half to even, an empty field for a missing value,
  *   CRLF line ends, and a leading `'` on a field a spreadsheet would read as a formula. So a tool
  *   that reads Nexus's file reads this one.
- * - Koinly CSV: Koinly's universal format from the same events. A reward is labelled `reward`, a
- *   fee `cost`; a reward withdrawal gets no row (the reward was already received); Net Worth is the
- *   leg's value at the time when Nexus has one.
+ * - Koinly CSV: Koinly's universal format from the same events, for ONE vault: Koinly keeps one
+ *   wallet per file and matches moves between wallets itself, so a read of several vaults gives
+ *   the file of the vault asked for (a move to another vault is a plain send there). A reward is
+ *   labelled `reward`, a fee `cost`; a reward withdrawal gets no row (the reward was already
+ *   received); Net Worth is the leg's value at the time when Nexus has one. A token is named by its
+ *   unit, never its ticker: a ticker is anyone's text, and one reading BTC must not import as
+ *   bitcoin. The ticker goes in the description.
  * Neither carries memos or proposal titles: those stay on this device.
  */
 import { csvCell } from '@/modules/gerovault/history/ledgerExport';
@@ -52,18 +56,21 @@ function koinlyDate(unix: number): string {
   return `${new Date(unix * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 }
 
-/** Koinly reads a token by its ticker when it has one, else by its unit. */
-const koinlyCurrency = (leg: TaxLeg): string => (leg.unit === 'lovelace' ? 'ADA' : leg.ticker ?? leg.unit);
+/** ADA, or a token's unit (policy id and asset name): unique, where a ticker is not. */
+const koinlyCurrency = (leg: TaxLeg): string => (leg.unit === 'lovelace' ? 'ADA' : leg.unit);
 
 function koinlyLabel(type: string): string {
   return type === 'REWARD' ? 'reward' : type === 'FEE' ? 'cost' : '';
 }
 
-function description(e: TaxEvent): string {
-  return e.reward ? `${e.type} epoch ${e.reward.earnedEpoch}` : e.type;
+function description(e: TaxEvent, legs: readonly TaxLeg[]): string {
+  const base = e.reward ? `${e.type} epoch ${e.reward.earnedEpoch}` : e.type;
+  const tickers = [...new Set(legs.filter(l => l.unit !== 'lovelace' && l.ticker).map(l => l.ticker as string))];
+  return tickers.length > 0 ? `${base} · ${tickers.join(', ')}` : base;
 }
 
-export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string): string {
+/** Koinly's file for one vault (`wallet`, its stake address): that vault's events only. */
+export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string, wallet: string): string {
   const lines: string[] = [line(KOINLY_TAX_HEADER)];
   const worth = (legs: readonly TaxLeg[]): [string, string] => {
     if (legs.length === 0 || legs.some(l => l.valueFiat === null)) return ['', ''];
@@ -71,14 +78,14 @@ export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string): str
     return [roundHalfEven(legs[0].valueFiat as string, 2), currency];
   };
   for (const e of events) {
-    if (e.type === 'REWARD_WITHDRAWAL' || e.legs.length === 0) continue;
+    if (e.wallet !== wallet || e.type === 'REWARD_WITHDRAWAL' || e.legs.length === 0) continue;
     const date = koinlyDate(e.blockTimeUnix);
     const label = koinlyLabel(e.type);
     const sent = e.legs.filter(l => l.direction === 'out');
     const received = e.legs.filter(l => l.direction === 'in');
     if (e.type === 'TRADE' && sent.length === 1 && received.length === 1) {
       const [amount, ccy] = worth(sent);
-      lines.push(line([date, sent[0].quantity, koinlyCurrency(sent[0]), received[0].quantity, koinlyCurrency(received[0]), '', '', amount, ccy, label, description(e), text(e.txHash)]));
+      lines.push(line([date, sent[0].quantity, koinlyCurrency(sent[0]), received[0].quantity, koinlyCurrency(received[0]), '', '', amount, ccy, label, description(e, e.legs), text(e.txHash)]));
       continue;
     }
     for (const leg of e.legs) {
@@ -88,20 +95,41 @@ export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string): str
         date,
         out ? leg.quantity : '', out ? koinlyCurrency(leg) : '',
         out ? '' : leg.quantity, out ? '' : koinlyCurrency(leg),
-        '', '', amount, ccy, label, description(e), text(e.txHash),
+        '', '', amount, ccy, label, description(e, [leg]), text(e.txHash),
       ]));
     }
   }
   return `${lines.join('\r\n')}\r\n`;
 }
 
-export function taxCsv(format: TaxCsvFormat, events: readonly TaxEvent[], currency: string): string {
-  return format === 'koinly' ? koinlyTaxCsv(events, currency) : nexusTaxCsv(events, currency);
+export function taxCsv(format: TaxCsvFormat, events: readonly TaxEvent[], currency: string, wallet: string): string {
+  return format === 'koinly' ? koinlyTaxCsv(events, currency, wallet) : nexusTaxCsv(events, currency);
 }
 
-/** The file name: the vault's short id, the window and the format. */
-export function taxFileName(vaultId: string, label: string, window: { from: string; toExclusive: string }, format: TaxCsvFormat): string {
-  const day = (iso: string): string => new Date(iso).toISOString().slice(0, 10);
+/** A moment's day in the window's time zone, "2025-04-06". */
+function dayIn(timezone: string, at: number): string {
+  const format = (zone: string): string => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at));
+  try {
+    return format(timezone);
+  } catch {
+    return format('UTC');
+  }
+}
+
+/**
+ * The file name: the vault's short id (and how many more vaults a Nexus file holds), the preset and
+ * year, and the window's first and last day in its own time zone.
+ */
+export function taxFileName(
+  vaultId: string,
+  label: string,
+  window: { from: string; toExclusive: string; timezone: string },
+  format: TaxCsvFormat,
+  moreVaults = 0,
+): string {
   const safe = label.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
-  return `gerovault-${vaultId.slice(0, 8)}-tax-${safe}-${day(window.from)}_${day(window.toExclusive)}${format === 'koinly' ? '-koinly' : ''}.csv`;
+  const vaults = format === 'nexus' && moreVaults > 0 ? `${vaultId.slice(0, 8)}-and-${moreVaults}` : vaultId.slice(0, 8);
+  const first = dayIn(window.timezone, Date.parse(window.from));
+  const last = dayIn(window.timezone, Date.parse(window.toExclusive) - 1);
+  return `gerovault-${vaults}-tax-${safe}-${first}_${last}${format === 'koinly' ? '-koinly' : ''}.csv`;
 }

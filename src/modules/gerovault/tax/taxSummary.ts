@@ -35,6 +35,16 @@ export function taxGroupOf(type: string): TaxGroup {
   return GROUP_OF[type] ?? 'other';
 }
 
+/**
+ * Groups whose value only goes one way (into the vault, or out of it), so a signed sum is what
+ * moved. A trade, an internal transfer and anything unclassified move value both ways: their in
+ * minus out would read as a gain or loss, which this screen never shows, so they show each way.
+ */
+const ONE_WAY: ReadonlySet<TaxGroup> = new Set<TaxGroup>(['received', 'reward', 'refund', 'sent', 'fee', 'deposit']);
+export function isOneWay(group: TaxGroup): boolean {
+  return ONE_WAY.has(group);
+}
+
 /** Where a leg's price came from, as the screen names it. */
 export type TaxPriceSource = 'ada' | 'pool' | 'trade' | 'stale' | 'none' | 'notValued' | 'other';
 
@@ -193,14 +203,19 @@ export interface TaxRow {
   readonly rewardCount: number;
   readonly firstEpoch: number | null;
   readonly lastEpoch: number | null;
+  /** The pools a reward row's rewards came from, as Nexus gives them. */
+  readonly pools: readonly string[];
   readonly blockTimeUnix: number;
   readonly txHash: string | null;
   readonly wallet: string;
   readonly ids: readonly string[];
   readonly legs: readonly TaxLeg[];
   readonly amounts: readonly TaxAmount[];
-  /** Net of the priced legs (in − out), or null when no valued leg has a value. */
+  /** Net of the priced legs (in − out), or null when no valued leg has a value. Shown only for one-way groups. */
   readonly value: string | null;
+  /** Sums of the priced legs each way, exact decimal strings. */
+  readonly fiatIn: string;
+  readonly fiatOut: string;
   /** Some valued legs have no value. */
   readonly partlyPriced: boolean;
   /** The weakest price source among its legs. */
@@ -232,6 +247,7 @@ function rowOf(key: string, list: readonly TaxEvent[]): TaxRow {
     rewardCount: group === 'reward' ? list.length : 0,
     firstEpoch: epochs.length > 0 ? Math.min(...epochs) : null,
     lastEpoch: epochs.length > 0 ? Math.max(...epochs) : null,
+    pools: [...new Set(list.map(e => e.reward?.poolId).filter((p): p is string => typeof p === 'string'))],
     blockTimeUnix: first.blockTimeUnix,
     txHash: first.txHash,
     wallet: first.wallet,
@@ -239,6 +255,8 @@ function rowOf(key: string, list: readonly TaxEvent[]): TaxRow {
     legs,
     amounts: amountsOf(legs),
     value: priced.length > 0 ? subtractDecimals(fiatSum(priced, 'in'), fiatSum(priced, 'out')) : null,
+    fiatIn: fiatSum(priced, 'in'),
+    fiatOut: fiatSum(priced, 'out'),
     partlyPriced: priced.length < valued.length,
     price: weakest(legs),
     flags,

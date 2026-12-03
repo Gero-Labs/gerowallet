@@ -7,6 +7,8 @@ export const OTHER_STAKE = `stake17${'y'.repeat(52)}`;
 export const hash = (n: number): string => n.toString(16).padStart(64, '0');
 const HOSKY = `${'a0'.repeat(28)}484f534b59`;
 const USDM = `${'c4'.repeat(28)}5553444d`;
+/** A pool as yaci-store keeps it, and Nexus passes it on: its 28-byte hash in hex. */
+export const POOL_HEX = '0f'.repeat(28);
 
 export interface RawLeg {
   direction: 'in' | 'out';
@@ -39,7 +41,7 @@ export const usdmLeg = (): RawLeg => ({
 export function event(n: number, type: string, legs: RawLeg[], extra: Record<string, unknown> = {}, unix = 1_744_100_000 + n * 86_400): Record<string, unknown> {
   const reward = type === 'REWARD';
   return {
-    id: reward ? `reward:${VAULT_STAKE}:${550 + n}:member:pool1abc` : `${hash(n)}:${VAULT_STAKE}:main`,
+    id: reward ? `reward:${VAULT_STAKE}:${550 + n}:member:${POOL_HEX}` : `${hash(n)}:${VAULT_STAKE}:main`,
     wallet: VAULT_STAKE,
     network: 'cardano-mainnet',
     txHash: reward ? null : hash(n),
@@ -51,7 +53,7 @@ export function event(n: number, type: string, legs: RawLeg[], extra: Record<str
     role: 'main',
     legs,
     trade: null,
-    reward: reward ? { earnedEpoch: 550 + n, spendableEpoch: 552 + n, rewardType: 'member', poolId: 'pool1abc' } : null,
+    reward: reward ? { earnedEpoch: 550 + n, spendableEpoch: 552 + n, rewardType: 'member', poolId: POOL_HEX } : null,
     transfer: null,
     flags: [],
     classifierVersion: 2,
