@@ -9,6 +9,8 @@
  * - `chainNotReady` (503): three tries.
  * - `pending` (202, prices not ready): six tries.
  * - `unavailable` and `failed` stop at once.
+ * - `grantRequired` (a key stake address with no valid grant) stops at once, naming the addresses,
+ *   so the wallet can get their grants and go on with the same cursor.
  * Each reason keeps its own count while one page is asked for, whatever comes between (202 and 429
  * taking turns still runs out), and no page waits more than `MAX_WAIT_PER_PAGE_MS` in all. The counts
  * start again only when a page arrives.
@@ -20,7 +22,7 @@ import type { TaxFetchOutcome } from './taxClient';
 import type { TaxPage } from './taxPage';
 
 export type TaxWaitReason = 'pending' | 'busy' | 'timeout' | 'chainNotReady';
-export type TaxStopReason = TaxWaitReason | 'unavailable' | 'failed' | 'cancelled' | 'tooLong';
+export type TaxStopReason = TaxWaitReason | 'unavailable' | 'failed' | 'cancelled' | 'tooLong' | 'grantRequired';
 
 export interface TaxWaitInfo {
   readonly reason: TaxWaitReason;
@@ -38,7 +40,13 @@ export interface TaxResume {
 
 export type TaxReadResult =
   | { readonly kind: 'done'; readonly pages: readonly TaxPage[] }
-  | { readonly kind: 'stopped'; readonly reason: TaxStopReason; readonly resume: TaxResume };
+  | {
+    readonly kind: 'stopped';
+    readonly reason: TaxStopReason;
+    readonly resume: TaxResume;
+    /** For `grantRequired`: the key stake addresses that need a grant. */
+    readonly stakeAddresses?: readonly string[];
+  };
 
 export interface TaxReadOptions {
   readonly fetchPage: (cursor: string | null) => Promise<TaxFetchOutcome>;
@@ -96,6 +104,9 @@ export async function readTaxWindow(options: TaxReadOptions): Promise<TaxReadRes
       continue;
     }
     if (outcome.kind === 'unavailable' || outcome.kind === 'failed') return stop(outcome.kind);
+    if (outcome.kind === 'grantRequired') {
+      return { kind: 'stopped', reason: 'grantRequired', resume: { cursor, pages: [...pages] }, stakeAddresses: [...outcome.stakeAddresses] };
+    }
 
     const reason: TaxWaitReason = outcome.kind;
     tries[reason] += 1;

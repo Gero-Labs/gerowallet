@@ -85,6 +85,8 @@
         </GButton>
       </div>
 
+      <p v-if="togetherHint" class="t-caption tax-panel__hint" data-test="tax-together-hint">{{ togetherHint }}</p>
+
       <div v-if="summary" class="tax-panel__window">
         <p class="t-caption" data-test="tax-window">{{ windowText }}</p>
         <GButton tier="tertiary" compact data-test="tax-reload" @click="tax.reload()">{{ $t('tax.readAgain') }}</GButton>
@@ -126,6 +128,14 @@
         <div v-if="state.reason !== 'unavailable' && state.reason !== 'tooLong'" class="tax-panel__actions">
           <GButton tier="secondary" compact data-test="tax-try-again" @click="tax.tryAgain()">{{ $t('tax.tryAgain') }}</GButton>
         </div>
+      </div>
+
+      <!-- An account's year is read only for whoever proves its stake key; the host draws how. -->
+      <div v-else-if="state.kind === 'needsProof'" class="glass-tier tax-panel__state" data-test="tax-needs-proof">
+        <v-icon size="24" color="var(--g-text-2)" aria-hidden="true">mdi-key-outline</v-icon>
+        <h3 class="t-body tax-panel__strong">{{ $t('tax.proof.title') }}</h3>
+        <p class="t-body-sm">{{ $t('tax.proof.body') }}</p>
+        <slot name="proof" :stake-addresses="state.stakeAddresses" />
       </div>
 
       <EmptyState
@@ -341,12 +351,14 @@ const props = withDefaults(defineProps<{
   others?: readonly TaxWallet[];
   /** Proposals by transaction (this device's, a vault's): their memos title the rows. */
   proposals?: ReadonlyMap<string, { readonly memo: string }>;
+  /** A line under the window, about wallets not offered to read together yet. */
+  togetherHint?: string;
   /** Tests hand these in. */
   transport?: TaxTransport;
   now?: () => number;
   debounceMs?: number;
   save?: (bytes: Uint8Array, fileName: string) => void;
-}>(), { others: () => [], proposals: () => new Map(), transport: undefined, now: undefined, save: undefined, debounceMs: undefined });
+}>(), { others: () => [], proposals: () => new Map(), togetherHint: undefined, transport: undefined, now: undefined, save: undefined, debounceMs: undefined });
 const emit = defineEmits<{ view: [view: HistoryView] }>();
 
 const { t } = useTranslation();
@@ -696,6 +708,10 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
 }
 .tax-panel__grow {
   flex: 1 1 0;
+}
+.tax-panel__hint {
+  color: var(--g-text-3);
+  margin-top: calc(-1 * var(--g-s-2));
 }
 .tax-panel__window {
   display: flex;

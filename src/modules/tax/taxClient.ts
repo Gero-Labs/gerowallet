@@ -10,9 +10,14 @@
  * - 202: prices not ready (`pending`), with `Retry-After`.
  * - 429: `busy` (`TAX_ORG_CONCURRENCY`, `TAX_READ_BUSY`) or `timeout` (`TAX_READ_TIMEOUT`).
  * - 503 `TAX_CHAIN_NOT_READY`: `chainNotReady`.
+ * - 401 `TAX_GRANT_REQUIRED`: `grantRequired`, naming the key stake addresses of the request
+ *   with no valid grant (`taxGrants.ts`). gero-backend sent nothing on to Nexus.
  * - 402 (no add-on), 403 (no API key), 404 (switched off, or no such route on the proxy):
  *   `unavailable`. The wallet's ledger is unaffected.
- * - anything else, a network error included: `failed`.
+ * - anything else, a network error and 503 `TAX_AUTH_UNAVAILABLE` included: `failed`.
+ *
+ * A key stake address (`stake1u…`, an account) is read only with a grant for it, sent in one
+ * `X-Tax-Grant` header; a script stake address (`stake17…`, a vault) needs none.
  *
  * Nexus serves 4 tax requests at a time per organization, and every wallet shares gero-backend's
  * one key, so a page sends one tax request at a time (`TAX_REQUESTS_IN_FLIGHT`) and a request no
@@ -26,6 +31,8 @@ export interface TaxQuery {
   readonly stakeAddresses: readonly string[];
   /** The window: `country` + `taxYear`, or `from` / `to` / `timezone`, and maybe `currency`. */
   readonly window: Readonly<Record<string, string>>;
+  /** One grant per key stake address of the request, in their order; none for a vault. */
+  readonly grants?: readonly string[];
 }
 
 export type TaxFetchOutcome =
@@ -34,6 +41,7 @@ export type TaxFetchOutcome =
   | { readonly kind: 'busy'; readonly retryAfterMs: number }
   | { readonly kind: 'timeout'; readonly retryAfterMs: number }
   | { readonly kind: 'chainNotReady'; readonly retryAfterMs: number }
+  | { readonly kind: 'grantRequired'; readonly stakeAddresses: readonly string[] }
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'failed'; readonly status: number | null };
 
@@ -48,6 +56,7 @@ export interface TaxTransportRequest {
   readonly path: string;
   readonly params?: Readonly<Record<string, string>>;
   readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;
 }
 
@@ -74,7 +83,7 @@ export function retryAfterMs(header: string | undefined, fallback: number): numb
   return Math.min(MAX_RETRY_MS, Math.max(MIN_RETRY_MS, seconds));
 }
 
-function errorCode(data: unknown): string | undefined {
+export function errorCode(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
   const code = (data as Record<string, unknown>)['errorCode'];
   return typeof code === 'string' ? code : undefined;
@@ -99,6 +108,11 @@ export function taxOutcome(response: TaxTransportResponse): TaxFetchOutcome {
       : { kind: 'busy', retryAfterMs: retry('busy') };
   }
   if (status === 503 && errorCode(data) === 'TAX_CHAIN_NOT_READY') return { kind: 'chainNotReady', retryAfterMs: retry('chainNotReady') };
+  if (status === 401 && errorCode(data) === 'TAX_GRANT_REQUIRED') {
+    const listed = (data as Record<string, unknown>)['stakeAddresses'];
+    const stakeAddresses = Array.isArray(listed) ? listed.filter((a): a is string => typeof a === 'string') : [];
+    return stakeAddresses.length > 0 ? { kind: 'grantRequired', stakeAddresses } : { kind: 'failed', status };
+  }
   if (status === 402 || status === 403 || status === 404) return { kind: 'unavailable' };
   return { kind: 'failed', status };
 }
@@ -106,14 +120,15 @@ export function taxOutcome(response: TaxTransportResponse): TaxFetchOutcome {
 /** The request for one page. */
 export function taxRequest(query: TaxQuery, cursor: string | null): TaxTransportRequest {
   const common: Record<string, string> = { ...query.window, limit: String(TAX_PAGE_LIMIT), format: 'json', ...(cursor ? { cursor } : {}) };
+  const grants = query.grants && query.grants.length > 0 ? { headers: { 'X-Tax-Grant': query.grants.join(',') } } : {};
   if (query.stakeAddresses.length === 1) {
-    return { method: 'GET', path: `/api/tax/cardano/${encodeURIComponent(query.stakeAddresses[0])}/events`, params: common };
+    return { method: 'GET', path: `/api/tax/cardano/${encodeURIComponent(query.stakeAddresses[0])}/events`, params: common, ...grants };
   }
   // The multi-wallet read takes the same names in its body; taxYear is a number there.
   const body: Record<string, unknown> = { ...common, stakeAddresses: [...query.stakeAddresses] };
   if (typeof common['taxYear'] === 'string') body['taxYear'] = Number(common['taxYear']);
   body['limit'] = TAX_PAGE_LIMIT;
-  return { method: 'POST', path: '/api/tax/cardano/events', body };
+  return { method: 'POST', path: '/api/tax/cardano/events', body, ...grants };
 }
 
 /** Tax requests one page has in flight at once. */
@@ -158,7 +173,10 @@ const http = axios.create({
 });
 
 export const axiosTaxTransport: TaxTransport = async request => {
-  const response = await http.request({ method: request.method, url: request.path, params: request.params, data: request.body, signal: request.signal });
+  const response = await http.request({
+    method: request.method, url: request.path, params: request.params, data: request.body, signal: request.signal,
+    ...(request.headers ? { headers: { ...request.headers } } : {}),
+  });
   const headers: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(response.headers ?? {})) headers[k.toLowerCase()] = typeof v === 'string' ? v : undefined;
   return { status: response.status, headers, data: response.data };

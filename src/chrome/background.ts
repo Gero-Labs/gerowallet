@@ -5297,7 +5297,10 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
         signatureHex: string;
         signingPublicKeyHex: string;
         addressFieldHex: string;
-      } = await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
+      } = request.data.rewardAddressHeader === true
+        // Only Gero's own proofs ask for it (History › Tax); a dApp's signData never does.
+        ? await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, { protocolMagic: network.networkParams.networkMagic })
+        : await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
 
       assertCip45SigningRequest(request.data);
       sendResponse({

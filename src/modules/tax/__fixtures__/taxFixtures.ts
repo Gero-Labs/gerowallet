@@ -2,7 +2,13 @@
  * Made-up Nexus tax pages for the tests: shapes from the add-on's docs, invented addresses and
  * hashes (never a real wallet's).
  */
+import { Cardano } from '@cardano-sdk/core';
+import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
+
 export const VAULT_STAKE = `stake17${'x'.repeat(52)}`;
+/** A made-up account's mainnet key stake address (`stake1u…`), from a 28-byte key hash of `byte`. */
+export const accountStake = (byte: string): string =>
+  Cardano.RewardAccount.fromCredential({ type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }, Cardano.NetworkId.Mainnet);
 export const OTHER_STAKE = `stake17${'y'.repeat(52)}`;
 export const hash = (n: number): string => n.toString(16).padStart(64, '0');
 const HOSKY = `${'a0'.repeat(28)}484f534b59`;
