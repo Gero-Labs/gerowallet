@@ -1,7 +1,8 @@
 <template>
   <v-form ref="form" v-model="valid" class="fill-height">
     <PopupHeader :title="t('navigation.transactionSummary')" ref="popupHeader" :show-website="!(route.query['website'] === 'undefined' || Object.keys(route.query).length === 0)">
-      <v-card-text class="d-flex flex-column justify-space-between pa-0" style="flex: 1 1 auto; overflow-y: auto; max-height: 100%; height: 0;">
+      <!-- The approval's one scroll area. The password and the buttons below it stay put. -->
+      <v-card-text class="sign-tx-body d-flex flex-column justify-space-between pa-0" style="flex: 1 1 auto; overflow-y: auto; max-height: 100%; height: 0;">
         <EmbeddedSiteWarning class="mb-2" :embedded-in="request?.embeddedIn" />
         <DappAddress class="mb-2" :address="recipient" :risk="typeof risks?.addressRisk === 'number' ? DappRisk[risks.addressRisk] : risks?.addressRisk" />
         <!-- Every output, not just the first recipient (same card as the side panel). -->
@@ -94,7 +95,7 @@
           :currency-symbol="networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)"
         />
       </v-card-text>
-      <v-card-actions class="justify-center pa-0 pt-2">
+      <v-card-actions class="sign-tx-controls justify-center pa-0 pt-2">
         <div class="flex-grow-1">
           <v-row>
             <v-col cols="12" v-if="loggedWallet.type === WalletType.Normal && !isPrfWallet">
@@ -1046,6 +1047,18 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* Every part of the summary keeps its own height, and the body scrolls when they do not all fit.
+   Without this the cards (flex items with hidden overflow) shrink below their content instead, and
+   the recipient, the fee and the total are cut off with nothing to scroll. */
+.sign-tx-body > :deep(*) {
+  flex-shrink: 0;
+}
+
+/* The edge the summary scrolls under (the side panel's sheet footer draws the same line). */
+.sign-tx-controls {
+  border-top: 1px solid var(--g-hairline-1);
+}
+
 .warn {
   color: #FF7777;
   font-size: 14px;

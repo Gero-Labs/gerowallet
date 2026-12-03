@@ -72,6 +72,37 @@ describe('signTx approval surfaces share one summary', () => {
     });
   }
 
+  // Layout of the popup: everything between the header and the password is ONE scroll area, and no
+  // part of it may shrink. Its cards are flex items with hidden overflow, so a shrinking one is cut
+  // (recipient, fee and total gone, nothing to scroll) as soon as the parts no longer fit, which the
+  // flow diagram made the normal case. happy-dom lays nothing out, so this cannot measure the
+  // result: it holds the rule and the order in place, and the screen is checked in a real browser.
+  it('the popup scrolls its summary as one area, never shrinks a part of it, and keeps the controls outside it', () => {
+    const src = read('popup/modules/views/SignTx.vue');
+    const template = src.slice(0, src.indexOf('<script'));
+    const body = template.match(/<v-card-text class="([^"]*)" style="([^"]*)">/);
+    expect(body?.[1].split(' ')).toContain('sign-tx-body');
+    expect(body?.[2]).toContain('overflow-y: auto');
+    expect(src.slice(src.lastIndexOf('<style'))).toMatch(/\.sign-tx-body > :deep\(\*\) \{\s*flex-shrink: 0;\s*\}/);
+
+    const start = template.indexOf(body?.[0] ?? '<v-card-text');
+    const end = template.indexOf('</v-card-text>');
+    const at = (part: string) => template.indexOf(part);
+    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TxApprovalIntents', '<TxApprovalFlow']) {
+      expect(at(part), part).toBeGreaterThan(start);
+      expect(at(part), part).toBeLessThan(end);
+    }
+    // The diagram is the last thing in the scroll area, so it can never stand in front of the summary.
+    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk']) {
+      expect(at(part), part).toBeLessThan(at('<TxApprovalFlow'));
+    }
+    expect(template.slice(template.indexOf('/>', at('<TxApprovalFlow')) + 2, end).trim()).toBe('');
+    // The password, the device notes and Decline / Sign are below the scroll area, so they never move.
+    for (const control of ['<v-card-actions', '<PassKeyPasswordField', '<PassKeyAuthButton', '@click="decline"', '@click="sign"']) {
+      expect(at(control), control).toBeGreaterThan(end);
+    }
+  });
+
   it('the side panel forgets the market acknowledgement with every other per-request one', () => {
     const src = read('sidepanel/components/DAppOverlay.vue');
     expect(src).toMatch(/foreignValueAck\.value = false;\s*marketAck\.value = false;/);
