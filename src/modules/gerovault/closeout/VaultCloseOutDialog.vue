@@ -177,7 +177,7 @@ import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
 import { walletStore } from '@/stores/walletStore';
 import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
-import type { VaultChainReader, VaultStore } from '@/modules/gerovault/contracts';
+import type { VaultChainReader, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import { GEROVAULT_CREATE_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { useVaultGovProposal, type GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
@@ -191,7 +191,7 @@ import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import { adaText } from '@/modules/gerovault/spend/display';
-import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
+import { knownVaultsOf, reviewBundle, type KnownVault, type SpendReview } from '@/modules/gerovault/spend/review';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { readVaultStakeAccount, walletStakeAccountSource, type StakeAccountSource, type VaultStakeAccount } from '@/modules/gerovault/staking/vaultStakeAccount';
@@ -217,6 +217,11 @@ const props = defineProps<{
   mode?: 'closeOut' | 'migrate';
   /** A migration's vault picked in advance (a renewal, GV-70): still one of the accepted vaults, or nothing. */
   preferVaultId?: string;
+  /**
+   * A change of owners (GV-110) whose new vault another wallet on this device holds ("Replace my
+   * key"): accepted there, so a destination here too, and held to its release cap like this wallet's.
+   */
+  successorElsewhere?: VaultRecord;
 }>();
 const emit = defineEmits<{ close: []; remove: []; changed: [] }>();
 
@@ -294,7 +299,16 @@ const ownAddress = computed(() => {
   const address = (walletStore.loggedWallet as { baseAddress?: unknown } | null | undefined)?.baseAddress;
   return typeof address === 'string' ? address : '';
 });
-const otherVaults = computed(() => (ready.value?.knownVaults ?? []).map(v => ({
+/** The vaults a migration may move to: this wallet's accepted vaults, and a successor held by another wallet here. */
+const knownVaults = computed<readonly KnownVault[]>(() => {
+  const current = ready.value;
+  if (!current) return [];
+  const extra = props.successorElsewhere;
+  if (!migrate.value || !extra || extra.status !== 'accepted' || extra.network !== current.record.network || extra.vaultId === current.record.vaultId) return current.knownVaults;
+  if (current.knownVaults.some(v => v.vaultId === extra.vaultId)) return current.knownVaults;
+  return [...current.knownVaults, ...knownVaultsOf([extra], current.record.vaultId)];
+});
+const otherVaults = computed(() => knownVaults.value.map(v => ({
   vaultId: v.vaultId,
   label: v.name ? displayLabel(v.name) : t('gerovault.closeOut.pickVault'),
   address: Cardano.Address.fromBytes(HexBlob(v.baseAddressHex)).toBech32(),
@@ -308,7 +322,7 @@ watch(otherVaults, vaults => {
 const destination = computed(() => {
   const current = ready.value;
   if (!current || !destinationText.value.trim()) return null;
-  return readCloseOutDestination(destinationText.value, current.context, current.knownVaults);
+  return readCloseOutDestination(destinationText.value, current.context, knownVaults.value);
 });
 const destinationProblem = computed(() => (destination.value && destination.value.ok === false ? t(`gerovault.closeOut.problem.${destination.value.problem}`) : ''));
 /** The name of the vault a migration moves to, for the note: plain, since every reader shows a note through `displayLabel`. */
@@ -458,7 +472,7 @@ async function plan(): Promise<void> {
     planError.value = t('gerovault.closeOut.planFailed');
     return;
   }
-  const reviewed = await Promise.all(result.batches.map(b => reviewBundle(b.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
+  const reviewed = await Promise.all(result.batches.map(b => reviewBundle(b.bundle, current.context, { currentSlot: slot, knownVaults: knownVaults.value })));
   if (stale() || destination.value !== dest) return;
   batches.value = result.batches;
   reviews.value = reviewed;
@@ -468,7 +482,7 @@ async function plan(): Promise<void> {
   }
   // Every batch pays the one destination: the cap is read over all of them together.
   const planned = reviews.value;
-  const capped = await spendCap.check(current.record, planned);
+  const capped = await spendCap.check(current.record, planned, props.successorElsewhere && migrate.value ? [props.successorElsewhere] : []);
   if (stale() || destination.value !== dest || reviews.value !== planned) return;
   if (capped) planError.value = depositBlockMessage(capped, t);
   else capCleared.value = planned;

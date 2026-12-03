@@ -155,6 +155,29 @@ export interface VaultRecord {
    * never proof of which vault this is. Absent: the default look. Accepted vaults only.
    */
   readonly look?: VaultLook;
+  /**
+   * A change of owners this device started (GV-110): the new vault it is building, until everything
+   * moved there. Device-local like the close-out: never in the manifest, the recovery package or a
+   * message. Accepted vaults only.
+   */
+  readonly ownerChange?: VaultOwnerChange;
+}
+
+/**
+ * A change of owners as this device remembers it (GV-110). A native vault's keys and threshold
+ * cannot change, so the change is a new vault (the successor) and a migration into it.
+ */
+export interface VaultOwnerChange {
+  /** When the change started (ms). */
+  readonly startedAt: number;
+  /** The change itself, as `encodeOwnerChange` writes it: what each owner does, owners added, the new threshold. */
+  readonly change: string;
+  /** The wallet on this device that creates the successor: this one, or the one taking this wallet's key. */
+  readonly walletId: number;
+  /** Its invitation setup, once one exists (32 lowercase hex). */
+  readonly setupId?: string;
+  /** The successor, once saved (64 lowercase hex). */
+  readonly successorVaultId?: string;
 }
 
 /**
@@ -208,6 +231,13 @@ export interface VaultIndexRow {
 export const VAULT_NOTIFY_GROUPS = ['proposed', 'signed', 'ready', 'sent', 'governance'] as const;
 export type VaultNotifyGroup = (typeof VAULT_NOTIFY_GROUPS)[number];
 export type VaultNotifyPrefs = Readonly<Partial<Record<VaultNotifyGroup, boolean>>>;
+
+/**
+ * The shape of `VaultOwnerChange.change` (GV-110): one letter per current owner in script order
+ * (`k` keeps, `r` replaces the key, `x` removes), the owners added, the new threshold. Its meaning
+ * is checked against the vault by `decodeOwnerChange` (`changeOwners/changeOwnersModel.ts`).
+ */
+export const OWNER_CHANGE_TEXT = /^[krx]{2,20}\.\d{1,2}\.\d{1,2}$/;
 
 export interface StoredVaultDRep {
   readonly keys: Readonly<Record<string, string>>;
@@ -274,6 +304,8 @@ export interface VaultRecordPatch {
   readonly closeOut?: VaultCloseOut | null;
   /** The whole look of an accepted vault on this device; null goes back to the default look. */
   readonly look?: VaultLook | null;
+  /** This device's change of owners (GV-110), accepted vaults only; null forgets it. */
+  readonly ownerChange?: VaultOwnerChange | null;
 }
 
 export interface VaultListFilter {
