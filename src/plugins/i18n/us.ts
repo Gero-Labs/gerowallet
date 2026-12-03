@@ -2890,6 +2890,7 @@ export default {
   'gerovault.drepKeys.yourKey': 'Your DRep key, to send to the other owners',
   'gerovault.drepKeys.yourKeyHint': 'It holds public keys and signatures only. Gero sends it to the other owners\' devices, or they paste it below.',
   'gerovault.drepKeys.share': 'Share my DRep key',
+  'gerovault.drepKeys.ledgerLater': 'Sharing your DRep key from a Ledger comes in a later update. You can still add your co-owners\' keys below.',
   'gerovault.drepKeys.paste': 'Paste a co-owner\'s DRep key',
   'gerovault.drepKeys.add': 'Add key',
   'gerovault.drepKeys.sharedYours': 'Your DRep key is ready to send.',
