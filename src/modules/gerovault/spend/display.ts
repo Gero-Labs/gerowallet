@@ -7,6 +7,8 @@ import { backupPathOpensAtMs, decodeManifest, displayLabel, type VaultNetwork } 
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import type { TokenAmount } from '@/shared/gerovault/decode';
 import { VaultSpendError, type VaultSpendErrorCode } from './errors';
+import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
+import { isLedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import type { SpendRefusalCode, SpendWarningCode } from './review';
 import type { WitnessRefusalReason } from './witnesses';
 import type { VaultSpendParticipant } from './vaultSpendContext';
@@ -78,6 +80,7 @@ const ERROR_KEYS: Readonly<Record<VaultSpendErrorCode, string>> = {
   UNSUPPORTED_WALLET: 'gerovault.spend.error.unsupportedWallet',
   WRONG_PASSWORD: 'gerovault.spend.error.wrongPassword',
   KEY_MISMATCH: 'gerovault.spend.error.keyMismatch',
+  LEDGER: 'gerovault.ledger.error.unreachable',
 };
 
 /** The text key of a spend error code. */
@@ -155,6 +158,7 @@ export function errorText(error: unknown, t: Translate): string {
     return t(errorKey(error.code), { amount: adaText(BigInt(error.detail)) });
   }
   if (error.code === 'WITNESS_INVALID') return t(witnessReasonKey(error.detail));
+  if (error.code === 'LEDGER') return t(isLedgerVaultErrorCode(error.detail) ? LEDGER_VAULT_ERROR_KEYS[error.detail] : errorKey(error.code));
   return t(errorKey(error.code));
 }
 

@@ -6,8 +6,9 @@
  * index in the vault, derived from the wallet's root key. It must hash to the payment key the vault
  * record holds for this wallet; otherwise nothing is signed. Only the transaction id is signed.
  * A PassKey (PRF) wallet's root key is opened by its PassKey in a page (a service worker cannot run
- * WebAuthn) and handed to the background for the one signature, as for an ordinary send. Hardware
- * wallets and Google wallets do not sign here yet (`signerSupport`).
+ * WebAuthn) and handed to the background for the one signature, as for an ordinary send. A Ledger
+ * signs on the device through its own entry (`ledgerSignFlow.ts`, GV-106); Trezor, Keystone and
+ * Google wallets do not sign for a vault yet (`signerSupport`).
  *
  * Kept free of page-only imports: the background imports this file.
  */
@@ -24,17 +25,19 @@ const TX_ID = /^[0-9a-f]{64}$/;
 
 /**
  * - `software`: a recovery-phrase wallet with a spending password: signs here.
- * - `hardware`: Ledger, Trezor or Keystone: vault signing on a device comes later.
+ * - `ledger`: a Ledger: signs on the device, in multisig mode (GV-106).
+ * - `hardware`: Trezor or Keystone: vault signing on those devices comes later.
  * - `passkey`: a PassKey (PRF) wallet: signs here too, with the root key bytes its PassKey opened in the page.
  * - `none`: Google and watch wallets, and no wallet.
  */
-export type VaultSignerSupport = 'software' | 'hardware' | 'passkey' | 'none';
+export type VaultSignerSupport = 'software' | 'ledger' | 'hardware' | 'passkey' | 'none';
 
 export type SignerWallet = Pick<Wallet, 'type' | 'encryptionMethod' | 'prfEncryptedPrivateKey' | 'webAuthnCredentialId' | 'encryptedPrivateKey' | 'prfSpendingPassword'>;
 
 export function signerSupport(wallet: SignerWallet | null | undefined): VaultSignerSupport {
   if (!wallet) return 'none';
-  if (wallet.type === WalletType.Ledger || wallet.type === WalletType.Trezor || wallet.type === WalletType.Keystone) return 'hardware';
+  if (wallet.type === WalletType.Ledger) return 'ledger';
+  if (wallet.type === WalletType.Trezor || wallet.type === WalletType.Keystone) return 'hardware';
   if (wallet.type !== WalletType.Normal) return 'none';
   if (wallet.encryptionMethod === 'prf' || (!!wallet.prfEncryptedPrivateKey && !!wallet.webAuthnCredentialId)) return 'passkey';
   if (wallet.encryptionMethod === 'mpc') return 'none';

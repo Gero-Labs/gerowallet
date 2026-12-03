@@ -207,6 +207,7 @@
         <section class="glass-panel gerovault-spend__panel">
           <VaultSignPanel
             :support="support"
+            :vault-id="vaultId"
             :signed="ownSigned"
             :disabled="review.status !== 'ready'"
             :busy="signing"
@@ -254,6 +255,7 @@
         </section>
       </div>
     </template>
+    <LedgerPromptSheet v-if="support === 'ledger'" />
   </div>
 </template>
 
@@ -310,6 +312,7 @@ import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile, witnessesOf } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
 

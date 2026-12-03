@@ -160,6 +160,7 @@
             <VaultSignPanel
               inline
               :support="support"
+              :vault-id="ready?.context.vaultId"
               :disabled="review?.status !== 'ready' || busy !== null || handlesBlocked"
               :busy="busy === 'sign'"
               :password-too="passwordToo"
@@ -220,7 +221,8 @@ import { displayLabel } from '@/shared/gerovault';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
-import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
+import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText, transactionIdOf } from '@/modules/gerovault/spend/bundle';
+import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { buildVaultRevoke } from '@/modules/gerovault/spend/buildRevoke';
 import { spendSessionKey, startSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
@@ -284,7 +286,7 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const support = computed(() => signerSupport(wallet.value));
 /** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
-const canSignHere = computed(() => support.value === 'software' || support.value === 'passkey');
+const canSignHere = computed(() => support.value === 'software' || support.value === 'passkey' || support.value === 'ledger');
 const describe = (error: unknown) => proposalErrorText(error, t);
 
 // What the background holds for this proposal ---------------------------------------------------
@@ -568,6 +570,15 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     busy.value = 'sign';
     clearMessages();
     try {
+      if (support.value === 'ledger') {
+        // A Ledger signs the bundle this sheet read (GV-106), through the worker's Ledger entry; the
+        // witness file then reaches the room as an imported one does, checked by the worker again.
+        const active = bundle.value;
+        if (!active || active.txId !== review.value.txId) return;
+        const file = await requestVaultWitnessFile({ walletId: id, vaultId: current.context.vaultId, bundle: active });
+        detail.value = await client.addWitness(id, current.context.vaultId, proposalId.value, signingFileText(file));
+        return;
+      }
       // Signed in the background worker, which posts the signature to the room. The request names
       // the transaction this sheet showed; the worker signs only its own copy of that one.
       detail.value = await client.sign(id, current.context.vaultId, proposalId.value, review.value.txId, {

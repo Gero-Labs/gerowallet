@@ -36,7 +36,7 @@ import {
 } from './ledgerVaultRules';
 
 /** The device calls this file makes, as ledgerjs's `Ada` has them; tests stand in for it. */
-export type LedgerVaultDevice = Pick<Ada, 'getVersion' | 'getExtendedPublicKeys' | 'signMessage' | 'deriveNativeScriptHash'>;
+export type LedgerVaultDevice = Pick<Ada, 'getVersion' | 'getExtendedPublicKeys' | 'signMessage' | 'deriveNativeScriptHash' | 'signTransaction'>;
 
 const HARDENED = 0x80000000;
 const CARDANO_ACCOUNT_ZERO: BIP32Path = [1852 + HARDENED, 1815 + HARDENED, HARDENED];

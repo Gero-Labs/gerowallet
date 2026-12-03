@@ -59,7 +59,8 @@ describe('vault signer', () => {
 
   it('says which wallets sign here', () => {
     expect(signerSupport(softwareWallet)).toBe('software');
-    expect(signerSupport({ type: WalletType.Ledger })).toBe('hardware');
+    // GV-106: a Ledger signs on the device; Trezor and Keystone not yet.
+    expect(signerSupport({ type: WalletType.Ledger })).toBe('ledger');
     expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
     expect(signerSupport({ type: WalletType.Keystone })).toBe('hardware');
     expect(signerSupport({ type: WalletType.Normal, encryptionMethod: 'prf' })).toBe('passkey');

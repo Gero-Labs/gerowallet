@@ -365,9 +365,22 @@ describe('GeroVault spend screens', () => {
     expect(collect.get('[data-test="open-error"]').text()).toContain('not a vault transaction');
   });
 
-  it('tells a hardware wallet that vault signing is not available yet', async () => {
+  it('offers a Ledger wallet Sign on Ledger, with the script check suggested until it ran on this device', async () => {
     const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
     walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Ledger' };
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('5');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    expect(spend.get('[data-test="sign-ledger-button"]').text()).toContain('gerovault.ledger.sign.button');
+    expect(spend.find('[data-test="sign-ledger-check-hint"]').exists()).toBe(true);
+    expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
+  });
+
+  it('tells a Trezor wallet that vault signing is not available yet', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Trezor' };
     await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
     await spend.get('[data-test="recipient-ada"] input').setValue('5');
     await spend.get('[data-test="spend-form"] form').trigger('submit');

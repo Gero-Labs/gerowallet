@@ -69,7 +69,7 @@ export function useVaultGovProposal(spend: GovProposalSpend) {
   const ready = computed(() => (spend.load.value.status === 'ready' ? spend.load.value : null));
   const support = computed<VaultSignerSupport>(() => signerSupport(spend.wallet.value as Parameters<typeof signerSupport>[0]));
   /** This wallet signs in the page (a recovery phrase or a PassKey); a hardware wallet goes to the spend page. */
-  const signsHere = computed(() => support.value === 'software' || support.value === 'passkey');
+  const signsHere = computed(() => support.value === 'software' || support.value === 'passkey' || support.value === 'ledger');
 
   function reset(): void {
     phase.value = 'idle';
