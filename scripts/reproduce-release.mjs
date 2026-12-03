@@ -169,7 +169,7 @@ function reproduce(referencePath, { outDir, expectedId }) {
     console.log(`Reference ZIP SHA-256 ${referenceHash}: ${same ? 'the same' : 'DIFFERENT'}`);
   }
   const result = comparePackages(reference, rebuilt);
-  console.log(`Files (${reference.files.size} vs ${rebuilt.files.size}): ${describeComparison(result, { a: 'the reference', b: 'the rebuild' })}`);
+  console.log(`Files (${reference.files.size} vs ${rebuilt.files.size}): ${describeComparison(result, { a: 'the reference', b: 'the rebuild', store: reference.kind === 'crx' })}`);
   console.log(`Source: ${commit}, ${source.text}`);
   return same && isIdentical(result);
 }

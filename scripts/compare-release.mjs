@@ -62,8 +62,8 @@ export function comparePackages(a, b) {
 
 export const isIdentical = result => !result.differing.length && !result.missing.length && !result.extra.length;
 
-export function describeComparison(result, { a = 'reference', b = 'candidate' } = {}) {
-  if (isIdentical(result)) return 'identical (apart from the store\'s _metadata/ and manifest update_url)';
+export function describeComparison(result, { a = 'reference', b = 'candidate', store = false } = {}) {
+  if (isIdentical(result)) return store ? 'identical (apart from the store\'s _metadata/ and manifest update_url)' : 'identical';
   return [
     ...result.differing.map(name => `differs: ${name}`),
     ...result.missing.map(name => `only in ${a}: ${name}`),
@@ -88,7 +88,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       if (expectedId && pkg.extensionId !== expectedId) throw new Error(`${side} is extension ${pkg.extensionId}, not ${expectedId}`);
     }
     const result = comparePackages(a, b);
-    console.log(`${a.files.size} files vs ${b.files.size} files: ${describeComparison(result, { a: paths[0], b: paths[1] })}`);
+    console.log(`${a.files.size} files vs ${b.files.size} files: ${describeComparison(result, { a: paths[0], b: paths[1], store: a.kind === 'crx' || b.kind === 'crx' })}`);
     process.exitCode = isIdentical(result) ? 0 : 1;
   } catch (error) {
     console.error(`compare-release: ${error.message}`);
