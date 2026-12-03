@@ -17,7 +17,7 @@
             @click="format = f"
           >
             <span class="t-body tax-export__strong">{{ $t(`tax.export.${f}`) }}</span>
-            <span class="g-mono tax-export__hint">{{ $t(`tax.export.${f}Hint`) }}</span>
+            <span class="g-mono tax-export__hint">{{ $t(f === 'koinly' ? `tax.${subject}.export.koinlyHint` : 'tax.export.nexusHint') }}</span>
           </button>
         </div>
       </div>
@@ -41,8 +41,8 @@
       </div>
 
       <p class="t-caption tax-export__text">{{ $t('tax.export.about') }}</p>
-      <!-- With several vaults, laid out for both formats and shown for Koinly, so the dialog keeps its height. -->
-      <p v-if="vaultNames.length > 1" class="t-caption tax-export__text" :class="{ 'tax-export__hidden': format !== 'koinly' }" :aria-hidden="format !== 'koinly'" data-test="tax-export-one-vault">{{ $t('tax.export.koinlyOneVault', { vault: vaultNames[0] }) }}</p>
+      <!-- With several wallets, laid out for both formats and shown for Koinly, so the dialog keeps its height. -->
+      <p v-if="names.length > 1" class="t-caption tax-export__text" :class="{ 'tax-export__hidden': format !== 'koinly' }" :aria-hidden="format !== 'koinly'" data-test="tax-export-one-vault">{{ $t(`tax.${subject}.export.koinlyOneVault`, { vault: names[0] }) }}</p>
       <GNote v-if="problem" tone="error" role="alert" data-test="tax-export-problem">{{ $t('tax.export.failed') }}</GNote>
 
       <div class="tax-export__foot">
@@ -73,15 +73,18 @@ import { KOINLY_TAX_HEADER, NEXUS_TAX_CSV_HEADER, taxCsv, taxFileName, type TaxC
 import { windowDays } from './taxDisplay';
 import type { TaxPage } from './taxPage';
 import { allEvents, type TaxSummary } from './taxSummary';
+import type { TaxSubject } from './taxWallets';
 
 defineOptions({ name: 'TaxExportDialog' });
 
 const props = defineProps<{
   isOpen: boolean;
-  vaultId: string;
-  /** The vaults the read covers, this one first; already safe to show. */
-  vaultNames: readonly string[];
-  /** This vault's stake address: Koinly's file is this vault's alone. */
+  subject: TaxSubject;
+  /** The id the file is named by: a vault's id, or the end of an account's stake address. */
+  fileId: string;
+  /** The wallets the read covers, this one first; already safe to show. */
+  names: readonly string[];
+  /** This wallet's stake address: Koinly's file is this wallet's alone. */
   wallet: string;
   /** The preset and year as the file name carries them ("GB 2025–26", "calendar 2025"). */
   label: string;
@@ -110,7 +113,7 @@ const rowCount = computed(() => text.value.split(CRLF).filter(Boolean).length - 
 const eventCount = computed(() => (format.value === 'koinly' ? events.value.filter(e => e.wallet === props.wallet).length : events.value.length));
 const days = computed(() => windowDays(props.summary.window));
 const subtitle = computed(() => t('tax.export.subtitle', {
-  vault: props.vaultNames.length > 1 ? t('tax.export.vaults', { first: props.vaultNames[0], n: props.vaultNames.length - 1 }) : props.vaultNames[0],
+  vault: props.names.length > 1 ? t('tax.export.vaults', { first: props.names[0], n: props.names.length - 1 }) : props.names[0],
   label: props.titleLabel,
   n: props.summary.events,
 }));
@@ -118,7 +121,7 @@ const subtitle = computed(() => t('tax.export.subtitle', {
 function download(): void {
   problem.value = false;
   try {
-    const name = taxFileName(props.vaultId, props.label, props.summary.window, format.value, props.vaultNames.length - 1);
+    const name = taxFileName(props.fileId, props.label, props.summary.window, format.value, props.names.length - 1, props.subject === 'vault' ? 'gerovault' : 'gero');
     (props.save ?? downloadRecoveryFile)(new TextEncoder().encode(text.value), name);
     emit('close');
   } catch {

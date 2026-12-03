@@ -1,17 +1,16 @@
 /**
- * The Tax view's read: every page of the chosen window for the chosen vaults, through
+ * The Tax view's read: every page of the chosen window for the chosen wallets, through
  * `readTaxWindow`, with its waits shown and "Try now" / "Stop" in the user's hands. Mainnet only: on
  * another network nothing is asked.
  *
  * Nexus's limits are shared by every Gero wallet (one key, 4 requests in flight), so:
- * - a change of country, year, currency or vaults waits `DEBOUNCE_MS` for the next one before it
+ * - a change of country, year, currency or wallets waits `DEBOUNCE_MS` for the next one before it
  *   reads, and the read it replaces is aborted, request included;
  * - a finished read is kept for this page's life, but not for ever: a year still running for
  *   `RUNNING_TTL_MS`, a finished one for `FINISHED_TTL_MS` (Nexus revises prices and labels), and
  *   "Read again" (`reload`) always asks.
  */
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
-import type { VaultNetwork } from '@/shared/gerovault/types';
 import { fetchTaxPage, type TaxTransport } from './taxClient';
 import { endsEarly } from './taxDisplay';
 import type { TaxPage } from './taxPage';
@@ -26,7 +25,8 @@ export type TaxState =
   | { readonly kind: 'stopped'; readonly reason: TaxStopReason; readonly pages: number };
 
 export interface TaxOptions {
-  readonly network: Ref<VaultNetwork | undefined>;
+  /** The wallet's network: only `mainnet` is read. */
+  readonly network: Ref<string | undefined>;
   readonly stakeAddresses: Ref<readonly string[]>;
   readonly country: Ref<string>;
   readonly year: Ref<number>;
@@ -41,7 +41,7 @@ export const DEBOUNCE_MS = 500;
 export const RUNNING_TTL_MS = 10 * 60_000;
 export const FINISHED_TTL_MS = 6 * 60 * 60_000;
 
-/** Finished reads, by vaults and window, for this page's life. */
+/** Finished reads, by wallets and window, for this page's life. */
 const done = new Map<string, { readonly pages: readonly TaxPage[]; readonly at: number }>();
 const MAX_KEPT = 20;
 

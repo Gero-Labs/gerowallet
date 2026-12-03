@@ -2,29 +2,29 @@
   <!-- History › Tax, as the design canvas "GeroVault — Tax section design" draws it: the window,
        what Nexus's events add up to by type, its coverage, and the events. Nexus labels and values
        each event; nothing here is a gain or tax due (DECISION 11). -->
-  <section class="vault-tax glass-panel" data-test="vault-tax" :aria-busy="reading ? 'true' : 'false'">
-    <div class="vault-tax__top">
-      <div class="vault-tax__head">
-        <h2 class="t-heading">{{ $t('gerovault.tabs.history') }}</h2>
+  <section class="tax-panel glass-panel" data-test="tax-panel" :aria-busy="reading ? 'true' : 'false'">
+    <div class="tax-panel__top">
+      <div class="tax-panel__head">
+        <h2 class="t-heading">{{ $t(subject === 'vault' ? 'gerovault.tabs.history' : 'transactions.history') }}</h2>
         <HistoryViewSwitch :model-value="'tax'" @update:model-value="emit('view', $event)" />
       </div>
-      <div class="vault-tax__notax">
-        <span class="t-body-sm vault-tax__pill">{{ $t('tax.notAdvice') }}</span>
+      <div class="tax-panel__notax">
+        <span class="t-body-sm tax-panel__pill">{{ $t('tax.notAdvice') }}</span>
         <InfoTooltip :label="$t('tax.notAdvice')" :text="$t('tax.notAdviceAbout')" />
       </div>
     </div>
 
     <!-- Off mainnet there is nothing to ask. -->
-    <div v-if="state.kind === 'mainnetOnly'" class="glass-tier vault-tax__state" data-test="vault-tax-mainnet-only">
+    <div v-if="state.kind === 'mainnetOnly'" class="glass-tier tax-panel__state" data-test="tax-mainnet-only">
       <v-icon size="24" color="var(--g-text-3)" aria-hidden="true">mdi-web</v-icon>
-      <h3 class="t-body vault-tax__strong">{{ $t('tax.state.mainnetOnly.title') }}</h3>
-      <p class="t-body-sm">{{ $t('tax.state.mainnetOnly.body') }}</p>
-      <GButton tier="secondary" compact data-test="vault-tax-open-ledger" @click="emit('view', 'ledger')">{{ $t('tax.state.mainnetOnly.action') }}</GButton>
+      <h3 class="t-body tax-panel__strong">{{ $t('tax.state.mainnetOnly.title') }}</h3>
+      <p class="t-body-sm">{{ $t(`tax.${subject}.state.mainnetOnly.body`) }}</p>
+      <GButton tier="secondary" compact data-test="tax-open-ledger" @click="emit('view', 'ledger')">{{ $t('tax.state.mainnetOnly.action') }}</GButton>
     </div>
 
     <template v-else>
       <!-- The window: country, year, currency, the vaults read together, and the file. -->
-      <div class="vault-tax__controls" data-test="vault-tax-controls">
+      <div class="tax-panel__controls" data-test="tax-controls">
         <v-select
           v-model="country"
           :items="countryItems"
@@ -35,8 +35,8 @@
           variant="outlined"
           hide-details
           attach
-          class="vault-tax__control"
-          data-test="vault-tax-country"
+          class="tax-panel__control"
+          data-test="tax-country"
         />
         <v-select
           v-model="year"
@@ -48,8 +48,8 @@
           variant="outlined"
           hide-details
           attach
-          class="vault-tax__control"
-          data-test="vault-tax-year"
+          class="tax-panel__control"
+          data-test="tax-year"
         />
         <v-select
           v-model="currency"
@@ -59,8 +59,8 @@
           variant="outlined"
           hide-details
           attach
-          class="vault-tax__control vault-tax__control--narrow"
-          data-test="vault-tax-currency"
+          class="tax-panel__control tax-panel__control--narrow"
+          data-test="tax-currency"
         />
         <v-select
           v-if="others.length > 0"
@@ -69,118 +69,118 @@
           item-title="title"
           item-value="value"
           :label="$t('tax.together')"
-          :placeholder="$t('tax.togetherNone')"
+          :placeholder="$t(`tax.${subject}.togetherNone`)"
           persistent-placeholder
           multiple
           density="compact"
           variant="outlined"
           hide-details
           attach
-          class="vault-tax__control"
-          data-test="vault-tax-together"
+          class="tax-panel__control"
+          data-test="tax-together"
         />
-        <span class="vault-tax__grow" aria-hidden="true"></span>
-        <GButton tier="secondary" :disabled="!canDownload" data-test="vault-tax-download" @click="exportOpen = true">
+        <span class="tax-panel__grow" aria-hidden="true"></span>
+        <GButton tier="secondary" :disabled="!canDownload" data-test="tax-download" @click="exportOpen = true">
           <v-icon size="16" aria-hidden="true">mdi-download</v-icon>{{ $t('tax.download') }}
         </GButton>
       </div>
 
-      <div v-if="summary" class="vault-tax__window">
-        <p class="t-caption" data-test="vault-tax-window">{{ windowText }}</p>
-        <GButton tier="tertiary" compact data-test="vault-tax-reload" @click="tax.reload()">{{ $t('tax.readAgain') }}</GButton>
+      <div v-if="summary" class="tax-panel__window">
+        <p class="t-caption" data-test="tax-window">{{ windowText }}</p>
+        <GButton tier="tertiary" compact data-test="tax-reload" @click="tax.reload()">{{ $t('tax.readAgain') }}</GButton>
       </div>
-      <GNote v-if="summary && endsEarly(summary.window)" tone="warning" role="status" data-test="vault-tax-ends-early">
+      <GNote v-if="summary && endsEarly(summary.window)" tone="warning" role="status" data-test="tax-ends-early">
         {{ $t('tax.endsEarly', { year: yearName, end: windowEnd(summary.window) }) }}
       </GNote>
 
       <!-- Reading: holds the room the tiles and first rows take. -->
-      <div v-if="state.kind === 'reading'" class="vault-tax__loading" data-test="vault-tax-reading">
-        <div class="vault-tax__tiles">
-          <div v-for="n in 4" :key="n" class="g-skeleton vault-tax__tile-skeleton"></div>
+      <div v-if="state.kind === 'reading'" class="tax-panel__loading" data-test="tax-reading">
+        <div class="tax-panel__tiles">
+          <div v-for="n in 4" :key="n" class="g-skeleton tax-panel__tile-skeleton"></div>
         </div>
-        <div v-for="n in 3" :key="n" class="g-skeleton vault-tax__row-skeleton"></div>
-        <div class="vault-tax__progress" role="status">
+        <div v-for="n in 3" :key="n" class="g-skeleton tax-panel__row-skeleton"></div>
+        <div class="tax-panel__progress" role="status">
           <span class="t-caption g-num">{{ $t('tax.state.reading', { page: state.pages + 1, events: state.events }) }}</span>
-          <GButton tier="secondary" compact data-test="vault-tax-stop" @click="tax.stop()">{{ $t('tax.stop') }}</GButton>
+          <GButton tier="secondary" compact data-test="tax-stop" @click="tax.stop()">{{ $t('tax.stop') }}</GButton>
         </div>
       </div>
 
       <!-- Waiting before the next try. -->
-      <div v-else-if="state.kind === 'waiting'" class="glass-tier vault-tax__state" :data-test="`vault-tax-waiting-${state.info.reason}`">
+      <div v-else-if="state.kind === 'waiting'" class="glass-tier tax-panel__state" :data-test="`tax-waiting-${state.info.reason}`">
         <v-icon size="24" :color="state.info.reason === 'pending' ? 'var(--g-warning)' : 'var(--g-text-2)'" aria-hidden="true">{{ WAIT_ICON[state.info.reason] }}</v-icon>
-        <h3 class="t-body vault-tax__strong">{{ $t(`tax.state.${state.info.reason}.title`) }}</h3>
+        <h3 class="t-body tax-panel__strong">{{ $t(`tax.state.${state.info.reason}.title`) }}</h3>
         <p class="t-body-sm">{{ $t(`tax.state.${state.info.reason}.body`) }}</p>
-        <p class="t-caption g-num" role="status" data-test="vault-tax-countdown">{{ countdownText }}</p>
-        <div class="vault-tax__actions">
-          <GButton tier="secondary" compact data-test="vault-tax-try-now" @click="tax.tryNow()">{{ $t('tax.tryNow') }}</GButton>
+        <p class="t-caption g-num" role="status" data-test="tax-countdown">{{ countdownText }}</p>
+        <div class="tax-panel__actions">
+          <GButton tier="secondary" compact data-test="tax-try-now" @click="tax.tryNow()">{{ $t('tax.tryNow') }}</GButton>
           <GButton tier="tertiary" compact @click="tax.stop()">{{ $t('tax.stop') }}</GButton>
         </div>
       </div>
 
       <!-- Stopped: why, what was kept, and a way on. -->
-      <div v-else-if="state.kind === 'stopped'" class="vault-tax__stopped" :data-test="`vault-tax-stopped-${state.reason}`">
+      <div v-else-if="state.kind === 'stopped'" class="tax-panel__stopped" :data-test="`tax-stopped-${state.reason}`">
         <GNote :tone="state.reason === 'cancelled' ? 'warning' : 'error'" role="alert">
           <strong>{{ $t(`tax.stopped.${stopKey(state.reason)}`) }}</strong>
-          <span class="vault-tax__note-body">{{ stoppedBody }}</span>
+          <span class="tax-panel__note-body">{{ stoppedBody }}</span>
         </GNote>
-        <div v-if="state.reason !== 'unavailable' && state.reason !== 'tooLong'" class="vault-tax__actions">
-          <GButton tier="secondary" compact data-test="vault-tax-try-again" @click="tax.tryAgain()">{{ $t('tax.tryAgain') }}</GButton>
+        <div v-if="state.reason !== 'unavailable' && state.reason !== 'tooLong'" class="tax-panel__actions">
+          <GButton tier="secondary" compact data-test="tax-try-again" @click="tax.tryAgain()">{{ $t('tax.tryAgain') }}</GButton>
         </div>
       </div>
 
       <EmptyState
         v-else-if="summary && summary.events === 0"
         icon="mdi-calendar-blank-outline"
-        :message="$t('tax.state.empty', { year: yearName })"
-        data-test="vault-tax-empty"
+        :message="$t(`tax.${subject}.state.empty`, { year: yearName })"
+        data-test="tax-empty"
       />
 
       <template v-else-if="summary">
         <!-- Sums of Nexus's values at the time; never gains. -->
-        <div class="vault-tax__tiles" data-test="vault-tax-tiles">
-          <div v-for="tile in tiles" :key="tile.id" class="glass-tier vault-tax__tile" :data-test="`vault-tax-tile-${tile.id}`">
+        <div class="tax-panel__tiles" data-test="tax-tiles">
+          <div v-for="tile in tiles" :key="tile.id" class="glass-tier tax-panel__tile" :data-test="`tax-tile-${tile.id}`">
             <span class="t-label">{{ tile.label }}</span>
             <span class="t-heading g-num" :class="tile.tone">{{ tile.value }}</span>
             <span class="t-caption g-num">{{ tile.caption }}</span>
           </div>
         </div>
 
-        <div class="vault-tax__split">
-          <div class="glass-tier vault-tax__types" data-test="vault-tax-types">
-            <div class="vault-tax__card-head">
-              <h3 class="t-body vault-tax__strong">{{ $t('tax.byType') }}</h3>
+        <div class="tax-panel__split">
+          <div class="glass-tier tax-panel__types" data-test="tax-types">
+            <div class="tax-panel__card-head">
+              <h3 class="t-body tax-panel__strong">{{ $t('tax.byType') }}</h3>
               <span class="t-caption">{{ $t('tax.byTypeNote') }}</span>
             </div>
-            <table class="vault-tax__table">
+            <table class="tax-panel__table">
               <thead>
                 <tr class="t-label">
                   <th scope="col">{{ $t('tax.col.type') }}</th>
-                  <th scope="col" class="vault-tax__num">{{ $t('tax.col.events') }}</th>
-                  <th scope="col" class="vault-tax__num vault-tax__wide">{{ $t('tax.col.amount') }}</th>
-                  <th scope="col" class="vault-tax__num">{{ $t('tax.col.value') }}</th>
+                  <th scope="col" class="tax-panel__num">{{ $t('tax.col.events') }}</th>
+                  <th scope="col" class="tax-panel__num tax-panel__wide">{{ $t('tax.col.amount') }}</th>
+                  <th scope="col" class="tax-panel__num">{{ $t('tax.col.value') }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="g in typeRows" :key="g.group" :data-test="`vault-tax-type-${g.group}`">
+                <tr v-for="g in typeRows" :key="g.group" :data-test="`tax-type-${g.group}`">
                   <td>
-                    <span class="vault-tax__strong">{{ $t(`tax.group.${g.group}`) }}</span>
-                    <span class="t-caption vault-tax__block">{{ g.note }}</span>
+                    <span class="tax-panel__strong">{{ $t(`tax.group.${g.group}`) }}</span>
+                    <span class="t-caption tax-panel__block">{{ g.note }}</span>
                   </td>
-                  <td class="vault-tax__num g-num">{{ g.events }}</td>
-                  <td class="vault-tax__num vault-tax__wide g-mono t-body-sm">{{ g.amount }}</td>
-                  <td class="vault-tax__num g-num" :class="g.tone">{{ g.value }}</td>
+                  <td class="tax-panel__num g-num">{{ g.events }}</td>
+                  <td class="tax-panel__num tax-panel__wide g-mono t-body-sm">{{ g.amount }}</td>
+                  <td class="tax-panel__num g-num" :class="g.tone">{{ g.value }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          <div class="vault-tax__aside">
-            <dl class="glass-tier vault-tax__coverage" data-test="vault-tax-coverage">
-              <div class="vault-tax__card-head">
-                <h3 class="t-body vault-tax__strong">{{ $t('tax.coverage.title') }}</h3>
+          <div class="tax-panel__aside">
+            <dl class="glass-tier tax-panel__coverage" data-test="tax-coverage">
+              <div class="tax-panel__card-head">
+                <h3 class="t-body tax-panel__strong">{{ $t('tax.coverage.title') }}</h3>
                 <span class="t-caption">{{ $t('tax.coverage.note') }}</span>
               </div>
-              <div v-for="c in coverageRows" :key="c.id" class="vault-tax__cov" :data-test="`vault-tax-cov-${c.id}`">
+              <div v-for="c in coverageRows" :key="c.id" class="tax-panel__cov" :data-test="`tax-cov-${c.id}`">
                 <dt>{{ c.label }}</dt>
                 <dd>
                   <StateChip v-if="c.chip !== undefined" :tone="c.warn ? 'warning' : 'neutral'" class="t-caption g-num">{{ c.chip }}</StateChip>
@@ -188,107 +188,108 @@
                 </dd>
               </div>
             </dl>
-            <div class="glass-tier vault-tax__notdone" data-test="vault-tax-not-done">
-              <h3 class="t-body vault-tax__strong">{{ $t('tax.notDone.title') }}</h3>
+            <div class="glass-tier tax-panel__notdone" data-test="tax-not-done">
+              <h3 class="t-body tax-panel__strong">{{ $t('tax.notDone.title') }}</h3>
               <p class="t-body-sm">{{ $t('tax.notDone.body') }}</p>
               <p class="t-caption">{{ $t('tax.notDone.never') }}</p>
-              <p class="t-caption" data-test="vault-tax-scope">{{ $t('tax.notDone.scope') }}</p>
+              <p class="t-caption" data-test="tax-scope">{{ $t(`tax.${subject}.notDone.scope`) }}</p>
             </div>
           </div>
         </div>
 
         <!-- The events, newest first; a month's staking rewards are one row here (one each in the file). -->
-        <div class="glass-tier vault-tax__events" data-test="vault-tax-events">
-          <div class="vault-tax__card-head vault-tax__events-head">
-            <h3 class="t-body vault-tax__strong">{{ $t('tax.events') }}</h3>
-            <div class="vault-tax__filters" role="group" :aria-label="$t('tax.filter.label')">
+        <div class="glass-tier tax-panel__events" data-test="tax-events">
+          <div class="tax-panel__card-head tax-panel__events-head">
+            <h3 class="t-body tax-panel__strong">{{ $t('tax.events') }}</h3>
+            <div class="tax-panel__filters" role="group" :aria-label="$t('tax.filter.label')">
               <button
                 v-for="f in TAX_FILTERS"
                 :key="f"
                 type="button"
-                class="t-body-sm vault-tax__filter"
-                :class="{ 'vault-tax__filter--on': filter === f }"
+                class="t-body-sm tax-panel__filter"
+                :class="{ 'tax-panel__filter--on': filter === f }"
                 :aria-pressed="filter === f"
-                :data-test="`vault-tax-filter-${f}`"
+                :data-test="`tax-filter-${f}`"
                 @click="setFilter(f)"
               >{{ $t(`tax.filter.${f}`) }}</button>
             </div>
           </div>
-          <p v-if="shownRows.length === 0" class="t-body-sm vault-tax__none" data-test="vault-tax-none">{{ $t('tax.filter.none') }}</p>
-          <ul class="vault-tax__list">
-            <li v-for="row in shownRows" :key="row.key" class="vault-tax__item" data-test="vault-tax-row">
+          <p v-if="shownRows.length === 0" class="t-body-sm tax-panel__none" data-test="tax-none">{{ $t('tax.filter.none') }}</p>
+          <ul class="tax-panel__list">
+            <li v-for="row in shownRows" :key="row.key" class="tax-panel__item" data-test="tax-row">
               <button
                 type="button"
-                class="vault-tax__row"
+                class="tax-panel__row"
                 :aria-expanded="openKey === row.key"
-                :data-test="`vault-tax-row-${row.group}`"
+                :data-test="`tax-row-${row.group}`"
                 @click="openKey = openKey === row.key ? null : row.key"
               >
-                <span class="vault-tax__when">
-                  <span class="t-body-sm g-num vault-tax__strong">{{ row.when }}</span>
+                <span class="tax-panel__when">
+                  <span class="t-body-sm g-num tax-panel__strong">{{ row.when }}</span>
                   <span class="t-caption g-num">{{ row.sub }}</span>
                 </span>
-                <span class="vault-tax__what">
-                  <span class="vault-tax__line">
+                <span class="tax-panel__what">
+                  <span class="tax-panel__line">
                     <StateChip :tone="row.tone" class="t-caption">{{ $t(`tax.group.${row.group}`) }}</StateChip>
-                    <span class="t-body-sm vault-tax__title">{{ row.title }}</span>
+                    <span class="t-body-sm tax-panel__title">{{ row.title }}</span>
                   </span>
-                  <span v-if="row.note" class="t-caption vault-tax__title">{{ row.note }}</span>
+                  <span v-if="row.note" class="t-caption tax-panel__title">{{ row.note }}</span>
                 </span>
-                <span class="g-mono t-body-sm vault-tax__amount vault-tax__wide">
-                  <span v-for="a in row.amounts" :key="a" class="vault-tax__block">{{ a }}</span>
+                <span class="g-mono t-body-sm tax-panel__amount tax-panel__wide">
+                  <span v-for="a in row.amounts" :key="a" class="tax-panel__block">{{ a }}</span>
                 </span>
-                <span class="g-num t-body-sm vault-tax__num" :class="row.valueTone" data-test="vault-tax-row-value">{{ row.value }}</span>
-                <span class="vault-tax__wide"><StateChip :tone="row.priceWarn ? 'warning' : 'neutral'" class="t-caption">{{ $t(`tax.price.${row.price}`) }}</StateChip></span>
-                <v-icon size="18" class="vault-tax__chevron" :class="{ 'vault-tax__chevron--open': openKey === row.key }" aria-hidden="true">mdi-chevron-right</v-icon>
+                <span class="g-num t-body-sm tax-panel__num" :class="row.valueTone" data-test="tax-row-value">{{ row.value }}</span>
+                <span class="tax-panel__wide"><StateChip :tone="row.priceWarn ? 'warning' : 'neutral'" class="t-caption">{{ $t(`tax.price.${row.price}`) }}</StateChip></span>
+                <v-icon size="18" class="tax-panel__chevron" :class="{ 'tax-panel__chevron--open': openKey === row.key }" aria-hidden="true">mdi-chevron-right</v-icon>
               </button>
-              <div v-if="openKey === row.key" class="vault-tax__detail" data-test="vault-tax-detail">
-                <table class="vault-tax__table vault-tax__legs">
+              <div v-if="openKey === row.key" class="tax-panel__detail" data-test="tax-detail">
+                <table class="tax-panel__table tax-panel__legs">
                   <thead>
                     <tr class="t-label">
                       <th scope="col">{{ $t('tax.leg.direction') }}</th>
                       <th scope="col">{{ $t('tax.leg.asset') }}</th>
-                      <th scope="col" class="vault-tax__num">{{ $t('tax.leg.quantity') }}</th>
-                      <th scope="col" class="vault-tax__num vault-tax__wide">{{ $t('tax.leg.ada') }}</th>
-                      <th scope="col" class="vault-tax__num">{{ $t('tax.col.value') }}</th>
-                      <th scope="col" class="vault-tax__wide">{{ $t('tax.leg.price') }}</th>
+                      <th scope="col" class="tax-panel__num">{{ $t('tax.leg.quantity') }}</th>
+                      <th scope="col" class="tax-panel__num tax-panel__wide">{{ $t('tax.leg.ada') }}</th>
+                      <th scope="col" class="tax-panel__num">{{ $t('tax.col.value') }}</th>
+                      <th scope="col" class="tax-panel__wide">{{ $t('tax.leg.price') }}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="(leg, i) in row.legs" :key="i" data-test="vault-tax-leg">
+                    <tr v-for="(leg, i) in row.legs" :key="i" data-test="tax-leg">
                       <td><StateChip :tone="leg.direction === 'in' ? 'success' : 'error'" class="t-caption">{{ $t(`tax.leg.${leg.direction}`) }}</StateChip></td>
-                      <td class="vault-tax__strong">{{ leg.asset }}</td>
-                      <td class="vault-tax__num g-mono">{{ leg.quantity }}</td>
-                      <td class="vault-tax__num vault-tax__wide g-mono">{{ leg.ada }}</td>
-                      <td class="vault-tax__num g-num vault-tax__strong">{{ leg.value }}</td>
-                      <td class="vault-tax__wide t-caption">{{ leg.price }}</td>
+                      <td class="tax-panel__strong">{{ leg.asset }}</td>
+                      <td class="tax-panel__num g-mono">{{ leg.quantity }}</td>
+                      <td class="tax-panel__num tax-panel__wide g-mono">{{ leg.ada }}</td>
+                      <td class="tax-panel__num g-num tax-panel__strong">{{ leg.value }}</td>
+                      <td class="tax-panel__wide t-caption">{{ leg.price }}</td>
                     </tr>
                   </tbody>
                 </table>
-                <dl class="vault-tax__facts t-caption">
+                <dl class="tax-panel__facts t-caption">
                   <div v-if="row.txHash"><dt>{{ $t('tax.fact.tx') }}</dt><dd><ExplorerLink type="tx" :id="row.txHash" x-small network="mainnet" /></dd></div>
-                  <div><dt>{{ $t('tax.fact.id') }}</dt><dd class="g-mono vault-tax__break">{{ row.idText }}</dd></div>
+                  <div><dt>{{ $t('tax.fact.id') }}</dt><dd class="g-mono tax-panel__break">{{ row.idText }}</dd></div>
                   <div><dt>{{ $t('tax.fact.type') }}</dt><dd class="g-mono">{{ row.typeText }}</dd></div>
-                  <div v-if="row.pools"><dt>{{ $t('tax.fact.pool') }}</dt><dd class="g-mono vault-tax__break" data-test="vault-tax-pool">{{ row.pools }}</dd></div>
+                  <div v-if="row.pools"><dt>{{ $t('tax.fact.pool') }}</dt><dd class="g-mono tax-panel__break" data-test="tax-pool">{{ row.pools }}</dd></div>
                 </dl>
-                <p v-for="f in row.flagTexts" :key="f" class="t-caption vault-tax__flag">{{ f }}</p>
+                <p v-for="f in row.flagTexts" :key="f" class="t-caption tax-panel__flag">{{ f }}</p>
               </div>
             </li>
           </ul>
-          <div v-if="filteredRows.length > shownRows.length" class="vault-tax__more">
-            <GButton tier="tertiary" compact data-test="vault-tax-more" @click="limit += PAGE_ROWS">{{ $t('tax.more', { n: Math.min(PAGE_ROWS, filteredRows.length - shownRows.length) }) }}</GButton>
+          <div v-if="filteredRows.length > shownRows.length" class="tax-panel__more">
+            <GButton tier="tertiary" compact data-test="tax-more" @click="limit += PAGE_ROWS">{{ $t('tax.more', { n: Math.min(PAGE_ROWS, filteredRows.length - shownRows.length) }) }}</GButton>
           </div>
         </div>
       </template>
 
-      <p class="t-caption vault-tax__foot">{{ $t('tax.foot') }}</p>
+      <p class="t-caption tax-panel__foot">{{ $t(`tax.${subject}.foot`) }}</p>
     </template>
 
     <TaxExportDialog
       v-if="exportOpen && summary"
       :is-open="exportOpen"
-      :vault-id="record.vaultId"
-      :vault-names="readVaultNames"
+      :subject="subject"
+      :file-id="fileId"
+      :names="readNames"
       :wallet="ownStake ?? ''"
       :label="fileLabel"
       :title-label="`${countryName} ${yearName}`"
@@ -302,11 +303,12 @@
 
 <script setup lang="ts">
 /**
- * History › Tax (the Tax section of a vault's audit): Nexus's tax-data add-on read through
- * gero-backend's Nexus proxy for this vault (and the mainnet vaults the owner adds), a window by
- * country preset and tax year. What is shown is Nexus's classification and its values at the time,
- * and sums of those values; the wallet never works out a gain or tax due (DECISION 11). Memos and
- * proposal titles come from this device only, and never go into a request or a file.
+ * History › Tax (the Tax section of a vault's audit, or of an account's History): Nexus's tax-data
+ * add-on read through gero-backend's Nexus proxy for this wallet (and the mainnet wallets the owner
+ * adds), a window by country preset and tax year. What is shown is Nexus's classification and its
+ * values at the time, and sums of those values; the wallet never works out a gain or tax due
+ * (DECISION 11). Memos and proposal titles come from this device only, and never go into a request
+ * or a file.
  */
 import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -316,8 +318,6 @@ import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
-import type { VaultRecord } from '@/modules/gerovault/contracts';
-import type { HistoryProposal } from '@/modules/gerovault/history/historyDisplay';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import HistoryViewSwitch, { type HistoryView } from './HistoryViewSwitch.vue';
 import TaxExportDialog from './TaxExportDialog.vue';
@@ -327,17 +327,20 @@ import { endsEarly, eventDay, formatAmountBothWays, formatFiat, formatQuantity, 
 import type { TaxStopReason, TaxWaitReason } from './taxReader';
 import { OTHER_COUNTRY, TAX_COUNTRIES, TAX_CURRENCIES, currentTaxYear, defaultCurrency, taxCountry, taxYearName, taxYears } from './taxPresets';
 import { TAX_FILTERS, allEvents, assetName, isOneWay, matchesFilter, priceSourceOf, summarize, taxRows, type TaxFilter, type TaxGroup, type TaxGroupSummary, type TaxRow } from './taxSummary';
-import { vaultStakeAddress, type TaxVault } from '@/modules/gerovault/tax/taxVaults';
+import type { TaxOwnWallet, TaxSubject, TaxWallet } from './taxWallets';
 import { useTax } from './useTax';
 
-defineOptions({ name: 'VaultTaxPanel' });
+defineOptions({ name: 'TaxPanel' });
 
 const props = withDefaults(defineProps<{
-  record: Pick<VaultRecord, 'vaultId' | 'network' | 'name' | 'stakeScriptHash'>;
-  /** Other mainnet vaults of this wallet the owner may read together with this one. */
-  others?: readonly TaxVault[];
-  /** Proposals by transaction (this device's): their memos title the rows. */
-  proposals?: ReadonlyMap<string, HistoryProposal>;
+  /** A vault's History or an account's: the copy and the file name follow it. */
+  subject: TaxSubject;
+  /** The wallet on screen. */
+  wallet: TaxOwnWallet;
+  /** Other mainnet wallets the owner may read together with this one. */
+  others?: readonly TaxWallet[];
+  /** Proposals by transaction (this device's, a vault's): their memos title the rows. */
+  proposals?: ReadonlyMap<string, { readonly memo: string }>;
   /** Tests hand these in. */
   transport?: TaxTransport;
   now?: () => number;
@@ -409,21 +412,22 @@ const yearItems = computed(() => taxYears(country.value, now()).map(y => ({
   value: y,
 })));
 const yearName = computed(() => taxYearName(country.value, year.value));
-const togetherItems = computed(() => props.others.map(o => ({ title: o.name, value: o.vaultId })));
-const vaultName = computed(() => (props.record.name ? displayLabel(props.record.name) : t('gerovault.vault.title')));
+const togetherItems = computed(() => props.others.map(o => ({ title: o.name, value: o.id })));
 
 // ── The read.
-const network = computed(() => props.record.network);
+const network = computed(() => props.wallet.network);
 const stakeAddresses = computed<readonly string[]>(() => {
-  const own = vaultStakeAddress(props.record);
+  const own = props.wallet.stakeAddress;
   if (!own) return [];
-  const extra = props.others.filter(o => together.value.includes(o.vaultId)).map(o => o.stakeAddress);
+  const extra = props.others.filter(o => together.value.includes(o.id)).map(o => o.stakeAddress);
   return [own, ...extra];
 });
 const tax = useTax({ network, stakeAddresses, country, year, currency, transport: props.transport, now, debounceMs: props.debounceMs });
-const ownStake = computed(() => vaultStakeAddress(props.record));
-/** The vaults the read covers, this one first, for the file's dialog. */
-const readVaultNames = computed(() => [vaultName.value, ...props.others.filter(o => together.value.includes(o.vaultId)).map(o => o.name)]);
+const ownStake = computed(() => props.wallet.stakeAddress);
+/** The wallets the read covers, this one first, for the file's dialog. */
+const readNames = computed(() => [props.wallet.name, ...props.others.filter(o => together.value.includes(o.id)).map(o => o.name)]);
+/** The file name's id: a vault's id, or the end of an account's stake address. */
+const fileId = computed(() => (props.subject === 'vault' ? props.wallet.id : (props.wallet.stakeAddress ?? '').slice(-8)));
 const countryName = computed(() => countryItems.value.find(c => c.value === country.value)?.title ?? country.value);
 /** The preset in the file name: the country code, or "calendar" for no country. */
 const fileLabel = computed(() => `${country.value === OTHER_COUNTRY ? 'calendar' : country.value} ${yearName.value}`);
@@ -431,6 +435,11 @@ const state = tax.state;
 const reading = computed(() => state.value.kind === 'reading' || state.value.kind === 'waiting');
 const donePages = computed(() => (state.value.kind === 'done' ? state.value.pages : []));
 const summary = computed(() => summarize(donePages.value));
+/**
+ * A vault's fees sit inside its sends (Nexus records a fee only for key-locked inputs). An account
+ * spends key-locked inputs, so a send of its with no fee event is one someone else paid the fee of.
+ */
+const feesInside = computed(() => props.subject === 'vault' && !!summary.value?.coverage.feesInsideSends);
 const canDownload = computed(() => !!summary.value && summary.value.events > 0);
 const exportOpen = ref(false);
 
@@ -463,8 +472,8 @@ function stopKey(reason: TaxStopReason): string {
 const stoppedBody = computed(() => {
   const s = state.value;
   if (s.kind !== 'stopped') return '';
-  if (s.reason === 'unavailable') return t('tax.stopped.unavailableBody');
-  if (s.reason === 'tooLong') return t('tax.stopped.tooLongBody');
+  if (s.reason === 'unavailable') return t(`tax.${props.subject}.stopped.unavailableBody`);
+  if (s.reason === 'tooLong') return t(`tax.${props.subject}.stopped.tooLongBody`);
   return s.pages > 0 ? t('tax.stopped.kept', { n: s.pages }) : t('tax.stopped.nothingKept');
 });
 
@@ -502,7 +511,7 @@ const tiles = computed(() => {
     { id: 'received', label: t('tax.tile.received'), value: fiat(received?.fiatIn ?? '0', true), tone: received ? 'delta-up' : '',
       caption: t('tax.tile.priced', { n: received?.pricedEvents ?? 0, total: received?.events ?? 0 }) },
     { id: 'sent', label: t('tax.tile.sent'), value: fiat(subtractDecimals('0', sent?.fiatOut ?? '0'), true), tone: sent ? 'delta-down' : '',
-      caption: s.coverage.feesInsideSends ? t('tax.tile.pricedFees', { n: sent?.pricedEvents ?? 0, total: sent?.events ?? 0 }) : t('tax.tile.priced', { n: sent?.pricedEvents ?? 0, total: sent?.events ?? 0 }) },
+      caption: feesInside.value ? t('tax.tile.pricedFees', { n: sent?.pricedEvents ?? 0, total: sent?.events ?? 0 }) : t('tax.tile.priced', { n: sent?.pricedEvents ?? 0, total: sent?.events ?? 0 }) },
     { id: 'rewards', label: t('tax.tile.rewards'), value: fiat(reward?.fiatIn ?? '0', true), tone: reward ? 'delta-up' : '',
       caption: t('tax.tile.rewardsCaption', { ada: rewardAda ? formatQuantity(rewardAda.inRaw, 6, 2) : '0', n: reward?.events ?? 0 }) },
   ];
@@ -516,7 +525,7 @@ function amountText(g: { amounts: TaxGroupSummary['amounts'] }, max = 3): string
 const typeRows = computed(() => (summary.value?.groups ?? []).map(g => {
   const net = subtractDecimals(g.fiatIn, g.fiatOut);
   const note = g.group === 'withdrawal' ? t('tax.note.withdrawal')
-    : g.group === 'sent' && summary.value?.coverage.feesInsideSends ? t('tax.note.feesInside', { n: g.pricedEvents, total: g.events })
+    : g.group === 'sent' && feesInside.value ? t('tax.note.feesInside', { n: g.pricedEvents, total: g.events })
       : t('tax.tile.priced', { n: g.pricedEvents, total: g.events });
   return {
     group: g.group,
@@ -538,7 +547,7 @@ const coverageRows = computed(() => {
     { id: 'unclassified', label: t('tax.coverage.unclassified'), chip: String(c.unclassified), warn: c.unclassified > 0, text: '' },
   ];
   if (c.flagged > 0) rows.push({ id: 'flagged', label: t('tax.coverage.flagged'), chip: String(c.flagged), warn: true, text: '' });
-  if (c.feesInsideSends) rows.push({ id: 'fees', label: t('tax.coverage.fees'), text: t('tax.coverage.feesInside') });
+  if (feesInside.value) rows.push({ id: 'fees', label: t('tax.coverage.fees'), text: t('tax.coverage.feesInside') });
   return rows;
 });
 
@@ -554,10 +563,10 @@ watch(summary, () => {
   limit.value = PAGE_ROWS;
   openKey.value = null;
 });
-const vaultNames = computed(() => {
-  const own = vaultStakeAddress(props.record);
+const walletNames = computed(() => {
+  const own = props.wallet.stakeAddress;
   const map = new Map<string, string>(props.others.map(o => [o.stakeAddress, o.name]));
-  if (own) map.set(own, vaultName.value);
+  if (own) map.set(own, props.wallet.name);
   return map;
 });
 const rows = computed(() => (summary.value ? taxRows(allEvents(donePages.value), summary.value.window.timezone) : []));
@@ -575,8 +584,8 @@ function rowView(row: TaxRow) {
     : row.rewardCount > 0 ? t('tax.row.rewards', { from: row.firstEpoch ?? '', to: row.lastEpoch ?? '', n: row.rewardCount })
       : parts.map(p => p.replace(/^[+−]/, '')).join(', ');
   const notes: string[] = [];
-  if (stakeAddresses.value.length > 1) notes.push(vaultNames.value.get(row.wallet) ?? '');
-  if (row.group === 'sent' && summary.value?.coverage.feesInsideSends) notes.push(t('tax.row.feeInside'));
+  if (stakeAddresses.value.length > 1) notes.push(walletNames.value.get(row.wallet) ?? '');
+  if (row.group === 'sent' && feesInside.value) notes.push(t('tax.row.feeInside'));
   if (row.group === 'withdrawal') notes.push(t('tax.note.withdrawal'));
   if (row.group === 'unclassified' || row.group === 'other') notes.push(t('tax.row.check'));
   if (row.rewardCount > 1) notes.push(t('tax.row.rewardsGrouped'));
@@ -591,7 +600,7 @@ function rowView(row: TaxRow) {
     note: notes.filter(Boolean).join(' · '),
     amounts: parts.length > 2 ? [...parts.slice(0, 2), t('tax.moreAssets', { n: parts.length - 2 })] : parts,
     value: row.group === 'withdrawal' ? '—' : row.value === null ? t('tax.noValue') : isOneWay(row.group) ? fiat(row.value, true) : bothWays(row.fiatIn, row.fiatOut),
-    valueTone: row.value === null || row.group === 'withdrawal' ? 'vault-tax__dim' : !isOneWay(row.group) ? '' : Number(row.value) > 0 ? 'delta-up' : Number(row.value) < 0 ? 'delta-down' : '',
+    valueTone: row.value === null || row.group === 'withdrawal' ? 'tax-panel__dim' : !isOneWay(row.group) ? '' : Number(row.value) > 0 ? 'delta-up' : Number(row.value) < 0 ? 'delta-down' : '',
     pools: [...new Set(row.pools.map(poolIdText))].join(', '),
     price: row.price,
     priceWarn: row.price === 'none' || row.price === 'stale',
@@ -619,7 +628,7 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
 </script>
 
 <style scoped>
-.vault-tax {
+.tax-panel {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
@@ -628,12 +637,12 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   min-width: 0;
   container-type: inline-size;
 }
-.vault-tax h2,
-.vault-tax h3,
-.vault-tax p {
+.tax-panel h2,
+.tax-panel h3,
+.tax-panel p {
   margin: 0;
 }
-.vault-tax__top {
+.tax-panel__top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -641,20 +650,20 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   gap: var(--g-s-3);
   min-height: var(--g-row-h-table);
 }
-.vault-tax__head,
-.vault-tax__notax,
-.vault-tax__actions,
-.vault-tax__line {
+.tax-panel__head,
+.tax-panel__notax,
+.tax-panel__actions,
+.tax-panel__line {
   display: flex;
   align-items: center;
   gap: var(--g-s-2);
   min-width: 0;
 }
-.vault-tax__head {
+.tax-panel__head {
   gap: var(--g-s-4);
   flex-wrap: wrap;
 }
-.vault-tax__pill {
+.tax-panel__pill {
   display: inline-flex;
   align-items: center;
   padding: var(--g-s-1) var(--g-s-3);
@@ -662,33 +671,33 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   border: 1px solid var(--g-hairline-2);
   color: var(--g-text-2);
 }
-.vault-tax__strong {
+.tax-panel__strong {
   color: var(--g-text-1);
   font-weight: 500;
 }
-.vault-tax__dim {
+.tax-panel__dim {
   color: var(--g-text-3);
 }
-.vault-tax__block {
+.tax-panel__block {
   display: block;
 }
-.vault-tax__controls {
+.tax-panel__controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--g-s-3);
 }
-.vault-tax__control {
+.tax-panel__control {
   flex: 1 1 180px;
   min-width: 0;
 }
-.vault-tax__control--narrow {
+.tax-panel__control--narrow {
   flex: 0 1 120px;
 }
-.vault-tax__grow {
+.tax-panel__grow {
   flex: 1 1 0;
 }
-.vault-tax__window {
+.tax-panel__window {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -696,73 +705,73 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   gap: var(--g-s-2);
   margin-top: calc(-1 * var(--g-s-2));
 }
-.vault-tax__tiles {
+.tax-panel__tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--g-s-3);
 }
-.vault-tax__tile {
+.tax-panel__tile {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
   padding: var(--g-s-4);
   min-width: 0;
 }
-.vault-tax__tile-skeleton {
+.tax-panel__tile-skeleton {
   height: 88px;
   border-radius: var(--g-r-card);
 }
-.vault-tax__row-skeleton {
+.tax-panel__row-skeleton {
   height: var(--g-row-h-panel);
   border-radius: var(--g-r-control);
 }
-.vault-tax__loading {
+.tax-panel__loading {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
 }
-.vault-tax__progress {
+.tax-panel__progress {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
 }
-.vault-tax__state {
+.tax-panel__state {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--g-s-2);
   padding: var(--g-s-5);
 }
-.vault-tax__stopped {
+.tax-panel__stopped {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
 }
-.vault-tax__note-body {
+.tax-panel__note-body {
   display: block;
   color: var(--g-text-2);
 }
-.vault-tax__split {
+.tax-panel__split {
   display: flex;
   flex-wrap: wrap;
   gap: var(--g-s-4);
   align-items: flex-start;
 }
-.vault-tax__types {
+.tax-panel__types {
   flex: 2 1 480px;
   min-width: 0;
   padding: var(--g-s-2) 0;
   overflow-x: auto;
 }
-.vault-tax__aside {
+.tax-panel__aside {
   flex: 1 1 280px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
 }
-.vault-tax__card-head {
+.tax-panel__card-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -770,68 +779,68 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   padding: var(--g-s-2) var(--g-s-4);
 }
 /* Table rows are solid by design: the card carries the material. */
-.vault-tax__table {
+.tax-panel__table {
   width: 100%;
   border-collapse: collapse;
 }
-.vault-tax__table th {
+.tax-panel__table th {
   text-align: left;
   font-weight: inherit;
   padding: var(--g-s-2) var(--g-s-4);
   border-bottom: 1px solid var(--g-hairline-1);
 }
-.vault-tax__table td {
+.tax-panel__table td {
   padding: var(--g-s-2) var(--g-s-4);
   vertical-align: middle;
   color: var(--g-text-2);
 }
-.vault-tax__table tbody tr + tr td {
+.tax-panel__table tbody tr + tr td {
   border-top: 1px solid var(--g-hairline-1);
 }
-.vault-tax__table .vault-tax__num {
+.tax-panel__table .tax-panel__num {
   text-align: right;
 }
-.vault-tax__num {
+.tax-panel__num {
   text-align: right;
 }
-.vault-tax__coverage {
+.tax-panel__coverage {
   margin: 0;
   padding: var(--g-s-1) 0 var(--g-s-2);
 }
-.vault-tax__cov {
+.tax-panel__cov {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--g-s-3);
   padding: var(--g-s-2) var(--g-s-4);
 }
-.vault-tax__cov + .vault-tax__cov {
+.tax-panel__cov + .tax-panel__cov {
   border-top: 1px solid var(--g-hairline-1);
 }
-.vault-tax__cov dt {
+.tax-panel__cov dt {
   color: var(--g-text-2);
 }
-.vault-tax__cov dd {
+.tax-panel__cov dd {
   margin: 0;
   display: flex;
   align-items: center;
   gap: var(--g-s-2);
   text-align: right;
 }
-.vault-tax__notdone {
+.tax-panel__notdone {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
   padding: var(--g-s-4);
 }
-.vault-tax__events {
+.tax-panel__events {
   padding: var(--g-s-2) 0;
 }
-.vault-tax__events-head {
+.tax-panel__events-head {
   flex-wrap: wrap;
 }
 /* A control, so a solid fill (no glass), as History's filters. */
-.vault-tax__filters {
+.tax-panel__filters {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
@@ -840,7 +849,7 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   border: 1px solid var(--g-hairline-2);
   background: var(--g-raised);
 }
-.vault-tax__filter {
+.tax-panel__filter {
   padding: var(--g-s-1) var(--g-s-3);
   border: 0;
   border-radius: var(--g-r-chip);
@@ -848,23 +857,23 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   color: var(--g-text-2);
   cursor: pointer;
 }
-.vault-tax__filter--on {
+.tax-panel__filter--on {
   background: color-mix(in srgb, var(--g-accent) 14%, transparent);
   color: var(--g-accent);
 }
-.vault-tax__none {
+.tax-panel__none {
   padding: var(--g-s-3) var(--g-s-4);
   color: var(--g-text-3);
 }
-.vault-tax__list {
+.tax-panel__list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.vault-tax__item + .vault-tax__item {
+.tax-panel__item + .tax-panel__item {
   border-top: 1px solid var(--g-hairline-1);
 }
-.vault-tax__row {
+.tax-panel__row {
   display: grid;
   grid-template-columns: 112px minmax(0, 2.2fr) minmax(0, 1.6fr) 128px 112px 24px;
   gap: var(--g-s-3);
@@ -879,39 +888,39 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   cursor: pointer;
   font: inherit;
 }
-.vault-tax__row:hover {
+.tax-panel__row:hover {
   background: var(--g-hairline-1);
 }
-.vault-tax__when,
-.vault-tax__what {
+.tax-panel__when,
+.tax-panel__what {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
-.vault-tax__title {
+.tax-panel__title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--g-text-1);
 }
-.vault-tax__what .t-caption.vault-tax__title {
+.tax-panel__what .t-caption.tax-panel__title {
   color: var(--g-text-3);
 }
-.vault-tax__amount {
+.tax-panel__amount {
   color: var(--g-text-1);
   min-width: 0;
 }
-.vault-tax__chevron {
+.tax-panel__chevron {
   color: var(--g-text-3);
   transition: transform var(--g-dur-fast) var(--g-ease);
 }
-.vault-tax__chevron--open {
+.tax-panel__chevron--open {
   transform: rotate(90deg);
 }
 /* A code-like inset inside the card: solid for legibility of the figures. */
-.vault-tax__detail {
+.tax-panel__detail {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
@@ -922,50 +931,50 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   background: var(--g-surface);
   overflow-x: auto;
 }
-.vault-tax__facts {
+.tax-panel__facts {
   display: flex;
   flex-wrap: wrap;
   gap: var(--g-s-2) var(--g-s-5);
   margin: 0;
   padding: 0 var(--g-s-4);
 }
-.vault-tax__facts > div {
+.tax-panel__facts > div {
   display: flex;
   gap: var(--g-s-1);
   align-items: center;
   min-width: 0;
 }
-.vault-tax__facts dt {
+.tax-panel__facts dt {
   color: var(--g-text-3);
 }
-.vault-tax__facts dd {
+.tax-panel__facts dd {
   margin: 0;
   color: var(--g-text-2);
 }
-.vault-tax__break {
+.tax-panel__break {
   overflow-wrap: anywhere;
 }
-.vault-tax__flag {
+.tax-panel__flag {
   padding: 0 var(--g-s-4);
   color: var(--g-warning);
 }
-.vault-tax__more {
+.tax-panel__more {
   display: flex;
   justify-content: center;
   padding: var(--g-s-2) var(--g-s-4) 0;
   border-top: 1px solid var(--g-hairline-1);
 }
-.vault-tax__foot {
+.tax-panel__foot {
   color: var(--g-text-3);
 }
 @container (max-width: 760px) {
-  .vault-tax__tiles {
+  .tax-panel__tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .vault-tax__row {
+  .tax-panel__row {
     grid-template-columns: 88px minmax(0, 1fr) 104px 24px;
   }
-  .vault-tax__wide {
+  .tax-panel__wide {
     display: none;
   }
 }

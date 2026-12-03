@@ -1,8 +1,8 @@
 /**
- * Asks Nexus for one page of a vault's tax data, through gero-backend's Nexus proxy
- * (`VITE_NEXUS_URL` = `<backend>/api/nexus`), which adds the Nexus API key on the server. One
- * vault is `GET /api/tax/cardano/{stakeAddress}/events`; several, read as one set (moves between
- * them become internal transfers), `POST /api/tax/cardano/events`. Always JSON: the wallet writes
+ * Asks Nexus for one page of a wallet's tax data (a vault's or an account's), through gero-backend's
+ * Nexus proxy (`VITE_NEXUS_URL` = `<backend>/api/nexus`), which adds the Nexus API key on the
+ * server. One wallet is `GET /api/tax/cardano/{stakeAddress}/events`; several, read as one set
+ * (moves between them become internal transfers), `POST /api/tax/cardano/events`. Always JSON: the wallet writes
  * the CSV itself from the pages (`taxCsv.ts`).
  *
  * Every answer becomes one of a few outcomes, and Nexus's own text is never passed on:
@@ -11,7 +11,7 @@
  * - 429: `busy` (`TAX_ORG_CONCURRENCY`, `TAX_READ_BUSY`) or `timeout` (`TAX_READ_TIMEOUT`).
  * - 503 `TAX_CHAIN_NOT_READY`: `chainNotReady`.
  * - 402 (no add-on), 403 (no API key), 404 (switched off, or no such route on the proxy):
- *   `unavailable`. The vault's ledger is unaffected.
+ *   `unavailable`. The wallet's ledger is unaffected.
  * - anything else, a network error included: `failed`.
  *
  * Nexus serves 4 tax requests at a time per organization, and every wallet shares gero-backend's
@@ -22,7 +22,7 @@ import axios from 'axios';
 import { readTaxPage, TaxPageError, type TaxPage } from './taxPage';
 
 export interface TaxQuery {
-  /** The vaults' mainnet stake addresses (`stake17…`), at least one, at most 20. */
+  /** The wallets' mainnet stake addresses (`stake17…`, `stake1u…`), at least one, at most 20. */
   readonly stakeAddresses: readonly string[];
   /** The window: `country` + `taxYear`, or `from` / `to` / `timezone`, and maybe `currency`. */
   readonly window: Readonly<Record<string, string>>;

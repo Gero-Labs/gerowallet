@@ -6,9 +6,9 @@
  *   `valueFiat` with exactly two decimals rounded half to even, an empty field for a missing value,
  *   CRLF line ends, and a leading `'` on a field a spreadsheet would read as a formula. So a tool
  *   that reads Nexus's file reads this one.
- * - Koinly CSV: Koinly's universal format from the same events, for ONE vault: Koinly keeps one
- *   wallet per file and matches moves between wallets itself, so a read of several vaults gives
- *   the file of the vault asked for (a move to another vault is a plain send there). A reward is
+ * - Koinly CSV: Koinly's universal format from the same events, for ONE wallet: Koinly keeps one
+ *   wallet per file and matches moves between wallets itself, so a read of several wallets gives
+ *   the file of the wallet asked for (a move to another one is a plain send there). A reward is
  *   labelled `reward`, a fee `cost`; a reward withdrawal gets no row (the reward was already
  *   received); Net Worth is the leg's value at the time when Nexus has one. A token is named by its
  *   unit, never its ticker: a ticker is anyone's text, and one reading BTC must not import as
@@ -69,7 +69,7 @@ function description(e: TaxEvent, legs: readonly TaxLeg[]): string {
   return tickers.length > 0 ? `${base} · ${tickers.join(', ')}` : base;
 }
 
-/** Koinly's file for one vault (`wallet`, its stake address): that vault's events only. */
+/** Koinly's file for one wallet (`wallet`, its stake address): that wallet's events only. */
 export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string, wallet: string): string {
   const lines: string[] = [line(KOINLY_TAX_HEADER)];
   const worth = (legs: readonly TaxLeg[]): [string, string] => {
@@ -117,19 +117,22 @@ function dayIn(timezone: string, at: number): string {
 }
 
 /**
- * The file name: the vault's short id (and how many more vaults a Nexus file holds), the preset and
- * year, and the window's first and last day in its own time zone.
+ * The file name: the prefix (`gerovault` for a vault, `gero` for an account), the wallet's short id
+ * (and how many more wallets a Nexus file holds), the preset and year, and the window's first and
+ * last day in its own time zone.
  */
 export function taxFileName(
-  vaultId: string,
+  walletId: string,
   label: string,
   window: { from: string; toExclusive: string; timezone: string },
   format: TaxCsvFormat,
-  moreVaults = 0,
+  moreWallets = 0,
+  prefix: 'gerovault' | 'gero' = 'gerovault',
 ): string {
   const safe = label.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
-  const vaults = format === 'nexus' && moreVaults > 0 ? `${vaultId.slice(0, 8)}-and-${moreVaults}` : vaultId.slice(0, 8);
+  const id = walletId.slice(0, 8).replace(/[^A-Za-z0-9]/g, '');
+  const wallets = format === 'nexus' && moreWallets > 0 ? `${id}-and-${moreWallets}` : id;
   const first = dayIn(window.timezone, Date.parse(window.from));
   const last = dayIn(window.timezone, Date.parse(window.toExclusive) - 1);
-  return `gerovault-${vaults}-tax-${safe}-${first}_${last}${format === 'koinly' ? '-koinly' : ''}.csv`;
+  return `${prefix}-${wallets}-tax-${safe}-${first}_${last}${format === 'koinly' ? '-koinly' : ''}.csv`;
 }
