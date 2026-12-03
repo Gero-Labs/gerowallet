@@ -72,7 +72,11 @@ export function createLedgerVaultAllowances() {
     grant(allowance: Omit<Allowance, 'state' | 'expiresAt'>, now: number): void {
       byWallet.set(allowance.walletId, { ...allowance, state: 'granted', expiresAt: now + LEDGER_VAULT_ALLOWANCE_TTL_MS });
     },
-    /** Uses the allowance up for one device call. False for anything but a granted, unused `txId`. */
+    /**
+     * Uses the allowance up for one device call. False for anything but a granted, unused `txId`.
+     * A device call that fails after this leaves the allowance `signing` until it expires; a retry
+     * prepares again, and `grant` replaces it (one per wallet), so it never blocks the retry.
+     */
     begin(walletId: number, vaultId: unknown, txId: unknown, now: number): boolean {
       const a = live(walletId, now);
       if (!a || a.state !== 'granted' || a.txId !== txId || a.vaultId !== vaultId) return false;
