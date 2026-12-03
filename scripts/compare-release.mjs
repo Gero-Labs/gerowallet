@@ -4,13 +4,16 @@
  *
  * The store signs and repackages every upload, so its CRX is never byte-equal to the release
  * ZIP: the comparison is of the files inside. A CRX must be signed by the key of the ID it
- * claims (checked), and its `_metadata/` directory, which the store generates
- * (verified_contents.json), is the only thing left out; nothing is left out of a ZIP or a
- * directory.
+ * claims (checked). The store changes two things, and only those are undone for a CRX:
+ * - it adds `_metadata/` (verified_contents.json, its signed list of file hashes), left out;
+ * - it inserts one line, `"update_url": "https://clients2.google.com/service/update2/crx",` and
+ *   a blank line, after the opening brace of manifest.json (seen in the store's 2.8.1). That exact
+ *   insertion is removed; a manifest.json changed in any other way still differs.
+ * Nothing is left out of, or changed in, a ZIP or a directory.
  *
  *   node scripts/compare-release.mjs Gero-v2.9.0.zip store.crx --expected-id <extension id>
  *
- * Exit 0: identical apart from store metadata. Exit 1: the differing files are listed.
+ * Exit 0: identical apart from those two store changes. Exit 1: the differing files are listed.
  */
 import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -18,6 +21,15 @@ import { pathToFileURL } from 'node:url';
 import { listTree, readCrx, readZip, sha256 } from './release-zip.mjs';
 
 export const STORE_METADATA = '_metadata/';
+export const STORE_UPDATE_URL_INSERT = '"update_url": "https://clients2.google.com/service/update2/crx",\n\n';
+
+/** manifest.json as uploaded: a CRX's copy without the store's update_url insertion. */
+export function withoutStoreUpdateUrl(bytes) {
+  const text = bytes.toString('utf8');
+  const prefix = `{\n${STORE_UPDATE_URL_INSERT}`;
+  if (!text.startsWith(prefix)) return bytes;
+  return Buffer.from(`{\n${text.slice(prefix.length)}`, 'utf8');
+}
 
 /** A package as { kind, extensionId?, files: Map<path, bytes> }. */
 export function loadPackage(path) {
@@ -29,7 +41,8 @@ export function loadPackage(path) {
   const bytes = readFileSync(full);
   if (bytes.toString('latin1', 0, 4) === 'Cr24') {
     const { extensionId, zip } = readCrx(bytes);
-    const files = new Map([...readZip(zip)].filter(([name]) => !name.startsWith(STORE_METADATA)));
+    const files = new Map([...readZip(zip)].filter(([name]) => !name.startsWith(STORE_METADATA))
+      .map(([name, bytes]) => [name, name === 'manifest.json' ? withoutStoreUpdateUrl(bytes) : bytes]));
     return { kind: 'crx', extensionId, files };
   }
   return { kind: 'zip', files: readZip(bytes) };
@@ -50,7 +63,7 @@ export function comparePackages(a, b) {
 export const isIdentical = result => !result.differing.length && !result.missing.length && !result.extra.length;
 
 export function describeComparison(result, { a = 'reference', b = 'candidate' } = {}) {
-  if (isIdentical(result)) return 'identical (apart from store metadata)';
+  if (isIdentical(result)) return 'identical (apart from the store\'s _metadata/ and manifest update_url)';
   return [
     ...result.differing.map(name => `differs: ${name}`),
     ...result.missing.map(name => `only in ${a}: ${name}`),

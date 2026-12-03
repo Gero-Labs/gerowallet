@@ -53,17 +53,29 @@ export function buildInputs({ envText, commit }) {
 
 export const serializeBuildInputs = inputs => `${JSON.stringify(inputs, null, 2)}\n`;
 
-/** A record read back from a package, checked for shape. */
-export function readBuildInputs(text) {
+const NAME = /^[A-Z][A-Z0-9_]*$/;
+
+/**
+ * A record read back from a package, checked for shape. `strict` (the build inside the image,
+ * which runs the release commit's own code) also requires exactly this commit's VARIABLES and
+ * SECRETS. The rebuild's host side may run a newer clone, whose lists can have grown since the
+ * release, so it checks only that every entry is well formed.
+ */
+export function readBuildInputs(text, { strict = true } = {}) {
   const inputs = JSON.parse(text);
   if (inputs?.format !== BUILD_INPUTS_FORMAT) throw new Error(`${BUILD_INPUTS_FILE} is not ${BUILD_INPUTS_FORMAT}`);
   if (!/^[0-9a-f]{40}$/.test(inputs.sourceCommit ?? '')) throw new Error(`${BUILD_INPUTS_FILE} has no sourceCommit`);
-  for (const name of VARIABLES) {
-    if (typeof inputs.env?.[name] !== 'string') throw new Error(`${BUILD_INPUTS_FILE} lacks ${name}`);
+  const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
+  if (!isObject(inputs.env) || !isObject(inputs.secrets)) throw new Error(`${BUILD_INPUTS_FILE} lacks env or secrets`);
+  for (const [name, value] of Object.entries(inputs.env)) {
+    if (!NAME.test(name) || typeof value !== 'string') throw new Error(`${BUILD_INPUTS_FILE} has an invalid variable ${JSON.stringify(name)}`);
   }
-  for (const name of SECRETS) {
-    const hash = inputs.secrets?.[name];
-    if (hash !== null && !/^[0-9a-f]{64}$/.test(hash ?? '')) throw new Error(`${BUILD_INPUTS_FILE} lacks the hash of ${name}`);
+  for (const [name, hash] of Object.entries(inputs.secrets)) {
+    if (!NAME.test(name) || (hash !== null && !/^[0-9a-f]{64}$/.test(hash ?? ''))) throw new Error(`${BUILD_INPUTS_FILE} has an invalid hash for ${JSON.stringify(name)}`);
+  }
+  if (strict) {
+    for (const name of VARIABLES) if (!(name in inputs.env)) throw new Error(`${BUILD_INPUTS_FILE} lacks ${name}`);
+    for (const name of SECRETS) if (!(name in inputs.secrets)) throw new Error(`${BUILD_INPUTS_FILE} lacks the hash of ${name}`);
   }
   return inputs;
 }

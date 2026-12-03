@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 // The test config resolves node:crypto to a browser polyfill; these scripts run on Node.
 vi.mock('node:crypto', async () => (await import('node:module')).createRequire(import.meta.url)('node:crypto'));
-import { BUILD_IMAGE, SECRET_PATTERNS, recoverSecrets } from './reproduce-release.mjs';
+import { BUILD_IMAGE, SECRET_PATTERNS, describeSource, recoverSecrets } from './reproduce-release.mjs';
 import { SECRETS } from './write-production-env.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -35,6 +35,21 @@ describe('recoverSecrets', () => {
 
   it('knows where every secret of the build sits', () => {
     expect(Object.keys(SECRET_PATTERNS).sort()).toEqual([...SECRETS].sort());
+  });
+});
+
+describe('describeSource', () => {
+  const gitWith = ({ tags = '', branches = '' }) => (command) => ({ stdout: command === 'tag' ? tags : branches });
+  it('names the release tag when the commit carries it', () => {
+    expect(describeSource('c'.repeat(40), '2.9.0', gitWith({ tags: 'v2.9.0\nother\n' }))).toEqual({ released: true, text: 'tag v2.9.0' });
+  });
+  it('names a branch of origin, not a release, when the commit is untagged', () => {
+    expect(describeSource('c'.repeat(40), '2.9.0', gitWith({ branches: '  origin/development\n  origin/x\n' })).text).toBe('origin/development, not tagged v2.9.0 in this clone');
+  });
+  it('warns when the commit is on nothing of origin, such as a fork\'s commit', () => {
+    const source = describeSource('c'.repeat(40), '2.9.0', gitWith({ tags: 'v2.8.0\n' }));
+    expect(source.released).toBe(false);
+    expect(source.text).toMatch(/^WARNING: .*not that Gero released it/);
   });
 });
 

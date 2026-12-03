@@ -50,7 +50,7 @@ const TEXT_FILE = /\.(?:js|mjs|cjs|html|json|css)$/;
 /** The value of each secret the record names, from the environment or the package. */
 export function recoverSecrets(inputs, files, env = process.env) {
   const values = {};
-  for (const name of SECRETS) {
+  for (const name of Object.keys(inputs.secrets)) {
     const hash = inputs.secrets[name];
     if (hash === null) { values[name] = ''; continue; }
     if (env[name]) {
@@ -80,6 +80,23 @@ const run = (command, args, options = {}) => {
 };
 const git = (...args) => spawnSync('git', ['-C', REPO, ...args], { encoding: 'utf8' });
 
+/**
+ * Where the commit sits in this clone. A package can name any commit, a fork's included (GitHub
+ * serves those on `git fetch origin <sha>`), and its rebuild then matches too: a match shows the
+ * package is built from that commit, and only the tag or the branch says Gero released it.
+ */
+export function describeSource(commit, version, gitRun = git) {
+  const tags = gitRun('tag', '--points-at', commit).stdout.split('\n').map(line => line.trim());
+  if (tags.includes(`v${version}`)) return { released: true, text: `tag v${version}` };
+  const branches = gitRun('branch', '-r', '--contains', commit).stdout.split('\n').map(line => line.trim());
+  const branch = ['origin/development', 'origin/main'].find(name => branches.includes(name));
+  if (branch) return { released: false, text: `${branch}, not tagged v${version} in this clone` };
+  return {
+    released: false,
+    text: `WARNING: on no tag or branch of origin in this clone. A match shows only that this package was built from ${commit}, not that Gero released it: take the package from the GitHub release or the store`,
+  };
+}
+
 /** Inside BUILD_IMAGE, in the exported source after `npm ci`: build, record the inputs, pack. */
 function buildInside(workDir) {
   const inputs = readBuildInputs(readFileSync(join(workDir, BUILD_INPUTS_FILE), 'utf8'));
@@ -99,18 +116,21 @@ function reproduce(referencePath, { outDir, expectedId }) {
   const reference = loadPackage(referencePath);
   const inputsBytes = reference.files.get(BUILD_INPUTS_FILE);
   if (!inputsBytes) throw new Error(`${referencePath} has no ${BUILD_INPUTS_FILE}: it was built before reproducible releases (GV-128)`);
-  const inputs = readBuildInputs(inputsBytes.toString('utf8'));
+  // Not strict: this clone may be newer than the release (see readBuildInputs).
+  const inputs = readBuildInputs(inputsBytes.toString('utf8'), { strict: false });
   const manifest = JSON.parse(reference.files.get('manifest.json')?.toString('utf8') ?? 'null');
-  if (!manifest?.version) throw new Error(`${referencePath} has no readable manifest.json`);
+  if (!/^\d+(?:\.\d+){0,3}$/.test(manifest?.version ?? '')) throw new Error(`${referencePath} has no manifest.json with a Chrome version`);
   const keyId = manifest.key ? extensionIdForKey(manifest.key) : null;
   if (reference.kind === 'crx' && keyId && keyId !== reference.extensionId) throw new Error(`manifest key is ${keyId}, the CRX is signed as ${reference.extensionId}`);
   if (expectedId && (reference.extensionId ?? keyId) !== expectedId) throw new Error(`the package is extension ${reference.extensionId ?? keyId ?? '(no key)'}, not ${expectedId}`);
   const secrets = recoverSecrets(inputs, reference.files);
 
   const commit = inputs.sourceCommit;
-  if (git('cat-file', '-e', `${commit}^{commit}`).status !== 0) throw new Error(`commit ${commit} is not in this clone: git fetch origin ${commit} (or the release tag)`);
+  if (git('cat-file', '-e', `${commit}^{commit}`).status !== 0) throw new Error(`commit ${commit} is not in this clone: git fetch origin tag v${manifest.version} (or git fetch origin ${commit})`);
   const epoch = git('show', '-s', '--format=%ct', commit).stdout.trim();
   if (!/^\d+$/.test(epoch)) throw new Error(`cannot read the commit time of ${commit}`);
+  const source = describeSource(commit, manifest.version);
+  console.log(`Source: ${commit}, ${source.text}`);
 
   const work = resolve(outDir ?? mkdtempSync(join(tmpdir(), 'gero-rebuild-')));
   mkdirSync(work, { recursive: true });
@@ -133,7 +153,7 @@ function reproduce(referencePath, { outDir, expectedId }) {
     'run', '--rm', ...user,
     '-v', `${work}:/work`,
     // Names only: the values come from this process's environment, never the command line.
-    ...SECRETS.flatMap(name => ['-e', name]), '-e', 'MANIFEST_KEY', '-e', 'SOURCE_DATE_EPOCH',
+    ...Object.keys(secrets).flatMap(name => ['-e', name]), '-e', 'MANIFEST_KEY', '-e', 'SOURCE_DATE_EPOCH',
     BUILD_IMAGE, 'sh', '/work/build-inside.sh',
   ], { env: childEnv });
 
@@ -150,6 +170,7 @@ function reproduce(referencePath, { outDir, expectedId }) {
   }
   const result = comparePackages(reference, rebuilt);
   console.log(`Files (${reference.files.size} vs ${rebuilt.files.size}): ${describeComparison(result, { a: 'the reference', b: 'the rebuild' })}`);
+  console.log(`Source: ${commit}, ${source.text}`);
   return same && isIdentical(result);
 }
 

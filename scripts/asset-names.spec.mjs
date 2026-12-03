@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { assetFileName, assetNameProblems } from './asset-names.mjs';
+import { assetFileName, assetNameGuard, assetNameProblems, isRenumbered } from './asset-names.mjs';
 
 const asset = (fileName, names, originalFileNames) => ({ type: 'asset', fileName, names, originalFileNames });
 
@@ -36,7 +36,27 @@ describe('assetNameProblems', () => {
     expect(problems[0]).toContain('assets/logo2.svg was renumbered from assets/logo.svg');
   });
 
-  it('reports one file with two different names, whose name depends on which came first', () => {
-    expect(assetNameProblems({ a: asset('assets/a.svg', ['a.svg', 'b.svg'], ['a.svg', 'b.svg']) })[0]).toContain('2 different names');
+  it('reports renumbering the way Rollup does it: before the first dot, ignoring case', () => {
+    expect(assetNameProblems({ b: asset('assets/foo2.min.css', ['foo.min.css'], ['b/foo.min.css']) })[0]).toContain('renumbered from assets/foo.min.css');
+    expect(assetNameProblems({ b: asset('assets/logo2.svg', ['Logo.svg'], ['b/Logo.svg']) })[0]).toContain('renumbered from assets/Logo.svg');
+    expect(isRenumbered('assets/foo.min2.css', 'assets/foo.min.css')).toBe(false);
+    expect(isRenumbered('assets/foo.min.css', 'assets/foo.min.css')).toBe(false);
+    expect(isRenumbered('assets/.env2', 'assets/.env')).toBe(true);
+  });
+
+  it('checks against the pattern the build actually uses, not only the one in this file', () => {
+    // Flat names, as before the fix: the flags collide and the guard must stop the build.
+    const bundle = {
+      a: asset('assets/ag.svg', ['ag.svg'], ['../node_modules/flag-icons/flags/1x1/ag.svg']),
+      b: asset('assets/ag2.svg', ['ag.svg'], ['../node_modules/flag-icons/flags/4x3/ag.svg']),
+    };
+    const context = { error: message => { throw new Error(message); } };
+    expect(() => assetNameGuard().generateBundle.call(context, { assetFileNames: 'assets/[name][extname]' }, bundle)).toThrow('assets/ag2.svg was renumbered from assets/ag.svg');
+    expect(() => assetNameGuard().generateBundle.call(context, { assetFileNames: assetFileName }, bundle)).not.toThrow();
+  });
+
+  it('accepts one file emitted under several names: Rollup takes the shortest, then the first', () => {
+    expect(assetNameProblems({ a: asset('assets/a.svg', ['bb.svg', 'a.svg'], ['bb.svg', 'a.svg']) })).toEqual([]);
+    expect(assetNameProblems({ a: asset('assets/a2.svg', ['bb.svg', 'a.svg'], ['bb.svg', 'a.svg']) })[0]).toContain('renumbered from assets/a.svg');
   });
 });

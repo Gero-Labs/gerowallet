@@ -314,28 +314,33 @@ jobs:
           name: gero-extension-${{ github.sha }}
           path: candidate
 
+      # reproduce-release.mjs exits 1 when the rebuild differs and 2 when it could not run (Docker
+      # Hub, the npm registry, a bad package). Only the second is tried again, once.
       - name: Rebuild with the public recipe
         run: |
           zip="candidate/release-evidence/Gero-v${RELEASE_VERSION}.zip"
           echo "${ZIP_SHA256}  ${zip}" | sha256sum -c -
-          set -o pipefail
-          node scripts/reproduce-release.mjs "$zip" --out rebuild 2>&1 | tee rebuild.log
+          rebuild() { status=0; node scripts/reproduce-release.mjs "$zip" --out rebuild > rebuild.log 2>&1 || status=$?; cat rebuild.log; }
+          rebuild
+          if [ "$status" = 2 ]; then
+            echo "::warning::The rebuild could not run; trying once more"
+            rebuild
+          fi
+          case "$status" in
+            0) title="the same ZIP"; text="The public recipe rebuilt \`${GITHUB_SHA}\` from the package alone and got SHA-256 \`${ZIP_SHA256}\`." ;;
+            1) title="NOT the same package"; text="The release stops here. Differences:" ;;
+            *) title="could not run"; text="Nothing was compared; the release stops here. See the job log." ;;
+          esac
           {
-            echo "### Independent rebuild: the same ZIP"
+            echo "### Independent rebuild: ${title}"
             echo ""
-            echo "The public recipe rebuilt \`${GITHUB_SHA}\` from the package alone and got SHA-256 \`${ZIP_SHA256}\`."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Show what differs
-        if: failure()
-        run: |
-          {
-            echo "### Independent rebuild: NOT the same package"
+            echo "${text}"
             echo ""
             echo '```'
-            grep -E '^(differs|only in|Reference|SHA-256|Files|reproduce-release)' rebuild.log | head -200 || true
+            grep -E '^(Source|SHA-256|Reference|Files|differs|only in|REPRODUCED|NOT REPRODUCED|reproduce-release)' rebuild.log | head -200 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   # The two other packages of the in-place upgrade rehearsal (#1296), under the store's
   # extension ID so all three are one extension to Chrome:

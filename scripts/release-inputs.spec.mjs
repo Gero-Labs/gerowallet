@@ -46,6 +46,16 @@ describe('readBuildInputs / secretMatches', () => {
     expect(() => readBuildInputs(JSON.stringify(inputs))).toThrow('lacks VITE_IS_BETA');
   });
 
+  it('lets a newer clone read an older record, checking only its shape', () => {
+    const older = buildInputs({ envText: productionEnv(ENV), commit: COMMIT });
+    delete older.env.VITE_CIP45_DEFAULT_ENABLED; // a variable the release did not have yet
+    older.env.VITE_RETIRED = 'x'; // and one since removed
+    expect(() => readBuildInputs(JSON.stringify(older))).toThrow('lacks VITE_CIP45_DEFAULT_ENABLED');
+    expect(readBuildInputs(JSON.stringify(older), { strict: false }).env.VITE_RETIRED).toBe('x');
+    expect(() => readBuildInputs(JSON.stringify({ ...older, env: { 'bad name': '' } }), { strict: false })).toThrow('invalid variable');
+    expect(() => readBuildInputs(JSON.stringify({ ...older, secrets: { VITE_X: 'nothex' } }), { strict: false })).toThrow('invalid hash');
+  });
+
   it('matches a secret only to its own hash, and a null hash only to an empty value', () => {
     const hash = createHash('sha256').update('pk_live_abc').digest('hex');
     expect(secretMatches(hash, 'pk_live_abc')).toBe(true);

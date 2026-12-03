@@ -104,6 +104,24 @@ describe('readZip', () => {
     expect(() => readZip(corrupt)).toThrow();
     expect(() => readZip(Buffer.from('not a zip at all, not even close'))).toThrow('Not a ZIP');
   });
+
+  it('refuses an end record that hides entries or does not end the file', () => {
+    const zip = zipEntries([['a.txt', Buffer.from('a')], ['b.txt', Buffer.from('b')]], { epoch: EPOCH });
+    const fakeEnd = Buffer.alloc(22); fakeEnd.writeUInt32LE(0x06054b50, 0);
+    expect(() => readZip(Buffer.concat([zip, fakeEnd]))).toThrow('does not end at its end record');
+    expect(() => readZip(Buffer.concat([zip, Buffer.from('trailing')]))).toThrow('Not a ZIP');
+    const fewer = Buffer.from(zip);
+    fewer.writeUInt16LE(1, fewer.length - 12); fewer.writeUInt16LE(1, fewer.length - 14);
+    expect(() => readZip(fewer)).toThrow('more than its end record counts');
+  });
+
+  it('does not inflate an entry past the size it declares', () => {
+    const zip = zipEntries([['big.txt', Buffer.alloc(100000, 0x61)]], { epoch: EPOCH });
+    const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    const lying = Buffer.from(zip);
+    lying.writeUInt32LE(10, central + 24); // declares 10 bytes, inflates to 100000
+    expect(() => readZip(lying)).toThrow();
+  });
 });
 
 describe('readCrx', () => {

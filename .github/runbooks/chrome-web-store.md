@@ -24,6 +24,7 @@ The upload job uses the package built at the start of the same run, so approve i
 | ZIP | Its SHA-256 differs from `SHA256SUMS`, or from the hash the verify job recorded |
 | E2E suites | Any test in the full isolated suites of [gerowallet-e2e-tests](https://github.com/Gero-Labs/gerowallet-e2e-tests) fails, times out or passes only on retry, or a suite runs no tests. They are post-v2.7 in three shards, plus legacy, run against the extracted ZIP (see below) |
 | Upgrade rehearsal | A profile of the release users have now does not survive the in-place update to this ZIP and then to its forward recovery package, for a password or a PassKey wallet; anything in the rehearsal is skipped or passes only on retry; or its evidence names another commit, version or extension ID (see below) |
+| Rebuild | The public recipe, run on the candidate ZIP alone in the pinned image, does not make the same ZIP byte for byte (see [The independent rebuild](#the-independent-rebuild)) |
 | Releaser | The person who started or re-ran the run is not in the environment's `CWS_RELEASERS` |
 | Store credentials | "Get a store access token" cannot get a token from Google, or the store refuses the token at its first status read |
 | Store item | `CWS_ITEM_ID` is not the package's extension ID, or the item's public key belongs to another extension |
@@ -148,6 +149,14 @@ It runs after a failed rehearsal too, and writes the evidence the run keeps as `
 
 When a newer version reaches users, move the four `OLD_RELEASE_*` values together, and the harness spec's expected old version with them (it names it in `upgrade-recovery.spec.ts`, and receives `RELEASE_OLD_VERSION`).
 
+### The independent rebuild
+
+The `rebuild` job runs the public recipe ([REPRODUCIBLE_BUILD.md](../../REPRODUCIBLE_BUILD.md), `scripts/reproduce-release.mjs`) on the verified candidate ZIP, and the upload needs it. It gets no variable or secret: it reads the commit and the inputs from the package's `build-inputs.json`, the manifest key from `manifest.json` and the MoonPay key from the code by its SHA-256, exports the commit with `git archive`, builds it in the Node image pinned by digest (Debian, `npm ci --ignore-scripts`) and packs the deterministic ZIP. It must give the candidate's SHA-256; otherwise it lists the files that differ in its summary and the release stops.
+
+`Reproducible build` (`reproducible-build.yml`) runs the same pair, a release-style build and the recipe, with placeholder values on pull requests that touch the build and weekly on `development`, so a change that breaks it is found before a release.
+
+To move Node, update `BUILD_IMAGE` in `scripts/reproduce-release.mjs` (a `node:<version>-bookworm-slim` image by its digest) together with `node-version` in `ci-cd.yml`; `reproduce-release.spec.mjs` fails if they differ.
+
 Each run writes a summary. The upload job keeps the store's answer as the artifact `chrome-web-store-<channel>-<version>-<run>`. That answer holds states and versions only, never a token or credential.
 
 ## 4. When something goes wrong
@@ -173,3 +182,4 @@ Each run writes a summary. The upload job keeps the store's answer as the artifa
 | HTTP 403 from the store API | The service account's email is not on the publisher's API access in the Developer Dashboard, or `CWS_PUBLISHER_ID` or `CWS_ITEM_ID` is wrong. With federation, the token came from Google, so this is the store's side. |
 | Google rejects the submission | Fix the cause, bump the version and release again. |
 | A published version must be withdrawn | The store cannot go back to an older version. Ship a higher-version forward recovery package (see [RELEASE-READINESS.md](../../spikes/vue3-migration/RELEASE-READINESS.md#forward-recovery-package)). For a staged rollout, keeping its percentage low limits who receives it in the meantime. |
+| The independent rebuild is `NOT REPRODUCED` | Something made the package that is not in the commit, or the build stopped being deterministic. Don't release. The job summary lists the differing files; rebuild the same ZIP locally with `node scripts/reproduce-release.mjs` (REPRODUCIBLE_BUILD.md) and compare the two trees. A file that differs between two clean builds of one commit is a new source of nondeterminism to fix in the build; a file that differs only from the release build points at that runner or a build input outside the repository. |

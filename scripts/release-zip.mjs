@@ -135,6 +135,9 @@ export function packDirectory(dir, { epoch }) {
   return zipEntries(listTree(root).map(path => [path, path.endsWith('/') ? null : readFileSync(join(root, path))]), { epoch });
 }
 
+/** The largest file read from a package: far above any file of the extension (its largest are tens of MB). */
+const MAX_ENTRY = 512 * 1024 * 1024;
+
 const unsafeName = name => !name || name.startsWith('/') || name.includes('\\') || /^[a-z]:/i.test(name) || name.split('/').some(part => part === '..' || part === '.');
 
 /**
@@ -143,16 +146,20 @@ const unsafeName = name => !name || name.startsWith('/') || name.includes('\\') 
  */
 export function readZip(buffer) {
   const buf = Buffer.from(buffer);
+  // The end record whose comment runs exactly to the end of the file: a signature planted in
+  // trailing bytes or inside the comment does not end the file and is not taken.
   let end = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
-    if (buf.readUInt32LE(i) === END) { end = i; break; }
+    if (buf.readUInt32LE(i) === END && i + 22 + buf.readUInt16LE(i + 20) === buf.length) { end = i; break; }
   }
   if (end < 0) throw new Error('Not a ZIP: no end of central directory');
   const count = buf.readUInt16LE(end + 10);
   const size = buf.readUInt32LE(end + 12);
   let pos = buf.readUInt32LE(end + 16);
   if (count === 0xffff || size === 0xffffffff || pos === 0xffffffff) throw new Error('ZIP64 archives are not read');
-  if (pos + size > end) throw new Error('Central directory runs past its end record');
+  if (buf.readUInt16LE(end + 4) !== 0 || buf.readUInt16LE(end + 6) !== 0 || buf.readUInt16LE(end + 8) !== count) throw new Error('Multi-disk archives are not read');
+  // The central directory ends exactly at the end record, so no entry can be left out of it.
+  if (pos + size !== end) throw new Error('Central directory does not end at its end record');
   const files = new Map();
   const names = new Set();
   for (let n = 0; n < count; n++) {
@@ -177,13 +184,16 @@ export function readZip(buffer) {
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
     const body = buf.subarray(start, start + compressed);
     if (body.length !== compressed) throw new Error(`Truncated entry: ${name}`);
+    if (length > MAX_ENTRY) throw new Error(`Entry larger than ${MAX_ENTRY} bytes: ${name}`);
     let data;
     if (method === 0) data = Buffer.from(body);
-    else if (method === 8) data = inflateRawSync(body);
+    // Never more than the size it declares, so a small entry cannot inflate without bound.
+    else if (method === 8) data = inflateRawSync(body, { maxOutputLength: Math.max(1, length) });
     else throw new Error(`Unsupported compression method ${method}: ${name}`);
     if (data.length !== length || crc32(data) !== crc) throw new Error(`Checksum mismatch: ${name}`);
     files.set(name, data);
   }
+  if (pos !== end) throw new Error('Central directory holds more than its end record counts');
   return files;
 }
 
