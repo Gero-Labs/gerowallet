@@ -17,6 +17,7 @@ import { ATTESTATION_METHOD, ROLE, cip8Proof, type AttestedDigest, type OwnerAtt
 import { encodeCanonicalCbor, type CborWritable } from '@/shared/gerovault/canonicalCbor';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
+import type { TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 
 /**
  * The oldest Cardano app that may hold a vault key: 8.0.4 added the DRep role under 1854'
@@ -152,17 +153,29 @@ export function ledgerAttestationOf(answer: LedgerSignedDigest, subject: Atteste
 }
 
 // ---- the attestation port --------------------------------------------------------------------
+// One port for every device a page reaches (a Ledger, and a Trezor since GV-107): the worker asks,
+// the page answers, and the worker verifies (`inviteKeys.ts`).
 
-/** Worker to page. */
+/** Worker to page. `network` is the attested digest's. */
 export type LedgerAttesterRequest =
   | { readonly type: 'hello'; readonly attesterId: string }
-  | { readonly type: 'attest'; readonly reqId: number; readonly index: number; readonly kind: AttestedDigest['kind']; readonly digest: string };
+  | {
+    readonly type: 'attest';
+    readonly reqId: number;
+    readonly index: number;
+    readonly kind: AttestedDigest['kind'];
+    readonly digest: string;
+    readonly network: AttestedDigest['network'];
+  };
 
-/** Page to worker. `busy` keeps the worker awake while the owner reads the device. */
+/**
+ * Page to worker. `busy` keeps the worker awake while the owner reads the device. A Trezor answers
+ * the Ledger's CIP-8 form (`trezorVaultRules.ts`) and fails with its own codes.
+ */
 export type LedgerAttesterReply =
   | { readonly type: 'busy'; readonly reqId: number }
   | { readonly type: 'result'; readonly reqId: number; readonly ok: true; readonly signed: LedgerSignedDigest }
-  | { readonly type: 'result'; readonly reqId: number; readonly ok: false; readonly code: LedgerVaultErrorCode };
+  | { readonly type: 'result'; readonly reqId: number; readonly ok: false; readonly code: LedgerVaultErrorCode | TrezorVaultErrorCode };
 
 /** An attester id: 16 random bytes the worker chose, in hex. */
 export const ATTESTER_ID = HEX(32);

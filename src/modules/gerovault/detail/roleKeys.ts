@@ -42,15 +42,19 @@ export interface WalletRoleKeysDeps {
   readonly passKey: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
   /** A Ledger wallet's account key, exported from the device in this page (GV-105). */
   readonly ledger?: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
+  /** A Trezor wallet's account key, exported from the device through Trezor Suite in this page (GV-107). */
+  readonly trezor?: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
 }
 
 const defaultWalletDeps: WalletRoleKeysDeps = {
   request: async (walletId, password) => (await import('@/modules/gerovault/create/ownAccountKey')).requestMultisigAccountKey(walletId, password),
   passKey: async wallet => (await import('@/modules/gerovault/create/ownAccountKey')).passKeyMultisigAccountKey(wallet),
   ledger: async wallet => (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(wallet),
+  trezor: async wallet => (await import('@/modules/gerovault/trezor/trezorAttester')).trezorMultisigAccountKey(wallet),
 };
 
 const isLedger = (wallet: RoleKeysWallet): boolean => wallet.type === WalletType.Ledger;
+const isTrezor = (wallet: RoleKeysWallet): boolean => wallet.type === WalletType.Trezor;
 
 const isPassKey = (wallet: RoleKeysWallet): boolean =>
   wallet.encryptionMethod === 'prf' || (!!wallet.prfEncryptedPrivateKey && !!wallet.webAuthnCredentialId);
@@ -59,8 +63,9 @@ const isPassKey = (wallet: RoleKeysWallet): boolean =>
 function roleKeysFailure(error: unknown): RoleKeysError {
   if (error instanceof RoleKeysError) return error;
   const code = (error as { code?: unknown })?.code;
-  // The Ledger could not be read (not connected, the app closed or too old, refused).
+  // The device could not be read (a Ledger not connected, its app closed or too old, refused; a Trezor the same, or Trezor Suite closed).
   if (typeof code === 'string' && code.startsWith('LEDGER_')) return new RoleKeysError('UNAVAILABLE', 'The Ledger did not give the vault keys');
+  if (typeof code === 'string' && code.startsWith('TREZOR_')) return new RoleKeysError('UNAVAILABLE', 'The Trezor did not give the vault keys');
   if (code === 'wrong-password') return new RoleKeysError('WRONG_PASSWORD', 'The spending password was refused');
   if (code === 'locked') return new RoleKeysError('LOCKED', 'The wallet\'s session is locked');
   if (code === 'unavailable') return new RoleKeysError('UNAVAILABLE', 'This build cannot read the wallet\'s vault keys');
@@ -77,7 +82,7 @@ export function walletRoleKeysSource(currentWallet: () => RoleKeysWallet | null 
   return Object.freeze({
     get needsSpendingPassword(): boolean {
       const wallet = currentWallet();
-      return !!wallet && wallet.encryptionMethod !== 'mpc' && !isPassKey(wallet) && !isLedger(wallet);
+      return !!wallet && wallet.encryptionMethod !== 'mpc' && !isPassKey(wallet) && !isLedger(wallet) && !isTrezor(wallet);
     },
     async roleKeys({ walletId, spendingPassword }: { readonly walletId: number; readonly spendingPassword?: string }): Promise<RoleKeys> {
       const wallet = currentWallet();
@@ -87,6 +92,9 @@ export function walletRoleKeysSource(currentWallet: () => RoleKeysWallet | null 
         if (isLedger(wallet)) {
           if (!deps.ledger) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
           account = await deps.ledger(wallet);
+        } else if (isTrezor(wallet)) {
+          if (!deps.trezor) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
+          account = await deps.trezor(wallet);
         } else {
           account = isPassKey(wallet) ? await deps.passKey(wallet) : await deps.request(walletId, spendingPassword);
         }

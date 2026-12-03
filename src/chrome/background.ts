@@ -59,7 +59,7 @@ import {
   submitTx,
   urlScan,
 } from '@/chrome/serialization';
-import { Blockchain, coin_type, Paginate, purpose } from '@/models/types';
+import { Blockchain, coin_type, Paginate, purpose, WalletType } from '@/models/types';
 import { canReplaceWalletKey } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import { isOnRemovedNetwork } from '@/shared/utils/supportedWallet';
@@ -3113,6 +3113,12 @@ const ledgerVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(awa
 app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await ledgerVaultSignDeps())));
 app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await ledgerVaultSignDeps())));
 app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await ledgerVaultSignDeps())));
+// A Trezor signs through the same three steps (GV-107), under its own messages and allowances.
+const trezorVaultAllowances = createLedgerVaultAllowances();
+const trezorVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: trezorVaultAllowances, walletType: WalletType.Trezor });
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await trezorVaultSignDeps())));
 
 // GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
 // key's attestation, from the same key material as invitations. Never log request.data.

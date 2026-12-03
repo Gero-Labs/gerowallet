@@ -2,7 +2,7 @@
  * Whether the logged wallet can hold vault keys on this screen, how it unlocks them, and whether it
  * may start a NEW vault here.
  *
- * - `vaultKeyEligibility`: account #0 of a recovery-phrase, PassKey, Google or Ledger wallet
+ * - `vaultKeyEligibility`: account #0 of a recovery-phrase, PassKey, Google, Ledger or Trezor wallet
  *   (`canHoldVaultKeys`) on a network this build has vaults on (`VAULT_NETWORKS`). What an existing
  *   vault's own screens need (linking this device), whatever the release flags say.
  * - `createEligibility`: the same, and the network is open to new value (`releaseGate.ts`: preprod,
@@ -20,8 +20,9 @@ import { canHoldVaultKeys } from './ownAccountKeyFlow';
  * - `passkey`: the PassKey, in this page.
  * - `session`: a Google wallet's unlocked session, in the background; nothing to type.
  * - `ledger`: a Ledger wallet's device, reached from this page (GV-105).
+ * - `trezor`: a Trezor wallet's device, reached from this page through Trezor Suite (GV-107).
  */
-export type KeySource = 'password' | 'passkey' | 'session' | 'ledger';
+export type KeySource = 'password' | 'passkey' | 'session' | 'ledger' | 'trezor';
 
 export type CreateEligibility =
   | { readonly ok: true; readonly walletId: number; readonly network: VaultNetwork; readonly keySource: KeySource }
@@ -36,6 +37,7 @@ export function vaultKeyEligibility(wallet: EligibilityWallet | null | undefined
   const network = vaultNetworkOf(wallet.network);
   if (!network || !isVaultNetwork(network)) return { ok: false, reason: 'NETWORK_CLOSED' };
   const keySource: KeySource = wallet.type === WalletType.Ledger ? 'ledger'
+    : wallet.type === WalletType.Trezor ? 'trezor'
     : wallet.encryptionMethod === 'mpc' ? 'session' : wallet.encryptionMethod === 'prf' ? 'passkey' : 'password';
   return { ok: true, walletId: wallet.id, network, keySource };
 }

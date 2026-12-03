@@ -5,6 +5,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { deriveRoleKeys, multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { WalletType } from '@/models/types';
+import { TrezorVaultError } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { RoleKeysError, walletRoleKeysSource, type RoleKeysWallet } from './roleKeys';
 
 let account: MultisigAccountPublicKey;
@@ -56,5 +58,18 @@ describe('the wallet\'s own role keys', () => {
     expect(await failure(walletRoleKeysSource(() => PASSWORD_WALLET, { request, passKey: vi.fn() }).roleKeys({ walletId: 6 }))).toBe('NOT_SUPPORTED');
     expect(await failure(walletRoleKeysSource(() => null, { request, passKey: vi.fn() }).roleKeys({ walletId: 5 }))).toBe('NOT_SUPPORTED');
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('reads a Trezor’s account key from the device, with no password (GV-107)', async () => {
+    const request = vi.fn(async () => account);
+    const trezor = vi.fn(async () => account);
+    const TREZOR_WALLET = { id: 5, type: WalletType.Trezor } as RoleKeysWallet;
+    const source = walletRoleKeysSource(() => TREZOR_WALLET, { request, passKey: vi.fn(), trezor });
+    expect(source.needsSpendingPassword).toBe(false);
+    expect(await source.roleKeys({ walletId: 5 })).toEqual(await deriveRoleKeys(account));
+    expect(trezor).toHaveBeenCalledWith(TREZOR_WALLET);
+    expect(request).not.toHaveBeenCalled();
+    const unreachable = walletRoleKeysSource(() => TREZOR_WALLET, { request, passKey: vi.fn(), trezor: async () => { throw new TrezorVaultError('TREZOR_REJECTED'); } });
+    expect(await failure(unreachable.roleKeys({ walletId: 5 }))).toBe('UNAVAILABLE');
   });
 });

@@ -113,9 +113,10 @@ describe('creating a vault, and joining one by invitation (both read createEligi
     expect(vaultKeyEligibility(wallet(Network.MAINNET))).toEqual({ ok: true, walletId: 7, network: 'mainnet', keySource: 'password' });
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { encryptionMethod: 'prf' }))).toMatchObject({ ok: true, keySource: 'passkey' });
     expect(vaultKeyEligibility(wallet(Network.PREVIEW))).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
-    // GV-105: a Ledger holds its vault key on the device; Trezor does not yet.
+    // GV-105, GV-107: a Ledger and a Trezor hold their vault key on the device; Keystone does not yet.
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Ledger }))).toMatchObject({ ok: true, keySource: 'ledger' });
-    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Trezor }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Trezor }))).toMatchObject({ ok: true, keySource: 'trezor' });
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Keystone }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
     expect(mocks.flagReads).toBe(before);
   });
 });

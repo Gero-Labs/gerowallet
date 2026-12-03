@@ -133,6 +133,18 @@ describe('a vault signature on the Ledger, worker side', () => {
     expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle: { ...bundle, type: 'other' } }, worker(1).deps))).toBe('bundle-invalid');
     expect(await code(prepareLedgerVaultSign({ walletId: LEDGER.id, vaultId: 'ab'.repeat(32), bundle }, worker(1).deps))).toBe('not-found');
   });
+
+  it('is a Trezor wallet\'s only under the Trezor entry, and a Ledger\'s only under the Ledger one (GV-107)', async () => {
+    const trezor = { ...LEDGER, type: WalletType.Trezor };
+    expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle }, worker(1, trezor).deps))).toBe('not-supported');
+    const underTrezor = worker(1);
+    expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle }, { ...underTrezor.deps, walletType: WalletType.Trezor }))).toBe('not-supported');
+    const asTrezor = worker(1, trezor);
+    const plan = await prepareLedgerVaultSign({ ...ids(1), bundle }, { ...asTrezor.deps, walletType: WalletType.Trezor });
+    // The record's key hash for each role asked: a Trezor's witnesses come back by public key, not path.
+    expect(plan.keyHashes).toEqual({ payment: owners[1].credential });
+    expect(beginLedgerVaultSign({ ...ids(1), txId: bundle.txId }, { ...asTrezor.deps, walletType: WalletType.Trezor })).toEqual({ begun: true });
+  });
 });
 
 describe('the keys a Ledger is asked for, and what it must sign', () => {

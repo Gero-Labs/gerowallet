@@ -5,9 +5,10 @@ import { WalletType } from '@/models/types';
 import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
-import { assertOwnLedgerCanSign, ownLedgerCanSign } from './proposerCheck';
+import { assertOwnLedgerCanSign, ownLedgerCanSign, unsignableBuildKey } from './proposerCheck';
 
 const LEDGER = { type: WalletType.Ledger } as never;
+const TREZOR = { type: WalletType.Trezor } as never;
 const SOFTWARE = { type: WalletType.Normal, encryptedPrivateKey: 'x' } as never;
 let context: VaultSpendContext;
 let built: { bodyCbor: string };
@@ -37,6 +38,16 @@ describe("a Ledger owner's own request", () => {
     expect(unsignable.bodyCbor).not.toBe(built.bodyCbor);
     expect(await ownLedgerCanSign(LEDGER, context, [built, unsignable])).toBe(false);
     await expect(assertOwnLedgerCanSign(LEDGER, context, [unsignable])).rejects.toMatchObject({ code: 'LEDGER', detail: 'LEDGER_UNSIGNABLE_BUILD' });
+  });
+
+  it('is checked against a Trezor too (GV-107), with the Trezor\'s own code', async () => {
+    expect(await ownLedgerCanSign(TREZOR, context, [built])).toBe(true);
+    await expect(assertOwnLedgerCanSign(TREZOR, context, [built])).resolves.toBeUndefined();
+    const unsignable = { bodyCbor: withEmptyTokenMap() };
+    expect(await ownLedgerCanSign(TREZOR, context, [built, unsignable])).toBe(false);
+    await expect(assertOwnLedgerCanSign(TREZOR, context, [unsignable])).rejects.toMatchObject({ code: 'TREZOR', detail: 'TREZOR_UNSIGNABLE_BUILD' });
+    expect(unsignableBuildKey(TREZOR)).toBe('gerovault.trezor.error.unsignableBuild');
+    expect(unsignableBuildKey(LEDGER)).toBe('gerovault.ledger.error.unsignableBuild');
   });
 
   it('is not checked for any other wallet', async () => {

@@ -38,19 +38,29 @@ const CODES: Readonly<Record<string, VaultSpendErrorCode>> = {
 
 const defaultSend: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request);
 
-/** The logged wallet, when it is a Ledger: its signature is made on the device (GV-106). */
+/**
+ * The logged wallet, when it is a device: its signature is made on the Ledger (GV-106) or the
+ * Trezor (GV-107). Null for any other wallet.
+ */
 export type LedgerSigner = (input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle }) => Promise<VaultWitnessFile> | null;
 
 const defaultLedger: LedgerSigner = (input) => {
   const wallet = walletStore.loggedWallet as { id?: unknown; type?: unknown; publicKey?: string } | null;
-  if (wallet?.type !== WalletType.Ledger || wallet.id !== input.walletId) return null;
-  return import('@/modules/gerovault/ledger/ledgerVaultSign').then(m => m.signVaultBundleOnLedger({ ...input, wallet: { publicKey: wallet.publicKey } }));
+  if (wallet?.id !== input.walletId) return null;
+  if (wallet.type === WalletType.Ledger) {
+    return import('@/modules/gerovault/ledger/ledgerVaultSign').then(m => m.signVaultBundleOnLedger({ ...input, wallet: { publicKey: wallet.publicKey } }));
+  }
+  if (wallet.type === WalletType.Trezor) {
+    return import('@/modules/gerovault/trezor/trezorVaultSign').then(m => m.signVaultBundleOnTrezor(input));
+  }
+  return null;
 };
 
 /**
  * Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`, and
- * the rest of `CODES`. For a Ledger wallet, the device signs instead (`signVaultBundleOnLedger`) and
- * no password is sent: every screen that signs for a vault goes through here.
+ * the rest of `CODES`. For a Ledger or Trezor wallet, the device signs instead
+ * (`signVaultBundleOnLedger`, `signVaultBundleOnTrezor`) and no password is sent: every screen that
+ * signs for a vault goes through here.
  */
 export async function requestVaultWitnessFile(
   input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle; readonly password?: string; readonly privateKeyBytes?: number[] },

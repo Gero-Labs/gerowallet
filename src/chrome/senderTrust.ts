@@ -95,6 +95,9 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'GEROVAULT_LEDGER_SIGN_PREPARE',
   'GEROVAULT_LEDGER_SIGN_BEGIN',
   'GEROVAULT_LEDGER_SIGN_FINISH',
+  'GEROVAULT_TREZOR_SIGN_PREPARE',
+  'GEROVAULT_TREZOR_SIGN_BEGIN',
+  'GEROVAULT_TREZOR_SIGN_FINISH',
   'GEROVAULT_ANNOUNCE_DREP_KEY',
   // GeroVault invitations: the device invite secret, the vault key behind the spending password,
   // and this device's voice on gero-sync (vaultInviteHandlers.ts).

@@ -779,7 +779,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     const adam = await proposeFromSpend('December rent');
     adam.wrapper.unmount();
     const dana = await tabOf(1);
-    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Trezor' } as never;
+    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Keystone' } as never;
     await settle();
     const row = dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"]`);
     expect(row.find('[data-test="proposal-action-sign"]').exists()).toBe(false);

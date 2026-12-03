@@ -3,7 +3,7 @@
 // refuses keys from a Ledger that does not hold the wallet.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeLedger, type FakeLedger } from './__fixtures__/fakeLedger';
-import { assertOwnLedger, createLedgerAttester, exportOwnLedgerKeys, ledgerPrompt, type PagePort } from './ledgerAttester';
+import { assertOwnLedger, createLedgerAttester, exportOwnLedgerKeys, ledgerPrompt, signOnLedger, type PagePort } from './ledgerAttester';
 import { LedgerVaultError } from './ledgerVaultRules';
 
 let device: FakeLedger;
@@ -47,11 +47,11 @@ describe('the page attester', () => {
       seen = { ...ledgerPrompt.current };
       return device.signMessage({ messageHex: digest, signingPath: [0x80000000 + 1854, 0x80000000 + 1815, 0x80000000, 0, index] });
     });
-    const a = createLedgerAttester({ connect: () => p.port, sign });
+    const a = createLedgerAttester({ connect: () => p.port, sign: request => signOnLedger(request, sign) });
     const id = a.id();
     p.send({ type: 'hello', attesterId: ID });
     await id;
-    p.send({ type: 'attest', reqId: 7, index: 2, kind: 'invite', digest: 'ef'.repeat(32) });
+    p.send({ type: 'attest', reqId: 7, index: 2, kind: 'invite', digest: 'ef'.repeat(32), network: 'preprod' });
     await flush();
     await flush();
     expect(sign).toHaveBeenCalledWith(2, 'ef'.repeat(32));
@@ -67,10 +67,11 @@ describe('the page attester', () => {
     const id = a.id();
     p.send({ type: 'hello', attesterId: ID });
     await id;
-    p.send({ type: 'attest', reqId: 1, index: -1, kind: 'invite', digest: 'ef'.repeat(32) });
-    p.send({ type: 'attest', reqId: 2, index: 0, kind: 'invite', digest: 'short' });
-    p.send({ type: 'attest', reqId: 3, index: 0, kind: 'nonsense', digest: 'ef'.repeat(32) });
-    p.send({ type: 'attest', reqId: 4, index: 0, kind: 'binding', digest: 'ef'.repeat(32) });
+    p.send({ type: 'attest', reqId: 1, index: -1, kind: 'invite', digest: 'ef'.repeat(32), network: 'preprod' });
+    p.send({ type: 'attest', reqId: 2, index: 0, kind: 'invite', digest: 'short', network: 'preprod' });
+    p.send({ type: 'attest', reqId: 3, index: 0, kind: 'nonsense', digest: 'ef'.repeat(32), network: 'preprod' });
+    p.send({ type: 'attest', reqId: 5, index: 0, kind: 'binding', digest: 'ef'.repeat(32), network: 'testnet' });
+    p.send({ type: 'attest', reqId: 4, index: 0, kind: 'binding', digest: 'ef'.repeat(32), network: 'preprod' });
     await flush();
     await flush();
     expect(sign).toHaveBeenCalledTimes(1);
