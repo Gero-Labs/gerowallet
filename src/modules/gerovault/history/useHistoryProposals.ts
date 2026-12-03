@@ -27,6 +27,7 @@ export function historyProposalsOf(listing: Pick<ProposalListing, 'proposals' | 
       memo: p.memo,
       signed: p.signed,
       ...(p.proposer ? { proposer: p.proposer } : {}),
+      ...(p.reference ? { reference: p.reference } : {}),
       ...(p.preparedBy ? { preparedBy: { label: p.preparedBy.label, standing: p.preparedBy.standing } } : {}),
     });
   }

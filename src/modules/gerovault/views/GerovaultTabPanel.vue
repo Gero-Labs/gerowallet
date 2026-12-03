@@ -86,6 +86,9 @@
     :ledger="view.ledger.entries.value"
     :reading="view.ledger.reading.value"
     :proposals="view.proposalsByTx.value"
+    :notes="view.notesByTx.value"
+    :wallet-id="walletId"
+    :can-add-note="view.canAddNote.value"
     :names="historyNames"
     :owner-name="ownerName"
     :owner-count="facts?.participants.length ?? 0"
@@ -97,6 +100,7 @@
     @open="openHistoryRow"
     @export="exportOpen = true"
     @activity="activityOpen = true"
+    @note-added="view.reloadNotes()"
   />
   <VaultActivityDialog
     v-if="activityOpen && record && walletId !== undefined"
@@ -115,6 +119,7 @@
     :history="view.chain.history.value"
     :entries="view.ledger.entries.value"
     :proposals="view.proposalsByTx.value"
+    :notes="view.notesByTx.value"
     :more="view.chain.historyMore.value"
     :load-all="loadAllHistory"
     :owner-name="ownerName"

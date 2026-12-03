@@ -43,7 +43,7 @@ export type VaultPushLookup =
  */
 export interface VaultProposalPushLookup {
   /** `drepKey`: a co-owner shared their DRep key (GV-93); it names no proposal. */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'note';
   /** This owner switched this kind of event off for the vault (GV-35). */
   readonly muted?: boolean;
   /** `who` is a proposer device's label (GV-111): the line names its role. */
@@ -275,6 +275,7 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
             : found.kind === 'submitted' ? strings.PUSH_VAULT_PROPOSAL_SENT
               : found.kind === 'rejected' ? strings.PUSH_VAULT_PROPOSAL_REJECTED
                 : found.kind === 'drepKey' ? strings.PUSH_VAULT_DREP_KEY
+                  : found.kind === 'note' ? strings.PUSH_VAULT_NOTE
                   : strings.PUSH_VAULT_PROPOSAL_CANCELLED;
       // Both names are claims (a participant label, a local vault name): shown through displayLabel.
       body = template
@@ -283,7 +284,8 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
         .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     }
     // A DRep key opens the vault's Governance tab, where the keys are listed; anything else its proposal.
-    const x = !found ? {} : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' } : { vaultId: found.vaultId, proposalId: found.proposalId };
+    const x = !found ? {} : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' }
+      : found.kind === 'note' ? { vaultId: found.vaultId, vaultTab: 'history' } : { vaultId: found.vaultId, proposalId: found.proposalId };
     const route = routeFor('vault', x, true);
     const tag = p.e;
     const timestamp = p.ts || now();
