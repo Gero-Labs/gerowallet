@@ -15,7 +15,7 @@ const push = (over: Record<string, unknown> = {}) => JSON.stringify({
 });
 const found = (over: Partial<VaultProposalPushLookup> = {}): VaultProposalPushLookup => ({ kind: 'proposed', vaultId: VAULT, proposalId: PROPOSAL, vault: 'Ops petty cash', who: 'Adam', needsMe: true, ...over });
 
-function harness(answer: VaultProposalPushLookup | null | 'throw', locale = 'us') {
+function harness(answer: VaultProposalPushLookup | null | 'throw', locale = 'us', roomVault: string | null = null) {
   const store = createNotifyStore(memoryNotifyStorage({}));
   const vaultProposal = vi.fn(async () => {
     if (answer === 'throw') throw new Error('offline');
@@ -32,6 +32,7 @@ function harness(answer: VaultProposalPushLookup | null | 'throw', locale = 'us'
     iconUrl: 'icon',
     now: () => 1_794_400_100_000,
     vaultProposal,
+    vaultOfRoom: vi.fn(async (roomId: string) => (roomId === ROOM ? roomVault : null)),
   };
   return { handlers: createNotifyPushHandlers(deps), deps, store, vaultProposal };
 }
@@ -99,6 +100,15 @@ describe('vault proposal push', () => {
       expect(r.data.degraded).toBe('generic');
       expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: false, x: {} });
     }
+  });
+
+  it('leads to the vault of a room this device holds when nothing new opened', async () => {
+    const h = harness(null, 'us', VAULT);
+    const r = await h.handlers.handlePush(push({ x: { vaultId: 'ff'.repeat(32), proposalId: PROPOSAL } }));
+    expect(r.body).toBe('A vault has a new signing request');
+    expect(r.route).toEqual({ dashboard: `/vaults/${VAULT}/proposals`, sidepanel: null });
+    expect(isPushRoute(r.route)).toBe(true);
+    expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: false, x: { vaultId: VAULT } });
   });
 
   it('asks for nothing when the push names no room', async () => {

@@ -659,6 +659,16 @@ describe('a bell row of a proposal', () => {
   });
 });
 
+describe('where a push that opened nothing leads', () => {
+  it('names the vault of a room this device joined, and nothing for another room', async () => {
+    const [, dana] = await devices(two);
+    await dana.service.syncAll();
+    expect(await dana.service.vaultOfRoom(roomIdOf(two))).toBe(two.id);
+    expect(await dana.service.vaultOfRoom('ab'.repeat(16))).toBeNull();
+    expect(await dana.service.vaultOfRoom('not a room')).toBeNull();
+  });
+});
+
 describe('a `submitted` is a hint', () => {
   it('does not stop the others from signing and sending, and a push never says it asks for this owner', async () => {
     const [adam, dana, yuval] = await devices(three);

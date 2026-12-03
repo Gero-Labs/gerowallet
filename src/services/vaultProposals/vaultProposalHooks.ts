@@ -11,10 +11,13 @@ export const vaultProposalHooks: {
   resume: () => Promise<void>;
   /** Whether a bell row still waits for this device's owner; null when unknown (the row stays). */
   inboxNeedsMe: (vaultId: unknown, proposalId: unknown, governance: boolean) => Promise<boolean | null>;
+  /** The vault a room belongs to on this device, or null. */
+  vaultOfRoom: (roomId: unknown) => Promise<string | null>;
 } = {
   forPush: async () => null,
   resume: async () => undefined,
   inboxNeedsMe: async () => null,
+  vaultOfRoom: async () => null,
 };
 
 /**

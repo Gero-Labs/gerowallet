@@ -100,6 +100,8 @@ export interface NotifyPushDeps {
    * failing or null: the generic line ("A vault has a new signing request").
    */
   vaultProposal?: (roomId: string, seq: number) => Promise<VaultProposalPushLookup | null>;
+  /** The vault a proposal room belongs to on this device: where a push that opened nothing leads. */
+  vaultOfRoom?: (roomId: string) => Promise<string | null>;
   iconUrl: string;
   now?: () => number;
   log?: (message: string) => void;
@@ -280,7 +282,14 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
         .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     }
     // A DRep key opens the vault's Governance tab, where the keys are listed; anything else its proposal.
-    const x = !found ? {} : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' } : { vaultId: found.vaultId, proposalId: found.proposalId };
+    // A push that opened nothing still names its room: it leads to that vault's requests, not the list.
+    let roomVault: string | null = null;
+    if (!found && roomId && deps.vaultOfRoom) {
+      try { roomVault = await deps.vaultOfRoom(roomId); } catch (e) { log(`vault room lookup failed: ${String(e)}`); }
+    }
+    const x = found
+      ? (found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' } : { vaultId: found.vaultId, proposalId: found.proposalId })
+      : roomVault ? { vaultId: roomVault } : {};
     const route = routeFor('vault', x, true);
     const tag = p.e;
     const timestamp = p.ts || now();
