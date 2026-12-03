@@ -3905,6 +3905,7 @@ export default {
   'gerovault.drill.noteNotOwner': 'Hasta que esta bóveda haya enviado una vez con las firmas de {threshold} propietarios, solo un propietario deposita en ella: como máximo {max} ADA, desde su propia billetera y sin tokens. Recibir y la dirección de la bóveda se abren cuando esa transacción se confirme.',
   'gerovault.drill.noteUnknown': 'Este dispositivo no pudo comprobar si la bóveda ya envió su primera transacción, así que Recibir y la dirección de la bóveda siguen cerradas. Inténtalo de nuevo en un momento.',
   'gerovault.drill.addressHidden': 'La dirección se abre después de la primera transacción de la bóveda. Hasta entonces, un propietario deposita con Depositar.',
+  'gerovault.drill.cardAddressHidden': 'La dirección se abre después de la primera transacción de la bóveda.',
   'gerovault.drill.over': '{name} puede tener como máximo 100 ADA hasta que sus propietarios hayan enviado desde ella una vez. Esto lo superaría: caben como máximo {room} ADA más.',
   'gerovault.drill.assets': '{name} no acepta tokens hasta que sus propietarios hayan enviado desde ella una vez. Envía solo ADA.',
   'gerovault.drill.notOwner': 'Hasta que sus propietarios hayan enviado desde {name} una vez, solo la billetera propia de un propietario deposita en ella.',

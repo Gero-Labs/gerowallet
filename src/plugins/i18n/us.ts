@@ -3969,6 +3969,7 @@ export default {
   'gerovault.drill.noteNotOwner': 'Until this vault has sent once with {threshold} owners\' signatures, only an owner puts money in it: at most {max} ADA, from their own wallet and without tokens. Receive and the vault\'s address open once that transaction is confirmed.',
   'gerovault.drill.noteUnknown': 'This device couldn\'t check whether the vault has sent its first transaction yet, so Receive and the vault\'s address stay closed. Try again in a moment.',
   'gerovault.drill.addressHidden': 'The address opens after the vault\'s first transaction. Until then, an owner deposits with Deposit.',
+  'gerovault.drill.cardAddressHidden': 'The address opens after the vault\'s first transaction.',
   'gerovault.drill.over': '{name} can hold at most 100 ADA until its owners have sent from it once. This would go past that: at most {room} ADA more fits.',
   'gerovault.drill.assets': '{name} takes no tokens until its owners have sent from it once. Send ADA only.',
   'gerovault.drill.notOwner': 'Until its owners have sent from {name} once, only an owner\'s own wallet puts money in it.',
