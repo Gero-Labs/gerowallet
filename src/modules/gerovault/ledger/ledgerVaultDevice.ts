@@ -7,8 +7,9 @@
  *
  * - `exportVaultAccountKeys`: `m/1852'/1815'/0'` and `m/1854'/1815'/0'` in one request (one
  *   confirmation at most); each key is taken only for the exact path asked.
- * - `signVaultDigest`: CIP-8 over a 32-byte digest with the vault payment key `0/index`, the
- *   payload not hashed and shown in hex, the key hash as the address field.
+ * - `signVaultDigest`: CIP-8 over a 32-byte digest with the vault payment key `0/index` (or, for a
+ *   DRep key announcement's possession proof, the DRep key `3/index`), the payload not hashed and
+ *   shown in hex, the key hash as the address field.
  * - `checkVaultScripts`: the device computes the payment and stake script hashes, showing each of
  *   its own keys as a path, and they must equal the vault record's.
  */
@@ -30,9 +31,11 @@ import {
   LedgerVaultError,
   ledgerAppMeetsVaultMinimum,
   ledgerAttestationPath,
+  ledgerDRepPossessionPath,
   outdatedApp,
   readSignedDigest,
   type LedgerAppVersion,
+  type LedgerDigestSigner,
   type LedgerSignedDigest,
 } from './ledgerVaultRules';
 
@@ -123,15 +126,15 @@ export async function exportVaultAccountKeys(device: LedgerVaultDevice): Promise
   return { cardanoAccountKey: read(0), multisigAccountKey: read(1), version };
 }
 
-/** The device's CIP-8 signature of `digest` (32 bytes, hex) by the vault payment key at `index`. */
-export async function signVaultDigest(device: LedgerVaultDevice, index: number, digest: string): Promise<LedgerSignedDigest> {
+/** The device's CIP-8 signature of `digest` (32 bytes, hex) by the vault payment key (or DRep key) at `index`. */
+export async function signVaultDigest(device: LedgerVaultDevice, index: number, digest: string, signer: LedgerDigestSigner = 'payment'): Promise<LedgerSignedDigest> {
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new LedgerVaultError('LEDGER_BAD_SIGNATURE');
   await assertVaultApp(device);
   let answer: unknown;
   try {
     answer = await device.signMessage({
       messageHex: digest,
-      signingPath: ledgerAttestationPath(index),
+      signingPath: signer === 'drep' ? ledgerDRepPossessionPath(index) : ledgerAttestationPath(index),
       hashPayload: false,
       preferHexDisplay: true,
       addressFieldType: MessageAddressFieldType.KEY_HASH,

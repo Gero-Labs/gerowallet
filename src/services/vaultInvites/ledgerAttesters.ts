@@ -22,6 +22,7 @@ import {
   readSignedDigest,
   type LedgerAttesterReply,
   type LedgerAttesterRequest,
+  type LedgerDigestSigner,
   type LedgerSignedDigest,
 } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import type { AttestedDigest } from '@/shared/gerovault';
@@ -46,8 +47,11 @@ export interface AttesterPort {
 export interface LedgerAttester {
   /** Whether the page is still connected. */
   live(): boolean;
-  /** Has the device sign `subject.digest` with the vault payment key at `index`. Throws `LedgerVaultError`. */
-  attest(index: number, subject: AttestedDigest): Promise<LedgerSignedDigest>;
+  /**
+   * Has the device sign `subject.digest` with the vault payment key at `index`, or with the DRep key
+   * there (`signer: 'drep'`, a DRep key announcement's possession proof). Throws `LedgerVaultError`.
+   */
+  attest(index: number, subject: AttestedDigest, signer?: LedgerDigestSigner): Promise<LedgerSignedDigest>;
 }
 
 export interface LedgerAttesterRegistry {
@@ -107,14 +111,14 @@ export function createLedgerAttesterRegistry(deps: {
 
     attesters.set(attesterId, {
       live: () => connected,
-      attest(index, subject) {
+      attest(index, subject, signer = 'payment') {
         if (!connected) return Promise.reject(new LedgerVaultError('LEDGER_UNREACHABLE'));
         const reqId = nextId++;
         return new Promise<LedgerSignedDigest>((resolve, reject) => {
           const timer = setTimeout(() => settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE')), timeoutMs);
           pending.set(reqId, { resolve, reject, timer });
           try {
-            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest });
+            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest, ...(signer === 'drep' ? { signer } : {}) });
           } catch {
             settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE'));
           }

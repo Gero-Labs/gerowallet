@@ -85,6 +85,12 @@ describe('signing a digest', () => {
     });
   });
 
+  it('signs with the DRep key at 3/index for a DRep key announcement', async () => {
+    const d = device();
+    await signVaultDigest(d as unknown as LedgerVaultDevice, 2, 'ab'.repeat(32), 'drep');
+    expect(d.signMessage).toHaveBeenCalledWith(expect.objectContaining({ signingPath: [H + 1854, H + 1815, H, 3, 2], addressFieldType: MessageAddressFieldType.KEY_HASH }));
+  });
+
   it('refuses anything that is not a 32-byte digest before the device is asked', async () => {
     const d = device();
     expect(await codeOf(signVaultDigest(d as unknown as LedgerVaultDevice, 0, 'ab'.repeat(33)))).toBe('LEDGER_BAD_SIGNATURE');
