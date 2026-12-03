@@ -15,8 +15,22 @@ import { fakeLedger, type FakeLedger } from './__fixtures__/fakeLedger';
 import { ledgerPrompt } from './ledgerPrompt';
 import { signVaultBundleOnLedger, type LedgerSignPlan } from './ledgerVaultSign';
 import { vaultWitnessPath } from './ledgerVaultTx';
+import { withLedgerVaultDevice, type LedgerVaultDevice } from './ledgerVaultDevice';
 
-vi.mock('@/shared/utils/ledger', () => ({ default: {} }));
+// The real device wrapper (`withLedgerVaultDevice`) runs, over a stand-in transport and device: what
+// it does with an error thrown inside it is part of what is tested.
+const hoisted = vi.hoisted(() => ({ fake: null as unknown }));
+vi.mock('@/shared/utils/ledger', () => ({
+  default: {
+    whileInUse: <T>(run: () => Promise<T>) => run(),
+    connectViaUSB: async () => ({ transport: true }),
+    releaseTransport: async () => undefined,
+  },
+}));
+vi.mock('@cardano-foundation/ledgerjs-hw-app-cardano', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@cardano-foundation/ledgerjs-hw-app-cardano')>()),
+  Ada: vi.fn(function Ada() { return hoisted.fake; }),
+}));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 
 const H = 0x80000000;
@@ -44,7 +58,7 @@ function harness(opts: { ledger?: FakeLedger; plan?: Partial<LedgerSignPlan>; be
   const send = vi.fn(async ({ method, data }: { method: string; data: unknown }) => {
     calls.push(method);
     if (method === MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE) return { data: { success: true, result: { ...plan, ...opts.plan } } };
-    if (method === MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN) return { data: opts.begin ?? { success: true, result: { begun: true } } };
+    if (method === MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN) return opts.begin === 'silent' ? {} : { data: opts.begin ?? { success: true, result: { begun: true } } };
     if (method === MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH) return { data: { success: true, result: { finished: data } } };
     return { data: { success: false } };
   });
@@ -65,7 +79,8 @@ function harness(opts: { ledger?: FakeLedger; plan?: Partial<LedgerSignPlan>; be
       };
     }),
   };
-  const deviceRun = vi.fn(async <T>(use: (d: never) => Promise<T>) => use(fake as never));
+  hoisted.fake = fake;
+  const deviceRun = vi.fn(<T>(use: (d: LedgerVaultDevice) => Promise<T>) => withLedgerVaultDevice(use));
   return { calls, send, fake, deps: { send, device: deviceRun }, deviceRun };
 }
 
@@ -109,10 +124,14 @@ describe('signing a vault transaction on the Ledger, page side', () => {
     expect(wrongPath.calls).not.toContain(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH);
   });
 
-  it('does not ask the device once the worker refuses, and tells a refusal on the device', async () => {
+  it('does not ask the device once the worker refuses, and says why rather than "unreachable"', async () => {
     const refused = harness({ begin: { success: false, error: 'not-authorized' } });
     expect(await ledgerCode(run(refused))).toBe('LEDGER_EXPIRED');
     expect(refused.fake.signTransaction).not.toHaveBeenCalled();
+    // No answer from the worker at all: its own code, not a device failure.
+    const silent = harness({ begin: 'silent' });
+    const thrown = await run(silent).catch((e: unknown) => e);
+    expect(thrown).toMatchObject({ code: 'UNSUPPORTED_WALLET', detail: 'unavailable' });
     expect(await ledgerCode(run(harness({ reject: 0x6985 })))).toBe('LEDGER_REJECTED');
     expect(await ledgerCode(run(harness({ reject: 0x6e09 })))).toBe('LEDGER_REJECTED');
   });
