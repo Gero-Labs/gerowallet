@@ -97,17 +97,28 @@ export interface OpenedFreeze {
 }
 
 /**
- * Opens a `freeze` whose sender `checkSender` accepted: the wraps cover exactly the manifest's
- * key-wrap recipients and `recipientSetHash` recomputes (`SUBSET_MISMATCH`), this device's wrap
- * opens the content key and the head opens under it (`DECRYPT_FAILED`), the head reads (`BAD_FRAME`).
+ * The wraps of a `freeze` whose sender `checkSender` accepted: exactly the manifest's key-wrap
+ * recipients, plus the proposer itself for a proposer's freeze (4.8), and a `recipientSetHash` that
+ * recomputes (`SUBSET_MISMATCH`). Opens nothing: a viewer device (GV-153), which has no wrap, checks
+ * this much of a request before it shows that one was made.
  */
-export function openFreeze(frame: FrameOf<'freeze'>, ctx: RoomContext, own: OwnDevice): OpenedFreeze {
+export function checkFreezeWraps(frame: FrameOf<'freeze'>, ctx: RoomContext): void {
   // A proposer's freeze also wraps to the proposer's own device, so it can show its own request (4.8).
   const sender = proposerBinding(ctx.manifest, bytesToHex(frame.from));
   const expected = [...keyWrapRecipients(ctx.manifest), ...(sender ? [sender] : [])].map(b => hexToBytes(b.deviceId) as Uint8Array).sort(compareBytes);
   const wraps = frame.body.wraps;
   if (wraps.length !== expected.length || wraps.some((w, i) => !sameBytes(w.to, expected[i]))) return refuseProposal('SUBSET_MISMATCH', 'wraps');
   if (!sameBytes(frame.body.recipientSetHash, recipientSetHash(expected))) return refuseProposal('SUBSET_MISMATCH', 'recipientSetHash');
+}
+
+/**
+ * Opens a `freeze` whose sender `checkSender` accepted: the wraps cover exactly the manifest's
+ * key-wrap recipients and `recipientSetHash` recomputes (`SUBSET_MISMATCH`), this device's wrap
+ * opens the content key and the head opens under it (`DECRYPT_FAILED`), the head reads (`BAD_FRAME`).
+ */
+export function openFreeze(frame: FrameOf<'freeze'>, ctx: RoomContext, own: OwnDevice): OpenedFreeze {
+  checkFreezeWraps(frame, ctx);
+  const wraps = frame.body.wraps;
   const mine = wraps.find(w => sameBytes(w.to, own.deviceId));
   if (!mine) return refuseProposal('SUBSET_MISMATCH', 'own');
   const ref = refOf(frame);
