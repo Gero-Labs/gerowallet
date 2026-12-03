@@ -19,13 +19,27 @@
  * other key location is refused here, before a preimage leaves the
  * background.
  *
+ * `makeDappBrowserProvingProvider()` is the same prover for a connected
+ * DApp's transaction. Its built-in circuits (`midnight/...`) use the pinned
+ * keys exactly as above; any other key location is the DApp's own contract
+ * circuit, whose preimage and key material are staged in the extension's
+ * IndexedDB (midnightDappProvingStaging.ts) and proved by a fresh worker per
+ * job. Only the job id crosses the port.
+ *
+ * One proof runs at a time, in two lanes: the wallet's own proofs, then the
+ * DApp's. A queued wallet proof always runs before a queued DApp proof; a
+ * running proof is never cancelled.
+ *
  * PRIVACY: the preimage carries the DUST secret key (and, for Zswap spends,
- * the coin secret key). It travels only over the dedicated port to our own
- * offscreen document. Never log preimages or proofs; sizes and durations only.
+ * the coin secret key; for a DApp circuit, the DApp's private inputs). It
+ * travels only over the dedicated port to our own offscreen document, or
+ * through the extension-only staging store. Never log preimages, keys or
+ * proofs; sizes and durations only.
  */
 
 import type * as ledger from '@midnightntwrk/ledger-v9';
 import { debugLog } from '@/utils/debug';
+import { deleteDappJob, stageDappJob } from './midnightDappProvingStaging';
 import { allowedMidnightZkCircuits } from './midnightZkKeys';
 import {
   DEVICE_SELF_TEST_BINDING_INPUT,
@@ -38,6 +52,8 @@ import {
   decodeCheckResult,
   MIDNIGHT_PROVER_DOCUMENT,
   MIDNIGHT_PROVER_PORT,
+  type DappBrowserFailure,
+  type MidnightDappProverRequest,
   type MidnightProverReply,
   type MidnightProverRequest,
 } from './midnightDeviceProverProtocol';
@@ -52,6 +68,12 @@ const IDLE_CLOSE_MS = 60_000;
  * one. The deadline is generous and only stops a prover that is truly stuck.
  */
 const PROOF_TIMEOUT_MS = { dust: 180_000, shielded: 600_000 } as const;
+/**
+ * A DApp job's deadline from posting it until its worker says `started` (keys
+ * and parameters loaded). The proving deadline (the provider's `timeoutMs`)
+ * counts from `started`.
+ */
+export const DAPP_BROWSER_LOAD_TIMEOUT_MS = 120_000;
 
 /** On-device proving failed or is unavailable. The message is safe to show. */
 export class DeviceProvingError extends Error {
@@ -61,17 +83,78 @@ export class DeviceProvingError extends Error {
   }
 }
 
+/**
+ * A connected DApp's proof failed in the browser. `kind` is the DApp worker's
+ * own failure code, `timeout` for a deadline, or `crashed` when the prover
+ * stopped under the job (worker error, document closed, background restart).
+ */
+export class DappBrowserProvingError extends DeviceProvingError {
+  constructor(readonly kind: DappBrowserFailure | 'timeout' | 'crashed', message: string) {
+    super(message);
+    this.name = 'DappBrowserProvingError';
+  }
+}
+
+/** A failure another attempt (or another prover) may not repeat: a deadline or a prover that stopped. */
+export function isRetryableDappBrowserError(e: unknown): boolean {
+  return e instanceof DappBrowserProvingError && (e.kind === 'timeout' || e.kind === 'crashed');
+}
+
+type OkReply = Extract<MidnightProverReply, { type: 'result'; ok: true }>;
+
+type Outcome =
+  | { kind: 'ok'; reply: OkReply }
+  | { kind: 'failed'; error: string; code?: DappBrowserFailure }
+  | { kind: 'closed'; reason: string };
+
 type Pending = {
-  resolve: (reply: Extract<MidnightProverReply, { type: 'result'; ok: true }>) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  settle: (outcome: Outcome) => void;
+  /** A DApp job's worker loaded its keys and parameters. */
+  started?: () => void;
 };
+
+/** How a request's failures read: the wallet's own proofs, a DApp's built-in circuit, a DApp's contract circuit. */
+interface ErrorStyle {
+  timeout(): Error;
+  failed(error: string, code?: DappBrowserFailure): Error;
+  closed(reason: string): Error;
+}
+
+const WALLET_ERRORS: ErrorStyle = {
+  timeout: () => new DeviceProvingError('On-device proving took too long'),
+  failed: (error) => new DeviceProvingError(`On-device proving failed: ${error}`),
+  closed: (reason) => new DeviceProvingError(reason),
+};
+
+/** What the offscreen page reports (with no code) when the worker under a proof went away. */
+function isStoppedProver(error: string): boolean {
+  return error.startsWith('the prover stopped') || error === 'the background restarted' || error === 'released';
+}
+
+const DAPP_BUILTIN_ERRORS: ErrorStyle = {
+  timeout: () => new DappBrowserProvingError('timeout', 'In-browser proving took too long'),
+  failed: (error, code) => new DappBrowserProvingError(
+    code ?? (isStoppedProver(error) ? 'crashed' : 'failed'),
+    `In-browser proving failed: ${error}`,
+  ),
+  closed: (reason) => new DappBrowserProvingError('crashed', `In-browser proving stopped: ${reason}`),
+};
+
+/** The DApp worker always sends a code; a result without one comes from the offscreen page stopping it. */
+const DAPP_CONTRACT_ERRORS: ErrorStyle = {
+  ...DAPP_BUILTIN_ERRORS,
+  failed: (error, code) => new DappBrowserProvingError(code ?? 'crashed', `In-browser proving failed: ${error}`),
+};
+
+type Lane = 'wallet' | 'dapp';
 
 let proverPort: chrome.runtime.Port | undefined;
 let portWaiters: Array<(port: chrome.runtime.Port) => void> = [];
 let creating: Promise<void> | undefined;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
-let queue: Promise<unknown> = Promise.resolve();
+let lanes: Record<Lane, Array<() => Promise<void>>> = { wallet: [], dapp: [] };
+let running = false;
+let generation = 0;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 
@@ -79,22 +162,24 @@ function documentUrl(): string {
   return chrome.runtime.getURL(MIDNIGHT_PROVER_DOCUMENT);
 }
 
-function failPending(message: string): void {
-  for (const [id, entry] of pending) {
-    clearTimeout(entry.timer);
-    entry.reject(new DeviceProvingError(message));
-    pending.delete(id);
-  }
+function failPending(reason: string): void {
+  const entries = [...pending.values()];
+  pending.clear();
+  entries.forEach((entry) => entry.settle({ kind: 'closed', reason }));
 }
 
 function onReply(message: MidnightProverReply): void {
-  if (!message || message.type !== 'result') return; // 'busy' only keeps the worker alive
+  if (!message) return;
+  if (message.type === 'started') {
+    pending.get(message.id)?.started?.();
+    return;
+  }
+  if (message.type !== 'result') return; // 'busy' only keeps the worker alive
   const entry = pending.get(message.id);
   if (!entry) return;
   pending.delete(message.id);
-  clearTimeout(entry.timer);
-  if (message.ok === false) entry.reject(new DeviceProvingError(`On-device proving failed: ${message.error}`));
-  else entry.resolve(message);
+  if (message.ok === false) entry.settle({ kind: 'failed', error: message.error, code: message.code });
+  else entry.settle({ kind: 'ok', reply: message });
 }
 
 /**
@@ -194,32 +279,143 @@ function scheduleIdleClose(): void {
 type ProofRequest = Extract<MidnightProverRequest, { type: 'prove' } | { type: 'check' }>;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-/** One request at a time: one proof already uses every thread the prover has, and the worker has one prover. */
-function send(request: DistributiveOmit<ProofRequest, 'id'>): Promise<Extract<MidnightProverReply, { type: 'result'; ok: true }>> {
-  const run = async () => {
-    if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined; }
-    const port = await ensurePort();
-    const id = nextId;
-    nextId += 1;
-    const timeoutMs = request.shielded ? PROOF_TIMEOUT_MS.shielded : PROOF_TIMEOUT_MS.dust;
+/**
+ * One proof at a time: one proof already uses every thread the prover has.
+ * The next job is the oldest wallet job, else the oldest DApp job.
+ */
+function enqueue<T>(lane: Lane, job: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    lanes[lane].push(() => job().then(resolve, reject));
+    pump();
+  });
+}
+
+function pump(): void {
+  if (running) return;
+  const next = lanes.wallet.shift() ?? lanes.dapp.shift();
+  if (!next) return;
+  running = true;
+  const runGeneration = generation;
+  void next().finally(() => {
+    if (runGeneration !== generation) return; // reset under a running job
+    running = false;
+    pump();
+  });
+}
+
+/**
+ * Posts one request and waits for its result. With `loadTimeoutMs` the
+ * request is a DApp job: that deadline runs until `started`, then `timeoutMs`.
+ */
+function exchange(
+  port: chrome.runtime.Port,
+  request: DistributiveOmit<ProofRequest | MidnightDappProverRequest, 'id'>,
+  timing: { timeoutMs: number; loadTimeoutMs?: number },
+  errors: ErrorStyle,
+): Promise<OkReply> {
+  const id = nextId;
+  nextId += 1;
+  return new Promise<OkReply>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let started = false;
+    const arm = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        pending.delete(id);
+        reject(errors.timeout());
+        // A stuck proof cannot be interrupted any other way.
+        void closeProverDocument();
+      }, ms);
+    };
+    pending.set(id, {
+      settle(outcome) {
+        clearTimeout(timer);
+        if (outcome.kind === 'ok') resolve(outcome.reply);
+        else if (outcome.kind === 'failed') reject(errors.failed(outcome.error, outcome.code));
+        else reject(errors.closed(outcome.reason));
+      },
+      started: timing.loadTimeoutMs === undefined ? undefined : () => {
+        if (started) return;
+        started = true;
+        arm(timing.timeoutMs);
+      },
+    });
+    arm(timing.loadTimeoutMs ?? timing.timeoutMs);
     try {
-      return await new Promise<Extract<MidnightProverReply, { type: 'result'; ok: true }>>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new DeviceProvingError('On-device proving took too long'));
-          // A stuck proof cannot be interrupted any other way.
-          void closeProverDocument();
-        }, timeoutMs);
-        pending.set(id, { resolve, reject, timer });
-        port.postMessage({ ...request, id } as MidnightProverRequest);
-      });
+      port.postMessage({ ...request, id } as MidnightProverRequest);
+    } catch {
+      clearTimeout(timer);
+      pending.delete(id);
+      reject(errors.closed('the proving document closed'));
+    }
+  });
+}
+
+function beginRun(): void {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined; }
+}
+
+/** A built-in circuit with the pinned keys. `lane` is whose proof it is: the wallet's or a DApp's. */
+function send(request: DistributiveOmit<ProofRequest, 'id'>, lane: Lane): Promise<OkReply> {
+  const errors = lane === 'wallet' ? WALLET_ERRORS : DAPP_BUILTIN_ERRORS;
+  return enqueue(lane, async () => {
+    beginRun();
+    try {
+      let port: chrome.runtime.Port;
+      try {
+        port = await ensurePort();
+      } catch (e) {
+        throw lane === 'wallet' ? e : asDappError(e);
+      }
+      const timeoutMs = request.shielded ? PROOF_TIMEOUT_MS.shielded : PROOF_TIMEOUT_MS.dust;
+      return await exchange(port, request, { timeoutMs }, errors);
     } finally {
       scheduleIdleClose();
     }
-  };
-  const result = queue.then(run, run);
-  queue = result.catch(() => undefined);
-  return result;
+  });
+}
+
+function asDappError(e: unknown): DappBrowserProvingError {
+  if (e instanceof DappBrowserProvingError) return e;
+  return new DappBrowserProvingError('failed', e instanceof DeviceProvingError ? e.message : 'In-browser proving is unavailable');
+}
+
+/** A DApp's contract circuit: staged, then proved by a fresh worker that takes the job by id. */
+function sendDappJob(
+  request: DistributiveOmit<MidnightDappProverRequest, 'id' | 'jobId'>,
+  job: { origin: string; preimage: Uint8Array; ir: Uint8Array; proverKey?: Uint8Array; verifierKey?: Uint8Array },
+  timeoutMs: number,
+): Promise<OkReply> {
+  return enqueue('dapp', async () => {
+    beginRun();
+    try {
+      let port: chrome.runtime.Port;
+      let jobId: string;
+      try {
+        port = await ensurePort();
+        // Staged only when its turn comes, so a queued job's inputs wait in memory, not on disk.
+        jobId = await stageDappJob(job);
+      } catch (e) {
+        throw asDappError(e);
+      }
+      let done = false;
+      try {
+        const reply = await exchange(
+          port,
+          { ...request, jobId },
+          { loadTimeoutMs: DAPP_BROWSER_LOAD_TIMEOUT_MS, timeoutMs },
+          DAPP_CONTRACT_ERRORS,
+        );
+        done = true;
+        return reply;
+      } finally {
+        // The worker deletes the row when it takes it; one never taken (timeout, crash) is ours to drop.
+        if (!done) void deleteDappJob(jobId).catch(() => undefined);
+      }
+    } finally {
+      scheduleIdleClose();
+    }
+  });
 }
 
 function assertAllowed(keyLocation: string, shielded: boolean): void {
@@ -251,7 +447,7 @@ export function makeDeviceProvingProvider(options: {
       assertAllowed(keyLocation, options.shielded);
       const reply = await send({
         type: 'check', keyLocation, shielded: options.shielded, threaded, preimage: bytesToBase64(serializedPreimage),
-      });
+      }, 'wallet');
       if (!reply.check) throw new DeviceProvingError('On-device proving returned no check result');
       return decodeCheckResult(reply.check);
     },
@@ -265,10 +461,100 @@ export function makeDeviceProvingProvider(options: {
         threaded,
         preimage: bytesToBase64(serializedPreimage),
         overwriteBindingInput: overwriteBindingInput === undefined ? undefined : overwriteBindingInput.toString(),
-      });
+      }, 'wallet');
       if (!reply.proof) throw new DeviceProvingError('On-device proving returned no proof');
       const proof = base64ToBytes(reply.proof);
       debugLog(`🌙 device prove ${keyLocation}: ${proof.length}B in ${Date.now() - started}ms (worker ${reply.proveMs ?? '?'}ms, ${reply.threads ?? 1} thread(s))`);
+      return proof;
+    },
+  };
+}
+
+/** A DApp contract circuit's keys, as the DApp supplied them. */
+export interface DappKeyMaterial {
+  ir: Uint8Array;
+  proverKey?: Uint8Array;
+  verifierKey?: Uint8Array;
+}
+
+export type DappBrowserProvingProvider = ledger.ProvingProvider & {
+  /** The key material `prove`/`check` use for `keyLocation`; `undefined` forgets it. */
+  setKeyMaterial(keyLocation: string, material: DappKeyMaterial | undefined): void;
+};
+
+/** `midnight/...` is the ledger's own circuits, proved with the pinned keys; anything else is the DApp's contract. */
+function isBuiltinKeyLocation(keyLocation: string): boolean {
+  return keyLocation.startsWith('midnight/');
+}
+
+function builtinShielded(keyLocation: string): boolean {
+  if (!allowedMidnightZkCircuits(true).some((c) => c.keyLocation === keyLocation)) {
+    throw new DappBrowserProvingError('unsupported-format', `Circuit ${keyLocation} cannot be proven in the browser`);
+  }
+  return !allowedMidnightZkCircuits(false).some((c) => c.keyLocation === keyLocation);
+}
+
+/**
+ * A `ProvingProvider` for a connected DApp's transaction, proved in this
+ * browser. `ledger.ProvingProvider` passes no key material, so the caller
+ * hands each contract circuit's keys to `setKeyMaterial` before `prove` or
+ * `check`. `timeoutMs` is a contract circuit's proving deadline, counted from
+ * its worker's `started`. Failures are `DappBrowserProvingError`s.
+ */
+export function makeDappBrowserProvingProvider(options: {
+  origin: string;
+  threaded?: boolean;
+  timeoutMs: number;
+}): DappBrowserProvingProvider {
+  const threaded = options.threaded === true;
+  const materials = new Map<string, DappKeyMaterial>();
+  const job = (preimage: Uint8Array, material: DappKeyMaterial) => ({
+    origin: options.origin,
+    preimage,
+    ir: material.ir,
+    ...(material.proverKey ? { proverKey: material.proverKey } : {}),
+    ...(material.verifierKey ? { verifierKey: material.verifierKey } : {}),
+  });
+  return {
+    lookupKey: async () => undefined,
+    setKeyMaterial(keyLocation, material) {
+      if (material) materials.set(keyLocation, material);
+      else materials.delete(keyLocation);
+    },
+    async check(serializedPreimage, keyLocation) {
+      let reply: OkReply;
+      if (isBuiltinKeyLocation(keyLocation)) {
+        const shielded = builtinShielded(keyLocation);
+        reply = await send({ type: 'check', keyLocation, shielded, threaded, preimage: bytesToBase64(serializedPreimage) }, 'dapp');
+      } else {
+        const material = materials.get(keyLocation);
+        if (!material?.ir) throw new DappBrowserProvingError('missing-keys', `No circuit for ${keyLocation}`);
+        reply = await sendDappJob({ type: 'dapp-check', keyLocation, threaded }, job(serializedPreimage, material), options.timeoutMs);
+      }
+      if (!reply.check) throw new DappBrowserProvingError('failed', 'In-browser proving returned no check result');
+      return decodeCheckResult(reply.check);
+    },
+    async prove(serializedPreimage, keyLocation, overwriteBindingInput) {
+      const startedAt = Date.now();
+      const binding = overwriteBindingInput === undefined ? undefined : overwriteBindingInput.toString();
+      let reply: OkReply;
+      if (isBuiltinKeyLocation(keyLocation)) {
+        const shielded = builtinShielded(keyLocation);
+        reply = await send({
+          type: 'prove', keyLocation, shielded, threaded, preimage: bytesToBase64(serializedPreimage), overwriteBindingInput: binding,
+        }, 'dapp');
+      } else {
+        const material = materials.get(keyLocation);
+        if (!material?.ir || !material.proverKey) throw new DappBrowserProvingError('missing-keys', `No proving key for ${keyLocation}`);
+        reply = await sendDappJob(
+          { type: 'dapp-prove', keyLocation, overwriteBindingInput: binding, threaded },
+          job(serializedPreimage, material),
+          options.timeoutMs,
+        );
+      }
+      if (!reply.proof) throw new DappBrowserProvingError('failed', 'In-browser proving returned no proof');
+      const proof = base64ToBytes(reply.proof);
+      debugLog(`🌙 DApp browser prove ${keyLocation}: ${proof.length}B in ${Date.now() - startedAt}ms (worker ${reply.proveMs ?? '?'}ms, ${reply.threads ?? 1} thread(s))`);
       return proof;
     },
   };
@@ -298,7 +584,7 @@ export async function runDeviceSelfTest(threaded: boolean): Promise<DeviceSelfTe
     threaded,
     preimage: DEVICE_SELF_TEST_PREIMAGE,
     overwriteBindingInput: DEVICE_SELF_TEST_BINDING_INPUT,
-  });
+  }, 'wallet');
   if (!reply.proof || typeof reply.proveMs !== 'number') throw new DeviceProvingError('On-device proving returned no proof');
   return {
     proveMs: reply.proveMs,
@@ -315,6 +601,8 @@ export function resetDeviceProverForTests(): void {
   creating = undefined;
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = undefined;
-  queue = Promise.resolve();
+  lanes = { wallet: [], dapp: [] };
+  running = false;
+  generation += 1;
   nextId = 1;
 }
