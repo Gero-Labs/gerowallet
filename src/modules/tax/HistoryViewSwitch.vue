@@ -1,6 +1,6 @@
 <template>
   <!-- History's two views: the ledger this device reads, and Nexus's tax data. -->
-  <div class="history-view" role="group" :aria-label="$t('gerovault.tax.view.label')" data-test="history-view-switch">
+  <div class="history-view" role="group" :aria-label="$t('tax.view.label')" data-test="history-view-switch">
     <button
       v-for="v in VIEWS"
       :key="v"
@@ -10,7 +10,7 @@
       :aria-pressed="modelValue === v"
       :data-test="`history-view-${v}`"
       @click="emit('update:modelValue', v)"
-    >{{ $t(`gerovault.tax.view.${v}`) }}</button>
+    >{{ $t(`tax.view.${v}`) }}</button>
   </div>
 </template>
 

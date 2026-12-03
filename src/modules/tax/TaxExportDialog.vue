@@ -1,6 +1,6 @@
 <template>
   <!-- Download tax CSV, as the Tax design canvas draws it: the format, what the file holds, its first line. -->
-  <BaseDialog :is-open="isOpen" size="md" :min-height="0" :title="$t('gerovault.tax.export.title')" :subtitle="subtitle" @close="emit('close')">
+  <BaseDialog :is-open="isOpen" size="md" :min-height="0" :title="$t('tax.export.title')" :subtitle="subtitle" @close="emit('close')">
     <div class="tax-export" data-test="tax-export">
       <div class="tax-export__field">
         <span class="t-label">{{ $t('gerovault.export.format') }}</span>
@@ -16,40 +16,40 @@
             :data-test="`tax-export-format-${f}`"
             @click="format = f"
           >
-            <span class="t-body tax-export__strong">{{ $t(`gerovault.tax.export.${f}`) }}</span>
-            <span class="g-mono tax-export__hint">{{ $t(`gerovault.tax.export.${f}Hint`) }}</span>
+            <span class="t-body tax-export__strong">{{ $t(`tax.export.${f}`) }}</span>
+            <span class="g-mono tax-export__hint">{{ $t(`tax.export.${f}Hint`) }}</span>
           </button>
         </div>
       </div>
 
       <dl class="glass-tier tax-export__summary" data-test="tax-export-summary">
-        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.window') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.windowValue', days) }}</dd></div>
-        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.valuesIn') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.valuesInValue', { currency: summary.currency }) }}</dd></div>
-        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.rows') }}</dt><dd class="g-mono" data-test="tax-export-rows">{{ $t('gerovault.tax.export.rowsValue', { rows: rowCount, events: eventCount }) }}</dd></div>
-        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.coverage.noPrice') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.emptyCell', { n: summary.coverage.noPriceLegs }) }}</dd></div>
-        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.coverage.unclassified') }}</dt><dd class="g-mono">{{ summary.coverage.unclassified }}</dd></div>
-        <div class="tax-export__row"><dt>{{ $t('gerovault.tax.export.memos') }}</dt><dd class="g-mono">{{ $t('gerovault.tax.export.memosNo') }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('tax.export.window') }}</dt><dd class="g-mono">{{ $t('tax.export.windowValue', days) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('tax.export.valuesIn') }}</dt><dd class="g-mono">{{ $t('tax.export.valuesInValue', { currency: summary.currency }) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('tax.export.rows') }}</dt><dd class="g-mono" data-test="tax-export-rows">{{ $t('tax.export.rowsValue', { rows: rowCount, events: eventCount }) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('tax.coverage.noPrice') }}</dt><dd class="g-mono">{{ $t('tax.export.emptyCell', { n: summary.coverage.noPriceLegs }) }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('tax.coverage.unclassified') }}</dt><dd class="g-mono">{{ summary.coverage.unclassified }}</dd></div>
+        <div class="tax-export__row"><dt>{{ $t('tax.export.memos') }}</dt><dd class="g-mono">{{ $t('tax.export.memosNo') }}</dd></div>
       </dl>
 
       <!-- Both first lines are laid out in one cell and only the chosen one shows, so switching
            formats never changes the dialog's height. -->
       <div v-if="detailsVisible" class="glass-tier tax-export__preview" data-test="tax-export-header">
-        <span class="t-label">{{ $t('gerovault.tax.export.firstLine') }}</span>
+        <span class="t-label">{{ $t('tax.export.firstLine') }}</span>
         <span class="tax-export__headers">
           <span v-for="f in FORMATS" :key="f" class="g-mono tax-export__hint" :class="{ 'tax-export__hidden': format !== f }" :aria-hidden="format !== f">{{ HEADERS[f] }}</span>
         </span>
       </div>
 
-      <p class="t-caption tax-export__text">{{ $t('gerovault.tax.export.about') }}</p>
+      <p class="t-caption tax-export__text">{{ $t('tax.export.about') }}</p>
       <!-- With several vaults, laid out for both formats and shown for Koinly, so the dialog keeps its height. -->
-      <p v-if="vaultNames.length > 1" class="t-caption tax-export__text" :class="{ 'tax-export__hidden': format !== 'koinly' }" :aria-hidden="format !== 'koinly'" data-test="tax-export-one-vault">{{ $t('gerovault.tax.export.koinlyOneVault', { vault: vaultNames[0] }) }}</p>
-      <GNote v-if="problem" tone="error" role="alert" data-test="tax-export-problem">{{ $t('gerovault.tax.export.failed') }}</GNote>
+      <p v-if="vaultNames.length > 1" class="t-caption tax-export__text" :class="{ 'tax-export__hidden': format !== 'koinly' }" :aria-hidden="format !== 'koinly'" data-test="tax-export-one-vault">{{ $t('tax.export.koinlyOneVault', { vault: vaultNames[0] }) }}</p>
+      <GNote v-if="problem" tone="error" role="alert" data-test="tax-export-problem">{{ $t('tax.export.failed') }}</GNote>
 
       <div class="tax-export__foot">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
         <div class="tax-export__buttons">
           <GButton tier="secondary" @click="emit('close')">{{ $t('common.cancel') }}</GButton>
-          <GButton tier="primary" data-test="tax-export-download" @click="download()">{{ $t('gerovault.tax.export.download') }}</GButton>
+          <GButton tier="primary" data-test="tax-export-download" @click="download()">{{ $t('tax.export.download') }}</GButton>
         </div>
       </div>
     </div>
@@ -74,7 +74,7 @@ import { windowDays } from './taxDisplay';
 import type { TaxPage } from './taxPage';
 import { allEvents, type TaxSummary } from './taxSummary';
 
-defineOptions({ name: 'VaultTaxExportDialog' });
+defineOptions({ name: 'TaxExportDialog' });
 
 const props = defineProps<{
   isOpen: boolean;
@@ -96,7 +96,7 @@ const emit = defineEmits<{ close: [] }>();
 
 const FORMATS: readonly TaxCsvFormat[] = ['nexus', 'koinly'];
 const { t } = useTranslation();
-const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.tax.export');
+const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('tax.export');
 const format = ref<TaxCsvFormat>('nexus');
 const problem = ref(false);
 
@@ -109,8 +109,8 @@ const text = computed(() => taxCsv(format.value, events.value, props.summary.cur
 const rowCount = computed(() => text.value.split(CRLF).filter(Boolean).length - 1);
 const eventCount = computed(() => (format.value === 'koinly' ? events.value.filter(e => e.wallet === props.wallet).length : events.value.length));
 const days = computed(() => windowDays(props.summary.window));
-const subtitle = computed(() => t('gerovault.tax.export.subtitle', {
-  vault: props.vaultNames.length > 1 ? t('gerovault.tax.export.vaults', { first: props.vaultNames[0], n: props.vaultNames.length - 1 }) : props.vaultNames[0],
+const subtitle = computed(() => t('tax.export.subtitle', {
+  vault: props.vaultNames.length > 1 ? t('tax.export.vaults', { first: props.vaultNames[0], n: props.vaultNames.length - 1 }) : props.vaultNames[0],
   label: props.titleLabel,
   n: props.summary.events,
 }));

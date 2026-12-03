@@ -18,14 +18,14 @@ import type { TaxPage } from './taxPage';
 import { readTaxWindow, type TaxResume, type TaxStopReason, type TaxWaitInfo } from './taxReader';
 import { taxWindowParams } from './taxPresets';
 
-export type VaultTaxState =
+export type TaxState =
   | { readonly kind: 'mainnetOnly' }
   | { readonly kind: 'reading'; readonly pages: number; readonly events: number }
   | { readonly kind: 'waiting'; readonly info: TaxWaitInfo; readonly pages: number; readonly events: number }
   | { readonly kind: 'done'; readonly pages: readonly TaxPage[]; readonly readAt: number }
   | { readonly kind: 'stopped'; readonly reason: TaxStopReason; readonly pages: number };
 
-export interface VaultTaxOptions {
+export interface TaxOptions {
   readonly network: Ref<VaultNetwork | undefined>;
   readonly stakeAddresses: Ref<readonly string[]>;
   readonly country: Ref<string>;
@@ -45,7 +45,7 @@ export const FINISHED_TTL_MS = 6 * 60 * 60_000;
 const done = new Map<string, { readonly pages: readonly TaxPage[]; readonly at: number }>();
 const MAX_KEPT = 20;
 
-export function clearVaultTaxCache(): void {
+export function clearTaxCache(): void {
   done.clear();
 }
 
@@ -54,10 +54,10 @@ function fresh(entry: { pages: readonly TaxPage[]; at: number }, now: number): b
   return now - entry.at < (running ? RUNNING_TTL_MS : FINISHED_TTL_MS);
 }
 
-export function useVaultTax(options: VaultTaxOptions) {
+export function useTax(options: TaxOptions) {
   const now = options.now ?? Date.now;
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
-  const state = shallowRef<VaultTaxState>({ kind: 'reading', pages: 0, events: 0 });
+  const state = shallowRef<TaxState>({ kind: 'reading', pages: 0, events: 0 });
   const key = computed(() => JSON.stringify([
     [...options.stakeAddresses.value].sort(),
     taxWindowParams(options.country.value, options.year.value, options.currency.value),

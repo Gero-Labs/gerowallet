@@ -7,16 +7,16 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { VSelect } from 'vuetify/components';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
-import type { TaxTransport, TaxTransportRequest, TaxTransportResponse } from './taxClient';
-import { clearVaultTaxCache } from './useVaultTax';
-import VaultTaxPanel from './VaultTaxPanel.vue';
+import type { TaxTransport, TaxTransportRequest, TaxTransportResponse } from '@/modules/tax/taxClient';
+import { clearTaxCache } from '@/modules/tax/useTax';
+import VaultTaxPanel from '@/modules/tax/TaxPanel.vue';
 import { vaultStakeAddress } from './taxVaults';
-import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, page, usdmLeg } from './__fixtures__/taxFixtures';
-import nexusPage from './__fixtures__/nexusTaxPage.json';
+import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, page, usdmLeg } from '@/modules/tax/__fixtures__/taxFixtures';
+import nexusPage from '@/modules/tax/__fixtures__/nexusTaxPage.json';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
-  clearVaultTaxCache();
+  clearTaxCache();
   globalThis.localStorage?.clear();
 });
 
@@ -100,7 +100,7 @@ describe('VaultTaxPanel', () => {
     expect(wrapper.get('[data-test="vault-tax-cov-noPrice"]').text()).toContain('HOSKY');
     expect(wrapper.get('[data-test="vault-tax-cov-stale"]').text()).toContain('USDM');
     expect(wrapper.find('[data-test="vault-tax-cov-fees"]').exists()).toBe(true);
-    expect(wrapper.get('[data-test="vault-tax-not-done"]').text()).toContain('gerovault.tax.notDone.body');
+    expect(wrapper.get('[data-test="vault-tax-not-done"]').text()).toContain('tax.notDone.body');
     expect(wrapper.find('[data-test="vault-tax-type-withdrawal"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="vault-tax-download"]').attributes('disabled')).toBeUndefined();
   });
@@ -110,7 +110,7 @@ describe('VaultTaxPanel', () => {
     await flushPromises();
     const rows = wrapper.findAll('[data-test="vault-tax-row"]');
     expect(rows).toHaveLength(6);
-    expect(rows[0].text()).toContain('gerovault.tax.group.unclassified');
+    expect(rows[0].text()).toContain('tax.group.unclassified');
     expect(wrapper.findAll('[data-test="vault-tax-row-reward"]')).toHaveLength(1);
     expect(wrapper.get('[data-test="vault-tax-row-reward"]').text()).toContain('Staking rewards, epochs 552–553');
     expect(wrapper.text()).toContain('Studio Nine retainer');
@@ -153,7 +153,7 @@ describe('VaultTaxPanel', () => {
     expect(unavailable.wrapper.find('[data-test="vault-tax-try-again"]').exists()).toBe(false);
     unavailable.wrapper.unmount();
 
-    clearVaultTaxCache();
+    clearTaxCache();
     const failed = mountPanel({ answers: [ok(fullYear[0]), { status: 500, headers: {}, data: {} }, ok(fullYear[1])] });
     await flushPromises();
     expect(failed.wrapper.find('[data-test="vault-tax-stopped-failed"]').exists()).toBe(true);
@@ -197,7 +197,7 @@ describe('VaultTaxPanel', () => {
     await wrapper.get('[data-test="vault-tax-download"]').trigger('click');
     await flushPromises();
     const dialog = document.body.querySelector('[data-test="tax-export"]');
-    expect(dialog?.textContent).toContain('gerovault.tax.export.rowsValue {"rows":8,"events":7}');
+    expect(dialog?.textContent).toContain('tax.export.rowsValue {"rows":8,"events":7}');
     (document.body.querySelector('[data-test="tax-export-download"]') as HTMLButtonElement).click();
     await flushPromises();
     expect(save).toHaveBeenCalledTimes(1);
@@ -292,7 +292,7 @@ describe('VaultTaxPanel', () => {
     expect(tradeType.find('.delta-up, .delta-down').exists()).toBe(false);
     await wrapper.get('[data-test="vault-tax-row-reward"]').trigger('click');
     expect(wrapper.get('[data-test="vault-tax-pool"]').text()).toMatch(/^pool1[0-9a-z]{51}$/);
-    expect(wrapper.get('[data-test="vault-tax-scope"]').text()).toBe('gerovault.tax.notDone.scope');
+    expect(wrapper.get('[data-test="vault-tax-scope"]').text()).toBe('tax.notDone.scope');
   });
 
   it('offers no Try again after a history too long to read here', async () => {
