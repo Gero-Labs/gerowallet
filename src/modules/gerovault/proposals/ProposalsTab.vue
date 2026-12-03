@@ -60,7 +60,8 @@ const wallet = computed(() => walletStore.loggedWallet as (Pick<Wallet, 'type' |
 /** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
 const canSignHere = computed(() => {
   const support = signerSupport(wallet.value);
-  return support === 'software' || support === 'passkey';
+  // A device bound as a proposer (GV-111) signs nothing: the worker refuses it too.
+  return (support === 'software' || support === 'passkey') && room.value?.proposerDevice !== true;
 });
 
 /** The proposal the route names, opened as a dialog over the vault screen. */

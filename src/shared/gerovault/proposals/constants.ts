@@ -70,6 +70,14 @@ export const MAX_HELD_CHUNKS = 96;
 export const MAX_HELD_SIGNS = 64;
 export const HELD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * What an owner device accepts from one proposer (GV-111, PROTOCOL 4.8): at most this many of its
+ * requests open at once (not cancelled, not past their validity), and at most this many in 24 hours.
+ * A freeze beyond either is dropped (`RATE_LIMITED`): a proposer cannot flood the inbox.
+ */
+export const MAX_OPEN_PER_PROPOSER = 5;
+export const MAX_DAILY_PER_PROPOSER = 20;
+
 export const REJECT_REASONS = ['declined_by_owner', 'digest_mismatch', 'input_unresolved', 'policy_violation', 'expired', 'state_stale'] as const;
 export type RejectReason = (typeof REJECT_REASONS)[number];
 
@@ -85,7 +93,8 @@ export type ProposalRefusalCode =
   | 'DIGEST_MISMATCH'
   | 'NOT_OWN_WITNESS'
   | 'CONFLICT'
-  | 'REPLAY';
+  | 'REPLAY'
+  | 'RATE_LIMITED';
 
 export class ProposalRefusal extends Error {
   constructor(readonly code: ProposalRefusalCode, readonly detail?: string) {
