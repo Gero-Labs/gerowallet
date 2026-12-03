@@ -80,21 +80,31 @@ describe('signTx approval surfaces share one summary', () => {
   it('the popup scrolls its summary as one area, never shrinks a part of it, and keeps the controls outside it', () => {
     const src = read('popup/modules/views/SignTx.vue');
     const template = src.slice(0, src.indexOf('<script'));
-    const body = template.match(/<v-card-text class="([^"]*)" style="([^"]*)">/);
+    const body = template.match(/<v-card-text[^>]*? class="([^"]*)" style="([^"]*)"[^>]*>/);
     expect(body?.[1].split(' ')).toContain('sign-tx-body');
     expect(body?.[2]).toContain('overflow-y: auto');
-    expect(src.slice(src.lastIndexOf('<style'))).toMatch(/\.sign-tx-body > :deep\(\*\) \{\s*flex-shrink: 0;\s*\}/);
+    // It takes keyboard focus itself: it has focusable children, so the browser does not make it focusable.
+    expect(body?.[0]).toContain('tabindex="0"');
+    // `none`, not only no shrinking: an alert's own `flex: 1 1` leaves the decode-failed warning the leftover space.
+    expect(src.slice(src.lastIndexOf('<style'))).toMatch(/\.sign-tx-body > :deep\(\*\) \{\s*flex: none;\s*\}/);
 
     const start = template.indexOf(body?.[0] ?? '<v-card-text');
     const end = template.indexOf('</v-card-text>');
     const at = (part: string) => template.indexOf(part);
-    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TxApprovalIntents', '<TxApprovalFlow']) {
+    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk', '<TxApprovalIntents', '<TxApprovalFlow']) {
       expect(at(part), part).toBeGreaterThan(start);
       expect(at(part), part).toBeLessThan(end);
     }
+    // The effects, the warnings and their acknowledgements come straight after the details (as in the
+    // side panel), before the cards and the gauge, which no longer shrink and would push them out of view.
+    for (const warning of ['<TxApprovalIntents', 'signTx.decodeFailedTitle']) {
+      expect(at(warning), warning).toBeGreaterThan(at('<TransactionDetailsCard'));
+      expect(at(warning), warning).toBeLessThan(at('<TransactionCard'));
+    }
     // The diagram is the last thing in the scroll area, so it can never stand in front of the summary.
+    // The last occurrence of each part: there are two TransactionCards.
     for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk']) {
-      expect(at(part), part).toBeLessThan(at('<TxApprovalFlow'));
+      expect(template.lastIndexOf(part), part).toBeLessThan(at('<TxApprovalFlow'));
     }
     expect(template.slice(template.indexOf('/>', at('<TxApprovalFlow')) + 2, end).trim()).toBe('');
     // The password, the device notes and Decline / Sign are below the scroll area, so they never move.
@@ -139,7 +149,9 @@ describe('signTx approval surfaces share one summary', () => {
     const start = src.indexOf('const sign = () => approval.run(async () => {');
     expect(start).toBeGreaterThan(-1);
     const sign = src.slice(start);
-    const gate = sign.indexOf('if (signBlocked.value) return;');
+    // Blocked: nothing is signed, and the acknowledgement still missing is brought into view (it may
+    // be scrolled out of sight, and Enter would otherwise do nothing with no reason shown).
+    const gate = sign.search(/if \(signBlocked\.value\) \{\s*showPendingAcknowledgement\(\);\s*return;\s*\}/);
     expect(gate).toBeGreaterThan(-1);
     expect(sign.indexOf('approval.run(')).toBeGreaterThan(-1);
     // The gate must still run before any awaited authorization/signing work,

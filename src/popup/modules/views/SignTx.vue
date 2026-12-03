@@ -1,8 +1,9 @@
 <template>
   <v-form ref="form" v-model="valid" class="fill-height">
     <PopupHeader :title="t('navigation.transactionSummary')" ref="popupHeader" :show-website="!(route.query['website'] === 'undefined' || Object.keys(route.query).length === 0)">
-      <!-- The approval's one scroll area. The password and the buttons below it stay put. -->
-      <v-card-text class="sign-tx-body d-flex flex-column justify-space-between pa-0" style="flex: 1 1 auto; overflow-y: auto; max-height: 100%; height: 0;">
+      <!-- The approval's one scroll area. The password and the buttons below it stay put. It takes
+           keyboard focus itself, so Page Down and the arrow keys move it without tabbing into it. -->
+      <v-card-text ref="summaryBody" class="sign-tx-body d-flex flex-column justify-space-between pa-0" style="flex: 1 1 auto; overflow-y: auto; max-height: 100%; height: 0;" tabindex="0" role="region" :aria-label="t('navigation.transactionSummary')">
         <EmbeddedSiteWarning class="mb-2" :embedded-in="request?.embeddedIn" />
         <DappAddress class="mb-2" :address="recipient" :risk="typeof risks?.addressRisk === 'number' ? DappRisk[risks.addressRisk] : risks?.addressRisk" />
         <!-- Every output, not just the first recipient (same card as the side panel). -->
@@ -13,6 +14,41 @@
           :totals="approvalCard.totals"
           class="mb-2"
         />
+        <!-- Same effects list and network guard as the side panel, in the same place, straight after
+             the details: certificates, withdrawals, votes, proposals, mint/burn, collateral, reference
+             inputs, required signers, validity, and the blocking banners. The cards and the gauge below
+             no longer shrink, so anything after them starts out of view at the popup's size. -->
+        <TxApprovalIntents
+          v-if="approvalSummary"
+          :summary="approvalSummary"
+          v-model:network-ack="networkMismatchAck"
+          v-model:foreign-value-ack="foreignValueAck"
+          v-model:market-ack="marketAck"
+          v-model:inputs-misreported-ack="inputsMisreportedAck"
+          :inputs-misreported="inputsMisreported"
+        />
+        <!-- The summary could not be built from the transaction (blocking): Sign waits for the same
+             explicit acknowledgement the side panel asks for. -->
+        <v-alert
+          v-if="txDecodeFailed"
+          type="error"
+          variant="tonal"
+          density="compact"
+          class="mb-2"
+          data-testid="tx-decode-failed-banner"
+        >
+          <div class="font-weight-bold">{{ $t('signTx.decodeFailedTitle') }}</div>
+          <div class="text-caption">{{ $t('signTx.decodeFailedBody') }}</div>
+          <v-checkbox
+            v-model="decodeFailedAck"
+            color="error"
+            hide-details
+            theme="dark"
+            density="compact"
+            class="mt-2"
+            :label="$t('signTx.decodeFailedAck')"
+          />
+        </v-alert>
         <TransactionCard v-if="swapDetails" :transaction="swapDetails.give" :risk="true">
           {{ $t('navigation.youreGiving') }}
           <v-tooltip location="bottom" >
@@ -47,41 +83,6 @@
             <CopyButton x-small :value="request?.data ? request?.data.tx : ''" :title="'CBOR'"></CopyButton>
           </div>
         </v-row>
-        <!-- Same effects list and network guard as the side panel: certificates,
-             withdrawals, votes, proposals, mint/burn, collateral, reference
-             inputs, required signers, validity, and a blocking network banner. -->
-        <!-- The summary could not be built from the transaction (blocking): Sign waits for the same
-             explicit acknowledgement the side panel asks for. -->
-        <v-alert
-          v-if="txDecodeFailed"
-          type="error"
-          variant="tonal"
-          density="compact"
-          class="mt-2"
-          data-testid="tx-decode-failed-banner"
-        >
-          <div class="font-weight-bold">{{ $t('signTx.decodeFailedTitle') }}</div>
-          <div class="text-caption">{{ $t('signTx.decodeFailedBody') }}</div>
-          <v-checkbox
-            v-model="decodeFailedAck"
-            color="error"
-            hide-details
-            theme="dark"
-            density="compact"
-            class="mt-2"
-            :label="$t('signTx.decodeFailedAck')"
-          />
-        </v-alert>
-        <TxApprovalIntents
-          v-if="approvalSummary"
-          class="mt-2"
-          :summary="approvalSummary"
-          v-model:network-ack="networkMismatchAck"
-          v-model:foreign-value-ack="foreignValueAck"
-          v-model:market-ack="marketAck"
-          v-model:inputs-misreported-ack="inputsMisreportedAck"
-          :inputs-misreported="inputsMisreported"
-        />
         <!-- Display only, after every warning above: inputs to outputs, an input the wallet can't
              resolve shown as unknown. Drawn only beside a summary: when the summary could not be built,
              the decode-failed warning stands alone rather than next to a simpler, confident picture. -->
@@ -435,6 +436,16 @@ const signBlocked = computed(() =>
       || (approvalSummary.value.requiresMarketAck && !marketAck.value)
       || (inputsMisreported.value && !inputsMisreportedAck.value))),
 );
+// Sign is waiting for an acknowledgement that may be scrolled out of view: bring the first box
+// still unticked into view and focus it, so Enter in the password field shows what is missing.
+// The acknowledgements are the only checkboxes in the scroll area.
+const summaryBody = ref<{ $el?: Element } | null>(null);
+const showPendingAcknowledgement = () => {
+  const box = summaryBody.value?.$el?.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:checked)');
+  if (!box) return;
+  box.scrollIntoView({ block: 'center' });
+  box.focus({ preventScroll: true });
+};
 
 const txAutoSubmit = computed(() => {
   return config.value?.txAutoSubmit;
@@ -615,7 +626,10 @@ const sign = () => approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) return;
   // Enter in the password field calls sign() directly; honour the same gate.
-  if (signBlocked.value) return;
+  if (signBlocked.value) {
+    showPendingAcknowledgement();
+    return;
+  }
   if (!txAutoSubmit.value && witnesses.value) {
     await awaitFreshApproval(async () => (confirm()), approvalCurrent);
   }
@@ -1049,9 +1063,11 @@ onMounted(async () => {
 <style scoped>
 /* Every part of the summary keeps its own height, and the body scrolls when they do not all fit.
    Without this the cards (flex items with hidden overflow) shrink below their content instead, and
-   the recipient, the fee and the total are cut off with nothing to scroll. */
+   the recipient, the fee and the total are cut off with nothing to scroll. `none`, not only no
+   shrinking: Vuetify gives an alert `flex: 1 1` (basis 0, hidden overflow), so the decode-failed
+   warning would otherwise get only the space left over, down to nothing. */
 .sign-tx-body > :deep(*) {
-  flex-shrink: 0;
+  flex: none;
 }
 
 /* The edge the summary scrolls under (the side panel's sheet footer draws the same line). */
