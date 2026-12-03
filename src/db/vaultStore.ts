@@ -71,6 +71,7 @@ export class VaultStoreError extends Error {
 }
 
 const TABLE = 'vaults';
+const KEYLESS_TABLE = 'keyless_vaults';
 const HEX32 = /^[0-9a-f]{64}$/;
 const HEX_CBOR = /^(?:[0-9a-f]{2})+$/;
 const NETWORKS: readonly VaultNetwork[] = ['mainnet', 'preprod', 'preview'];
@@ -161,10 +162,11 @@ async function database(walletId: number): Promise<Dexie> {
  * Runs `work` in one transaction on the vaults table. Only Dexie calls and synchronous checks may
  * run inside it: awaiting anything else would end the transaction early.
  */
-async function withVaults<T>(walletId: number, mode: 'r' | 'rw', work: (table: Table<StoredRow, string>) => Promise<T>): Promise<T> {
+async function withVaults<T>(walletId: number, mode: 'r' | 'rw', work: (table: Table<StoredRow, string>, keyless: Table<{ vaultId: string }, string>) => Promise<T>): Promise<T> {
   const db = await database(walletId);
   try {
-    return await db.transaction(mode, TABLE, () => work(db.table<StoredRow, string>(TABLE)));
+    // The keyless table (keylessVaultStore.ts) is in scope so that adding a vault can see it.
+    return await db.transaction(mode, [TABLE, KEYLESS_TABLE], () => work(db.table<StoredRow, string>(TABLE), db.table<{ vaultId: string }, string>(KEYLESS_TABLE)));
   } catch (error) {
     if (error instanceof VaultStoreError) throw error;
     throw new VaultStoreError('STORE_UNAVAILABLE', 'The vaults of this wallet could not be read or written', { cause: error });
@@ -349,9 +351,11 @@ async function addCandidate(walletId: number, input: VaultCandidateInput): Promi
     updatedAt: now,
     acceptedAt: null,
   };
-  return withVaults(walletId, 'rw', async table => {
+  return withVaults(walletId, 'rw', async (table, keyless) => {
     const existing = await table.get(record.vaultId);
     if (existing && !isRemoved(existing)) throw new VaultStoreError('VAULT_EXISTS', 'This wallet already holds this vault');
+    // A wallet holds a vault keyed or keyless (GV-153), never both: the keyless row is removed first.
+    if (await keyless.get(record.vaultId)) throw new VaultStoreError('VAULT_EXISTS', 'This wallet follows this vault without a key');
     // A removed vault comes back as a new one: the tombstone gives way to the full record.
     await table.put(record);
     return record;

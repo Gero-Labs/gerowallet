@@ -353,6 +353,31 @@ NotePayload = { txId: bstr 32, text: tstr (1 .. 280 UTF-16 code units, at least 
   co-owner's note pushes it as a quiet line that opens the vault's History.
 - A client written before this section refuses the frame type (`BAD_FRAME`, detail `type`).
 
+### 4.10 Viewers in the room (GV-153, added 4 Dec 2026)
+
+A viewer device holds the manifest, so it computes the room token (3) and the envelope key (4.0)
+and joins the room like any bound device (decision (i) of #1928). It gets no wrap (4.2: the
+recipients are the key holders' devices, plus a proposer for its own request), so it opens no
+head, chunk, signature, rejection, submitted note or note. What it can know of a request is what a
+checked frame says outside its sealed parts:
+
+- **Receiver checks:** as for every frame, `checkSender` (2: network, vault, manifest hash, sender
+  `bound`, signature; a proposer only for `freeze`, `chunk`, `cancel`). A `freeze` must also carry
+  exactly the wraps of 4.2 (`SUBSET_MISMATCH`), which a viewer checks without opening any.
+- **What it keeps:** per request, the freeze's sender device (and its owner, or a proposer device's
+  label), the freeze's nonce (a second, different freeze under the id makes the request a
+  conflict; a proposer device never makes someone else's request one), and one act per owner and
+  kind: `sign`, `reject`, and the first `submitted` and `cancel` (a `cancel` only from whoever made
+  the request, as in 4.4 and 4.8), each with the time this device saw it. Nothing before the
+  request's `freeze` is kept, chunks are ignored, and `announce` and `note` items are not for it.
+- **What it never has:** the amount, the outputs, the memo, the reference, the transaction id, the
+  witnesses. A `sign` it counts is an owner's device saying it signed, not a witness it verified;
+  an owner's device may still refuse that witness. Its lifecycle is the frames': `collecting`,
+  `ready` (the threshold's owners sent a `sign`), `sent`, `cancelled`, `conflict`. It cannot see
+  expiry; a request it keeps goes 45 days after its last change.
+- **It posts nothing.** A push to a viewer is shown as the fixed line, quietly (5.6).
+- The 64-member limit of 5.1 counts viewers and proposers too.
+
 ## 5. gero-sync API
 
 All routes under `/api/notify/v1`, signed and checked exactly like INVITE-PROTOCOL 7.1 (relay-key

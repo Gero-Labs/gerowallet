@@ -121,6 +121,7 @@ import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
 import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
+import { keylessVaultStore } from '@/db/keylessVaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 // Static, deliberately. The background is bundled as ONE iife
 // (vite.config.background.mts: format 'iife', manualChunks undefined), so a
@@ -3148,6 +3149,7 @@ const vaultProposals = createVaultProposalBackground({
     return (Object.values((await getAllWallets()) ?? {}) as { id?: unknown }[]).map(wallet => wallet.id).filter((id): id is number => typeof id === 'number');
   },
   vaults: vaultStore,
+  keylessVaults: keylessVaultStore,
   manifestVerified: async (walletId, vaultId) => (await vaultInvites()).fundingVerifiedFor({ walletId, vaultId }),
   signBundle: async (input) => signVaultBundleFlow(input, await vaultSignDeps()),
   log: (message) => debugLog('🔐', message),
