@@ -23,7 +23,7 @@ import { SIGNING_FILE_VERSION, UNSIGNED_BUNDLE_TYPE, signingBundleHash } from '@
 import { parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
-import { decodeManifest, deviceStanding, lapsedAdmissions, type OwnerDeviceBinding, type VaultManifest } from '@/shared/gerovault';
+import { WIRE_NETWORK, decodeManifest, deviceStanding, lapsedAdmissions, type OwnerDeviceBinding, type VaultManifest } from '@/shared/gerovault';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { decodeDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import { fromBase64Url, toBase64Url } from '@/shared/gerovault/invite/codec';
@@ -271,8 +271,10 @@ export interface ProposalListing {
  * One act of the vault's activity log (GV-113): who did what to a request, from which device, and
  * when this device saw it. `proof`: `signed` (the frame it came in is kept, and its signature is a
  * device of the manifest's), `file` (a signature imported by file: its device is not known), `none`
- * (no frame kept: an older record, or this wallet's own signature never posted), `invalid` (the kept
- * frame does not check out: shown as such, never as proven).
+ * (no frame kept, or the act names no device: an older record, or this wallet's own signature never
+ * posted), `removed_device` (the frame's device is no longer in the manifest, with no tombstone: a
+ * proposer or viewer the owners removed), `invalid` (the kept frame does not check out). Only `signed`
+ * is ever shown as proven.
  */
 export interface ActivityEntryView {
   readonly proposalId: string;
@@ -289,7 +291,7 @@ export interface ActivityEntryView {
   readonly reason?: RejectReason;
   /** When this device accepted or sent it (ms): this device's clock, not the actor's. */
   readonly at: number;
-  readonly proof: 'signed' | 'file' | 'none' | 'invalid';
+  readonly proof: 'signed' | 'file' | 'none' | 'removed_device' | 'invalid';
 }
 
 /** What removing a vault from a wallet did (`ProposalService.leave`, GV-90). */
@@ -1230,6 +1232,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   /** Keeps a frame this device accepted or sent as evidence (GV-113); a chunk proves nothing of its own and is not kept. */
   async function keep(p: Pick<StoredProposal, 'vaultId' | 'proposalId'>, type: FrameType, from: string, encoded: string): Promise<void> {
     if (type === 'chunk' || type === 'announce') return;
+    // One frame per sender and kind, the first, as the act it backs counts once (review finding: a
+    // worker stopped before saving would otherwise keep a second, never-posted frame of its own).
+    if ((await records.evidence(p.vaultId, p.proposalId)).some(e => e.type === type && e.from === from)) return;
     await records.addEvidence(p.vaultId, p.proposalId, { type, from, frame: encoded, at: now() });
   }
 
@@ -1332,6 +1337,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (input.witnessFile !== undefined) {
       if (typeof input.witnessFile !== 'string' || input.witnessFile.length > MAX_WITNESS_FILE_BYTES) return fail('WITNESS_INVALID', { reason: 'malformed' });
       const read = await readProposalWitness(input.witnessFile, bundle, t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
+      // The proposer's own signature only: it is recorded as made on this device (review finding).
+      if (read.file.signerKeyHash !== t.context.self.credential) return fail('WITNESS_INVALID', { reason: 'key_not_signer' });
       p.witnesses.push({ credential: read.file.signerKeyHash, file: read.text, via: 'own', deviceId: bytesToHex(t.own.deviceId), at: now() });
     }
 
@@ -1514,24 +1521,49 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     return [...fromLive, ...kept].sort((a, b) => b.firstSeenAt - a.firstSeenAt);
   }
 
-  /** The frame kept for an act, and what it proves (`checkEvidence`). A file signature has none by nature. */
-  async function proofOf(vaultId: string, proposalId: string, act: Act, evidence: readonly EvidenceFrame[], devices: readonly KnownDevice[]): Promise<{ proof: ActivityEntryView['proof']; frame?: EvidenceFrame }> {
-    if (act.via === 'file') return { proof: 'file' };
-    const frame = evidence.find(e => e.type === FRAME_OF_KIND[act.kind] && (act.deviceId === undefined || e.from === act.deviceId));
+  /**
+   * The frame kept for an act, and what it proves (`checkEvidence`). A file signature has none by
+   * nature, and an act that names no device (recorded before devices were) borrows none: a frame
+   * backs only the act of its own device (review finding). The frame is returned whatever its
+   * verdict, so an export carries it and its verifier names what is wrong.
+   */
+  async function proofOf(v: { vaultId: string; network: string }, proposalId: string, act: Act, evidence: readonly EvidenceFrame[], devices: readonly KnownDevice[]): Promise<{ proof: ActivityEntryView['proof']; frame?: EvidenceFrame }> {
+    if (act.via === 'file' || act.deviceId === undefined) return { proof: act.via === 'file' ? 'file' : 'none' };
+    const frame = evidence.find(e => e.type === FRAME_OF_KIND[act.kind] && e.from === act.deviceId);
     if (!frame) return { proof: 'none' };
     const bytes = fromBase64Url(frame.frame);
-    const verdict = bytes ? await checkEvidence(bytes, devices, { vaultId, proposalId, kind: act.kind, ...(act.deviceId ? { deviceId: act.deviceId } : {}) }) : 'not_a_frame';
-    return verdict === 'ok' ? { proof: 'signed', frame } : { proof: 'invalid' };
+    const verdict = bytes ? await checkEvidence(bytes, devices, { ...v, proposalId, kind: act.kind, deviceId: act.deviceId, ...(act.credential ? { credential: act.credential } : {}) }) : 'not_a_frame';
+    return { proof: verdict === 'ok' ? 'signed' : verdict === 'unknown_device' ? 'removed_device' : 'invalid', frame };
+  }
+
+  /** An act with the owner its device belongs to filled in (a `submitted` names none of its own). */
+  function withOwner(act: Act, devices: readonly KnownDevice[]): Act {
+    if (act.credential || act.proposerLabel !== undefined || !act.deviceId) return act;
+    const credential = devices.find(d => d.deviceId === act.deviceId)?.credential;
+    return credential ? { ...act, credential } : act;
+  }
+
+  /**
+   * The vault the log is read for: the wallet's record and its manifest. No room is needed (review
+   * finding): the log of a vault this device can no longer reach is still its own to read and export.
+   */
+  async function logVault(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ vaultId: string; network: string; manifest: VaultManifest; cbor: string }> {
+    const { walletId, vaultId } = ids(input);
+    const record = await deps.vaults.get(walletId, vaultId);
+    if (!record) return fail('NO_ROOM', { reason: 'no_vault' });
+    const decoded = record.manifest ? decodeManifest(record.manifest.cbor) : undefined;
+    if (!decoded || decoded.ok === false || decoded.manifest.vaultId !== vaultId) return fail('NO_ROOM', { reason: 'no_manifest' });
+    return { vaultId, network: WIRE_NETWORK[decoded.manifest.network], manifest: decoded.manifest, cbor: decoded.cbor };
   }
 
   async function activity(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly entries: readonly ActivityEntryView[] }> {
-    const t = await need(input);
-    const devices = knownDevices(t.manifest);
+    const v = await logVault(input);
+    const devices = knownDevices(v.manifest);
     const entries: ActivityEntryView[] = [];
-    for (const r of await requestsOf(t.room.vaultId)) {
+    for (const r of await requestsOf(v.vaultId)) {
       const evidence = await records.evidence(r.vaultId, r.proposalId);
-      for (const act of actsOf(r).sort((a, b) => a.at - b.at)) {
-        const { proof } = await proofOf(r.vaultId, r.proposalId, act, evidence, devices);
+      for (const act of actsOf(r).map(a => withOwner(a, devices)).sort((a, b) => a.at - b.at)) {
+        const { proof } = await proofOf(v, r.proposalId, act, evidence, devices);
         const device = act.deviceId ? devices.find(d => d.deviceId === act.deviceId) : undefined;
         entries.push({
           proposalId: r.proposalId,
@@ -1552,18 +1584,16 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   }
 
   async function exportActivity(input: { walletId?: unknown; vaultId?: unknown; memos?: unknown }): Promise<{ readonly text: string }> {
-    const t = await need(input);
     if (input.memos !== undefined && typeof input.memos !== 'boolean') return fail('INVALID_INPUT', { field: 'memos' });
-    const manifest = t.record.manifest?.cbor;
-    if (!manifest) return fail('NO_ROOM', { reason: 'no_manifest' });
-    const devices = knownDevices(t.manifest);
+    const v = await logVault(input);
+    const devices = knownDevices(v.manifest);
     const iso = (ms: number) => new Date(ms).toISOString();
     const requests = [];
-    for (const r of await requestsOf(t.room.vaultId)) {
+    for (const r of await requestsOf(v.vaultId)) {
       const evidence = await records.evidence(r.vaultId, r.proposalId);
       const entries = [];
-      for (const act of actsOf(r).sort((a, b) => a.at - b.at)) {
-        const { frame } = await proofOf(r.vaultId, r.proposalId, act, evidence, devices);
+      for (const act of actsOf(r).map(a => withOwner(a, devices)).sort((a, b) => a.at - b.at)) {
+        const { frame } = await proofOf(v, r.proposalId, act, evidence, devices);
         const bytes = frame ? fromBase64Url(frame.frame) : undefined;
         entries.push({
           kind: act.kind,
@@ -1577,7 +1607,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
       requests.push({ proposalId: r.proposalId, ...(r.txId ? { txId: r.txId } : {}), ...(input.memos === true ? { memo: r.memo } : {}), entries });
     }
-    const file: ActivityExport = { format: ACTIVITY_FORMAT, vaultId: t.room.vaultId, network: t.record.network, exportedAt: iso(now()), manifest, requests };
+    const file: ActivityExport = { format: ACTIVITY_FORMAT, vaultId: v.vaultId, network: v.manifest.network, exportedAt: iso(now()), manifest: v.cbor, requests };
     return { text: `${JSON.stringify(file, null, 2)}\n` };
   }
 

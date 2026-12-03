@@ -39,7 +39,7 @@ function mountDialog() {
   return { wrapper, save, client };
 }
 
-const all = (test: string) => [...document.body.querySelectorAll(`[data-test="${test}"]`)] as HTMLElement[];
+const all = (test: string) => Array.from(document.body.querySelectorAll(`[data-test="${test}"]`)) as HTMLElement[];
 const one = (test: string) => document.body.querySelector(`[data-test="${test}"]`) as HTMLElement | null;
 
 describe('the activity log', () => {
@@ -49,7 +49,7 @@ describe('the activity log', () => {
     expect(client.activity).toHaveBeenCalledWith(3, VAULT);
     const first = one(`vault-activity-request-${P1}`) as HTMLElement;
     expect(first.textContent).toContain('Q4 payroll');
-    const acts = [...first.querySelectorAll('[data-test="vault-activity-act"]')].map(a => a.textContent ?? '');
+    const acts = Array.from(first.querySelectorAll('[data-test="vault-activity-act"]')).map(a => a.textContent ?? '');
     expect(acts[0]).toContain('gerovault.activity.kind.proposed {"name":"Adam"}');
     expect(acts[0]).toContain('Adam laptop');
     expect(acts[0]).toContain('Signed by its device');

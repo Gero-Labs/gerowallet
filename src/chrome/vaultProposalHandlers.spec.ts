@@ -50,6 +50,8 @@ describe('vault proposal handlers', () => {
       markSubmitted: { walletId: 3, vaultId: 'v', proposalId: 'p' },
       announceDRepKey: { walletId: 3, vaultId: 'v' },
       leave: { walletId: 3, vaultId: 'v' },
+      activity: { walletId: 3, vaultId: 'v' },
+      exportActivity: { walletId: 3, vaultId: 'v' },
     });
   });
 

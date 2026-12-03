@@ -87,6 +87,7 @@ const PROOF_ICONS: Readonly<Record<ActivityEntryView['proof'], string>> = {
   signed: 'mdi-check-decagram-outline',
   file: 'mdi-file-sign',
   none: 'mdi-minus-circle-outline',
+  removed_device: 'mdi-cellphone-remove',
   invalid: 'mdi-alert-outline',
 };
 
@@ -119,9 +120,11 @@ function actorName(entry: ActivityEntryView): string {
 function metaText(entry: ActivityEntryView): string {
   const device = entry.via === 'file'
     ? t('gerovault.activity.byFile')
-    : entry.device
-      ? entry.device.label ? displayLabel(entry.device.label) : t('gerovault.activity.removedDevice')
-      : t('gerovault.activity.unknownDevice');
+    : !entry.device
+      ? t('gerovault.activity.unknownDevice')
+      : entry.device.removed
+        ? t('gerovault.activity.removedDevice')
+        : entry.device.label ? displayLabel(entry.device.label) : t('gerovault.activity.unnamedDevice');
   return [device, t('gerovault.activity.seenAt', { time: formatter.format(new Date(entry.at)) }), t(`gerovault.activity.proof.${entry.proof}`)].join(' · ');
 }
 
@@ -182,7 +185,8 @@ function close(): void {
 .vault-activity__proof--signed { color: var(--g-success); }
 .vault-activity__proof--invalid { color: var(--g-error); }
 .vault-activity__proof--file,
-.vault-activity__proof--none { color: var(--g-text-3); }
+.vault-activity__proof--none,
+.vault-activity__proof--removed_device { color: var(--g-text-3); }
 .vault-activity__export { display: flex; flex-direction: column; gap: var(--g-s-2); padding: var(--g-s-3) var(--g-s-4); }
 .vault-activity__option { display: flex; justify-content: space-between; align-items: center; gap: var(--g-s-3); color: var(--g-text-2); font-size: 13px; }
 .vault-activity__hint { margin: 0; color: var(--g-text-3); }

@@ -13,7 +13,7 @@
  * Gero service. Pure: no clock, no storage.
  */
 import { bytesToHex, hexToBytes } from '../cbor';
-import { decodeManifest, type VaultManifest } from '../manifest';
+import { WIRE_NETWORK, decodeManifest, type VaultManifest } from '../manifest';
 import type { FrameType } from './constants';
 import { decodeFrame, verifyFrameSignature, type Frame } from './frame';
 
@@ -32,11 +32,15 @@ export const FRAME_OF_KIND: Readonly<Record<ActivityKind, FrameType>> = {
  * What a frame proves for one act:
  * - `ok`: a device of the manifest signed this frame, for this vault, this proposal and this act;
  * - `not_a_frame`: the bytes do not read as a frame;
- * - `wrong_vault`, `mismatch`: another vault, or another proposal, act or sender than the entry says;
- * - `unknown_device`: the sender is not a device of the manifest (bound or removed);
- * - `bad_signature`: the signature is not that device's.
+ * - `wrong_vault`: another vault or network;
+ * - `mismatch`: another proposal, act, sending device or owner than the entry says, or an entry that
+ *   names no sending device;
+ * - `unknown_device`: the sender is not a device of the manifest (bound, or removed with a tombstone);
+ *   a proposer or viewer the owners removed leaves none, so its frames end here too;
+ * - `bad_signature`: the signature is not that device's;
+ * - `duplicate`: the same frame already backs another entry.
  */
-export type EvidenceVerdict = 'ok' | 'not_a_frame' | 'wrong_vault' | 'mismatch' | 'unknown_device' | 'bad_signature';
+export type EvidenceVerdict = 'ok' | 'not_a_frame' | 'wrong_vault' | 'mismatch' | 'unknown_device' | 'bad_signature' | 'duplicate';
 
 /** Every device a manifest knows, bound now or removed (tombstone), with what it is. */
 export interface KnownDevice {
@@ -62,20 +66,26 @@ export function knownDevices(manifest: VaultManifest): KnownDevice[] {
   ];
 }
 
-/** Checks one kept frame for the act an entry names. Never throws. */
+/**
+ * Checks one kept frame for the act an entry names: the entry must name the sending device, and, for
+ * a device of an owner, the owner it names must be that device's (a frame never backs another
+ * owner's act). Never throws.
+ */
 export async function checkEvidence(
   frameBytes: Uint8Array,
   devices: readonly KnownDevice[],
-  expect: { readonly vaultId: string; readonly proposalId: string; readonly kind: ActivityKind; readonly deviceId?: string },
+  expect: { readonly vaultId: string; readonly network: string; readonly proposalId: string; readonly kind: ActivityKind; readonly deviceId?: string; readonly credential?: string },
 ): Promise<EvidenceVerdict> {
   const decoded = decodeFrame(frameBytes);
   if (decoded.ok === false) return 'not_a_frame';
   const frame: Frame = decoded.value;
-  if (bytesToHex(frame.vaultId) !== expect.vaultId) return 'wrong_vault';
+  if (bytesToHex(frame.vaultId) !== expect.vaultId || frame.network !== expect.network) return 'wrong_vault';
   const from = bytesToHex(frame.from);
-  if (bytesToHex(frame.proposalId) !== expect.proposalId || frame.type !== FRAME_OF_KIND[expect.kind] || (expect.deviceId !== undefined && from !== expect.deviceId)) return 'mismatch';
+  if (expect.deviceId === undefined || from !== expect.deviceId) return 'mismatch';
+  if (bytesToHex(frame.proposalId) !== expect.proposalId || frame.type !== FRAME_OF_KIND[expect.kind]) return 'mismatch';
   const device = devices.find(d => d.deviceId === from);
   if (!device) return 'unknown_device';
+  if (expect.credential !== undefined && device.credential !== expect.credential) return 'mismatch';
   return (await verifyFrameSignature(frame, device.ed25519Pub)) ? 'ok' : 'bad_signature';
 }
 
@@ -117,14 +127,23 @@ export interface ActivityExport {
   readonly requests: readonly ActivityExportRequest[];
 }
 
+export interface ActivityFrameVerdict {
+  readonly proposalId: string;
+  readonly index: number;
+  readonly kind: ActivityKind;
+  readonly verdict: EvidenceVerdict;
+  /** Who the frame says sent it, when it reads: its device and that device's owner, from the manifest. */
+  readonly sender?: { readonly deviceId: string; readonly credential?: string; readonly role?: KnownDevice['role'] };
+}
+
 export interface ActivityVerification {
-  /** The manifest reads and is this vault's. */
+  /** The manifest reads and is this vault's, on the export's network. */
   readonly manifestOk: boolean;
   /** One verdict per entry that carries a frame, in order. */
-  readonly frames: readonly { readonly proposalId: string; readonly index: number; readonly kind: ActivityKind; readonly verdict: EvidenceVerdict }[];
+  readonly frames: readonly ActivityFrameVerdict[];
   /** Entries with no frame: shown as this device's notes only (a file signature, or one never sent). */
   readonly unproven: number;
-  /** Every frame verified. */
+  /** At least one frame, and every frame verified. Entries without one are counted in `unproven`. */
   readonly ok: boolean;
 }
 
@@ -143,23 +162,47 @@ export async function verifyActivityExport(text: string): Promise<ActivityVerifi
   } catch {
     return fail;
   }
-  if (!parsed || parsed.format !== ACTIVITY_FORMAT || typeof parsed.manifest !== 'string' || !Array.isArray(parsed.requests)) return fail;
+  if (!parsed || typeof parsed !== 'object' || parsed.format !== ACTIVITY_FORMAT || typeof parsed.manifest !== 'string' || !Array.isArray(parsed.requests)) return fail;
   const decoded = decodeManifest(parsed.manifest);
-  if (decoded.ok === false || decoded.manifest.vaultId !== parsed.vaultId) return fail;
+  if (decoded.ok === false || decoded.manifest.vaultId !== parsed.vaultId || decoded.manifest.network !== parsed.network) return fail;
   const devices = knownDevices(decoded.manifest);
-  const frames: { proposalId: string; index: number; kind: ActivityKind; verdict: EvidenceVerdict }[] = [];
+  const network = WIRE_NETWORK[decoded.manifest.network];
+  const frames: ActivityFrameVerdict[] = [];
+  const seen = new Set<string>();
   let unproven = 0;
   for (const request of parsed.requests) {
-    for (const [index, entry] of (request?.entries ?? []).entries()) {
-      if (typeof entry?.frame !== 'string') {
+    const list = Array.isArray(request?.entries) ? request.entries : [];
+    for (const [index, entry] of list.entries()) {
+      if (!entry || typeof entry !== 'object' || typeof entry.frame !== 'string') {
         unproven++;
         continue;
       }
-      const verdict = HEX.test(entry.frame)
-        ? await checkEvidence(hexToBytes(entry.frame) as Uint8Array, devices, { vaultId: parsed.vaultId, proposalId: String(request.proposalId), kind: entry.kind, ...(entry.deviceId ? { deviceId: entry.deviceId } : {}) })
-        : 'not_a_frame';
-      frames.push({ proposalId: String(request.proposalId), index, kind: entry.kind, verdict });
+      const proposalId = String(request.proposalId);
+      const bytes = HEX.test(entry.frame) ? hexToBytes(entry.frame) as Uint8Array : undefined;
+      const sender = bytes ? senderOf(bytes, devices) : undefined;
+      let verdict: EvidenceVerdict;
+      if (!bytes) verdict = 'not_a_frame';
+      else if (seen.has(entry.frame)) verdict = 'duplicate';
+      else {
+        verdict = await checkEvidence(bytes, devices, {
+          vaultId: parsed.vaultId, network, proposalId, kind: entry.kind,
+          ...(typeof entry.deviceId === 'string' ? { deviceId: entry.deviceId } : {}),
+          // A frame of a proposer or a viewer names no owner: an entry may name none either.
+          ...(typeof entry.credential === 'string' ? { credential: entry.credential } : sender?.credential ? { credential: '' } : {}),
+        });
+        seen.add(entry.frame);
+      }
+      frames.push({ proposalId, index, kind: entry.kind, verdict, ...(sender ? { sender } : {}) });
     }
   }
-  return { manifestOk: true, frames, unproven, ok: frames.every(f => f.verdict === 'ok') };
+  return { manifestOk: true, frames, unproven, ok: frames.length > 0 && frames.every(f => f.verdict === 'ok') };
+}
+
+/** Who a frame says sent it, with what the manifest says of that device. Undefined for bytes that are not a frame. */
+function senderOf(bytes: Uint8Array, devices: readonly KnownDevice[]): ActivityFrameVerdict['sender'] {
+  const decoded = decodeFrame(bytes);
+  if (decoded.ok === false) return undefined;
+  const deviceId = bytesToHex(decoded.value.from);
+  const device = devices.find(d => d.deviceId === deviceId);
+  return { deviceId, ...(device?.credential ? { credential: device.credential } : {}), ...(device ? { role: device.role } : {}) };
 }
