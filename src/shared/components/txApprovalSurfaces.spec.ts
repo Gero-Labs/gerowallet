@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { NodeTypes, parse, type ElementNode, type TemplateChildNode } from '@vue/compiler-dom';
 
 /**
  * Tripwire: both dApp signTx approval surfaces (side panel and popup fallback)
@@ -9,6 +10,21 @@ import { join } from 'node:path';
  * and fee, hiding certificates, withdrawals, minting, collateral and votes.
  */
 const read = (rel: string) => readFileSync(join(__dirname, '..', '..', rel), 'utf8');
+
+// A template as the compiler parses it, for checks of what an element holds.
+const elementsIn = (node: { children: TemplateChildNode[] }): ElementNode[] =>
+  node.children.filter((child): child is ElementNode => child.type === NodeTypes.ELEMENT);
+const elementsUnder = (node: { children: TemplateChildNode[] }): ElementNode[] =>
+  elementsIn(node).flatMap((child) => [child, ...elementsUnder(child)]);
+const classOf = (node: ElementNode): string => {
+  const attr = node.props.find((prop) => prop.type === NodeTypes.ATTRIBUTE && prop.name === 'class');
+  return attr?.type === NodeTypes.ATTRIBUTE ? attr.value?.content ?? '' : '';
+};
+/** The expression of a directive on the element: 'if' for v-if, 'on' for an event handler. */
+const directive = (node: ElementNode, name: string): string | undefined => {
+  const found = node.props.find((prop) => prop.type === NodeTypes.DIRECTIVE && prop.name === name);
+  return found?.type === NodeTypes.DIRECTIVE && found.exp?.type === NodeTypes.SIMPLE_EXPRESSION ? found.exp.content : undefined;
+};
 
 describe('signTx approval surfaces share one summary', () => {
   for (const file of ['sidepanel/components/DAppOverlay.vue', 'popup/modules/views/SignTx.vue']) {
@@ -117,13 +133,20 @@ describe('signTx approval surfaces share one summary', () => {
     }
     // After it only the cue, which sticks to the bottom of the scroll area: it has to be the last
     // child for that, and inside the area it never moves the controls below.
-    const afterFlow = template.slice(template.indexOf('/>', at('<TxApprovalFlow')) + 2, end).replace(/<!--[\s\S]*?-->/g, '').trim();
-    expect(afterFlow).toMatch(/^<div class="sign-tx-cue"[^>]*>[\s\S]*<\/div>$/);
-    expect(afterFlow).not.toMatch(/<(?:Transaction|TxApproval|DappAddress|v-alert|v-checkbox)/);
+    // Read from the template as the compiler parses it: a comment is a node of its own there, so
+    // none has to be cut out of the source text first.
+    const scrollArea = elementsUnder(parse(template)).find((node) => node.tag === 'v-card-text' && classOf(node).split(' ').includes('sign-tx-body'));
+    const parts = elementsIn(scrollArea!);
+    const cue = parts[parts.length - 1];
+    expect(parts[parts.length - 2]?.tag).toBe('TxApprovalFlow');
+    expect(cue.tag).toBe('div');
+    expect(classOf(cue)).toBe('sign-tx-cue');
+    expect(elementsUnder(cue).map((node) => node.tag).filter((tag) => /^(?:Transaction|TxApproval|DappAddress|v-alert|v-checkbox)/.test(tag))).toEqual([]);
     expect(src.slice(src.lastIndexOf('<style'))).toMatch(/\.sign-tx-cue \{[^}]*position: sticky;[^}]*bottom: 0;/);
     // While Sign is held the cue brings the unticked box into view: the only way a hardware or
     // PassKey wallet, or a click on the disabled button, learns why.
-    expect(afterFlow).toMatch(/v-if="signBlocked"[\s\S]*?@click="showPendingAcknowledgement\(\)"/);
+    const held = elementsIn(cue).find((node) => directive(node, 'if') === 'signBlocked');
+    expect(held && directive(held, 'on')).toBe('showPendingAcknowledgement()');
     // The password, the device notes and Decline / Sign are below the scroll area, so they never move.
     for (const control of ['<v-card-actions', '<PassKeyPasswordField', '<PassKeyAuthButton', '@click="decline"', '@click="sign"']) {
       expect(at(control), control).toBeGreaterThan(end);
