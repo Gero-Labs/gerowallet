@@ -118,6 +118,15 @@ describe('taxClient', () => {
     });
   });
 
+  it('sends a calendar window (no country) by POST as its own strings, with no taxYear', () => {
+    const window = taxWindowParams('', 2025, 'USD');
+    expect(window).toEqual({ from: '2025-01-01', to: '2025-12-31', timezone: 'UTC', currency: 'USD' });
+    expect(taxRequest({ stakeAddresses: [VAULT_STAKE, OTHER_STAKE], window }, null)).toEqual({
+      method: 'POST', path: '/api/tax/cardano/events',
+      body: { from: '2025-01-01', to: '2025-12-31', timezone: 'UTC', currency: 'USD', limit: 200, format: 'json', stakeAddresses: [VAULT_STAKE, OTHER_STAKE] },
+    });
+  });
+
   it('sends one tax request at a time from a page, and passes the abort signal on', async () => {
     const releases: (() => void)[] = [];
     const seen: (AbortSignal | undefined)[] = [];
