@@ -4496,6 +4496,8 @@ export default {
   'gerovault.invite.problem.WRONG_NETWORK': 'This invitation is for another network. Switch to a wallet on that network.',
   'gerovault.invite.problem.DEVICE_NOT_READY': 'This device isn\'t set up for vault invitations yet, so no answer could reach it. Check your connection and try again.',
   'gerovault.invite.problem.OWNER_UNREACHABLE': 'The person who invited you can\'t receive answers yet. Nothing was sent. Ask them to open Gero, then try again.',
+  'gerovault.invite.problem.KEYLESS_CLOSED': 'This vault isn’t taking more viewers or proposers. The owners may have started finishing its setup.',
+  'gerovault.invite.problem.WRONG_ROLE': 'This invitation is for another role. Open it from the invitation you were sent for this role.',
   'gerovault.invitations.title': 'Vault invitations',
   'gerovault.invitations.hint': 'Invite cosigners and answer their invitations, even with alerts off. New invitations show when you open Gero.',
   'gerovault.invitations.device.ready': 'Ready on this device',

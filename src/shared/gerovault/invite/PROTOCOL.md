@@ -984,9 +984,20 @@ KeylessAcceptBody = {
 - `deviceSig` = Ed25519 by `device.ed25519Pub` (the vault device key) over that digest.
 - `mac` = `HMAC-SHA256(macKey, "gero-vault-invite/v1|ACCEPT-MAC|" || digest)`, always (link only).
 - Filed as gero-sync response kind `accept` with the link's `joinToken` (7.5.10), so no relay change.
+- `label` is already in its written form (`writeLabel`: NFC, trimmed, no format, separator,
+  private-use or unassigned character), else `BAD_FIELD` `body.label`: it becomes the binding's
+  label, and a label only the read rule takes would make the body unbuildable for everyone. The
+  same holds for each label in `proposers` (12.4).
 - **Checks** (`openSignedKeylessAccept`): structure; `setupId`, `network`, `invite` (`WRONG_*`);
   `role` equal to the invitation's (`BAD_FIELD`); `acceptedAt` ≤ now + 300 (`NOT_YET_VALID`) and before the
   invitation's expiry (`EXPIRED`); the MAC (`BAD_MAC`); `deviceSig` (`BAD_SIGNATURE`).
+
+- **Not taken.** An ACCEPT that comes after the bindings round started, from a device key (Ed25519
+  or X25519) already in the setup, or past the bounds, is not used. Neither is a joiner the initiator
+  removes before the round. Each is sent one `cancelled` state (9.8) proven by its link's revoke
+  secret, at `seq` 2³¹ − 1, so its device stops waiting. The initiator withdraws its open viewer
+  and proposer links when the round starts. A keyless join that hears nothing ends a week after
+  its invitation expired.
 
 ### 12.3 The keyless binding body
 
@@ -1017,7 +1028,7 @@ is in the setup, **two owners included**:
   device key over `proposerAdmissionDigest(keylessBody)` of each proposer it admits.
   `openBindingMessage` checks each against a proposer the states named (`BAD_FIELD`) and the
   sender's device key (`BAD_SIGNATURE`). Admitting is the owner's decision: its client shows who it
-  admits before the BINDING goes. A two-owner cosigner, whose binding rode in its ACCEPT, sends it
+  admits before the BINDING goes, and admits only the proposers the owner named (none by default). A two-owner cosigner, whose binding rode in its ACCEPT, sends it
   again with its admissions.
 
 ### 12.5 Admission and the final manifest
