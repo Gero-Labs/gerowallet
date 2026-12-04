@@ -92,7 +92,7 @@ describe('stake transaction registration preflight', () => {
     vi.mocked(featureFlagsStore.isNexusDelegateEnabled).mockReturnValue(false);
     await useDelegation().delegate({ pool_id_bech32: poolId });
     expect(buildCardanoTransaction).toHaveBeenCalledWith(expect.objectContaining({
-      implicitCoin: 2000000n, certificates: [expect.objectContaining({ __typename: Cardano.CertificateType.StakeVoteRegistrationDelegation, deposit: 2000000n })],
+      implicitCoin: 2000000n, certificates: [expect.objectContaining({ __typename: Cardano.CertificateType.StakeRegistrationDelegation, deposit: 2000000n })],
     }));
   });
 
@@ -123,13 +123,16 @@ describe('stake transaction registration preflight', () => {
     walletStore.account = { active: true, drep_id: 'drep_always_abstain' } as typeof walletStore.account;
     fresh({ active: false, pool_id: null, drep_id: null });
     await useDelegation().delegate({ pool_id_bech32: poolId });
-    expect(nexusTxApi.buildVoteDelegationTx).toHaveBeenCalledWith(expect.objectContaining({ includeStakeRegistration: true }), Network.PREPROD);
+    expect(nexusTxApi.buildDelegationTx).toHaveBeenCalledWith(expect.objectContaining({ poolId, includeStakeRegistration: true }), Network.PREPROD);
+    expect(nexusTxApi.buildVoteDelegationTx).not.toHaveBeenCalled();
   });
 
-  it('adds Abstain without registration for a registered key that has no DRep', async () => {
+  // Staking with a pool and delegating the vote are separate actions (decided 2026-11-30): no vote certificate.
+  it('delegates pool-only, without registration, for a registered key that has no DRep', async () => {
     fresh({ active: true, pool_id: null, drep_id: null });
     await useDelegation().delegate({ pool_id_bech32: poolId });
-    expect(nexusTxApi.buildVoteDelegationTx).toHaveBeenCalledWith(expect.objectContaining({ includeStakeRegistration: false, drepId: 'drep_always_abstain' }), Network.PREPROD);
+    expect(nexusTxApi.buildDelegationTx).toHaveBeenCalledWith(expect.objectContaining({ poolId, includeStakeRegistration: false }), Network.PREPROD);
+    expect(nexusTxApi.buildVoteDelegationTx).not.toHaveBeenCalled();
   });
 
   it.each([{ data: { controlled_amount: '20000000' } }, { error: 'offline' }, undefined])('does not build or open signing when stake state is unavailable: %j', async response => {
@@ -198,24 +201,31 @@ describe('stake transaction registration preflight', () => {
       walletStore.loggedWallet.type = WalletType.Ledger;
     });
 
-    it.each([[UNREGISTERED, true], [NO_DREP, false]])('asks Nexus for separate pool + vote certificates: %j', async (account, includeStakeRegistration) => {
-      fresh(account);
+    it('asks Nexus for a pool-only delegation of a registered key', async () => {
+      fresh(NO_DREP);
       await useDelegation().delegate({ pool_id_bech32: poolId });
-      expect(nexusTxApi.buildVoteDelegationTx).toHaveBeenCalledWith(expect.objectContaining({
-        poolId, drepId: 'drep_always_abstain', includeStakeRegistration, certificateEncoding: 'separate',
-      }), Network.PREPROD);
+      expect(nexusTxApi.buildDelegationTx).toHaveBeenCalledWith(expect.objectContaining({ poolId, includeStakeRegistration: false }), Network.PREPROD);
+      expect(nexusTxApi.buildVoteDelegationTx).not.toHaveBeenCalled();
     });
 
-    it('keeps combined Nexus certificates for a software wallet', async () => {
+    it('builds the registration and pool delegation of a new key locally, as separate certificates', async () => {
+      fresh(UNREGISTERED);
+      await useDelegation().delegate({ pool_id_bech32: poolId });
+      expect(nexusTxApi.buildDelegationTx).not.toHaveBeenCalled();
+      expect(buildCardanoTransaction).toHaveBeenCalledWith(expect.objectContaining({ implicitCoin: 2000000n, certificates: [registration, poolDelegation] }));
+    });
+
+    it('uses the Nexus pool-only build for a software wallet registering a new key', async () => {
       walletStore.loggedWallet.type = WalletType.Normal;
       fresh(UNREGISTERED);
       await useDelegation().delegate({ pool_id_bech32: poolId });
-      expect(vi.mocked(nexusTxApi.buildVoteDelegationTx).mock.calls[0][0].certificateEncoding).toBeUndefined();
+      expect(nexusTxApi.buildDelegationTx).toHaveBeenCalledWith(expect.objectContaining({ poolId, includeStakeRegistration: true }), Network.PREPROD);
+      expect(nexusTxApi.buildVoteDelegationTx).not.toHaveBeenCalled();
     });
 
     it.each([
-      [UNREGISTERED, 2000000n, [registration, poolDelegation, voteDelegation(abstain)]],
-      [NO_DREP, 0n, [poolDelegation, voteDelegation(abstain)]],
+      [UNREGISTERED, 2000000n, [registration, poolDelegation]],
+      [NO_DREP, 0n, [poolDelegation]],
       [{ active: true, pool_id: 'pool1existing', drep_id: 'drep_always_abstain' }, 0n, [poolDelegation]],
     ])('builds separate certificates locally: %j', async (account, implicitCoin, certificates) => {
       fresh(account);
