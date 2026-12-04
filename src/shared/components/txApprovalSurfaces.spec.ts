@@ -101,12 +101,29 @@ describe('signTx approval surfaces share one summary', () => {
       expect(at(warning), warning).toBeGreaterThan(at('<TransactionDetailsCard'));
       expect(at(warning), warning).toBeLessThan(at('<TransactionCard'));
     }
-    // The diagram is the last thing in the scroll area, so it can never stand in front of the summary.
+    // Cardano Shield's verdict is on the first screen: in the details card's header, as in the side
+    // panel. The gauge comes after the warnings and the cards, so it starts out of view.
+    const detailsCard = template.slice(at('<TransactionDetailsCard'), template.indexOf('/>', at('<TransactionDetailsCard')));
+    expect(detailsCard).toMatch(/:risk-badge="txRiskBadge"/);
+    expect(detailsCard).toMatch(/:risk-loading="/);
+    expect(at('<TransactionDetailsCard')).toBeLessThan(at('<TransactionRisk'));
+    for (const warning of ['<TxApprovalIntents', 'signTx.decodeFailedTitle']) {
+      expect(at(warning), warning).toBeLessThan(at('<TransactionRisk'));
+    }
+    // The diagram is the last part of the summary, so it can never stand in front of the rest of it.
     // The last occurrence of each part: there are two TransactionCards.
     for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk']) {
       expect(template.lastIndexOf(part), part).toBeLessThan(at('<TxApprovalFlow'));
     }
-    expect(template.slice(template.indexOf('/>', at('<TxApprovalFlow')) + 2, end).trim()).toBe('');
+    // After it only the cue, which sticks to the bottom of the scroll area: it has to be the last
+    // child for that, and inside the area it never moves the controls below.
+    const afterFlow = template.slice(template.indexOf('/>', at('<TxApprovalFlow')) + 2, end).replace(/<!--[\s\S]*?-->/g, '').trim();
+    expect(afterFlow).toMatch(/^<div class="sign-tx-cue"[^>]*>[\s\S]*<\/div>$/);
+    expect(afterFlow).not.toMatch(/<(?:Transaction|TxApproval|DappAddress|v-alert|v-checkbox)/);
+    expect(src.slice(src.lastIndexOf('<style'))).toMatch(/\.sign-tx-cue \{[^}]*position: sticky;[^}]*bottom: 0;/);
+    // While Sign is held the cue brings the unticked box into view: the only way a hardware or
+    // PassKey wallet, or a click on the disabled button, learns why.
+    expect(afterFlow).toMatch(/v-if="signBlocked"[\s\S]*?@click="showPendingAcknowledgement\(\)"/);
     // The password, the device notes and Decline / Sign are below the scroll area, so they never move.
     for (const control of ['<v-card-actions', '<PassKeyPasswordField', '<PassKeyAuthButton', '@click="decline"', '@click="sign"']) {
       expect(at(control), control).toBeGreaterThan(end);

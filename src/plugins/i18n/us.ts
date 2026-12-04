@@ -6341,6 +6341,8 @@ export default {
   'signTx.decodeFailedTitle': 'Could not decode this transaction',
   'signTx.decodeFailedBody': 'Gero could not read what this transaction actually does. Signing blind is unsafe - only continue if you fully trust this dApp.',
   'signTx.decodeFailedAck': 'I understand the risk and want to sign anyway',
+  'signTx.ackPendingCue': 'Review the warning and tick its box to sign',
+  'signTx.warningsBelow': '{count} warning below | {count} warnings below',
   'signTx.networkMismatchTitle': 'This transaction targets a different network',
   'signTx.networkMismatchBody': 'This transaction, or one of its addresses, belongs to a different network than your active wallet. This usually means the dApp built the transaction incorrectly - signing it may fail or send funds somewhere unexpected.',
   'signTx.networkMismatchAck': 'I understand the risk and want to sign anyway',
