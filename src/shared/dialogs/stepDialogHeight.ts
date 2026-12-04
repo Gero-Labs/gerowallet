@@ -1,12 +1,18 @@
+/** The overlay's own margin above and below the card (Vuetify's v-overlay content, 24px each). */
+const OVERLAY_MARGINS_PX = 48;
+
 /**
- * The min-height that keeps a multi-step dialog one size from step to step: its tallest step's
- * height, capped by the window (the overlay keeps a 24px margin above and below the card).
+ * One height for a multi-step dialog: its tallest step (measured in English, German and Spanish,
+ * plus some room), capped by the window.
  *
- * Pass it to BaseDialog's `min-height`. The card is a flex column whose content area takes the
- * free space, so the action row sits at the card's foot on every step and Back, Continue and
- * Sign stay where they were when a step is shorter, a note appears, or a password field opens.
- * Content taller than this still grows the dialog (up to the window, then its content scrolls).
+ * Pass it to BaseDialog as both `min-height` and `height`, with the dialog's buttons in a
+ * `v-card-actions` after its `v-card-text`. The card is a flex column: the content area takes the
+ * room the actions leave, so the dialog never changes size between steps, and Back, Continue
+ * and Sign stay in one place whatever note or error appears. Anything taller than this (a note
+ * added later, a longer translation, more recipients) scrolls inside the content area, the
+ * dialog's one scroll container.
  */
-export function stepDialogMinHeight(tallestStepPx: number): string {
-  return `min(${tallestStepPx}px, calc(100vh - 48px))`;
+export function stepDialogHeight(tallestStepPx: number): string {
+  if (!Number.isFinite(tallestStepPx) || tallestStepPx <= 0) throw new RangeError(`stepDialogHeight: ${tallestStepPx}`);
+  return `min(${Math.round(tallestStepPx)}px, calc(100vh - ${OVERLAY_MARGINS_PX}px))`;
 }

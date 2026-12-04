@@ -7,7 +7,8 @@
     :subtitle="dialogSubtitle"
     :loading="loading"
     :width="600"
-    :min-height="TWO_FACTOR_MIN_HEIGHT"
+    :min-height="step === 'disable' ? DISABLE_MIN_HEIGHT : TWO_FACTOR_HEIGHT"
+    :height="step === 'disable' ? undefined : TWO_FACTOR_HEIGHT"
     @close="handleCancel"
     scrollable
   >
@@ -211,7 +212,7 @@ import {
 } from '@/shared/utils/security';
 import QRCodeStyling from 'qr-code-styling';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import { stepDialogMinHeight } from '@/shared/dialogs/stepDialogHeight';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 
@@ -228,10 +229,12 @@ const emit = defineEmits<{
   (e: 'updated'): void;
 }>();
 
-/** The QR step with an error under it is the tallest: every step takes its height, so the dialog
- *  keeps one size, Back and Next stay put, and nothing inside scrolls (a 600px cap used to clip
- *  any step with an error and give it a scrollbar of its own). */
-const TWO_FACTOR_MIN_HEIGHT = stepDialogMinHeight(660);
+/** The QR step with an error under it is the tallest setup state (652px; German and Spanish
+ *  match): every setup step takes its height, so the dialog keeps one size, Back and Next stay
+ *  put, and nothing scrolls inside (a 600px cap used to clip any step with an error and give it
+ *  a scrollbar of its own). Turning 2FA off is one short step and keeps its own size. */
+const TWO_FACTOR_HEIGHT = stepDialogHeight(668);
+const DISABLE_MIN_HEIGHT = 400;
 
 // Access Vue instance for $t
 const vmProxy = getCurrentInstance()!.proxy as unknown as { $t: (key: string) => string };

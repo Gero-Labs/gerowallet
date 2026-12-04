@@ -5,7 +5,8 @@
       @close="onDialogClose"
       :title="t('wallet.quickSend')"
       :loading="false"
-      :min-height="MIDNIGHT_SEND_MIN_HEIGHT"
+      :min-height="MIDNIGHT_SEND_HEIGHT"
+      :height="MIDNIGHT_SEND_HEIGHT"
       :subtitle="t('wallet.quickSendSubtitle', { currency: selectedTicker })"
       :persistent="sendDispatched"
       :img="assets.sendSvg"
@@ -494,7 +495,7 @@ import { hasMidnightProvingConsent, type MidnightRemoteProver } from '@/chains/m
 import MidnightPrivateBalances from '@/modules/dashboard/components/MidnightPrivateBalances.vue';
 import { computed, nextTick, onBeforeUnmount, ref, toRefs, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import { stepDialogMinHeight } from '@/shared/dialogs/stepDialogHeight';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import MidnightDustFeeRecovery from '@/shared/components/MidnightDustFeeRecovery.vue';
@@ -565,9 +566,9 @@ const props = defineProps<Props>();
 const emit = defineEmits(['close']);
 
 /** The review with the DUST fee note, the password field and an error under it is the tallest
- *  state: every step takes its height, so the dialog keeps one size and Back / Sign and send
- *  stay put when a note or an error appears. */
-const MIDNIGHT_SEND_MIN_HEIGHT = stepDialogMinHeight(712);
+ *  state (731px in German): every step takes its height, so the dialog keeps one size and
+ *  Back / Sign and send stay put when a note or an error appears. */
+const MIDNIGHT_SEND_HEIGHT = stepDialogHeight(748);
 
 const { t } = useTranslation();
 const { loggedWallet } = toRefs(walletStore);
