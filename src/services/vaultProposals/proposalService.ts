@@ -291,6 +291,8 @@ export interface ProposalService {
    * read (the row stays as it is).
    */
   inboxNeedsMe(vaultId: unknown, proposalId: unknown, governance: boolean): Promise<boolean | null>;
+  /** The vault a room belongs to on this device, or null: where a push that named only the room leads. */
+  vaultOfRoom(roomId: unknown): Promise<string | null>;
 }
 
 interface Target {
@@ -1331,7 +1333,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       const { targets } = await holdings();
       room ??= targets.find(t => t.room.roomId === roomId)?.room;
       const t = room ? targets.find(x => x.room.vaultId === (room as StoredRoom).vaultId) : undefined;
-      if (!t) return null;
+      if (!t) {
+        log(`vault proposal push: ${room ? 'vault not readable here' : 'room not held here'}`);
+        return null;
+      }
       // Whoever pulled first (a worker start, an open tab's timer) kept what moved with the room:
       // the push tells it. A pull that fails now still leaves what an earlier one kept.
       await pull(t).catch(error => { log(`vault proposal push pull: ${apiCode(error)}`); });
@@ -1344,7 +1349,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
       // Only frames of other devices make events: this device's own come back as repeats.
       const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
-      if (!event) return null;
+      if (!event) {
+        // Another push (or a pull) already reported what moved: the notification links to the vault.
+        log('vault proposal push: nothing new in the room');
+        return null;
+      }
       if (event.type === 'announce') {
         // A co-owner's DRep key: this owner is asked for theirs until it is in.
         const record = await deps.vaults.get(t.walletId, t.room.vaultId);
@@ -1359,7 +1368,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         };
       }
       const p = await records.proposal(t.room.vaultId, event.proposalId);
-      if (!p || !shown(p)) return null;
+      if (!p || !shown(p)) {
+        log(`vault proposal push: proposal ${p ? 'not complete yet' : 'not held'}`);
+        return null;
+      }
       const ready = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c))).size >= t.context.threshold;
       const kind: ProposalPushLookup['kind'] = event.type === 'freeze' ? 'proposed'
         : event.type === 'sign' ? (ready ? 'ready' : 'signed')
@@ -1401,5 +1413,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
     inboxNeedsMe: (vaultId, proposalId, governance) => serial(() => inboxNeedsMe(vaultId, proposalId, governance)),
+    vaultOfRoom: async roomId => {
+      if (typeof roomId !== 'string' || !HEX16.test(roomId)) return null;
+      return (await records.rooms()).find(r => r.roomId === roomId)?.vaultId ?? null;
+    },
   };
 }

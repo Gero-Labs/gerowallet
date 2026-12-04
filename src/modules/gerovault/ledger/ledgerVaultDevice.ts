@@ -23,6 +23,7 @@ import {
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import ledgerUtils from '@/shared/utils/ledger';
+import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { ROLE } from '@/shared/gerovault';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
 import {
@@ -36,7 +37,7 @@ import {
 } from './ledgerVaultRules';
 
 /** The device calls this file makes, as ledgerjs's `Ada` has them; tests stand in for it. */
-export type LedgerVaultDevice = Pick<Ada, 'getVersion' | 'getExtendedPublicKeys' | 'signMessage' | 'deriveNativeScriptHash'>;
+export type LedgerVaultDevice = Pick<Ada, 'getVersion' | 'getExtendedPublicKeys' | 'signMessage' | 'deriveNativeScriptHash' | 'signTransaction'>;
 
 const HARDENED = 0x80000000;
 const CARDANO_ACCOUNT_ZERO: BIP32Path = [1852 + HARDENED, 1815 + HARDENED, HARDENED];
@@ -71,8 +72,8 @@ export async function assertVaultApp(device: LedgerVaultDevice): Promise<LedgerA
 
 /**
  * Runs `use` on the logged Ledger over USB: the connection is kept while it runs and released
- * after, so Ledger Live or another wallet can have the device. Every failure is a
- * `LedgerVaultError`.
+ * after, so Ledger Live or another wallet can have the device. Every device failure is a
+ * `LedgerVaultError`; a `VaultSpendError` thrown by `use` (the worker's answer) passes unchanged.
  */
 export async function withLedgerVaultDevice<T>(use: (device: LedgerVaultDevice) => Promise<T>): Promise<T> {
   let transport: Awaited<ReturnType<typeof ledgerUtils.connectViaUSB>> | undefined;
@@ -82,6 +83,9 @@ export async function withLedgerVaultDevice<T>(use: (device: LedgerVaultDevice) 
       return use(new Ada(transport));
     });
   } catch (error) {
+    // The worker's own answer inside `use` (BEGIN refused, no answer) is not a device failure: it
+    // keeps its code instead of reading as "Ledger unreachable".
+    if (error instanceof VaultSpendError) throw error;
     throw ledgerVaultFailure(error);
   } finally {
     if (transport) void ledgerUtils.releaseTransport(transport).catch(() => undefined);

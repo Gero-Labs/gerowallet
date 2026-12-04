@@ -10,10 +10,13 @@
  * #1904).
  *
  * Read by `canHoldVaultKeys` (Create, Join, Link this device, and the worker's key opening
- * through it) and by a recovery import's role keys (`detail/roleKeys.ts`). Empty means software
- * wallets only.
+ * through it), by a recovery import's role keys (`detail/roleKeys.ts`), and by the vault signers
+ * (`signerSupport`, `ledgerSignFlow.ts`). Empty means software wallets only.
  */
-export const VAULT_KEY_HARDWARE_WALLET_TYPES: readonly string[] = [];
+export const VAULT_KEY_HARDWARE_WALLET_TYPES: readonly string[] = [
+  // Vault keys, invitations and signing on the device (GV-105, GV-106). Device run: #1897.
+  'Ledger',
+];
 
 const HARDWARE_WALLET_TYPES: readonly string[] = ['Ledger', 'Trezor', 'Keystone'];
 
