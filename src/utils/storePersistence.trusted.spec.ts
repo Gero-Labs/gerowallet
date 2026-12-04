@@ -209,6 +209,59 @@ describe('StorePersister redaction and trusted fields', () => {
     vi.restoreAllMocks();
   });
 
+  it('hydrate() takes a secret out of the old record only once the private store holds it', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    const write = trusted.write.bind(trusted);
+    let failing = true;
+    trusted.write = async (entries) => {
+      if (failing) throw new Error('IndexedDB unavailable');
+      await write(entries);
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrate({ migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+    // The first private write failed: the record still holds the only copy.
+    expect(trusted.data.size).toBe(0);
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: WALLET, isLocked: true, theme: 'light' });
+
+    // Another field's write in that window leaves the wallet's copy as it was stored.
+    worker.theme = 'dark';
+    p.markDirty(['theme']);
+    await p.flush();
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: WALLET, isLocked: true, theme: 'dark' });
+
+    // The retry lands: the private store holds the wallet, and only then does the record lose the secret.
+    failing = false;
+    await p.flush();
+    expect(JSON.parse(trusted.data.get('store:testStore.loggedWallet')!)).toEqual(WALLET);
+    expect(trusted.data.get('store:testStore@adopted')).toBe('true');
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: { id: 1, name: 'Main' }, isLocked: true, theme: 'dark' });
+    vi.restoreAllMocks();
+  });
+
+  it('a logout while the first private write keeps failing still reaches the record', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: false, theme: 'light' });
+    trusted.write = async () => { throw new Error('IndexedDB unavailable'); };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrate({ migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+    worker.loggedWallet = null;
+    worker.isLocked = true;
+    p.markDirty(['loggedWallet', 'isLocked']);
+    await p.flush();
+    // The old wallet's copy is held only while the store still has that wallet.
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: null, isLocked: true, theme: 'light' });
+    vi.restoreAllMocks();
+  });
+
   it('a page never takes the store over', async () => {
     compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: false, theme: 'dark' });
     const page = fresh();
@@ -276,11 +329,24 @@ describe('StorePersister redaction and trusted fields', () => {
     compact = new MemoryCompact();
     trusted = new MemoryTrusted();
     compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
-    trusted.write = async () => { throw new Error('IndexedDB unavailable'); };
+    const write = trusted.write.bind(trusted);
+    let failing = true;
+    trusted.write = async (entries) => {
+      if (failing) throw new Error('IndexedDB unavailable');
+      await write(entries);
+    };
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const second = fresh();
-    await persisterFor(second, compact, bulk, trusted).hydrateWith(restore(second), { migrate: true });
+    const p = persisterFor(second, compact, bulk, trusted);
+    await p.hydrateWith(restore(second), { migrate: true });
     expect((compact.data.get('testStore') as Store).loggedWallet).toEqual(WALLET);
+
+    // The retry that lands the private copy also takes the secret out of the record, every
+    // other field as stored (this store never restored `theme`).
+    failing = false;
+    await p.flush();
+    expect(JSON.parse(trusted.data.get('store:testStore.loggedWallet')!)).toEqual(WALLET);
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: { id: 1, name: 'Main' }, isLocked: true, theme: 'light' });
     vi.restoreAllMocks();
   });
 

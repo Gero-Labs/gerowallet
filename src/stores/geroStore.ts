@@ -74,10 +74,18 @@ async function readOwnWallets(): Promise<Record<number, Wallet> | null> {
 }
 
 /**
+ * How long a page's first state waits for the private copy of the wallet list. Well
+ * under the page's own startup deadline: an IndexedDB that does not answer must not
+ * leave the page to mount with no wallets while the chrome.storage list is in hand.
+ */
+export const OWN_WALLETS_READ_TIMEOUT_MS = 1000;
+
+/**
  * A page's first state, before the port delivers: the small fields from
  * chrome.storage.local, and the wallet list from the private copy. A profile this
- * release's worker has not written yet, or a private store that cannot be read, falls
- * back to the chrome.storage wallet list: no account keys, and until the port delivers.
+ * release's worker has not written yet, or a private store that cannot be read or
+ * does not answer in time, falls back to the chrome.storage wallet list: no account
+ * keys, and until the private copy or the port delivers.
  * `delivered` are the fields the port has already delivered, which are fresher.
  */
 async function hydrateFromStorage(delivered: ReadonlySet<string>): Promise<void> {
@@ -90,8 +98,25 @@ async function hydrateFromStorage(delivered: ReadonlySet<string>): Promise<void>
       if (key !== 'wallets' && key in geroStore && !delivered.has(key)) state[key] = stored[key];
     });
   }
-  const wallets = (await ownWallets) ?? stored?.['wallets'];
-  if (wallets && typeof wallets === 'object' && !delivered.has('wallets')) state['wallets'] = wallets;
+  const useWallets = (wallets: unknown) => {
+    if (wallets && typeof wallets === 'object' && !delivered.has('wallets')) state['wallets'] = wallets;
+  };
+  const late = Symbol('late');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const own = await Promise.race([
+    ownWallets,
+    new Promise<typeof late>((resolve) => { timer = setTimeout(() => resolve(late), OWN_WALLETS_READ_TIMEOUT_MS); }),
+  ]);
+  clearTimeout(timer);
+  if (own !== late) {
+    useWallets(own ?? stored?.['wallets']);
+    return;
+  }
+  useWallets(stored?.['wallets']);
+  // Fresher than the fallback whenever it does answer; what the port delivered still wins.
+  void ownWallets.then((answered) => {
+    if (answered) useWallets(answered);
+  });
 }
 
 let hydration: Promise<void> | null = null;

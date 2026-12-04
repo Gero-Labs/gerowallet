@@ -37,6 +37,9 @@ const env = vi.hoisted(() => {
     /** Private writes that never settle until released: a hung IndexedDB. */
     hangPrivateWrites: 0,
     hung: [] as Array<() => void>,
+    /** Private reads that do not settle until released: an IndexedDB that does not answer. */
+    hangPrivateReads: false,
+    hungReads: [] as Array<() => void>,
   };
 });
 
@@ -46,6 +49,7 @@ vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.f
 vi.mock('@/utils/privateStore', () => ({
   getPrivate: async (key: string) => {
     if (env.failPrivateReads) throw new Error('IndexedDB unavailable');
+    if (env.hangPrivateReads) await new Promise<void>((resolve) => env.hungReads.push(resolve));
     return env.privateData.has(key) ? JSON.parse(JSON.stringify(env.privateData.get(key))) : undefined;
   },
   setPrivate: async (key: string, value: unknown) => {
@@ -97,6 +101,8 @@ beforeEach(() => {
   env.failPrivateReads = false;
   env.hangPrivateWrites = 0;
   env.hung.length = 0;
+  env.hangPrivateReads = false;
+  env.hungReads.length = 0;
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -188,5 +194,32 @@ describe('geroStore private copy of the wallet list', () => {
     expect(geroStore.wallets[2]).toMatchObject({ id: 2, name: 'Ledger', type: 'Ledger' });
     expect(geroStore.wallets[2]).not.toHaveProperty('keys');
     expect(geroStore.wallets[2]?.publicKey).toBeUndefined();
+  });
+
+  it('a page whose private store does not answer paints the chrome.storage list, then takes the private one', async () => {
+    const worker = await load('background');
+    worker.default.setWallets({ 2: { ...HARDWARE } } as never);
+    await vi.advanceTimersByTimeAsync(0);
+
+    env.hangPrivateReads = true;
+    const { geroStore, hydrateGeroStore, OWN_WALLETS_READ_TIMEOUT_MS } = await load('browser');
+    // The page's deadline was set while the module loaded, before the timers were faked.
+    vi.useRealTimers();
+    let hydrated = false;
+    void hydrateGeroStore().then(() => { hydrated = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(hydrated).toBe(false);
+    expect(Object.keys(geroStore.wallets)).toEqual([]);
+
+    // The list it already has in hand, without keys, rather than none until the page's own deadline.
+    await new Promise((resolve) => setTimeout(resolve, OWN_WALLETS_READ_TIMEOUT_MS + 50));
+    expect(hydrated).toBe(true);
+    expect(geroStore.wallets[2]).toMatchObject({ id: 2, name: 'Ledger', type: 'Ledger' });
+    expect(geroStore.wallets[2]?.publicKey).toBeUndefined();
+
+    // The private store answers after all: its list, with the keys, replaces the fallback.
+    env.hungReads.splice(0).forEach((answer) => answer());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(geroStore.wallets[2]?.publicKey).toBe('xpub-hw');
   });
 });

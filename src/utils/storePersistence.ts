@@ -163,6 +163,18 @@ export class StorePersister {
   private readonly trustedDirty = new Set<string>();
   /** Write the adoption marker with the next trusted write (see TrustedCopy.adopted). */
   private adoptionPending = false;
+  /**
+   * An old record still holds what `redact` takes out, and the write that takes the
+   * trusted fields over has not landed. The record is redacted by the write that lands
+   * it, never before: from the store's state (hydrate) or as stored (hydrateWith).
+   */
+  private redactOnAdoption: 'state' | 'stored' | null = null;
+  /**
+   * A trusted field as the old record holds it, where `redact` would take part of it
+   * out. Until the private store has the field, every compact write carries this copy
+   * instead of the redacted one, while the store still holds the same value.
+   */
+  private readonly heldUntilAdopted = new Map<string, unknown>();
   /** JSON of each trusted field as last written to (or read from) the private store. */
   private readonly lastTrusted = new Map<string, string>();
   private compactDirty = false;
@@ -347,6 +359,7 @@ export class StorePersister {
     // The authoritative copies first: the compact record may name a wallet or a lock
     // state only once the private store knows it too.
     const adopting = this.adoptionPending;
+    let redactFrom: 'state' | 'stored' | null = null;
     if (trustedFields.length > 0 || adopting) {
       const entries: Array<{ key: string; json: string }> = [];
       const pending = new Map<string, string>();
@@ -368,13 +381,24 @@ export class StorePersister {
         try {
           await this.trusted.write(entries);
           pending.forEach((json, field) => this.lastTrusted.set(field, json));
-          if (adopting) this.adoptionPending = false;
+          if (adopting) {
+            this.adoptionPending = false;
+            // The private store holds the trusted fields now, so the old record may lose
+            // what `redact` takes out: in this flush, and not in one before it.
+            this.heldUntilAdopted.clear();
+            redactFrom = this.redactOnAdoption;
+            this.redactOnAdoption = null;
+          }
         } catch (error) {
           failedTrusted = [...pending.keys()];
           console.error(`Failed to persist ${storeName} (${failedTrusted.join(', ')}):`, error);
         }
       }
     }
+    if (redactFrom === 'state') writeCompact = true;
+    // As stored, for a store that restores some fields only (see rewriteStoredRedacted).
+    // A compact write in this flush is redacted already.
+    else if (redactFrom === 'stored' && !writeCompact) await this.redactStoredRecord();
 
     // Never held back by a failed bulk write: a lock or logout must persist regardless.
     if (writeCompact) {
@@ -406,10 +430,27 @@ export class StorePersister {
     for (const key of Object.keys(this.state)) {
       if (!this.bulkFields.has(key)) {
         const value = this.redactCompact(key, this.standInFor(key, this.state[key]));
-        if (value !== undefined) view[key] = value;
+        // The old record's own copy, until the private store has the field: it holds what
+        // `redact` takes out, and nothing else does yet. Only while the store still has
+        // the same value, so a logout or another wallet reaches the record regardless.
+        if (this.heldUntilAdopted.has(key) && this.sameCompact(value, this.redactCompact(key, this.heldUntilAdopted.get(key)))) {
+          view[key] = this.heldUntilAdopted.get(key);
+        } else if (value !== undefined) view[key] = value;
       } else if (this.legacyInline.has(key)) view[key] = this.legacyHeld.has(key) ? this.legacyHeld.get(key) : this.state[key];
     }
     return view;
+  }
+
+  /** Whether two values are the same once stored, however each object's keys are ordered. */
+  private sameCompact(a: unknown, b: unknown): boolean {
+    const ordered = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(ordered);
+      if (!value || typeof value !== 'object') return value;
+      const entries = Object.keys(value).sort().map((key) => [key, ordered((value as State)[key])] as const);
+      return Object.fromEntries(entries);
+    };
+    const canonical = (value: unknown) => JSON.stringify(ordered(JSON.parse(JSON.stringify(value ?? null, this.options.replacer))));
+    return canonical(a) === canonical(b);
   }
 
   private standInFor(field: string, value: unknown): unknown {
@@ -466,14 +507,48 @@ export class StorePersister {
    * alone only until a setter writes it, and that write is redacted. An old-format
    * record (bulk fields inline) is rewritten whatever the private store said: its bulk
    * fields move out on that path (see hydrate).
+   *
+   * The two are ordered: where the same start does both, the record is rewritten by
+   * the write that lands the trusted fields in the private store, and by none before
+   * it. A first write that fails leaves the record's copy of them in place until the
+   * retry lands (heldUntilAdopted), so no stop in between leaves the profile with neither.
    */
   private adoptStoredRecord(stored: State | null, trusted: TrustedCopy): void {
-    let dirty = this.adoptTrusted(trusted);
+    const adopting = this.adoptTrusted(trusted);
+    let dirty = adopting;
     if (stored && !trusted.failed && this.holdsRedacted(stored)) {
-      this.compactDirty = true;
-      dirty = true;
+      if (adopting) {
+        // The private store first: the write that lands the trusted fields redacts the
+        // record (see write). Until then the record keeps its copy of them, also through
+        // another field's write, or a worker that stops before the retry starts with
+        // neither copy.
+        this.redactOnAdoption = 'state';
+        this.holdUntilAdopted(stored);
+      } else {
+        this.compactDirty = true;
+        dirty = true;
+      }
     }
     if (dirty) this.schedule(0);
+  }
+
+  /** Keep the old record's copy of each trusted field that `redact` would change (see heldUntilAdopted). */
+  private holdUntilAdopted(stored: State): void {
+    for (const field of this.trustedFields) {
+      if (field in stored && !this.sameCompact(this.redactCompact(field, stored[field]), stored[field])) {
+        this.heldUntilAdopted.set(field, stored[field]);
+      }
+    }
+  }
+
+  /**
+   * Take what `redact` removes out of the record as it is stored now, every other field
+   * as stored. For the retry that lands a hydrateWith() store's trusted fields after the
+   * first write failed: the record read at hydration may have been written since.
+   */
+  private async redactStoredRecord(): Promise<void> {
+    const current = await this.readCompactRecord();
+    if (current && this.holdsRedacted(current)) await this.rewriteStoredRedacted(current);
   }
 
   /** Mark the trusted fields for their first write to the private store. True when there is one to make. */
@@ -671,10 +746,15 @@ export class StorePersister {
         if (stored && !trusted.failed && this.holdsRedacted(stored)) {
           // The private store first, as in write(): what `redact` takes out of a trusted
           // field must be held there before it leaves the record.
-          if (adopting) await this.adoptNow();
+          if (adopting) {
+            this.holdUntilAdopted(stored);
+            await this.adoptNow();
+          }
           // Still inside the read no write may overtake (see flush), so this is the
           // record as stored, changed only by what `redact` takes out.
           if (!this.adoptionPending) await this.rewriteStoredRedacted(stored);
+          // The first write failed: the retry that lands it redacts the record (see write).
+          else this.redactOnAdoption = 'stored';
         }
         if (this.adoptionPending || this.trustedDirty.size > 0) this.schedule(0);
       }
