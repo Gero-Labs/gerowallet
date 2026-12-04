@@ -587,6 +587,27 @@ describe('DApp browser jobs: limits, disconnects and the document lifecycle', ()
     expect(await walletSettled).toEqual(new Uint8Array([7]));
   });
 
+  it('a stale document whose close never settles is replaced after the deadlines, not waited on forever', async () => {
+    vi.useFakeTimers();
+    // The document is there but its port is gone and never comes back; closing it hangs.
+    remote.drop();
+    closeDocument.mockImplementation(() => {
+      documentOpen = false;
+      return new Promise<void>(() => undefined);
+    });
+    const wallet = makeDeviceProvingProvider({ shielded: false }).prove(new Uint8Array([2]), 'midnight/dust/spend');
+    const walletSettled = wallet.catch((e: unknown) => e);
+    // The connect deadline for the stale document, then the bounded wait for its close.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(closeDocument).toHaveBeenCalledTimes(1);
+    expect(createDocument).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.waitFor(() => expect(nextRemote?.posted).toHaveLength(1));
+    expect(createDocument).toHaveBeenCalledTimes(1);
+    nextRemote?.reply({ type: 'result', id: idOf(nextRemote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([8])) });
+    expect(await walletSettled).toEqual(new Uint8Array([8]));
+  });
+
   it('a staging store that never answers fails the job as crashed and frees the lane', async () => {
     vi.useFakeTimers();
     let lateStage: ((id: string) => void) | undefined;

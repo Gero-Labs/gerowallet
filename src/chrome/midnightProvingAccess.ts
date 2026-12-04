@@ -57,6 +57,8 @@ export function watchMidnightProvingAccess(
   return watch(
     () => [store.connectedDapps, store.isLocked],
     () => { releaseRevokedProvingOrigins(deps); },
-    { deep: true, flush: 'sync' },
+    // Depth 2 from the tuple: the tuple, then the list's indices and length, so an
+    // in-place splice is seen; the entries' own fields are not walked (depth 1 misses the splice).
+    { deep: 2, flush: 'sync' },
   );
 }

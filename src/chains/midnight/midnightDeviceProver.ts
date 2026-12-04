@@ -262,7 +262,9 @@ function closeProverDocument(): Promise<void> {
  * Waits for a close in progress, for at most `CONNECT_TIMEOUT_MS`: a
  * `closeDocument()` that never settles must not hold every later proof. Past
  * the deadline the close is forgotten; a document still there is then found
- * by `ensurePort`'s stale-document recovery.
+ * by `ensurePort`'s stale-document recovery. A close given up on may still
+ * land later and close a newer document: the job running in it then fails
+ * `crashed`, which is retryable.
  */
 async function settleClosing(): Promise<void> {
   const current = closing;
@@ -314,8 +316,9 @@ async function ensurePort(): Promise<chrome.runtime.Port> {
   await creating;
   let port = await waitForPort(CONNECT_TIMEOUT_MS);
   if (!port) {
-    // A stale document that never reconnected: start over once.
-    await closeProverDocument();
+    // A stale document that never reconnected: start over once. Its close is waited on
+    // for at most the same deadline as any close (createProverDocument's settleClosing).
+    void closeProverDocument();
     await createProverDocument();
     port = await waitForPort(CONNECT_TIMEOUT_MS);
   }
