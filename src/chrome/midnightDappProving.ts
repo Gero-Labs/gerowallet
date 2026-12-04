@@ -182,6 +182,11 @@ export class ProvingUploadStore {
     }
   }
 
+  /** Origins with an upload in flight. */
+  origins(): string[] {
+    return [...new Set([...this.uploads.values()].map((state) => state.origin))];
+  }
+
   /** Validate and store one chunk message from `origin`. */
   addChunk(origin: string, data: unknown): void {
     this.sweep();

@@ -7,6 +7,7 @@ import {
   DAPP_STAGE_TIMEOUT_MS,
   DappBrowserProvingError,
   DeviceProvingError,
+  dappJobOrigins,
   dropDappJobsForOrigin,
   isRetryableDappBrowserError,
   makeDappBrowserProvingProvider,
@@ -511,6 +512,7 @@ describe('DApp browser jobs: limits, disconnects and the document lifecycle', ()
     otherSite.setKeyMaterial('counter/increment', material());
     const otherQueued = otherSite.prove(new Uint8Array([3]), 'counter/increment');
 
+    expect(dappJobOrigins().sort()).toEqual([ORIGIN, OTHER].sort());
     expect(dropDappJobsForOrigin(ORIGIN)).toBe(2);
     for (const settled of [await queued, await queuedBuiltin]) {
       expect(settled).toBeInstanceOf(DappBrowserProvingError);
@@ -533,6 +535,7 @@ describe('DApp browser jobs: limits, disconnects and the document lifecycle', ()
     remote.reply({ type: 'started', id: idOf(remote.posted[1]) });
     remote.reply({ type: 'result', id: idOf(remote.posted[1]), ok: true, proof: bytesToBase64(new Uint8Array([3])) });
     await expect(otherQueued).resolves.toEqual(new Uint8Array([3]));
+    expect(dappJobOrigins()).toEqual([]);
   });
 
   it('a dropped job leaves the key material it shares with the running job of the same provider intact', async () => {

@@ -100,6 +100,19 @@ export class ProvingPark {
     }
   }
 
+  /** Cancel the prompt parked for a site that lost access (disconnected, wallet locked or switched). */
+  cancelOrigin(origin: string): void {
+    const open = this.prompts.get(origin);
+    if (!open) return;
+    this.prompts.delete(origin);
+    open.cancel();
+  }
+
+  /** Sites with a prompt parked. */
+  origins(): string[] {
+    return [...this.prompts.keys()];
+  }
+
   private ask(ctx: ProvingParkContext, payload: ProvingParkPayload): Promise<ParkAnswer> {
     const existing = this.prompts.get(ctx.origin);
     if (existing) return existing.promise;

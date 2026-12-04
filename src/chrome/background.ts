@@ -6,6 +6,7 @@ import { validateMidnightConnectorTransfer, syncedMidnightShieldedBalances, tran
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
 import {
   acceptMidnightProverPort,
+  dappJobOrigins,
   dropDappJobsForOrigin,
   makeDappBrowserProvingProvider,
   runDeviceSelfTest,
@@ -209,6 +210,7 @@ import { knownMidnightLedger } from '@/chains/midnight/midnightLedger';
 import * as midnightDappProving from '@/chrome/midnightDappProving';
 import * as privateBalanceGateModule from '@/chrome/midnightPrivateBalanceGate';
 import * as provingParkModule from '@/chrome/midnightProvingPark';
+import { watchMidnightProvingAccess } from '@/chrome/midnightProvingAccess';
 import { connectorDustBalance } from '@/chrome/midnightConnectorDust';
 import {
   createMpcGoogleWalletFlow,
@@ -8660,6 +8662,36 @@ function loadMidnightDappProving(): {
   return { mod: midnightDappProving, store: midnightProvingUploads };
 }
 
+/**
+ * Everything `origin` has in flight for DApp proving: uploads, browser jobs
+ * queued in worker memory, rows staged for the browser prover, and a parked
+ * "proof server needed" prompt (answered as cancel). A running job is left to
+ * finish or time out (midnightDeviceProver.ts).
+ */
+function releaseMidnightProvingOrigin(origin: string): void {
+  midnightProvingUploads?.dropOrigin(origin);
+  // Rejected as 'disconnected': no Retry prompt, and the request's runner wipes its upload.
+  dropDappJobsForOrigin(origin);
+  void deleteDappJobsForOrigin(origin).catch(() => undefined);
+  midnightProvingPark?.cancelOrigin(origin);
+}
+
+// Every way a site loses access passes through the background's walletStore:
+// a disconnect from the connected-sites list, a logout and a wallet switch
+// replace or edit `connectedDapps`, and a lock sets `isLocked` (the gate's
+// requireMidnightWallet then refuses every site). After each change, every
+// origin with proving work in flight that the gate would now refuse loses it
+// (midnightProvingAccess.ts), instead of keeping it until it sends again.
+watchMidnightProvingAccess(walletStore, {
+  origins: () => [
+    ...dappJobOrigins(),
+    ...(midnightProvingUploads?.origins() ?? []),
+    ...(midnightProvingPark?.origins() ?? []),
+  ],
+  allowed: (origin) => !walletStore.isLocked && WalletStore.isWhitelisted(origin),
+  release: releaseMidnightProvingOrigin,
+});
+
 type MidnightProvingRequest = Parameters<Parameters<typeof app.add>[1]>[0];
 type MidnightProvingReply = Parameters<Parameters<typeof app.add>[1]>[1];
 
@@ -8682,12 +8714,7 @@ function requireMidnightProvingOrigin(
   };
   const origin = request.origin;
   if (!origin || !WalletStore.isWhitelisted(origin)) {
-    if (origin) {
-      midnightProvingUploads?.dropOrigin(origin);
-      // Jobs queued for the browser prover (bytes in worker memory) and those staged for it go too.
-      dropDappJobsForOrigin(origin);
-      void deleteDappJobsForOrigin(origin).catch(() => undefined);
-    }
+    if (origin) releaseMidnightProvingOrigin(origin);
     return refuse('Not connected. Call connect() first');
   }
   const wallet = requireMidnightWallet();

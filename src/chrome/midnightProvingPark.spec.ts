@@ -104,6 +104,23 @@ describe('ProvingPark.run', () => {
     await expect(run).rejects.toBeInstanceOf(ProvingParkCancelled);
   });
 
+  it('cancelOrigin cancels the prompt parked for that site only, and origins() lists parked sites', async () => {
+    const h = harness({ preflight: [false, false] });
+    const mine = h.park.run(ctx(9), async () => 'x');
+    const theirs = h.park.run({ origin: 'https://other.example', tabId: 9, resolveTarget: async () => target }, async () => 'y');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.park.origins().sort()).toEqual(['https://dapp.example', 'https://other.example']);
+
+    h.park.cancelOrigin('https://dapp.example');
+    await expect(mine).rejects.toBeInstanceOf(ProvingParkCancelled);
+    expect(h.park.origins()).toEqual(['https://other.example']);
+    // Idempotent on a site with no prompt.
+    expect(() => h.park.cancelOrigin('https://dapp.example')).not.toThrow();
+
+    h.pendingResolvers[1]('retry');
+    await expect(theirs).resolves.toBe('y');
+  });
+
   it('treats a rejected prompt (panel error) as cancel', async () => {
     const h = harness({ preflight: [false] });
     h.deps.prompt = async () => { throw new Error('wallet_changed_during_request'); };

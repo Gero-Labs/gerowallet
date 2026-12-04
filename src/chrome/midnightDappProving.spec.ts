@@ -126,9 +126,12 @@ describe('ProvingUploadStore', () => {
     uploadPart(store, ORIGIN, 'b', 'preimage', bytes('p'));
     uploadPart(store, OTHER_ORIGIN, 'c', 'preimage', bytes('q'));
 
+    expect(store.origins().sort()).toEqual([ORIGIN, OTHER_ORIGIN].sort());
+
     store.dropOrigin(ORIGIN);
 
     expect(store.size).toBe(1);
+    expect(store.origins()).toEqual([OTHER_ORIGIN]);
     expect(() => store.take(ORIGIN, 'b')).toThrow(/not found or expired/);
     expect(text(store.take(OTHER_ORIGIN, 'c').preimage)).toBe('q');
     // Idempotent on an origin with nothing in flight.
