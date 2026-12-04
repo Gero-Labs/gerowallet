@@ -11,7 +11,7 @@
 // inside reassert(): with the browser switch off, nothing subscribes.
 
 import { debugLog } from '@/utils/debug';
-import { geroStore } from '@/stores/geroStore';
+import { geroStore, walletsLoaded } from '@/stores/geroStore';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
 import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
@@ -42,7 +42,8 @@ import { systemIntroWanted } from './notifyIntro';
 import { createNotifyPushHandlers, type ToastRequest } from './notifyPush';
 import { pushLocale, type RouteIntent, type TokenInfo } from './notifyRender';
 import type { NotifyConfig, WalletPrefsWrite } from './notifyTypes';
-import { setWorkerEventHandler, type GatedWorkerHandler } from '@/chrome/workerEventGate';
+import { setWorkerEventHandler } from '@/chrome/workerEventGate';
+import { installNotifyHandlers, withinLimit, WALLETS_LOAD_LIMIT_MS } from './notifyListeners';
 
 interface WorkerRegistration {
   pushManager?: PushManagerLike;
@@ -135,7 +136,13 @@ export const notifyRegistration: NotifyRegistration = createNotifyRegistration({
   pushManager: () => self.registration?.pushManager ?? null, // read at call time (e2e patches it)
   appVersion: () => chrome.runtime.getManifest().version,
   locale: storedLocale,
-  wallets: async () => Object.values(geroStore.wallets ?? {}).map((w) => ({ id: w.id, chain: w.chain, network: w.network, type: w.type })),
+  // reconcile() unlinks every wallet this list lacks, so it must never read the empty list of a
+  // worker that is still starting (a woken pushsubscriptionchange, an early alarm): wait for the
+  // wallets, and fail the re-assert rather than reconcile against nothing.
+  wallets: async () => {
+    await withinLimit(walletsLoaded(), WALLETS_LOAD_LIMIT_MS, 'wallets not loaded');
+    return Object.values(geroStore.wallets ?? {}).map((w) => ({ id: w.id, chain: w.chain, network: w.network, type: w.type }));
+  },
   logged: loggedWallet,
   loadProof: loadDeviceRegisterProof,
   produceProof: (auth) => walletManager.produceDeviceRegisterProof(auth),
@@ -190,7 +197,12 @@ export async function getNotifyState(opts: { refreshConfig?: boolean; syncServer
 let running: Promise<unknown> | null = null;
 /** Serialise re-assertions: a login racing the start-up run must not double-register. */
 export function reassert(trigger: ReassertTrigger): Promise<void> {
-  const run = (running ?? Promise.resolve()).then(() => notifyRegistration.reassert(trigger)).then((r) => log(`reassert(${trigger}) -> ${r}`), (e) => log(`reassert(${trigger}) threw ${String(e)}`));
+  // A worker woken by pushsubscriptionchange (or an early alarm) has not read its wallets yet:
+  // wait for them before anything reaches the server (reconcile() would unlink the wallets it
+  // does not see). wallets() above waits too, for callers that do not come through here.
+  const run = (running ?? Promise.resolve())
+    .then(() => withinLimit(walletsLoaded(), WALLETS_LOAD_LIMIT_MS, 'wallets not loaded'))
+    .then(() => notifyRegistration.reassert(trigger)).then((r) => log(`reassert(${trigger}) -> ${r}`), (e) => log(`reassert(${trigger}) threw ${String(e)}`));
   running = run;
   return run;
 }
@@ -358,22 +370,17 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   log,
 });
 
-/**
- * Installs the push, notificationclick and pushsubscriptionchange handlers. The
- * listeners themselves are added by `src/chrome/workerEventGate.ts` in the
- * worker's first evaluation (this module runs after the wasm awaits, too late
- * for a push that wakes the worker); the gate holds such an event until now.
- * `push` starts its work BEFORE waitUntil (a synthetic PushEvent has no usable one).
- */
+/** Installs the push handlers behind the worker's gate (notifyListeners.ts; called last by background.ts). */
 export function installNotifyListeners(): void {
-  setWorkerEventHandler('push', ((event: { data?: { text(): string } | null }) =>
-    notifyPushHandlers.handlePush(event.data ? event.data.text() : null).then(() => undefined, (e) => log(`push handler failed: ${String(e)}`))) as GatedWorkerHandler);
-  setWorkerEventHandler('notificationclick', ((event: { notification: { data?: unknown; tag?: string; close(): void } }) =>
-    notifyPushHandlers.handleNotificationClick(event.notification).then(() => undefined, (e) => log(`notificationclick failed: ${String(e)}`))) as GatedWorkerHandler);
-  setWorkerEventHandler('pushsubscriptionchange', (() => reassert('pushsubscriptionchange')) as GatedWorkerHandler);
-  // Feature-detected: no daily re-assert where the worker has no push registration.
-  if (!self.registration?.pushManager) return;
-  chrome.alarms.create(NOTIFY_REASSERT_ALARM, { delayInMinutes: 24 * 60, periodInMinutes: 24 * 60 });
+  installNotifyHandlers({
+    setHandler: setWorkerEventHandler,
+    handlePush: (text) => notifyPushHandlers.handlePush(text),
+    handleNotificationClick: (notification) => notifyPushHandlers.handleNotificationClick(notification),
+    reassert: () => reassert('pushsubscriptionchange'),
+    pushSupported: () => !!self.registration?.pushManager,
+    scheduleDailyReassert: () => chrome.alarms.create(NOTIFY_REASSERT_ALARM, { delayInMinutes: 24 * 60, periodInMinutes: 24 * 60 }),
+    log,
+  });
 }
 
 /** chrome.alarms.onAlarm: returns true when the alarm was one of ours. */
