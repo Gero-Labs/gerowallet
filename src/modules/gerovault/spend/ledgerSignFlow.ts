@@ -22,6 +22,7 @@ import { Ed25519PublicKey, Ed25519PublicKeyHex, ready } from '@cardano-sdk/crypt
 import type { UnsignedTxBundle, VaultVkeyWitness, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { WalletType } from '@/models/types';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 import { checkedSignRequest, SignVaultBundleError, type SignBundleWallet, type SignVaultBundleDeps } from './signBundleFlow';
 import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
 import type { VaultSpendContext } from './vaultSpendContext';
@@ -109,7 +110,7 @@ function ledgerWallet(input: { readonly walletId?: unknown }, deps: LedgerVaultS
   const wallet = deps.wallet();
   if (!wallet || typeof input?.walletId !== 'number' || wallet.id !== input.walletId) return fail('not-found');
   // Account #0 only: the vault keys belong to the device, as for every wallet (canHoldVaultKeys).
-  if (wallet.type !== WalletType.Ledger || (wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
+  if (wallet.type !== WalletType.Ledger || !isVaultKeyHardware(wallet.type) || (wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
   return wallet;
 }
 

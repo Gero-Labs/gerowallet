@@ -2,13 +2,20 @@
 // are the ones a software wallet of the same seed derives, another Ledger is refused, and an
 // attestation is kept only when it verifies against this participant's credential. The DRep key's
 // possession proof (GV-109) is the device's CIP-8 signature with `3/index`, kept only when it is.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, verifyAttestation, verifyKeyPossession, type AttestedDigest } from '@/shared/gerovault';
 import { fakeLedger, type FakeLedger } from '@/modules/gerovault/ledger/__fixtures__/fakeLedger';
 import { LedgerVaultError, ledgerAttestationPath, ledgerDRepPossessionPath, type LedgerDigestSigner } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { openVaultKey, type LedgerKeyAuth, type VaultKeyDeps } from './inviteKeys';
 import type { LedgerAttester } from './ledgerAttesters';
+
+// The Ledger path as it works once Ledger is a reviewed vault-key type (`vaultHardware.ts`).
+const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 
 const ATTESTER = '0a'.repeat(16);
 let device: FakeLedger;

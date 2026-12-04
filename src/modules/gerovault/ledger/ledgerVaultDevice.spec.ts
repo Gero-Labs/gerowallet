@@ -182,4 +182,15 @@ describe('the script check', () => {
     expect(thrown).toBeInstanceOf(LedgerVaultError);
     expect(thrown).toMatchObject({ code: 'LEDGER_SCRIPT_MISMATCH', details: { role: 'stake' } });
   });
+
+  it('refuses a script that holds none of this wallet\'s keys before the device is asked', async () => {
+    const theirs: Cardano.NativeScript = { __type: Cardano.ScriptType.Native, kind: Cardano.NativeScriptKind.RequireAllOf, scripts: [sig(other)] };
+    const derive = vi.fn(async () => ({ scriptHashHex: record.paymentScriptHash }));
+    const d = device(undefined, { deriveNativeScriptHash: derive });
+    const foreign = { ...record, stakeScriptCbor: Serialization.NativeScript.fromCore(theirs).toCbor(), stakeScriptHash: Serialization.NativeScript.fromCore(theirs).hash() };
+    const thrown = await checkVaultScripts(d as unknown as LedgerVaultDevice, foreign).catch((e: unknown) => e);
+    expect(thrown).toMatchObject({ code: 'LEDGER_SCRIPT_MISMATCH', details: { role: 'stake' } });
+    // The payment script was asked; the stake script never reached the device.
+    expect(derive).toHaveBeenCalledTimes(1);
+  });
 });
