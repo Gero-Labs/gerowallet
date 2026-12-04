@@ -19,16 +19,35 @@ export type FlowKind =
   | 'other'
   | 'script'
   | 'more'
+  /**
+   * Inputs whose address and value the reader could not establish: one node for all of them,
+   * with their count and no amount. Only a caller that builds its own model adds it
+   * (`buildTxFlow` never does).
+   */
+  | 'unchecked'
+  /**
+   * Inputs of a transaction still to be signed that the wallet cannot resolve (someone else's
+   * UTxO, a script's): their address and value are unknown, never zero (`txFlowUnsigned.ts`)
+   */
+  | 'unknown'
+  /** An output that pays no address (Bitcoin OP_RETURN) */
+  | 'data'
   /** Left-side sources that are not inputs */
   | 'rewards'
   | 'refund'
+  /** Bitcoin: newly mined coins, the only "input" of a coinbase transaction */
+  | 'coinbase'
   /** Right-side sinks that are not outputs */
   | 'fee'
   | 'donation'
   | 'deposit';
 
-export const FLOW_SOURCE_KINDS: ReadonlySet<FlowKind> = new Set<FlowKind>(['rewards', 'refund']);
+export const FLOW_SOURCE_KINDS: ReadonlySet<FlowKind> = new Set<FlowKind>(['rewards', 'refund', 'coinbase']);
 export const FLOW_SINK_KINDS: ReadonlySet<FlowKind> = new Set<FlowKind>(['fee', 'donation', 'deposit']);
+
+/** A node that stands for addresses and can fold into "+N more": not a source, a sink or the unchecked inputs. */
+const isFoldable = (node: { kind: FlowKind }): boolean =>
+  !FLOW_SOURCE_KINDS.has(node.kind) && !FLOW_SINK_KINDS.has(node.kind) && node.kind !== 'unchecked';
 
 export interface FlowToken {
   unit: string;
@@ -38,8 +57,9 @@ export interface FlowToken {
 export interface FlowNode {
   key: string;
   kind: FlowKind;
-  /** Bech32 address; empty for sources, sinks and the "more" node */
+  /** The chain's address string; empty for sources, sinks, data outputs and the "more" node */
   address: string;
+  /** Value in the chain's base unit: lovelace on Cardano, satoshis on Bitcoin */
   lovelace: number;
   /** UTxOs folded into this node */
   count: number;
@@ -177,20 +197,23 @@ export function buildTxFlow(tx: FlowTxRecord | null | undefined, ownAddresses: R
 }
 
 /**
- * At most `limit` boxes of addresses per side: every own node stays, the largest
- * others fill what is left, and the rest fold into one "more" node at the end.
- * Sources and sinks are never folded. `open` shows everything.
+ * At most `limit` boxes of addresses per side: every own node and every unknown
+ * input stays (an unknown value folded into "more" would read as part of its
+ * total), the largest others fill what is left, and the rest fold into one
+ * "more" node at the end. Sources, sinks and the unchecked inputs are never
+ * folded. `open` shows everything.
  */
 export function collapseFlowNodes(nodes: FlowNode[], limit = 5, open = false): FlowNode[] {
-  const addresses = nodes.filter((node) => !FLOW_SOURCE_KINDS.has(node.kind) && !FLOW_SINK_KINDS.has(node.kind));
-  const extras = nodes.filter((node) => FLOW_SOURCE_KINDS.has(node.kind) || FLOW_SINK_KINDS.has(node.kind));
+  const addresses = nodes.filter(isFoldable);
+  const extras = nodes.filter((node) => !isFoldable(node));
   if (open || addresses.length <= limit) return nodes;
 
-  const own = addresses.filter((node) => node.kind === 'own');
+  const pinned = (node: FlowNode) => node.kind === 'own' || node.kind === 'unknown';
+  const own = addresses.filter(pinned);
   const room = Math.max(0, limit - 1 - own.length);
   const kept = new Set<FlowNode>([
     ...own,
-    ...addresses.filter((node) => node.kind !== 'own').sort((a, b) => b.lovelace - a.lovelace).slice(0, room),
+    ...addresses.filter((node) => !pinned(node)).sort((a, b) => b.lovelace - a.lovelace).slice(0, room),
   ]);
   const hidden = addresses.filter((node) => !kept.has(node));
   if (!hidden.length) return nodes;

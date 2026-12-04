@@ -1,0 +1,114 @@
+// The ledger export (GV-45), to the design's "Export ledger": rows from this device's reading,
+// provider-only rows without amounts, depth and status from the tip with unsettled rows marked (never
+// left out), memos and approvers only when asked, Gero CSV one row per event and asset leg under the
+// design's header, unpriced cells empty, Koinly's universal CSV, formula cells neutralised.
+import { describe, expect, it } from 'vitest';
+import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
+import type { HistoryProposal } from './historyDisplay';
+import type { LedgerEntry } from './ledger';
+import { GERO_CSV_HEADER, csvCell, exportFileName, exportRows, exportSummary, geroCsv, geroJson, koinlyCsv, statusOf, unpricedTokens, type ExportOptions } from './ledgerExport';
+
+const POLICY = 'cd'.repeat(28);
+const VAULT_ID = 'ab'.repeat(32);
+const hash = (n: number) => n.toString(16).padStart(64, '0');
+const PAYEE = 'addr_test1vzs0vqxnxn6w5tyezsrj0gs3lgl3l9z3v8g4fq9xr3q8t8c4hd5yq';
+const VAULT = 'addr_test1xq3k9vme2sxl7r4dq0ghn5wtc8yaf6zue2pk3jlsx9dq4hm7v0ret5cw8naug2ykp6zfs3l9xq0d';
+
+function entry(kind: LedgerEntry['kind'], n: number, over: Partial<LedgerEntry> = {}): LedgerEntry {
+  return {
+    txHash: hash(n), kind, more: 0, fee: 180_000n, feeFromVault: kind !== 'received',
+    inputs: [], outputs: [], left: { lovelace: 0n, tokens: [] }, arrived: { lovelace: 0n, tokens: [] },
+    ...(kind === 'unknown' ? {} : { amount: { lovelace: 0n, tokens: [] }, counterparty: { address: kind === 'moved' ? VAULT : PAYEE, party: kind === 'moved' ? 'vault' as const : 'external' as const } }),
+    ...over,
+  };
+}
+
+const TIP = 1_000_000;
+const history: VaultHistoryEntry[] = [
+  { txHash: hash(4), blockHeight: TIP - 3, blockTime: 1_796_000_400 },
+  { txHash: hash(3), blockHeight: TIP - 100, blockTime: 1_796_000_300 },
+  { txHash: hash(2), blockHeight: TIP - 5000, blockTime: 1_796_000_200 },
+  { txHash: hash(1), blockHeight: TIP - 9000, blockTime: 1_796_000_100 },
+];
+const entries = new Map<string, LedgerEntry>([
+  [hash(1), entry('received', 1, { amount: { lovelace: 1_000_000_000n, tokens: [{ policyId: POLICY, assetNameHex: '474552', quantity: 500n }] } })],
+  [hash(2), entry('sent', 2, { amount: { lovelace: 230_500_000n, tokens: [] } })],
+  [hash(3), entry('moved', 3, { amount: { lovelace: 0n, tokens: [] } })],
+  // hash(4) could not be read on this device.
+]);
+const proposals = new Map<string, HistoryProposal>([[hash(2), { proposalId: 'p', memo: '=HYPERLINK("x")', signed: ['aa', 'bb'], proposer: 'aa' }]]);
+const names = (c: string) => (c === 'aa' ? 'Adam' : 'Bob');
+const ALL: ExportOptions = { memos: true, approvers: true };
+const NONE: ExportOptions = { memos: false, approvers: false };
+
+describe('the ledger export', () => {
+  it('reads settlement from the tip: settled at 15 blocks, final at 2,160', () => {
+    expect(statusOf(TIP - 13, TIP)).toBe('pending');
+    expect(statusOf(TIP - 14, TIP)).toBe('settled');
+    expect(statusOf(TIP - 2159, TIP)).toBe('final');
+    expect(statusOf(null, TIP)).toBe('pending');
+  });
+
+  it('exports what this device read, a provider-only row without amounts, and every row marked, none left out', () => {
+    const rows = exportRows(history, entries, proposals, TIP, NONE, names);
+    expect(rows.map(r => [r.kind, r.status, r.reconciled, r.depth])).toEqual([
+      ['provider_only', 'pending', false, 4],
+      ['moved', 'settled', true, 101],
+      ['sent', 'final', true, 5001],
+      ['received', 'final', true, 9001],
+    ]);
+    expect(rows[2]).toMatchObject({ lovelaceOut: 230_500_000n, feeLovelace: 180_000n, counterparty: PAYEE });
+    expect(rows.some(r => r.memo !== undefined || r.approvers !== undefined)).toBe(false);
+    expect(exportSummary(rows)).toEqual({ total: 4, reconciled: 3, providerOnly: 1, notSettled: 1, rolledBack: 0 });
+    expect(unpricedTokens(rows).map(t => t.assetNameHex)).toEqual(['474552']);
+  });
+
+  it('carries memos, the proposer and who approved only when asked', () => {
+    const rows = exportRows(history, entries, proposals, TIP, ALL, names);
+    expect(rows[2]).toMatchObject({ memo: '=HYPERLINK("x")', proposer: 'Adam', approvers: ['Adam', 'Bob'] });
+  });
+
+  it('writes Gero CSV under the design’s header, one row per asset leg, fiat cells empty and memos never run', () => {
+    const lines = geroCsv(exportRows(history, entries, proposals, TIP, ALL, names), VAULT_ID, ALL).trimEnd().split('\r\n');
+    expect(lines[0]).toBe(GERO_CSV_HEADER.join(','));
+    expect(lines[0]).toBe('id,vault_id,time,block,slot,depth,status,supersedes,type,category,counterparty,label,asset,amount,fee_ada,fiat_at_tx,fiat_ccy,rate_source,rate_time,proposer,approvers,signers,executor,delegate_key,order_id,memo');
+    const cells = (line: string) => line.split(',');
+    // Provider-only: no asset, no amount, marked.
+    expect(cells(lines[1]).slice(5, 9)).toEqual(['4', 'provider_only', '', 'provider_only']);
+    // The send: ADA out, the vault's fee, the proposer and approvers, the memo defused.
+    expect(lines[3]).toContain(`${hash(2)}#0,${VAULT_ID},`);
+    expect(lines[3]).toContain(',sent,payment,' + PAYEE + ',,ADA,-230.500000,0.180000,,,,,Adam,Adam; Bob,,,,,"\'=HYPERLINK(""x"")"');
+    // The deposit: two legs, ADA then the token, the fee on neither (another party paid it).
+    expect(lines[4]).toContain(`${hash(1)}#0,`);
+    expect(lines[4]).toContain(',received,deposit,' + PAYEE + ',,ADA,1000.000000,,');
+    expect(lines[5]).toContain(`${hash(1)}#1,`);
+    expect(lines[5]).toContain(`,${POLICY}.474552,500,,`);
+  });
+
+  it('writes Gero JSON with every amount as a string and no price', () => {
+    const json = JSON.parse(geroJson(exportRows(history, entries, proposals, TIP, NONE, names), { vaultId: VAULT_ID, network: 'preprod', exportedAt: 1_796_100_000_000, tipHeight: TIP }, NONE));
+    expect(json).toMatchObject({ format: 'gero-vault-ledger/v1', tipHeight: TIP, summary: { total: 4, notSettled: 1 } });
+    expect(json.rows[0]).toMatchObject({ status: 'provider_only', reconciled: false, depth: 4 });
+    expect(json.rows[3]).toMatchObject({ kind: 'received', category: 'deposit', lovelaceIn: '1000000000', tokensIn: [{ policyId: POLICY, assetNameHex: '474552', quantity: '500' }], fiat: null });
+  });
+
+  it('writes Koinly’s universal CSV, oldest first, one row per asset, the fee on the first, a move as a cost', () => {
+    const csv = koinlyCsv(exportRows(history, entries, proposals, TIP, NONE, names), NONE, t => (t.assetNameHex === '474552' ? 'GER' : ''));
+    expect(csv.trimEnd().split('\r\n')).toEqual([
+      'Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Net Worth Amount,Net Worth Currency,Label,Description,TxHash',
+      `2026-11-30 00:55:00 UTC,,,1000.000000,ADA,,,,,,,${hash(1)}`,
+      `2026-11-30 00:55:00 UTC,,,500,GER,,,,,,,${hash(1)}`,
+      `2026-11-30 00:56:40 UTC,230.500000,ADA,,,0.180000,ADA,,,,,${hash(2)}`,
+      `2026-11-30 00:58:20 UTC,0.180000,ADA,,,,,,,cost,,${hash(3)}`,
+    ]);
+  });
+
+  it('neutralises formula cells and quotes what needs it', () => {
+    expect(csvCell('+1')).toBe("'+1");
+    expect(csvCell('-230.500000')).toBe('-230.500000');
+    expect(csvCell('-1+1')).toBe("'-1+1");
+    expect(csvCell('a,b')).toBe('"a,b"');
+    expect(csvCell('plain')).toBe('plain');
+    expect(exportFileName(VAULT_ID, 'koinly_csv', Date.UTC(2026, 11, 1))).toBe('gerovault-abababab-koinly-2026-12-01.csv');
+  });
+});

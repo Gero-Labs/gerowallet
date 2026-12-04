@@ -51,6 +51,12 @@ export enum MessageTypes {
   // "Add account" for a recovery-phrase or Google wallet: the xpub of another of
   // its accounts. Only the public key comes back; see chrome/addAccountKeys.ts.
   DERIVE_ACCOUNT_XPUB = 'DERIVE_ACCOUNT_XPUB',
+  /** GeroVault: the wallet's CIP-1854 account public key, from its root key in the background. */
+  GEROVAULT_DERIVE_ACCOUNT_KEY = 'GEROVAULT_DERIVE_ACCOUNT_KEY',
+  /** GeroVault: the wallet's own witness file for a vault spend, signed in the background. */
+  GEROVAULT_SIGN_VAULT_BUNDLE = 'GEROVAULT_SIGN_VAULT_BUNDLE',
+  /** GeroVault: this wallet's DRep key announcement for a vault (GV-93), signed in the background. */
+  GEROVAULT_ANNOUNCE_DREP_KEY = 'GEROVAULT_ANNOUNCE_DREP_KEY',
   // Live support chat: one-time-per-wallet identity handshake. BG asks Nexus for a
   // nonce, CIP-8 signs the challenge subject with the wallet's STAKE key (same
   // machinery as PRODUCE_DEVICE_REGISTER_PROOF), and returns the pseudonymous
@@ -227,6 +233,8 @@ export enum MessageTypes {
   NOTIFY_SET_BROWSER_ENABLED = 'NOTIFY_SET_BROWSER_ENABLED',
   NOTIFY_ENABLE_WALLET = 'NOTIFY_ENABLE_WALLET', // carries auth (password | privateKeyBytes) for the proof
   NOTIFY_DISABLE_WALLET = 'NOTIFY_DISABLE_WALLET',
+  NOTIFY_ENSURE_VAULT_DEVICE = 'NOTIFY_ENSURE_VAULT_DEVICE',
+  NOTIFY_SET_VAULT_FINDABLE = 'NOTIFY_SET_VAULT_FINDABLE',
   NOTIFY_SET_PREFS = 'NOTIFY_SET_PREFS',
   NOTIFY_WALLET_REMOVED = 'NOTIFY_WALLET_REMOVED', // sent BEFORE GeroStore.removeWallet
   FORGET_MIDNIGHT_WALLET_DATA = 'FORGET_MIDNIGHT_WALLET_DATA', // sent BEFORE GeroStore.removeWallet (PRIV-01)

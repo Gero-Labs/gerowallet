@@ -6,13 +6,19 @@
         {{ $t('navigation.governance') }} · {{ $t('navigation.governanceMe') }} ·
         <span class="become-drep__crumb-current">{{ $t('navigation.becomeDRep') }}</span>
       </p>
-      <h1 class="t-display">{{ $t('navigation.becomeDRep') }}</h1>
-      <p class="t-body become-drep__intro">{{ $t('governance.becomeDRepIntro') }}</p>
+      <h1 class="t-display">{{ vaultMode ? $t('gerovault.gov.become.title', { vault: vaultName }) : $t('navigation.becomeDRep') }}</h1>
+      <p class="t-body become-drep__intro">
+        {{ vaultMode ? $t(vaultUpdate ? 'gerovault.gov.become.updateIntro' : 'gerovault.gov.become.intro', { threshold: vaultThreshold, owners: vaultOwners }) : $t('governance.becomeDRepIntro') }}
+      </p>
     </header>
 
     <!-- No DRep key: watch-only wallets never derive one, so there is nothing
          to register and nothing to sign with. -->
-    <ErrorState v-if="!drepCredentialHex" :message="$t('governance.watchWalletReadOnly')" />
+    <!-- Vault mode (GV-93): the vault and its DRep script load first. -->
+    <div v-if="vaultMode && !vaultContext" class="become-drep__checking" data-test="become-drep-vault-loading">
+      <v-skeleton-loader type="article" />
+    </div>
+    <ErrorState v-else-if="!drepCredentialHex" :message="vaultMode ? $t('gerovault.gov.become.noDRep') : $t('governance.watchWalletReadOnly')" />
 
     <div v-else-if="checkingRegistration" class="become-drep__checking">
       <v-skeleton-loader type="article" />
@@ -36,7 +42,7 @@
     />
 
     <!-- Already registered: the retire path -------------------------------- -->
-    <section v-else-if="alreadyRegistered" class="become-drep__registered">
+    <section v-else-if="alreadyRegistered && !vaultUpdate" class="become-drep__registered">
       <div class="glass-panel become-drep__panel">
         <div class="become-drep__panel-head">
           <h2 class="t-heading">{{ $t('governance.drepRegisteredTitle') }}</h2>
@@ -70,8 +76,10 @@
           </GButton>
         </div>
 
+        <!-- The vault retires by a proposal its owners sign: this owner signs it here. -->
+        <VaultGovSignStep v-if="retireTx && vaultMode && vaultGov && vaultContext" :gov="vaultGov" :context="vaultContext" />
         <TransactionAuthSection
-          v-if="retireTx"
+          v-if="retireTx && !vaultMode"
           :wallet-type="loggedWallet && loggedWallet.type"
           :is-prf-wallet="isPrfWallet"
           :is-signed="isSubmit"
@@ -208,7 +216,9 @@
                     <v-icon start size="16">mdi-wallet-outline</v-icon>
                     <!-- The label carries the disabled reason, so the button is
                          never inert without saying why. -->
-                    {{ usingOwnAddress ? $t('governance.drepUsingThisWallet') : $t('governance.drepUseThisWallet') }}
+                    {{ vaultMode
+                      ? (usingOwnAddress ? $t('gerovault.gov.become.usingVault') : $t('gerovault.gov.become.useVault'))
+                      : (usingOwnAddress ? $t('governance.drepUsingThisWallet') : $t('governance.drepUseThisWallet')) }}
                   </GButton>
                 </div>
 
@@ -415,7 +425,7 @@
                       <dt class="t-body-sm">{{ $t('governance.drepDepositTitle') }}</dt>
                       <dd class="t-body-sm g-num">{{ depositDisplay }}</dd>
                     </div>
-                    <div class="become-drep__summary-row">
+                    <div v-if="!vaultMode" class="become-drep__summary-row">
                       <dt class="t-body-sm">{{ $t('governance.txFee') }}</dt>
                       <dd class="t-body-sm g-num">{{ feeDisplay }}</dd>
                     </div>
@@ -434,9 +444,11 @@
                     </div>
                   </dl>
 
-                  <p class="t-caption">{{ $t('governance.drepSigningHint') }}</p>
+                  <p class="t-caption">{{ vaultMode ? $t('gerovault.gov.become.signHint', { threshold: vaultThreshold, owners: vaultOwners }) : $t('governance.drepSigningHint') }}</p>
 
+                  <VaultGovSignStep v-if="vaultMode && vaultGov && vaultContext" :gov="vaultGov" :context="vaultContext" />
                   <TransactionAuthSection
+                    v-else
                     :wallet-type="loggedWallet && loggedWallet.type"
                     :is-prf-wallet="isPrfWallet"
                     :is-signed="isSubmit"
@@ -541,6 +553,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 
@@ -575,6 +588,12 @@ import {
   type Cip119Verification,
 } from '@/shared/utils/cip119';
 import { anchorIdentity, isRegisteredDRep, signedFeeLovelace } from '@/modules/governance/views/becomeDRep.state';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
+import { useVaultGovProposal } from '@/modules/gerovault/governance/useVaultGovProposal';
+import { drepDepositOf, vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
+import { koiosDRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
+import VaultGovSignStep from '@/modules/gerovault/governance/VaultGovSignStep.vue';
 
 import CustomStepper from '@/shared/components/CustomStepper.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -596,13 +615,37 @@ const GOV_TOOLS_DOCS = 'https://docs.gov.tools';
 
 const loggedWallet = computed(() => walletStore.loggedWallet);
 
+// ---------------------------------------------------------------------------
+// Vault mode (`?vault=<vaultId>`, GV-93; `&update=1` for a new profile)
+// ---------------------------------------------------------------------------
+
+/**
+ * The same profile, hosting and verification steps, with a GeroVault vault as the DRep: the
+ * credential is the vault's DRep script (every owner's DRep key, `vaultSpendContext`), and the last
+ * step builds the certificate as a vault proposal that this owner signs here and the others sign on
+ * their devices (`useVaultGovProposal`). Nothing is built by Nexus or signed with this wallet's own
+ * DRep key. Only with the GeroVault flag on, and only for a vault this wallet holds.
+ */
+const route = useRoute();
+const vaultQuery = route.query['vault'];
+const vaultMode = typeof vaultQuery === 'string' && /^[0-9a-f]{64}$/.test(vaultQuery) && featureFlagsStore.isVaultsEnabled();
+const vaultUpdate = vaultMode && route.query['update'] === '1';
+const vaultSpend = vaultMode ? useVaultSpend(ref(vaultQuery as string)) : null;
+const vaultGov = vaultSpend ? useVaultGovProposal(vaultSpend) : null;
+const vaultContext = computed(() => (vaultSpend?.load.value.status === 'ready' ? vaultSpend.load.value.context : null));
+const vaultName = computed(() => (vaultSpend?.load.value.status === 'ready' ? vaultSpend.load.value.record.name ?? '' : ''));
+const vaultThreshold = computed(() => vaultContext.value?.threshold ?? 0);
+const vaultOwners = computed(() => vaultContext.value?.owners.length ?? 0);
+/** The deposit the vault's registration paid, from the chain's record: what retiring refunds. */
+const vaultRefund = ref<bigint | null>(null);
+
 /**
  * The wallet's own DRep credential. `drep129[0].cred` is the 28-byte key hash
  * as 56 hex chars, which is exactly what the Nexus builder wants. Watch wallets
  * derive no DRep keys at all, so this is empty for them and the flow refuses.
  */
-const drepCredentialHex = computed(() => walletStore.keys?.drep129?.[0]?.cred ?? '');
-const drepIdDisplay = computed(() => walletStore.keys?.drep129?.[0]?.address ?? '');
+const drepCredentialHex = computed(() => (vaultMode ? vaultContext.value?.drep?.hash ?? '' : walletStore.keys?.drep129?.[0]?.cred ?? ''));
+const drepIdDisplay = computed(() => (vaultMode ? vaultContext.value?.drep?.drepId ?? '' : walletStore.keys?.drep129?.[0]?.address ?? ''));
 
 // ---------------------------------------------------------------------------
 // Deposit
@@ -615,7 +658,10 @@ const drepIdDisplay = computed(() => walletStore.keys?.drep129?.[0]?.address ?? 
  * to be locked before they get there.
  */
 const depositLovelace = computed(() => toLovelace(networkStore.epochParams?.dRepDeposit));
-const depositDisplay = computed(() => toCurrency(depositLovelace.value.toString()));
+// A registered vault shows what retiring refunds: the deposit its registration paid (the chain's record).
+const depositDisplay = computed(() =>
+  toCurrency((vaultMode && alreadyRegistered.value && vaultRefund.value !== null ? vaultRefund.value : depositLovelace.value).toString())
+);
 
 // ---------------------------------------------------------------------------
 // Step 1: the CIP-119 profile
@@ -687,7 +733,8 @@ const paymentInput = ref('');
  * Empty until the keys are loaded, which hides the shortcut rather than offering
  * one that would fill in nothing.
  */
-const ownAddress = computed(() => walletStore.keys?.payment?.[0]?.address ?? '');
+// In vault mode the vault's own address: support for the vault's DRep goes to the vault.
+const ownAddress = computed(() => (vaultMode ? vaultContext.value?.baseAddress ?? '' : walletStore.keys?.payment?.[0]?.address ?? ''));
 
 const usingOwnAddress = computed(() => !!ownAddress.value && paymentInput.value.trim() === ownAddress.value);
 
@@ -964,7 +1011,7 @@ const submitted = ref(false);
  */
 const builtFor = ref('');
 const currentAnchor = computed(() => anchorIdentity(anchorUrl.value, anchor.value.hash));
-const buildIsStale = computed(() => !txData.value || builtFor.value !== currentAnchor.value);
+const buildIsStale = computed(() => !(vaultMode ? !!vaultGov?.prepared.value : !!txData.value) || builtFor.value !== currentAnchor.value);
 
 // Four decimals, not the formatter's default two: a network fee is fractional
 // ADA and rounding it to cents hides most of it.
@@ -1008,7 +1055,30 @@ async function buildTx(overrides: Partial<BuildDRepRegistrationTxRequest>): Prom
   }
 }
 
+/** Vault mode: the registration (or the new profile) as a vault proposal, reviewed in place. */
+async function buildVaultCertificate(): Promise<void> {
+  if (!vaultGov) return;
+  const target = currentAnchor.value;
+  builtFor.value = '';
+  building.value = true;
+  buildError.value = '';
+  const docAnchor = { url: anchorUrl.value.trim(), dataHash: anchor.value.hash };
+  const ok = await vaultGov.prepare(
+    vaultUpdate
+      ? { kind: 'drep_update', anchor: docAnchor }
+      : { kind: 'drep_register', depositLovelace: drepDepositOf(networkStore.epochParams), anchor: docAnchor },
+    t(vaultUpdate ? 'gerovault.drep.memo.update' : 'gerovault.drep.memo.register'),
+  );
+  building.value = false;
+  if (ok) builtFor.value = target;
+  else buildError.value = vaultGov.error.value ?? t('errors.buildTransactionFailed');
+}
+
 async function buildRegistration(): Promise<void> {
+  if (vaultMode) {
+    await buildVaultCertificate();
+    return;
+  }
   // Snapshot the anchor being built BEFORE the await, and record it only on
   // success, so a failed or superseded build never marks itself current.
   const target = currentAnchor.value;
@@ -1022,6 +1092,18 @@ async function buildRegistration(): Promise<void> {
 }
 
 async function startRetire(): Promise<void> {
+  if (vaultMode) {
+    if (!vaultGov) return;
+    building.value = true;
+    const ok = await vaultGov.prepare(
+      { kind: 'drep_retire', depositLovelace: vaultRefund.value ?? drepDepositOf(networkStore.epochParams) },
+      t('gerovault.drep.memo.retire'),
+    );
+    building.value = false;
+    retireTx.value = ok;
+    if (!ok && vaultGov.error.value) snackbar.setError(vaultGov.error.value);
+    return;
+  }
   // The builder emits UnregDRepCert and folds the deposit refund in as a
   // negative implicit deposit, so no anchor and no amount are sent.
   signingOptions.successMessageKey = 'governance.drepRetireTxSubmitted';
@@ -1078,8 +1160,16 @@ async function sign(): Promise<void> {
 watch(currentAnchor, () => {
   if (furthestStep.value > 2 && currentStep.value < 3) furthestStep.value = 2;
   txData.value = undefined;
+  vaultGov?.reset();
   builtFor.value = '';
 });
+
+// Vault mode: once proposed, the proposal's own page shows its signers and how to share it.
+if (vaultGov) {
+  watch(() => vaultGov.phase.value, phase => {
+    if (phase === 'proposed') void vaultGov.openProposal();
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Registration state: on-chain lookup plus the pending-tx scan
@@ -1100,7 +1190,7 @@ const DREP_REGISTRATION_CERTS = [
  * checked, because an unrelated pending send must not hide this state.
  */
 const registrationPending = computed(() =>
-  (walletStore.transactions ?? []).some(
+  !vaultMode && (walletStore.transactions ?? []).some(
     (tx) =>
       tx.pending &&
       isCardanoTx(tx) &&
@@ -1121,6 +1211,24 @@ async function loadRegistration(): Promise<void> {
   checkingRegistration.value = true;
   registrationLookupFailed.value = false;
   const wallet = loggedWallet.value;
+  if (vaultMode) {
+    // The chain's record of the vault's DRep (Koios), as the vault's Governance tab reads it.
+    if (!wallet || !drepIdDisplay.value) {
+      checkingRegistration.value = false;
+      return;
+    }
+    try {
+      const status = vaultDRepStatusOf(await koiosDRepSource(wallet.network)(drepIdDisplay.value));
+      alreadyRegistered.value = status.registered;
+      vaultRefund.value = status.depositLovelace;
+    } catch (error) {
+      debugLog('BecomeDRep: vault DRep lookup failed', error);
+      registrationLookupFailed.value = true;
+    } finally {
+      checkingRegistration.value = false;
+    }
+    return;
+  }
   if (!wallet || !drepIdDisplay.value) {
     checkingRegistration.value = false;
     return;
@@ -1142,6 +1250,8 @@ async function loadRegistration(): Promise<void> {
 }
 
 onMounted(loadRegistration);
+// Vault mode: the vault's DRep id is known once the vault has loaded.
+watch(vaultContext, context => { if (context) void loadRegistration(); });
 </script>
 
 <style scoped lang="scss">

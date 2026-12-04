@@ -12,7 +12,7 @@ import { deferred, dialogControls } from '@test/helpers/dialogControls';
 const mocks = vi.hoisted(() => ({
   validate: vi.fn(), send: vi.fn(), approve: vi.fn(), reject: vi.fn(),
   buildSignature: vi.fn(), fromBytes: vi.fn(), ready: vi.fn(),
-  ledgerSignData: vi.fn(), knownAddresses: vi.fn(), ledgerError: vi.fn(),
+  ledgerSignData: vi.fn(), knownAddresses: vi.fn(), ledgerError: vi.fn(), ledgerText: vi.fn(),
 }));
 vi.mock('@/services/cip45/signingAuthorization', () => ({ validateCip45Signing: mocks.validate }));
 // bitcoinjs-lib is externalized to Node by Vitest and checks buffers against Node's
@@ -50,6 +50,7 @@ vi.mock('@/shared/utils/converter', () => ({ buildSignatureAndCoseKey: mocks.bui
 vi.mock('@cardano-sdk/crypto', async original => ({ ...(await original<object>()), Bip32PrivateKey: { fromBytes: mocks.fromBytes } }));
 vi.mock('@/shared/utils/ledger', () => ({ default: {
   signData: mocks.ledgerSignData, createKnownAddressesFromKeys: mocks.knownAddresses, ledgerErrorHandling: mocks.ledgerError,
+  ledgerSignErrorText: mocks.ledgerText,
 } }));
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: vi.fn() }));
 vi.mock('@/shared/utils/keystone', () => ({ createKeystoneDataSignRequest: vi.fn(), createKeystoneSignRequest: vi.fn(), parseDataSignature: vi.fn(), parseSignature: vi.fn() }));
@@ -291,6 +292,26 @@ describe('dApp sign-data with a Ledger', () => {
     expect(mocks.ledgerError).toHaveBeenCalledWith(refusal);
     expect(mocks.approve).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  // Issue 1432: the SDK wraps the device's rejection ("Ledger transport failed due to …"), and the
+  // panel showed that text inline under the approval. It now shows the device's status in the
+  // user's language (ledger.ledgerSignErrorText, mapped in ledger.usb.spec.ts), and the Ledger
+  // fallback is a translation key, not English.
+  it('shows the Ledger rejection inline in the user’s language, not the SDK’s wrapped message', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const wrapped = new Error('Ledger transport failed due to\n DeviceStatusError: Action rejected by user on device.');
+    mocks.ledgerSignData.mockRejectedValue(wrapped);
+    mocks.ledgerText.mockReset().mockReturnValue('wallet.ledgerTransactionRejected');
+    const wrapper = render();
+    await button(wrapper, 'sign').trigger('click');
+    await flushPromises();
+
+    expect(mocks.ledgerText).toHaveBeenCalledOnce();
+    expect(mocks.ledgerText.mock.calls[0][0]).toBe(wrapped);
+    expect(wrapper.text()).toContain('wallet.ledgerTransactionRejected');
+    expect(wrapper.text()).not.toContain('Ledger transport failed');
+    expect(mocks.approve).not.toHaveBeenCalled();
   });
 
   it('never publishes a device signature once the request is cancelled', async () => {

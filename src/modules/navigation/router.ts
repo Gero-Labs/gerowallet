@@ -39,6 +39,7 @@ const BlogPost = lazyPage(() => import('@/modules/blog/BlogPost.vue'));
 const Card = lazyPage(() => import('@/modules/wallet/GeroCard.vue'));
 const PassKeyAuth = () => import('@/modules/authentication/views/PassKeyAuth.vue');
 const LedgerBleSign = () => import('@/modules/authentication/views/LedgerBleSign.vue');
+const TxFlowWindow = () => import('@/modules/transactions/views/TxFlowWindow.vue');
 const GoMining = lazyPage(() => import('@/modules/gomining/GoMining.vue'));
 const BabylonStaking = lazyPage(() => import('@/modules/babylon/BabylonStaking.vue'));
 const Ordinals = lazyPage(() => import('@/modules/ordinals/Ordinals.vue'));
@@ -53,10 +54,28 @@ const RealFi = lazyPage(() => import('@/modules/realfi/RealFi.vue'));
 const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
+const GerovaultOverview = lazyPage(() => import('@/modules/gerovault/views/GerovaultOverview.vue'));
+const GerovaultCreate = lazyPage(() => import('@/modules/gerovault/views/GerovaultCreatePage.vue'));
+const GerovaultVault = lazyPage(() => import('@/modules/gerovault/views/GerovaultVault.vue'));
+const GerovaultTabPanel = lazyPage(() => import('@/modules/gerovault/views/GerovaultTabPanel.vue'));
+const GerovaultSpend = lazyPage(() => import('@/modules/gerovault/views/GerovaultSpend.vue'));
+const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/views/GerovaultImportSignatures.vue'));
 
 import WalletStore from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
+import {
+  GEROVAULT_CREATE_ROUTE,
+  GEROVAULT_IMPORT_SIGNATURES_ROUTE,
+  GEROVAULT_OVERVIEW_ROUTE,
+  GEROVAULT_PROPOSAL_ROUTE,
+  GEROVAULT_ROUTE_NAMES,
+  GEROVAULT_SPEND_ROUTE,
+  GEROVAULT_TAB_ROUTES,
+  GEROVAULT_TABS,
+  GEROVAULT_VAULT_ROUTE,
+  GEROVAULT_VOTE_ROUTE,
+} from '@/modules/gerovault/gerovaultRoutes';
 
 const routes: RouteRecordRaw[] = [
   {
@@ -226,6 +245,46 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // GeroVault (multisig vaults). Every route under /vaults is gated by the
+  // isVaultsEnabled flag and a Cardano wallet (the guards below), so with the flag
+  // off none is reachable. One parent without a component of its own, so the
+  // drawer's Vaults item stays active on every vault screen.
+  {
+    path: '/vaults',
+    meta: {
+      layout: ContentLayout,
+      requiresAuth: true,
+    },
+    children: [
+      { path: '', name: GEROVAULT_OVERVIEW_ROUTE, component: GerovaultOverview },
+      { path: 'create', name: GEROVAULT_CREATE_ROUTE, component: GerovaultCreate },
+      {
+        // The vault screen; its tabs are child routes rendered inside it.
+        path: ':vaultId',
+        component: GerovaultVault,
+        children: [
+          {
+            path: '',
+            name: GEROVAULT_VAULT_ROUTE,
+            redirect: (to: RouteLocationNormalized) => ({ name: GEROVAULT_TAB_ROUTES.home, params: to.params }),
+          },
+          ...GEROVAULT_TABS.map(tab => ({ path: tab, name: GEROVAULT_TAB_ROUTES[tab], component: GerovaultTabPanel })),
+          // One proposal: the Proposals tab with its dialog open (a deep link, a notification).
+          { path: 'proposal/:proposalId', name: GEROVAULT_PROPOSAL_ROUTE, component: GerovaultTabPanel },
+        ],
+      },
+      // Spend and import-signatures are pages of their own, outside the vault's tabs.
+      { path: ':vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: GerovaultSpend },
+      // One governance action, voted on by the vault as its DRep: the action page with the vault's vote card.
+      {
+        path: ':vaultId/vote/:txHash/:index',
+        name: GEROVAULT_VOTE_ROUTE,
+        component: GovernanceActionDetail,
+        props: (to: RouteLocationNormalized) => ({ vaultId: String(to.params['vaultId'] ?? '') }),
+      },
+      { path: ':vaultId/import-signatures', name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, component: GerovaultImportSignatures },
+    ],
+  },
   {
     path: '/media-player',
     name: 'mediaPlayer',
@@ -393,6 +452,17 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    // Popup window with a transaction's flow diagram, opened from the side
+    // panel's transaction sheet (too narrow for the diagram).
+    path: '/tx-flow/:id',
+    name: 'tx-flow',
+    component: TxFlowWindow,
+    meta: {
+      layout: BlankLayout,
+      requiresAuth: true,
+    },
+  },
+  {
     path: '/gomining',
     name: 'gomining',
     component: GoMining,
@@ -463,7 +533,7 @@ const router = createRouter({
  * Check if a route is under maintenance
  * This matches the underMaintenance logic from NavigationDrawer
  */
-function isRouteUnderMaintenance(routeName: string | null | undefined): boolean {
+export function isRouteUnderMaintenance(routeName: string | null | undefined): boolean {
   if (!routeName) return false;
 
   // Route-specific maintenance checks
@@ -503,6 +573,23 @@ function isRouteUnderMaintenance(routeName: string | null | undefined): boolean 
     case 'copilotFeed':
       // Gero Copilot feed gated by the master feature flag (ships dark)
       return !featureFlagsStore.isCopilotEnabled();
+
+    // GeroVault ships dark: every one of its routes follows the one flag.
+    case GEROVAULT_OVERVIEW_ROUTE:
+    case GEROVAULT_CREATE_ROUTE:
+    case GEROVAULT_VAULT_ROUTE:
+    case GEROVAULT_TAB_ROUTES.home:
+    case GEROVAULT_TAB_ROUTES.assets:
+    case GEROVAULT_TAB_ROUTES.proposals:
+    case GEROVAULT_TAB_ROUTES.staking:
+    case GEROVAULT_TAB_ROUTES.governance:
+    case GEROVAULT_TAB_ROUTES.policy:
+    case GEROVAULT_TAB_ROUTES.history:
+    case GEROVAULT_TAB_ROUTES.settings:
+    case GEROVAULT_SPEND_ROUTE:
+    case GEROVAULT_IMPORT_SIGNATURES_ROUTE:
+    case GEROVAULT_PROPOSAL_ROUTE:
+      return !featureFlagsStore.isVaultsEnabled();
 
     // Add other routes that can be under maintenance here
     // case 'someOtherRoute':
@@ -613,6 +700,9 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       proofServer: (c) => c === Blockchain.MIDNIGHT,
       // Midnight P2P swap: a Midnight wallet on a network of MIDNIGHT_SWAP_NETWORKS (build time).
       midnightSwap: (c, n) => c === Blockchain.MIDNIGHT && isMidnightSwapNetwork(n),
+      // GeroVault: a Cardano wallet AND the live flag, read here too so a cold refresh
+      // before the flags load cannot open a vault route. Matches the drawer item.
+      ...Object.fromEntries(GEROVAULT_ROUTE_NAMES.map(name => [name, (c: string) => c === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled()])),
     };
     const guard = routeNetworkGuards[String(to.name)];
     if (guard && !guard(chain, network)) {

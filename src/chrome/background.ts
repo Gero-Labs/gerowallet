@@ -73,7 +73,15 @@ import { installLocaleFor } from '@/chrome/installLocale';
 import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
-import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert } from '@/services/notify/notifyBackground';
+import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport } from '@/services/notify/notifyBackground';
+import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
+import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
+import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
+import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
+import { createVaultProposalBackground } from '@/services/vaultProposals/vaultProposalBackground';
+import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks';
+import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
+import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -85,7 +93,7 @@ import { marketPrepareHandler, type MarketHandlerDeps } from '@/chrome/nftMarket
 import { rememberVerifiedListing, watchListingsHandler, type ListingWatchDeps } from '@/chrome/nftMarket/listingWatch';
 import { fetchListingUtxoProven } from '@/chrome/nftMarket/listingChainUtxo';
 import { nftMarketApi } from '@/api/nft-market-api';
-import NetworkStore from '@/stores/networkStore';
+import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
@@ -109,6 +117,10 @@ import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/u
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
+import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
+import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
+import { vaultStore } from '@/db/vaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 // Static, deliberately. The background is bundled as ONE iife
 // (vite.config.background.mts: format 'iife', manualChunks undefined), so a
@@ -853,7 +865,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
       walletConnectService.pingAll().catch(() => {});
     }).catch(() => {});
   } else {
-    onNotifyAlarm(alarm.name); // notify-reassert (daily) and notify-retry (after a long Retry-After)
+    // notify-reassert (daily) and notify-retry (after a long Retry-After). The same beat sends again
+    // whatever a vault's device binding exchange still owes (services/vaultInvites).
+    if (onNotifyAlarm(alarm.name)) {
+      void vaultInviteHooks.resume().catch(() => undefined);
+      // And every vault room is joined and read again (services/vaultProposals).
+      void vaultProposalHooks.resume().catch(() => undefined);
+    }
   }
 });
 
@@ -2130,25 +2148,8 @@ app.add(METHOD.submitTx, async (request, sendResponse) => {
     }
 
     if (txIdResponse) {
-      const txDeserialized: Cardano.Tx = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(txCbor));
-      const pendingTx = {
-        id: txIdResponse, // Required for a database key path
-        tx_hash: txIdResponse,
-        block_hash: '',
-        block_height: 0,
-        epoch_no: 0,
-        absolute_slot: 0,
-        tx_timestamp: Math.floor(Date.now() / 1000),
-        tx_size: 0,
-        cbor: txCbor,
-        pending: true,
-        utxo: null, // No UTXO data for submitted transactions
-        ...txDeserialized, // Spreads body, witness, auxiliaryData, isValid, etc.
-      };
-      const currentWallet = walletManager.getWallet();
-      if (currentWallet) {
-        await currentWallet.setAccountTransactions([pendingTx])
-      }
+      // A pending row only for the wallet's own transaction: a dApp may submit anyone's.
+      await walletManager.getWallet()?.recordSubmittedTx(txIdResponse, txCbor);
     }
     sendResponse({
       id: request.id,
@@ -3058,6 +3059,103 @@ app.addToOptions(MessageTypes.DERIVE_ACCOUNT_XPUB, async (request, sendResponse)
   return true;
 });
 
+// GeroVault: the wallet's CIP-1854 account public key (m/1854'/1815'/0'), for the create flow and
+// the recovery package, with the same dependencies as DERIVE_ACCOUNT_XPUB; and the wallet's own
+// witness file for a vault spend, signed here so no page holds the root key (gerovaultHandlers.ts).
+// Never log request.data (spending password). Only a public key or a witness file leaves.
+app.addToOptions(MessageTypes.GEROVAULT_DERIVE_ACCOUNT_KEY, gerovaultDeriveAccountKeyHandler(async () => {
+  const { getAllWallets } = await import('@/db/gero-db');
+  const { decryptPrivateKey } = await import('@/shared/utils/crypto');
+  return {
+    getWallets: getAllWallets,
+    sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
+    decryptRootKey: decryptPrivateKey,
+    // A wrong password counts toward the wallet's unlock back-off, and a wait refuses (review P1).
+    throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
+  };
+}));
+
+// The same dependencies sign a proposal that came through a vault room (services/vaultProposals).
+const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
+  const { decryptPrivateKey } = await import('@/shared/utils/crypto');
+  const walletBg = walletManager.getWallet();
+  return {
+    wallet: () => walletBg ?? null,
+    verifyPassword: (password) => walletBg.verifySpendingPassword(password),
+    decryptRootKey: decryptPrivateKey,
+    getVault: (walletId, vaultId) => vaultStore.get(walletId, vaultId),
+    acceptedVaults: (walletId, network) => vaultStore.list(walletId, { status: 'accepted', network }),
+    // The stored tip carries no network: a slot that is not this network's now (another
+    // network's tip, or a long stale one) reads as no tip, and the sheet then refuses.
+    currentSlot: (network) => {
+      const tip = NetworkStore.state.tip;
+      return tip && !isBitcoinTip(tip) ? slotOnNetwork(network, Number(tip.slot), Date.now()) : null;
+    },
+  };
+};
+app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
+
+// GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
+// key's attestation, from the same key material as invitations. Never log request.data.
+app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRepKeyHandler(async () => {
+  const { getAllWallets } = await import('@/db/gero-db');
+  const { decryptPrivateKey } = await import('@/shared/utils/crypto');
+  return {
+    getVault: (walletId, vaultId) => vaultStore.get(walletId, vaultId),
+    openKey: (walletId, auth, index) => openVaultKey(walletId, auth, index, {
+      getWallets: getAllWallets,
+      sessionRootKey: (id) => mpcSessionCache.get(id),
+      decryptRootKey: decryptPrivateKey,
+      // A wrong password counts toward the wallet's unlock back-off, and a wait refuses.
+      throttle: (id, attempt, outcome) => withUnlockThrottle(id, attempt, outcome),
+    }),
+    storeDRepKey: (walletId, vaultId, announcement) => vaultStore.update(walletId, vaultId, { drepKey: announcement }),
+  };
+}));
+
+// GeroVault cosigner invitations (services/vaultInvites): the device invite key, gero-sync's
+// invitation routes, and this wallet's vault key behind its credential, all in the worker. Pages
+// get views without secrets. Never log request.data (spending password, PassKey root key bytes).
+const vaultInvites = createVaultInviteBackground({
+  transport: vaultInviteTransport,
+  keys: async () => {
+    const { getAllWallets } = await import('@/db/gero-db');
+    const { decryptPrivateKey } = await import('@/shared/utils/crypto');
+    return {
+      getWallets: getAllWallets,
+      sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
+      decryptRootKey: decryptPrivateKey,
+      throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
+    };
+  },
+  publishDevice: () => { void notifyReassert('settings'); },
+  ensureDevice: async () => (await notifyActions.ensureVaultDevice()) === 'ready',
+  log: (message) => debugLog('🔐', message),
+});
+for (const method of VAULT_INVITE_MESSAGES) app.addToOptions(method, vaultInviteHandler(method, vaultInvites));
+// A worker restart must not lose a setup state or a binding that was still to be sent.
+void vaultInviteHooks.resume().catch(() => undefined);
+
+// GeroVault proposals (services/vaultProposals): this device's side of every vault room on
+// gero-sync. Frames are checked and opened here with the device's own keys; pages get views
+// without a room token or a content key. Never log request.data (spending password).
+const vaultProposals = createVaultProposalBackground({
+  transport: vaultInviteTransport,
+  kv: privateInviteKv,
+  inviteRecords,
+  walletIds: async () => {
+    const { getAllWallets } = await import('@/db/gero-db');
+    return (Object.values((await getAllWallets()) ?? {}) as { id?: unknown }[]).map(wallet => wallet.id).filter((id): id is number => typeof id === 'number');
+  },
+  vaults: vaultStore,
+  manifestVerified: async (walletId, vaultId) => (await vaultInvites()).fundingVerifiedFor({ walletId, vaultId }),
+  signBundle: async (input) => signVaultBundleFlow(input, await vaultSignDeps()),
+  log: (message) => debugLog('🔐', message),
+});
+for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
+// A worker start joins and reads every vault room, and sends what a proposal still owes.
+void vaultProposalHooks.resume().catch(() => undefined);
+
 app.addToOptions(MessageTypes.REFRESH_LOGGED_WALLET_SECRET, async (request, sendResponse) => {
   try {
     // After a spending-password change the DB ciphertext is rotated, but the
@@ -3405,6 +3503,33 @@ app.addToOptions(MessageTypes.NOTIFY_DISABLE_WALLET, async (request, sendRespons
     if (refuseSettingsWhileLocked(request, sendResponse)) return;
     await notifyActions.disableWallet(Number(request.data?.walletId));
     sendResponse(crossDeviceReply(request.id, { success: true, state: await getNotifyState() }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+// GeroVault invitations, apart from browser alerts: the device's invite key on gero-sync, and the
+// logged wallet in its directory (the link carries a wallet proof, signed under the same auth).
+app.addToOptions(MessageTypes.NOTIFY_ENSURE_VAULT_DEVICE, async (request, sendResponse) => {
+  try {
+    await booted();
+    const result = await notifyActions.ensureVaultDevice();
+    sendResponse(crossDeviceReply(request.id, { success: true, result, state: await getNotifyState() }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+app.addToOptions(MessageTypes.NOTIFY_SET_VAULT_FINDABLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    if (refuseSettingsWhileLocked(request, sendResponse)) return;
+    const password = typeof request.data?.password === 'string' ? request.data.password : undefined;
+    const pkBytes = request.data?.privateKeyBytes;
+    const privateKeyBytes = Array.isArray(pkBytes) ? Uint8Array.from(pkBytes) : undefined;
+    const auth = password !== undefined || privateKeyBytes ? { password, privateKeyBytes } : undefined;
+    const result = await notifyActions.setVaultFindable(request.data?.on === true, auth);
+    sendResponse(crossDeviceReply(request.id, { success: true, result, state: await getNotifyState() }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }

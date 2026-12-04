@@ -1,7 +1,7 @@
 {
   "name": "gero-wallet",
   "displayName": "Gero Dashboard",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "private": true,
   "license": "Apache-2.0",
   "description": "A Multi-chain Light Wallet Merging Web2 and Web3",
@@ -30,12 +30,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "typecheck": "vue-tsc --noEmit",
+    "typecheck": "cross-env NODE_OPTIONS=--max-old-space-size=6144 vue-tsc --noEmit",
     "typecheck:ts": "tsc --noEmit",
     "design:contrast": "node scripts/design/contrast.mjs",
     "design:audit": "node scripts/design/audit.mjs",
     "design:check": "node scripts/design/audit.mjs && node scripts/design/contrast.mjs",
-    "typecheck:vue": "vue-tsc --noEmit",
+    "typecheck:vue": "cross-env NODE_OPTIONS=--max-old-space-size=6144 vue-tsc --noEmit",
     "prepare": "simple-git-hooks"
   },
   "dependencies": {
@@ -146,7 +146,7 @@
     "@babel/core": "^7.29.13",
     "@babel/eslint-parser": "^7.29.13",
     "@babel/preset-env": "^7.29.14",
-    "@ffflorian/jszip-cli": "^3.16.6",
+    "@ffflorian/jszip-cli": "^3.18.4",
     "@intlify/message-compiler": "11.4.18",
     "@rollup/plugin-commonjs": "28.0.9",
     "@trezor/connect-core": "^10.0.1",
@@ -215,6 +215,7 @@
       "sortablejs": "1.15.7"
     },
     "bitcoinjs-lib": "6.1.10",
+    "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.5",
     "@stellar/stellar-sdk": {
       "axios": "$axios"
     },
