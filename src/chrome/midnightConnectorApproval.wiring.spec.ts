@@ -240,11 +240,13 @@ describe('DApp proofs can use the browser prover', () => {
   };
 
   it('a refused origin loses its staged browser jobs as well as its uploads', () => {
-    const body = fn('requireMidnightProvingOrigin');
-    expect(body).toContain('midnightProvingUploads?.dropOrigin(origin);');
-    expect(body).toContain('void deleteDappJobsForOrigin(origin).catch(() => undefined);');
+    // Through the one release helper (midnightProvingAccess.wiring.spec.ts pins what it drops).
+    expect(fn('requireMidnightProvingOrigin')).toContain('if (origin) releaseMidnightProvingOrigin(origin);');
+    const release = fn('releaseMidnightProvingOrigin');
+    expect(release).toContain('midnightProvingUploads?.dropOrigin(origin);');
+    expect(release).toContain('void deleteDappJobsForOrigin(origin).catch(() => undefined);');
     // Jobs queued for the browser prover (their bytes held in worker memory) are dropped as well.
-    expect(body).toContain('dropDappJobsForOrigin(origin);');
+    expect(release).toContain('dropDappJobsForOrigin(origin);');
   });
 
   it('the getProvingProvider preflight is offered the browser', () => {
@@ -267,7 +269,8 @@ describe('DApp proofs can use the browser prover', () => {
   });
 
   it('a browser failure is reported to site activity as a proof failure', () => {
-    expect(fn('handleMidnightDappProving')).toContain("reason: error instanceof mod.DappProvingFailedError ? 'proof-server' : 'other',");
+    // dappProvingFailureReason: 'proof-server' for a proving failure, 'other' for a dropped site's job (midnightDappProving.spec.ts).
+    expect(fn('handleMidnightDappProving')).toContain('reason: mod.dappProvingFailureReason(error),');
   });
 
   it('the panel prompt for a browser failure names the failure, never an empty URL', () => {
