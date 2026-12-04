@@ -335,6 +335,11 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
   return n === 'mainnet' || n === 'preprod' || n === 'preview' ? n : null;
 }
 
+/** The device refused, timed out or went away while the vault key signed (a Ledger). */
+function isDeviceFailure(error: unknown): error is LedgerVaultError | OwnAccountKeyError {
+  return error instanceof LedgerVaultError || error instanceof OwnAccountKeyError;
+}
+
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
   if (error instanceof InviteServiceError || error instanceof LedgerVaultError) throw error;
   if (error instanceof OwnAccountKeyError) {
@@ -794,7 +799,12 @@ export function createInviteService(deps: InviteServiceDeps) {
       return fail('NOT_SUPPORTED');
     }
     remember(s.setupId, material);
-    const next = await serial(async () => advanceRelay((await records.setup(s.setupId)) ?? s));
+    let next: StoredSetup;
+    try {
+      next = await serial(async () => advanceRelay((await records.setup(s.setupId)) ?? s, 'throw'));
+    } catch (error) {
+      return apiFailure(error);
+    }
     return { setup: setupView(next), accountKey: material.accountKey };
   }
 
@@ -1236,7 +1246,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         for (const l of next.links.filter(x => x.state === 'open')) await api.deleteLink(s.setupId, l.joinTokenHash).catch(() => undefined);
         next = { ...next, links: next.links.map(l => (l.state === 'open' ? { ...l, state: 'withdrawn' as const } : l)) };
         await records.putSetup(next);
-        next = await advanceRelay(next);
+        // Saving is a click: a Ledger is asked here. Declined, the vault screen offers it again.
+        next = await advanceRelay(next, true);
       } else if (s.registered && s.state === 'open') {
         await api.deleteSetup(s.setupId).catch(() => undefined);
       }
@@ -1880,16 +1891,30 @@ export function createInviteService(deps: InviteServiceDeps) {
    * Moves a setup's binding exchange forward as far as it goes now: this device's own binding and
    * the manifest (needs the vault key open), the final manifest once every cosigner's binding is
    * in, the setup state for each cosigner, and the final manifest into the stored vault. Each step
-   * is stored before the next, so a worker restart or a lost reply resumes here. Never throws.
+   * is stored before the next, so a worker restart or a lost reply resumes here.
+   *
+   * A key held on a device (a Ledger: `live` is set) makes the own binding only when `interactive`,
+   * i.e. from a click (`unlockSetup`, `completeSetup`), never from a poll or a push: the device
+   * would ask to sign with nobody having asked for it, and ask again after every refusal. A refusal
+   * or a lost device forgets the key, so the page offers the device again, and is thrown when
+   * `interactive === 'throw'`. Nothing else throws.
    */
-  async function advanceRelay(setup: StoredSetup): Promise<StoredSetup> {
+  async function advanceRelay(setup: StoredSetup, interactive: boolean | 'throw' = false): Promise<StoredSetup> {
     let s = setup;
     if ((s.state !== 'open' && s.state !== 'completed') || !allJoined(s)) return s;
     try {
       if (!s.relay) {
         const material = signer(s.setupId);
-        if (!material) return s;
-        s = { ...s, relay: await startRelay(s, material) };
+        if (!material || (material.live !== undefined && !interactive)) return s;
+        try {
+          s = { ...s, relay: await startRelay(s, material) };
+        } catch (error) {
+          if (!isDeviceFailure(error)) throw error;
+          forget(s.setupId);
+          if (interactive === 'throw') throw error;
+          log(`vault setup binding: ${error.code}`);
+          return s;
+        }
         await records.putSetup(s);
       }
       const relay = s.relay;
@@ -1901,6 +1926,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       s = await sendStates(s);
       await applyFinal(s);
     } catch (error) {
+      if (isDeviceFailure(error)) throw error;
       log(`vault setup state: ${String((error as { code?: unknown } | null)?.code ?? (error as Error | null)?.name ?? 'error')}`);
     }
     return s;

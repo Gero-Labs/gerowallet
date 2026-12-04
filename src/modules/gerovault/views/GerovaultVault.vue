@@ -376,6 +376,7 @@ async function linkThisDevice(password: string): Promise<void> {
   const auth = e.keySource === 'passkey' ? await passKeyAuth(logged)
     : e.keySource === 'ledger' ? await ledgerAuth(logged)
       : e.keySource === 'password' ? { password } : {};
+  // Throws while the binding is still not made (a refusal on the device, too): the dialog stays.
   await inviteClient.unlockVaultLink(e.walletId, vaultId.value, auth);
   linkOpen.value = false;
   await reload();

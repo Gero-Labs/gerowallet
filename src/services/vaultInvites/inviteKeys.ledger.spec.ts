@@ -1,13 +1,20 @@
 // A Ledger wallet's vault key in the worker (GV-105), with a fake device from test entropy: the keys
 // are the ones a software wallet of the same seed derives, another Ledger is refused, and an
 // attestation is kept only when it verifies against this participant's credential.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, verifyAttestation, type AttestedDigest } from '@/shared/gerovault';
 import { fakeLedger, type FakeLedger } from '@/modules/gerovault/ledger/__fixtures__/fakeLedger';
 import { LedgerVaultError, ledgerAttestationPath } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { openVaultKey, type LedgerKeyAuth, type VaultKeyDeps } from './inviteKeys';
 import type { LedgerAttester } from './ledgerAttesters';
+
+// The Ledger path as it works once Ledger is a reviewed vault-key type (`vaultKeyHardware.ts`).
+const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
+vi.mock('@/modules/gerovault/vaultKeyHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultKeyHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 
 const ATTESTER = '0a'.repeat(16);
 let device: FakeLedger;

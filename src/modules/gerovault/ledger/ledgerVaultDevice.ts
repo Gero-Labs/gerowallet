@@ -173,6 +173,12 @@ export function ledgerNativeScript(script: Cardano.NativeScript, ownKeys: Readon
   }
 }
 
+/** Whether the device signs somewhere in this script: a key it owns, at any depth. */
+function hasDeviceOwnedKey(script: LedgerNativeScript): boolean {
+  if (script.type === NativeScriptType.PUBKEY_DEVICE_OWNED) return true;
+  return 'scripts' in script.params && script.params.scripts.some(hasDeviceOwnedKey);
+}
+
 export interface VaultScriptsToCheck {
   readonly paymentScriptCbor: string;
   readonly stakeScriptCbor: string;
@@ -184,8 +190,10 @@ export interface VaultScriptsToCheck {
 }
 
 /**
- * The device computes both script hashes; each must equal the record's. Throws `LedgerVaultError`
- * (`LEDGER_SCRIPT_MISMATCH` with `details.role`).
+ * The device computes both script hashes; each must equal the record's. Each script must also
+ * hold one of this wallet's own keys: "Matches your Ledger" says the device is an owner, not only
+ * that it hashed someone's script. Throws `LedgerVaultError` (`LEDGER_SCRIPT_MISMATCH` with
+ * `details.role`), the second before the device is asked anything.
  */
 export async function checkVaultScripts(
   device: LedgerVaultDevice,
@@ -203,11 +211,13 @@ export async function checkVaultScripts(
   ] as const;
   for (const check of checks) {
     const core = Serialization.NativeScript.fromCbor(HexBlob(check.cbor)).toCore();
+    const script = ledgerNativeScript(core, ownKeys);
+    if (!hasDeviceOwnedKey(script)) throw new LedgerVaultError('LEDGER_SCRIPT_MISMATCH', { role: check.role });
     onScript?.(check.role, check.hash);
     let scriptHashHex: string | undefined;
     try {
       ({ scriptHashHex } = await device.deriveNativeScriptHash({
-        script: ledgerNativeScript(core, ownKeys),
+        script,
         displayFormat: NativeScriptHashDisplayFormat.POLICY_ID,
       }));
     } catch (error) {
