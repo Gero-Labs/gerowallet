@@ -6,6 +6,7 @@ import type { ResolveProblem } from '@/services/vaultInvites/resolveCosigner';
 import type { InviteClientCode } from './inviteClient';
 import { TIME_KEYS } from './inviteTime';
 import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
+import { TREZOR_VAULT_ERROR_KEYS } from '@/modules/gerovault/trezor/messages';
 
 export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   NOT_FOUND: 'gerovault.invite.problem.NOT_FOUND',
@@ -40,6 +41,7 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   UNAVAILABLE: 'gerovault.create.own.problem.unavailable',
   CANCELLED: 'gerovault.create.own.problem.cancelled',
   ...LEDGER_VAULT_ERROR_KEYS,
+  ...TREZOR_VAULT_ERROR_KEYS,
 };
 
 export const RESOLVE_PROBLEM_KEYS: Readonly<Record<ResolveProblem, string>> = {

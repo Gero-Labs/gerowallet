@@ -7,6 +7,7 @@ import type { BackupProblem, CosignerProblem, QrRefusal, TemplateProblem } from 
 import type { CreateEligibility } from './eligibility';
 import type { CreateStep, UnlockProblem } from './useCreateVault';
 import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
+import { TREZOR_VAULT_ERROR_KEYS } from '@/modules/gerovault/trezor/messages';
 
 export const STEP_KEYS: Readonly<Record<CreateStep, string>> = {
   template: 'gerovault.create.steps.template',
@@ -57,6 +58,7 @@ export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   EXPIRED: 'gerovault.invite.problem.EXPIRED',
   KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
   ...LEDGER_VAULT_ERROR_KEYS,
+  ...TREZOR_VAULT_ERROR_KEYS,
 };
 
 export const COSIGNER_PROBLEM_KEYS: Readonly<Record<CosignerProblem, string>> = {

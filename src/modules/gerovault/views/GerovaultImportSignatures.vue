@@ -65,6 +65,7 @@
             <VaultSignPanel
               :support="support"
               :vault-id="vaultId"
+              :body-cbor="session?.bundle.bodyCbor"
               :signed="!!ownSignature"
               :disabled="review.status !== 'ready'"
               :busy="signing"
@@ -125,6 +126,7 @@
       </template>
     </template>
     <LedgerPromptSheet v-if="support === 'ledger'" />
+    <TrezorPromptSheet v-if="support === 'trezor'" />
   </div>
 </template>
 
@@ -164,6 +166,7 @@ import {
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 
 defineOptions({ name: 'GerovaultImportSignatures' });

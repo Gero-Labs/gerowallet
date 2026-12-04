@@ -40,6 +40,9 @@ describe('vault invite handlers', () => {
     expect(authOf({ ledger })).toEqual({ ledger });
     expect(authOf({ ledger: { ...ledger, attesterId: 4 } })).toEqual({});
     expect(authOf({ ledger: 'nope' })).toEqual({});
+    // GV-107: a Trezor's, in the same shape under its own name.
+    expect(authOf({ trezor: ledger })).toEqual({ trezor: ledger });
+    expect(authOf({ trezor: { ...ledger, multisigAccountKey: null } })).toEqual({});
   });
 
   it('has a route for every message, all extension-page-only and registered in the worker', () => {

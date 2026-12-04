@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Bip32PrivateKey, Ed25519PrivateKey, Ed25519PublicKey, Ed25519PublicKeyHex, Ed25519Signature, Ed25519SignatureHex, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { WalletType } from '@/models/types';
-import { signWithRootKey, signerSupport } from './signer';
+import { signWithRootKey, signerSupport, signsVaultHere } from './signer';
 import { testOwner, type TestOwner } from './__fixtures__/testVault';
 
 const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
@@ -65,10 +65,12 @@ describe('vault signer', () => {
 
   it('says which wallets sign here', () => {
     expect(signerSupport(softwareWallet)).toBe('software');
-    // GV-106: a Ledger signs on the device; Trezor and Keystone not yet.
+    // GV-106: a Ledger signs on the device. A Trezor (GV-107) and a Keystone wait to be listed (`vaultHardware.ts`).
     expect(signerSupport({ type: WalletType.Ledger })).toBe('ledger');
     expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
     expect(signerSupport({ type: WalletType.Keystone })).toBe('hardware');
+    expect(['software', 'passkey', 'ledger', 'trezor'].every(s => signsVaultHere(s as never))).toBe(true);
+    expect(['hardware', 'none'].some(s => signsVaultHere(s as never))).toBe(false);
     // Off the reviewed list (vaultHardware.ts), a Ledger signs nothing for a vault either.
     hardware.allowed = [];
     try {

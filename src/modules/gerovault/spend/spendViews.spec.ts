@@ -22,6 +22,12 @@ import { buildVaultSpend } from './buildSpend';
 import { createUnsignedBundle } from './bundle';
 import { spendContextOf } from './vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+vaultHardwareList.types = ['Ledger', 'Trezor'];
 
 const files = vi.hoisted(() => ({ saved: [] as { name: string; text: string }[] }));
 vi.mock('./files', async (original) => ({
@@ -383,9 +389,27 @@ describe('GeroVault spend screens', () => {
     expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
   });
 
-  it('tells a Trezor wallet that vault signing is not available yet', async () => {
+  it('offers a Trezor wallet Sign on Trezor (GV-107)', async () => {
     const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
     walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Trezor' };
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('5');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    // The build first checks the body against the Trezor (`assertOwnLedgerCanSign`), which loads the Trezor mapping.
+    await vi.waitFor(async () => {
+      await settle();
+      expect(spend.find('[data-test="sign-trezor-button"]').exists()).toBe(true);
+    }, { timeout: 10_000 });
+    expect(spend.find('[data-test="build-error"]').exists()).toBe(false);
+    expect(spend.get('[data-test="sign-trezor-button"]').text()).toContain('gerovault.trezor.sign.button');
+    expect(spend.find('[data-test="sign-trezor-governance"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
+  });
+
+  it('tells a Keystone wallet that vault signing is not available yet', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Keystone' };
     await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
     await spend.get('[data-test="recipient-ada"] input').setValue('5');
     await spend.get('[data-test="spend-form"] form').trigger('submit');

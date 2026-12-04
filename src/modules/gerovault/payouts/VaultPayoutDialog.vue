@@ -166,7 +166,7 @@ import type { Cardano } from '@cardano-sdk/core';
 import { MAX_PAYOUT_ROWS, parsePayoutList, type PayoutList, type PayoutRowProblem } from './payoutList';
 import { splitPayout, type PayoutPart } from './payoutSplit';
 import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
-import { ownLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
+import { ownLedgerCanSign, unsignableBuildKey } from '@/modules/gerovault/ledger/proposerCheck';
 import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 
 defineOptions({ name: 'VaultPayoutDialog' });
@@ -273,7 +273,7 @@ async function check(): Promise<void> {
       return;
     }
     if (!(await ownLedgerCanSign(props.spend.wallet.value as Parameters<typeof ownLedgerCanSign>[0], current.context, split.parts.map(part => part.bundle)))) {
-      if (!stale()) splitError.value = t('gerovault.ledger.error.unsignableBuild');
+      if (!stale()) splitError.value = t(unsignableBuildKey(props.spend.wallet.value as Parameters<typeof unsignableBuildKey>[0]));
       return;
     }
     const reviewed = await Promise.all(split.parts.map(part => reviewBundle(part.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));

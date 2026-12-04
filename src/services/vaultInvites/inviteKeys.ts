@@ -12,7 +12,9 @@
  * - A Ledger wallet's keys stay on the device (GV-105): its page exports the account keys and
  *   hands over the public halves with the id of a port to the device (`ledgerAttesters.ts`); each
  *   attestation is signed there and checked here (`openLedgerVaultKey`).
- * Trezor and Keystone are refused here (`canHoldVaultKeys`).
+ * - A Trezor wallet's keys stay on the device too (GV-107): the same, through Trezor Suite, and
+ *   each attestation is the device's CIP-8 signature in the Ledger's own form.
+ * Keystone is refused here (`canHoldVaultKeys`).
  *
  * The attestation is CIP-8 (method 0) in the stored form of `attestation.ts`, built here without
  * the serialization library, and verified before it is returned: a key that is not the vault
@@ -48,11 +50,12 @@ import { OwnAccountKeyError, canHoldVaultKeys, multisigAccountKeyOfRoot, openSto
 import { accountXpub, cardanoAccountPath, secretsWallet } from '@/shared/utils/walletAccount';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { LedgerVaultError, ledgerAttestationOf } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { TrezorVaultError, type TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import type { LedgerAttester } from './ledgerAttesters';
 
 /**
- * A Ledger wallet's credential for one request: the account public keys its page exported from the
- * device (128 hex each: key and chain code) and the attester the device answers through.
+ * A Ledger or Trezor wallet's credential for one request: the account public keys its page exported
+ * from the device (128 hex each: key and chain code) and the attester the device answers through.
  */
 export interface LedgerKeyAuth {
   /** `m/1852'/1815'/0'`: must be the wallet's own account #0 key, so another Ledger is refused. */
@@ -67,6 +70,8 @@ export interface VaultKeyAuth {
   readonly password?: string;
   readonly privateKeyBytes?: Uint8Array;
   readonly ledger?: LedgerKeyAuth;
+  /** A Trezor wallet's credential (GV-107), the same shape as a Ledger's. */
+  readonly trezor?: LedgerKeyAuth;
 }
 
 /** What a page may learn: public keys only. */
@@ -159,6 +164,7 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
   if (!record) throw new OwnAccountKeyError('not-found');
   if (!canHoldVaultKeys(record)) throw new OwnAccountKeyError('not-supported');
   if (record.type === WalletType.Ledger) return openLedgerVaultKey(record, auth?.ledger, index, deps);
+  if (record.type === WalletType.Trezor) return openLedgerVaultKey(record, auth?.trezor, index, deps, 'trezor');
   const { bytes: rootBytes, wallet } = await rootKeyOf(record, wallets, auth ?? {}, deps);
   let signing: Uint8Array;
   let drepSigning: Uint8Array;
@@ -239,22 +245,38 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
 
 const ACCOUNT_KEY = /^[0-9a-f]{128}$/;
 
+/** A failure on a Trezor's page as the Trezor's own code: the port speaks the Ledger's for its own failures (a timeout, a lost page). */
+const TREZOR_OF_LEDGER: Readonly<Partial<Record<string, TrezorVaultErrorCode>>> = {
+  LEDGER_BAD_SIGNATURE: 'TREZOR_BAD_SIGNATURE',
+  LEDGER_WRONG_DEVICE: 'TREZOR_WRONG_DEVICE',
+};
+function asTrezorFailure(error: unknown): unknown {
+  if (!(error instanceof LedgerVaultError)) return error;
+  return new TrezorVaultError(TREZOR_OF_LEDGER[error.code] ?? 'TREZOR_UNREACHABLE');
+}
+
 /**
- * A Ledger wallet's vault key at `index` (GV-105). The keys come from the account public key the
- * page exported. The page checked that device answer (`assertOwnLedger`: its CIP-1852 account #0
- * key is the wallet's own). Here the two keys arrive in one message from the page, so the check
- * below is one of shape and consistency only (`LEDGER_WRONG_DEVICE`), not proof that they came
- * from one device: the account #0 key is public. The proof is the attestation: each `attest` asks
- * the device through the page's port and keeps only an attestation that verifies against this
- * participant's credential, derived from the 1854' key. Anything else is discarded and nothing is
- * sent.
+ * A device wallet's vault key at `index`: a Ledger (GV-105) or a Trezor (GV-107). The keys come
+ * from the account public key the page exported. The page checked that device answer
+ * (`assertOwnLedger`, `assertOwnTrezor`: its CIP-1852 account #0 key is the wallet's own). Here the
+ * two keys arrive in one message from the page, so the check below is one of shape and consistency
+ * only (`*_WRONG_DEVICE`), not proof that they came from one device: the account #0 key is public.
+ * The proof is the attestation: each `attest` asks the device through the page's port and keeps
+ * only an attestation that verifies against this participant's credential, derived from the 1854'
+ * key. Anything else is discarded and nothing is sent. Both devices answer CIP-8 in the same form;
+ * only the failure codes differ.
  */
 export async function openLedgerVaultKey(
   wallet: Wallet,
   ledger: LedgerKeyAuth | undefined,
   index: number,
   deps: Pick<VaultKeyDeps, 'ledgerAttester'>,
+  device: 'ledger' | 'trezor' = 'ledger',
 ): Promise<VaultKeyMaterial> {
+  const onTrezor = device === 'trezor';
+  const deviceError = (code: 'WRONG_DEVICE' | 'UNREACHABLE' | 'BAD_SIGNATURE'): Error => (onTrezor
+    ? new TrezorVaultError(`TREZOR_${code}`)
+    : new LedgerVaultError(`LEDGER_${code}`));
   const cardanoAccountKey = typeof ledger?.cardanoAccountKey === 'string' ? ledger.cardanoAccountKey.toLowerCase() : '';
   const accountKey = typeof ledger?.multisigAccountKey === 'string' ? ledger.multisigAccountKey.toLowerCase() : '';
   if (!ACCOUNT_KEY.test(cardanoAccountKey) || !ACCOUNT_KEY.test(accountKey)) throw new OwnAccountKeyError('not-supported');
@@ -264,9 +286,9 @@ export async function openLedgerVaultKey(
   } catch {
     throw new OwnAccountKeyError('not-supported');
   }
-  if (!isSameWalletKey(Blockchain.CARDANO, own, wallet.publicKey)) throw new LedgerVaultError('LEDGER_WRONG_DEVICE');
+  if (!isSameWalletKey(Blockchain.CARDANO, own, wallet.publicKey)) throw deviceError('WRONG_DEVICE');
   const attester = deps.ledgerAttester?.(ledger?.attesterId) ?? null;
-  if (!attester) throw new LedgerVaultError('LEDGER_UNREACHABLE');
+  if (!attester) throw deviceError('UNREACHABLE');
 
   let roleKeys;
   try {
@@ -288,11 +310,19 @@ export async function openLedgerVaultKey(
     credential,
     async attest(subject) {
       if (wiped || !attester.live()) throw new OwnAccountKeyError('locked');
-      const signed = await attester.attest(index, subject);
-      const stored = canonicalAttestation(ledgerAttestationOf(signed, subject));
-      if (stored.ok === false) throw new LedgerVaultError('LEDGER_BAD_SIGNATURE');
+      const signed = await attester.attest(index, subject).catch((error: unknown) => {
+        throw onTrezor ? asTrezorFailure(error) : error;
+      });
+      let attestation;
+      try {
+        attestation = ledgerAttestationOf(signed, subject);
+      } catch {
+        throw deviceError('BAD_SIGNATURE');
+      }
+      const stored = canonicalAttestation(attestation);
+      if (stored.ok === false) throw deviceError('BAD_SIGNATURE');
       const check = await verifyAttestation(stored.attestation, credential, subject);
-      if (check.ok === false) throw new LedgerVaultError(check.code === 'WRONG_KEY' ? 'LEDGER_WRONG_DEVICE' : 'LEDGER_BAD_SIGNATURE');
+      if (check.ok === false) throw deviceError(check.code === 'WRONG_KEY' ? 'WRONG_DEVICE' : 'BAD_SIGNATURE');
       return stored.attestation;
     },
     drepKey,

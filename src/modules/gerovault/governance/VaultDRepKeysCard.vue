@@ -46,6 +46,10 @@
       <GNote v-else-if="onLedger" icon="mdi-usb-flash-drive-outline" role="status" data-test="drep-keys-ledger-later">
         {{ $t('gerovault.drepKeys.ledgerLater') }}
       </GNote>
+      <!-- A Trezor can never sign as a DRep (GV-107): no field for a key it could not use. -->
+      <GNote v-else-if="onTrezor" icon="mdi-usb-flash-drive-outline" role="status" data-test="drep-keys-trezor-never">
+        {{ $t('gerovault.drepKeys.trezorNever') }}
+      </GNote>
       <template v-else>
         <v-text-field
           v-model="password"
@@ -118,6 +122,7 @@ const vaultId = computed(() => props.vaultId);
 const store = props.store ?? defaultVaultStore;
 const { load, wallet, walletId, reload } = useVaultSpend(vaultId, store);
 const onLedger = computed(() => (wallet?.value as { type?: unknown } | null | undefined)?.type === WalletType.Ledger);
+const onTrezor = computed(() => (wallet?.value as { type?: unknown } | null | undefined)?.type === WalletType.Trezor);
 const proposals = useProposalClient();
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 

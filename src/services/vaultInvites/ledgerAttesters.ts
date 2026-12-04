@@ -1,7 +1,10 @@
 /**
- * The worker's side of a vault key held on a Ledger (GV-105): the pages that can reach the device.
+ * The worker's side of a vault key held on a Ledger (GV-105) or a Trezor (GV-107): the pages that
+ * can reach the device.
  *
- * A Ledger is reached over WebUSB, which only a page has (the vault key steps use USB only). A vault page that unlocks a
+ * A Ledger is reached over WebUSB, which only a page has (the vault key steps use USB only); a
+ * Trezor through Trezor Suite, which the page's Connect reaches. A Trezor answers in the Ledger's
+ * own CIP-8 form, so one port serves both; only its failure codes are its own. A vault page that unlocks a
  * Ledger wallet's vault key opens a port (`LEDGER_ATTEST_PORT`); the worker names it with an id of
  * its own choosing and the page sends that id with its request. When the invitation service then
  * needs an attestation, the key material asks that port to have the device sign the digest, and
@@ -24,6 +27,7 @@ import {
   type LedgerAttesterRequest,
   type LedgerSignedDigest,
 } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { TrezorVaultError, isTrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import type { AttestedDigest } from '@/shared/gerovault';
 
 /**
@@ -96,7 +100,7 @@ export function createLedgerAttesterRegistry(deps: {
         else entry.reject(new LedgerVaultError('LEDGER_BAD_SIGNATURE'));
       } else {
         const code = (reply as { code?: unknown }).code;
-        entry.reject(new LedgerVaultError(isLedgerVaultErrorCode(code) ? code : 'LEDGER_UNREACHABLE'));
+        entry.reject(isTrezorVaultErrorCode(code) ? new TrezorVaultError(code) : new LedgerVaultError(isLedgerVaultErrorCode(code) ? code : 'LEDGER_UNREACHABLE'));
       }
     });
     port.onDisconnect.addListener(() => {
@@ -114,7 +118,7 @@ export function createLedgerAttesterRegistry(deps: {
           const timer = setTimeout(() => settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE')), timeoutMs);
           pending.set(reqId, { resolve, reject, timer });
           try {
-            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest });
+            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest, network: subject.network });
           } catch {
             settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE'));
           }

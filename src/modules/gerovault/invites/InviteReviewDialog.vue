@@ -140,7 +140,7 @@
             <GButton v-if="!invite.known && invite.source === 'mailbox'" tier="tertiary" :disabled="busy" data-test="invite-block" @click="block()">{{ $t('gerovault.invite.review.block') }}</GButton>
           </span>
           <GButton tier="primary" :disabled="!canJoin" :loading="busy" data-test="invite-join" @click="join()">
-            {{ keySource === 'passkey' ? $t('gerovault.invite.review.joinPassKey') : keySource === 'ledger' ? $t('gerovault.ledger.join') : $t('gerovault.invite.review.join') }}
+            {{ $t((keySource && JOIN_KEYS[keySource]) || 'gerovault.invite.review.join') }}
           </GButton>
         </div>
         </div>
@@ -188,6 +188,11 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void; (e: 'verify', view: ReceivedView): void }>();
 const { t } = useTranslation();
+const JOIN_KEYS: Readonly<Partial<Record<KeySource, string>>> = {
+  passkey: 'gerovault.invite.review.joinPassKey',
+  ledger: 'gerovault.ledger.join',
+  trezor: 'gerovault.trezor.join',
+};
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.invite');
 
 const now = ref(Date.now());

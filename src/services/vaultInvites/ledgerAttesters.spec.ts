@@ -63,12 +63,12 @@ describe('taking a port', () => {
 });
 
 describe('asking for a signature', () => {
-  it('sends the index, kind and digest and takes the signature back', async () => {
+  it('sends the index, kind, digest and network and takes the signature back', async () => {
     const r = registry();
     const page = fakePort();
     r.accept(page.port);
     const pending = r.get(idOf(page.posted))!.attest(4, subject);
-    expect(page.posted[1]).toEqual({ type: 'attest', reqId: 1, index: 4, kind: 'inviteAccept', digest: subject.digest });
+    expect(page.posted[1]).toEqual({ type: 'attest', reqId: 1, index: 4, kind: 'inviteAccept', digest: subject.digest, network: 'preprod' });
     page.reply({ type: 'busy', reqId: 1 });
     page.reply({ type: 'result', reqId: 1, ok: true, signed });
     await expect(pending).resolves.toEqual(signed);
@@ -88,6 +88,22 @@ describe('asking for a signature', () => {
     const unknown = attester.attest(0, subject);
     page.reply({ type: 'result', reqId: 3, ok: false, code: 'SOMETHING_ELSE' });
     await expect(unknown).rejects.toMatchObject({ code: 'LEDGER_UNREACHABLE' });
+  });
+
+  it('takes a Trezor page\'s own failure codes (GV-107), and its CIP-8 answer in the Ledger\'s form', async () => {
+    const r = registry();
+    const page = fakePort();
+    r.accept(page.port);
+    const attester = r.get(idOf(page.posted))!;
+    const rejected = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 1, ok: false, code: 'TREZOR_REJECTED' });
+    await expect(rejected).rejects.toMatchObject({ name: 'TrezorVaultError', code: 'TREZOR_REJECTED' });
+    const outdated = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 2, ok: false, code: 'TREZOR_FIRMWARE_OUTDATED' });
+    await expect(outdated).rejects.toMatchObject({ code: 'TREZOR_FIRMWARE_OUTDATED' });
+    const ok = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 3, ok: true, signed });
+    await expect(ok).resolves.toEqual(signed);
   });
 
   it('fails what is pending when the page goes away, and forgets the page', async () => {

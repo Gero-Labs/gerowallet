@@ -2,7 +2,7 @@
 // software signer, then one allowance for the checked transaction id, used up by one device call,
 // and only witnesses at the asked roles with the record's keys turn into a witness file. Keys are
 // generated here; the "device" signs with the owner's test root key.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
 import { Bip32PrivateKey, Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { DREP_ROLE, ROLE } from '@/shared/gerovault';
@@ -23,6 +23,12 @@ import { signWithRootKey } from './signer';
 import { spendContextOf } from './vaultSpendContext';
 import { verifyWitnessFile } from './witnesses';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRandom, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+vaultHardwareList.types = ['Ledger', 'Trezor'];
 
 const TIP = 80_000_000;
 const LEDGER = { id: 31, network: 'Preprod', type: WalletType.Ledger, accountIndex: 0 };
@@ -132,6 +138,18 @@ describe('a vault signature on the Ledger, worker side', () => {
     expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle }, worker(1, { ...LEDGER, accountIndex: 1 }).deps))).toBe('not-supported');
     expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle: { ...bundle, type: 'other' } }, worker(1).deps))).toBe('bundle-invalid');
     expect(await code(prepareLedgerVaultSign({ walletId: LEDGER.id, vaultId: 'ab'.repeat(32), bundle }, worker(1).deps))).toBe('not-found');
+  });
+
+  it('is a Trezor wallet\'s only under the Trezor entry, and a Ledger\'s only under the Ledger one (GV-107)', async () => {
+    const trezor = { ...LEDGER, type: WalletType.Trezor };
+    expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle }, worker(1, trezor).deps))).toBe('not-supported');
+    const underTrezor = worker(1);
+    expect(await code(prepareLedgerVaultSign({ ...ids(1), bundle }, { ...underTrezor.deps, walletType: WalletType.Trezor }))).toBe('not-supported');
+    const asTrezor = worker(1, trezor);
+    const plan = await prepareLedgerVaultSign({ ...ids(1), bundle }, { ...asTrezor.deps, walletType: WalletType.Trezor });
+    // The record's key hash for each role asked: a Trezor's witnesses come back by public key, not path.
+    expect(plan.keyHashes).toEqual({ payment: owners[1].credential });
+    expect(beginLedgerVaultSign({ ...ids(1), txId: bundle.txId }, { ...asTrezor.deps, walletType: WalletType.Trezor })).toEqual({ begun: true });
   });
 });
 
