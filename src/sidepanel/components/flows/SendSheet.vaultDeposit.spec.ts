@@ -6,6 +6,7 @@ import { enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
 import type { Cardano } from '@cardano-sdk/core';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE } from '@/modules/gerovault/detail/context';
+import { GEROVAULT_DRILL_INPUTS } from '@/modules/gerovault/detail/contextKeys';
 import type { FundingVerifier } from '@/modules/gerovault/detail/verification';
 import { memoryStore, vaultFixture, withManifest, type VaultFixture } from '@/modules/gerovault/detail/__fixtures__/vaultFixtures';
 
@@ -73,7 +74,8 @@ function render(options: { store?: ReturnType<typeof memoryStore>; verifier?: Fu
   const store = options.store ?? memoryStore([accepted()]);
   const wrapper = shallowMount(SendSheet, { props: { modelValue: true }, global: {
     renderStubDefaultSlot: true,
-    provide: { [GEROVAULT_STORE as symbol]: store, [GEROVAULT_FUNDING_VERIFIER as symbol]: options.verifier ?? (async () => false) },
+    // The vault has spent once already: its first-spend drill (GV-21) is over, so only the funding gate is under test.
+    provide: { [GEROVAULT_STORE as symbol]: store, [GEROVAULT_FUNDING_VERIFIER as symbol]: options.verifier ?? (async () => false), [GEROVAULT_DRILL_INPUTS as symbol]: { state: async () => ({ kind: 'done' as const, txId: 'cd'.repeat(32) }), held: async () => ({ lovelace: 0n, assets: 0 }) } },
     config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }), warnHandler: () => {} },
   } });
   return { wrapper, view: wrapper.vm as unknown as View, store };
