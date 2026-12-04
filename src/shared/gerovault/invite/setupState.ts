@@ -28,7 +28,7 @@ import {
   viewerAdmissionDigest,
 } from '../manifest';
 import { isUsableEd25519Key, verifyEd25519 } from '../attestation';
-import { KeylessJoiner, verifyKeylessAdmission } from './keyless';
+import { KeylessJoiner, verifyKeylessAdmission, writtenLabel } from './keyless';
 import { CborWritable, encodeCanonicalCbor } from '../canonicalCbor';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hexToBytes } from '../cbor';
@@ -226,7 +226,7 @@ function readProposers(f: Fields): KeylessJoiner[] {
     if (!isUsableEd25519Key(bytesToHex(ed25519Pub))) refuse('BAD_KEY', `proposers.${n}.ed25519Pub`);
     const x25519Pub = p.x25519('x25519Pub');
     if (sameBytes(ed25519Pub, x25519Pub)) refuse('BAD_KEY', `proposers.${n}`);
-    return { role: 'proposer' as const, label: p.label('label'), device: { ed25519Pub, x25519Pub } };
+    return { role: 'proposer' as const, label: writtenLabel(p, 'label', `proposers.${n}.label`), device: { ed25519Pub, x25519Pub } };
   });
   if (list.length === 0) refuse('BAD_FIELD', 'proposers');
   const keys = list.map(p => bytesToHex(p.device.ed25519Pub));

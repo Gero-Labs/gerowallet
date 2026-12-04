@@ -4754,6 +4754,7 @@ export default {
   'gerovault.invite.problem.DEVICE_NOT_READY': 'Dieses Gerät ist noch nicht für Tresor-Einladungen eingerichtet, daher könnte keine Antwort es erreichen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.',
   'gerovault.invite.problem.OWNER_UNREACHABLE': 'Die Person, die Sie eingeladen hat, kann noch keine Antworten empfangen. Es wurde nichts gesendet. Bitten Sie sie, Gero zu öffnen, und versuchen Sie es dann erneut.',
   'gerovault.invite.problem.KEYLESS_CLOSED': 'Dieser Tresor nimmt keine weiteren Betrachter oder Antragsteller auf. Die Inhaber schließen seine Einrichtung möglicherweise schon ab.',
+  'gerovault.invite.problem.WRONG_ROLE': 'Diese Einladung gilt für eine andere Rolle. Öffnen Sie die Einladung, die Sie für diese Rolle erhalten haben.',
   'gerovault.invitations.title': 'Tresor-Einladungen',
   'gerovault.invitations.hint': 'Laden Sie Mitunterzeichner ein und beantworten Sie deren Einladungen, auch wenn Benachrichtigungen aus sind. Neue Einladungen erscheinen, wenn Sie Gero öffnen.',
   'gerovault.invitations.device.ready': 'Auf diesem Gerät bereit',

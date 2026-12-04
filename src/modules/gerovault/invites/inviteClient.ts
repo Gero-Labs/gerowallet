@@ -96,6 +96,8 @@ export const inviteClient = {
   link: (setupId: string, kind: 'qr' | 'link', role?: 'viewer' | 'proposer') => call<LinkAnswer>('GEROVAULT_SETUP_LINK', { setupId, kind, ...(role ? { role } : {}) }),
   /** Finish the setup without the viewers and proposers still to sign or be admitted (GV-153). */
   finishSetupNow: (setupId: string) => call<SetupViewModel>('GEROVAULT_SETUP_FINISH_NOW', { setupId }),
+  /** Removes a viewer or proposer before the bindings round (GV-153); its device is told. */
+  removeKeyless: (setupId: string, deviceId: string) => call<SetupViewModel>('GEROVAULT_SETUP_REMOVE_KEYLESS', { setupId, deviceId }),
   withdrawLink: (setupId: string, joinTokenHash: string) => call<SetupViewModel>('GEROVAULT_SETUP_WITHDRAW_LINK', { setupId, joinTokenHash }),
   refreshSetup: (setupId: string) => call<SetupViewModel>('GEROVAULT_SETUP_REFRESH', { setupId }),
   remind: (setupId: string, n: number) => call<SetupViewModel>('GEROVAULT_SETUP_REMIND', { setupId, n }),

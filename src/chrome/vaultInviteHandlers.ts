@@ -60,6 +60,7 @@ export const VAULT_INVITE_ROUTES: Readonly<Record<VaultInviteMessage, (service: 
   // Viewers and proposers (GV-153): no vault key is opened for any of these.
   GEROVAULT_INVITE_JOIN_KEYLESS: (s, d) => s.joinKeyless({ ref: d['ref'], walletId: d['walletId'], label: d['label'] }),
   GEROVAULT_SETUP_FINISH_NOW: (s, d) => s.finishSetupNow({ setupId: d['setupId'] }),
+  GEROVAULT_SETUP_REMOVE_KEYLESS: (s, d) => s.removeKeyless({ setupId: d['setupId'], deviceId: d['deviceId'] }),
   GEROVAULT_KEYLESS_NUMBER: (s, d) => s.keylessNumber({ walletId: d['walletId'], vaultId: d['vaultId'] }),
   GEROVAULT_KEYLESS_CONFIRM: (s, d) => s.confirmKeylessNumber({ walletId: d['walletId'], vaultId: d['vaultId'] }),
   GEROVAULT_FUNDING_VERIFIED: (s, d) => s.fundingVerifiedFor({ walletId: d['walletId'], vaultId: d['vaultId'] }),

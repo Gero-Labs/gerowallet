@@ -276,6 +276,11 @@ export interface StoredSetup {
   readonly relay?: StoredRelay;
   /** Viewers and proposers who joined by link (GV-153), in the order they joined. */
   readonly keyless?: readonly StoredKeyless[];
+  /**
+   * Keyless ACCEPTs not taken, or joiners the initiator removed (GV-153): each is told once, with a
+   * `cancelled` state proven by its link's revoke secret, so its device stops waiting.
+   */
+  readonly keylessRefused?: readonly { readonly responseId: string; readonly x25519Pub: string; readonly revokeSecret?: string; readonly told?: true }[];
   /** BINDING responses already handled, by response id: the `receivedAt` handled. */
   readonly seenBindings?: Readonly<Record<string, number>>;
   /**

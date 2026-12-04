@@ -4433,6 +4433,7 @@ export default {
   'gerovault.invite.problem.DEVICE_NOT_READY': 'Este dispositivo aún no está configurado para invitaciones a bóvedas, así que ninguna respuesta podría llegarle. Revisa tu conexión e inténtalo de nuevo.',
   'gerovault.invite.problem.OWNER_UNREACHABLE': 'La persona que te invitó aún no puede recibir respuestas. No se envió nada. Pídele que abra Gero y vuelve a intentarlo.',
   'gerovault.invite.problem.KEYLESS_CLOSED': 'Esta bóveda no admite más observadores ni proponentes. Es posible que los propietarios ya estén terminando su configuración.',
+  'gerovault.invite.problem.WRONG_ROLE': 'Esta invitación es para otro rol. Ábrela desde la invitación que recibiste para ese rol.',
   'gerovault.invitations.title': 'Invitaciones a bóvedas',
   'gerovault.invitations.hint': 'Invita a cofirmantes y responde a sus invitaciones, incluso con las alertas desactivadas. Las invitaciones nuevas aparecen cuando abres Gero.',
   'gerovault.invitations.device.ready': 'Listo en este dispositivo',

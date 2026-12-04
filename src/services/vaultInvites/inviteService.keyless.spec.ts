@@ -52,7 +52,15 @@ async function material(walletId: number, index: number): Promise<VaultKeyMateri
   };
 }
 
-interface Device { name: string; walletId: number; service: InviteService; kv: ReturnType<typeof memoryInviteKv>; opened: number }
+interface Device {
+  name: string;
+  walletId: number;
+  service: InviteService;
+  kv: ReturnType<typeof memoryInviteKv>;
+  opened: number;
+  /** A new service over the same private store: a worker restart (keys closed). */
+  restart(): void;
+}
 
 let clock = 1_791_000_000_000;
 let sync: FakeSync;
@@ -64,8 +72,8 @@ function device(walletId: number): Device {
   const records = createInviteRecords(kv);
   const wallets: Record<number, Wallet> = { [walletId]: { id: walletId, name: NAMES[walletId], chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, encryptionMethod: 'password' } as Wallet };
   sync.device(name, { links: [`${NETWORK}|${credentialOf(NAMES[walletId])}`] });
-  const d: Device = { name, walletId, kv, opened: 0, service: undefined as unknown as InviteService };
-  d.service = createInviteService({
+  const d: Device = { name, walletId, kv, opened: 0, service: undefined as unknown as InviteService, restart: () => { d.service = build(); } };
+  const build = (): InviteService => createInviteService({
     api: createInviteApi(sync.transport(name, async () => (await records.deviceKey())?.publicKey ?? null)),
     records,
     keys: {
@@ -85,6 +93,7 @@ function device(walletId: number): Device {
     now: () => clock,
     onDeviceKeyCreated: () => { void records.deviceKey().then(k => sync.device(name, { inviteKey: k?.publicKey })); },
   });
+  d.service = build();
   return d;
 }
 
@@ -148,7 +157,8 @@ describe('viewers and proposers at setup (GV-153)', () => {
     const danaBindings = () => sync.calls.filter(c => c.device === 'dana' && c.method === 'POST' && /\/responses$/.test(c.path) && (c.body as { kind?: string } | undefined)?.kind === 'binding');
     await dana.service.syncStates();
     expect(danaBindings()).toHaveLength(0);
-    await dana.service.linkDevice({ ref: asked.ref, auth: RIGHT });
+    // Approving the round without naming anyone admits nobody (fail closed): she names the proposer.
+    await dana.service.linkDevice({ ref: asked.ref, auth: RIGHT, admit: asked.join!.proposersToAdmit!.map(p => p.deviceId) });
     expect(danaBindings()).toHaveLength(1);
 
     // The keyless devices sign their bindings.
@@ -192,7 +202,7 @@ describe('viewers and proposers at setup (GV-153)', () => {
     await joinByName(adam, dana, setup.setupId, 0);
     await adam.service.refreshSetup({ setupId: setup.setupId });
     const asked = (await dana.service.refreshInvites()).invites.find(i => i.join)!;
-    await dana.service.linkDevice({ ref: asked.ref, auth: RIGHT });
+    await dana.service.linkDevice({ ref: asked.ref, auth: RIGHT, admit: asked.join!.proposersToAdmit!.map(p => p.deviceId) });
     await viewer.service.syncStates();
     // The proposer's device never answers. The round waits for it.
     const waiting = await adam.service.refreshSetup({ setupId: setup.setupId });
@@ -218,8 +228,8 @@ describe('viewers and proposers at setup (GV-153)', () => {
     await joinByName(adam, dana, setup.setupId, 0);
     await adam.service.refreshSetup({ setupId: setup.setupId });
     const asked = (await dana.service.refreshInvites()).invites.find(i => i.join)!;
-    // Dana approves the round without admitting the proposer: only Adam admitted it, below the threshold of 2.
-    await dana.service.linkDevice({ ref: asked.ref, auth: RIGHT, admit: [] });
+    // Dana approves the round without naming the proposer: only Adam admitted it, below the threshold of 2.
+    await dana.service.linkDevice({ ref: asked.ref, auth: RIGHT });
     await proposer.service.syncStates();
     const signed = await adam.service.refreshSetup({ setupId: setup.setupId });
     expect(signed.keyless?.[0]).toMatchObject({ status: 'signed', admittedBy: 1 });
@@ -239,7 +249,7 @@ describe('viewers and proposers at setup (GV-153)', () => {
     const { url } = await adam.service.link({ setupId: setup.setupId, kind: 'link', role: 'viewer' });
     const asViewer = await dana.service.openLink({ text: url });
     const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => e.code);
-    expect(await code(dana.service.accept({ ref: asViewer.ref, walletId: DANA, auth: RIGHT }))).toBe('KEYLESS_CLOSED');
+    expect(await code(dana.service.accept({ ref: asViewer.ref, walletId: DANA, auth: RIGHT }))).toBe('WRONG_ROLE');
     expect(dana.opened).toBe(0);
     // Joined as an owner by name, the same device cannot also join as the viewer.
     await joinByName(adam, dana, setup.setupId, 0);
@@ -247,14 +257,12 @@ describe('viewers and proposers at setup (GV-153)', () => {
     // The round started: no more keyless invitations.
     await adam.service.refreshSetup({ setupId: setup.setupId });
     expect(await code(adam.service.link({ setupId: setup.setupId, kind: 'link', role: 'proposer' }))).toBe('KEYLESS_CLOSED');
-    // A viewer who answers the old link now is not taken.
+    // The round started: the viewer link was withdrawn, so a late viewer cannot even open it.
     await viewer.service.status();
-    const late = await viewer.service.openLink({ text: url });
-    await viewer.service.joinKeyless({ ref: late.ref, walletId: VIEWER });
-    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
-    expect(after.keyless ?? []).toEqual([]);
+    expect(await code(viewer.service.openLink({ text: url }))).not.toBe('ok');
     const stored = await createInviteRecords(adam.kv).setup(setup.setupId) as StoredSetup;
     expect(stored.relay?.status).toBe('final');
+    expect(stored.links.find(l => l.role === 'viewer')?.state).toBe('withdrawn');
   });
 
   it('answers an owner’s invitation only with a key, and tells keyless joiners of a cancel', async () => {
@@ -265,7 +273,7 @@ describe('viewers and proposers at setup (GV-153)', () => {
     await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Yuval') });
     const [invitation] = (await yuval.service.refreshInvites()).invites;
     expect(invitation.role).toBeUndefined();
-    expect(await code(yuval.service.joinKeyless({ ref: invitation.ref, walletId: YUVAL }))).toBe('KEYLESS_CLOSED');
+    expect(await code(yuval.service.joinKeyless({ ref: invitation.ref, walletId: YUVAL }))).toBe('WRONG_ROLE');
 
     const ref = await joinKeyless(adam, viewer, setup.setupId, 'viewer');
     await adam.service.refreshSetup({ setupId: setup.setupId });
@@ -274,5 +282,71 @@ describe('viewers and proposers at setup (GV-153)', () => {
     const told = await viewer.service.getReceived({ ref });
     // As for an owner who joined: the join ends as cancelled, proven by the link's revoke secret.
     expect(told).toMatchObject({ state: 'cancelled', revokedByInviter: true });
+  });
+
+  it('takes no second device with the same keys, tells it, and lets the initiator remove a joiner before the round', async () => {
+    const [adam, viewer, proposer] = [device(ADAM), device(VIEWER), device(PROPOSER)];
+    const setup = await start(adam, 3);
+    const viewerRef = await joinKeyless(adam, viewer, setup.setupId, 'viewer');
+    // A second extension with the viewer's very device keys (a copied profile) answers a proposer link.
+    for (const [key, value] of viewer.kv.map) if (/device|Device/.test(key)) proposer.kv.map.set(key, value);
+    sync.device('bookkeeper', { inviteKey: (await createInviteRecords(viewer.kv).deviceKey())!.publicKey });
+    const { url } = await adam.service.link({ setupId: setup.setupId, kind: 'link', role: 'proposer' });
+    const twin = await proposer.service.openLink({ text: url });
+    await proposer.service.joinKeyless({ ref: twin.ref, walletId: PROPOSER });
+    const seen = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(seen.keyless?.map(k => k.role)).toEqual(['viewer']);
+    // The twin is told it was not taken (a cancel proven by its link's revoke secret).
+    await proposer.service.syncStates();
+    expect(await proposer.service.getReceived({ ref: twin.ref })).toMatchObject({ state: 'cancelled', revokedByInviter: true });
+
+    // The initiator removes the viewer before the round: it is told too.
+    const removed = await adam.service.removeKeyless({ setupId: setup.setupId, deviceId: seen.keyless![0].deviceId });
+    expect(removed.keyless ?? []).toEqual([]);
+    await viewer.service.syncStates();
+    expect(await viewer.service.getReceived({ ref: viewerRef })).toMatchObject({ state: 'cancelled', revokedByInviter: true });
+  });
+
+  it('runs a three-owner round with a proposer, the admission riding on a real BINDING, across a worker restart', async () => {
+    const [adam, dana, yuval, proposer] = [device(ADAM), device(DANA), device(YUVAL), device(PROPOSER)];
+    const setup = await start(adam, 3);
+    await joinKeyless(adam, proposer, setup.setupId, 'proposer');
+    await joinByName(adam, dana, setup.setupId, 0);
+    await joinByName(adam, yuval, setup.setupId, 1);
+    expect((await adam.service.refreshSetup({ setupId: setup.setupId })).relay?.status).toBe('bindings');
+    // Dana approves with her key (her binding is made now) and admits the proposer; Yuval approves without admitting.
+    const danaAsk = (await dana.service.refreshInvites()).invites.find(i => i.join)!;
+    expect(danaAsk.join?.link).toBe('needsApproval');
+    // A wrong password stores nothing: the proposer is still shown to admit.
+    await dana.service.linkDevice({ ref: danaAsk.ref, auth: { password: 'wrong' }, admit: danaAsk.join!.proposersToAdmit!.map(p => p.deviceId) }).catch(() => undefined);
+    expect((await dana.service.getReceived({ ref: danaAsk.ref })).join?.proposersToAdmit).toHaveLength(1);
+    await dana.service.linkDevice({ ref: danaAsk.ref, auth: RIGHT, admit: danaAsk.join!.proposersToAdmit!.map(p => p.deviceId) });
+    const yuvalAsk = (await yuval.service.refreshInvites()).invites.find(i => i.join)!;
+    await yuval.service.linkDevice({ ref: yuvalAsk.ref, auth: RIGHT });
+    await proposer.service.syncStates();
+    // The initiator's worker restarts between the round and the final manifest.
+    adam.restart();
+    const final = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(final.relay?.status).toBe('final');
+    expect(final.keyless?.[0]).toMatchObject({ status: 'included', admittedBy: 2 });
+    expect(keylessOf(final.relay!.manifest!).proposers).toEqual(['Bookkeeper']);
+    await proposer.service.syncStates();
+    expect((await keylessVaultStore.get(PROPOSER, final.relay!.vaultId!))?.role).toBe('proposer');
+  });
+
+  it('finishes a two-owner vault with a viewer only: the cosigner gets the final state, never a bindings one', async () => {
+    const [adam, dana, viewer] = [device(ADAM), device(DANA), device(VIEWER)];
+    const setup = await start(adam, 2);
+    await joinKeyless(adam, viewer, setup.setupId, 'viewer');
+    await joinByName(adam, dana, setup.setupId, 0);
+    const round = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(round.relay).toMatchObject({ status: 'bindings', unsent: [] });
+    await viewer.service.syncStates();
+    const final = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(final.relay?.status).toBe('final');
+    await dana.service.syncStates();
+    const danaJoin = (await dana.service.refreshInvites()).invites.find(i => i.join)!;
+    expect(danaJoin.join?.link).toBe('done');
+    expect(keylessOf((await vaultStore.get(DANA, final.relay!.vaultId!))!.manifest!.cbor).viewers).toEqual(['Accountant']);
   });
 });

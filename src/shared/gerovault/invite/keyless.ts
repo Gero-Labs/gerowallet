@@ -174,6 +174,23 @@ function bodyValue(body: KeylessAcceptBody, label: LabelRule = writeLabel): Cbor
   };
 }
 
+/**
+ * A label that becomes a binding's label (GV-153): it must already be what the write rule makes of
+ * it (`writeLabel`), as an honest writer sends it. A label only the read rule takes would make the
+ * binding body unbuildable for everyone (`keylessBody` throws), and stall the setup it joined.
+ */
+export function writtenLabel(f: Fields, key: string, name: string): string {
+  const label = f.label(key);
+  let written: string;
+  try {
+    written = writeLabel(label);
+  } catch {
+    return refuse('BAD_FIELD', name);
+  }
+  if (written !== label) refuse('BAD_FIELD', name);
+  return label;
+}
+
 function readBody(value: CborValue): KeylessAcceptBody {
   const f = new Fields(value, ['v', 'kind', 'network', 'setupId', 'invite', 'role', 'label', 'device', 'acceptedAt'], [], 'body');
   expectHeader(f, PAYLOAD_KIND.ACCEPT_KEYLESS);
@@ -189,7 +206,7 @@ function readBody(value: CborValue): KeylessAcceptBody {
     setupId: f.bytes('setupId', SETUP_ID_BYTES),
     invite: f.bytes('invite', 32),
     role: role as KeylessInviteRole,
-    label: f.label('label'),
+    label: writtenLabel(f, 'label', 'body.label'),
     device: { ed25519Pub, x25519Pub },
     acceptedAt: f.uint('acceptedAt'),
   };

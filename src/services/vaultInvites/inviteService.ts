@@ -139,7 +139,9 @@ export type InviteErrorCode =
    * many keyless joiners as the setup state holds have joined or been invited, or the answer was
    * the wrong kind (an owner's to a role invitation, or a keyless one to an owner's).
    */
-  | 'KEYLESS_CLOSED';
+  | 'KEYLESS_CLOSED'
+  /** The answer does not fit the invitation (GV-153): an owner's to a viewer's or proposer's, or a keyless one to an owner's. */
+  | 'WRONG_ROLE';
 
 export class InviteServiceError extends Error {
   constructor(
@@ -367,6 +369,9 @@ const DAY_S = 86_400;
  * bindings round started (GV-153). After it the final manifest is built with whoever is ready.
  */
 export const KEYLESS_SIGN_WAIT_MS = 24 * 60 * 60 * 1000;
+
+/** The `seq` of the one state a refused keyless joiner gets: above any this setup sends, so nothing follows it. */
+const MAX_REFUSED_SEQ = 2147483647;
 
 /** A QR lives ten minutes; a copied link as long as its invitation (PROTOCOL 5). */
 export const QR_LIFETIME_S = 600;
@@ -1101,6 +1106,9 @@ export function createInviteService(deps: InviteServiceDeps) {
       };
     }
     if (used.has(payment) || used.has(stake)) return 'refused';
+    // One device, one role (GV-153): a device that joined as a viewer or proposer is no owner's device.
+    const keylessKeys = new Set((s.keyless ?? []).flatMap(k => [k.device.ed25519Pub, k.device.x25519Pub]));
+    if (keylessKeys.has(bytesToHex(accepted.body.device.ed25519Pub)) || keylessKeys.has(bytesToHex(accepted.body.device.x25519Pub))) return 'refused';
     // By link from someone who was also invited by name: their own slot fills, not another one.
     const target = slot
       ?? s.slots.find(x => !x.accept && x.invite?.stakeCredential === credential)
@@ -1180,15 +1188,21 @@ export function createInviteService(deps: InviteServiceDeps) {
     if (s.seenResponses.includes(accepted.digest)) return s;
     const seen: StoredSetup = { ...used, seenResponses: [...s.seenResponses, accepted.digest] };
     const ed25519Pub = bytesToHex(accepted.body.device.ed25519Pub);
+    const x25519Pub = bytesToHex(accepted.body.device.x25519Pub);
     const own = await readDeviceVaultKey(records).catch(() => null);
+    const ownInvite = await readDeviceInviteKey(records, log).catch(() => null);
+    // Every device key already in the setup, Ed25519 and X25519 alike: the manifest takes each once.
     const taken = new Set([
       ...(own ? [bytesToHex(own.publicKey)] : []),
-      ...s.slots.flatMap(x => (x.accept?.device ? [x.accept.device.ed25519Pub] : [])),
-      ...(s.keyless ?? []).map(k => k.device.ed25519Pub),
+      ...(ownInvite ? [bytesToHex(ownInvite.publicKey)] : []),
+      ...s.slots.flatMap(x => (x.accept?.device ? [x.accept.device.ed25519Pub, x.accept.device.x25519Pub] : [])),
+      ...(s.keyless ?? []).flatMap(k => [k.device.ed25519Pub, k.device.x25519Pub]),
     ]);
-    if (taken.has(ed25519Pub) || s.relay || (s.keyless ?? []).filter(k => k.role === accepted.body.role).length >= (accepted.body.role === 'viewer' ? MAX_SETUP_VIEWERS : MAX_SETUP_PROPOSERS)) {
-      log('vault invite: a keyless ACCEPT came too late, or from a device already in the setup; it was not used');
-      return seen;
+    const full = (s.keyless ?? []).filter(k => k.role === accepted.body.role).length >= (accepted.body.role === 'viewer' ? MAX_SETUP_VIEWERS : MAX_SETUP_PROPOSERS);
+    if (taken.has(ed25519Pub) || taken.has(x25519Pub) || s.relay || full || !bodyBuildable(accepted.body)) {
+      log('vault invite: a keyless ACCEPT came too late, from a device already in the setup, or with a body nobody can build; it was not used');
+      // Told, so its device stops waiting: a cancel proven by the link's revoke secret (PROTOCOL 9.8).
+      return { ...seen, keylessRefused: [...(s.keylessRefused ?? []), { responseId: r.responseId, x25519Pub, ...(link.revokeSecret ? { revokeSecret: link.revokeSecret } : {}) }] };
     }
     const joiner: StoredKeyless = {
       role: accepted.body.role,
@@ -1203,6 +1217,64 @@ export function createInviteService(deps: InviteServiceDeps) {
       ...(link.revokeSecret ? { revokeSecret: link.revokeSecret } : {}),
     };
     return { ...seen, keyless: [...(s.keyless ?? []), joiner] };
+  }
+
+  /** Whether a joiner's binding body can be built (GV-153): any vault id gives the same answer. */
+  function bodyBuildable(body: { readonly role: KeylessInviteRole; readonly label: string; readonly device: { readonly ed25519Pub: Uint8Array; readonly x25519Pub: Uint8Array } }): boolean {
+    try {
+      keylessBody('00'.repeat(32), { role: body.role, label: body.label, device: body.device });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Removes a viewer or proposer before the bindings round (GV-153): the initiator does not want it
+   * in the vault. Its device is told, as a late joiner is.
+   */
+  async function removeKeyless(input: { setupId?: unknown; deviceId?: unknown }) {
+    return serial(async () => {
+      const s = await loadSetup(input.setupId);
+      if (s.relay) return fail('KEYLESS_CLOSED', { reason: 'started' });
+      const k = (s.keyless ?? []).find(x => x.deviceId === input.deviceId) ?? fail('NOT_FOUND');
+      const next: StoredSetup = {
+        ...s,
+        keyless: (s.keyless ?? []).filter(x => x !== k),
+        keylessRefused: [...(s.keylessRefused ?? []), { responseId: k.responseId, x25519Pub: k.device.x25519Pub, ...(k.revokeSecret ? { revokeSecret: k.revokeSecret } : {}) }],
+      };
+      await records.putSetup(next);
+      return setupView(await tellRefused(next));
+    });
+  }
+
+  /**
+   * Keyless joiners not taken (late, a device already in, removed): each is sent one `cancelled`
+   * state with the revoke secret of the link it answered, so it stops waiting. Never throws.
+   */
+  async function tellRefused(setup: StoredSetup): Promise<StoredSetup> {
+    let s = setup;
+    const due = (s.keylessRefused ?? []).filter(x => !x.told && x.revokeSecret);
+    if (due.length === 0) return s;
+    const setupId = bytes(s.setupId);
+    const told: string[] = [];
+    for (const x of due) {
+      const key = hexToBytes(x.x25519Pub);
+      if (!key || !isUsableX25519Key(key)) continue;
+      try {
+        // Above any state this setup will send: a refused joiner gets nothing else.
+        const sealed = sealForRecipients('SETUP-STATE', setupId, encodeSetupCancel({ setupId, seq: MAX_REFUSED_SEQ, secret: bytes(x.revokeSecret as string) }), [{ slot: 0, key }], sealRandomness(1));
+        await api.putState(s.setupId, x.responseId, { seq: MAX_REFUSED_SEQ, ...sealed });
+        told.push(x.responseId);
+      } catch (error) {
+        if (error instanceof InviteApiError && error.code === 'stale_seq') told.push(x.responseId);
+        else log(`vault invite: a refused keyless joiner was not told (${error instanceof InviteApiError ? error.code : 'error'}); it is told later`);
+      }
+    }
+    if (told.length === 0) return s;
+    s = { ...s, keylessRefused: (s.keylessRefused ?? []).map(x => (told.includes(x.responseId) ? { ...x, told: true } : x)) };
+    await records.putSetup(s);
+    return s;
   }
 
   /** Reads the answers gero-sync holds for a setup and fills the slots (fail closed). */
@@ -1654,7 +1726,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     return serial(async () => {
       const r = answerable(await loadReceived(input.ref));
       // A viewer's or proposer's invitation is answered without a vault key (`joinKeyless`).
-      if (r.summary.role) return fail('KEYLESS_CLOSED', { reason: 'role' });
+      if (r.summary.role) return fail('WRONG_ROLE');
       const wallet = await walletOf(input.walletId);
       if (walletNetwork(wallet) !== vaultNetworkOf(r.network)) return fail('WRONG_NETWORK');
       const credential = deps.wallets.stakeCredential(wallet) ?? fail('NOT_SUPPORTED');
@@ -1669,7 +1741,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       // before anything is sent, when another wallet on this device joined this setup or started it
       // (gero-sync answers 409 already_joined for the first).
       const otherWalletJoined = (await records.receivedAll()).some(other => other.ref !== r.ref && other.setupId === r.setupId
-        && other.join !== undefined && other.join.walletId !== wallet.id && (other.state === 'accepted' || other.state === 'completed'));
+        && ((other.join !== undefined && other.join.walletId !== wallet.id) || other.keylessJoin !== undefined) && (other.state === 'accepted' || other.state === 'completed'));
       const ownSetup = await records.setup(r.setupId);
       if (otherWalletJoined || (ownSetup !== undefined && ownSetup.walletId !== wallet.id)) return fail('DEVICE_ALREADY_JOINED');
       if (!(await deps.wallets.backedUp(wallet.id))) return fail('NOT_BACKED_UP');
@@ -1749,7 +1821,7 @@ export function createInviteService(deps: InviteServiceDeps) {
   async function joinKeyless(input: { ref?: unknown; walletId?: unknown; label?: unknown }) {
     return serial(async () => {
       const r = answerable(await loadReceived(input.ref));
-      const role = r.summary.role ?? fail('KEYLESS_CLOSED', { reason: 'role' });
+      const role = r.summary.role ?? fail('WRONG_ROLE');
       if (r.source !== 'link' || !r.macKey || !r.joinToken) return fail('REFUSED');
       const wallet = await walletOf(input.walletId);
       if (walletNetwork(wallet) !== vaultNetworkOf(r.network)) return fail('WRONG_NETWORK');
@@ -1986,7 +2058,9 @@ export function createInviteService(deps: InviteServiceDeps) {
       vaultId: relay.vaultId,
       ...(relay.status === 'final' ? { manifest: relay.manifest } : {}),
       waiting: s.slots.filter(x => !x.accept?.binding).map(x => x.n),
-      unsent: s.slots.filter(x => relay.sent[x.accept?.responseId ?? ''] !== relay.seq).map(x => x.n),
+      // A two-owner cosigner with no proposer to admit gets no bindings state: it is not waited for.
+      unsent: s.slots.filter(x => relay.sent[x.accept?.responseId ?? ''] !== relay.seq
+        && !(relay.status === 'bindings' && s.owners < 3 && !relay.proposers?.length)).map(x => x.n),
       ...(relay.status === 'bindings' && s.keyless?.length ? {
         keylessWaiting: s.keyless.filter(k => !keylessReady(s, k, bindingOfHex(relay.ownBinding)?.deviceId ?? '')).length,
         keylessUntil: (relay.bindingsAt ?? 0) + KEYLESS_SIGN_WAIT_MS,
@@ -2068,7 +2142,15 @@ export function createInviteService(deps: InviteServiceDeps) {
     await records.putAckContext({ walletId: s.walletId, vaultId, accountKey: material.accountKey, ownIndex: s.ownIndex, device: deviceOf(deviceKey, invite.publicKey) });
     const keyless = s.keyless ?? [];
     const ownId = deviceIdOf(bytesToHex(deviceKey.publicKey));
-    const admitted = keyless.map(k => ({ ...k, admissions: { ...(k.admissions ?? {}), [ownId]: signWithDeviceKey(deviceKey, bytesToHex(keylessAdmissionSubject(vaultId, joinerOf(k)))) } }));
+    // One joiner whose body cannot be built is left without this device's admission (never ready),
+    // instead of stopping the round for everyone.
+    const admitted = keyless.map(k => {
+      try {
+        return { ...k, admissions: { ...(k.admissions ?? {}), [ownId]: signWithDeviceKey(deviceKey, bytesToHex(keylessAdmissionSubject(vaultId, joinerOf(k)))) } };
+      } catch {
+        return k;
+      }
+    });
     const proposers = keyless.filter(k => k.role === 'proposer').map(k => k.deviceId);
     // Two owners: the cosigner's binding came in their ACCEPT, so this manifest is already final,
     // unless keyless joiners must sign and be admitted first.
@@ -2173,7 +2255,8 @@ export function createInviteService(deps: InviteServiceDeps) {
    */
   async function advanceRelay(setup: StoredSetup): Promise<StoredSetup> {
     let s = setup;
-    if ((s.state !== 'open' && s.state !== 'completed') || !allJoined(s)) return s;
+    if (s.state !== 'open' && s.state !== 'completed') return s;
+    if (!allJoined(s)) return tellRefused(s);
     try {
       if (!s.relay) {
         const material = signer(s.setupId);
@@ -2181,23 +2264,42 @@ export function createInviteService(deps: InviteServiceDeps) {
         const started = await startRelay(s, material);
         s = { ...s, relay: started.relay, ...(started.keyless ? { keyless: started.keyless } : {}) };
         await records.putSetup(s);
+        // No viewer or proposer joins once the round started: their links are withdrawn.
+        const open = s.links.filter(l => l.role && l.state === 'open');
+        for (const l of open) await api.deleteLink(s.setupId, l.joinTokenHash).catch(() => undefined);
+        if (open.length) {
+          s = { ...s, links: s.links.map(l => (open.includes(l) ? { ...l, state: 'withdrawn' as const } : l)) };
+          await records.putSetup(s);
+        }
       }
+      s = await tellRefused(s);
       const relay = s.relay;
       if (relay && relay.status === 'bindings' && s.slots.every(x => x.accept?.binding !== undefined) && keylessSettled(s, relay)) {
         // The keyless joiners that are ready go in, as many as the final state holds (GV-153,
         // PROTOCOL 12.7): the last to join are left out first. The rest are told by the final state.
         const ownId = bindingOfHex(relay.ownBinding)?.deviceId ?? '';
-        let included = (s.keyless ?? []).filter(k => keylessReady(s, k, ownId));
+        const buildable = (k: StoredKeyless): boolean => {
+          try {
+            keylessManifestBinding(s, relay.vaultId, k, ownId);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        let included = (s.keyless ?? []).filter(k => keylessReady(s, k, ownId) && buildable(k));
         const buildFinal = (list: readonly StoredKeyless[]) => setupManifest({
           network: s.network, threshold: s.threshold, owners: setupOwners(s, relay.ownBinding), revisedAt: relay.revisedAt,
           viewers: list.filter(k => k.role === 'viewer').map(k => keylessManifestBinding(s, relay.vaultId, k, ownId)),
           proposers: list.filter(k => k.role === 'proposer').map(k => keylessManifestBinding(s, relay.vaultId, k, ownId)),
         });
-        let built = await buildFinal(included);
-        while (included.length > 0 && !fitsSetupState({ setupId: bytes(s.setupId), seq: relay.seq + 1, status: 'final', manifest: built.manifest })) {
+        // A manifest that does not build or fit loses its last-joined keyless entry, down to none:
+        // the owners' vault is never held back by a viewer or a proposer.
+        let built = await buildFinal(included).catch(() => undefined);
+        while (included.length > 0 && (!built || !fitsSetupState({ setupId: bytes(s.setupId), seq: relay.seq + 1, status: 'final', manifest: built.manifest }))) {
           included = included.slice(0, -1);
-          built = await buildFinal(included);
+          built = await buildFinal(included).catch(() => undefined);
         }
+        if (!built) built = await buildFinal([]);
         const includedIds = included.map(k => k.deviceId);
         const leftOut = (s.keyless ?? []).map(k => k.deviceId).filter(id => !includedIds.includes(id));
         s = {
@@ -2391,6 +2493,11 @@ export function createInviteService(deps: InviteServiceDeps) {
       const expect = keylessExpectation(stored);
       if (!k || !expect) continue;
       const row = rows.filter(x => x.setupId === r.setupId && x.responseId === k.responseId).sort((a, b) => b.seq - a.seq)[0];
+      // Nothing came a week after the invitation expired (the setup is gone on gero-sync): the join ends.
+      if (!row && !k.setupState && nowS() >= r.summary.expiresAt + 7 * DAY_S) {
+        await records.putReceived(endState(r, 'expired'));
+        continue;
+      }
       if (row && row.seq > (k.setupState?.seq ?? 0)) {
         const opened = await openSetupStateDelivery(row.delivery, secret, expect);
         if (opened.ok === false) {
@@ -2698,11 +2805,15 @@ export function createInviteService(deps: InviteServiceDeps) {
       // one the state named. Approving the round is what admits them; one left out is not admitted.
       const named = (state.proposers ?? []).map(p => deviceIdOf(p.ed25519Pub));
       if (input.admit !== undefined && (!Array.isArray(input.admit) || input.admit.some(id => typeof id !== 'string' || !named.includes(id)))) return fail('INVALID_INPUT', { field: 'admit' });
-      const admit = input.admit === undefined ? named : (input.admit as string[]);
+      // Fail closed: a proposer is admitted only when the owner named it (the screen shows each one).
+      const admit = input.admit === undefined ? [] : [...new Set(input.admit as string[])];
       const r: StoredReceived = state.status === 'bindings' && named.length ? { ...r0, join: { ...j0, admitted: { seq: state.seq, proposers: admit } } } : r0;
       const j = r.join as NonNullable<StoredReceived['join']>;
-      if (r !== r0) await records.putReceived(r);
-      if (j.binding) return receivedView(await advanceJoin(r));
+      if (j.binding) {
+        // The binding is made already (two owners): the approval of the round is all that is stored.
+        if (r !== r0) await records.putReceived(r);
+        return receivedView(await advanceJoin(r));
+      }
       const material = await openKey(j.walletId, input.auth ?? {}, j.ownIndex);
       try {
         if (material.payment !== j.payment || material.stake !== j.stake) return fail('NOT_SUPPORTED');
@@ -2910,6 +3021,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     forPush,
     linkDevice,
     joinKeyless,
+    removeKeyless,
     finishSetupNow,
     keylessNumber,
     confirmKeylessNumber,
