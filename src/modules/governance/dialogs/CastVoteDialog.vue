@@ -62,11 +62,6 @@
           <span class="t-caption cast-vote__meta-label">{{ t('governance.votingPower') }}</span>
           <span class="t-body-2 g-num cast-vote__meta-value">{{ votingPowerDisplay }}</span>
         </div>
-
-        <div v-if="buildError" role="alert" class="cast-vote__banner cast-vote__banner--blocked">
-          <v-icon size="small" class="mr-2" color="var(--g-error)">mdi-alert-circle-outline</v-icon>
-          <span class="t-caption">{{ buildError }}</span>
-        </div>
       </template>
 
       <!-- Phase 2: what you are about to sign, then the shared auth path. -->
@@ -97,9 +92,14 @@
       </template>
     </v-card-text>
     <!-- The foot: each phase's action, outside the content area, so it never scrolls away or moves.
-         The check's hint sits right above Review vote, and the button keeps its place under it. -->
+         A build error and the check's hint sit right above Review vote, which keeps its place. -->
     <v-card-actions class="px-4 pt-0 pb-3 cast-vote__foot">
       <template v-if="phase === 'choose'">
+        <!-- Here, not in the content area: a batch scrolls that, and the error must stay in view. -->
+        <div v-if="buildError" role="alert" class="cast-vote__banner cast-vote__banner--blocked">
+          <v-icon size="small" class="mr-2" color="var(--g-error)">mdi-alert-circle-outline</v-icon>
+          <span class="t-caption">{{ buildError }}</span>
+        </div>
         <p v-if="building" class="t-caption cast-vote__hint cast-vote__hint--center">{{ t('governance.checkingActions') }}</p>
         <div class="cast-vote__cta">
           <GButton

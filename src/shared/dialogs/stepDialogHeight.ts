@@ -7,10 +7,14 @@ const OVERLAY_MARGINS_PX = 48;
  *
  * Pass it to BaseDialog as both `min-height` and `height`, with the dialog's buttons in a
  * `v-card-actions` after its `v-card-text`. The card is a flex column: the content area takes the
- * room the actions leave, so the dialog never changes size between steps, and Back, Continue
- * and Sign stay in one place whatever note or error appears. Anything taller than this (a note
- * added later, a longer translation, more recipients) scrolls inside the content area, the
- * dialog's one scroll container.
+ * room the actions leave, so the dialog keeps one size from step to step, and anything taller
+ * (a note added later, a longer translation, more recipients) scrolls inside the content area,
+ * the dialog's one scroll container, while Back, Continue and Sign stay put.
+ *
+ * Only the content area gives way. Keep what the action row holds short (the buttons, a password
+ * field, one note about the button under it) and put anything long, such as a progress panel,
+ * in the content area: an action row taller than the room left, or a window too short for the
+ * header and the action row alone, makes the whole card scroll again.
  */
 export function stepDialogHeight(tallestStepPx: number): string {
   if (!Number.isFinite(tallestStepPx) || tallestStepPx <= 0) throw new RangeError(`stepDialogHeight: ${tallestStepPx}`);
