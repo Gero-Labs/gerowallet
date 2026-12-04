@@ -8,6 +8,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import KeylessInvitesCard from './KeylessInvitesCard.vue';
 import KeylessInviteDialog from './KeylessInviteDialog.vue';
+import KeylessQrDialog from './KeylessQrDialog.vue';
 import JoinedVerifyDialog from './JoinedVerifyDialog.vue';
 import type { ReceivedView, SetupViewModel } from './inviteClient';
 
@@ -54,8 +55,25 @@ describe('the viewers and proposers card (create)', () => {
     const w = mount(KeylessInvitesCard, { props: { setup: started, busy: false, makeLink: async () => null, now: Date.now() }, global: global(), attachTo: document.body });
     expect(q('[data-test="keyless-qr-viewer"]')).toBeNull();
     expect(q('[data-test="keyless-remove"]')).toBeNull();
+    // Leaving them out is for good: it is asked once more.
     (q('[data-test="keyless-finish-now"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(w.emitted('finish-now')).toBeUndefined();
+    (q('[data-test="keyless-finish-confirm"]') as HTMLButtonElement).click();
     expect(w.emitted('finish-now')).toHaveLength(1);
+  });
+
+  it('lets the initiator admit each joiner, and says when a link could not be copied', async () => {
+    const makeLink = vi.fn(async () => ({ url: 'https://gerowallet.io/vault-invite#gvi1y', payload: 'gvi1y', expiresAt: Date.now() + 1000, joinTokenHash: 'ee'.repeat(32), setup: setup() }));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(async () => { throw new Error('not focused'); }) }, configurable: true });
+    const w = mount(KeylessInvitesCard, { props: { setup: setup(), busy: false, makeLink, now: Date.now() }, global: global(), attachTo: document.body });
+    (document.querySelector(`[data-test="keyless-admit-${'d2'.repeat(16)}"] input`) as HTMLInputElement).click();
+    await flushPromises();
+    expect(w.emitted('admit')?.[0]).toEqual(['d2'.repeat(16), true]);
+    (q('[data-test="keyless-link-proposer"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(q('[data-test="keyless-link-failed-proposer"]')).not.toBeNull();
+    expect(q('[data-test="keyless-link-copied-proposer"]')).toBeNull();
   });
 });
 
@@ -102,7 +120,80 @@ describe('the invitee’s dialog for a viewer or proposer invitation', () => {
   });
 });
 
+describe('the one-time QR for a viewer or proposer', () => {
+  it('asks again only on Retry after a failure, and withdraws an open code on close', async () => {
+    vi.useFakeTimers();
+    const makeLink = vi.fn(async () => null);
+    const withdraw = vi.fn(async () => undefined);
+    const w = mount(KeylessQrDialog, { props: { isOpen: true, role: 'viewer', makeLink, problemOf: () => 'NETWORK', setup: setup(), withdraw }, global: global(), attachTo: document.body });
+    await flushPromises();
+    expect(makeLink).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(makeLink).toHaveBeenCalledTimes(1);
+    const answer = { url: 'u', payload: 'gvi1z', expiresAt: Date.now() + 600_000, joinTokenHash: 'f0'.repeat(32), setup: setup() };
+    makeLink.mockResolvedValueOnce(answer as never);
+    (q('[data-test="keyless-qr-retry"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(makeLink).toHaveBeenCalledTimes(2);
+    await w.setProps({ setup: setup({ links: [{ joinTokenHash: 'f0'.repeat(32), kind: 'qr', expiresAt: answer.expiresAt, state: 'open' }] }) });
+    (q('[data-test="keyless-qr-done"]') as HTMLButtonElement).click();
+    expect(withdraw).toHaveBeenCalledWith('f0'.repeat(32));
+    vi.useRealTimers();
+  });
+});
+
+describe('the invitee’s dialog, every state', () => {
+  const client = () => ({ joinKeyless: vi.fn(), decline: vi.fn(async () => roleInvite({ state: 'declined' })), keylessNumber: vi.fn(), confirmKeylessNumber: vi.fn() });
+  it('cannot join without a wallet of the network, and declines', async () => {
+    const c = client();
+    const w = mount(KeylessInviteDialog, { props: { isOpen: true, invite: roleInvite(), walletId: null, client: c }, global: global(), attachTo: document.body });
+    await flushPromises();
+    expect(q('[data-test="keyless-no-wallet"]')).not.toBeNull();
+    expect((q('[data-test="keyless-join"]') as HTMLButtonElement).disabled).toBe(true);
+    (q('[data-test="keyless-decline"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(c.decline).toHaveBeenCalledWith(roleInvite().ref);
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('says it was left out, and that a cancelled setup is over', async () => {
+    const left = roleInvite({ state: 'completed', keylessJoin: { walletId: 7, role: 'proposer', label: 'Me', acceptedAt: 1, status: 'leftOut' } });
+    const w = mount(KeylessInviteDialog, { props: { isOpen: true, invite: left, walletId: 7, client: client() }, global: global(), attachTo: document.body });
+    await flushPromises();
+    expect(q('[data-test="keyless-status"]')?.textContent).toContain('gerovault.keyless.join.leftOut');
+    w.unmount();
+    const cancelled = roleInvite({ state: 'cancelled', revokedByInviter: true, keylessJoin: { walletId: 7, role: 'proposer', label: 'Me', acceptedAt: 1, status: 'waiting' } });
+    mount(KeylessInviteDialog, { props: { isOpen: true, invite: cancelled, walletId: 7, client: client() }, global: global(), attachTo: document.body });
+    await flushPromises();
+    expect(q('[data-test="keyless-ended"]')?.textContent).toContain('gerovault.keyless.review.cancelled');
+    expect(q('[data-test="keyless-status"]')).toBeNull();
+  });
+});
+
 describe('the cosigner’s approval of a round with proposers', () => {
+  it('two owners: asks only who to admit, with no credential', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/vaults', name: 'gerovault', component: { render: () => null } }] });
+    const view = {
+      ...roleInvite({ state: 'accepted', role: undefined, vault: { name: 'Ops treasury', threshold: 2, owners: 2 } }),
+      join: { walletId: 7, ownIndex: 4, label: 'Me', payment: 'aa', stake: 'bb', acceptedAt: 1, verified: false, link: 'needsApproval', proposersToAdmit: [{ deviceId: 'd2'.repeat(16), label: 'Bookkeeper' }] },
+    } as ReceivedView;
+    const admitProposers = vi.fn(async () => view);
+    const linkDevice = vi.fn();
+    mount(JoinedVerifyDialog, {
+      props: { isOpen: true, invite: view, keySource: 'password', unlockAccountKey: async () => { throw new Error('unused'); }, store: {} as never, client: { markJoined: async () => null, linkDevice, admitProposers } } as never,
+      global: { plugins: [createTestVuetify(), router], config: { globalProperties: mockGlobalProperties({ $t }) } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(q('[data-test="joined-link-password"]')).toBeNull();
+    (document.querySelector(`[data-test="joined-admit-${'d2'.repeat(16)}"] input`) as HTMLInputElement).click();
+    await flushPromises();
+    (q('[data-test="joined-admit-send"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(admitProposers).toHaveBeenCalledWith(view.ref, ['d2'.repeat(16)]);
+    expect(linkDevice).not.toHaveBeenCalled();
+  });
+
   it('admits nobody unless the owner ticks them', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/vaults', name: 'gerovault', component: { render: () => null } }] });
     const view = {

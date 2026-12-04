@@ -98,6 +98,13 @@ export const inviteClient = {
   finishSetupNow: (setupId: string) => call<SetupViewModel>('GEROVAULT_SETUP_FINISH_NOW', { setupId }),
   /** Removes a viewer or proposer before the bindings round (GV-153); its device is told. */
   removeKeyless: (setupId: string, deviceId: string) => call<SetupViewModel>('GEROVAULT_SETUP_REMOVE_KEYLESS', { setupId, deviceId }),
+  /** The initiator admits a viewer or proposer, or takes it back, before the round (GV-153). */
+  admitKeyless: (setupId: string, deviceId: string, admit: boolean) => call<SetupViewModel>('GEROVAULT_SETUP_ADMIT_KEYLESS', { setupId, deviceId, admit }),
+  /**
+   * A two-owner cosigner's answer to a round with proposers (GV-153): its binding is made already, so
+   * no credential is asked; only the proposers named in `admit` are admitted.
+   */
+  admitProposers: (ref: string, admit: readonly string[]) => call<ReceivedView>('GEROVAULT_INVITE_LINK_DEVICE', { ref, admit }),
   withdrawLink: (setupId: string, joinTokenHash: string) => call<SetupViewModel>('GEROVAULT_SETUP_WITHDRAW_LINK', { setupId, joinTokenHash }),
   refreshSetup: (setupId: string) => call<SetupViewModel>('GEROVAULT_SETUP_REFRESH', { setupId }),
   remind: (setupId: string, n: number) => call<SetupViewModel>('GEROVAULT_SETUP_REMIND', { setupId, n }),

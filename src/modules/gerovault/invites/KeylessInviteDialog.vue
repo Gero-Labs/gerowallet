@@ -1,5 +1,6 @@
 <template>
-  <BaseDialog :is-open="isOpen" size="md" :min-height="0" :persistent="busy" :title="$t('gerovault.invite.review.title')" @close="emit('close')">
+  <!-- One height from review to joined to verified: the dialog never jumps or moves its buttons. -->
+  <BaseDialog :is-open="isOpen" size="md" :min-height="520" :persistent="busy" :title="$t('gerovault.invite.review.title')" @close="emit('close')">
     <div class="keyless-invite" data-test="keyless-invite">
       <header class="keyless-invite__hero">
         <span class="t-label">{{ $t('gerovault.keyless.review.from', { name: inviter }) }}</span>
@@ -24,6 +25,7 @@
           {{ $t(`gerovault.keyless.review.${role}Enforced`) }}
         </p>
         <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert">{{ $t(inviteProblemKey(problem)) }}</GNote>
+        <p v-if="walletId === null" class="t-caption gvc-muted" data-test="keyless-no-wallet">{{ $t('gerovault.keyless.review.noWallet') }}</p>
         <div class="keyless-invite__actions">
           <GButton tier="secondary" :disabled="busy" data-test="keyless-decline" @click="decline()">{{ $t('gerovault.keyless.review.decline') }}</GButton>
           <GButton tier="primary" :loading="busy" :disabled="walletId === null" data-test="keyless-join" @click="join()">{{ $t(`gerovault.keyless.review.${role}Join`) }}</GButton>
@@ -31,7 +33,7 @@
       </template>
 
       <!-- Joined: where it stands, and the number once the vault is here. -->
-      <template v-else-if="invite.keylessJoin">
+      <template v-else-if="invite.keylessJoin && (invite.state === 'accepted' || invite.state === 'completed')">
         <GNote :icon="statusIcon" role="status" data-test="keyless-status">{{ $t(`gerovault.keyless.join.${invite.keylessJoin.status}`, { name: inviter }) }}</GNote>
         <template v-if="invite.keylessJoin.status === 'done' && invite.keylessJoin.vaultId">
           <section v-if="number" class="keyless-invite__number" :aria-label="$t('gerovault.keyless.number.title', { name: inviter })">
@@ -49,9 +51,17 @@
           <div v-else class="g-skeleton keyless-invite__skeleton" role="status" :aria-label="$t('common.loading')"></div>
         </template>
         <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert">{{ $t(inviteProblemKey(problem)) }}</GNote>
+        <div v-if="!(invite.keylessJoin.status === 'done' && number && !number.verified)" class="keyless-invite__actions keyless-invite__actions--end">
+          <GButton tier="primary" data-test="keyless-close" @click="emit('close')">{{ $t('common.done') }}</GButton>
+        </div>
       </template>
 
-      <GNote v-else icon="mdi-information-outline" role="status" data-test="keyless-ended">{{ $t('gerovault.keyless.review.ended') }}</GNote>
+      <template v-else>
+        <GNote icon="mdi-information-outline" role="status" data-test="keyless-ended">{{ $t(invite.revokedByInviter ? 'gerovault.keyless.review.cancelled' : 'gerovault.keyless.review.ended', { name: inviter }) }}</GNote>
+        <div class="keyless-invite__actions keyless-invite__actions--end">
+          <GButton tier="primary" data-test="keyless-close" @click="emit('close')">{{ $t('common.done') }}</GButton>
+        </div>
+      </template>
     </div>
   </BaseDialog>
 </template>
@@ -134,10 +144,17 @@ const confirm = () => run(async () => {
   if (!k?.vaultId) return;
   const { verified } = await props.client.confirmKeylessNumber(k.walletId, k.vaultId);
   if (number.value) number.value = { ...number.value, verified };
+  // The list behind the dialog stops asking for the number.
+  emit('changed', { ...props.invite, keylessJoin: { ...k, verified } });
 });
 
 onMounted(() => { void loadNumber(); });
-watch(() => props.invite.keylessJoin?.status, () => { void loadNumber(); });
+// Another invitation in the same dialog (the host also keys it by ref): nothing of the last one stays.
+watch(() => [props.invite.ref, props.invite.keylessJoin?.vaultId, props.invite.keylessJoin?.status], () => {
+  number.value = null;
+  problem.value = null;
+  void loadNumber();
+});
 </script>
 
 <style scoped>
@@ -188,5 +205,12 @@ watch(() => props.invite.keylessJoin?.status, () => { void loadNumber(); });
   display: flex;
   justify-content: space-between;
   gap: var(--g-s-2);
+  margin-top: auto;
+}
+.keyless-invite__actions--end {
+  justify-content: flex-end;
+}
+.keyless-invite {
+  min-height: 100%;
 }
 </style>

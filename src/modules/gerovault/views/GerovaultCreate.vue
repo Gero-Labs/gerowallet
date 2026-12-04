@@ -48,6 +48,7 @@
               :now="now"
               @show-qr="keylessQr = $event"
               @remove="flow.removeKeyless($event)"
+              @admit="(deviceId, admit) => flow!.admitKeyless(deviceId, admit)"
               @finish-now="flow.finishKeylessNow()"
             />
             <GNote v-if="setupStarted" icon="mdi-information-outline" role="status" data-test="create-can-close">
@@ -144,6 +145,8 @@
         :role="keylessQr"
         :make-link="(kind, role) => flow!.makeLink(kind, role)"
         :problem-of="() => flow?.inviteProblem.value?.code ?? null"
+        :setup="flow.setup.value"
+        :withdraw="(hash) => flow!.withdrawLink(hash)"
         @close="keylessQr = null"
       />
     </template>

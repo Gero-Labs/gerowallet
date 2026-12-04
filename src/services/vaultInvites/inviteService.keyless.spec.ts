@@ -121,13 +121,17 @@ async function joinByName(adam: Device, who: Device, setupId: string, n: number)
 }
 
 /** The initiator makes a role link; the keyless device opens it and joins with no key. */
-async function joinKeyless(adam: Device, who: Device, setupId: string, role: 'viewer' | 'proposer'): Promise<string> {
+async function joinKeyless(adam: Device, who: Device, setupId: string, role: 'viewer' | 'proposer', admit = true): Promise<string> {
   await who.service.status();
   const { url } = await adam.service.link({ setupId, kind: 'link', role });
   const opened = await who.service.openLink({ text: url });
   expect(opened.role).toBe(role);
   const joined = await who.service.joinKeyless({ ref: opened.ref, walletId: who.walletId, label: NAMES[who.walletId] });
   expect(joined.keylessJoin).toMatchObject({ role, status: 'waiting' });
+  // The initiator sees the joiner and ticks it (fail closed: an unticked joiner is never admitted).
+  const seen = await adam.service.refreshSetup({ setupId });
+  const k = seen.keyless?.find(x => x.label === NAMES[who.walletId]);
+  if (k && admit) await adam.service.admitKeyless({ setupId, deviceId: k.deviceId, admit: true });
   return opened.ref;
 }
 
@@ -348,5 +352,20 @@ describe('viewers and proposers at setup (GV-153)', () => {
     const danaJoin = (await dana.service.refreshInvites()).invites.find(i => i.join)!;
     expect(danaJoin.join?.link).toBe('done');
     expect(keylessOf((await vaultStore.get(DANA, final.relay!.vaultId!))!.manifest!.cbor).viewers).toEqual(['Accountant']);
+  });
+
+  it('admits no joiner the initiator did not tick, even when it signed', async () => {
+    const [adam, dana, viewer] = [device(ADAM), device(DANA), device(VIEWER)];
+    const setup = await start(adam, 2);
+    await joinKeyless(adam, viewer, setup.setupId, 'viewer', false);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    await viewer.service.syncStates();
+    const waiting = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(waiting.keyless?.[0]).toMatchObject({ status: 'signed', initiatorAdmits: false });
+    expect((await adam.service.finishSetupNow({ setupId: setup.setupId })).keyless?.[0].status).toBe('leftOut');
+    // Once the round started the tick cannot change.
+    const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => e.code);
+    expect(await code(adam.service.admitKeyless({ setupId: setup.setupId, deviceId: waiting.keyless![0].deviceId, admit: true }))).toBe('KEYLESS_CLOSED');
   });
 });

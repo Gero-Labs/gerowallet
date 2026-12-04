@@ -10,7 +10,7 @@
     <ul v-if="inv.forYou.value.length || inv.toVerify.value.length || inv.keylessJoins.value.length" class="vault-invitations__list">
       <li v-for="i in inv.forYou.value" :key="i.ref" class="glass-panel vault-invitations__row" :data-test="`overview-invite-${i.ref}`">
         <div class="vault-invitations__text">
-          <span class="t-body">{{ $t('gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
+          <span class="t-body">{{ $t(i.role ? `gerovault.keyless.row.invited.${i.role}` : 'gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
           <span class="t-caption gvc-muted">{{ $t('gerovault.invite.overview.terms', { threshold: i.vault.threshold, owners: i.vault.owners, left: rel(timeLeft(i.expiresAt, now)) }) }}</span>
         </div>
         <GButton tier="primary" compact data-test="overview-review" @click="review(i)">{{ $t('gerovault.invite.overview.review') }}</GButton>
@@ -55,7 +55,7 @@
       <ul class="vault-invitations__list">
         <li v-for="i in inv.requests.value" :key="i.ref" class="glass-panel vault-invitations__row">
           <div class="vault-invitations__text">
-            <span class="t-body">{{ $t('gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
+            <span class="t-body">{{ $t(i.role ? `gerovault.keyless.row.invited.${i.role}` : 'gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
             <span class="t-caption gvc-muted">{{ $t('gerovault.invite.review.unknown') }}</span>
           </div>
           <GButton tier="secondary" compact @click="review(i)">{{ $t('gerovault.invite.overview.review') }}</GButton>
@@ -70,6 +70,7 @@
     <OpenInviteDialog v-if="openOpen" :is-open="openOpen" :open="inv.openLink" :problem="() => inv.problem.value" @close="openOpen = false" @opened="opened($event)" />
     <KeylessInviteDialog
       v-if="reviewing && (reviewing.role || reviewing.keylessJoin)"
+      :key="reviewing.ref"
       :is-open="reviewing !== null"
       :invite="reviewing"
       :wallet-id="walletId ?? null"
@@ -174,6 +175,8 @@ function changed(view: ReceivedView): void {
 /** The line, chip and button of a joined vault: link this device, wait for the others, or verify. */
 function joinedStep(i: ReceivedView): { text: string; chip: string; action: string } {
   const link = i.join?.link;
+  // Two owners and proposers to admit (GV-153): only that is asked, no device link.
+  if (link === 'needsApproval' && i.vault.owners === 2 && i.join?.proposersToAdmit?.length) return { text: 'gerovault.keyless.admit.row', chip: 'gerovault.invite.link.chipApprove', action: 'gerovault.keyless.admit.action' };
   if (link === 'needsApproval') return { text: 'gerovault.invite.link.rowApprove', chip: 'gerovault.invite.link.chipApprove', action: 'gerovault.invite.link.action' };
   if (i.vault.owners > 2 && !i.join?.vaultId) return { text: link === 'sent' ? 'gerovault.invite.link.waitingOwners' : 'gerovault.invite.link.waitingInviter', chip: 'gerovault.invite.status.waiting', action: 'gerovault.invite.link.details' };
   if (i.vault.owners > 2) return { text: 'gerovault.invite.overview.verifyOwners', chip: 'gerovault.invite.status.unverified', action: 'gerovault.invite.overview.verifyOwnersAction' };

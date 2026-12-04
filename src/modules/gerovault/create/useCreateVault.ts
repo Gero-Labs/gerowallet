@@ -92,7 +92,7 @@ export interface CreateVaultDeps {
 export interface CreateInviteDeps {
   readonly client: Pick<InviteClient, 'status' | 'holds' | 'startSetup' | 'unlockSetup' | 'updateTerms' | 'getSetup' | 'refreshSetup' | 'invite' | 'link' | 'withdrawLink' | 'remind' | 'revoke' | 'markVerified' | 'completeSetup' | 'cancelSetup'>
     /** Viewers and proposers (GV-153); absent where the setup has none to manage. */
-    & Partial<Pick<InviteClient, 'removeKeyless' | 'finishSetupNow'>>;
+    & Partial<Pick<InviteClient, 'removeKeyless' | 'admitKeyless' | 'finishSetupNow'>>;
   /** The credential of one request from what the user typed (`passKeyAuth` for a PassKey wallet). */
   readonly auth: (password: string) => Promise<InviteAuth>;
   /** Reopen this setup (the Vaults overview's "Continue setup"). */
@@ -378,6 +378,8 @@ export function useCreateVault(deps: CreateVaultDeps) {
 
   /** Removes a viewer or proposer before the bindings round (GV-153); its device is told. */
   const removeKeyless = (deviceId: string) => onSetup((inv, id) => (inv.client.removeKeyless ? inv.client.removeKeyless(id, deviceId) : Promise.reject(new Error('unsupported'))));
+  /** The initiator admits a viewer or proposer, or takes it back (GV-153). */
+  const admitKeyless = (deviceId: string, admit: boolean) => onSetup((inv, id) => (inv.client.admitKeyless ? inv.client.admitKeyless(id, deviceId, admit) : Promise.reject(new Error('unsupported'))));
   /** Finishes the setup without the viewers and proposers still to sign or be admitted (GV-153). */
   const finishKeylessNow = () => onSetup((inv, id) => (inv.client.finishSetupNow ? inv.client.finishSetupNow(id) : Promise.reject(new Error('unsupported'))));
 
@@ -920,6 +922,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
     revokeCosigner,
     makeLink,
     removeKeyless,
+    admitKeyless,
     finishKeylessNow,
     withdrawLink,
     refreshSetup,

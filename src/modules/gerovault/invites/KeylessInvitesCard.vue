@@ -24,6 +24,17 @@
               </span>
             </span>
             <span class="keyless-card__person-end">
+              <!-- The initiator admits each one itself (fail closed): unticked, it never joins. -->
+              <v-checkbox
+                v-if="!started"
+                :model-value="k.initiatorAdmits"
+                :label="$t('gerovault.keyless.admitHere')"
+                density="compact"
+                hide-details
+                :disabled="busy"
+                :data-test="`keyless-admit-${k.deviceId}`"
+                @update:model-value="emit('admit', k.deviceId, $event === true)"
+              />
               <span class="gvc-chip t-caption" :class="chipTone(k.status)">{{ $t(`gerovault.keyless.status.${k.status}`) }}</span>
               <GButton
                 v-if="!started"
@@ -48,8 +59,11 @@
           </GButton>
         </div>
         <p v-if="copied === role" class="t-caption gvc-muted" role="status" :data-test="`keyless-link-copied-${role}`">{{ $t('gerovault.keyless.linkCopied') }}</p>
+        <p v-else-if="copyFailed === role" class="t-caption gvc-error" role="alert" :data-test="`keyless-link-failed-${role}`">{{ $t('gerovault.keyless.linkNotCopied') }}</p>
       </section>
     </div>
+
+    <p v-if="!started && (setup.keyless?.length ?? 0) > 0" class="t-caption gvc-muted" data-test="keyless-admit-note">{{ $t('gerovault.keyless.admitNote') }}</p>
 
     <!-- The rule people most often get wrong, said where they decide (decision (i)). -->
     <GNote icon="mdi-information-outline" data-test="keyless-enforced">
@@ -59,8 +73,14 @@
 
     <GNote v-if="waiting > 0" icon="mdi-timer-sand" role="status" data-test="keyless-waiting">
       {{ $t('gerovault.keyless.waiting', { count: waiting, left: waitingLeft }) }}
-      <div>
-        <GButton tier="tertiary" compact :disabled="busy" data-test="keyless-finish-now" @click="emit('finish-now')">{{ $t('gerovault.keyless.finishNow') }}</GButton>
+      <!-- Leaving them out is for good (they join during setup only): asked once more. -->
+      <div v-if="!confirmFinish">
+        <GButton tier="tertiary" compact :disabled="busy" data-test="keyless-finish-now" @click="confirmFinish = true">{{ $t('gerovault.keyless.finishNow') }}</GButton>
+      </div>
+      <div v-else class="keyless-card__confirm">
+        <span class="t-body-sm">{{ $t('gerovault.keyless.finishConfirm') }}</span>
+        <GButton tier="tertiary" compact :disabled="busy" data-test="keyless-finish-cancel" @click="confirmFinish = false">{{ $t('common.cancel') }}</GButton>
+        <GButton tier="secondary" compact :disabled="busy" data-test="keyless-finish-confirm" @click="confirmFinish = false; emit('finish-now')">{{ $t('gerovault.keyless.finishNow') }}</GButton>
       </div>
     </GNote>
     <p v-else-if="!started" class="t-caption gvc-faint">{{ $t('gerovault.keyless.leftOutNote') }}</p>
@@ -68,7 +88,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue';
+import { computed, onBeforeUnmount, ref, useId } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { displayLabel } from '@/shared/gerovault';
@@ -92,8 +112,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'show-qr', role: 'viewer' | 'proposer'): void;
   (e: 'remove', deviceId: string): void;
+  (e: 'admit', deviceId: string, admit: boolean): void;
   (e: 'finish-now'): void;
 }>();
+const confirmFinish = ref(false);
 const { t } = useTranslation();
 const headingId = useId();
 
@@ -126,18 +148,33 @@ function chipTone(status: KeylessJoinerView['status']): string {
 
 const copying = ref<'viewer' | 'proposer' | null>(null);
 const copied = ref<'viewer' | 'proposer' | null>(null);
+const copyFailed = ref<'viewer' | 'proposer' | null>(null);
+/** The last link made per role while it is still open: copying again reuses it, never mints another. */
+const lastLink = new Map<'viewer' | 'proposer', LinkAnswer>();
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 async function copy(role: 'viewer' | 'proposer'): Promise<void> {
   if (copying.value) return;
   copying.value = role;
+  copied.value = null;
+  copyFailed.value = null;
   try {
-    const link = await props.makeLink('link', role);
+    const kept = lastLink.get(role);
+    const open = kept && props.setup.links.some(l => l.joinTokenHash === kept.joinTokenHash && l.state === 'open');
+    const link = open ? kept : await props.makeLink('link', role);
     if (!link) return;
-    await navigator.clipboard?.writeText(link.url);
+    lastLink.set(role, link);
+    if (!navigator.clipboard) throw new Error('no clipboard');
+    await navigator.clipboard.writeText(link.url);
     copied.value = role;
+    if (copiedTimer) clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => { copied.value = null; }, 8000);
+  } catch {
+    copyFailed.value = role;
   } finally {
     copying.value = null;
   }
 }
+onBeforeUnmount(() => { if (copiedTimer) clearTimeout(copiedTimer); });
 </script>
 
 <style scoped>
@@ -205,7 +242,8 @@ async function copy(role: 'viewer' | 'proposer'): Promise<void> {
   min-width: 0;
 }
 .keyless-card__person-end,
-.keyless-card__actions {
+.keyless-card__actions,
+.keyless-card__confirm {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
