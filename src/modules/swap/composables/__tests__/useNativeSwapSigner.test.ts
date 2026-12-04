@@ -56,7 +56,18 @@ vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: (...a: unknown
 
 // HW-branch deps are only touched when dispatch actually reaches them (Ledger/Trezor/Keystone
 // tests below just assert dispatch happens; these mocks let the module import cleanly).
-vi.mock('@/shared/utils/ledger', () => ({ default: { txToLedger: vi.fn().mockResolvedValue(new Map()) } }));
+vi.mock('@/shared/utils/ledger', () => ({
+  default: {
+    txToLedger: vi.fn().mockResolvedValue(new Map()),
+    connectViaUSB: vi.fn().mockResolvedValue({}),
+    connectViaBT: vi.fn().mockResolvedValue({}),
+    releaseTransport: vi.fn().mockResolvedValue(undefined),
+    classifyLedgerError: vi.fn((e: { message?: string }) =>
+      e?.message?.includes('No device selected')
+        ? { message: 'No Ledger device found.', recognized: true }
+        : { message: e?.message ?? '', recognized: false }),
+  },
+}));
 vi.mock('@/shared/utils/keystone', () => ({
   createKeystoneSignRequest: vi.fn(() => ({ ur: { type: 'ur-type', cbor: Buffer.from('aa', 'hex') } })),
   parseSignature: vi.fn(() => ({ witnessSet: 'KEYSTONE_WIT' })),
@@ -64,6 +75,11 @@ vi.mock('@/shared/utils/keystone', () => ({
   keystoneTxWitnessSet: vi.fn(async () => 'KEYSTONE_WIT'),
 }));
 vi.mock('@/utils/networks', () => ({ default: { resolveNetwork: vi.fn(() => ({})) } }));
+const { lendPoolCollateral } = vi.hoisted(() => ({ lendPoolCollateral: vi.fn() }));
+vi.mock('../swapCollateral', async () => ({
+  ...(await vi.importActual<typeof import('../swapCollateral')>('../swapCollateral')),
+  lendPoolCollateral: (...a: unknown[]) => lendPoolCollateral(...a),
+}));
 vi.mock('@cardano-sdk/core', async () => {
   const actual = await vi.importActual<typeof import('@cardano-sdk/core')>('@cardano-sdk/core');
   return {
@@ -83,6 +99,7 @@ import { useNativeSwapSigner } from '../useNativeSwapSigner';
 import { swapSpendBound } from '../orderSpendBound';
 import ledger from '@/shared/utils/ledger';
 import i18n from '@/plugins/i18n';
+import { utxoToCip30Hex } from '../utxoToCip30Hex';
 
 // A mainnet wallet: its payment and stake keys, and the base address it derives from them.
 const PAY = '5867c3b8e27840f556ac268b781578b14c5661fc63ee720dbeab663f';
@@ -212,6 +229,37 @@ describe('useNativeSwapSigner', () => {
       expect(sendToBackgroundFromOptions).not.toHaveBeenCalled();
     });
 
+    // 2026-11-29: in a page the UTxO list arrives through the store broadcast, which turns
+    // the token Map into a plain object and bigints into strings. Comparing that with the
+    // proof threw, and every swap spending a UTxO that holds a token was refused.
+    it('signs an order spending a UTxO that holds a token, as a page holds it', async () => {
+      const core = orderTx(56_700_000n);
+      core.body.outputs[1].value.assets = new Map([[TOKEN, 7n]]); // the token comes back as change
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => core } as never);
+      walletState.utxos = [[{ txId: TX, index: 0 }, { address: OWN, value: { coins: '100000000', assets: { [TOKEN]: '7' } } }]];
+      proof.answer = (refs) => ({
+        proven: new Map(refs.map((ref) => [ref, { address: OWN, value: { coins: 100_000_000n, assets: new Map([[TOKEN, 7n]]) } }])),
+        unproven: [],
+      });
+      sendToBackgroundFromOptions
+        .mockResolvedValueOnce({ data: { success: true } })
+        .mockResolvedValueOnce({ data: { witnesses: 'WIT' } });
+      const { signer } = useNativeSwapSigner({ orderBuilder: 'swapAggregator', getPassword: async () => 'pw', getPrfBytes: async () => new Uint8Array(), getSpendBound: () => bound });
+      await expect(signer.signTx('CBOR')).resolves.toBe('WIT');
+    });
+
+    it('still refuses a token count the page\'s UTxO list misstates', async () => {
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => orderTx(56_700_000n) } as never);
+      walletState.utxos = [[{ txId: TX, index: 0 }, { address: OWN, value: { coins: '100000000', assets: { [TOKEN]: '1' } } }]];
+      proof.answer = (refs) => ({
+        proven: new Map(refs.map((ref) => [ref, { address: OWN, value: { coins: 100_000_000n, assets: new Map([[TOKEN, 7n]]) } }])),
+        unproven: [],
+      });
+      const { signer } = useNativeSwapSigner({ orderBuilder: 'swapAggregator', getPassword: async () => 'pw', getPrfBytes: async () => new Uint8Array(), getSpendBound: () => bound });
+      await expect(signer.signTx('CBOR')).rejects.toMatchObject({ name: 'TxIntentMismatchError', violations: ['misreportedInput'] });
+      expect(sendToBackgroundFromOptions).not.toHaveBeenCalled();
+    });
+
     it('does not count an address the UTxO list names as the wallet\'s change', async () => {
       // A UTxO list that names the DEX address as the wallet's: the "change" back to it is still an outflow.
       const core = orderTx(62_000_000n);
@@ -302,6 +350,129 @@ describe('useNativeSwapSigner', () => {
       await expect(sign(withFee(1_200_000n, minswapV2Datum(THIEF)))).rejects.toMatchObject(refused(['foreignOrderRecipient']));
       expect(ledger.txToLedger).not.toHaveBeenCalled();
     });
+
+    it('reports a refused order as refused, even when the Ledger could not be reached', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      vi.mocked(ledger.connectViaUSB).mockRejectedValueOnce(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));
+      vi.mocked(ledger.txToLedger).mockClear();
+      await expect(sign(withFee(1_200_000n, minswapV2Datum(THIEF)))).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+      expect(ledger.txToLedger).not.toHaveBeenCalled();
+    });
+
+    it('reports a refusal only once the connect has settled, so the host frees the Ledger the user picks', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      let pick: (v: Error | null) => void = () => {};
+      const picker = new Promise<Error | null>((r) => { pick = r; });
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => withFee(1_200_000n, minswapV2Datum(THIEF)) } as never);
+      const signer = useNativeSwapSigner({
+        orderBuilder: 'swapAggregator',
+        getPassword: async () => 'pw',
+        getPrfBytes: async () => new Uint8Array(),
+        getSpendBound: () => bound,
+        takeDeviceConnect: () => picker,
+      }).signer;
+      let settled = false;
+      const signing = signer.signTx('CBOR').finally(() => { settled = true; });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(settled).toBe(false); // the picker is still open
+
+      pick(null);
+      await expect(signing).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+    });
+
+    it('reports a refusal over Bluetooth at once, and frees the Ledger once the slow connect settles', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      const link = { id: 'this attempt' };
+      let connected: () => void = () => {};
+      vi.mocked(ledger.connectViaBT).mockReturnValueOnce(new Promise((r) => { connected = () => r(link as never); }));
+      vi.mocked(ledger.releaseTransport).mockClear();
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => withFee(1_200_000n, minswapV2Datum(THIEF)) } as never);
+      const signer = useNativeSwapSigner({
+        orderBuilder: 'swapAggregator',
+        getPassword: async () => 'pw',
+        getPrfBytes: async () => new Uint8Array(),
+        getSpendBound: () => bound,
+        getIsBT: () => true,
+      }).signer;
+
+      await expect(signer.signTx('CBOR')).rejects.toMatchObject(refused(['foreignOrderRecipient']));
+      expect(ledger.releaseTransport).not.toHaveBeenCalled();
+
+      connected();
+      await new Promise((r) => setTimeout(r, 0));
+      // Only this attempt's connection, so a retry's newer one is left alone.
+      expect(ledger.releaseTransport).toHaveBeenCalledWith(link);
+    });
+
+    it('reports an unreachable Ledger with a message to act on, once the order passes its checks', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      vi.mocked(ledger.connectViaUSB).mockRejectedValueOnce(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));
+      vi.mocked(ledger.txToLedger).mockClear();
+      await expect(sign(withFee(1_200_000n))).rejects.toMatchObject({ name: 'DeviceConnectError', message: 'No Ledger device found.' });
+      expect(ledger.txToLedger).not.toHaveBeenCalled();
+    });
+
+    it('uses the connect the host started on the click instead of asking the device again', async () => {
+      walletState.loggedWallet = { type: 'Ledger', baseAddress: OWN, network: 'Mainnet', chain: 'Cardano' };
+      vi.mocked(ledger.connectViaUSB).mockClear();
+      vi.mocked(ledger.txToLedger).mockClear();
+      const closedPicker = Object.assign(new Error('No Ledger device found.'), { name: 'DeviceConnectError' });
+      vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({ toCore: () => withFee(1_200_000n) } as never);
+      const signer = useNativeSwapSigner({
+        orderBuilder: 'swapAggregator',
+        getPassword: async () => 'pw',
+        getPrfBytes: async () => new Uint8Array(),
+        getSpendBound: () => bound,
+        takeDeviceConnect: () => Promise.resolve(closedPicker),
+      }).signer;
+      await expect(signer.signTx('CBOR')).rejects.toBe(closedPicker);
+      expect(ledger.connectViaUSB).not.toHaveBeenCalled();
+      expect(ledger.txToLedger).not.toHaveBeenCalled();
+    });
+  });
+
+  // A page's UTxOs come through the store broadcast: tokens as a plain object, coins and
+  // quantities as decimal strings. The worker stores an ADA-only UTxO with no `assets`
+  // at all (nexusUtxo.ts), so these fixtures leave it out.
+  describe('getCollateral', () => {
+    const signerFor = () => useNativeSwapSigner({ orderBuilder: 'swapAggregator', getPassword: async () => 'pw', getPrfBytes: async () => new Uint8Array() }).signer;
+    const utxo = (index: number, value: unknown) => [{ txId: TX, index }, { address: OWN, value }] as unknown as Cardano.Utxo;
+
+    beforeEach(() => {
+      lendPoolCollateral.mockReset();
+      lendPoolCollateral.mockResolvedValue('POOL');
+    });
+
+    it('offers the smallest ADA-only UTxO of 5 ADA or more, held as a page holds it', async () => {
+      const smallest = utxo(2, { coins: '6000000' });
+      walletState.utxos = [
+        utxo(0, { coins: '5500000', assets: { [TOKEN]: '7' } }),
+        utxo(1, { coins: '9000000' }),
+        smallest,
+        utxo(3, { coins: '4000000' }),
+      ];
+      expect(await signerFor().getCollateral()).toEqual([utxoToCip30Hex(smallest)]);
+      expect(lendPoolCollateral).not.toHaveBeenCalled();
+    });
+
+    it('never offers a UTxO holding a token, in either shape', async () => {
+      walletState.utxos = [
+        utxo(0, { coins: '50000000', assets: { [TOKEN]: '7' } }),
+        utxo(1, { coins: 50_000_000n, assets: new Map([[TOKEN, 7n]]) }),
+      ];
+      expect(await signerFor().getCollateral()).toEqual(['POOL']);
+    });
+
+    it('still reads the worker shape', async () => {
+      const own = utxo(0, { coins: 6_000_000n });
+      walletState.utxos = [own];
+      expect(await signerFor().getCollateral()).toEqual([utxoToCip30Hex(own)]);
+    });
+
+    it('skips a UTxO whose value cannot be read instead of failing', async () => {
+      walletState.utxos = [utxo(0, { coins: 'not a number' }), utxo(1, { coins: '6000000', assets: { [TOKEN]: 'x' } })];
+      expect(await signerFor().getCollateral()).toEqual(['POOL']);
+    });
   });
 
   it('getAddresses maps walletStore.keys + baseAddress', async () => {
@@ -367,6 +538,18 @@ describe('useNativeSwapSigner', () => {
     const wit = await signer.signTx('CBOR');
     expect(wit).toBe('LEDGER_TREZOR_WIT');
     expect(sendToBackgroundFromOptions).not.toHaveBeenCalled();
+  });
+
+  it('opens a Ledger before checking the order, while the user\'s click is still recent', async () => {
+    walletState.loggedWallet = { type: 'Ledger', baseAddress: 'addr_base', chain: 'Cardano', network: 'Mainnet' };
+    vi.mocked(ledger.connectViaUSB).mockClear();
+    vi.mocked(ledger.txToLedger).mockClear();
+    const getSpendBound = vi.fn(async () => null);
+    const { signer } = useNativeSwapSigner({ orderBuilder: 'swapAggregator', getSpendBound, getPassword: async () => '', getPrfBytes: async () => new Uint8Array() });
+    await signer.signTx('CBOR');
+    const connected = vi.mocked(ledger.connectViaUSB).mock.invocationCallOrder[0];
+    expect(connected).toBeLessThan(getSpendBound.mock.invocationCallOrder[0]);
+    expect(connected).toBeLessThan(vi.mocked(ledger.txToLedger).mock.invocationCallOrder[0]);
   });
 
   it('dispatches Trezor wallets to MessageTypes.TREZOR via the flag-OFF path (not SIGN_TX, not dispatchTrezor)', async () => {

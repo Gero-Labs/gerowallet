@@ -13,13 +13,16 @@ function port(sender: chrome.runtime.MessageSender = { id: 'wallet-extension', u
   let receive: (message: unknown) => void = () => undefined;
   let disconnect = () => undefined;
   const send = vi.fn();
+  // The worker answers every subscription at once (STORE_SUBSCRIBED); counted apart, so `send` holds
+  // the store data only (user-approved 30 Nov 2026).
+  const acks = vi.fn();
   const value = {
-    name: 'store-sync', sender, postMessage: send,
+    name: 'store-sync', sender, postMessage: (message: { type?: string }) => (message?.type === 'STORE_SUBSCRIBED' ? acks(message) : send(message)),
     onMessage: { addListener: (fn: typeof receive) => { receive = fn; } },
     onDisconnect: { addListener: (fn: typeof disconnect) => { disconnect = fn; } },
   } as unknown as chrome.runtime.Port;
   env.connect!(value);
-  return { send, subscribe: () => receive({ type: 'STORE_SUBSCRIBE', storeName: 'walletStore' }), disconnect: () => disconnect() };
+  return { send, acks, subscribe: () => receive({ type: 'STORE_SUBSCRIBE', storeName: 'walletStore' }), disconnect: () => disconnect() };
 }
 
 describe('live state on subscription', () => {
@@ -108,5 +111,19 @@ describe('live state on subscription', () => {
     ready();
     await hydration;
     expect(page.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('the answer to a subscription', () => {
+  it('is sent at once, before the snapshot is ready, and only to an own page', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    bg.registerSnapshot('walletStore', () => ({ isSyncing: false }), new Promise<void>(() => undefined));
+    const page = port();
+    page.subscribe();
+    expect(page.acks).toHaveBeenCalledWith({ type: 'STORE_SUBSCRIBED', storeName: 'walletStore' });
+    expect(page.send).not.toHaveBeenCalled();
+    const content = port({ id: 'wallet-extension', url: 'https://example.com' });
+    content.subscribe();
+    expect(content.acks).not.toHaveBeenCalled();
   });
 });

@@ -212,8 +212,10 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
 .g-mono b, .g-mono .emph { color: var(--g-text-1); font-weight: 500; }
 
 /* Native fields paint focus on their own boundary. A second ring around the
-   inner editor cuts through icons, padding and the field's rounded corners. */
-:where(a, button, [role='button'], .v-btn, input, select, textarea, [tabindex]):not(:where(.v-field input, .v-field select, .v-field textarea, .v-otp-input__input)):focus-visible {
+   inner editor cuts through icons, padding and the field's rounded corners.
+   An overlay's content box (a dialog, a menu) takes focus only so Vuetify can trap it
+   there; ringed, it drew a square frame around the whole rounded dialog after any key. */
+:where(a, button, [role='button'], .v-btn, input, select, textarea, [tabindex]):not(:where(.v-field input, .v-field select, .v-field textarea, .v-otp-input__input, .v-overlay__content)):focus-visible {
   outline: 2px solid var(--g-accent);
   outline-offset: 2px;
 }

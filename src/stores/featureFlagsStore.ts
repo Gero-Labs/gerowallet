@@ -7,6 +7,14 @@ import featureFlagService from '@/services/featureFlag.service';
 const CIP45_DEFAULT_ENABLED =
   (import.meta as { env?: Record<string, unknown> }).env?.['VITE_CIP45_DEFAULT_ENABLED'] === 'true';
 
+// Local test builds only: VITE_GEROVAULT_FORCE_ON=true at build time turns GeroVault on whatever
+// the flag service says, so a test extension can open the vault screens while the remote flag
+// stays off for everyone. Release builds never set it (scripts/write-production-env.mjs), and
+// scripts/check-release-artifact.mjs refuses a candidate built with it on.
+// Read as a plain `import.meta.env[...]`: the build replaces it with the value, and vitest
+// does not see through a cast of `import.meta`.
+const GEROVAULT_FORCED_ON = import.meta.env['VITE_GEROVAULT_FORCE_ON'] === 'true';
+
 export interface FeatureFlags {
   swapEnabled: boolean;
   isGeroCardEnabled: boolean;
@@ -127,6 +135,15 @@ export interface FeatureFlags {
   // Choose accounts step, Add account and the account switchers. A record already
   // holding an account other than #0 keeps signing for it whatever this says.
   isMultiAccountEnabled: boolean;
+  // GeroVault (multisig vaults): the /vaults routes and the Vaults navigation item.
+  // Default OFF, ships dark. Gates the UI ONLY; nothing in the background reads it.
+  isVaultsEnabled: boolean;
+  // GeroVault on Cardano mainnet (Stage 0, team canary) and its KILL-SWITCH. Default OFF. Opens
+  // what puts new value at risk there: creating or joining a vault, importing one that was never
+  // used on chain, and the wallet's own Send into a vault. It never hides a vault the wallet holds
+  // and never stops spending from one, signing, closing out, migrating or a backup claim. Preprod
+  // does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
+  isVaultsMainnetEnabled: boolean;
   // Gero Card "Complete your cardholder details" step. Default ON and a remote KILL-SWITCH:
   // false skips Zione's cardholder-details endpoints, and an order refused for missing
   // details then points the user to Zione support. Only an explicit false turns it off.
@@ -198,6 +215,10 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isMidnightSponsoredFeesEnabled: false,
     isNftMarketEnabled: false,
     isMultiAccountEnabled: false,
+    // A kill switch, on until the service says otherwise: a vault's exits and its independent
+    // recovery must never wait for the flag service (an outage, a fresh profile).
+    isVaultsEnabled: true,
+    isVaultsMainnetEnabled: false,
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
     isKeyEnvelopeV2Enabled: false,
@@ -302,6 +323,11 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isNftMarketEnabled = featureFlagService.getFlag('isNftMarketEnabled', false);
     // Multi-account ships DARK (default false); UI-only gate.
     featureFlagsState.flags.isMultiAccountEnabled = featureFlagService.getFlag('isMultiAccountEnabled', false);
+    // GeroVault ships DARK (default false); UI-only gate for the routes and the nav item.
+    // Only an explicit false hides Multisig (a kill switch, as isAnnouncementsEnabled).
+    featureFlagsState.flags.isVaultsEnabled = GEROVAULT_FORCED_ON || featureFlagService.getFlag<boolean>('isVaultsEnabled', true) !== false;
+    // GeroVault on mainnet stays CLOSED (default false) until the service says true, exactly.
+    featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
     // Cardholder-details step ships ON; only an explicit false from the service turns it off.
     featureFlagsState.flags.isCardholderDetailsEnabled =
       featureFlagService.getFlag<boolean>('isCardholderDetailsEnabled', true) !== false;
@@ -429,6 +455,12 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isMultiAccountEnabled', (newValue) => {
       featureFlagsState.flags['isMultiAccountEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isVaultsEnabled', (newValue) => {
+      featureFlagsState.flags['isVaultsEnabled'] = GEROVAULT_FORCED_ON || newValue !== false;
+    });
+    featureFlagService.onFlagChange('isVaultsMainnetEnabled', (newValue) => {
+      featureFlagsState.flags['isVaultsMainnetEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isCardholderDetailsEnabled', (newValue) => {
       featureFlagsState.flags['isCardholderDetailsEnabled'] = newValue !== false;
@@ -765,6 +797,34 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Check if GeroVault (multisig vaults) is offered: the /vaults routes and the
+   * Multisig navigation item. A kill switch: on unless the service says false. Gates the UI only.
+   */
+  isVaultsEnabled(): boolean {
+    return featureFlagsState.flags.isVaultsEnabled;
+  },
+
+  /**
+   * Whether this build carries the local test switch (`VITE_GEROVAULT_FORCE_ON`) on. Read as a
+   * value, so the build keeps the switch's declaration where the release guard
+   * (scripts/check-gerovault-switch.mjs) finds it: used only in `||`, it is folded away and an
+   * "on" build could no longer be told from an "off" one.
+   */
+  isVaultsTestSwitchOn(): boolean {
+    return GEROVAULT_FORCED_ON;
+  },
+
+  /**
+   * Check if GeroVault is open on Cardano mainnet (Stage 0, team canary; also the kill
+   * switch). Default false, and false until the flags have loaded: closed when unknown.
+   * Gates what puts new value into a mainnet vault, never the way out of one
+   * (`src/modules/gerovault/release/releaseGate.ts`).
+   */
+  isVaultsMainnetEnabled(): boolean {
+    return featureFlagsState.flags.isVaultsMainnetEnabled === true;
+  },
+
+  /**
    * Reset flags (disable all until re-initialized).
    */
   reset(): void {
@@ -804,6 +864,8 @@ export const featureFlagsStore = {
       isMidnightSponsoredFeesEnabled: false,
       isNftMarketEnabled: false,
       isMultiAccountEnabled: false,
+      isVaultsEnabled: true,
+      isVaultsMainnetEnabled: false,
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,
       isKeyEnvelopeV2Enabled: false,

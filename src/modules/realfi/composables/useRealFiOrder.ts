@@ -17,6 +17,7 @@ import { submittedTxId, UnconfirmedTxSubmission } from '@/shared/utils/submitTxR
 import { MessageTypes } from '@/models/MessageTypes';
 import { walletStore } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
+import { DeviceConnectError } from '@/shared/composables/useHardwareTxSigner';
 import { utxoToCip30Hex } from '@/modules/swap/composables/utxoToCip30Hex';
 import type { SpendBound } from '@/shared/utils/txIntentGuard';
 import { REALFI_ASSETS } from '../assets';
@@ -63,7 +64,8 @@ const DISMISSED = new Set([
 
 const REALFI_ASSET_IDS = Object.values(REALFI_ASSETS).flatMap((n) => [n.usdr, n.susdr]);
 
-const BUSY: readonly RealFiOrderStage[] = ['building', 'signing', 'submitting'];
+/** Stages in which `run` places no new order. */
+export const BUSY: readonly RealFiOrderStage[] = ['building', 'signing', 'submitting'];
 
 export function useRealFiOrder(signer: RealFiOrderSigner) {
   const stage = ref<RealFiOrderStage>('idle');
@@ -123,6 +125,8 @@ export function useRealFiOrder(signer: RealFiOrderSigner) {
         reset();
         return null;
       }
+      // Its message is already one the user can act on (classifyLedgerError), never raw text.
+      if (err instanceof DeviceConnectError) return fail(new RealFiOrderError('device-unreachable', null, message));
       const reason = message === 'Invalid spending password' ? 'wrong-password' : 'sign-failed';
       return fail(new RealFiOrderError(reason, null, message));
     }

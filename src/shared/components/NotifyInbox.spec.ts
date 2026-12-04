@@ -127,3 +127,18 @@ describe('NotifyInbox stuck-items row', () => {
     expect(view.findAll('.notify-inbox__row')).toHaveLength(2);
   });
 });
+
+describe('NotifyInbox dated backup path rows (GV-70)', () => {
+  it('shows one standing row per vault whose backup path is near or open, without any push, and opens that vault', async () => {
+    const opensAtMs = Date.UTC(2028, 11, 1, 10);
+    const w = render({ vaultBackups: [
+      { vaultId: 'ab'.repeat(32), name: 'Ops treasury', daysLeft: 12, opensAtMs, passed: false },
+      { vaultId: 'cd'.repeat(32), daysLeft: 0, opensAtMs, passed: true },
+    ] });
+    const rows = w.findAll('[data-test="inbox-vault-backup"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain('12');
+    await rows[1].trigger('click');
+    expect(w.emitted('vaultBackup')?.[0]).toEqual(['cd'.repeat(32)]);
+  });
+});

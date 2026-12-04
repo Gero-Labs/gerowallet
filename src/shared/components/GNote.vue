@@ -1,5 +1,5 @@
 <template>
-  <!-- One note style for warnings and errors that sit beside a control: the
+  <!-- One note style for warnings, errors and a done state that sit beside a control: the
        glyph and text in the tone colour on the muted fill and line pair. -->
   <div class="g-note t-caption" :class="`g-note--${tone}`" :role="role" data-test="g-note">
     <v-icon v-if="icon" size="14" class="g-note__icon" aria-hidden="true">{{ icon }}</v-icon>
@@ -9,7 +9,7 @@
 
 <script setup lang="ts">
 withDefaults(defineProps<{
-  tone?: 'warning' | 'error';
+  tone?: 'warning' | 'error' | 'success';
   /** An mdi glyph, drawn in the tone colour. */
   icon?: string;
   /** `status` for a state the user should know about, `alert` for an error they just caused. */
@@ -38,6 +38,12 @@ withDefaults(defineProps<{
   color: var(--g-error);
   background: var(--g-error-fill);
   border-color: var(--g-error-line);
+}
+
+.g-note--success {
+  color: var(--g-success);
+  background: var(--g-success-fill);
+  border-color: var(--g-success-line);
 }
 
 .g-note__icon {

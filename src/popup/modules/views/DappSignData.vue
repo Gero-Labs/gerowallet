@@ -197,7 +197,7 @@ import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { createKeystoneDataSignRequest, parseDataSignature } from '@/shared/utils/keystone';
 import { accountIndexFromKeys, deriveSigningAccountKey, resolveAccountIndex, secretsWalletId } from '@/shared/utils/walletAccount';
 import networks from '@/utils/networks';
-import { DeviceStatusError, SignedMessageData } from '@cardano-foundation/ledgerjs-hw-app-cardano';
+import { SignedMessageData } from '@cardano-foundation/ledgerjs-hw-app-cardano';
 import { Cardano } from '@cardano-sdk/core';
 import { getPaymentKeyExternal, getPaymentKeyInternal, getStakeKey } from '@/chrome/serialization';
 import { UR } from '@keystonehq/keystone-sdk';
@@ -521,20 +521,10 @@ const sign = () => approval.run(async () => {
       }
     } catch (e: unknown) {
     if (e instanceof StaleApprovalError) return;
-      if (e instanceof DeviceStatusError) {
-        const error: DeviceStatusError = e;
-        switch (error.code) {
-          case 0x5515:
-          case 0x6E11:
-            snackbar.setError(String(t('wallet.ledgerDeviceLocked')));
-            break;
-          default:
-            snackbar.setError(String(t('wallet.ledgerDeviceError', { message: error.message })));
-        }
-      } else {
-        const errorMessage = e instanceof Error ? e.message : t('wallet.ledgerDeviceError', { message: String(e) });
-        snackbar.setError(errorMessage);
-      }
+      // A rejection on the device or a locked device in the user's language, however the SDK
+      // wrapped it; an error the wallet threw itself as it is.
+      const fallback = e instanceof Error && e.message ? e.message : t('wallet.ledgerSigningFailed');
+      snackbar.setError(ledger.ledgerSignErrorText(e, fallback));
     } finally {
       loading.value = false;
       hardwareLoading.end();
