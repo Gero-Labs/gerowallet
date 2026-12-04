@@ -16,6 +16,12 @@ import { depositGuard } from '@/modules/gerovault/detail/depositGuard';
 import { neverUsedOnChain } from '@/modules/gerovault/recovery/useRecoveryImport';
 
 const mocks = vi.hoisted(() => ({ mainnet: undefined as unknown, flagReads: 0 }));
+// GV-105: Ledger as a reviewed vault-key type (`vaultKeyHardware.ts`).
+const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
+vi.mock('@/modules/gerovault/vaultKeyHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultKeyHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
     isVaultsMainnetEnabled: () => { mocks.flagReads++; return mocks.mainnet === true; },

@@ -15,6 +15,13 @@ import {
 } from './ownAccountKeyFlow';
 import { GEROVAULT_DERIVE_ACCOUNT_KEY, requestMultisigAccountKey } from './ownAccountKey';
 
+// Ledger as a reviewed vault-key type (`vaultKeyHardware.ts`), changed per test where it matters.
+const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
+vi.mock('@/modules/gerovault/vaultKeyHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultKeyHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
+
 const HARDENED = 0x80000000;
 let rootBytes: Uint8Array;
 let accountZero: string;
@@ -74,12 +81,26 @@ async function codeOf(work: Promise<unknown>): Promise<string | undefined> {
 }
 
 describe('which wallets hold vault keys', () => {
-  it('takes account #0 of a recovery-phrase, Google or Ledger wallet', () => {
+  it('takes account #0 of a recovery-phrase or Google wallet', () => {
     expect(canHoldVaultKeys(wallet())).toBe(true);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Google, encryptionMethod: 'mpc' }))).toBe(true);
     expect(canHoldVaultKeys(wallet({ encryptionMethod: 'prf' }))).toBe(true);
-    // GV-105: a Ledger's vault keys stay on the device.
-    expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(true);
+  });
+
+  it('takes a Ledger only once Ledger is a reviewed vault-key type, and never Trezor or Keystone through it alone', () => {
+    try {
+      hardware.allowed = [];
+      expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(false);
+      // GV-105: listed, a Ledger's vault keys stay on the device.
+      hardware.allowed = ['Ledger'];
+      expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(true);
+      // Listing Trezor or Keystone is not enough: their vault keys are not wired here.
+      hardware.allowed = ['Ledger', 'Trezor', 'Keystone'];
+      expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(false);
+      expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(false);
+    } finally {
+      hardware.allowed = ['Ledger'];
+    }
   });
 
   it('refuses Trezor, Keystone, watch, legacy Google, other chains and added accounts', () => {
