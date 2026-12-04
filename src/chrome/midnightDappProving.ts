@@ -331,6 +331,9 @@ export interface DappProvingPreflightDeps {
  * reused: a transaction proves several circuits, each its own request, and
  * the page-side provider has no handle the background could key one check
  * on. Keyed by network, mode and URL, so a changed preference asks again.
+ * A server that stops mid-transaction can still read as up for the rest of
+ * the window: that circuit then fails on the server and parks, and a parked
+ * retry checks again without the cache, so it moves to the browser.
  */
 export const DAPP_PROVING_HEALTH_CACHE_MS = 60_000;
 

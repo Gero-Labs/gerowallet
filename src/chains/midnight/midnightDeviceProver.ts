@@ -83,7 +83,11 @@ export const DAPP_BROWSER_LOAD_TIMEOUT_MS = 120_000;
 export const DAPP_BROWSER_JOBS_MAX_PER_ORIGIN = 16;
 /** How long staging a job in IndexedDB may take before the job counts as crashed. */
 export const DAPP_STAGE_TIMEOUT_MS = 10_000;
-/** A staged row older than this belongs to no live job (a crash left it): swept before the next job stages. */
+/**
+ * A staged row older than this belongs to no live job (a crash left it): swept before the next job stages.
+ * A job is staged only when its turn comes, not while it waits in the queue, and its worker takes the row
+ * within `DAPP_BROWSER_LOAD_TIMEOUT_MS`, so a live job's row is never this old.
+ */
 const DAPP_STALE_JOB_MS = 600_000;
 
 /** On-device proving failed or is unavailable. The message is safe to show. */

@@ -807,6 +807,39 @@ describe('runDappProvingProve with the browser prover', () => {
     expect(text(material?.proverKey)).toBe('PK');
   });
 
+  it('a retry in the browser makes a new provider with the keys again, so the proof is staged afresh', async () => {
+    // The DApp worker deletes a staged job when it takes it, so a retry must
+    // never reuse the first attempt's job: each attempt gets its own provider.
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps, built } = fakeDeps();
+    let calls = 0;
+    const prove = vi.fn<ProveImpl>(async () => {
+      calls += 1;
+      if (calls === 1) throw new DappBrowserProvingError('timeout', 'In-browser proving took too long');
+      return bytes('second-proof');
+    });
+    const { browser, made } = fakeBrowser({ prove });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
+    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+
+    const reply = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' });
+
+    expect(text(decodeBase64(reply.proof))).toBe('second-proof');
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(built).toEqual([]);
+    expect(made).toHaveLength(2);
+    for (const provider of made) {
+      expect(provider.materials).toEqual([
+        ['increment', { ir: 'IR', proverKey: 'PK', verifierKey: 'VK' }],
+        ['increment', undefined],
+      ]);
+    }
+  });
+
   it('a retry on Gero Cloud asks the default server again instead of trusting the cached answer', async () => {
     const { ProvingPark } = await import('./midnightProvingPark');
     const store = new ProvingUploadStore();
