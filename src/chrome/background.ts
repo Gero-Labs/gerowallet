@@ -73,13 +73,14 @@ import { installLocaleFor } from '@/chrome/installLocale';
 import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
-import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport } from '@/services/notify/notifyBackground';
+import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport, vaultReminders } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
 import { createVaultProposalBackground } from '@/services/vaultProposals/vaultProposalBackground';
 import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks';
+import { VAULT_REMINDER_ALARM, VAULT_REMINDER_PERIOD_MINUTES } from '@/services/vaultProposals/proposalReminders';
 import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
@@ -860,6 +861,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     coinGeckoStore.updatePrices().catch(error => {
       console.warn('❌ Error refreshing CoinGecko prices:', error);
     });
+  } else if (alarm.name === VAULT_REMINDER_ALARM) {
+    // A vault request still waiting for this owner's signature reminds them again (GV-30).
+    void vaultReminders();
   } else if (alarm.name === 'wc-keepalive') {
     import('@/services/walletConnect/walletConnect.service').then(({ walletConnectService }) => {
       walletConnectService.pingAll().catch(() => {});
@@ -3155,6 +3159,11 @@ const vaultProposals = createVaultProposalBackground({
 for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
+// Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more
+// often than the period, and re-creating the alarm on every start would keep pushing it back.
+void chrome.alarms.get(VAULT_REMINDER_ALARM).then((existing) => {
+  if (!existing) void chrome.alarms.create(VAULT_REMINDER_ALARM, { delayInMinutes: 1, periodInMinutes: VAULT_REMINDER_PERIOD_MINUTES });
+}).catch(() => undefined);
 
 app.addToOptions(MessageTypes.REFRESH_LOGGED_WALLET_SECRET, async (request, sendResponse) => {
   try {
