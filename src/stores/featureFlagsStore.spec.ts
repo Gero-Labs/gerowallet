@@ -164,6 +164,35 @@ test('exposes isNftMarketEnabled, defaulting to false, following the remote flag
   expect(featureFlagsStore.isNftMarketEnabled()).toBe(false);
 });
 
+test('exposes isTaxViewEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isTaxViewEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isTaxViewEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isTaxViewEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
 test('exposes isVaultsEnabled as a kill switch: on until the service says false, following a live flip', () => {
   // On before the service answers (an outage, a fresh profile): a vault's exits and recovery never wait for it.
   featureFlagsStore.reset();

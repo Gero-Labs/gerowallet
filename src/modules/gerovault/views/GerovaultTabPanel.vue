@@ -157,7 +157,7 @@ import { vaultBaseAddress } from '@/modules/gerovault/spend/vaultSpendContext';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue';
 import VaultTaxPanel from '@/modules/gerovault/tax/VaultTaxPanel.vue';
-import type { HistoryView } from '@/modules/gerovault/tax/HistoryViewSwitch.vue';
+import type { HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
 import { otherTaxVaults, type TaxVault } from '@/modules/gerovault/tax/taxVaults';
 import { networkStore } from '@/stores/networkStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';

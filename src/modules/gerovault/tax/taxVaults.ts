@@ -7,7 +7,7 @@
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
-import { TAX_MAX_WALLETS } from './taxClient';
+import { TAX_MAX_WALLETS } from '@/modules/tax/taxClient';
 
 export interface TaxVault {
   readonly vaultId: string;

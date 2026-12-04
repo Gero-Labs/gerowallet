@@ -1,32 +1,39 @@
 /**
- * The Tax view's read: every page of the chosen window for the chosen vaults, through
+ * The Tax view's read: every page of the chosen window for the chosen wallets, through
  * `readTaxWindow`, with its waits shown and "Try now" / "Stop" in the user's hands. Mainnet only: on
  * another network nothing is asked.
  *
  * Nexus's limits are shared by every Gero wallet (one key, 4 requests in flight), so:
- * - a change of country, year, currency or vaults waits `DEBOUNCE_MS` for the next one before it
+ * - a change of country, year, currency or wallets waits `DEBOUNCE_MS` for the next one before it
  *   reads, and the read it replaces is aborted, request included;
  * - a finished read is kept for this page's life, but not for ever: a year still running for
  *   `RUNNING_TTL_MS`, a finished one for `FINISHED_TTL_MS` (Nexus revises prices and labels), and
  *   "Read again" (`reload`) always asks.
+ *
+ * An account's key stake address is read only with a grant (`taxGrants.ts`). Without one the read
+ * does not start (`needsProof`); a grant the backend no longer holds stops it there, keeping the
+ * cursor. Once every named address holds a grant the read goes on by itself.
  */
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
-import type { VaultNetwork } from '@/shared/gerovault/types';
-import { fetchTaxPage, type TaxTransport } from './taxClient';
+import { fetchTaxPage, type TaxFetchOutcome, type TaxTransport } from './taxClient';
 import { endsEarly } from './taxDisplay';
 import type { TaxPage } from './taxPage';
+import { forgetGrants, grantsFor, needsGrant, readable } from './taxGrants';
 import { readTaxWindow, type TaxResume, type TaxStopReason, type TaxWaitInfo } from './taxReader';
 import { taxWindowParams } from './taxPresets';
 
-export type VaultTaxState =
+export type TaxState =
   | { readonly kind: 'mainnetOnly' }
   | { readonly kind: 'reading'; readonly pages: number; readonly events: number }
   | { readonly kind: 'waiting'; readonly info: TaxWaitInfo; readonly pages: number; readonly events: number }
   | { readonly kind: 'done'; readonly pages: readonly TaxPage[]; readonly readAt: number }
-  | { readonly kind: 'stopped'; readonly reason: TaxStopReason; readonly pages: number };
+  | { readonly kind: 'stopped'; readonly reason: TaxStopReason; readonly pages: number }
+  /** These key stake addresses need a proof of their stake key before anything is read. */
+  | { readonly kind: 'needsProof'; readonly stakeAddresses: readonly string[]; readonly pages: number };
 
-export interface VaultTaxOptions {
-  readonly network: Ref<VaultNetwork | undefined>;
+export interface TaxOptions {
+  /** The wallet's network: only `mainnet` is read. */
+  readonly network: Ref<string | undefined>;
   readonly stakeAddresses: Ref<readonly string[]>;
   readonly country: Ref<string>;
   readonly year: Ref<number>;
@@ -41,11 +48,11 @@ export const DEBOUNCE_MS = 500;
 export const RUNNING_TTL_MS = 10 * 60_000;
 export const FINISHED_TTL_MS = 6 * 60 * 60_000;
 
-/** Finished reads, by vaults and window, for this page's life. */
+/** Finished reads, by wallets and window, for this page's life. */
 const done = new Map<string, { readonly pages: readonly TaxPage[]; readonly at: number }>();
 const MAX_KEPT = 20;
 
-export function clearVaultTaxCache(): void {
+export function clearTaxCache(): void {
   done.clear();
 }
 
@@ -54,10 +61,10 @@ function fresh(entry: { pages: readonly TaxPage[]; at: number }, now: number): b
   return now - entry.at < (running ? RUNNING_TTL_MS : FINISHED_TTL_MS);
 }
 
-export function useVaultTax(options: VaultTaxOptions) {
+export function useTax(options: TaxOptions) {
   const now = options.now ?? Date.now;
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
-  const state = shallowRef<VaultTaxState>({ kind: 'reading', pages: 0, events: 0 });
+  const state = shallowRef<TaxState>({ kind: 'reading', pages: 0, events: 0 });
   const key = computed(() => JSON.stringify([
     [...options.stakeAddresses.value].sort(),
     taxWindowParams(options.country.value, options.year.value, options.currency.value),
@@ -101,6 +108,12 @@ export function useVaultTax(options: VaultTaxOptions) {
       stakeAddresses: [...options.stakeAddresses.value],
       window: taxWindowParams(options.country.value, options.year.value, options.currency.value),
     };
+    const missing = grantsFor(query.stakeAddresses).missing;
+    if (missing.length > 0) {
+      busy.value = false;
+      state.value = { kind: 'needsProof', stakeAddresses: missing, pages: resume?.pages.length ?? 0 };
+      return;
+    }
     const controller = new AbortController();
     abort = controller;
     const count = (pages: readonly TaxPage[]) => ({ pages: pages.length, events: pages.reduce((n, p) => n + p.events.length, 0) });
@@ -109,7 +122,12 @@ export function useVaultTax(options: VaultTaxOptions) {
     busy.value = true;
     try {
       const result = await readTaxWindow({
-        fetchPage: cursor => fetchTaxPage(query, cursor, options.transport, controller.signal),
+        fetchPage: cursor => {
+          // A grant that ended since the last page is asked for again, not sent without.
+          const { grants, missing: lapsed } = grantsFor(query.stakeAddresses);
+          if (lapsed.length > 0) return Promise.resolve<TaxFetchOutcome>({ kind: 'grantRequired', stakeAddresses: lapsed });
+          return fetchTaxPage({ ...query, grants }, cursor, options.transport, controller.signal);
+        },
         now,
         cancelled: () => mine !== generation,
         resume,
@@ -145,7 +163,17 @@ export function useVaultTax(options: VaultTaxOptions) {
         state.value = { kind: 'done', pages: result.pages, readAt: at };
       } else {
         resume = result.resume;
-        state.value = { kind: 'stopped', reason: result.reason, pages: result.resume.pages.length };
+        // Only this read's own key stake addresses: the answer cannot widen what is asked for.
+        const named = result.reason === 'grantRequired'
+          ? (result.stakeAddresses ?? []).filter(a => query.stakeAddresses.includes(a) && needsGrant(a))
+          : [];
+        if (named.length > 0) {
+          forgetGrants(named);
+          state.value = { kind: 'needsProof', stakeAddresses: named, pages: result.resume.pages.length };
+        } else {
+          const reason = result.reason === 'grantRequired' ? 'failed' : result.reason;
+          state.value = { kind: 'stopped', reason, pages: result.resume.pages.length };
+        }
       }
     } finally {
       if (mine === generation) {
@@ -178,6 +206,14 @@ export function useVaultTax(options: VaultTaxOptions) {
   function reload(): void {
     void read('force');
   }
+
+  // A proof made for every address the read waits on lets it go on from where it stopped.
+  watch(() => {
+    const s = state.value;
+    return s.kind === 'needsProof' && s.stakeAddresses.every(a => readable(a));
+  }, ready => {
+    if (ready) void read('resume');
+  });
 
   // The first read goes at once; a change waits for the next one, the read it replaces stopped now.
   let first = true;

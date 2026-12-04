@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
-import { endsEarly, formatAmount, formatFiat, formatQuantity, shortHash } from './taxDisplay';
+import { endsEarly, formatAmount, formatFiat, formatQuantity, shortHash } from '@/modules/tax/taxDisplay';
 import { otherTaxVaults, vaultStakeAddress } from './taxVaults';
-import HistoryViewSwitch from './HistoryViewSwitch.vue';
+import HistoryViewSwitch from '@/modules/tax/HistoryViewSwitch.vue';
 
 const digits = (text: string): string => text.replace(/[^0-9+−-]/g, '');
 

@@ -304,7 +304,7 @@ import { balanceChange, dayNet, groupByDay, monthKey, nameInitials, settlementTe
 import type { LedgerEntry, LedgerPolicyArea } from '@/modules/gerovault/history/ledger';
 import { flowUnit, ledgerFlow, ledgerFlowLabels, uncheckedInputs } from '@/modules/gerovault/history/ledgerFlow';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
-import HistoryViewSwitch, { type HistoryView } from '@/modules/gerovault/tax/HistoryViewSwitch.vue';
+import HistoryViewSwitch, { type HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
 import { adaText, tokenName } from '@/modules/gerovault/spend/display';
 import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
