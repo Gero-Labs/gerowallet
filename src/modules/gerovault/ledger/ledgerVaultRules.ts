@@ -13,7 +13,7 @@
  * Kept free of page-only imports: the background imports this file.
  */
 import { blake2b } from '@noble/hashes/blake2.js';
-import { ATTESTATION_METHOD, ROLE, cip8Proof, type AttestedDigest, type OwnerAttestation } from '@/shared/gerovault';
+import { ATTESTATION_METHOD, DREP_ROLE, ROLE, cip8Proof, type AttestedDigest, type OwnerAttestation } from '@/shared/gerovault';
 import { encodeCanonicalCbor, type CborWritable } from '@/shared/gerovault/canonicalCbor';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
@@ -55,7 +55,8 @@ export const LEDGER_ATTEST_PORT = 'gerovault-ledger-attest';
  * - `LEDGER_WRONG_DEVICE`: the device's keys are not this wallet's.
  * - `LEDGER_BAD_SIGNATURE`: what came back does not verify; nothing was sent.
  * - `LEDGER_SCRIPT_MISMATCH`: the device computed another script hash than the vault record holds.
- * - `LEDGER_UNSIGNABLE`: a vault transaction the Ledger cannot sign (`isLedgerSignable`); nothing was asked of it.
+ * - `LEDGER_UNSIGNABLE`: a vault transaction the Ledger cannot sign (`isLedgerSignable`), or a digest
+ *   the page will not sign with the key named; nothing was asked of it.
  * - `LEDGER_UNSIGNABLE_BUILD`: the same, found while a Ledger owner builds a request: it is not proposed.
  * - `LEDGER_HASH_MISMATCH`: the device computed another transaction id than the request's; no witness is kept.
  * - `LEDGER_WRONG_PATH`: the device returned a witness for a key that was not asked; none is kept.
@@ -108,6 +109,20 @@ export function ledgerAttestationPath(index: number): number[] {
   return [...vaultKeyPath(ROLE.PAYMENT, index)];
 }
 
+/**
+ * Which vault key signs a digest on the device: the payment key (every attestation) or the DRep
+ * key, `m/1854'/1815'/0'/3/index`, only for the possession proof of a DRep key announcement (GV-109).
+ */
+export type LedgerDigestSigner = 'payment' | 'drep';
+
+/** The path the device signs a DRep key announcement's possession proof with. */
+export function ledgerDRepPossessionPath(index: number): number[] {
+  // Checked as a vault index, then role 3 (not a `Role` of `keys.ts`) in place of the payment role.
+  const path = [...vaultKeyPath(ROLE.PAYMENT, index)];
+  path[3] = DREP_ROLE;
+  return path;
+}
+
 /** What the device answers to `signMessage`, as ledgerjs returns it. */
 export interface LedgerSignedDigest {
   readonly signatureHex: string;
@@ -156,7 +171,15 @@ export function ledgerAttestationOf(answer: LedgerSignedDigest, subject: Atteste
 /** Worker to page. */
 export type LedgerAttesterRequest =
   | { readonly type: 'hello'; readonly attesterId: string }
-  | { readonly type: 'attest'; readonly reqId: number; readonly index: number; readonly kind: AttestedDigest['kind']; readonly digest: string };
+  | {
+    readonly type: 'attest';
+    readonly reqId: number;
+    readonly index: number;
+    readonly kind: AttestedDigest['kind'];
+    readonly digest: string;
+    /** Absent: the vault payment key. `drep` only with kind `drepKey`. */
+    readonly signer?: LedgerDigestSigner;
+  };
 
 /** Page to worker. `busy` keeps the worker awake while the owner reads the device. */
 export type LedgerAttesterReply =
