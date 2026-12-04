@@ -2,11 +2,12 @@
  * The background worker must add its wake-up listeners in its FIRST evaluation.
  *
  * Chrome delivers a push (and a notification click, a subscription change, a
- * page's `chrome.runtime.connect()`) to a stopped MV3 worker by starting it and
+ * page's `chrome.runtime.connect()` or `sendMessage()`) to a stopped MV3 worker by starting it and
  * dispatching the event once the script's first evaluation is over. A listener
  * added later never sees that event: Chrome logs "Event handler of 'push' event
  * must be added on the initial evaluation of worker script" and the push is
- * lost; a port reaches no handler and stays open.
+ * lost; a port reaches no handler and stays open; a request fails with
+ * "Receiving end does not exist".
  *
  * The background is one iife, and rollup-plugin-tla turns it into an ASYNC
  * function so the wasm modules can `await __vite__initWasm(...)` at top level.
@@ -19,9 +20,10 @@
  *
  * The listeners now live in `src/chrome/workerEventGate.ts`, imported first by
  * `background.ts`. This fails a build where any `addEventListener('<event>')`
- * for these events, or any `….onConnect.addListener(…)`, is not reached before
- * that first await: inside a function, or after it. Other code registers
- * connect handlers with `addWorkerConnectHandler()`.
+ * for these events, or any `….onConnect.addListener(…)` or
+ * `….runtime.onMessage.addListener(…)`, is not reached before that first await:
+ * inside a function, or after it. Other code registers with
+ * `addWorkerConnectHandler()` / `addWorkerMessageListener()`.
  */
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,8 +35,11 @@ export const FIRST_EVALUATION_EVENTS = ['push', 'notificationclick', 'pushsubscr
 /** The key for `chrome.runtime.onConnect.addListener(…)` (any `….onConnect.addListener(…)`). */
 export const ON_CONNECT = 'runtime.onConnect';
 
+/** The key for `chrome.runtime.onMessage.addListener(…)` (a port's `onMessage` is not it). */
+export const ON_MESSAGE = 'runtime.onMessage';
+
 /** Everything that must be registered in the first evaluation. */
-export const FIRST_EVALUATION_LISTENERS = [...FIRST_EVALUATION_EVENTS, ON_CONNECT];
+export const FIRST_EVALUATION_LISTENERS = [...FIRST_EVALUATION_EVENTS, ON_CONNECT, ON_MESSAGE];
 
 /** The shipped background entry, relative to the repository root. */
 export const BACKGROUND_BUNDLE = 'extension/background/index.js';
@@ -73,13 +78,15 @@ const memberName = (node) => (node?.type === 'MemberExpression' ? (node.computed
 
 /**
  * The event name when `node` is `<anything>.addEventListener('<event>', …)`,
- * ON_CONNECT when it is `<anything>.onConnect.addListener(…)`, else undefined.
+ * ON_CONNECT when it is `<anything>.onConnect.addListener(…)`, ON_MESSAGE when it
+ * is `<anything>.runtime.onMessage.addListener(…)`, else undefined.
  */
 function listenerEvent(node) {
   if (node.type !== 'CallExpression') return undefined;
   const callee = node.callee;
   const name = memberName(callee);
   if (name === 'addListener' && memberName(callee.object) === 'onConnect') return ON_CONNECT;
+  if (name === 'addListener' && memberName(callee.object) === 'onMessage' && memberName(callee.object.object) === 'runtime') return ON_MESSAGE;
   if (name !== 'addEventListener') return undefined;
   const first = node.arguments?.[0];
   return first?.type === 'Literal' && typeof first.value === 'string' ? first.value : undefined;
@@ -106,21 +113,33 @@ function entryFunction(program) {
 }
 
 /**
- * Late `onConnect` listeners of dependencies that only connect while the worker is
- * already running, never as a wake-up. Allowed when `marker`, a string literal of
- * that library, is inside the same function as the call. Keep this list short and
- * say why each entry is safe.
+ * Late listeners of dependencies, allowed by name. Allowed when `marker`, a string
+ * of that library, is inside the same function as the call (never the whole
+ * bundle). Keep this list short and say why each entry is acceptable.
  */
-export const KNOWN_LATE_CONNECT_LISTENERS = [
+export const KNOWN_LATE_LISTENERS = [
   {
     // @trezor/connect-webextension: adds its listener in `connect()`, during a Trezor
     // operation the worker itself started, and removes it in `disconnect()`.
     name: '@trezor/connect-webextension',
+    event: ON_CONNECT,
     marker: 'connect-webextension/messageChannel/extensionPort',
+  },
+  {
+    // Bring SDK (bringInitBackground): its own `from: 'bringweb3'` messages. Not ours to
+    // move; a Bring message that wakes the worker is still lost (cashback prompts only).
+    // The worker gate never holds or answers these (isWorkerRequest).
+    name: '@bringweb3/chrome-extension-kit',
+    event: ON_MESSAGE,
+    marker: '[bg-msg]',
   },
 ];
 
-const describe = (event) => (event === ON_CONNECT ? 'chrome.runtime.onConnect.addListener()' : `addEventListener('${event}')`);
+const describe = (event) => {
+  if (event === ON_CONNECT) return 'chrome.runtime.onConnect.addListener()';
+  if (event === ON_MESSAGE) return 'chrome.runtime.onMessage.addListener()';
+  return `addEventListener('${event}')`;
+};
 
 /**
  * Where each listener for FIRST_EVALUATION_LISTENERS is added, and whether that is
@@ -136,7 +155,7 @@ export function analyseWorkerListeners(code, events = FIRST_EVALUATION_LISTENERS
   const calls = [];
   const inline = new Set();
   let firstAwait = Infinity;
-  // fn: the innermost enclosing function, to look up KNOWN_LATE_CONNECT_LISTENERS markers.
+  // fn: the innermost enclosing function, to look up KNOWN_LATE_LISTENERS markers.
   const stack = [{ node: program, depth: 0, fn: null }];
   while (stack.length) {
     const { node, depth, fn } = stack.pop();
@@ -159,9 +178,9 @@ export function analyseWorkerListeners(code, events = FIRST_EVALUATION_LISTENERS
   // Only a listener inside a function of its own (depth 2+): at depth 0/1 the enclosing
   // function is the whole bundle, which contains every marker.
   const knownLate = (call) => {
-    if (call.event !== ON_CONNECT || call.depth < 2 || !call.fn) return undefined;
+    if (call.depth < 2 || !call.fn) return undefined;
     const body = code.slice(call.fn.start, call.fn.end);
-    return KNOWN_LATE_CONNECT_LISTENERS.find((k) => body.includes(k.marker));
+    return KNOWN_LATE_LISTENERS.find((k) => k.event === call.event && body.includes(k.marker));
   };
 
   const problems = [];

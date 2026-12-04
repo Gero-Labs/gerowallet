@@ -1,6 +1,7 @@
-// Keep first: adds the push and onConnect listeners before the bundle's first top-level await,
-// or a push or port that wakes the worker is lost (workerEventGate.ts; scripts/worker-listener-guard.mjs).
-import { addWorkerConnectHandler, openWorkerConnectGate } from './workerEventGate';
+// Keep first: adds the push, onConnect and onMessage listeners before the bundle's first top-level
+// await, or the push, port or request that wakes the worker is lost (workerEventGate.ts;
+// scripts/worker-listener-guard.mjs).
+import { addWorkerConnectHandler, openWorkerGates } from './workerEventGate';
 // Then: lands every locale before its reader (see backgroundLocales.ts).
 import './backgroundLocales';
 // Next: wraps fetch before anything can call it (signed-response check).
@@ -9047,7 +9048,8 @@ syncDappRequestBadge();
 // - push events, until the notify handlers are installed. They reach the vault and
 //   announcement hooks bound above (vaultInviteHooks, vaultProposalHooks), so a push
 //   released earlier would get the default hooks and show only the generic line;
-// - ports, until every connect handler above (and storeMessagingBg's) is registered.
-// Both are released in this turn's last statements, so nothing above may await first.
+// - ports, until every connect handler above (and storeMessagingBg's) is registered;
+// - requests (sendMessage), until app.listen() above and every handler it dispatches to.
+// All are released in this turn's last statements, so nothing above may await first.
 installNotifyListeners();
-openWorkerConnectGate();
+openWorkerGates();
