@@ -43,6 +43,20 @@ describe('a revoke is offered', () => {
     no(view('e1', undefined));
     no(view('e1', [A, C]));
     no(view('e1', [A, B]), {});
+    // A record of a request (GV-112), cancelled or open when this device let it go: nothing to revoke.
+    no(view('e1', [A, B], { archived: true, cancelled: true }));
+    no(view('e1', [A, B], { archived: true }));
+  });
+
+  it('shows a record of a request still open when its vault was removed as closed here, with nothing to do (GV-112)', () => {
+    const chain = unspent(A, B);
+    for (const patch of [{}, { signed: [DANA, ME] }, { status: 'incomplete' as const }]) {
+      const row = proposalRow(view('e1', [A, B], { archived: true, ...patch }), context, NOW, chain);
+      expect(row, JSON.stringify(patch)).toMatchObject({ state: 'closed', closed: true, canSign: false, canSubmit: false, needsMe: false });
+    }
+    // A record whose transaction the chain holds is confirmed, as any proposal.
+    const confirmed = proposalRow(view('e1', [A, B], { archived: true }), context, NOW, { confirmed: new Set(['e1'.repeat(32)]) });
+    expect(confirmed.state).toBe('confirmed');
   });
 });
 

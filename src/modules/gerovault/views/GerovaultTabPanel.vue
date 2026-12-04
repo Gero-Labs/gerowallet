@@ -109,6 +109,7 @@
     :more="view.chain.historyMore.value"
     :load-all="loadAllHistory"
     :owner-name="ownerName"
+    :participants="facts?.participants ?? []"
     :tip-height="tipHeight"
     @close="exportOpen = false"
   />
