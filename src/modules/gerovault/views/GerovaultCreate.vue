@@ -39,6 +39,15 @@
               :invite="inviteProps"
               @show-qr="qrOpen = true"
             />
+            <InviteSetupStatus
+              v-if="setupStarted"
+              :slots="flow.setup.value?.slots ?? []"
+              :ready="flow.cosignersReady.value"
+              :building="flow.building.value"
+              :rate-limited="flow.busyUntil.value !== null"
+              :refresh="flow.refreshSetup"
+              @continue="flow.goToVerify()"
+            />
             <GNote v-if="setupStarted" icon="mdi-information-outline" role="status" data-test="create-can-close">
               {{ $t('gerovault.invite.setup.canClose', { name: displayLabel(flow.setup.value?.name ?? '') }) }}
             </GNote>
@@ -128,6 +137,7 @@
       </footer>
       <InviteQrDialog v-if="qrOpen" :is-open="qrOpen" :flow="flow" :network="networkName" @close="qrOpen = false" />
     </template>
+    <LedgerPromptSheet v-if="keySource === 'ledger'" />
   </div>
 </template>
 
@@ -161,8 +171,10 @@ import type { CreateEntryState } from '@/modules/gerovault/create/createEntry';
 import { sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
+import InviteSetupStatus from '@/modules/gerovault/invites/InviteSetupStatus.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
-import { inviteClient, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import { inviteClient, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import { inviteProblemMessage } from '@/modules/gerovault/invites/messages';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
 import { displayLabel } from '@/shared/gerovault';
@@ -195,6 +207,7 @@ async function inviteAuth(password: string): Promise<InviteAuth> {
   const wallet = walletStore.loggedWallet;
   if (!wallet || !eligibility.ok || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
   if (keySource === 'passkey') return passKeyAuth(wallet);
+  if (keySource === 'ledger') return ledgerAuth(wallet);
   return keySource === 'password' ? { password } : {};
 }
 
@@ -210,6 +223,7 @@ const flow = eligibility.ok
       const wallet = walletStore.loggedWallet;
       if (!wallet || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
       if (keySource === 'passkey') return passKeyMultisigAccountKey(wallet);
+      if (keySource === 'ledger') return (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(wallet);
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },
     invites: {

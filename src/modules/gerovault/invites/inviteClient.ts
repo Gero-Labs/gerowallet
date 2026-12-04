@@ -42,8 +42,30 @@ async function call<T>(method: VaultInviteMessage, data: Record<string, unknown>
   throw new InviteClientError(typeof answer.error === 'string' ? answer.error as InviteErrorCode : 'SERVER', details);
 }
 
-/** The credential of one request: a password, PassKey root key bytes, or nothing (a Google session). */
-export type InviteAuth = { readonly password?: string; readonly privateKeyBytes?: number[] };
+/**
+ * The credential of one request: a password, PassKey root key bytes, a Ledger's public account keys
+ * with this page's attester (GV-105), or nothing (a Google session).
+ */
+export type InviteAuth = {
+  readonly password?: string;
+  readonly privateKeyBytes?: number[];
+  readonly ledger?: { readonly cardanoAccountKey: string; readonly multisigAccountKey: string; readonly attesterId: string };
+};
+
+/** A Ledger wallet's credential: its account keys from the device, checked as this wallet's. */
+export async function ledgerAuth(wallet: Pick<Wallet, 'publicKey'>): Promise<InviteAuth> {
+  // The device code loads only when a Ledger is used.
+  const [{ ledgerKeyAuth }, { ledgerVaultFailure }] = await Promise.all([
+    import('@/modules/gerovault/ledger/ledgerAttester'),
+    import('@/modules/gerovault/ledger/ledgerVaultDevice'),
+  ]);
+  try {
+    return { ledger: await ledgerKeyAuth(wallet) };
+  } catch (error) {
+    const failure = ledgerVaultFailure(error);
+    throw new InviteClientError(failure.code, failure.details);
+  }
+}
 
 /** A PassKey wallet's root key, for one request (`create/ownAccountKey.ts`). The request wipes the array. */
 export async function passKeyAuth(
@@ -125,9 +147,16 @@ export const inviteClient = {
   fundingVerified: (walletId: number, vaultId: string) => call<boolean>('GEROVAULT_FUNDING_VERIFIED', { walletId, vaultId }),
   /** Where the owners' devices of a stored vault stand (the deposit banner's wording). */
   vaultLinking: (walletId: number, vaultId: string) => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINKING', { walletId, vaultId }),
-  /** Opens the vault key again so this device's own binding is made (a vault saved with the key closed). */
-  unlockVaultLink: (walletId: number, vaultId: string, auth: InviteAuth) =>
-    withAuth(auth, a => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINK_UNLOCK', { walletId, vaultId, ...a })),
+  /**
+   * Opens the vault key again so this device's own binding is made (a vault saved with the key
+   * closed). Still `locked` afterwards means the binding was not made: that is an error, so the
+   * dialog that asked stays open with a problem line instead of closing as if it had worked.
+   */
+  unlockVaultLink: async (walletId: number, vaultId: string, auth: InviteAuth) => {
+    const linking = await withAuth(auth, a => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINK_UNLOCK', { walletId, vaultId, ...a }));
+    if (linking === 'locked') throw new InviteClientError('SERVER');
+    return linking;
+  },
 };
 
 export type InviteClient = typeof inviteClient;

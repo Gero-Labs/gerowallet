@@ -133,6 +133,7 @@ import { GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import type { KeySource } from '@/modules/gerovault/create/eligibility';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { UNLOCK_PROBLEM_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { inviteErrorCode, type InviteAuth, type InviteClient, type ReceivedView } from './inviteClient';
 import { buildJoinedVault, saveJoinedVault, type JoinedVault } from './joinedVault';
@@ -299,7 +300,7 @@ async function open(): Promise<void> {
     }
     joined.value = built;
   } catch (error) {
-    if (error instanceof OwnAccountKeyError) problem.value = UNLOCK_PROBLEM_KEYS[error.code];
+    if (error instanceof OwnAccountKeyError || error instanceof LedgerVaultError) problem.value = UNLOCK_PROBLEM_KEYS[error.code];
     else problem.value = (error as { code?: string })?.code === 'KEY_MISMATCH' ? 'gerovault.invite.verify.keyMismatch' : 'gerovault.invite.problem.REFUSED';
   } finally {
     busy.value = false;

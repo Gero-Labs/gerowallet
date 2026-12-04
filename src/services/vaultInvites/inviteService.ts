@@ -74,6 +74,7 @@ import {
 import type { VaultStore } from '@/modules/gerovault/contracts';
 import type { Wallet } from '@/models/types';
 import { OwnAccountKeyError, canHoldVaultKeys } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, type DeviceVaultKey } from './deviceVaultKey';
@@ -117,7 +118,9 @@ export type InviteErrorCode =
   /** gero-sync does not hold this device's invite key, so no cosigner's answer could reach it. */
   | 'DEVICE_NOT_READY'
   /** gero-sync refused the answer: the inviter's device has no invite key there (yet). */
-  | 'OWNER_UNREACHABLE';
+  | 'OWNER_UNREACHABLE'
+  /** A Ledger wallet's device refused, could not be reached or answered something unusable (GV-105). */
+  | LedgerVaultErrorCode;
 
 export class InviteServiceError extends Error {
   constructor(
@@ -332,8 +335,13 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
   return n === 'mainnet' || n === 'preprod' || n === 'preview' ? n : null;
 }
 
+/** The device refused, timed out or went away while the vault key signed (a Ledger). */
+function isDeviceFailure(error: unknown): error is LedgerVaultError | OwnAccountKeyError {
+  return error instanceof LedgerVaultError || error instanceof OwnAccountKeyError;
+}
+
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
-  if (error instanceof InviteServiceError) throw error;
+  if (error instanceof InviteServiceError || error instanceof LedgerVaultError) throw error;
   if (error instanceof OwnAccountKeyError) {
     if (error.code === 'wrong-password' || error.code === 'cancelled') return fail('WRONG_PASSWORD');
     if (error.code === 'throttled') return fail('THROTTLED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);
@@ -522,7 +530,8 @@ export function createInviteService(deps: InviteServiceDeps) {
   function signer(setupId: string): VaultKeyMaterial | null {
     const s = sessions.get(setupId);
     if (!s) return null;
-    if (nowMs() >= s.until) {
+    // A Ledger's key is live only while the page that reaches the device is (GV-105).
+    if (nowMs() >= s.until || s.material.live?.() === false) {
       s.material.wipe();
       sessions.delete(setupId);
       return null;
@@ -790,7 +799,12 @@ export function createInviteService(deps: InviteServiceDeps) {
       return fail('NOT_SUPPORTED');
     }
     remember(s.setupId, material);
-    const next = await serial(async () => advanceRelay((await records.setup(s.setupId)) ?? s));
+    let next: StoredSetup;
+    try {
+      next = await serial(async () => advanceRelay((await records.setup(s.setupId)) ?? s, 'throw'));
+    } catch (error) {
+      return apiFailure(error);
+    }
     return { setup: setupView(next), accountKey: material.accountKey };
   }
 
@@ -1232,7 +1246,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         for (const l of next.links.filter(x => x.state === 'open')) await api.deleteLink(s.setupId, l.joinTokenHash).catch(() => undefined);
         next = { ...next, links: next.links.map(l => (l.state === 'open' ? { ...l, state: 'withdrawn' as const } : l)) };
         await records.putSetup(next);
-        next = await advanceRelay(next);
+        // Saving is a click: a Ledger is asked here. Declined, the vault screen offers it again.
+        next = await advanceRelay(next, true);
       } else if (s.registered && s.state === 'open') {
         await api.deleteSetup(s.setupId).catch(() => undefined);
       }
@@ -1876,16 +1891,37 @@ export function createInviteService(deps: InviteServiceDeps) {
    * Moves a setup's binding exchange forward as far as it goes now: this device's own binding and
    * the manifest (needs the vault key open), the final manifest once every cosigner's binding is
    * in, the setup state for each cosigner, and the final manifest into the stored vault. Each step
-   * is stored before the next, so a worker restart or a lost reply resumes here. Never throws.
+   * is stored before the next, so a worker restart or a lost reply resumes here.
+   *
+   * A key held on a device (a Ledger: `live` is set) makes the own binding only when `interactive`,
+   * i.e. from a click (`unlockSetup`, `completeSetup`), never from a poll or a push: the device
+   * would ask to sign with nobody having asked for it, and ask again after every refusal. Reached
+   * from a poll, such a key is forgotten so the page offers the device again. A refusal
+   * or a lost device forgets the key, so the page offers the device again, and is thrown when
+   * `interactive === 'throw'`. Nothing else throws.
    */
-  async function advanceRelay(setup: StoredSetup): Promise<StoredSetup> {
+  async function advanceRelay(setup: StoredSetup, interactive: boolean | 'throw' = false): Promise<StoredSetup> {
     let s = setup;
     if ((s.state !== 'open' && s.state !== 'completed') || !allJoined(s)) return s;
     try {
       if (!s.relay) {
         const material = signer(s.setupId);
         if (!material) return s;
-        s = { ...s, relay: await startRelay(s, material) };
+        if (material.live !== undefined && !interactive) {
+          // The key closes instead: the page asks for the device again ("Continue with Ledger",
+          // the same way back as after a worker restart), and that click makes the binding.
+          forget(s.setupId);
+          return s;
+        }
+        try {
+          s = { ...s, relay: await startRelay(s, material) };
+        } catch (error) {
+          if (!isDeviceFailure(error)) throw error;
+          forget(s.setupId);
+          if (interactive === 'throw') throw error;
+          log(`vault setup binding: ${error.code}`);
+          return s;
+        }
         await records.putSetup(s);
       }
       const relay = s.relay;
@@ -1897,6 +1933,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       s = await sendStates(s);
       await applyFinal(s);
     } catch (error) {
+      if (interactive === 'throw' && isDeviceFailure(error)) throw error;
       log(`vault setup state: ${String((error as { code?: unknown } | null)?.code ?? (error as Error | null)?.name ?? 'error')}`);
     }
     return s;
@@ -2306,6 +2343,19 @@ export function createInviteService(deps: InviteServiceDeps) {
   // ---- push --------------------------------------------------------------------------------
 
   /**
+   * Whether the invitation a bell row names still waits for this device: open and not expired, or
+   * joined with this device's approval of the setup still to give. From this device's records only
+   * (an answer here updates them at once); one it no longer holds waits for nothing.
+   */
+  async function inboxNeedsYou(ref: unknown): Promise<boolean> {
+    if (typeof ref !== 'string' || ref.length === 0) return false;
+    const r = await records.received(ref);
+    if (!r) return false;
+    if (r.state === 'open') return nowS() < r.summary.expiresAt;
+    return joinLink(r) === 'needsApproval';
+  }
+
+  /**
    * A `vault_invite` / `vault_response` push: fetch and open what it points at, so the notification
    * says who and what. `null` when nothing opened (the generic line is shown then).
    */
@@ -2377,6 +2427,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     getReceived,
     holds,
     forPush,
+    inboxNeedsYou,
     linkDevice,
     syncStates,
     syncAll,

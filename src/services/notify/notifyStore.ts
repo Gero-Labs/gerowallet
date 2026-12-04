@@ -176,6 +176,8 @@ export interface NotifyStore {
   addInbox(item: NotifyInboxItem): Promise<void>;
   /** Mark one row (`e`) or every row (null) read. */
   markInboxRead(e: string | null, now: number): Promise<void>;
+  /** Moves these rows out of "Needs you": what they asked for was answered. */
+  settleInbox(es: readonly string[]): Promise<void>;
   clearInbox(): Promise<void>;
   /** The offer to turn notifications on (notifyIntro.ts): a complete state, never missing a field. */
   getIntro(): Promise<NotifyIntroState>;
@@ -275,6 +277,12 @@ export function createNotifyStore(storage: NotifyStorage = privateNotifyStorage,
       const all = await getInbox();
       if (!all.some((i) => (e === null || i.e === e) && i.readAt === null)) return;
       await write(KEYS.inbox, all.map((i) => ((e === null || i.e === e) && i.readAt === null ? { ...i, readAt: now } : i)));
+    }),
+    settleInbox: (es) => serial(KEYS.inbox, async () => {
+      const settled = new Set(es);
+      const all = await getInbox();
+      if (!all.some((i) => i.needsYou && settled.has(i.e))) return;
+      await write(KEYS.inbox, all.map((i) => (i.needsYou && settled.has(i.e) ? { ...i, needsYou: false } : i)));
     }),
     clearInbox: () => serial(KEYS.inbox, () => write(KEYS.inbox, null)),
     getIntro: async () => readIntroState(await read(KEYS.intro, undefined as unknown, (v): v is unknown => true)),

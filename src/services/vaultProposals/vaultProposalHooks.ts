@@ -9,9 +9,12 @@ export const vaultProposalHooks: {
   forPush: (roomId: string, seq: number) => Promise<ProposalPushLookup | null>;
   /** Join and pull every room of this device (worker start, the daily alarm, a vault just saved). */
   resume: () => Promise<void>;
+  /** Whether a bell row still waits for this device's owner; null when unknown (the row stays). */
+  inboxNeedsMe: (vaultId: unknown, proposalId: unknown, governance: boolean) => Promise<boolean | null>;
 } = {
   forPush: async () => null,
   resume: async () => undefined,
+  inboxNeedsMe: async () => null,
 };
 
 /**

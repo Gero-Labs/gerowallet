@@ -26,6 +26,7 @@ import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
@@ -87,7 +88,7 @@ let clock = 1_790_000_000_000;
 let sync: FakeSync;
 let seed = 0;
 
-function device(walletId: number, more: readonly number[] = []): Device {
+function device(walletId: number, more: readonly number[] = [], wrap: (m: VaultKeyMaterial) => VaultKeyMaterial = m => m): Device {
   const name = NAMES[walletId].toLowerCase();
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
@@ -103,7 +104,7 @@ function device(walletId: number, more: readonly number[] = []): Device {
     keys: {
       open: async (id, auth, index) => {
         if (auth.password !== 'right') throw new OwnAccountKeyError('wrong-password');
-        return material(id, index);
+        return wrap(await material(id, index));
       },
     },
     wallets: {
@@ -205,6 +206,69 @@ describe('the vault device key (D1)', () => {
     // No page view carries the secret.
     expect(JSON.stringify(after)).not.toContain(key.secret);
     expect(JSON.stringify((await dana.service.refreshInvites()).invites)).not.toContain(key.secret);
+  });
+});
+
+describe('a vault key held on a Ledger: the own binding only from a click (GV-105)', () => {
+  /** A device-held key (`live` set) that counts its binding requests and refuses the first `refusals`. */
+  function ledgerKey(refusals = 0) {
+    const asked = { bindings: 0 };
+    const wrap = (m: VaultKeyMaterial): VaultKeyMaterial => ({
+      ...m,
+      live: () => true,
+      attest: async subject => {
+        if (subject.kind === 'binding' && ++asked.bindings <= refusals) throw new LedgerVaultError('LEDGER_REJECTED');
+        return m.attest(subject);
+      },
+    });
+    return { asked, wrap };
+  }
+
+  it('never asks the device from a poll; the next click does', async () => {
+    const ledger = ledgerKey();
+    const adam = device(ADAM, [], ledger.wrap);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+
+    // Every cosigner joined: a software key would make its binding here. The Ledger is not asked;
+    // its key closes, so the page offers "Continue with Ledger" (signerReady false).
+    const polled = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(polled.slots[0].status).toBe('accepted');
+    expect(polled.relay).toMatchObject({ status: 'locked' });
+    expect(polled.signerReady).toBe(false);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(ledger.asked.bindings).toBe(0);
+    expect(sync.calls.filter(c => c.method === 'PUT' && /\/state\//.test(c.path))).toHaveLength(0);
+
+    // "Continue with Ledger": one request, and the final state goes out.
+    const { setup: clicked } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+    expect(ledger.asked.bindings).toBe(1);
+    expect(clicked.relay).toMatchObject({ status: 'final', unsent: [] });
+  });
+
+  it('asks once when the owner declines on the device, says so, and closes the key so nothing asks again', async () => {
+    const ledger = ledgerKey(1);
+    const adam = device(ADAM, [], ledger.wrap);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(ledger.asked.bindings).toBe(0);
+
+    const refused = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }).catch((e: unknown) => e);
+    expect((refused as LedgerVaultError).code).toBe('LEDGER_REJECTED');
+    expect(ledger.asked.bindings).toBe(1);
+    // The key is forgotten: the page offers the Ledger again, and the poll does not ask it.
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(after.signerReady).toBe(false);
+    expect(after.relay).toMatchObject({ status: 'locked' });
+    expect(ledger.asked.bindings).toBe(1);
+
+    // The owner tries again and approves.
+    const { setup: again } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+    expect(ledger.asked.bindings).toBe(2);
+    expect(again.relay).toMatchObject({ status: 'final' });
   });
 });
 
