@@ -15,10 +15,10 @@ import {
 } from './ownAccountKeyFlow';
 import { GEROVAULT_DERIVE_ACCOUNT_KEY, requestMultisigAccountKey } from './ownAccountKey';
 
-// Ledger as a reviewed vault-key type (`vaultKeyHardware.ts`), changed per test where it matters.
+// Ledger as a reviewed vault-key type (`vaultHardware.ts`), changed per test where it matters.
 const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
-vi.mock('@/modules/gerovault/vaultKeyHardware', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultKeyHardware')>();
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
   return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
 });
 

@@ -231,10 +231,12 @@ describe('a vault key held on a Ledger: the own binding only from a click (GV-10
     const setup = await start(adam, 2);
     await joinByName(adam, dana, setup.setupId, 0);
 
-    // Every cosigner joined: a software key would make its binding here. The Ledger is not asked.
+    // Every cosigner joined: a software key would make its binding here. The Ledger is not asked;
+    // its key closes, so the page offers "Continue with Ledger" (signerReady false).
     const polled = await adam.service.refreshSetup({ setupId: setup.setupId });
     expect(polled.slots[0].status).toBe('accepted');
     expect(polled.relay).toMatchObject({ status: 'locked' });
+    expect(polled.signerReady).toBe(false);
     await adam.service.refreshSetup({ setupId: setup.setupId });
     expect(ledger.asked.bindings).toBe(0);
     expect(sync.calls.filter(c => c.method === 'PUT' && /\/state\//.test(c.path))).toHaveLength(0);

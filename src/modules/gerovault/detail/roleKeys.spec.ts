@@ -5,7 +5,14 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { deriveRoleKeys, multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { WalletType } from '@/models/types';
 import { RoleKeysError, walletRoleKeysSource, type RoleKeysWallet } from './roleKeys';
+
+const hardware = vi.hoisted(() => ({ allowed: [] as string[] }));
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 
 let account: MultisigAccountPublicKey;
 
@@ -49,6 +56,22 @@ describe('the wallet\'s own role keys', () => {
     expect(await failure(refusing('locked').roleKeys({ walletId: 5 }))).toBe('LOCKED');
     expect(await failure(refusing('unavailable').roleKeys({ walletId: 5 }))).toBe('UNAVAILABLE');
     expect(await failure(refusing('not-supported').roleKeys({ walletId: 5 }))).toBe('NOT_SUPPORTED');
+  });
+
+  it('reads a Ledger\'s keys from the device only once Ledger is a reviewed vault-key type (a recovery import)', async () => {
+    const LEDGER_WALLET = { id: 5, type: WalletType.Ledger } as RoleKeysWallet;
+    const ledger = vi.fn(async () => account);
+    const source = walletRoleKeysSource(() => LEDGER_WALLET, { request: vi.fn(), passKey: vi.fn(), ledger });
+    try {
+      hardware.allowed = [];
+      expect(await failure(source.roleKeys({ walletId: 5 }))).toBe('NOT_SUPPORTED');
+      expect(ledger).not.toHaveBeenCalled();
+      hardware.allowed = ['Ledger'];
+      expect(await source.roleKeys({ walletId: 5 })).toEqual(await deriveRoleKeys(account));
+      expect(ledger).toHaveBeenCalledTimes(1);
+    } finally {
+      hardware.allowed = [];
+    }
   });
 
   it('answers only for the logged-in wallet', async () => {
