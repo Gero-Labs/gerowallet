@@ -75,7 +75,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import AnimatedQRCode from '@/shared/components/AnimatedQRCode.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
@@ -88,7 +88,9 @@ import { answerKeystone, cancelKeystone, hostKeystoneSheet, keystonePrompt, type
  * A vault request for the Keystone (GV-108): what it is for, what the device will show, the QR code
  * the device scans, then the camera for the device's answer. Hosted once by each vault screen.
  * Closing it refuses the request here; the answer is checked where it is used, never here. While it
- * is mounted requests may be put up (`hostKeystoneSheet`); without it they are refused at once.
+ * is on screen requests may be put up (`hostKeystoneSheet`); without one they are refused at once.
+ * Every vault page is kept alive: leaving the page deactivates this sheet, which then counts as gone
+ * (the request up is refused) and never opens, so no hidden page stacks its dialog over another.
  *
  * The scanner stops on a QR code it cannot take (another UR type, an unreadable frame) and when the
  * camera cannot start: the sheet says so in the stage line and offers Scan again, which starts the
@@ -101,12 +103,23 @@ const TITLE_KEYS: Readonly<Record<KeystonePrompt['step'], string>> = {
   sign: 'gerovault.keystone.title.sign',
 };
 
-// Registered in setup, before any sibling can ask: a request needs a sheet to be answered.
-const release = hostKeystoneSheet();
-onBeforeUnmount(release);
+// Registered in setup, before any sibling can ask: a request needs a sheet on screen to be answered.
+let release: (() => void) | null = hostKeystoneSheet();
+const active = ref(true);
+function leave(): void {
+  active.value = false;
+  release?.();
+  release = null;
+}
+onDeactivated(leave);
+onBeforeUnmount(leave);
+onActivated(() => {
+  active.value = true;
+  release ??= hostKeystoneSheet();
+});
 
 const prompt = computed(() => keystonePrompt.current);
-const open = computed(() => prompt.value !== null);
+const open = computed(() => active.value && prompt.value !== null);
 const reading = ref(false);
 /** Why the scanner stopped (an i18n key), or null while it reads. */
 const scanProblem = ref<string | null>(null);

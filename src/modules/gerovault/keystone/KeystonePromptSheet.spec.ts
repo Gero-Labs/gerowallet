@@ -1,11 +1,13 @@
 // The Keystone sheet (GV-108): one request at a time, its QR code first and the camera after Next;
 // what the camera reads answers that request only; closing the sheet refuses it; and while a vault
 // transaction waits, the sheet lists what the device shows (tokens by policy id and asset name, the
-// TTL and validity start) and says it does not show the key. A request needs a mounted sheet: without
-// one it is refused at once, and the last sheet going away refuses the one up. A scanner that stops
-// (another QR code, no camera) says so and starts again on Scan again, the request still up.
+// TTL and validity start) and says it does not show the key. A request needs a sheet on screen:
+// without one it is refused at once, and a sheet leaving the screen (unmounted, or its kept-alive
+// page left) refuses the one up. A scanner that stops (another QR code, no camera) says so and starts
+// again on Scan again, the request still up.
 import { afterEach, describe, expect, it } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { KeepAlive, defineComponent, h, ref } from 'vue';
 import { createVuetify } from 'vuetify';
 import KeystonePromptSheet from './KeystonePromptSheet.vue';
 import { askKeystone, cancelKeystone, keystonePrompt, type KeystonePrompt } from './keystonePrompt';
@@ -33,8 +35,9 @@ function render() {
 
 const by = (w: ReturnType<typeof render>, id: string) => w.find(`[data-test="${id}"]`);
 
-afterEach(() => cancelKeystone());
+// Hooks run last-registered first: a request left up is cancelled before the sheets unmount.
 enableAutoUnmount(afterEach);
+afterEach(() => cancelKeystone());
 
 const PREVIEW: DevicePreview = {
   outputs: [{ address: 'addr_test1payee', ada: '2', tokens: [], change: false }, { address: 'addr_test1vault', ada: '7', tokens: [], change: true }],
@@ -94,17 +97,54 @@ describe('the Keystone sheet', () => {
     await expect(second).rejects.toMatchObject({ code: 'KEYSTONE_CANCELLED' });
   });
 
-  it('refuses a request at once while no sheet is mounted, and the one up when the last sheet goes', async () => {
+  it('refuses a request at once while no sheet is on screen, and the one up when a sheet leaves', async () => {
     await expect(askKeystone({ step: 'export', request: REQUEST, answerTypes: ['crypto-multi-accounts'] })).rejects.toMatchObject({ code: 'KEYSTONE_UNREACHABLE' });
     expect(keystonePrompt.current).toBeNull();
     const a = render();
     const b = render();
     const up = askKeystone({ step: 'export', request: REQUEST, answerTypes: ['crypto-multi-accounts'] });
     a.unmount();
-    expect(keystonePrompt.current).not.toBeNull();
-    b.unmount();
     await expect(up).rejects.toMatchObject({ code: 'KEYSTONE_UNREACHABLE' });
     expect(keystonePrompt.current).toBeNull();
+    b.unmount();
+    await expect(askKeystone({ step: 'export', request: REQUEST, answerTypes: ['crypto-multi-accounts'] })).rejects.toMatchObject({ code: 'KEYSTONE_UNREACHABLE' });
+  });
+
+  // Review of eaacd283: every vault page is kept alive, so leaving one only deactivates its sheet.
+  it('counts a kept-alive page\'s sheet as gone once the page is left, and never opens it there', async () => {
+    const Page = (name: string, sheet: boolean) => defineComponent({ name, render: () => h('div', sheet ? [h(KeystonePromptSheet)] : []) });
+    const pages: Record<string, ReturnType<typeof Page>> = { spend: Page('Spend', true), vault: Page('Vault', true), other: Page('Other', false) };
+    const current = ref('spend');
+    const TeleportingDialog = { props: ['isOpen'], template: '<Teleport to="body"><div v-if="isOpen" data-test="sheet-open"><slot /></div></Teleport>' };
+    mount(defineComponent({ render: () => h(KeepAlive, null, [h(pages[current.value])]) }), {
+      attachTo: document.body,
+      global: {
+        plugins: [vuetify],
+        mocks: { $t: (key: string) => key },
+        stubs: { BaseDialog: TeleportingDialog, AnimatedQRCode: true, AnimatedQRScanner: true, QrViewfinder: true, GButton: true, DeviceTxPreview: true },
+      },
+    });
+    await flushPromises();
+    // A request put up on Spend, then the owner goes to the vault page: the request is refused there.
+    // Its outcome is taken now: the refusal comes during the page switch, before any await below.
+    const fromSpend = askKeystone({ step: 'export', request: REQUEST, answerTypes: ['crypto-multi-accounts'] }).catch((error: unknown) => error);
+    await flushPromises();
+    expect(document.querySelectorAll('[data-test="sheet-open"]')).toHaveLength(1);
+    current.value = 'vault';
+    await flushPromises();
+    expect(await fromSpend).toMatchObject({ code: 'KEYSTONE_UNREACHABLE' });
+    // On a page with no sheet, both kept-alive sheets are off screen: a request is refused at once.
+    current.value = 'other';
+    await flushPromises();
+    await expect(askKeystone({ step: 'export', request: REQUEST, answerTypes: ['crypto-multi-accounts'] })).rejects.toMatchObject({ code: 'KEYSTONE_UNREACHABLE' });
+    // Back on Spend: one dialog opens, not one per page visited.
+    current.value = 'spend';
+    await flushPromises();
+    const again = askKeystone({ step: 'export', request: REQUEST, answerTypes: ['crypto-multi-accounts'] });
+    await flushPromises();
+    expect(document.querySelectorAll('[data-test="sheet-open"]')).toHaveLength(1);
+    cancelKeystone();
+    await expect(again).rejects.toMatchObject({ code: 'KEYSTONE_CANCELLED' });
   });
 
   it('says why the scanner stopped and starts it again on Scan again, the request still up', async () => {

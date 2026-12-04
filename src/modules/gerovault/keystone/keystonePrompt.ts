@@ -6,8 +6,9 @@
  * the sheet to hand back what the camera read (`answerKeystone`) or the owner to close it
  * (`cancelKeystone`, `KEYSTONE_CANCELLED`). One request at a time: a second one while another is
  * up refuses the first, so nothing waits on a sheet nobody sees. For the same reason a request is
- * refused at once (`KEYSTONE_UNREACHABLE`) while no sheet is mounted, and the one up is refused when
- * the last sheet goes away (`hostKeystoneSheet`). Kept apart from the device code so a
+ * refused at once (`KEYSTONE_UNREACHABLE`) while no sheet is on screen, and the one up is refused
+ * when a sheet leaves the screen (`hostKeystoneSheet`): unmounted, or its page left. Every vault page
+ * is kept alive, so leaving a page only deactivates its sheet. Kept apart from the device code so a
  * vault screen can host the sheet without loading the Keystone SDK until a Keystone is used.
  */
 import { reactive } from 'vue';
@@ -46,7 +47,7 @@ export const keystonePrompt = reactive<{ current: Current | null }>({ current: n
 
 let pending: { id: number; resolve(ur: ScannedUR): void; reject(error: Error): void } | null = null;
 let nextId = 1;
-/** How many sheets are mounted: without one, nobody could ever answer a request. */
+/** How many sheets are on screen (mounted and active): without one, nobody could answer a request. */
 let hosts = 0;
 
 function settle(): typeof pending {
@@ -80,8 +81,9 @@ export function cancelKeystone(id?: number): void {
 }
 
 /**
- * A sheet is mounted: requests may be put up. Returns its release, called once when the sheet goes
- * away; when it was the last sheet, the request still up is refused (`KEYSTONE_UNREACHABLE`).
+ * A sheet is on screen: requests may be put up. Returns its release, called once when the sheet
+ * leaves the screen (unmounted, or its kept-alive page deactivated). The request still up is refused
+ * then (`KEYSTONE_UNREACHABLE`): it belongs to the screen that put it up, and that screen is gone.
  */
 export function hostKeystoneSheet(): () => void {
   hosts++;
@@ -90,6 +92,6 @@ export function hostKeystoneSheet(): () => void {
     if (released) return;
     released = true;
     hosts--;
-    if (hosts === 0) settle()?.reject(new KeystoneVaultError('KEYSTONE_UNREACHABLE'));
+    settle()?.reject(new KeystoneVaultError('KEYSTONE_UNREACHABLE'));
   };
 }
