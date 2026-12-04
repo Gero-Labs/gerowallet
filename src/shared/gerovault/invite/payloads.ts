@@ -33,6 +33,8 @@ import {
   INVITE_VERSION,
   InviteNetwork,
   KEY_BYTES,
+  KEYLESS_ROLES,
+  KeylessInviteRole,
   MAX_INVITE_LIFETIME_S,
   MAX_INVITE_OWNERS,
   MAX_PLAINTEXT_BYTES,
@@ -76,6 +78,12 @@ export interface InviteBody {
   readonly inviter: { readonly label: string; readonly stakeCredential: Uint8Array; readonly handle?: string };
   /** The stake credential the invitation was addressed to; absent on a link copy. */
   readonly invitee?: Uint8Array;
+  /**
+   * The role the invitee joins in, when it is not owner (GV-153, section 12): a viewer or a proposer,
+   * which holds no vault key. Absent for an owner, so an owner's invitation keeps its bytes. An
+   * invitation with a role goes by QR or link only (no `invitee`).
+   */
+  readonly role?: KeylessInviteRole;
   /** The other participants, for display: never the inviter. */
   readonly participants: readonly InviteParticipant[];
   /** The initiator device's X25519 invite key: where ACCEPT and DECLINE are sealed to. */
@@ -177,6 +185,7 @@ function inviteBodyValue(body: InviteBody, label: LabelRule = writeLabel): CborW
     expiresAt: body.expiresAt,
   };
   if (body.invitee !== undefined) out['invitee'] = body.invitee;
+  if (body.role !== undefined) out['role'] = body.role;
   return out;
 }
 
@@ -293,7 +302,7 @@ function readAttestation(value: CborValue): OwnerAttestation {
 }
 
 function readInviteBody(value: CborValue): InviteBody {
-  const f = new Fields(value, ['v', 'kind', 'network', 'setupId', 'vault', 'inviter', 'participants', 'replyKey', 'vaultKeys', 'revokeHash', 'issuedAt', 'expiresAt'], ['invitee'], 'body');
+  const f = new Fields(value, ['v', 'kind', 'network', 'setupId', 'vault', 'inviter', 'participants', 'replyKey', 'vaultKeys', 'revokeHash', 'issuedAt', 'expiresAt'], ['invitee', 'role'], 'body');
   expectHeader(f, PAYLOAD_KIND.INVITE);
   const network = f.network('network');
   const setupId = f.bytes('setupId', SETUP_ID_BYTES);
@@ -340,6 +349,13 @@ function readInviteBody(value: CborValue): InviteBody {
     expiresAt,
   };
   if (f.has('invitee')) body.invitee = f.bytes('invitee', CREDENTIAL_BYTES);
+  if (f.has('role')) {
+    const role = f.text('role');
+    if (!(KEYLESS_ROLES as readonly string[]).includes(role)) refuse('BAD_FIELD', 'body.role');
+    // A viewer or a proposer is invited by QR or link only: it has no stake credential to address.
+    if (body.invitee !== undefined) refuse('BAD_FIELD', 'body.invitee');
+    body.role = role as KeylessInviteRole;
+  }
   return body;
 }
 
@@ -436,12 +452,23 @@ function checkWindow(issuedAt: number, expiresAt: number, now: number): void {
 export async function openSignedInvite(
   bytes: Uint8Array,
   now: number,
-  expect: { readonly setupId?: Uint8Array; readonly network?: InviteNetwork; readonly replyKey?: Uint8Array } = {},
+  expect: {
+    readonly setupId?: Uint8Array;
+    readonly network?: InviteNetwork;
+    readonly replyKey?: Uint8Array;
+    /**
+     * The roles the caller can answer (GV-153, section 12). Owner only by default: an invitation
+     * that names a viewer or a proposer is refused (`BAD_FIELD`, `body.role`) unless its role is
+     * listed, so a client that does not handle keyless joining never answers one as an owner.
+     */
+    readonly roles?: readonly ('owner' | KeylessInviteRole)[];
+  } = {},
 ): Promise<InviteResult<SignedInvite>> {
   const decoded = decodeSignedInvite(bytes);
   if (decoded.ok === false) return decoded;
   return attemptAsync(async () => {
     const { body, sig, digest } = decoded.value;
+    if (!(expect.roles ?? ['owner']).includes(body.role ?? 'owner')) refuse('BAD_FIELD', 'body.role');
     if (expect.setupId && !sameBytes(expect.setupId, body.setupId)) refuse('WRONG_SETUP');
     if (expect.network && expect.network !== body.network) refuse('WRONG_NETWORK');
     if (expect.replyKey && !sameBytes(expect.replyKey, body.replyKey)) refuse('BAD_KEY', 'body.replyKey');
@@ -471,11 +498,18 @@ export async function openSignedAccept(
     readonly inviteExpiresAt: number;
     readonly macKey?: Uint8Array;
     readonly vault: { readonly owners: number; readonly threshold: number; readonly inviterKeys: InviteVaultKeys };
+    /**
+     * The role the invitation answered named, when it named one (GV-153): an owner ACCEPT never
+     * answers it (`BAD_FIELD`, `role`), whatever it carries. A keyless joiner answers with a keyless
+     * ACCEPT (`openSignedKeylessAccept`).
+     */
+    readonly inviteRole?: KeylessInviteRole;
   },
 ): Promise<InviteResult<SignedAccept>> {
   const decoded = decodeSignedAccept(bytes);
   if (decoded.ok === false) return decoded;
   return attemptAsync(async () => {
+    if (expect.inviteRole !== undefined) refuse('BAD_FIELD', 'role');
     const { body, sig, mac, binding, digest } = decoded.value;
     if (!sameBytes(body.setupId, expect.setupId)) refuse('WRONG_SETUP');
     if (body.network !== expect.network) refuse('WRONG_NETWORK');
