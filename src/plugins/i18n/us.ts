@@ -3796,6 +3796,8 @@ export default {
   'gerovault.create.own.problem.indexSpace': 'This wallet has no vault index left.',
   'gerovault.create.own.problem.history': 'Your vault history on this device could not be read.',
   'gerovault.create.own.problem.store': 'Your vaults on this device could not be read. Try again.',
+  'gerovault.create.own.problem.chainScan': 'We couldn\'t check the blockchain for vaults that already use this wallet\'s keys. Check your connection and try again.',
+  'gerovault.create.own.problem.chainUnsupported': 'Gero can\'t read every vault registration on this network yet, so it can\'t safely choose keys for a new vault. Trying again won\'t help. Contact Gero support.',
   'gerovault.create.own.problem.sameKeyWallet': 'Another wallet on this device uses the same recovery phrase, and its vaults could not be read. Those vaults use the same keys, so a new vault cannot get keys of its own until they can be read. Try again.',
   'gerovault.create.cosigner.title': 'Cosigner {n}',
   'gerovault.create.cosigner.source': 'Cosigner\'s wallet',

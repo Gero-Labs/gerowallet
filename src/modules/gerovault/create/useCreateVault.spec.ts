@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
-import { defaultBackupTime, multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
+import { defaultBackupTime, deriveRoleKeys, deriveVaultKey, multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
@@ -47,6 +47,7 @@ function start(overrides: Partial<CreateVaultDeps> = {}) {
     walletId,
     network: 'preprod',
     unlockAccountKey,
+    registeredKeyHashes: async () => new Set<string>(),
     now: () => 1_790_000_000_000,
     ...overrides,
   }))!;
@@ -119,6 +120,47 @@ describe('unlocking this wallet\'s keys', () => {
     await flow.unlock('right');
     expect(flow.unlockProblem.value).toBe('STORE_UNAVAILABLE');
     expect(unlockAccountKey).not.toHaveBeenCalled();
+  });
+
+  // Another wallet of the same recovery phrase (Eternl, another Gero install) registered a vault
+  // with this wallet's keys: those indexes are not given to a new vault.
+  it('skips the indexes whose keys a registered vault already uses', async () => {
+    const roles = await deriveRoleKeys(accounts[0]);
+    const registered = new Set([(await deriveVaultKey(roles.payment, 1)).keyHash, (await deriveVaultKey(roles.stake, 2)).keyHash]);
+    const { flow } = start({ registeredKeyHashes: async () => registered });
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBeNull();
+    expect(flow.own.value?.index).toBe(3);
+  });
+
+  it('chooses no index while the chain cannot be checked, and asks again on the next try', async () => {
+    const registeredKeyHashes = vi.fn()
+      .mockRejectedValueOnce(new Error('Nexus unreachable'))
+      .mockResolvedValue(new Set<string>());
+    const { flow } = start({ registeredKeyHashes });
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBe('CHAIN_UNREADABLE');
+    expect(flow.own.value).toBeNull();
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBeNull();
+    expect(flow.own.value?.index).toBe(1);
+    expect(registeredKeyHashes).toHaveBeenCalledWith('preprod');
+  });
+
+  it('says when trying again cannot help', async () => {
+    const tooMany = Object.assign(new Error('More registrations than Nexus pages through'), { name: 'RegistrationScanError', code: 'TOO_MANY' });
+    const { flow } = start({ registeredKeyHashes: async () => { throw tooMany; } });
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBe('CHAIN_UNSUPPORTED');
+    expect(flow.own.value).toBeNull();
+  });
+
+  it('says a wrong password without waiting for the chain', async () => {
+    const registeredKeyHashes = vi.fn(() => new Promise<ReadonlySet<string>>(() => undefined));
+    const { flow } = start({ registeredKeyHashes });
+    await flow.unlock('wrong');
+    expect(flow.unlockProblem.value).toBe('wrong-password');
+    expect(registeredKeyHashes).toHaveBeenCalledTimes(1);
   });
 });
 
