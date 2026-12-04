@@ -480,7 +480,7 @@ describe('DApp browser jobs: limits, disconnects and the document lifecycle', ()
     // The next ORIGIN job is running now; the other 14 and the newly admitted one are queued.
     await vi.waitFor(() => expect(remote.posted).toHaveLength(2));
     expect(dropDappJobsForOrigin(ORIGIN)).toBe(DAPP_BROWSER_JOBS_MAX_PER_ORIGIN - 1);
-    expect(await admitted).toMatchObject({ kind: 'crashed' });
+    expect(await admitted).toMatchObject({ kind: 'disconnected' });
     remote.reply({ type: 'started', id: idOf(remote.posted[1]) });
     remote.reply({ type: 'result', id: idOf(remote.posted[1]), ok: true, proof: bytesToBase64(new Uint8Array([2])) });
     expect(await waiting[1]).toEqual(new Uint8Array([2]));
@@ -514,10 +514,14 @@ describe('DApp browser jobs: limits, disconnects and the document lifecycle', ()
     expect(dropDappJobsForOrigin(ORIGIN)).toBe(2);
     for (const settled of [await queued, await queuedBuiltin]) {
       expect(settled).toBeInstanceOf(DappBrowserProvingError);
-      expect(settled).toMatchObject({ kind: 'crashed', message: expect.stringMatching(/the site disconnected/) });
+      expect(settled).toMatchObject({ kind: 'disconnected', message: expect.stringMatching(/the site disconnected/) });
+      // No Retry prompt: another attempt cannot succeed for a site that lost access.
+      expect(isRetryableDappBrowserError(settled)).toBe(false);
     }
-    expect([...queuedPreimage, ...queuedBuiltinPreimage, ...queuedMaterial.ir, ...queuedMaterial.proverKey!, ...queuedMaterial.verifierKey!]
-      .every((b) => b === 0)).toBe(true);
+    // Each dropped job's own preimage is wiped; the key material belongs to the provider
+    // (the request's runner wipes its upload when the rejection reaches it).
+    expect([...queuedPreimage, ...queuedBuiltinPreimage].every((b) => b === 0)).toBe(true);
+    expect([...queuedMaterial.ir, ...queuedMaterial.proverKey!, ...queuedMaterial.verifierKey!]).toEqual([1, 1, 2, 2, 3, 3]);
     expect([...runningPreimage]).toEqual([7, 7, 7]);
     expect([...running.ir]).toEqual([1, 1]);
 
@@ -529,6 +533,55 @@ describe('DApp browser jobs: limits, disconnects and the document lifecycle', ()
     remote.reply({ type: 'started', id: idOf(remote.posted[1]) });
     remote.reply({ type: 'result', id: idOf(remote.posted[1]), ok: true, proof: bytesToBase64(new Uint8Array([3])) });
     await expect(otherQueued).resolves.toEqual(new Uint8Array([3]));
+  });
+
+  it('a dropped job leaves the key material it shares with the running job of the same provider intact', async () => {
+    const dapp = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    const shared = material();
+    dapp.setKeyMaterial('counter/increment', shared);
+    // The running job has not staged yet when the drop happens: staging waits on the store.
+    let stage: ((id: string) => void) | undefined;
+    vi.mocked(stageDappJob).mockImplementationOnce(() => new Promise<string>((resolve) => { stage = resolve; }));
+    const first = dapp.prove(new Uint8Array([7, 7]), 'counter/increment');
+    await vi.waitFor(() => expect(stageDappJob).toHaveBeenCalledTimes(1));
+    const queued = dapp.prove(new Uint8Array([9, 9]), 'counter/increment').catch((e: unknown) => e);
+
+    expect(dropDappJobsForOrigin(ORIGIN)).toBe(1);
+    expect(await queued).toMatchObject({ kind: 'disconnected' });
+    expect([...shared.ir, ...shared.proverKey!, ...shared.verifierKey!]).toEqual([1, 1, 2, 2, 3, 3]);
+    expect(vi.mocked(stageDappJob).mock.calls[0][0]).toMatchObject({ ir: new Uint8Array([1, 1]), proverKey: new Uint8Array([2, 2]) });
+
+    stage?.('job-1');
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(1));
+    remote.reply({ type: 'started', id: idOf(remote.posted[0]) });
+    remote.reply({ type: 'result', id: idOf(remote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([1])) });
+    await expect(first).resolves.toEqual(new Uint8Array([1]));
+  });
+
+  it('a close that never settles holds the next proof for at most the connect deadline', async () => {
+    vi.useFakeTimers();
+    // chrome.offscreen.closeDocument() hangs: the document is gone, the promise never settles.
+    closeDocument.mockImplementation(() => {
+      documentOpen = false;
+      return new Promise<void>(() => undefined);
+    });
+    const dapp = makeDappBrowserProvingProvider({ origin: ORIGIN, timeoutMs: PROOF_TIMEOUT });
+    dapp.setKeyMaterial('counter/increment', material());
+    const stuck = dapp.prove(new Uint8Array([1]), 'counter/increment').catch((e: unknown) => e);
+    await vi.waitFor(() => expect(remote.posted).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(DAPP_BROWSER_LOAD_TIMEOUT_MS);
+    expect(await stuck).toMatchObject({ kind: 'timeout' });
+    expect(closeDocument).toHaveBeenCalledTimes(1);
+
+    const wallet = makeDeviceProvingProvider({ shielded: false }).prove(new Uint8Array([2]), 'midnight/dust/spend');
+    const walletSettled = wallet.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(createDocument).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(nextRemote?.posted).toHaveLength(1));
+    expect(createDocument).toHaveBeenCalledTimes(1);
+    nextRemote?.reply({ type: 'result', id: idOf(nextRemote.posted[0]), ok: true, proof: bytesToBase64(new Uint8Array([7])) });
+    expect(await walletSettled).toEqual(new Uint8Array([7]));
   });
 
   it('a staging store that never answers fails the job as crashed and frees the lane', async () => {

@@ -100,11 +100,13 @@ export class DeviceProvingError extends Error {
 
 /**
  * A connected DApp's proof failed in the browser. `kind` is the DApp worker's
- * own failure code, `timeout` for a deadline, or `crashed` when the prover
- * stopped under the job (worker error, document closed, background restart).
+ * own failure code, `timeout` for a deadline, `crashed` when the prover
+ * stopped under the job (worker error, document closed, background restart),
+ * or `disconnected` when the job was dropped because its site lost access
+ * (disconnected, wallet locked or switched): never retried.
  */
 export class DappBrowserProvingError extends DeviceProvingError {
-  constructor(readonly kind: DappBrowserFailure | 'timeout' | 'crashed', message: string) {
+  constructor(readonly kind: DappBrowserFailure | 'timeout' | 'crashed' | 'disconnected', message: string) {
     super(message);
     this.name = 'DappBrowserProvingError';
   }
@@ -256,9 +258,27 @@ function closeProverDocument(): Promise<void> {
   return current;
 }
 
+/**
+ * Waits for a close in progress, for at most `CONNECT_TIMEOUT_MS`: a
+ * `closeDocument()` that never settles must not hold every later proof. Past
+ * the deadline the close is forgotten; a document still there is then found
+ * by `ensurePort`'s stale-document recovery.
+ */
+async function settleClosing(): Promise<void> {
+  const current = closing;
+  if (!current) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = await Promise.race([
+    current.then(() => false, () => false),
+    new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), CONNECT_TIMEOUT_MS); }),
+  ]);
+  clearTimeout(timer);
+  if (timedOut && closing === current) closing = undefined;
+}
+
 async function createProverDocument(): Promise<void> {
   // A document still closing (a timed-out proof) would be seen as open, or refuse a second one.
-  if (closing) await closing;
+  await settleClosing();
   if (!chrome.offscreen?.createDocument) {
     throw new DeviceProvingError('This browser cannot run the Midnight prover (offscreen documents are unavailable)');
   }
@@ -286,7 +306,7 @@ function waitForPort(timeoutMs: number): Promise<chrome.runtime.Port | undefined
 }
 
 async function ensurePort(): Promise<chrome.runtime.Port> {
-  if (closing) await closing;
+  await settleClosing();
   if (proverPort) return proverPort;
   if (!creating) {
     creating = createProverDocument().finally(() => { creating = undefined; });
@@ -318,14 +338,16 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  * One proof at a time: one proof already uses every thread the prover has.
  * The next job is the oldest wallet job, else the oldest DApp job.
  */
-function enqueue<T>(lane: Lane, job: () => Promise<T>, owner?: { origin: string; bytes: Uint8Array[] }): Promise<T> {
+function enqueue<T>(lane: Lane, job: () => Promise<T>, owner?: { origin: string; preimage: Uint8Array }): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     lanes[lane].push({
       run: () => job().then(resolve, reject),
       ...(owner ? {
         origin: owner.origin,
         drop: (error: Error) => {
-          owner.bytes.forEach((b) => b.fill(0));
+          // Only the job's own preimage: its key material belongs to the provider and may
+          // serve another job of it (the caller's runner wipes its upload on this rejection).
+          owner.preimage.fill(0);
           reject(error);
         },
       } : {}),
@@ -338,14 +360,14 @@ function enqueue<T>(lane: Lane, job: () => Promise<T>, owner?: { origin: string;
  * A DApp job, counted against its origin while queued or running. Above
  * `DAPP_BROWSER_JOBS_MAX_PER_ORIGIN` it is refused before anything is staged.
  */
-function enqueueDapp<T>(origin: string, bytes: Uint8Array[], job: () => Promise<T>): Promise<T> {
+function enqueueDapp<T>(origin: string, preimage: Uint8Array, job: () => Promise<T>): Promise<T> {
   const count = dappJobsPerOrigin.get(origin) ?? 0;
   if (count >= DAPP_BROWSER_JOBS_MAX_PER_ORIGIN) {
     return Promise.reject(new DappBrowserProvingError('failed', 'Too many proofs waiting from this site'));
   }
   dappJobsPerOrigin.set(origin, count + 1);
   const runGeneration = generation;
-  return enqueue('dapp', job, { origin, bytes }).finally(() => {
+  return enqueue('dapp', job, { origin, preimage }).finally(() => {
     if (runGeneration !== generation) return; // reset under the job
     const left = (dappJobsPerOrigin.get(origin) ?? 1) - 1;
     if (left > 0) dappJobsPerOrigin.set(origin, left);
@@ -354,16 +376,22 @@ function enqueueDapp<T>(origin: string, bytes: Uint8Array[], job: () => Promise<
 }
 
 /**
- * The origin lost access (disconnected, refused): its QUEUED browser jobs are
- * removed, rejected as crashed and their bytes zero-filled. A running job is
- * left to finish or time out. Returns how many were dropped.
+ * The origin lost access (disconnected, wallet locked or switched): its
+ * QUEUED browser jobs are removed, rejected as `disconnected` (no retry) and
+ * their preimages zero-filled. A running job is left to finish or time out.
+ * Returns how many were dropped.
  */
 export function dropDappJobsForOrigin(origin: string): number {
   const dropped = lanes.dapp.filter((job) => job.origin === origin);
   if (dropped.length === 0) return 0;
   lanes.dapp = lanes.dapp.filter((job) => job.origin !== origin);
-  dropped.forEach((job) => job.drop?.(new DappBrowserProvingError('crashed', 'In-browser proving stopped: the site disconnected')));
+  dropped.forEach((job) => job.drop?.(new DappBrowserProvingError('disconnected', 'In-browser proving stopped: the site disconnected')));
   return dropped.length;
+}
+
+/** Origins with a browser job queued or running. */
+export function dappJobOrigins(): string[] {
+  return [...dappJobsPerOrigin.keys()];
 }
 
 /** Stages a job, or fails as crashed when the store does not answer in time (a late row is deleted). */
@@ -472,7 +500,7 @@ function send(
       scheduleIdleClose();
     }
   };
-  return dapp ? enqueueDapp(dapp.origin, [dapp.preimage], job) : enqueue(lane, job);
+  return dapp ? enqueueDapp(dapp.origin, dapp.preimage, job) : enqueue(lane, job);
 }
 
 /**
@@ -492,8 +520,7 @@ function sendDappJob(
   job: { origin: string; preimage: Uint8Array; ir: Uint8Array; proverKey?: Uint8Array; verifierKey?: Uint8Array },
   timeoutMs: number,
 ): Promise<OkReply> {
-  const bytes = [job.preimage, job.ir, job.proverKey, job.verifierKey].filter((b): b is Uint8Array => b !== undefined);
-  return enqueueDapp(job.origin, bytes, async () => {
+  return enqueueDapp(job.origin, job.preimage, async () => {
     beginRun();
     try {
       let port: chrome.runtime.Port;
