@@ -8830,7 +8830,7 @@ async function handleMidnightDappProving(
       if (proving) {
         midnightActions.recordSiteActivity(origin, {
           type: 'prove-failed',
-          reason: error instanceof mod.DappProvingFailedError ? 'proof-server' : 'other',
+          reason: mod.dappProvingFailureReason(error),
         });
       }
       throw error;

@@ -20,6 +20,7 @@ import {
   assertDappProvingAvailable,
   DAPP_PROVING_HEALTH_CACHE_MS,
   dappProvingErrorCode,
+  dappProvingFailureReason,
   isParkableDappProvingError,
   preflightDappProving,
   resetDappProvingHealthCacheForTests,
@@ -779,6 +780,35 @@ describe('runDappProvingProve with the browser prover', () => {
     expect(prompt).not.toHaveBeenCalled();
   });
 
+  it('a job dropped because its site disconnected fails at once, wipes the upload and is no proof-server failure', async () => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const seen: Uint8Array[] = [];
+    const { deps } = fakeDeps();
+    const { browser, made } = fakeBrowser({
+      prove: async (preimage) => {
+        seen.push(preimage);
+        throw new DappBrowserProvingError('disconnected', 'In-browser proving stopped: the site disconnected');
+      },
+    });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
+    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+
+    const err = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(DappProvingFailedError);
+    expect(dappProvingErrorCode(err)).toBe(MidnightErrorCode.InternalError);
+    expect((err as Error).message).toMatch(/the site disconnected/);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(made).toHaveLength(1);
+    // The runner's own wipe ran on this rejection.
+    expect(Array.from(seen[0]).every((b) => b === 0)).toBe(true);
+    expect(dappProvingFailureReason(err)).toBe('other');
+  });
+
   it.each(['timeout', 'crashed'] as const)('a %s parks, and the retry resolves the target again from the new preference', async (kind) => {
     const { ProvingPark } = await import('./midnightProvingPark');
     const store = new ProvingUploadStore();
@@ -892,7 +922,7 @@ describe('isParkableDappProvingError', () => {
     expect(isParkableDappProvingError(server, isNetwork)).toBe(true);
     expect(isParkableDappProvingError(new DappBrowserProvingError('timeout', 'x'), isNetwork)).toBe(true);
     expect(isParkableDappProvingError(new DappBrowserProvingError('crashed', 'x'), isNetwork)).toBe(true);
-    for (const kind of ['too-large', 'unsupported-format', 'missing-keys', 'missing-job', 'failed'] as const) {
+    for (const kind of ['too-large', 'unsupported-format', 'missing-keys', 'missing-job', 'failed', 'disconnected'] as const) {
       expect(isParkableDappProvingError(new DappBrowserProvingError(kind, 'x'), isNetwork)).toBe(false);
     }
     expect(isParkableDappProvingError(new Error('HTTP 400'), isNetwork)).toBe(false);
@@ -932,5 +962,14 @@ describe('preflightDappProving with the browser prover', () => {
 
     expect(checkHealth).toHaveBeenCalledTimes(1);
     expect(made).toHaveLength(1);
+  });
+});
+
+describe('dappProvingFailureReason', () => {
+  it('names a proving failure a proof-server failure, a dropped site\'s job and anything else other', () => {
+    expect(dappProvingFailureReason(new DappProvingFailedError('x'))).toBe('proof-server');
+    expect(dappProvingFailureReason(new DappProvingFailedError('x', { siteDisconnected: true }))).toBe('other');
+    expect(dappProvingFailureReason(new ProvingUploadError('x'))).toBe('other');
+    expect(dappProvingFailureReason(new Error('x'))).toBe('other');
   });
 });

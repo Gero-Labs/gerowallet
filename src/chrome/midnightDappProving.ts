@@ -25,7 +25,7 @@
 import type * as ledger from '@midnight-ntwrk/ledger-v8';
 import type { ProverRequestOptions } from '@/chains/midnight/midnightLocalProver';
 import type { MidnightLedger } from '@/chains/midnight/midnightLedger';
-import { isRetryableDappBrowserError } from '@/chains/midnight/midnightDeviceProver';
+import { DappBrowserProvingError, isRetryableDappBrowserError } from '@/chains/midnight/midnightDeviceProver';
 import type { DappBrowserProvingProvider, DappKeyMaterial } from '@/chains/midnight/midnightDeviceProver';
 import {
   DappProvingUnavailableError,
@@ -35,6 +35,7 @@ import {
   resolveDappProvingTarget,
 } from '@/chains/midnight/midnightProvingTarget';
 import type { DappProvingTarget, ProofServerPreference } from '@/chains/midnight/midnightProvingTarget';
+import type { SiteFailureReason } from '@/chains/midnight/midnightSiteActivity';
 import { MidnightErrorCode } from '@/chrome/config';
 import type { ProvingPark } from '@/chrome/midnightProvingPark';
 import { PROVING_UPLOAD_PARTS, decodeBase64, encodeBase64 } from '@/chrome/midnightProvingWire';
@@ -66,10 +67,20 @@ export class ProvingUploadError extends Error {
 
 /** The proof server refused or failed → `InternalError` with a next-step hint. */
 export class DappProvingFailedError extends Error {
-  constructor(message: string) {
+  /** The browser prover dropped the job because its site lost access: no prover failed. */
+  readonly siteDisconnected: boolean;
+
+  constructor(message: string, options: { siteDisconnected?: boolean } = {}) {
     super(message);
     this.name = 'DappProvingFailedError';
+    this.siteDisconnected = options.siteDisconnected === true;
   }
+}
+
+/** What the site-activity card says a failed `/prove` stopped on. */
+export function dappProvingFailureReason(error: unknown): SiteFailureReason {
+  if (!(error instanceof DappProvingFailedError)) return 'other';
+  return error.siteDisconnected ? 'other' : 'proof-server';
 }
 
 /** Connector error code for anything thrown by this module. */
@@ -540,7 +551,8 @@ async function withProvingTarget<T>(
     if (error instanceof ProvingUploadError || error instanceof DappProvingUnavailableError) throw error;
     const detail = error instanceof Error ? error.message : String(error);
     debugLog(`🌙 connector ${op}: failed (${Date.now() - startedAt}ms)`, { origin: ctx.origin, keyLocation, detail });
-    throw new DappProvingFailedError(target ? describeDappProvingFailure(target, detail) : detail);
+    const siteDisconnected = error instanceof DappBrowserProvingError && error.kind === 'disconnected';
+    throw new DappProvingFailedError(target ? describeDappProvingFailure(target, detail) : detail, { siteDisconnected });
   }
 }
 
