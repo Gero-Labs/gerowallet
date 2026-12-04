@@ -4,7 +4,16 @@ import './backgroundLocales';
 import '@/api/signedFetchInstall';
 import { validateMidnightConnectorTransfer, syncedMidnightShieldedBalances, transferOutputTotals } from '@/chains/midnight/midnightConnectorTransfer';
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
-import { acceptMidnightProverPort, runDeviceSelfTest } from '@/chains/midnight/midnightDeviceProver';
+import {
+  acceptMidnightProverPort,
+  dappJobOrigins,
+  dropDappJobsForOrigin,
+  makeDappBrowserProvingProvider,
+  runDeviceSelfTest,
+} from '@/chains/midnight/midnightDeviceProver';
+import { deleteDappJobsForOrigin } from '@/chains/midnight/midnightDappProvingStaging';
+import { dappBrowserProvingOffered, threadedProvingOffered } from '@/chains/midnight/midnightProvingFlags';
+import { midnightShieldedKeysHosted } from '@/chains/midnight/midnightZkKeys';
 // Static, not `await import()`: see scripts/check-bundle-tdz.mjs (the background is one iife).
 import {
   helperProofProcessor, helperStatus, removeHelperKeys, runHelperSelfTest, setHelperAccelerator,
@@ -26,7 +35,7 @@ import { APIError, BITCOIN_METHOD, CIP113_SIGN_REFUSAL_MESSAGE, DataSignError, M
 import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { ownExtension } from '@/chrome/senderTrust';
-import { admitPanelPort, attachPanelPort } from '@/chrome/dappPanelSettlement';
+import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
@@ -172,7 +181,7 @@ import { MidnightStationError } from '@/chains/midnight/midnightStationConfig';
 import {
   ensureStationVouchers, midnightStationStatus, redeemSealedWithStation, rememberSealedForStation,
 } from '@/chrome/midnightStation';
-import { isNewTopDocument, ParkedConnects, takeParkedRequests } from '@/chrome/midnightParkedPrompts';
+import { isNewTopDocument, ParkedConnects, takeParkedRequests, takeParkedSiteRequests } from '@/chrome/midnightParkedPrompts';
 import {
   SolanaDappErrorCode,
   bytesFromWire,
@@ -201,6 +210,7 @@ import { knownMidnightLedger } from '@/chains/midnight/midnightLedger';
 import * as midnightDappProving from '@/chrome/midnightDappProving';
 import * as privateBalanceGateModule from '@/chrome/midnightPrivateBalanceGate';
 import * as provingParkModule from '@/chrome/midnightProvingPark';
+import { watchMidnightProvingAccess } from '@/chrome/midnightProvingAccess';
 import { connectorDustBalance } from '@/chrome/midnightConnectorDust';
 import {
   createMpcGoogleWalletFlow,
@@ -8655,6 +8665,55 @@ function loadMidnightDappProving(): {
   return { mod: midnightDappProving, store: midnightProvingUploads };
 }
 
+/**
+ * Everything `origin` has in flight for DApp proving: uploads, browser jobs
+ * queued in worker memory, rows staged for the browser prover, and a parked
+ * "proof server needed" prompt (answered as cancel). A running job is left to
+ * finish or time out (midnightDeviceProver.ts).
+ */
+function releaseMidnightProvingOrigin(origin: string): void {
+  midnightProvingUploads?.dropOrigin(origin);
+  // Rejected as 'disconnected': no Retry prompt, and the request's runner wipes its upload.
+  dropDappJobsForOrigin(origin);
+  void deleteDappJobsForOrigin(origin).catch(() => undefined);
+  midnightProvingPark?.cancelOrigin(origin);
+  // The side panel's "proof server needed" prompt and its badge count go too.
+  const withdrawn = takeParkedSiteRequests(pendingDAppRequests, 'midnight_provingServer', origin);
+  if (withdrawn.length === 0) return;
+  const answer = JSON.stringify(midnightApiError(MidnightErrorCode.Disconnected, midnightDappProving.DAPP_PROVING_NOT_CONNECTED));
+  withdrawn.forEach(({ entry }) => entry.resolve({ error: answer }));
+  syncDappRequestBadge();
+  for (const tabId of new Set(withdrawn.map(({ entry }) => entry.tabId))) {
+    try {
+      // The panel drops any prompt the worker no longer holds.
+      miniGeroPorts.get(tabId)?.postMessage({ type: 'dapp-live', requestIds: panelLiveRequestIds(pendingDAppRequests, tabId) });
+    } catch {
+      // Port gone: a reconnecting panel gets the live list then.
+    }
+  }
+}
+
+/** The proving gate's question, asked again whenever access may have changed: a connected site of an unlocked wallet. */
+function midnightProvingAllowed(origin: string): boolean {
+  return !walletStore.isLocked && WalletStore.isWhitelisted(origin);
+}
+
+// Every way a site loses access passes through the background's walletStore:
+// a disconnect from the connected-sites list, a logout and a wallet switch
+// replace or edit `connectedDapps`, and a lock sets `isLocked` (the gate's
+// requireMidnightWallet then refuses every site). After each change, every
+// origin with proving work in flight that the gate would now refuse loses it
+// (midnightProvingAccess.ts), instead of keeping it until it sends again.
+watchMidnightProvingAccess(walletStore, {
+  origins: () => [
+    ...dappJobOrigins(),
+    ...(midnightProvingUploads?.origins() ?? []),
+    ...(midnightProvingPark?.origins() ?? []),
+  ],
+  allowed: midnightProvingAllowed,
+  release: releaseMidnightProvingOrigin,
+});
+
 type MidnightProvingRequest = Parameters<Parameters<typeof app.add>[1]>[0];
 type MidnightProvingReply = Parameters<Parameters<typeof app.add>[1]>[1];
 
@@ -8677,12 +8736,34 @@ function requireMidnightProvingOrigin(
   };
   const origin = request.origin;
   if (!origin || !WalletStore.isWhitelisted(origin)) {
-    if (origin) midnightProvingUploads?.dropOrigin(origin);
-    return refuse('Not connected. Call connect() first');
+    if (origin) releaseMidnightProvingOrigin(origin);
+    return refuse(midnightDappProving.DAPP_PROVING_NOT_CONNECTED);
   }
   const wallet = requireMidnightWallet();
   if (!wallet) return refuse('No Midnight wallet connected');
   return { wallet, origin };
+}
+
+/**
+ * What the browser prover offers a DApp's proofs: the flags from the private
+ * store's mirror and whether this build hosts the shielded key set. Every
+ * flag only narrows; off, DApp proofs route exactly as before.
+ */
+async function dappBrowserProvingAvailability(): Promise<midnightDappProving.DappBrowserProvingAvailability> {
+  const [offered, threadedOffered] = await Promise.all([dappBrowserProvingOffered(), threadedProvingOffered()]);
+  return { offered, threadedOffered, shieldedHosted: midnightShieldedKeysHosted() };
+}
+
+/** A new browser provider for one DApp request (midnightDappProving.ts never keeps one). */
+function makeDappBrowserProvider(origin: string, threaded: boolean) {
+  return makeDappBrowserProvingProvider({ origin, threaded, timeoutMs: midnightDappProving.DAPP_PROVING_TIMEOUT_MS });
+}
+
+/** Health of a server target, as the park's preflight asks it. */
+async function checkDappProvingHealth(target: { url: string; headers?: Record<string, string>; source: string }): Promise<boolean> {
+  // midnightLocalProver stays dynamic, see loadMidnightProvingPark.
+  const { checkProofServerHealth } = await import('@/chains/midnight/midnightLocalProver');
+  return checkProofServerHealth(target.url, { headers: target.headers, acceptNotFound: target.source === 'zkpaas' });
 }
 
 app.add(MIDNIGHT_METHOD.getProvingProvider, async (request, sendResponse) => {
@@ -8694,8 +8775,6 @@ app.add(MIDNIGHT_METHOD.getProvingProvider, async (request, sendResponse) => {
       loadMidnightDappProving(),
       import('@/stores/midnightStore'),
     ]);
-    // midnightLocalProver stays dynamic, see loadMidnightProvingPark.
-    const { checkProofServerHealth } = await import('@/chains/midnight/midnightLocalProver');
     const source = await mod.preflightDappProving({
       origin,
       network: wallet.network,
@@ -8703,7 +8782,8 @@ app.add(MIDNIGHT_METHOD.getProvingProvider, async (request, sendResponse) => {
       proofServer: midnightStore.proofServer,
       provingConsent: midnightStore.shieldedProvingConsent,
     }, {
-      checkHealth: (target) => checkProofServerHealth(target.url, { headers: target.headers, acceptNotFound: target.source === 'zkpaas' }),
+      checkHealth: checkDappProvingHealth,
+      browser: { offered: dappBrowserProvingAvailability },
     });
     debugLog('🌙 connector getProvingProvider', { origin, source });
     sendResponse({ id: request.id, data: undefined, target: TARGET, sender: SENDER.extension });
@@ -8739,7 +8819,10 @@ async function loadMidnightProvingPark() {
       preflight: (target) => checkProofServerHealth(target.url, { headers: target.headers, acceptNotFound: target.source === 'zkpaas' }),
       prompt: (ctx, payload) => parkMidnightRequest('midnight_provingServer', payload, ctx.tabId)
         .then((): 'retry' => 'retry', (): 'cancel' => 'cancel'),
-      isUnreachable: isProverNetworkError,
+      // A browser prover that timed out or stopped parks like a server that did not answer.
+      isUnreachable: (error) => midnightDappProving.isParkableDappProvingError(error, isProverNetworkError),
+      // A site that lost access is never prompted again, whatever fails after the release.
+      allowed: midnightProvingAllowed,
       now: Date.now,
     });
   }
@@ -8755,7 +8838,6 @@ async function handleMidnightDappProving(
   const gate = requireMidnightProvingOrigin(request, sendResponse);
   if (!gate) return;
   const { wallet, origin } = gate;
-  let errorCode: (error: unknown) => string = () => MidnightErrorCode.InternalError;
   try {
     const [{ mod, store }, { makeLocalProvingProvider }, { midnightStore, midnightActions }, park] = await Promise.all([
       loadMidnightDappProving(),
@@ -8763,7 +8845,6 @@ async function handleMidnightDappProving(
       import('@/stores/midnightStore'),
       loadMidnightProvingPark(),
     ]);
-    errorCode = mod.dappProvingErrorCode;
     // The site-activity card (mini-Gero) follows each /prove; /check is fast
     // and not worth a step of its own.
     const proving = op === 'runDappProvingProve';
@@ -8771,15 +8852,23 @@ async function handleMidnightDappProving(
     try {
       const reply = await mod[op](
         store,
-        { makeProvider: makeLocalProvingProvider, park, canPrompt: (tabId) => miniGeroPorts.has(tabId) },
+        {
+          makeProvider: makeLocalProvingProvider,
+          park,
+          canPrompt: (tabId) => miniGeroPorts.has(tabId),
+          browser: { offered: dappBrowserProvingAvailability, makeProvider: makeDappBrowserProvider },
+          checkHealth: checkDappProvingHealth,
+        },
         {
           origin,
           network: wallet.network,
           sdkNetworkId: midnightSdkNetworkId(wallet.network),
           // The payload codec follows the chain's ledger.
           ledger: await resolveMidnightLedger(wallet.network),
-          proofServer: midnightStore.proofServer,
-          provingConsent: midnightStore.shieldedProvingConsent,
+          // Both read when each attempt resolves its target, so a parked retry follows a changed
+          // choice and never uses a remote-prover grant the user has since revoked.
+          get proofServer() { return midnightStore.proofServer; },
+          get provingConsent() { return midnightStore.shieldedProvingConsent; },
           tabId: request.send?.tab?.id,
         },
         request.data,
@@ -8788,15 +8877,20 @@ async function handleMidnightDappProving(
       sendResponse({ id: request.id, data: reply, target: TARGET, sender: SENDER.extension });
     } catch (error) {
       if (proving) {
+        // A site that lost access meanwhile is no proof-server failure.
+        const failure = midnightDappProving.dappProvingFailure(error, midnightProvingAllowed(origin));
         midnightActions.recordSiteActivity(origin, {
           type: 'prove-failed',
-          reason: error instanceof mod.DappProvingFailedError ? 'proof-server' : 'other',
+          reason: failure.activity,
         });
       }
       throw error;
     }
   } catch (error) {
-    sendResponse({ id: request.id, error: midnightApiError(errorCode(error), getErrorMessage(error)), target: TARGET, sender: SENDER.extension });
+    // The gate's question again: a site that lost access while its proof was queued, parked or
+    // running gets the gate's own Disconnected answer, not a proof-server hint.
+    const failure = midnightDappProving.dappProvingFailure(error, midnightProvingAllowed(origin));
+    sendResponse({ id: request.id, error: midnightApiError(failure.code, failure.message ?? getErrorMessage(error)), target: TARGET, sender: SENDER.extension });
   }
 }
 
