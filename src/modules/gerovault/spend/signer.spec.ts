@@ -9,8 +9,8 @@ import { signWithRootKey, signerSupport } from './signer';
 import { testOwner, type TestOwner } from './__fixtures__/testVault';
 
 const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
-vi.mock('@/modules/gerovault/vaultKeyHardware', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultKeyHardware')>();
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
   return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
 });
 
@@ -69,7 +69,7 @@ describe('vault signer', () => {
     expect(signerSupport({ type: WalletType.Ledger })).toBe('ledger');
     expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
     expect(signerSupport({ type: WalletType.Keystone })).toBe('hardware');
-    // Off the reviewed list (vaultKeyHardware.ts), a Ledger signs nothing for a vault either.
+    // Off the reviewed list (vaultHardware.ts), a Ledger signs nothing for a vault either.
     hardware.allowed = [];
     try {
       expect(signerSupport({ type: WalletType.Ledger })).toBe('hardware');
