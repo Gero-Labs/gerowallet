@@ -7,7 +7,7 @@
     </div>
 
     <!-- Invitations for this device: Needs you first, then joined ones waiting for the number. -->
-    <ul v-if="inv.forYou.value.length || inv.toVerify.value.length" class="vault-invitations__list">
+    <ul v-if="inv.forYou.value.length || inv.toVerify.value.length || inv.keylessJoins.value.length" class="vault-invitations__list">
       <li v-for="i in inv.forYou.value" :key="i.ref" class="glass-panel vault-invitations__row" :data-test="`overview-invite-${i.ref}`">
         <div class="vault-invitations__text">
           <span class="t-body">{{ $t('gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
@@ -22,6 +22,16 @@
         </div>
         <span class="gvc-chip gvc-chip--wait t-caption">{{ $t(joinedStep(i).chip) }}</span>
         <GButton tier="secondary" compact data-test="overview-verify" @click="verifying = i">{{ $t(joinedStep(i).action, { name: displayLabel(i.inviter.label) }) }}</GButton>
+      </li>
+      <!-- Joined as a viewer or proposer (GV-153): waiting for the owners, then the number. -->
+      <li v-for="i in inv.keylessJoins.value" :key="i.ref" class="glass-panel vault-invitations__row" :data-test="`overview-keyless-${i.ref}`">
+        <div class="vault-invitations__text">
+          <span class="t-body">{{ $t(`gerovault.keyless.row.${i.keylessJoin!.role}`, { vault: displayLabel(i.vault.name) }) }}</span>
+          <span class="t-caption gvc-muted">{{ $t(`gerovault.keyless.join.${i.keylessJoin!.status}`, { name: displayLabel(i.inviter.label) }) }}</span>
+        </div>
+        <GButton tier="secondary" compact data-test="overview-keyless-open" @click="review(i)">
+          {{ $t(i.keylessJoin!.status === 'done' ? 'gerovault.keyless.row.check' : 'gerovault.keyless.row.open') }}
+        </GButton>
       </li>
     </ul>
 
@@ -58,8 +68,17 @@
     <p v-if="inv.refused.value > 0" class="t-caption gvc-faint" role="status">{{ $t('gerovault.invite.overview.refused', { count: inv.refused.value }) }}</p>
 
     <OpenInviteDialog v-if="openOpen" :is-open="openOpen" :open="inv.openLink" :problem="() => inv.problem.value" @close="openOpen = false" @opened="opened($event)" />
+    <KeylessInviteDialog
+      v-if="reviewing && (reviewing.role || reviewing.keylessJoin)"
+      :is-open="reviewing !== null"
+      :invite="reviewing"
+      :wallet-id="walletId ?? null"
+      :client="client"
+      @close="reviewing = null"
+      @changed="changed($event)"
+    />
     <InviteReviewDialog
-      v-if="reviewing"
+      v-else-if="reviewing"
       :is-open="reviewing !== null"
       :invite="reviewing"
       :logged-wallet-id="walletId"
@@ -103,6 +122,7 @@ import { useVaultInvitations } from './useVaultInvitations';
 import { useVaultPush } from './useVaultPush';
 import InviteBusyNote from './InviteBusyNote.vue';
 import InviteReviewDialog from './InviteReviewDialog.vue';
+import KeylessInviteDialog from './KeylessInviteDialog.vue';
 import JoinedVerifyDialog from './JoinedVerifyDialog.vue';
 import OpenInviteDialog from './OpenInviteDialog.vue';
 import SetupCard from './SetupCard.vue';

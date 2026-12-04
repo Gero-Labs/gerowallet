@@ -5,6 +5,22 @@
       <!-- Three or more owners: the manifest arrived, and this device needs one approval to be linked. -->
       <template v-if="mode === 'approve'">
         <p class="t-body-sm gvc-muted">{{ $t('gerovault.invite.link.text', { name: inviter, vault: vaultName }) }}</p>
+        <!-- Proposers asking to join (GV-153): admitted only when this owner ticks them; none by default. -->
+        <section v-if="proposers.length" class="glass-tier joined-verify__admit" :aria-label="$t('gerovault.keyless.admit.title')" data-test="joined-admit">
+          <span class="t-label">{{ $t('gerovault.keyless.admit.title') }}</span>
+          <p class="t-body-sm gvc-muted">{{ $t('gerovault.keyless.admit.lead', { threshold: invite.vault.threshold }) }}</p>
+          <v-checkbox
+            v-for="p in proposers"
+            :key="p.deviceId"
+            v-model="admit"
+            :value="p.deviceId"
+            :label="$t('gerovault.keyless.admit.one', { name: displayLabel(p.label) })"
+            density="compact"
+            hide-details
+            :disabled="busy"
+            :data-test="`joined-admit-${p.deviceId}`"
+          />
+        </section>
         <div class="joined-verify__unlock">
           <v-text-field
             v-if="keySource === 'password'"
@@ -173,6 +189,9 @@ const title = computed(() => (many.value
   : 'gerovault.invite.verify.title'));
 
 const password = ref('');
+/** The proposers this owner admits in the round (GV-153), by device id: none until ticked. */
+const admit = ref<string[]>([]);
+const proposers = computed(() => props.invite.join?.proposersToAdmit ?? []);
 const busy = ref(false);
 const problem = ref<string | null>(null);
 const joined = shallowRef<JoinedVault | null>(null);
@@ -251,7 +270,7 @@ async function link(): Promise<void> {
   const typed = password.value;
   password.value = '';
   try {
-    emit('changed', await linkDevice(props.invite.ref, await props.auth(typed)));
+    emit('changed', await linkDevice(props.invite.ref, await props.auth(typed), admit.value));
   } catch (error) {
     problem.value = inviteProblemKey(inviteErrorCode(error));
   } finally {
@@ -351,6 +370,13 @@ async function confirm(): Promise<void> {
 }
 .joined-verify p {
   margin: 0;
+}
+.joined-verify__admit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+  padding: var(--g-s-3);
+  border-radius: var(--g-r-card);
 }
 .joined-verify__unlock {
   display: flex;

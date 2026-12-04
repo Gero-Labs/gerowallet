@@ -78,6 +78,9 @@ export function useVaultInvitations(deps: {
   // A join the inviter cancelled (proven by the invitation's revoke secret) is over: it leaves the list like any ended invitation.
   const toVerify = computed(() => invites.value.filter(i => (i.state === 'accepted' || (i.state === 'cancelled' && !i.revokedByInviter)) && i.join && !i.join.verified));
   const openSetups = computed(() => setups.value.filter(s => s.state === 'open'));
+  /** Joined as a viewer or proposer (GV-153), until the vault is here and its number was compared. */
+  const keylessJoins = computed(() => invites.value.filter(i => i.keylessJoin && (i.state === 'accepted' || i.state === 'completed')
+    && i.keylessJoin.status !== 'leftOut' && !i.keylessJoin.verified));
 
   function replaceSetup(next: SetupViewModel): void {
     setups.value = setups.value.map(s => (s.setupId === next.setupId ? next : s));
@@ -107,6 +110,7 @@ export function useVaultInvitations(deps: {
     forYou,
     requests,
     toVerify,
+    keylessJoins,
     refused,
     problem,
     busyUntil,

@@ -307,7 +307,16 @@ export interface ReceivedView {
    * setup), `signed` (its binding went to the inviter), `done` (the vault is kept on this device),
    * `leftOut` (the final manifest was built without it).
    */
-  readonly keylessJoin?: { readonly walletId: number; readonly role: KeylessInviteRole; readonly label: string; readonly acceptedAt: number; readonly status: 'waiting' | 'signed' | 'done' | 'leftOut'; readonly vaultId?: string };
+  readonly keylessJoin?: {
+    readonly walletId: number;
+    readonly role: KeylessInviteRole;
+    readonly label: string;
+    readonly acceptedAt: number;
+    readonly status: 'waiting' | 'signed' | 'done' | 'leftOut';
+    readonly vaultId?: string;
+    /** The vault is kept and its verification number was compared with the inviter. */
+    readonly verified?: boolean;
+  };
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -734,6 +743,9 @@ export function createInviteService(deps: InviteServiceDeps) {
           acceptedAt: r.keylessJoin.acceptedAt * 1000,
           status: r.keylessJoin.leftOut ? 'leftOut' as const : r.keylessJoin.stored ? 'done' as const : r.keylessJoin.bindingSentSeq !== undefined ? 'signed' as const : 'waiting' as const,
           ...(r.keylessJoin.setupState ? { vaultId: r.keylessJoin.setupState.vaultId } : {}),
+          ...(r.keylessJoin.stored && r.keylessJoin.setupState && deps.keylessVaults
+            ? { verified: (await deps.keylessVaults.get(r.keylessJoin.walletId, r.keylessJoin.setupState.vaultId).catch(() => undefined))?.verified !== undefined }
+            : {}),
         },
       } : {}),
     };

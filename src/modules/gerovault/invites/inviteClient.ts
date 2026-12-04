@@ -17,7 +17,7 @@ import { passKeyRootKeyBytes } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 
 export type { BlockedInviter } from '@/services/vaultInvites/inviteRecords';
-export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet, JoinLink, RelayView } from '@/services/vaultInvites/inviteService';
+export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet, JoinLink, RelayView, KeylessJoinerView } from '@/services/vaultInvites/inviteService';
 
 /** A background code, or `UNAVAILABLE` (no handler answered: an older background) or `CANCELLED` (the PassKey prompt). */
 export type InviteClientCode = InviteErrorCode | 'UNAVAILABLE' | 'CANCELLED';
