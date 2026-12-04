@@ -104,7 +104,8 @@
               </template>
             </div>
             <!-- Gero Cloud only: with the flag on, a connected site's proof is
-                 made in this browser when no proof server answers. -->
+                 made in this browser when no proof server answers, on a
+                 network where the browser can prove. -->
             <GNote
               v-if="proofServerMode === 'remote' && dappBrowserProving"
               icon="mdi-information-outline"
@@ -487,6 +488,7 @@ import ShieldedProvingConsentDialog from '@/modules/dashboard/dialogs/ShieldedPr
 import { midnightStore } from '@/stores/midnightStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { hasMidnightProvingConsent } from '@/chains/midnight/midnightProvingConsent';
+import { canProveOnDevice } from '@/chains/midnight/midnightProvingTarget';
 
 const { t } = useTranslation();
 const { loggedWallet } = toRefs(walletStore);
@@ -542,7 +544,9 @@ const remoteProverConsented = computed(() => !!remoteProver.value
   && hasMidnightProvingConsent(midnightStore.shieldedProvingConsent, remoteProver.value));
 const consentOpen = ref(false);
 
-const dappBrowserProving = computed(() => featureFlagsStore.isMidnightDappBrowserProvingEnabled());
+/** Connected sites' proofs may be made in this browser: the flag is on and the wallet's network can prove here. */
+const dappBrowserProving = computed(() => featureFlagsStore.isMidnightDappBrowserProvingEnabled()
+  && !!loggedWallet.value?.network && canProveOnDevice(loggedWallet.value.network));
 /** There is a choice of how this computer proves: at least one no-Docker way is on offer. */
 const engineChoice = computed(() => !!helperOffered?.value || !!browserOffered?.value);
 

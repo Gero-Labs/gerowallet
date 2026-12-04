@@ -1,11 +1,16 @@
 // The note under Gero Cloud that connected sites' proofs may be made in this
-// browser: shown only while isMidnightDappBrowserProvingEnabled is on.
+// browser: shown only while isMidnightDappBrowserProvingEnabled is on, and only
+// on a network where the browser can prove (canProveOnDevice).
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import * as Vue from 'vue';
 import { defineComponent, ref } from 'vue';
 
-const state = vi.hoisted(() => ({ mode: 'remote' as 'remote' | 'local' | 'zkpaas', flag: false }));
+const state = vi.hoisted(() => ({ mode: 'remote' as 'remote' | 'local' | 'zkpaas', flag: false, onDevice: true, asked: [] as string[] }));
+vi.mock('@/chains/midnight/midnightProvingTarget', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/chains/midnight/midnightProvingTarget')>()),
+  canProveOnDevice: (network: string) => { state.asked.push(network); return state.onDevice; },
+}));
 vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: { isMidnightDappBrowserProvingEnabled: () => state.flag },
 }));
@@ -28,7 +33,7 @@ vi.mock('@/chains/midnight/useProofServerSettings', () => ({
     lastCheckedAt: ref(null), lastCheckLatencyMs: ref(null), serverVersion: ref(null), requiredVersion: ref("9.0.x"), provingHistory: ref([]),
   }),
 }));
-vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ loggedWallet: { chain: 'Midnight' } }) }));
+vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ loggedWallet: { chain: 'Midnight', network: 'preview' } }) }));
 vi.mock('@/stores/midnightStore', () => ({ midnightStore: (store = Vue.reactive(store)) }));
 vi.mock('@/shared/composables/useTranslation', () => ({
   useTranslation: () => ({ t: (key: string, args?: Record<string, string>) => (args?.['provider'] ? `${key}:${args['provider']}` : key) }),
@@ -64,9 +69,11 @@ const VBtnStub = defineComponent({
 });
 
 
-function mountPage(mode: typeof state.mode, flag: boolean) {
+function mountPage(mode: typeof state.mode, flag: boolean, onDevice = true) {
   state.mode = mode;
   state.flag = flag;
+  state.onDevice = onDevice;
+  state.asked = [];
   store.shieldedProvingConsent = null;
   return mount(ProofServerPage, { global: { stubs: {
       CopyButton: true, 'v-icon': true, 'v-layout': { template: '<div><slot /></div>' },
@@ -83,6 +90,10 @@ describe('proof-server settings: DApp browser proving note', () => {
   });
   it('shows nothing when the flag is off', () => {
     expect(mountPage('remote', false).find('[data-testid="ps-dapp-browser-note"]').exists()).toBe(false);
+  });
+  it('shows nothing on a network where the browser cannot prove, flag on and Gero Cloud', () => {
+    expect(mountPage('remote', true, false).find('[data-testid="ps-dapp-browser-note"]').exists()).toBe(false);
+    expect(state.asked).toContain('preview');
   });
   it('is a Gero Cloud note only', () => {
     expect(mountPage('local', true).find('[data-testid="ps-dapp-browser-note"]').exists()).toBe(false);
