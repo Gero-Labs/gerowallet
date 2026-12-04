@@ -29,9 +29,14 @@ export const KEYSTONE_NOTE_KEYS: readonly string[] = [
   'gerovault.keystone.attest.metadata',
   'gerovault.keystone.sign.body',
   'gerovault.keystone.sign.noPaths',
+  'gerovault.keystone.sign.more',
+  'gerovault.keystone.sign.ttl',
+  'gerovault.keystone.sign.validityStart',
   'gerovault.keystone.scan.show',
   'gerovault.keystone.scan.read',
   'gerovault.keystone.scan.firmware',
+  'gerovault.keystone.scan.again',
+  'gerovault.keystone.scan.noCamera',
 ];
 
 /** Every key above, for the catalog spec. */

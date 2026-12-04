@@ -18,6 +18,7 @@ import { Blockchain, CoinTypes, HARDENED, WalletType, WalletTypePurpose, type Wa
 import { CIP1854_ACCOUNT_PATH } from '@/shared/gerovault/paths';
 import { accountXpub, cardanoAccountPath, isHardwareWallet, resolveAccountIndex, secretsWallet } from '@/shared/utils/walletAccount';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 
 /**
  * - `not-found`: no such wallet.
@@ -52,12 +53,12 @@ export function ownAccountKeyErrorCode(value: unknown): OwnAccountKeyErrorCode {
  * Which wallets may create a vault here. CIP-0146 fixes the multisig account at `0'`, so the vault
  * keys belong to the recovery phrase, not to one CIP-1852 account: two account records of one
  * phrase would hold the same vault keys and allocate indexes on their own. Only account #0's record
- * holds vaults. A Ledger keeps its vault keys on the device (GV-105: `ledger/`), and so does a
- * Keystone (GV-108: `keystone/`); Trezor does not hold them yet.
+ * holds vaults. A hardware wallet keeps its vault keys on the device (Ledger GV-105: `ledger/`,
+ * Keystone GV-108: `keystone/`), and only one listed in `VAULT_KEY_HARDWARE_WALLET_TYPES`.
  */
 export function canHoldVaultKeys(wallet: Pick<Wallet, 'chain' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>): boolean {
   if (wallet.chain !== Blockchain.CARDANO || wallet.type === WalletType.Watch) return false;
-  const onDevice = wallet.type === WalletType.Ledger || wallet.type === WalletType.Keystone;
+  const onDevice = isVaultKeyHardware(wallet.type);
   if (isHardwareWallet(wallet) && !onDevice) return false;
   if (wallet.type === WalletType.Google && wallet.encryptionMethod !== 'mpc') return false;
   if (wallet.type !== WalletType.Normal && wallet.type !== WalletType.Google && !onDevice) return false;

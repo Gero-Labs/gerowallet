@@ -95,8 +95,15 @@ export function readVaultKeyExport(ur: ScannedUR): KeystoneVaultAccountKeys {
     if (!KEY_HEX.test(pk) || !KEY_HEX.test(cc)) throw new KeystoneVaultError('KEYSTONE_WRONG_DEVICE');
     return pk + cc;
   };
-  const xfp = Buffer.from(accounts.getMasterFingerprint() ?? []).toString('hex');
-  return { cardanoAccountKey: keyAt(CARDANO_ACCOUNT_PATH), multisigAccountKey: keyAt(MULTISIG_ACCOUNT_PATH), xfp: keystoneFingerprint({ xfp }) };
+  let xfp: string;
+  try {
+    xfp = keystoneFingerprint({ xfp: Buffer.from(accounts.getMasterFingerprint() ?? []).toString('hex') });
+  } catch {
+    // An answer without a 4-byte device fingerprint is not a Keystone's answer (the registry cannot
+    // encode one, so this is defensive); the wallet record is fine, so not KEYSTONE_NO_FINGERPRINT.
+    throw new KeystoneVaultError('KEYSTONE_WRONG_QR');
+  }
+  return { cardanoAccountKey: keyAt(CARDANO_ACCOUNT_PATH), multisigAccountKey: keyAt(MULTISIG_ACCOUNT_PATH), xfp };
 }
 
 /** One vault key the device is to sign with: its hash (as the vault record holds it) and its path. */
@@ -162,7 +169,12 @@ export async function readVaultWitnesses(ur: ScannedUR, requestId: string, txId:
   await ready();
   const out: { vkey: string; signature: string }[] = [];
   for (const [vkey, signature] of signatures) {
-    const ok = Ed25519PublicKey.fromHex(Ed25519PublicKeyHex(vkey)).verify(Ed25519Signature.fromHex(Ed25519SignatureHex(signature)), HexBlob(txId));
+    let ok = false;
+    try {
+      ok = Ed25519PublicKey.fromHex(Ed25519PublicKeyHex(vkey)).verify(Ed25519Signature.fromHex(Ed25519SignatureHex(signature)), HexBlob(txId));
+    } catch {
+      // A key or signature that is not 32 or 64 bytes of hex: as unverifiable as a wrong one.
+    }
     if (!ok) throw new KeystoneVaultError('KEYSTONE_BAD_SIGNATURE');
     out.push({ vkey: vkey.toLowerCase(), signature: signature.toLowerCase() });
   }

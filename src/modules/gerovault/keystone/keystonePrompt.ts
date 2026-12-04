@@ -5,7 +5,9 @@
  * then reads the device's answer with the camera. `askKeystone` puts one request up and waits for
  * the sheet to hand back what the camera read (`answerKeystone`) or the owner to close it
  * (`cancelKeystone`, `KEYSTONE_CANCELLED`). One request at a time: a second one while another is
- * up refuses the first, so nothing waits on a sheet nobody sees. Kept apart from the device code so a
+ * up refuses the first, so nothing waits on a sheet nobody sees. For the same reason a request is
+ * refused at once (`KEYSTONE_UNREACHABLE`) while no sheet is mounted, and the one up is refused when
+ * the last sheet goes away (`hostKeystoneSheet`). Kept apart from the device code so a
  * vault screen can host the sheet without loading the Keystone SDK until a Keystone is used.
  */
 import { reactive } from 'vue';
@@ -44,6 +46,8 @@ export const keystonePrompt = reactive<{ current: Current | null }>({ current: n
 
 let pending: { id: number; resolve(ur: ScannedUR): void; reject(error: Error): void } | null = null;
 let nextId = 1;
+/** How many sheets are mounted: without one, nobody could ever answer a request. */
+let hosts = 0;
 
 function settle(): typeof pending {
   const p = pending;
@@ -54,6 +58,7 @@ function settle(): typeof pending {
 
 /** Puts `prompt` up and resolves with the device's answer as the camera read it. Throws `KeystoneVaultError`. */
 export function askKeystone(prompt: KeystonePrompt): Promise<ScannedUR> {
+  if (hosts === 0) return Promise.reject(new KeystoneVaultError('KEYSTONE_UNREACHABLE'));
   settle()?.reject(new KeystoneVaultError('KEYSTONE_CANCELLED'));
   const id = nextId++;
   return new Promise<ScannedUR>((resolve, reject) => {
@@ -72,4 +77,19 @@ export function answerKeystone(id: number, ur: ScannedUR): void {
 export function cancelKeystone(id?: number): void {
   if (!pending || (id !== undefined && pending.id !== id)) return;
   settle()?.reject(new KeystoneVaultError('KEYSTONE_CANCELLED'));
+}
+
+/**
+ * A sheet is mounted: requests may be put up. Returns its release, called once when the sheet goes
+ * away; when it was the last sheet, the request still up is refused (`KEYSTONE_UNREACHABLE`).
+ */
+export function hostKeystoneSheet(): () => void {
+  hosts++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    hosts--;
+    if (hosts === 0) settle()?.reject(new KeystoneVaultError('KEYSTONE_UNREACHABLE'));
+  };
 }

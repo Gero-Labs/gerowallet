@@ -1,8 +1,9 @@
 // A Keystone wallet's vault key (GV-108), end to end with a fake device from test entropy: the page
 // exports the account keys by QR code and has the device sign an expired transaction; the worker
 // rebuilds the method 1 attestation and keeps it only when it verifies against this participant's
-// credential. Another Keystone, a Ledger-form answer and a witness by any other key are refused.
-import { beforeAll, describe, expect, it } from 'vitest';
+// credential. Another Keystone, a Ledger-form answer and a witness by any other key are refused, and
+// so is every Keystone while it is not listed for vault keys (VAULT_KEY_HARDWARE_WALLET_TYPES).
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { ATTESTATION_METHOD, deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, verifyAttestation, type AttestedDigest } from '@/shared/gerovault';
 import { NativeBuffer, fakeKeystone, type FakeKeystone } from '@/modules/gerovault/keystone/__fixtures__/fakeKeystone';
@@ -12,6 +13,10 @@ import { KeystoneVaultError } from '@/modules/gerovault/keystone/keystoneVaultRu
 import type { KeystonePrompt } from '@/modules/gerovault/keystone/keystonePrompt';
 import { openVaultKey, type LedgerKeyAuth, type VaultKeyDeps } from './inviteKeys';
 import type { LedgerAttester } from './ledgerAttesters';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 const ATTESTER = '0c'.repeat(16);
 let device: FakeKeystone;
@@ -19,6 +24,7 @@ let other: FakeKeystone;
 let twin: FakeKeystone;
 
 beforeAll(async () => {
+  vaultHardwareList.types = [WalletType.Ledger, WalletType.Keystone];
   keystoneWire.bytes = data => (typeof data === 'string' ? NativeBuffer.from(data, 'hex') : NativeBuffer.from(data));
   device = await fakeKeystone(1);
   other = await fakeKeystone(2, 'b1b2b3b4');
@@ -141,5 +147,16 @@ describe('a Keystone wallet\'s vault key', () => {
     expect(material.live?.()).toBe(false);
     expect(await codeOf(material.attest(subject))).toBe('locked');
     expect(await codeOf(openVaultKey(11, await keystoneAuth(page(device)), 0, deps(keystoneWallet({ accountIndex: 1 }), attester(p))))).toBe('not-supported');
+  });
+
+  it('opens no Keystone vault key in the worker while the Keystone is not listed', async () => {
+    const p = page(device);
+    const auth = await keystoneAuth(p);
+    vaultHardwareList.types = null;
+    try {
+      expect(await codeOf(openVaultKey(11, auth, 0, deps(keystoneWallet(), attester(p))))).toBe('not-supported');
+    } finally {
+      vaultHardwareList.types = [WalletType.Ledger, WalletType.Keystone];
+    }
   });
 });

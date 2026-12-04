@@ -1,14 +1,19 @@
 // Signing a vault transaction on the Keystone (GV-108), end to end: the page and the worker's real
 // Keystone steps (`ledgerSignFlow.ts` with walletType Keystone), with a fake device from test entropy
 // holding one owner's vault key. The device is shown the full transaction only after the worker's
-// allowance, signs for the vault key alone, and its witness becomes a file the proposer accepts. A
-// closed sheet, another seed, a used allowance or a body the firmware cannot read keeps nothing.
+// allowance, signs for the vault keys asked alone (payment, and stake for a delegation), and its
+// witnesses become a file the proposer accepts. A closed sheet, another seed, a used allowance, an
+// unasked witness or a Keystone not yet listed for vault keys keeps nothing. (A body too large for the
+// firmware is refused before the QR code: keystoneVaultDevice.spec.)
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Cardano } from '@cardano-sdk/core';
+import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, vaultKeyHashes } from '@/shared/gerovault';
 import type { UnsignedTxBundle, VaultRecord } from '@/modules/gerovault/contracts';
-import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
+import { buildVaultSpend, vaultUtxos } from '@/modules/gerovault/spend/buildSpend';
+import { buildVaultStake } from '@/modules/gerovault/spend/buildStake';
 import { createUnsignedBundle } from '@/modules/gerovault/spend/bundle';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import {
@@ -25,17 +30,22 @@ import { NativeBuffer, fakeKeystone, type FakeKeystone } from './__fixtures__/fa
 import { keystoneWire } from './keystoneVaultDevice';
 import { signVaultBundleOnKeystone, type KeystoneVaultSignDeps } from './keystoneVaultSign';
 import type { KeystonePrompt } from './keystonePrompt';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
 
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 const TIP = 80_000_000;
 const KEYSTONE = { id: 41, network: 'Preprod', type: WalletType.Keystone, accountIndex: 0 };
 const INDEX = 3;
+const POOL = Cardano.PoolId.fromKeyHash(Ed25519KeyHashHex('ab'.repeat(28)));
 
 let device: FakeKeystone;
 let twin: FakeKeystone;
 let records: VaultRecord[];
 let bundle: UnsignedTxBundle;
+let delegation: UnsignedTxBundle;
 
 /** A vault owner whose keys are the fake Keystone's at `index`: it holds no root key here. */
 async function keystoneOwner(k: FakeKeystone, index: number): Promise<TestOwner> {
@@ -45,6 +55,8 @@ async function keystoneOwner(k: FakeKeystone, index: number): Promise<TestOwner>
 }
 
 beforeAll(async () => {
+  // The path runs before the device is listed (VAULT_KEY_HARDWARE_WALLET_TYPES): listed here.
+  vaultHardwareList.types = [WalletType.Ledger, WalletType.Keystone];
   keystoneWire.bytes = data => (typeof data === 'string' ? NativeBuffer.from(data, 'hex') : NativeBuffer.from(data));
   device = await fakeKeystone(1);
   // Another seed behind the same fingerprint.
@@ -63,6 +75,15 @@ beforeAll(async () => {
     random: seededRandom(4),
   });
   bundle = await createUnsignedBundle(proposer, built, reader.txCbor, 1_700_000_000_000);
+  const staked = await buildVaultStake({
+    context: proposer,
+    utxos: vaultUtxos(await reader.utxos(proposer.baseAddress), proposer),
+    action: { kind: 'delegate', poolId: POOL },
+    protocolParameters: TEST_PARAMS,
+    currentSlot: TIP,
+    random: seededRandom(5),
+  });
+  delegation = await createUnsignedBundle(proposer, staked, reader.txCbor, 1_700_000_000_000);
 });
 
 function worker(wallet: Record<string, unknown> = KEYSTONE): LedgerVaultSignDeps {
@@ -154,5 +175,36 @@ describe('signing a vault transaction on the Keystone', () => {
     // The plan names the key hash the device's request lists, for each role asked.
     const plan = await prepareLedgerVaultSign({ walletId: KEYSTONE.id, vaultId: records[0].vaultId, bundle }, worker());
     expect(plan.keyHashes).toEqual({ payment: (await spendContextOf(records[0])).self.credential });
+  });
+
+  it('signs a delegation with the payment and stake keys, each mapped to its role', async () => {
+    const h = harness();
+    const file = await h.sign(delegation);
+    expect([...device.lastSigned()].sort()).toEqual([`1854'/1815'/0'/0/${INDEX}`, `1854'/1815'/0'/2/${INDEX}`]);
+    expect(h.shown[0].sign?.certificates.map(c => c.kind)).toEqual(['stakeDelegate']);
+    const proposer = await spendContextOf(records[1]);
+    expect((await verifyWitnessFile(file, delegation, proposer)).signer.credential).toBe((await spendContextOf(records[0])).self.credential);
+  });
+
+  it('keeps nothing when the answer carries a witness the request did not ask for', async () => {
+    device.alsoSign = [`1854'/1815'/0'/0/${INDEX + 1}`];
+    try {
+      const h = harness();
+      expect(await keystoneCode(h.sign())).toBe('KEYSTONE_WRONG_KEY');
+      expect(h.calls).not.toContain(MessageTypes.GEROVAULT_KEYSTONE_SIGN_FINISH);
+    } finally {
+      device.alsoSign = [];
+    }
+  });
+
+  it('signs nothing while the Keystone is not listed for vault keys: the worker refuses before the QR code', async () => {
+    vaultHardwareList.types = null;
+    try {
+      const h = harness();
+      expect(await keystoneCode(h.sign())).toBe('UNSUPPORTED_WALLET');
+      expect(h.calls).toEqual([MessageTypes.GEROVAULT_KEYSTONE_SIGN_PREPARE]);
+    } finally {
+      vaultHardwareList.types = [WalletType.Ledger, WalletType.Keystone];
+    }
   });
 });

@@ -31,6 +31,8 @@ export interface FakeKeystone {
   answer(request: QrRequest): ScannedUR;
   /** The extra-signer paths of the last sign request the device signed for. */
   lastSigned(): readonly string[];
+  /** Paths (`1854'/1815'/0'/…`) a tampered answer signs too, though the request did not list them. */
+  alsoSign: string[];
 }
 
 function parsePath(path: string): number[] {
@@ -88,12 +90,16 @@ export async function fakeKeystone(fill = 1, xfp = 'a1b2c3d4'): Promise<FakeKeys
       byKey.set(vkey, key.sign(HexBlob(hash)).hex());
       signed.push(signer.getKeyPath());
     }
+    for (const path of device.alsoSign) {
+      const key = root.derive(parsePath(path)).toRawKey();
+      byKey.set(key.toPublic().hex(), key.sign(HexBlob(hash)).hex());
+    }
     const witnessSet = Serialization.TransactionWitnessSet.fromCore({ signatures: new Map([...byKey]) } as never);
     const ur = new CardanoSignature(NativeBuffer.from(witnessSet.toCbor(), 'hex'), req.getRequestId()).toUR();
     return { type: ur.type, cbor: ur.cbor };
   }
 
-  return {
+  const device: FakeKeystone = {
     xfp,
     cardanoAccountKey,
     multisigAccountKey: xpub([H + 1854, H + 1815, H]),
@@ -104,5 +110,7 @@ export async function fakeKeystone(fill = 1, xfp = 'a1b2c3d4'): Promise<FakeKeys
       throw new Error(`unexpected request ${request.type}`);
     },
     lastSigned: () => signed,
+    alsoSign: [],
   };
+  return device;
 }

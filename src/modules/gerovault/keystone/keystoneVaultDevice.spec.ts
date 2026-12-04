@@ -113,5 +113,11 @@ describe('reading the answer', () => {
     await expect(readVaultWitnesses(answer, requestId, txIdOf(simpleBody(400)))).rejects.toMatchObject({ code: 'KEYSTONE_BAD_SIGNATURE' });
     const empty = new CardanoSignature(NativeBuffer.from(new Serialization.TransactionWitnessSet().toCbor(), 'hex'), NativeBuffer.from(requestId.replace(/-/g, ''), 'hex')).toUR();
     await expect(readVaultWitnesses({ type: empty.type, cbor: empty.cbor }, requestId, txIdOf(body))).rejects.toMatchObject({ code: 'KEYSTONE_BAD_SIGNATURE' });
+    // A key that is not 32 bytes cannot be verified: the same refusal as a wrong signature.
+    const short = new CardanoSignature(
+      NativeBuffer.from(Serialization.TransactionWitnessSet.fromCore({ signatures: new Map([['ab'.repeat(31), 'cd'.repeat(64)]]) } as never).toCbor(), 'hex'),
+      NativeBuffer.from(requestId.replace(/-/g, ''), 'hex'),
+    ).toUR();
+    await expect(readVaultWitnesses({ type: short.type, cbor: short.cbor }, requestId, txIdOf(body))).rejects.toMatchObject({ code: 'KEYSTONE_BAD_SIGNATURE' });
   });
 });

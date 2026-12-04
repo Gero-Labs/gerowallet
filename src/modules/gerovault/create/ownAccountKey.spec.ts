@@ -14,6 +14,10 @@ import {
   type DeriveMultisigAccountKeyDeps,
 } from './ownAccountKeyFlow';
 import { GEROVAULT_DERIVE_ACCOUNT_KEY, requestMultisigAccountKey } from './ownAccountKey';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 const HARDENED = 0x80000000;
 let rootBytes: Uint8Array;
@@ -80,8 +84,14 @@ describe('which wallets hold vault keys', () => {
     expect(canHoldVaultKeys(wallet({ encryptionMethod: 'prf' }))).toBe(true);
     // GV-105: a Ledger's vault keys stay on the device.
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(true);
-    // GV-108: so do a Keystone's.
+    // GV-108: so do a Keystone's, once the Keystone is listed (VAULT_KEY_HARDWARE_WALLET_TYPES).
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(false);
+    vaultHardwareList.types = [WalletType.Ledger, WalletType.Keystone];
     expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(true);
+    // A Ledger taken off the list holds none either.
+    vaultHardwareList.types = [];
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(false);
+    vaultHardwareList.types = null;
   });
 
   it('refuses Trezor, watch, legacy Google, other chains and added accounts', () => {

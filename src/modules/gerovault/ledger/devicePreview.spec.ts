@@ -36,13 +36,16 @@ describe('what the Ledger will show', () => {
       }),
     });
     expect(preview.outputs).toHaveLength(2);
-    expect(preview.outputs[0].tokens).toEqual([{ fingerprint: Cardano.AssetFingerprint.fromParts(POLICY, NAME), quantity: '42' }]);
+    // The Ledger names a token by fingerprint, the Keystone by policy id and asset name (GV-108).
+    expect(preview.outputs[0].tokens).toEqual([{ fingerprint: Cardano.AssetFingerprint.fromParts(POLICY, NAME), id: `${POLICY}#${NAME}`, quantity: '42' }]);
     expect(preview.outputs[0].tokens[0].fingerprint).toMatch(/^asset1/);
     expect(preview.outputs[0].change).toBe(false);
     expect(preview.outputs[1]).toMatchObject({ change: true, tokens: [] });
     expect(preview.fee).toBeTruthy();
     expect(preview.paths).toBe(PATHS);
     expect(preview).toMatchObject({ certificates: [], withdrawals: [], votes: [], more: false, validFrom: false });
+    expect(preview).not.toHaveProperty('ttl');
+    expect(preview).not.toHaveProperty('validityStart');
   });
 
   it('lists every certificate with its pool, DRep and deposit', () => {
@@ -81,12 +84,14 @@ describe('what the Ledger will show', () => {
           votes: [{ actionId: { id: Cardano.TransactionId('56'.repeat(32)), actionIndex: 1 }, votingProcedure: { vote: Cardano.Vote.no, anchor: null } }],
         }] as Cardano.VotingProcedures,
         mint: new Map([[ASSET, 1n]]),
-        validityInterval: { invalidBefore: Cardano.Slot(1000) },
+        validityInterval: { invalidBefore: Cardano.Slot(1000), invalidHereafter: Cardano.Slot(2500) },
       }),
     });
     expect(preview.withdrawals).toEqual([{ account: REWARD, ada: expect.any(String) }]);
     expect(preview.votes).toEqual([{ action: `${'56'.repeat(32)}#1`, vote: 'no' }]);
     expect(preview.more).toBe(true);
     expect(preview.validFrom).toBe(true);
+    // The Keystone shows both bounds as slot numbers.
+    expect(preview).toMatchObject({ validityStart: '1000', ttl: '2500' });
   });
 });

@@ -24,6 +24,13 @@ import {
 import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from './context';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { historyEntries, memoryStore, mockReader, utxo, vaultFixture, withManifest, type VaultFixture } from './__fixtures__/vaultFixtures';
+import { Blockchain, Network, WalletType } from '@/models/types';
+import { walletStore } from '@/stores/walletStore';
+import { askKeystone, cancelKeystone, keystonePrompt } from '@/modules/gerovault/keystone/keystonePrompt';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 enableAutoUnmount(afterEach);
 
@@ -403,6 +410,25 @@ describe('a new block Nexus has not indexed yet (live check of #1802)', () => {
       expect(wrapper.get('[data-test="vault-balance-ada"]').text()).toContain('"amount":"5.00"');
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('the overview on a network closed to new vaults (review of #1903)', () => {
+  it('still hosts the Keystone sheet, so recovery import can read the keys instead of waiting forever', async () => {
+    vaultHardwareList.types = ['Ledger', 'Keystone'];
+    const before = walletStore.loggedWallet;
+    // Mainnet while isVaultsMainnetEnabled is off: Create and joining are closed, recovery is not.
+    walletStore.loggedWallet = { id: 7, name: 'K3', chain: Blockchain.CARDANO, network: Network.MAINNET, type: WalletType.Keystone, accountIndex: 0 } as never;
+    try {
+      await mountAt('/vaults', { store: memoryStore([]) });
+      const asked = askKeystone({ step: 'export', request: { type: 'qr-hardware-call', cbor: 'a0' }, answerTypes: ['crypto-multi-accounts'] });
+      expect(keystonePrompt.current).not.toBeNull();
+      cancelKeystone();
+      await expect(asked).rejects.toMatchObject({ code: 'KEYSTONE_CANCELLED' });
+    } finally {
+      walletStore.loggedWallet = before;
+      vaultHardwareList.types = null;
     }
   });
 });

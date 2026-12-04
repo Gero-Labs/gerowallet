@@ -20,31 +20,54 @@
       </template>
       <template v-else-if="prompt?.step === 'sign' && prompt.sign">
         <p class="t-body-sm keystone-prompt__muted">{{ $t('gerovault.keystone.sign.body') }}</p>
-        <DeviceTxPreview :preview="prompt.sign" />
-        <p v-if="prompt.sign.more" class="t-caption keystone-prompt__muted" data-test="keystone-prompt-more">{{ $t('gerovault.ledger.sign.more') }}</p>
+        <DeviceTxPreview :preview="prompt.sign" token-form="id" />
+        <dl v-if="prompt.sign.ttl || prompt.sign.validityStart" class="keystone-prompt__facts" data-test="keystone-prompt-validity">
+          <template v-if="prompt.sign.validityStart">
+            <dt class="t-label">{{ $t('gerovault.keystone.sign.validityStart') }}</dt>
+            <dd class="t-body-sm g-num" data-test="keystone-prompt-validity-start">{{ prompt.sign.validityStart }}</dd>
+          </template>
+          <template v-if="prompt.sign.ttl">
+            <dt class="t-label">{{ $t('gerovault.keystone.sign.ttl') }}</dt>
+            <dd class="t-body-sm g-num" data-test="keystone-prompt-ttl">{{ prompt.sign.ttl }}</dd>
+          </template>
+        </dl>
+        <p v-if="prompt.sign.more" class="t-caption keystone-prompt__muted" data-test="keystone-prompt-more">{{ $t('gerovault.keystone.sign.more') }}</p>
         <p class="t-caption keystone-prompt__muted" data-test="keystone-prompt-no-paths">{{ $t('gerovault.keystone.sign.noPaths') }}</p>
       </template>
       <p v-else class="t-body-sm keystone-prompt__muted">{{ $t('gerovault.keystone.export.body') }}</p>
 
       <!-- The request for the device, then the camera for its answer: one size, so the sheet keeps its height. -->
-      <p class="t-caption keystone-prompt__muted" data-test="keystone-prompt-stage">
-        {{ $t(reading ? 'gerovault.keystone.scan.read' : 'gerovault.keystone.scan.show') }}
+      <p class="t-caption" :class="scanProblem ? 'keystone-prompt__problem' : 'keystone-prompt__muted'" data-test="keystone-prompt-stage">
+        {{ $t(scanProblem ?? (reading ? 'gerovault.keystone.scan.read' : 'gerovault.keystone.scan.show')) }}
       </p>
       <div class="keystone-prompt__qr">
         <AnimatedQRCode v-if="!reading && prompt" :type="prompt.request.type" :cbor="prompt.request.cbor" :size="QR_SIZE" data-test="keystone-prompt-request" />
         <QrViewfinder v-else-if="reading && prompt" :size="QR_SIZE">
-          <AnimatedQRScanner purpose="sign" :ur-types="[...prompt.answerTypes]" width="100%" height="100%" data-test="keystone-prompt-scanner" @scan="onScan" />
+          <AnimatedQRScanner
+            :key="scannerRun"
+            purpose="sign"
+            :ur-types="[...prompt.answerTypes]"
+            width="100%"
+            height="100%"
+            data-test="keystone-prompt-scanner"
+            @scan="onScan"
+            @error="onScanError()"
+            @video-loaded="onVideoLoaded"
+          />
         </QrViewfinder>
       </div>
       <p class="t-caption keystone-prompt__muted">{{ $t('gerovault.keystone.scan.firmware') }}</p>
 
       <div class="keystone-prompt__actions">
-        <GButton tier="tertiary" data-test="keystone-prompt-back" @click="reading ? (reading = false) : close()">
+        <GButton tier="tertiary" data-test="keystone-prompt-back" @click="reading ? showRequest() : close()">
           {{ reading ? $t('common.back') : $t('common.cancel') }}
         </GButton>
         <v-spacer />
         <GButton v-if="!reading" tier="primary" data-test="keystone-prompt-next" @click="reading = true">
           {{ $t('common.next') }}
+        </GButton>
+        <GButton v-else-if="scanProblem" tier="primary" data-test="keystone-prompt-rescan" @click="scanAgain()">
+          {{ $t('gerovault.keystone.scan.again') }}
         </GButton>
       </div>
     </div>
@@ -52,19 +75,24 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import AnimatedQRCode from '@/shared/components/AnimatedQRCode.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import QrViewfinder from '@/shared/components/QrViewfinder.vue';
 import DeviceTxPreview from '@/modules/gerovault/ledger/DeviceTxPreview.vue';
-import { answerKeystone, cancelKeystone, keystonePrompt, type KeystonePrompt, type ScannedUR } from './keystonePrompt';
+import { answerKeystone, cancelKeystone, hostKeystoneSheet, keystonePrompt, type KeystonePrompt, type ScannedUR } from './keystonePrompt';
 
 /**
  * A vault request for the Keystone (GV-108): what it is for, what the device will show, the QR code
  * the device scans, then the camera for the device's answer. Hosted once by each vault screen.
- * Closing it refuses the request here; the answer is checked where it is used, never here.
+ * Closing it refuses the request here; the answer is checked where it is used, never here. While it
+ * is mounted requests may be put up (`hostKeystoneSheet`); without it they are refused at once.
+ *
+ * The scanner stops on a QR code it cannot take (another UR type, an unreadable frame) and when the
+ * camera cannot start: the sheet says so in the stage line and offers Scan again, which starts the
+ * camera afresh. The request stays up meanwhile.
  */
 const QR_SIZE = 260;
 const TITLE_KEYS: Readonly<Record<KeystonePrompt['step'], string>> = {
@@ -73,16 +101,42 @@ const TITLE_KEYS: Readonly<Record<KeystonePrompt['step'], string>> = {
   sign: 'gerovault.keystone.title.sign',
 };
 
+// Registered in setup, before any sibling can ask: a request needs a sheet to be answered.
+const release = hostKeystoneSheet();
+onBeforeUnmount(release);
+
 const prompt = computed(() => keystonePrompt.current);
 const open = computed(() => prompt.value !== null);
 const reading = ref(false);
+/** Why the scanner stopped (an i18n key), or null while it reads. */
+const scanProblem = ref<string | null>(null);
+/** Bumped to start the scanner afresh. */
+const scannerRun = ref(0);
 
 // Every request starts on its own QR code.
-watch(() => prompt.value?.id, () => { reading.value = false; });
+watch(() => prompt.value?.id, () => showRequest());
+
+function showRequest(): void {
+  reading.value = false;
+  scanProblem.value = null;
+}
 
 function close(): void {
-  reading.value = false;
+  showRequest();
   cancelKeystone(prompt.value?.id);
+}
+
+function onScanError(): void {
+  scanProblem.value = 'gerovault.keystone.error.wrongQr';
+}
+
+function onVideoLoaded(loaded: boolean): void {
+  scanProblem.value = loaded ? null : 'gerovault.keystone.scan.noCamera';
+}
+
+function scanAgain(): void {
+  scanProblem.value = null;
+  scannerRun.value++;
 }
 
 function onScan(ur: ScannedUR): void {
@@ -106,6 +160,9 @@ const grouped = (hex: string | undefined): string => (hex ?? '').match(/.{1,4}/g
 }
 .keystone-prompt__muted {
   color: var(--g-text-2);
+}
+.keystone-prompt__problem {
+  color: var(--g-error);
 }
 .keystone-prompt__facts {
   display: grid;

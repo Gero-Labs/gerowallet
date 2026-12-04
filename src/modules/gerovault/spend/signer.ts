@@ -17,6 +17,7 @@ import { HexBlob } from '@cardano-sdk/util';
 import { CARDANO_COIN_TYPE, CIP146_ACCOUNT, CIP1854_PURPOSE, DREP_ROLE, ROLE } from '@/shared/gerovault';
 import type { VaultVkeyWitness } from '@/modules/gerovault/contracts';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 import { WalletType, type Wallet } from '@/models/types';
 import { spendError } from './errors';
 
@@ -27,7 +28,8 @@ const TX_ID = /^[0-9a-f]{64}$/;
  * - `software`: a recovery-phrase wallet with a spending password: signs here.
  * - `ledger`: a Ledger: signs on the device, in multisig mode (GV-106).
  * - `keystone`: a Keystone: signs on the device from a full sign request, through QR codes (GV-108).
- * - `hardware`: Trezor: vault signing on that device comes later.
+ * - `hardware`: a device not in `VAULT_KEY_HARDWARE_WALLET_TYPES` (Trezor, and the Keystone until its
+ *   device run passes): vault signing on that device comes later.
  * - `passkey`: a PassKey (PRF) wallet: signs here too, with the root key bytes its PassKey opened in the page.
  * - `none`: Google and watch wallets, and no wallet.
  */
@@ -42,9 +44,10 @@ export type SignerWallet = Pick<Wallet, 'type' | 'encryptionMethod' | 'prfEncryp
 
 export function signerSupport(wallet: SignerWallet | null | undefined): VaultSignerSupport {
   if (!wallet) return 'none';
-  if (wallet.type === WalletType.Ledger) return 'ledger';
-  if (wallet.type === WalletType.Keystone) return 'keystone';
-  if (wallet.type === WalletType.Trezor) return 'hardware';
+  if (wallet.type === WalletType.Ledger || wallet.type === WalletType.Keystone || wallet.type === WalletType.Trezor) {
+    if (wallet.type === WalletType.Trezor || !isVaultKeyHardware(wallet.type)) return 'hardware';
+    return wallet.type === WalletType.Ledger ? 'ledger' : 'keystone';
+  }
   if (wallet.type !== WalletType.Normal) return 'none';
   if (wallet.encryptionMethod === 'prf' || (!!wallet.prfEncryptedPrivateKey && !!wallet.webAuthnCredentialId)) return 'passkey';
   if (wallet.encryptionMethod === 'mpc') return 'none';
