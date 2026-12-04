@@ -28,14 +28,14 @@
     <!-- Vault invitations work with alerts off: this device's readiness and the wallet's directory entry. -->
     <VaultInvitationsSettings v-if="state !== 'noWallet'" card />
 
-    <div v-if="state === 'loading'" class="g-skeleton gerovault-page__skeleton" role="status" :aria-label="$t('common.loading')"></div>
+    <div v-if="state === 'loading' || (state === 'ready' && vaults.length === 0 && followingState === 'loading')" class="g-skeleton gerovault-page__skeleton" role="status" :aria-label="$t('common.loading')"></div>
     <section v-else-if="state === 'unavailable'" class="glass-panel" data-test="overview-unavailable">
       <ErrorState :message="$t('gerovault.detail.storeUnavailable')" retryable @retry="reload()" />
     </section>
     <section v-else-if="state === 'noWallet'" class="glass-panel">
       <EmptyState icon="mdi-wallet-outline" :message="$t('gerovault.detail.noWallet')" />
     </section>
-    <section v-else-if="vaults.length === 0 && following.length === 0" class="glass-panel" data-test="overview-empty">
+    <section v-else-if="vaults.length === 0 && following.length === 0 && followingState === 'ready'" class="glass-panel" data-test="overview-empty">
       <EmptyState icon="mdi-shield-lock-outline" :message="$t('gerovault.detail.overview.empty')" />
     </section>
 
@@ -61,7 +61,10 @@
       </section>
     </template>
 
-    <!-- Vaults this wallet follows or prepares requests for, holding no key (GV-153). -->
+    <!-- Vaults this wallet follows or prepares requests for, holding no key (GV-153). An unreadable list says so. -->
+    <section v-if="state !== 'loading' && state !== 'noWallet' && followingState === 'error'" class="glass-panel" data-test="overview-following-error">
+      <ErrorState :message="$t('gerovault.keyless.overview.error')" retryable @retry="reloadFollowing()" />
+    </section>
     <section v-if="state !== 'loading' && following.length > 0" class="gerovault-page__candidates" data-test="overview-following">
       <div class="gerovault-page__section-title">
         <h2 class="t-label">{{ $t('gerovault.keyless.overview.title') }}</h2>
@@ -113,7 +116,7 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 const wallet = useGerovaultWallet();
 const walletNetwork = computed(() => wallet()?.network);
 const { state, vaults, accepted, candidates, reload: reloadOwned } = useVaultList();
-const { vaults: following, reload: reloadFollowing } = useKeylessVaultList();
+const { vaults: following, state: followingState, reload: reloadFollowing } = useKeylessVaultList();
 /** Both lists: the vaults this wallet holds keys of, and those it follows without one. */
 async function reload(options?: { quiet?: boolean }): Promise<void> {
   await Promise.all([reloadOwned(options), reloadFollowing()]);

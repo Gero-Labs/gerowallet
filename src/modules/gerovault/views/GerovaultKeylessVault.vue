@@ -11,9 +11,12 @@
           <span class="gvc-chip t-caption" data-test="keyless-vault-role">{{ $t(`gerovault.keyless.page.role.${ready.record.role}`) }}</span>
         </template>
       </div>
-      <GButton v-if="ready?.record.role === 'proposer'" tier="primary" :disabled="!canRequest" data-test="keyless-new-request" @click="requestOpen = true">
-        {{ $t('gerovault.keyless.page.newRequest') }}
-      </GButton>
+      <div v-if="ready?.record.role === 'proposer'" class="keyless-vault__action">
+        <GButton tier="primary" :disabled="requestBlocked !== null" :aria-describedby="requestBlocked ? 'keyless-request-blocked' : undefined" data-test="keyless-new-request" @click="requestOpen = true">
+          {{ $t('gerovault.keyless.page.newRequest') }}
+        </GButton>
+        <span v-if="requestBlocked" id="keyless-request-blocked" class="t-caption gvc-muted" data-test="keyless-request-blocked">{{ requestBlocked }}</span>
+      </div>
     </header>
 
     <div v-if="load.status === 'loading'" class="g-skeleton keyless-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>
@@ -31,15 +34,23 @@
         {{ $t('gerovault.keyless.page.unverified') }}
       </GNote>
 
-      <div class="keyless-vault__tabs" role="tablist" :aria-label="$t('gerovault.keyless.page.sections')">
+      <GNote v-if="listing && !listing.room.available" icon="mdi-information-outline" role="status" data-test="keyless-requests-unavailable">
+        {{ $t(listing.room.reason === 'not_verified' ? 'gerovault.keyless.page.checkFirst' : 'gerovault.keyless.page.noRoom') }}
+      </GNote>
+      <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="keyless-vault-problem">{{ problem }}</GNote>
+
+      <div class="keyless-vault__tabs" role="tablist" :aria-label="$t('gerovault.keyless.page.sections')" @keydown="onTabKey">
         <button
           v-for="tab in TABS"
+          :id="`keyless-tab-${tab}`"
           :key="tab"
           type="button"
           role="tab"
           class="keyless-vault__tab t-body-sm"
           :class="{ 'keyless-vault__tab--on': active === tab }"
           :aria-selected="active === tab"
+          :aria-controls="`keyless-panel-${tab}`"
+          :tabindex="active === tab ? 0 : -1"
           :data-test="`keyless-tab-${tab}`"
           @click="active = tab"
         >
@@ -48,11 +59,12 @@
       </div>
 
       <!-- Overview: the vault's balance, its open requests and its last activity. -->
-      <section v-if="active === 'overview'" class="keyless-vault__grid" role="tabpanel">
+      <section v-if="active === 'overview'" id="keyless-panel-overview" class="keyless-vault__grid" role="tabpanel" aria-labelledby="keyless-tab-overview">
         <div class="glass-panel keyless-vault__stat">
           <span class="t-label">{{ $t('gerovault.keyless.page.balance') }}</span>
-          <span class="t-display g-num" data-test="keyless-vault-balance">{{ chain.balance.value ? `${formatLovelaceAsAda(chain.balance.value.lovelace)} ADA` : '…' }}</span>
-          <span v-if="chain.balance.value?.assets.length" class="t-caption gvc-muted">{{ $t('gerovault.keyless.page.tokens', { count: chain.balance.value.assets.length }) }}</span>
+          <span v-if="chainFailed(chain.balanceState.value)" class="t-body gvc-muted" data-test="keyless-vault-balance">{{ $t('gerovault.keyless.page.chainError') }}</span>
+          <span v-else class="t-display g-num" data-test="keyless-vault-balance">{{ chain.balanceState.value === 'ready' && chain.balance.value ? `${formatLovelaceAsAda(chain.balance.value.lovelace)} ADA` : '…' }}</span>
+          <span v-if="tokens" class="t-caption gvc-muted">{{ tokens }}</span>
         </div>
         <div class="glass-panel keyless-vault__stat">
           <span class="t-label">{{ $t('gerovault.keyless.page.openRequests') }}</span>
@@ -60,23 +72,23 @@
         </div>
         <div class="glass-panel keyless-vault__stat">
           <span class="t-label">{{ $t('gerovault.keyless.page.lastActivity') }}</span>
-          <span class="t-body">{{ lastActivity }}</span>
+          <span class="t-body" data-test="keyless-vault-last">{{ lastActivity }}</span>
         </div>
       </section>
 
       <!-- Requests: a viewer sees who acted and when, never contents; a proposer, its own requests. -->
-      <section v-else-if="active === 'requests'" class="glass-panel keyless-vault__panel" role="tabpanel">
-        <GNote v-if="listing && !listing.room.available" icon="mdi-information-outline" role="status" data-test="keyless-requests-unavailable">
-          {{ $t(listing.room.reason === 'not_verified' ? 'gerovault.keyless.page.checkFirst' : 'gerovault.keyless.page.noRoom') }}
-        </GNote>
+      <section v-else-if="active === 'requests'" id="keyless-panel-requests" class="glass-panel keyless-vault__panel" role="tabpanel" aria-labelledby="keyless-tab-requests">
+        <div v-if="!listing" class="g-skeleton keyless-vault__rows-skeleton" role="status" :aria-label="$t('common.loading')"></div>
+        <p v-else-if="!listing.room.available" class="t-body-sm gvc-muted">{{ $t('gerovault.keyless.page.noRequests') }}</p>
         <template v-else-if="ready.record.role === 'viewer'">
           <p class="t-body-sm gvc-muted">{{ $t('gerovault.keyless.page.viewerRequests') }}</p>
           <ul class="keyless-vault__rows">
-            <li v-for="row in listing?.sealed ?? []" :key="row.proposalId" class="keyless-vault__row" :data-test="`keyless-sealed-${row.proposalId}`">
+            <li v-for="row in listing.sealed ?? []" :key="row.proposalId" class="keyless-vault__row" :data-test="`keyless-sealed-${row.proposalId}`">
               <v-icon size="small" aria-hidden="true">{{ row.state === 'sent' ? 'mdi-check' : 'mdi-lock-outline' }}</v-icon>
               <span class="keyless-vault__row-text">
                 <span class="t-body-sm">{{ requestBy(row) }}</span>
                 <span class="t-caption gvc-muted">{{ signedBy(row) }}</span>
+                <span v-if="row.rejected.length" class="t-caption gvc-muted" data-test="keyless-sealed-rejected">{{ rejectedBy(row) }}</span>
               </span>
               <span class="t-caption g-num">{{ $t('gerovault.keyless.page.signatures', { count: Math.min(row.signed.length, row.threshold), threshold: row.threshold }) }}</span>
               <span class="gvc-chip t-caption" :class="row.state === 'ready' || row.state === 'sent' ? 'gvc-chip--ok' : row.state === 'collecting' ? 'gvc-chip--wait' : ''">
@@ -84,28 +96,31 @@
               </span>
             </li>
           </ul>
-          <p v-if="!(listing?.sealed ?? []).length" class="t-body-sm gvc-muted" data-test="keyless-requests-empty">{{ $t('gerovault.keyless.page.noRequests') }}</p>
+          <p v-if="!(listing.sealed ?? []).length" class="t-body-sm gvc-muted" data-test="keyless-requests-empty">{{ $t('gerovault.keyless.page.noRequests') }}</p>
         </template>
         <template v-else>
           <p class="t-caption gvc-muted" data-test="keyless-requests-left">{{ $t('gerovault.keyless.page.openLeft', { left: Math.max(0, MAX_OPEN_PER_PROPOSER - openCount), max: MAX_OPEN_PER_PROPOSER }) }}</p>
           <ul class="keyless-vault__rows">
-            <li v-for="p in listing?.proposals ?? []" :key="p.proposalId" class="keyless-vault__row" :data-test="`keyless-own-${p.proposalId}`">
+            <li v-for="p in ownRequests" :key="p.proposalId" class="keyless-vault__row" :data-test="`keyless-own-${p.proposalId}`">
               <v-icon size="small" aria-hidden="true">mdi-file-document-outline</v-icon>
               <span class="keyless-vault__row-text">
                 <span class="t-body-sm">{{ p.memo ? displayLabel(p.memo) : $t('gerovault.keyless.page.untitled') }}</span>
                 <span class="t-caption gvc-muted">{{ $t('gerovault.keyless.page.signatures', { count: p.signed.length, threshold: ready.context.threshold }) }}</span>
               </span>
-              <span class="gvc-chip t-caption">{{ $t(p.cancelled ? 'gerovault.keyless.page.state.cancelled' : p.submitted ? 'gerovault.keyless.page.state.sent' : 'gerovault.keyless.page.state.collecting') }}</span>
-              <GButton v-if="!p.cancelled && !p.submitted" tier="secondary" compact :disabled="busy" data-test="keyless-own-cancel" @click="cancelRequest(p.proposalId)">{{ $t('common.cancel') }}</GButton>
+              <span class="gvc-chip t-caption" :class="ownState(p) === 'sent' ? 'gvc-chip--ok' : ownState(p) === 'collecting' ? 'gvc-chip--wait' : ''">{{ $t(OWN_STATE_KEY[ownState(p)]) }}</span>
+              <GButton v-if="ownState(p) === 'collecting'" tier="secondary" compact :disabled="busy" data-test="keyless-own-cancel" @click="cancelRequest(p.proposalId)">{{ $t('common.cancel') }}</GButton>
             </li>
           </ul>
-          <p v-if="!(listing?.proposals ?? []).length" class="t-body-sm gvc-muted" data-test="keyless-requests-empty">{{ $t('gerovault.keyless.page.noOwnRequests') }}</p>
+          <p v-if="!ownRequests.length" class="t-body-sm gvc-muted" data-test="keyless-requests-empty">{{ $t('gerovault.keyless.page.noOwnRequests') }}</p>
         </template>
-        <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert">{{ problem }}</GNote>
       </section>
 
       <!-- History: what the chain holds for the vault's address. -->
-      <section v-else-if="active === 'history'" class="glass-panel keyless-vault__panel" role="tabpanel">
+      <section v-else-if="active === 'history'" id="keyless-panel-history" class="glass-panel keyless-vault__panel" role="tabpanel" aria-labelledby="keyless-tab-history">
+        <GNote v-if="chainFailed(chain.historyState.value)" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="keyless-history-error">
+          {{ $t('gerovault.keyless.page.chainError') }}
+          <div><GButton tier="tertiary" compact data-test="keyless-history-retry" @click="chain.refresh()">{{ $t('common.retry') }}</GButton></div>
+        </GNote>
         <ul class="keyless-vault__rows">
           <li v-for="h in chain.history.value" :key="h.txHash" class="keyless-vault__row" data-test="keyless-history-row">
             <span class="g-mono t-caption">{{ shortHash(h.txHash) }}</span>
@@ -117,7 +132,7 @@
       </section>
 
       <!-- Policy: who signs, and how many. -->
-      <section v-else class="glass-panel keyless-vault__panel" role="tabpanel">
+      <section v-else id="keyless-panel-policy" class="glass-panel keyless-vault__panel" role="tabpanel" aria-labelledby="keyless-tab-policy">
         <p class="t-body">{{ $t('gerovault.keyless.page.policy', { threshold: ready.context.threshold, owners: ready.context.owners.length }) }}</p>
         <ul class="keyless-vault__rows">
           <li v-for="(owner, i) in owners" :key="owner.credential" class="keyless-vault__row" data-test="keyless-policy-owner">
@@ -149,7 +164,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -159,13 +174,14 @@ import { MAX_OPEN_PER_PROPOSER } from '@/shared/gerovault/proposals/constants';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { isBitcoinTip, networkStore } from '@/stores/networkStore';
-import { GEROVAULT_OVERVIEW_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_KEYLESS_ROUTE, GEROVAULT_OVERVIEW_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { useGerovaultWallet } from '@/modules/gerovault/detail/context';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { useVaultChain } from '@/modules/gerovault/detail/useVaultChain';
 import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
 import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 import { reviewBundle } from '@/modules/gerovault/spend/review';
-import { useProposalClient, type ProposalListing, type SealedRequestView } from '@/modules/gerovault/proposals/proposalClient';
+import { useProposalClient, type ProposalListing, type ProposalView, type SealedRequestView } from '@/modules/gerovault/proposals/proposalClient';
 import { proposalErrorText } from '@/modules/gerovault/proposals/proposalModel';
 import { useKeylessVault } from '@/modules/gerovault/keyless/useKeylessVault';
 import KeylessNewRequest from '@/modules/gerovault/keyless/KeylessNewRequest.vue';
@@ -179,10 +195,27 @@ import KeylessNewRequest from '@/modules/gerovault/keyless/KeylessNewRequest.vue
  */
 const TABS = ['overview', 'requests', 'history', 'policy'] as const;
 type Tab = (typeof TABS)[number];
+/** A proposer's own request as the worker counts it against the open limit (`countsOpen`): only `collecting` counts. */
+type OwnState = 'collecting' | 'expired' | 'invalid' | 'conflict' | 'cancelled' | 'sent';
+const OWN_STATE_KEY: Record<OwnState, string> = {
+  collecting: 'gerovault.keyless.page.state.collecting',
+  expired: 'gerovault.proposals.state.expired',
+  invalid: 'gerovault.proposals.state.invalid',
+  conflict: 'gerovault.keyless.page.state.conflict',
+  cancelled: 'gerovault.keyless.page.state.cancelled',
+  sent: 'gerovault.keyless.page.state.sent',
+};
+const POLL_MS = 60_000;
 
 const route = useRoute();
-const { t } = useTranslation();
-const vaultId = computed(() => String(route.params['vaultId'] ?? ''));
+const { t, tc } = useTranslation();
+const wallet = useGerovaultWallet();
+// The page lives under <keep-alive>: one instance serves every followed vault, and it follows the
+// route only while it is this page, so leaving it reads nothing again and coming back shows no flash.
+const vaultId = ref('');
+watch(() => [route.name, route.params['vaultId']] as const, ([routeName, id]) => {
+  if (routeName === GEROVAULT_KEYLESS_ROUTE && typeof id === 'string' && id !== '') vaultId.value = id;
+}, { immediate: true });
 const { load, ready } = useKeylessVault(vaultId);
 const client = useProposalClient();
 const spendCap = useVaultSpendCap();
@@ -191,6 +224,7 @@ const requestOpen = ref(false);
 const busy = ref(false);
 const problem = ref<string | null>(null);
 const listing = shallowRef<ProposalListing | null>(null);
+const now = ref(Date.now());
 
 const name = computed(() => (ready.value?.record.name ? displayLabel(ready.value.record.name) : t('gerovault.keyless.page.untitledVault')));
 const chainTarget = computed(() => (ready.value ? { network: ready.value.record.network, address: ready.value.context.baseAddress } : undefined));
@@ -200,23 +234,50 @@ const ownerLabel = (credential: string): string => {
   const p = ready.value?.context.participants.find(x => x.credential === credential);
   return p?.label ? displayLabel(p.label) : t('gerovault.keyless.page.anOwner');
 };
+const chainFailed = (state: string): boolean => state === 'error' || state === 'unavailable';
+const tokens = computed(() => {
+  const count = chain.balanceState.value === 'ready' ? chain.balance.value?.assets.length ?? 0 : 0;
+  return count > 0 ? tc('gerovault.keyless.page.tokens', count, { count }) : '';
+});
 
+/** The open wallet is on the vault's network: a request is built with that network's tip and parameters. */
+const sameNetwork = computed(() => !!ready.value && wallet()?.network === ready.value.record.network && chain.reader.value?.network === ready.value.record.network);
 const currentSlot = computed<number | null>(() => {
   const tip = networkStore.tip;
-  if (!tip || isBitcoinTip(tip)) return null;
+  if (!sameNetwork.value || !tip || isBitcoinTip(tip)) return null;
   const slot = Number(tip.slot);
   return Number.isSafeInteger(slot) && slot >= 0 ? slot : null;
 });
-const protocolParameters = computed(() => networkStore.epochParams ?? null);
+const protocolParameters = computed(() => (sameNetwork.value ? networkStore.epochParams ?? null : null));
 
+function ownState(p: ProposalView): OwnState {
+  if (p.cancelled) return 'cancelled';
+  if (p.submitted) return 'sent';
+  if (p.status === 'conflict') return 'conflict';
+  if (p.status === 'invalid') return 'invalid';
+  if (p.expiresAt !== undefined && now.value >= p.expiresAt * 1000) return 'expired';
+  return 'collecting';
+}
+/** Only the requests this device made: the worker's limit counts this device's own. */
+const ownRequests = computed(() => (listing.value?.proposals ?? []).filter(p => p.proposedHere));
 const openCount = computed(() => {
   const l = listing.value;
   if (!l) return 0;
   if (ready.value?.record.role === 'viewer') return (l.sealed ?? []).filter(r => r.state === 'collecting' || r.state === 'ready').length;
-  return l.proposals.filter(p => !p.cancelled && !p.submitted && p.status === 'open').length;
+  return ownRequests.value.filter(p => ownState(p) === 'collecting').length;
 });
-const canRequest = computed(() => listing.value?.room.available === true && openCount.value < MAX_OPEN_PER_PROPOSER && !!chain.reader.value);
+/** Why New request is off, said next to it; null when a request may be prepared. */
+const requestBlocked = computed<string | null>(() => {
+  const l = listing.value;
+  if (!l) return t('common.loading');
+  if (!l.room.available) return t(l.room.reason === 'not_verified' ? 'gerovault.keyless.page.checkFirst' : 'gerovault.keyless.page.noRoom');
+  if (!sameNetwork.value) return t('gerovault.keyless.page.wrongNetwork');
+  if (openCount.value >= MAX_OPEN_PER_PROPOSER) return t('gerovault.keyless.page.limitReached', { max: MAX_OPEN_PER_PROPOSER });
+  return null;
+});
 const lastActivity = computed(() => {
+  if (chainFailed(chain.historyState.value)) return t('gerovault.keyless.page.chainError');
+  if (chain.historyState.value !== 'ready') return '…';
   const h = chain.history.value[0];
   return h?.blockTime ? new Date(h.blockTime * 1000).toLocaleString() : t('gerovault.keyless.page.noHistory');
 });
@@ -230,15 +291,39 @@ function signedBy(row: SealedRequestView): string {
   const names = row.signed.map(s => ownerLabel(s.credential)).join(', ');
   return names ? t('gerovault.keyless.page.signedBy', { names }) : t('gerovault.keyless.page.contentsOwners');
 }
+const rejectedBy = (row: SealedRequestView): string => t('gerovault.keyless.page.rejectedBy', { names: row.rejected.map(r => ownerLabel(r.credential)).join(', ') });
 const shortHash = (hash: string) => `${hash.slice(0, 10)}…${hash.slice(-6)}`;
 
+/** Arrow keys, Home and End move between the tabs (WAI-ARIA tabs pattern). */
+function onTabKey(event: KeyboardEvent): void {
+  const i = TABS.indexOf(active.value);
+  const next = event.key === 'ArrowRight' ? (i + 1) % TABS.length
+    : event.key === 'ArrowLeft' ? (i + TABS.length - 1) % TABS.length
+      : event.key === 'Home' ? 0
+        : event.key === 'End' ? TABS.length - 1
+          : -1;
+  if (next < 0) return;
+  event.preventDefault();
+  active.value = TABS[next];
+  document.getElementById(`keyless-tab-${TABS[next]}`)?.focus();
+}
+
+// One generation per vault (and wallet): an answer for the vault shown before never lands on this one.
+let generation = 0;
 async function refreshRequests(): Promise<void> {
   const r = ready.value;
   if (!r) return;
+  const mine = generation;
   try {
-    listing.value = await client.sync(r.walletId, r.record.vaultId);
+    const answer = await client.sync(r.walletId, r.record.vaultId);
+    if (mine !== generation) return;
+    listing.value = answer;
+    problem.value = null;
   } catch (error) {
+    if (mine !== generation) return;
     problem.value = proposalErrorText(error, t);
+  } finally {
+    now.value = Date.now();
   }
 }
 
@@ -252,6 +337,7 @@ async function propose(input: { bundle: UnsignedTxBundle; memo: string; referenc
 async function capCheck(bundle: UnsignedTxBundle): Promise<string | null> {
   const r = ready.value;
   if (!r || currentSlot.value === null) return null;
+  // A review that refuses the bundle is not a cap question: the worker checks the bundle itself and refuses it.
   const review = await reviewBundle(bundle, r.context, { currentSlot: currentSlot.value, knownVaults: [] });
   const capped = await spendCap.check(r.record, [review]);
   return capped ? depositBlockMessage(capped, t) : null;
@@ -260,22 +346,48 @@ async function capCheck(bundle: UnsignedTxBundle): Promise<string | null> {
 async function cancelRequest(proposalId: string): Promise<void> {
   const r = ready.value;
   if (!r || busy.value) return;
+  const mine = generation;
   busy.value = true;
   problem.value = null;
   try {
     await client.cancel(r.walletId, r.record.vaultId, proposalId);
     await refreshRequests();
   } catch (error) {
-    problem.value = proposalErrorText(error, t);
+    if (mine === generation) problem.value = proposalErrorText(error, t);
   } finally {
     busy.value = false;
   }
 }
 
-watch(() => ready.value?.record.vaultId, id => { if (id) void refreshRequests(); }, { immediate: true });
-// The room is read again while the page is open: requests and signatures arrive from other devices.
-const poll = setInterval(() => { void refreshRequests(); }, 60_000);
-onBeforeUnmount(() => clearInterval(poll));
+// Another vault or wallet: nothing of the last one stays on screen.
+watch(() => (ready.value ? `${ready.value.walletId}|${ready.value.record.vaultId}` : null), key => {
+  generation += 1;
+  listing.value = null;
+  problem.value = null;
+  requestOpen.value = false;
+  active.value = 'overview';
+  if (key) void refreshRequests();
+}, { immediate: true });
+
+// The room is read again while the page is shown: requests and signatures arrive from other devices.
+let poll: ReturnType<typeof setInterval> | undefined;
+const startPoll = () => {
+  if (!poll) poll = setInterval(() => { void refreshRequests(); }, POLL_MS);
+};
+const stopPoll = () => {
+  if (poll) clearInterval(poll);
+  poll = undefined;
+};
+startPoll();
+// Under <keep-alive> the first activation is the mount itself, already read by the watch above.
+let shownBefore = false;
+onActivated(() => {
+  startPoll();
+  if (shownBefore) void refreshRequests();
+  shownBefore = true;
+});
+onDeactivated(stopPoll);
+onBeforeUnmount(stopPoll);
 </script>
 
 <style scoped>
@@ -290,6 +402,18 @@ onBeforeUnmount(() => clearInterval(poll));
 .keyless-vault__skeleton {
   height: 240px;
   border-radius: var(--g-r-card);
+}
+.keyless-vault__rows-skeleton {
+  height: 96px;
+  border-radius: var(--g-r-card);
+}
+.keyless-vault__action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--g-s-1);
+  max-width: 320px;
+  text-align: end;
 }
 .keyless-vault__tabs {
   display: flex;

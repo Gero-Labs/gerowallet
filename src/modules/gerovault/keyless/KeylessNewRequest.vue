@@ -1,6 +1,6 @@
 <template>
   <!-- One height from the form to the review: the buttons never move. -->
-  <BaseDialog :is-open="isOpen" size="md" :min-height="560" :persistent="busy" :title="$t('gerovault.keyless.request.title', { vault: vaultName })" @close="emit('close')">
+  <BaseDialog :is-open="isOpen" size="md" :min-height="560" :loading="busy" :title="$t('gerovault.keyless.request.title', { vault: vaultName })" @close="emit('close')">
     <div class="keyless-request" data-test="keyless-request">
       <section class="keyless-request__form" :aria-label="$t('gerovault.keyless.request.what')">
         <v-text-field v-model="to" :label="$t('gerovault.keyless.request.to')" density="compact" variant="outlined" hide-details="auto" :disabled="busy || review !== null" data-test="keyless-request-to" />
@@ -31,7 +31,7 @@
       <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="keyless-request-problem">{{ problem }}</GNote>
 
       <div class="keyless-request__actions">
-        <GButton tier="secondary" :disabled="busy" data-test="keyless-request-back" @click="review ? (review = null) : emit('close')">{{ $t('common.back') }}</GButton>
+        <GButton tier="secondary" :disabled="busy" data-test="keyless-request-back" @click="back()">{{ $t('common.back') }}</GButton>
         <GButton v-if="!review" tier="primary" :loading="busy" :disabled="!formReady" data-test="keyless-request-review-button" @click="prepare()">{{ $t('gerovault.keyless.request.review') }}</GButton>
         <GButton v-else tier="primary" :loading="busy" data-test="keyless-request-send" @click="send()">{{ $t('gerovault.keyless.request.send') }}</GButton>
       </div>
@@ -119,6 +119,13 @@ async function prepare(): Promise<void> {
   } finally {
     busy.value = false;
   }
+}
+
+/** Back from the review edits the request again; from the form it closes. Either way an old error goes. */
+function back(): void {
+  problem.value = null;
+  if (review.value) review.value = null;
+  else emit('close');
 }
 
 async function send(): Promise<void> {

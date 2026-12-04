@@ -4,7 +4,7 @@
 // Template text shows its keys; text composed in script is the English message.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, ref, type Ref } from 'vue';
 import { Serialization } from '@cardano-sdk/core';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
@@ -16,6 +16,7 @@ import { GEROVAULT_PROPOSAL_CLIENT, type ProposalClient, type ProposalListing, t
 import { keylessReadContextOf, type VaultReadContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testReader } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { memoryStore, mockReader } from '@/modules/gerovault/detail/__fixtures__/vaultFixtures';
+import { networkStore } from '@/stores/networkStore';
 import GerovaultOverview from '@/modules/gerovault/views/GerovaultOverview.vue';
 import GerovaultKeylessVault from '@/modules/gerovault/views/GerovaultKeylessVault.vue';
 import { TIP, keylessRecordFor } from '@/services/vaultProposals/__fixtures__/proposalHarness';
@@ -53,7 +54,19 @@ function fakeClient(answer: ProposalListing): ProposalClient {
   } as unknown as ProposalClient;
 }
 
-async function mountPage(record: KeylessVaultRecord, client: ProposalClient, reader: VaultChainReader = mockReader()) {
+interface PageOptions {
+  /** Every keyless record the wallet holds; the page opens the first. */
+  readonly records?: readonly KeylessVaultRecord[];
+  readonly reader?: VaultChainReader;
+  /** The open wallet, read reactively: a switch is a new value. */
+  readonly wallet?: Ref<{ walletId: number; network: string } | undefined>;
+}
+
+async function mountPage(record: KeylessVaultRecord, client: ProposalClient, readerOrOptions: VaultChainReader | PageOptions = {}) {
+  const options: PageOptions = 'utxos' in readerOrOptions ? { reader: readerOrOptions as VaultChainReader } : readerOrOptions as PageOptions;
+  const records = options.records ?? [record];
+  const reader = options.reader ?? mockReader();
+  const wallet = options.wallet ?? ref({ walletId: 7, network: 'preprod' });
   const blank = defineComponent({ render: () => null });
   const router = createRouter({
     history: createMemoryHistory(),
@@ -64,23 +77,28 @@ async function mountPage(record: KeylessVaultRecord, client: ProposalClient, rea
   });
   await router.push(`/vaults/following/${record.vaultId}`);
   await router.isReady();
-  const store = { list: vi.fn(async () => [record]), get: vi.fn(async (_w: number, id: string) => (id === record.vaultId ? record : undefined)) };
+  // Records are this test's wallet 7's; any other wallet holds none.
+  const store = {
+    list: vi.fn(async (w: number) => (w === 7 ? [...records] : [])),
+    get: vi.fn(async (w: number, id: string) => (w === 7 ? records.find(r => r.vaultId === id) : undefined)),
+  };
   const wrapper = mount(defineComponent({ render: () => h(RouterView) }), {
     attachTo: document.body,
     global: {
       plugins: [createTestVuetify(), router],
       config: { globalProperties: mockGlobalProperties({ $t }) },
       provide: {
+        [GEROVAULT_STORE as symbol]: memoryStore([]),
         [GEROVAULT_KEYLESS_STORE as symbol]: store,
         [GEROVAULT_PROPOSAL_CLIENT as symbol]: client,
-        [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'preprod' }),
+        [GEROVAULT_WALLET as symbol]: () => wallet.value,
         [GEROVAULT_CHAIN_READER as symbol]: () => reader,
         [GEROVAULT_CHAIN_TICK as symbol]: () => undefined,
       },
     },
   });
   await flushPromises();
-  return { wrapper, store };
+  return { wrapper, store, router, wallet };
 }
 
 describe('the keyless vault page', () => {
@@ -122,7 +140,7 @@ describe('the keyless vault page', () => {
   });
 
   it('a proposer: its own requests with Cancel, the open limit, and New request', async () => {
-    const own = { proposalId: 'r1', status: 'open', memo: 'Rent', signed: [], cancelled: false, submitted: false };
+    const own = { proposalId: 'r1', status: 'open', memo: 'Rent', signed: [], cancelled: false, submitted: false, proposedHere: true };
     const client = fakeClient(listing({ room: { available: true, proposerDevice: true }, proposals: [own] as never }));
     const { wrapper } = await mountPage(keylessRecordFor(room, 'proposer', room.proposers[0]), client);
     const button = wrapper.get('[data-test="keyless-new-request"]');
@@ -137,7 +155,7 @@ describe('the keyless vault page', () => {
   });
 
   it('a proposer at its open limit cannot make another request', async () => {
-    const open = Array.from({ length: 5 }, (_, i) => ({ proposalId: `r${i}`, status: 'open', memo: '', signed: [], cancelled: false, submitted: false }));
+    const open = Array.from({ length: 5 }, (_, i) => ({ proposalId: `r${i}`, status: 'open', memo: '', signed: [], cancelled: false, submitted: false, proposedHere: true }));
     const client = fakeClient(listing({ room: { available: true, proposerDevice: true }, proposals: open as never }));
     const { wrapper } = await mountPage(keylessRecordFor(room, 'proposer', room.proposers[0]), client);
     expect(wrapper.get('[data-test="keyless-new-request"]').attributes('disabled')).toBeDefined();
@@ -154,6 +172,188 @@ describe('the keyless vault page', () => {
     await other.wrapper.vm.$router.push(`/vaults/following/${'e'.repeat(64)}`);
     await flushPromises();
     expect(other.wrapper.find('[data-test="keyless-vault-unavailable"]').exists()).toBe(true);
+  });
+});
+
+describe('the keyless vault page, what it shows and when', () => {
+  const ownRow = (proposalId: string, extra: Record<string, unknown> = {}) => ({ proposalId, status: 'open', memo: '', signed: [], cancelled: false, submitted: false, proposedHere: true, ...extra });
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(r => { resolve = r; });
+    return { promise, resolve };
+  };
+
+  it('counts open requests as the worker does: expired, invalid and conflicting ones never hold the limit', async () => {
+    const past = Math.floor(Date.now() / 1000) - 60;
+    const rows = [
+      ...Array.from({ length: 4 }, (_, i) => ownRow(`x${i}`, { expiresAt: past })),
+      ownRow('bad', { status: 'invalid' }),
+      ownRow('two', { status: 'conflict' }),
+      // Another device's request in the room is not this proposer's.
+      ownRow('theirs', { proposedHere: false }),
+    ];
+    const client = fakeClient(listing({ room: { available: true, proposerDevice: true }, proposals: rows as never }));
+    const { wrapper } = await mountPage(keylessRecordFor(room, 'proposer', room.proposers[0]), client);
+    expect(wrapper.get('[data-test="keyless-new-request"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('[data-test="keyless-request-blocked"]').exists()).toBe(false);
+    await wrapper.get('[data-test="keyless-tab-requests"]').trigger('click');
+    expect(wrapper.get('[data-test="keyless-requests-left"]').text()).toContain('"left":5');
+    expect(wrapper.get('[data-test="keyless-own-x0"]').text()).toContain('gerovault.proposals.state.expired');
+    expect(wrapper.get('[data-test="keyless-own-bad"]').text()).toContain('gerovault.proposals.state.invalid');
+    expect(wrapper.get('[data-test="keyless-own-two"]').text()).toContain('gerovault.keyless.page.state.conflict');
+    expect(wrapper.find('[data-test="keyless-own-theirs"]').exists()).toBe(false);
+    // Nothing left to withdraw: none of them counts or can be cancelled.
+    expect(wrapper.find('[data-test="keyless-own-cancel"]').exists()).toBe(false);
+  });
+
+  it('says why New request is off: the number not read yet, another network, or the limit', async () => {
+    const record = keylessRecordFor(room, 'proposer', room.proposers[0]);
+    const notVerified = await mountPage(record, fakeClient(listing({ room: { available: false, reason: 'not_verified' } })));
+    expect(notVerified.wrapper.get('[data-test="keyless-new-request"]').attributes('disabled')).toBeDefined();
+    expect(notVerified.wrapper.get('[data-test="keyless-request-blocked"]').text()).toContain('this device joins the vault’s requests');
+    // On every tab, not only Requests.
+    expect(notVerified.wrapper.get('[data-test="keyless-requests-unavailable"]').text()).toBe('gerovault.keyless.page.checkFirst');
+    notVerified.wrapper.unmount();
+
+    const mainnet = await mountPage(record, fakeClient(listing({ room: { available: true } })), { wallet: ref({ walletId: 7, network: 'mainnet' }) });
+    expect(mainnet.wrapper.get('[data-test="keyless-new-request"]').attributes('disabled')).toBeDefined();
+    expect(mainnet.wrapper.get('[data-test="keyless-request-blocked"]').text()).toContain('network');
+    mainnet.wrapper.unmount();
+
+    const full = Array.from({ length: 5 }, (_, i) => ownRow(`r${i}`));
+    const limit = await mountPage(record, fakeClient(listing({ room: { available: true }, proposals: full as never })));
+    expect(limit.wrapper.get('[data-test="keyless-request-blocked"]').text()).toContain('You have 5 requests open');
+  });
+
+  it('another vault shows nothing of the last one, and a late answer for the last one never lands', async () => {
+    const other = await testRoom(3, 2, [], [{ n: 9 }]);
+    const a = keylessRecordFor(room, 'proposer', room.proposers[0]);
+    const b = keylessRecordFor(other, 'proposer', other.proposers[0]);
+    const lateA = deferred<ProposalListing>();
+    const forB = deferred<ProposalListing>();
+    let callsA = 0;
+    const client = fakeClient(listing());
+    (client.sync as ReturnType<typeof vi.fn>).mockImplementation(async (_w: number, id: string) => {
+      if (id === b.vaultId) return forB.promise;
+      callsA += 1;
+      return callsA === 1 ? listing({ proposals: [ownRow('fromA', { memo: 'A memo' })] as never }) : lateA.promise;
+    });
+    const { wrapper, router } = await mountPage(a, client, { records: [a, b] });
+    await wrapper.get('[data-test="keyless-tab-requests"]').trigger('click');
+    expect(wrapper.find('[data-test="keyless-own-fromA"]').exists()).toBe(true);
+    // Withdrawing A's request reads A's room again; that answer is still out when the user opens B.
+    await wrapper.get('[data-test="keyless-own-cancel"]').trigger('click');
+    await flushPromises();
+    expect(callsA).toBe(2);
+    await router.push(`/vaults/following/${b.vaultId}`);
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('A memo');
+    expect(wrapper.find('[data-test="keyless-own-fromA"]').exists()).toBe(false);
+    // B's room is not read yet: New request waits, whatever A's room allowed.
+    expect(wrapper.get('[data-test="keyless-new-request"]').attributes('disabled')).toBeDefined();
+    // Back on the Overview tab for the new vault.
+    expect(wrapper.get('[data-test="keyless-tab-overview"]').attributes('aria-selected')).toBe('true');
+    forB.resolve(listing({ proposals: [ownRow('fromB', { memo: 'B memo' })] as never }));
+    await flushPromises();
+    // A's answer comes after B's: it must not replace B's requests.
+    lateA.resolve(listing({ proposals: [ownRow('lateA', { memo: 'late A' })] as never }));
+    await flushPromises();
+    await wrapper.get('[data-test="keyless-tab-requests"]').trigger('click');
+    expect(wrapper.find('[data-test="keyless-own-fromB"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('late A');
+  }, 60_000);
+
+  it('a wallet switch reads the new wallet\'s records: a vault it does not follow is not shown', async () => {
+    const wallet = ref<{ walletId: number; network: string } | undefined>({ walletId: 7, network: 'preprod' });
+    const { wrapper, store } = await mountPage(keylessRecordFor(room, 'viewer', room.viewers[0]), fakeClient(listing()), { wallet });
+    expect(wrapper.find('[data-test="keyless-vault-banner"]').exists()).toBe(true);
+    wallet.value = { walletId: 8, network: 'preprod' };
+    await flushPromises();
+    expect(store.get).toHaveBeenLastCalledWith(8, room.id);
+    expect(wrapper.find('[data-test="keyless-vault-unavailable"]').exists()).toBe(true);
+  });
+
+  it('a chain that cannot be read says so, and History offers to read it again', async () => {
+    const reader = mockReader({ utxos: new Error('down'), history: new Error('down') });
+    const { wrapper } = await mountPage(keylessRecordFor(room, 'viewer', room.viewers[0]), fakeClient(listing()), { reader });
+    expect(wrapper.get('[data-test="keyless-vault-balance"]').text()).toBe('gerovault.keyless.page.chainError');
+    expect(wrapper.get('[data-test="keyless-vault-last"]').text()).toContain('could not be read');
+    await wrapper.get('[data-test="keyless-tab-history"]').trigger('click');
+    expect(wrapper.find('[data-test="keyless-history-error"]').exists()).toBe(true);
+    const before = (reader.history as ReturnType<typeof vi.fn>).mock.calls.length;
+    await wrapper.get('[data-test="keyless-history-retry"]').trigger('click');
+    await flushPromises();
+    expect((reader.history as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it('a viewer never shows a request\'s contents, even when the listing holds some', async () => {
+    const leaked = { proposalId: 'p9', status: 'open', memo: 'Secret memo', reference: 'INV-SECRET', txId: 'ab'.repeat(32), signed: [], cancelled: false, submitted: false, proposedHere: true };
+    const owner = room.people[1].vaultKeys.payment.hash;
+    const client = fakeClient(listing({ proposals: [leaked] as never, sealed: [sealed({ rejected: [{ credential: owner, at: 3 }] })] }));
+    const { wrapper } = await mountPage(keylessRecordFor(room, 'viewer', room.viewers[0]), client);
+    for (const tab of ['overview', 'requests', 'history', 'policy']) {
+      await wrapper.get(`[data-test="keyless-tab-${tab}"]`).trigger('click');
+      expect(wrapper.text()).not.toContain('Secret memo');
+      expect(wrapper.text()).not.toContain('INV-SECRET');
+      expect(wrapper.text()).not.toContain('abababab');
+    }
+    // A rejection is metadata a viewer may see.
+    await wrapper.get('[data-test="keyless-tab-requests"]').trigger('click');
+    expect(wrapper.get('[data-test="keyless-sealed-rejected"]').text()).toContain('Rejected by');
+  });
+
+  it('a failed read and a failed cancel are said on every tab, and a later read clears them', async () => {
+    const client = fakeClient(listing());
+    (client.sync as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'SERVER' }));
+    const record = keylessRecordFor(room, 'proposer', room.proposers[0]);
+    const { wrapper } = await mountPage(record, client);
+    expect(wrapper.find('[data-test="keyless-vault-problem"]').exists()).toBe(true);
+    await wrapper.get('[data-test="keyless-tab-requests"]').trigger('click');
+    // No listing read: not "no requests".
+    expect(wrapper.find('[data-test="keyless-requests-empty"]').exists()).toBe(false);
+    wrapper.unmount();
+
+    const cancelling = fakeClient(listing({ proposals: [ownRow('r1')] as never }));
+    (cancelling.cancel as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NOT_READY' }));
+    const second = await mountPage(record, cancelling);
+    await second.wrapper.get('[data-test="keyless-tab-requests"]').trigger('click');
+    await second.wrapper.get('[data-test="keyless-own-cancel"]').trigger('click');
+    await flushPromises();
+    expect(second.wrapper.find('[data-test="keyless-vault-problem"]').exists()).toBe(true);
+    await second.wrapper.get('[data-test="keyless-own-cancel"]').trigger('click');
+    await flushPromises();
+    expect(second.wrapper.find('[data-test="keyless-vault-problem"]').exists()).toBe(false);
+  });
+
+  it('New request on the page: built with the network\'s tip and parameters, held to the cap, and sent for this vault', async () => {
+    const record = keylessRecordFor(room, 'proposer', room.proposers[0]);
+    const context = await keylessReadContextOf(record);
+    const { reader } = testReader([fundingTransaction([lovelaceOutput(context.baseAddress, 60_000_000n)])]);
+    networkStore.epochParams = { ...TEST_PARAMS } as never;
+    networkStore.tip = { slot: TIP + 60, time: 0, epoch: 1, epoch_slot: 0 } as never;
+    const client = fakeClient(listing({ room: { available: true, proposerDevice: true } }));
+    const { wrapper } = await mountPage(record, client, { reader });
+    await wrapper.get('[data-test="keyless-new-request"]').trigger('click');
+    await flushPromises();
+    const set = async (test: string, value: string) => {
+      const input = q(`[data-test="${test}"] input`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+    };
+    await set('keyless-request-to', payeeAddress());
+    await set('keyless-request-amount', '12');
+    await set('keyless-request-memo', 'Invoice 7');
+    q('[data-test="keyless-request-review-button"]')!.click();
+    await flushPromises();
+    expect(q('[data-test="keyless-request-problem"]')).toBeNull();
+    q('[data-test="keyless-request-send"]')!.click();
+    await flushPromises();
+    expect(client.propose).toHaveBeenCalledWith(7, room.id, expect.objectContaining({ memo: 'Invoice 7' }));
+    const [, , input] = (client.propose as ReturnType<typeof vi.fn>).mock.calls[0] as [number, string, { bundle: UnsignedTxBundle }];
+    expect(input.bundle.vaultId).toBe(room.id);
+    // Sent: the room is read again.
+    expect((client.sync as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -193,6 +393,39 @@ describe('the vaults overview', () => {
     await flushPromises();
     expect(router.currentRoute.value.name).toBe(GEROVAULT_KEYLESS_ROUTE);
     expect(router.currentRoute.value.params['vaultId']).toBe(room.id);
+  });
+});
+
+describe('the vaults overview, keyless store unreadable', () => {
+  it('says the followed vaults could not be read instead of showing no vaults', async () => {
+    const list = vi.fn(async () => { throw new Error('db'); });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/vaults', name: GEROVAULT_OVERVIEW_ROUTE, component: GerovaultOverview },
+        { path: '/vaults/create', name: GEROVAULT_CREATE_ROUTE, component: defineComponent({ render: () => null }) },
+        { path: '/vaults/following/:vaultId', name: GEROVAULT_KEYLESS_ROUTE, component: defineComponent({ render: () => null }) },
+      ],
+    });
+    await router.push('/vaults');
+    await router.isReady();
+    const wrapper = mount(defineComponent({ render: () => h(RouterView) }), {
+      attachTo: document.body,
+      global: {
+        plugins: [createTestVuetify(), router],
+        config: { globalProperties: mockGlobalProperties({ $t }) },
+        provide: {
+          [GEROVAULT_STORE as symbol]: memoryStore([]),
+          [GEROVAULT_KEYLESS_STORE as symbol]: { list, get: async () => undefined },
+          [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'preprod' }),
+          [GEROVAULT_CHAIN_READER as symbol]: () => mockReader(),
+          [GEROVAULT_CHAIN_TICK as symbol]: () => undefined,
+        },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-test="overview-empty"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="overview-following-error"]').exists()).toBe(true);
   });
 });
 
