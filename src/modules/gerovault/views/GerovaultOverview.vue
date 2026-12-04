@@ -62,7 +62,9 @@
     </template>
 
     <RecoveryImportDialog v-if="importOpen" :is-open="importOpen" @close="importOpen = false" @saved="onSaved" />
-    <LedgerPromptSheet v-if="eligibility.ok && eligibility.keySource === 'ledger'" />
+    <!-- Hosted by the wallet's vault keys, not the release gate: recovery import reads them on a closed network too. -->
+    <LedgerPromptSheet v-if="deviceKeySource === 'ledger'" />
+    <KeystonePromptSheet v-if="deviceKeySource === 'keystone'" />
   </div>
 </template>
 
@@ -81,10 +83,11 @@ import VaultListCard from '@/modules/gerovault/detail/components/VaultListCard.v
 import RecoveryImportDialog from '@/modules/gerovault/recovery/RecoveryImportDialog.vue';
 import VaultInvitationsSettings from '@/modules/gerovault/invites/VaultInvitationsSettings.vue';
 import VaultInvitationsPanel from '@/modules/gerovault/invites/VaultInvitationsPanel.vue';
-import { inviteClient, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import { inviteClient, keystoneAuth, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
-import { createEligibility } from '@/modules/gerovault/create/eligibility';
+import { createEligibility, vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { vaultStore } from '@/db/vaultStore';
@@ -113,6 +116,11 @@ const importOpen = ref(false);
 
 // Invitations answer with the logged wallet, behind its own credential (as the create flow).
 const eligibility = computed(() => createEligibility(walletStore.loggedWallet));
+// The device's QR or prompt sheet: every screen that reads the vault keys needs it, release flags aside.
+const deviceKeySource = computed(() => {
+  const keys = vaultKeyEligibility(walletStore.loggedWallet);
+  return keys.ok ? keys.keySource : null;
+});
 
 async function inviteAuth(password: string): Promise<InviteAuth> {
   const e = eligibility.value;
@@ -120,6 +128,7 @@ async function inviteAuth(password: string): Promise<InviteAuth> {
   if (!e.ok || !logged) throw new OwnAccountKeyError('not-found');
   if (e.keySource === 'passkey') return passKeyAuth(logged);
   if (e.keySource === 'ledger') return ledgerAuth(logged);
+  if (e.keySource === 'keystone') return keystoneAuth(logged);
   return e.keySource === 'password' ? { password } : {};
 }
 
@@ -129,6 +138,7 @@ async function unlockAccountKey(password: string): Promise<MultisigAccountPublic
   if (!e.ok || !logged) throw new OwnAccountKeyError('not-found');
   if (e.keySource === 'passkey') return passKeyMultisigAccountKey(logged);
   if (e.keySource === 'ledger') return (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(logged);
+  if (e.keySource === 'keystone') return (await import('@/modules/gerovault/keystone/keystoneAttester')).keystoneMultisigAccountKey(logged);
   return requestMultisigAccountKey(e.walletId, e.keySource === 'password' ? password : undefined);
 }
 

@@ -230,7 +230,7 @@ import { needsPasswordToo, ownLabelOf, participantName, slotTimeMs, unavailableK
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { readTextFile, saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
-import { signerSupport } from '@/modules/gerovault/spend/signer';
+import { signerSupport, signsVaultHere } from '@/modules/gerovault/spend/signer';
 import { assertOwnLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { participantByCredential } from '@/modules/gerovault/spend/vaultSpendContext';
@@ -287,7 +287,7 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const support = computed(() => signerSupport(wallet.value));
 /** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
-const canSignHere = computed(() => support.value === 'software' || support.value === 'passkey' || support.value === 'ledger');
+const canSignHere = computed(() => signsVaultHere(support.value));
 const describe = (error: unknown) => proposalErrorText(error, t);
 
 // What the background holds for this proposal ---------------------------------------------------
@@ -571,9 +571,10 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     busy.value = 'sign';
     clearMessages();
     try {
-      if (support.value === 'ledger') {
-        // A Ledger signs the bundle this sheet read (GV-106), through the worker's Ledger entry; the
-        // witness file then reaches the room as an imported one does, checked by the worker again.
+      if (support.value === 'ledger' || support.value === 'keystone') {
+        // A Ledger (GV-106) or Keystone (GV-108) signs the bundle this sheet read, through the worker's
+        // device entry; the witness file then reaches the room as an imported one does, checked by the
+        // worker again.
         const active = bundle.value;
         // The proposal changed under the sheet: said, not signed (the sheet reads it again).
         if (!active || active.txId !== review.value.txId) throw new VaultSpendError('BUNDLE_INVALID', 'The sheet no longer shows this proposal');
