@@ -257,11 +257,14 @@ function asTrezorFailure(error: unknown): unknown {
 
 /**
  * A device wallet's vault key at `index`: a Ledger (GV-105) or a Trezor (GV-107). The keys come
- * from the account public key the page exported, accepted only next to the wallet's own CIP-1852
- * account #0 key from the same device answer, so another device's keys are refused
- * (`*_WRONG_DEVICE`). Each `attest` asks the device through the page's port and keeps only an
- * attestation that verifies against this participant's credential: anything else is discarded and
- * nothing is sent. Both devices answer CIP-8 in the same form; only the failure codes differ.
+ * from the account public key the page exported. The page checked that device answer
+ * (`assertOwnLedger`, `assertOwnTrezor`: its CIP-1852 account #0 key is the wallet's own). Here the
+ * two keys arrive in one message from the page, so the check below is one of shape and consistency
+ * only (`*_WRONG_DEVICE`), not proof that they came from one device: the account #0 key is public.
+ * The proof is the attestation: each `attest` asks the device through the page's port and keeps
+ * only an attestation that verifies against this participant's credential, derived from the 1854'
+ * key. Anything else is discarded and nothing is sent. Both devices answer CIP-8 in the same form;
+ * only the failure codes differ.
  */
 export async function openLedgerVaultKey(
   wallet: Wallet,

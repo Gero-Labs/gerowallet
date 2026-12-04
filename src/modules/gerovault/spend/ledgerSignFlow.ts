@@ -117,9 +117,8 @@ function ledgerWallet(input: { readonly walletId?: unknown }, deps: LedgerVaultS
   const wallet = deps.wallet();
   if (!wallet || typeof input?.walletId !== 'number' || wallet.id !== input.walletId) return fail('not-found');
   // Account #0 only: the vault keys belong to the device, as for every wallet (canHoldVaultKeys).
-  if (wallet.type !== (deps.walletType ?? WalletType.Ledger) || (wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
   // Only a listed device signs for a vault (`vaultHardware.ts`), whatever the page asked.
-  if (!isVaultKeyHardware(wallet.type)) return fail('not-supported');
+  if (wallet.type !== (deps.walletType ?? WalletType.Ledger) || !isVaultKeyHardware(wallet.type) || (wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
   return wallet;
 }
 

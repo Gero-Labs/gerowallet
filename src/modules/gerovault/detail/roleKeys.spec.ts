@@ -8,12 +8,12 @@ import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow
 import { WalletType } from '@/models/types';
 import { TrezorVaultError } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { RoleKeysError, walletRoleKeysSource, type RoleKeysWallet } from './roleKeys';
-import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
 
-// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
-vi.mock('@/modules/gerovault/vaultHardware', async original =>
-  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
-vaultHardwareList.types = ['Ledger', 'Trezor'];
+const hardware = vi.hoisted(() => ({ allowed: [] as string[] }));
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 
 let account: MultisigAccountPublicKey;
 
@@ -59,6 +59,22 @@ describe('the wallet\'s own role keys', () => {
     expect(await failure(refusing('not-supported').roleKeys({ walletId: 5 }))).toBe('NOT_SUPPORTED');
   });
 
+  it('reads a Ledger\'s keys from the device only once Ledger is a reviewed vault-key type (a recovery import)', async () => {
+    const LEDGER_WALLET = { id: 5, type: WalletType.Ledger } as RoleKeysWallet;
+    const ledger = vi.fn(async () => account);
+    const source = walletRoleKeysSource(() => LEDGER_WALLET, { request: vi.fn(), passKey: vi.fn(), ledger });
+    try {
+      hardware.allowed = [];
+      expect(await failure(source.roleKeys({ walletId: 5 }))).toBe('NOT_SUPPORTED');
+      expect(ledger).not.toHaveBeenCalled();
+      hardware.allowed = ['Ledger'];
+      expect(await source.roleKeys({ walletId: 5 })).toEqual(await deriveRoleKeys(account));
+      expect(ledger).toHaveBeenCalledTimes(1);
+    } finally {
+      hardware.allowed = [];
+    }
+  });
+
   it('answers only for the logged-in wallet', async () => {
     const request = vi.fn(async () => account);
     expect(await failure(walletRoleKeysSource(() => PASSWORD_WALLET, { request, passKey: vi.fn() }).roleKeys({ walletId: 6 }))).toBe('NOT_SUPPORTED');
@@ -66,7 +82,9 @@ describe('the wallet\'s own role keys', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it('reads a Trezor’s account key from the device, with no password (GV-107)', async () => {
+  it('reads a listed Trezor’s account key from the device, with no password (GV-107)', async () => {
+    // Listed as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+    hardware.allowed = ['Ledger', 'Trezor'];
     const request = vi.fn(async () => account);
     const trezor = vi.fn(async () => account);
     const TREZOR_WALLET = { id: 5, type: WalletType.Trezor } as RoleKeysWallet;
@@ -77,5 +95,6 @@ describe('the wallet\'s own role keys', () => {
     expect(request).not.toHaveBeenCalled();
     const unreachable = walletRoleKeysSource(() => TREZOR_WALLET, { request, passKey: vi.fn(), trezor: async () => { throw new TrezorVaultError('TREZOR_REJECTED'); } });
     expect(await failure(unreachable.roleKeys({ walletId: 5 }))).toBe('UNAVAILABLE');
+    hardware.allowed = [];
   });
 });

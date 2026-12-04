@@ -167,9 +167,16 @@ export const inviteClient = {
   fundingVerified: (walletId: number, vaultId: string) => call<boolean>('GEROVAULT_FUNDING_VERIFIED', { walletId, vaultId }),
   /** Where the owners' devices of a stored vault stand (the deposit banner's wording). */
   vaultLinking: (walletId: number, vaultId: string) => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINKING', { walletId, vaultId }),
-  /** Opens the vault key again so this device's own binding is made (a vault saved with the key closed). */
-  unlockVaultLink: (walletId: number, vaultId: string, auth: InviteAuth) =>
-    withAuth(auth, a => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINK_UNLOCK', { walletId, vaultId, ...a })),
+  /**
+   * Opens the vault key again so this device's own binding is made (a vault saved with the key
+   * closed). Still `locked` afterwards means the binding was not made: that is an error, so the
+   * dialog that asked stays open with a problem line instead of closing as if it had worked.
+   */
+  unlockVaultLink: async (walletId: number, vaultId: string, auth: InviteAuth) => {
+    const linking = await withAuth(auth, a => call<'none' | 'locked' | 'waiting' | 'done'>('GEROVAULT_VAULT_LINK_UNLOCK', { walletId, vaultId, ...a }));
+    if (linking === 'locked') throw new InviteClientError('SERVER');
+    return linking;
+  },
 };
 
 export type InviteClient = typeof inviteClient;

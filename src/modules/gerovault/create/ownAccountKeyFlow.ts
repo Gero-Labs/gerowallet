@@ -53,14 +53,14 @@ export function ownAccountKeyErrorCode(value: unknown): OwnAccountKeyErrorCode {
  * Which wallets may create a vault here. CIP-0146 fixes the multisig account at `0'`, so the vault
  * keys belong to the recovery phrase, not to one CIP-1852 account: two account records of one
  * phrase would hold the same vault keys and allocate indexes on their own. Only account #0's record
- * holds vaults. A Ledger keeps its vault keys on the device (GV-105: `ledger/`), and so does a
- * Trezor (GV-107: `trezor/`), each only while listed in `VAULT_KEY_HARDWARE_WALLET_TYPES`; Keystone
- * does not hold them yet.
+ * holds vaults. A hardware wallet holds them only when its type is in the reviewed list
+ * (`vaultHardware.ts`): a Ledger keeps its vault keys on the device (GV-105: `ledger/`), and so
+ * does a Trezor (GV-107: `trezor/`) once listed.
  */
 export function canHoldVaultKeys(wallet: Pick<Wallet, 'chain' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>): boolean {
   if (wallet.chain !== Blockchain.CARDANO || wallet.type === WalletType.Watch) return false;
-  // A device holds vault keys only once it is listed (`vaultHardware.ts`): Ledger now, Trezor after its device test.
-  const onDevice = isVaultKeyHardware(wallet.type);
+  // A device whose vault keys are wired here (Ledger, Trezor), and only once listed.
+  const onDevice = (wallet.type === WalletType.Ledger || wallet.type === WalletType.Trezor) && isVaultKeyHardware(wallet.type);
   if (isHardwareWallet(wallet) && !onDevice) return false;
   if (wallet.type === WalletType.Google && wallet.encryptionMethod !== 'mpc') return false;
   if (wallet.type !== WalletType.Normal && wallet.type !== WalletType.Google && !onDevice) return false;

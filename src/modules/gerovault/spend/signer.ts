@@ -27,9 +27,9 @@ const TX_ID = /^[0-9a-f]{64}$/;
 
 /**
  * - `software`: a recovery-phrase wallet with a spending password: signs here.
- * - `ledger`: a Ledger: signs on the device, in multisig mode (GV-106).
- * - `trezor`: a Trezor: signs on the device, in multisig mode, never as the vault's DRep (GV-107).
- * - `hardware`: Keystone, or a Ledger or Trezor not listed in `VAULT_KEY_HARDWARE_WALLET_TYPES`: vault signing on it comes later.
+ * - `ledger`: a Ledger listed in `vaultHardware.ts`: signs on the device, in multisig mode (GV-106).
+ * - `trezor`: a Trezor listed in `vaultHardware.ts`: signs on the device, in multisig mode, never as the vault's DRep (GV-107).
+ * - `hardware`: another hardware wallet, or a Ledger or Trezor not listed: vault signing on it comes later.
  * - `passkey`: a PassKey (PRF) wallet: signs here too, with the root key bytes its PassKey opened in the page.
  * - `none`: Google and watch wallets, and no wallet.
  */
