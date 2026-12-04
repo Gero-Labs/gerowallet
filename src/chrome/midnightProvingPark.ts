@@ -101,7 +101,7 @@ export class ProvingPark {
       attempt += 1;
       firstFailureAt ??= this.deps.now();
       if (this.deps.now() - firstFailureAt > DAPP_PROVING_PARK_MS) throw new ProvingParkCancelled(detail);
-      // OX Agent: [javascript-authorization-security] A site that lost access is never prompted for nor retried
+      // A site that lost access is never prompted again, nor retried.
       if (!this.deps.allowed(ctx.origin)) throw new ProvingParkRevoked();
       const answer = await this.ask(ctx, { website: ctx.origin, url: target.url, source: target.source, detail, attempt });
       // Checked again after the answer: access may have gone while the prompt was up (cancelOrigin answers cancel).

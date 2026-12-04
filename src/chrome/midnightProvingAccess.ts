@@ -33,7 +33,7 @@ export interface ProvingAccessDeps {
 export function releaseRevokedProvingOrigins(deps: ProvingAccessDeps): string[] {
   const released: string[] = [];
   for (const origin of new Set(deps.origins())) {
-    // OX Agent: [javascript-authorization-security] An origin the proving gate would refuse loses its in-flight work
+    // An origin the proving gate would refuse loses its in-flight work.
     if (deps.allowed(origin)) continue;
     released.push(origin);
     try {
