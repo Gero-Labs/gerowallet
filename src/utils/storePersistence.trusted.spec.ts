@@ -187,6 +187,28 @@ describe('StorePersister redaction and trusted fields', () => {
     expect(trusted.data.size).toBe(0);
   });
 
+  it('hydrate() leaves an old record alone when the private store could not be read', async () => {
+    // What the private store holds is unknown, so the record may be the only copy of the secret.
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    trusted.failReads = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrate({ migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: WALLET, isLocked: true, theme: 'light' });
+    expect(trusted.data.size).toBe(0);
+
+    // A setter's write is redacted all the same.
+    worker.theme = 'dark';
+    p.markDirty(['theme']);
+    await p.flush();
+    expect(JSON.stringify(compact.data.get('testStore'))).not.toContain('cipher-1');
+    vi.restoreAllMocks();
+  });
+
   it('a page never takes the store over', async () => {
     compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: false, theme: 'dark' });
     const page = fresh();

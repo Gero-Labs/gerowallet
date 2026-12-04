@@ -60,6 +60,26 @@ describe('storage redaction', () => {
     expect(redactWalletRecord({ id: 6, chain: 'Bitcoin', publicKey: 'zpub6' })).toEqual({ id: 6, chain: 'Bitcoin' });
   });
 
+  it('takes a hardware wallet\'s exported key (public key and chain code) off its record', () => {
+    // walletAccount.accountXpub (Ledger, Trezor, Keystone): public key + chain code is the xpub.
+    const cardano = {
+      id: 7, chain: 'Cardano', type: 'Ledger', publicKey: 'xpub1hw',
+      keys: [{ chainCode: 'cc'.repeat(32), path: "m/1852'/1815'/0'", publicKey: 'ab'.repeat(32) }],
+    };
+    // StepConnect (Bitcoin Ledger): the xpub itself.
+    const bitcoin = { id: 8, chain: 'Bitcoin', type: 'Ledger', publicKey: 'zpub-hw', keys: [{ publicKey: 'zpub-hw', chainCode: '', path: "m/84'/0'/0'" }] };
+
+    expect(redactWalletRecord(cardano)).toEqual({ id: 7, chain: 'Cardano', type: 'Ledger' });
+    expect(redactWalletRecord(bitcoin)).toEqual({ id: 8, chain: 'Bitcoin', type: 'Ledger' });
+    const stored = JSON.stringify(redactWalletRecords({ 7: cardano, 8: bitcoin }));
+    expect(stored).not.toContain('cc'.repeat(32));
+    expect(stored).not.toContain('ab'.repeat(32));
+    expect(stored).not.toContain('zpub-hw');
+
+    // The extension's own copy keeps it.
+    expect(stripWalletSecrets(cardano)).toEqual(cardano);
+  });
+
   it('keeps the account key in the copy only the extension can read, without the secrets', () => {
     const own = stripWalletSecrets(record);
     WALLET_RECORD_SECRET_FIELDS.forEach((field) => expect(own).not.toHaveProperty(field));

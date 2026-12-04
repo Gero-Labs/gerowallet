@@ -460,11 +460,16 @@ export class StorePersister {
   /**
    * After the owner (the worker) has read the stored record: copy a trusted field the
    * private store does not hold yet into it, and rewrite a record that still holds
-   * what `redact` takes out. Both happen once, on the first start of a release.
+   * what `redact` takes out. Both happen once, on the first start of a release, and
+   * neither from a private store that could not be read (as in hydrateWith): what it
+   * holds is unknown, so the hydration alone changes neither copy. The record is left
+   * alone only until a setter writes it, and that write is redacted. An old-format
+   * record (bulk fields inline) is rewritten whatever the private store said: its bulk
+   * fields move out on that path (see hydrate).
    */
   private adoptStoredRecord(stored: State | null, trusted: TrustedCopy): void {
     let dirty = this.adoptTrusted(trusted);
-    if (stored && this.holdsRedacted(stored)) {
+    if (stored && !trusted.failed && this.holdsRedacted(stored)) {
       this.compactDirty = true;
       dirty = true;
     }
@@ -511,7 +516,10 @@ export class StorePersister {
     try {
       await this.compact.set(this.options.storeName, JSON.parse(JSON.stringify(record, this.options.replacer)));
     } catch (error) {
-      // The next compact write takes it out instead.
+      // Not retried from here: a write from the store's state would put its defaults
+      // over the fields it did not restore. The record keeps what `redact` takes out
+      // until a setter writes it (that write is redacted) or the next worker start
+      // finds it again (holdsRedacted).
       console.error(`Failed to rewrite ${this.options.storeName}:`, error);
     }
   }

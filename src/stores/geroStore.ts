@@ -75,8 +75,9 @@ async function readOwnWallets(): Promise<Record<number, Wallet> | null> {
 
 /**
  * A page's first state, before the port delivers: the small fields from
- * chrome.storage.local, and the wallet list from the private copy. Only a profile this
- * release's worker has not written yet falls back to the chrome.storage wallet list.
+ * chrome.storage.local, and the wallet list from the private copy. A profile this
+ * release's worker has not written yet, or a private store that cannot be read, falls
+ * back to the chrome.storage wallet list: no account keys, and until the port delivers.
  * `delivered` are the fields the port has already delivered, which are fresher.
  */
 async function hydrateFromStorage(delivered: ReadonlySet<string>): Promise<void> {
@@ -166,11 +167,51 @@ function persistedState(): GeroStore {
   return { ...geroStore, wallets: redactWalletRecords(geroStore.wallets) };
 }
 
-/** JSON of the wallet list as last handed to the private store, to skip an identical write. */
+/** JSON of the wallet list the private store holds, to skip an identical write. */
 let lastOwnWalletsJson: string | null = null;
+/** Back-off of the next retry of a failed private write: 1 s doubling to 30 s, as in StorePersister. */
+const OWN_WALLETS_RETRY_MIN_MS = 1000;
+const OWN_WALLETS_RETRY_MAX_MS = 30000;
+/**
+ * How long the chrome.storage record waits for the private write. A hung IndexedDB must
+ * not hold it back for good: it replaces a record an older release wrote with secrets
+ * in it, and it carries the locale.
+ */
+export const OWN_WALLETS_WRITE_TIMEOUT_MS = 5000;
+let ownWalletsRetryMs = 0;
+let ownWalletsRetry: ReturnType<typeof setTimeout> | null = null;
+/** A private write that timed out and has not settled yet: no other is started meanwhile. */
+let unsettledOwnWrite: Promise<void> | null = null;
+/** The writes below, one at a time and in order. */
+let persistQueue: Promise<void> = Promise.resolve();
 
-/** Keep the private copy of the wallet list (OWN_WALLETS_KEY) in step with the store. */
-function persistOwnWallets(): void {
+function enqueuePersist(task: () => Promise<void>): Promise<void> {
+  // A task that throws must not stop every later write.
+  persistQueue = persistQueue.then(task).catch((error: unknown) => {
+    console.error('Failed to persist gero store:', error);
+  });
+  return persistQueue;
+}
+
+function scheduleOwnWalletsRetry(): void {
+  ownWalletsRetryMs = Math.min(Math.max(ownWalletsRetryMs * 2, OWN_WALLETS_RETRY_MIN_MS), OWN_WALLETS_RETRY_MAX_MS);
+  if (ownWalletsRetry) clearTimeout(ownWalletsRetry);
+  ownWalletsRetry = setTimeout(() => {
+    ownWalletsRetry = null;
+    void enqueuePersist(persistOwnWallets);
+  }, ownWalletsRetryMs);
+}
+
+/**
+ * Bring the private copy of the wallet list (OWN_WALLETS_KEY) in step with the store.
+ * Never rejects. A failed write is tried again, from the store as it is by then, after
+ * a back-off: a page prefers this copy over the chrome.storage list, so a stale one (a
+ * removed wallet still listed) must not wait for the next change to the store. A write
+ * that has not settled after OWN_WALLETS_WRITE_TIMEOUT_MS is left to finish: no other is
+ * started until it does, and then the list is written again as the store holds it.
+ */
+async function persistOwnWallets(): Promise<void> {
+  if (unsettledOwnWrite) return;
   let json: string;
   try {
     json = JSON.stringify(stripWalletSecretsFromAll(geroStore.wallets), serializeValue);
@@ -179,31 +220,57 @@ function persistOwnWallets(): void {
     return;
   }
   if (json === lastOwnWalletsJson) return;
-  const previous = lastOwnWalletsJson;
-  lastOwnWalletsJson = json;
-  setPrivate(OWN_WALLETS_KEY, JSON.parse(json)).catch((error: unknown) => {
-    // The next change writes it again. Until then a page falls back to the port.
-    if (lastOwnWalletsJson === json) lastOwnWalletsJson = previous;
-    console.error('Failed to persist the wallet list to the private store:', error);
+  const write = setPrivate(OWN_WALLETS_KEY, JSON.parse(json));
+  let timer!: ReturnType<typeof setTimeout>;
+  const timedOut = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), OWN_WALLETS_WRITE_TIMEOUT_MS);
   });
+  try {
+    if (await Promise.race([write.then(() => 'written' as const), timedOut]) === 'timeout') {
+      console.error('The private store did not answer; the wallet list is written again once it does');
+      const pending: Promise<void> = write.then(() => undefined, () => undefined).then(() => {
+        if (unsettledOwnWrite === pending) unsettledOwnWrite = null;
+        // The list it wrote may be older than the store's by now.
+        void enqueuePersist(async () => {
+          lastOwnWalletsJson = null;
+          await persistOwnWallets();
+        });
+      });
+      unsettledOwnWrite = pending;
+      return;
+    }
+    lastOwnWalletsJson = json;
+    ownWalletsRetryMs = 0;
+  } catch (error) {
+    console.error('Failed to persist the wallet list to the private store:', error);
+    scheduleOwnWalletsRetry();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
- * Write the store to both places a page reads at start. `changed` names the fields
- * of the update, for the error message only.
+ * Write the store to both places a page reads at start: the private copy of the wallet
+ * list first, then the chrome.storage.local record. That is the order of
+ * StorePersister.write(): the record goes without the account keys, so the copy that
+ * holds them must be in place before it. The record is written whatever became of the
+ * private write, failed or timed out (the locale and the rest of config must persist).
+ * `changed` names the fields of the update, for the error message only.
  *
  * CRITICAL: uses the current in-memory store as the base to avoid race conditions.
  * DO NOT use chrome.storage.local.get() here: it races the liveQuery.
  */
-function persistNow(changed: string[]): void {
-  try {
-    chrome.storage.local.set({
-      [STORE_NAME]: JSON.parse(JSON.stringify(persistedState(), serializeValue))
-    });
-  } catch (error) {
-    console.error('Failed to persist gero store to storage:', changed, error);
-  }
-  persistOwnWallets();
+function persistNow(changed: string[]): Promise<void> {
+  return enqueuePersist(async () => {
+    await persistOwnWallets();
+    try {
+      await chrome.storage.local.set({
+        [STORE_NAME]: JSON.parse(JSON.stringify(persistedState(), serializeValue))
+      });
+    } catch (error) {
+      console.error('Failed to persist gero store to storage:', changed, error);
+    }
+  });
 }
 
 if (context === 'background') {
@@ -243,7 +310,7 @@ function broadcastFromBackground(updates: Partial<GeroStore>, immediate = false)
         clearTimeout(storageWriteTimeout);
         storageWriteTimeout = null;
       }
-      persistNow(Object.keys(updates));
+      void persistNow(Object.keys(updates));
     } else {
       // Debounced storage write to reduce I/O operations during rapid updates
       // This batches multiple updates together while maintaining data consistency
@@ -252,7 +319,7 @@ function broadcastFromBackground(updates: Partial<GeroStore>, immediate = false)
       }
 
       storageWriteTimeout = setTimeout(() => {
-        persistNow(Object.keys(updates));
+        void persistNow(Object.keys(updates));
       }, 300); // 300ms debounce - balances performance with data safety
     }
   }

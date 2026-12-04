@@ -33,11 +33,14 @@ export const WALLET_RECORD_SECRET_FIELDS = [
 /**
  * Wallet-record fields holding an account-level public key. `publicKey` is the
  * account's extended public key on Cardano and Bitcoin, the account's addresses with
- * the Cardano account key beside them on Midnight, and the address on Solana. An
- * extended public key derives every address of the account, the ones never used
- * included, so it links all of them for whoever reads it.
+ * the Cardano account key beside them on Midnight, and the address on Solana. A
+ * hardware wallet's record also has `keys`: the key the device exported, as public
+ * key, chain code and path (or the Bitcoin xpub itself), which is the same extended
+ * public key in another encoding. An extended public key derives every address of
+ * the account, the ones never used included, so it links all of them for whoever
+ * reads it.
  */
-export const WALLET_RECORD_KEY_FIELDS = ['publicKey'] as const;
+export const WALLET_RECORD_KEY_FIELDS = ['publicKey', 'keys'] as const;
 
 /**
  * Per-wallet `config` rows (IndexedDB `wallet-{id}`) that hold a secret, an unlock

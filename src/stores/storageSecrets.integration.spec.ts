@@ -78,6 +78,14 @@ const SEALED = {
   mpcDeviceShare: 'SEALED-share',
 };
 const WALLET = { id: 1, name: 'Main', chain: 'Cardano', network: 'Preprod', publicKey: 'xpub-real', encryptionMethod: 'prf', webAuthnCredentialId: 'cred', ...SEALED };
+// A paired Ledger account (walletAccount.accountXpub): the device's key a second time, as
+// public key + chain code, which is the same extended public key.
+const HW_PUBLIC_KEY = 'ab'.repeat(32);
+const HW_CHAIN_CODE = 'cd'.repeat(32);
+const HARDWARE = {
+  id: 2, name: 'Ledger', chain: 'Cardano', network: 'Preprod', type: 'Ledger', publicKey: 'xpub-hw',
+  keys: [{ chainCode: HW_CHAIN_CODE, path: "m/1852'/1815'/0'", publicKey: HW_PUBLIC_KEY }],
+};
 const SECRET_CONFIG = { pinHash: 'SEALED-pin', encryptedPatternHash: 'SEALED-pattern', lockPasswordHash: 'SEALED-lock', encryptedTotpSecret: 'SEALED-totp', passKeyEncryptedSpendingPassword: 'SEALED-pw' };
 
 const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms));
@@ -170,6 +178,24 @@ describe('walletStore and chrome.storage.local', () => {
     expect((env.data.get('walletStore') as { loggedWallet: unknown }).loggedWallet).toMatchObject({ id: 1, name: 'Main' });
   });
 
+  it('keeps the key a hardware wallet exported out of the record, old records included', async () => {
+    env.data.set('walletStore', { loggedWallet: { ...HARDWARE }, isLocked: false, config: { currency: 'eur' }, connectedDapps: [] });
+    const w = await start('background');
+    await w.hydrateWalletStore();
+    await settle();
+    await w.flushWalletStorePersistence();
+
+    const record = JSON.stringify(env.data.get('walletStore'));
+    expect(record).not.toContain(HW_CHAIN_CODE);
+    expect(record).not.toContain(HW_PUBLIC_KEY);
+    expect(record).not.toContain('xpub-hw');
+    expect((env.data.get('walletStore') as { loggedWallet: unknown }).loggedWallet).toMatchObject({ id: 2, name: 'Ledger', type: 'Ledger' });
+
+    const page = await start('browser');
+    await page.hydrateWalletStore();
+    expect(page.walletStore.loggedWallet).toMatchObject({ id: 2, publicKey: 'xpub-hw', keys: HARDWARE.keys });
+  });
+
   it('a restarted worker ignores a logged wallet or lock state planted in chrome.storage', async () => {
     const w = await start('background');
     await w.hydrateWalletStore();
@@ -208,9 +234,9 @@ describe('walletStore and chrome.storage.local', () => {
 });
 
 describe('geroStore and chrome.storage.local', () => {
-  async function workerWithWallet() {
+  async function workerWithWallet(...more: Array<Record<string, unknown>>) {
     const { getDb } = await import('@/db/gero-db');
-    await (await getDb()).table('wallets').put({ ...WALLET });
+    await (await getDb()).table('wallets').bulkPut([{ ...WALLET }, ...more]);
     env.context = 'background';
     vi.resetModules();
     const { loadWallets } = await import('@/plugins/geroLoader');
@@ -238,6 +264,19 @@ describe('geroStore and chrome.storage.local', () => {
     expect(record.wallets['1']).toMatchObject({ id: 1, name: 'Main', chain: 'Cardano', network: 'Preprod', webAuthnCredentialId: 'cred' });
     const snapshot = env.snapshots.get('geroStore')!() as { wallets: Record<string, unknown> };
     expect(snapshot.wallets['1']).toMatchObject({ publicKey: 'xpub-real', ...SEALED });
+  });
+
+  it('persists a hardware wallet without the key its device exported, and the pages still get it', async () => {
+    await workerWithWallet({ ...HARDWARE });
+
+    const record = env.data.get('geroStore') as { wallets: Record<string, Record<string, unknown>> };
+    for (const value of [HW_CHAIN_CODE, HW_PUBLIC_KEY, 'xpub-hw']) expect(JSON.stringify(record)).not.toContain(value);
+    expect(record.wallets['2']).toEqual(expect.objectContaining({ id: 2, name: 'Ledger', type: 'Ledger' }));
+    expect(record.wallets['2']).not.toHaveProperty('keys');
+
+    const { geroStore, hydrateGeroStore } = await page();
+    await hydrateGeroStore();
+    expect(geroStore.wallets[2]).toMatchObject({ publicKey: 'xpub-hw', keys: HARDWARE.keys });
   });
 
   it('replaces a record an older release wrote with the secrets or the account key in it', async () => {
