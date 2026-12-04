@@ -17,6 +17,7 @@ import { HexBlob } from '@cardano-sdk/util';
 import { CARDANO_COIN_TYPE, CIP146_ACCOUNT, CIP1854_PURPOSE, DREP_ROLE, ROLE } from '@/shared/gerovault';
 import type { VaultVkeyWitness } from '@/modules/gerovault/contracts';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultKeyHardware';
 import { WalletType, type Wallet } from '@/models/types';
 import { spendError } from './errors';
 
@@ -25,8 +26,8 @@ const TX_ID = /^[0-9a-f]{64}$/;
 
 /**
  * - `software`: a recovery-phrase wallet with a spending password: signs here.
- * - `ledger`: a Ledger: signs on the device, in multisig mode (GV-106).
- * - `hardware`: Trezor or Keystone: vault signing on those devices comes later.
+ * - `ledger`: a Ledger listed in `vaultKeyHardware.ts`: signs on the device, in multisig mode (GV-106).
+ * - `hardware`: another hardware wallet, or a Ledger not listed: vault signing on it comes later.
  * - `passkey`: a PassKey (PRF) wallet: signs here too, with the root key bytes its PassKey opened in the page.
  * - `none`: Google and watch wallets, and no wallet.
  */
@@ -36,7 +37,7 @@ export type SignerWallet = Pick<Wallet, 'type' | 'encryptionMethod' | 'prfEncryp
 
 export function signerSupport(wallet: SignerWallet | null | undefined): VaultSignerSupport {
   if (!wallet) return 'none';
-  if (wallet.type === WalletType.Ledger) return 'ledger';
+  if (wallet.type === WalletType.Ledger) return isVaultKeyHardware(wallet.type) ? 'ledger' : 'hardware';
   if (wallet.type === WalletType.Trezor || wallet.type === WalletType.Keystone) return 'hardware';
   if (wallet.type !== WalletType.Normal) return 'none';
   if (wallet.encryptionMethod === 'prf' || (!!wallet.prfEncryptedPrivateKey && !!wallet.webAuthnCredentialId)) return 'passkey';
