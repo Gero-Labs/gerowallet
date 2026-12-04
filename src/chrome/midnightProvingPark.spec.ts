@@ -1,13 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { DappProvingTarget } from '@/chains/midnight/midnightProvingTarget';
-import { DAPP_PROVING_PARK_MS, ProvingPark, ProvingParkCancelled } from './midnightProvingPark';
+import { DAPP_PROVING_PARK_MS, ProvingPark, ProvingParkCancelled, ProvingParkRevoked } from './midnightProvingPark';
 import type { ParkAnswer, ParkDeps, ProvingParkPayload } from './midnightProvingPark';
 
 const target: DappProvingTarget = { url: 'http://localhost:6300', source: 'default' };
 class Down extends Error {}
 
-function harness(opts: { preflight?: boolean[]; answers?: ParkAnswer[] } = {}) {
+function harness(opts: { preflight?: boolean[]; answers?: ParkAnswer[]; allowed?: () => boolean } = {}) {
   const preflights = [...(opts.preflight ?? [])];
   const preflighted: DappProvingTarget[] = [];
   const answers = [...(opts.answers ?? [])];
@@ -22,6 +22,7 @@ function harness(opts: { preflight?: boolean[]; answers?: ParkAnswer[] } = {}) {
       return new Promise<ParkAnswer>((resolve) => { pendingResolvers.push(resolve); });
     },
     isUnreachable: (e) => e instanceof Down,
+    allowed: opts.allowed ?? (() => true),
     now: () => clock,
   };
   return { deps, prompts, preflighted, pendingResolvers, advance: (ms: number) => { clock += ms; }, park: new ProvingPark(deps) };
@@ -119,6 +120,47 @@ describe('ProvingPark.run', () => {
 
     h.pendingResolvers[1]('retry');
     await expect(theirs).resolves.toBe('y');
+  });
+
+  it('never prompts for a site that already lost access: a later failure is revoked, not parked', async () => {
+    let access = false;
+    const h = harness({ preflight: [false], allowed: () => access });
+    const op = vi.fn(async () => 'x');
+    const err = await h.park.run(ctx(), op).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProvingParkRevoked);
+    expect(err).not.toBeInstanceOf(ProvingParkCancelled);
+    expect(h.prompts).toEqual([]);
+    // A browser job of the revoked site that fails later does not open a prompt either.
+    access = false;
+    const browser = { url: '', source: 'browser' as const, shieldedHosted: false };
+    const failing = h.park.run({ origin: 'https://dapp.example', tabId: 1, resolveTarget: async () => browser }, async () => { throw new Down('In-browser proving stopped: released'); });
+    await expect(failing).rejects.toBeInstanceOf(ProvingParkRevoked);
+    expect(h.prompts).toEqual([]);
+  });
+
+  it('a retry answered after the site lost access is not attempted', async () => {
+    let access = true;
+    const h = harness({ preflight: [false] });
+    h.deps.allowed = () => access;
+    const op = vi.fn(async () => 'x');
+    const run = h.park.run(ctx(), op);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.prompts).toHaveLength(1);
+    access = false;
+    h.pendingResolvers[0]('retry');
+    await expect(run).rejects.toBeInstanceOf(ProvingParkRevoked);
+    expect(op).not.toHaveBeenCalled();
+  });
+
+  it('a prompt cancelled because the site lost access ends revoked, not cancelled', async () => {
+    let access = true;
+    const h = harness({ preflight: [false] });
+    h.deps.allowed = () => access;
+    const run = h.park.run(ctx(), async () => 'x');
+    await new Promise((r) => setTimeout(r, 0));
+    access = false;
+    h.park.cancelOrigin('https://dapp.example');
+    await expect(run).rejects.toBeInstanceOf(ProvingParkRevoked);
   });
 
   it('treats a rejected prompt (panel error) as cancel', async () => {

@@ -35,7 +35,7 @@ import { APIError, BITCOIN_METHOD, CIP113_SIGN_REFUSAL_MESSAGE, DataSignError, M
 import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { ownExtension } from '@/chrome/senderTrust';
-import { admitPanelPort, attachPanelPort } from '@/chrome/dappPanelSettlement';
+import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
@@ -181,7 +181,7 @@ import { MidnightStationError } from '@/chains/midnight/midnightStationConfig';
 import {
   ensureStationVouchers, midnightStationStatus, redeemSealedWithStation, rememberSealedForStation,
 } from '@/chrome/midnightStation';
-import { isNewTopDocument, ParkedConnects, takeParkedRequests } from '@/chrome/midnightParkedPrompts';
+import { isNewTopDocument, ParkedConnects, takeParkedRequests, takeParkedSiteRequests } from '@/chrome/midnightParkedPrompts';
 import {
   SolanaDappErrorCode,
   bytesFromWire,
@@ -8674,6 +8674,25 @@ function releaseMidnightProvingOrigin(origin: string): void {
   dropDappJobsForOrigin(origin);
   void deleteDappJobsForOrigin(origin).catch(() => undefined);
   midnightProvingPark?.cancelOrigin(origin);
+  // The side panel's "proof server needed" prompt and its badge count go too.
+  const withdrawn = takeParkedSiteRequests(pendingDAppRequests, 'midnight_provingServer', origin);
+  if (withdrawn.length === 0) return;
+  const answer = JSON.stringify(midnightApiError(MidnightErrorCode.Disconnected, midnightDappProving.DAPP_PROVING_NOT_CONNECTED));
+  withdrawn.forEach(({ entry }) => entry.resolve({ error: answer }));
+  syncDappRequestBadge();
+  for (const tabId of new Set(withdrawn.map(({ entry }) => entry.tabId))) {
+    try {
+      // The panel drops any prompt the worker no longer holds.
+      miniGeroPorts.get(tabId)?.postMessage({ type: 'dapp-live', requestIds: panelLiveRequestIds(pendingDAppRequests, tabId) });
+    } catch {
+      // Port gone: a reconnecting panel gets the live list then.
+    }
+  }
+}
+
+/** The proving gate's question, asked again whenever access may have changed: a connected site of an unlocked wallet. */
+function midnightProvingAllowed(origin: string): boolean {
+  return !walletStore.isLocked && WalletStore.isWhitelisted(origin);
 }
 
 // Every way a site loses access passes through the background's walletStore:
@@ -8688,7 +8707,7 @@ watchMidnightProvingAccess(walletStore, {
     ...(midnightProvingUploads?.origins() ?? []),
     ...(midnightProvingPark?.origins() ?? []),
   ],
-  allowed: (origin) => !walletStore.isLocked && WalletStore.isWhitelisted(origin),
+  allowed: midnightProvingAllowed,
   release: releaseMidnightProvingOrigin,
 });
 
@@ -8715,7 +8734,7 @@ function requireMidnightProvingOrigin(
   const origin = request.origin;
   if (!origin || !WalletStore.isWhitelisted(origin)) {
     if (origin) releaseMidnightProvingOrigin(origin);
-    return refuse('Not connected. Call connect() first');
+    return refuse(midnightDappProving.DAPP_PROVING_NOT_CONNECTED);
   }
   const wallet = requireMidnightWallet();
   if (!wallet) return refuse('No Midnight wallet connected');
@@ -8799,6 +8818,8 @@ async function loadMidnightProvingPark() {
         .then((): 'retry' => 'retry', (): 'cancel' => 'cancel'),
       // A browser prover that timed out or stopped parks like a server that did not answer.
       isUnreachable: (error) => midnightDappProving.isParkableDappProvingError(error, isProverNetworkError),
+      // A site that lost access is never prompted again, whatever fails after the release.
+      allowed: midnightProvingAllowed,
       now: Date.now,
     });
   }
@@ -8814,7 +8835,6 @@ async function handleMidnightDappProving(
   const gate = requireMidnightProvingOrigin(request, sendResponse);
   if (!gate) return;
   const { wallet, origin } = gate;
-  let errorCode: (error: unknown) => string = () => MidnightErrorCode.InternalError;
   try {
     const [{ mod, store }, { makeLocalProvingProvider }, { midnightStore, midnightActions }, park] = await Promise.all([
       loadMidnightDappProving(),
@@ -8822,7 +8842,6 @@ async function handleMidnightDappProving(
       import('@/stores/midnightStore'),
       loadMidnightProvingPark(),
     ]);
-    errorCode = mod.dappProvingErrorCode;
     // The site-activity card (mini-Gero) follows each /prove; /check is fast
     // and not worth a step of its own.
     const proving = op === 'runDappProvingProve';
@@ -8855,15 +8874,20 @@ async function handleMidnightDappProving(
       sendResponse({ id: request.id, data: reply, target: TARGET, sender: SENDER.extension });
     } catch (error) {
       if (proving) {
+        // A site that lost access meanwhile is no proof-server failure.
+        const failure = midnightDappProving.dappProvingFailure(error, midnightProvingAllowed(origin));
         midnightActions.recordSiteActivity(origin, {
           type: 'prove-failed',
-          reason: mod.dappProvingFailureReason(error),
+          reason: failure.activity,
         });
       }
       throw error;
     }
   } catch (error) {
-    sendResponse({ id: request.id, error: midnightApiError(errorCode(error), getErrorMessage(error)), target: TARGET, sender: SENDER.extension });
+    // The gate's question again: a site that lost access while its proof was queued, parked or
+    // running gets the gate's own Disconnected answer, not a proof-server hint.
+    const failure = midnightDappProving.dappProvingFailure(error, midnightProvingAllowed(origin));
+    sendResponse({ id: request.id, error: midnightApiError(failure.code, failure.message ?? getErrorMessage(error)), target: TARGET, sender: SENDER.extension });
   }
 }
 

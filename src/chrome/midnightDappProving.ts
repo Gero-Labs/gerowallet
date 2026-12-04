@@ -37,7 +37,7 @@ import {
 import type { DappProvingTarget, ProofServerPreference } from '@/chains/midnight/midnightProvingTarget';
 import type { SiteFailureReason } from '@/chains/midnight/midnightSiteActivity';
 import { MidnightErrorCode } from '@/chrome/config';
-import type { ProvingPark } from '@/chrome/midnightProvingPark';
+import { ProvingParkRevoked, type ProvingPark } from '@/chrome/midnightProvingPark';
 import { PROVING_UPLOAD_PARTS, decodeBase64, encodeBase64 } from '@/chrome/midnightProvingWire';
 import type {
   ProvingCheckReply,
@@ -75,6 +75,22 @@ export class DappProvingFailedError extends Error {
     this.name = 'DappProvingFailedError';
     this.siteDisconnected = options.siteDisconnected === true;
   }
+}
+
+/** The proving gate's refusal text for a site that is not (or no longer) connected. */
+export const DAPP_PROVING_NOT_CONNECTED = 'Not connected. Call connect() first';
+
+/**
+ * How a failed `/check` or `/prove` is answered. `allowed` is the proving
+ * gate's question asked again after the failure: a site that lost access
+ * meanwhile (its job dropped, its prompt cancelled, its proof failing for
+ * any reason) gets the gate's own `Disconnected` answer and no proof-server
+ * hint, and the site-activity card records no proof-server failure.
+ * `message` is set only then; otherwise the caller sends the error's own.
+ */
+export function dappProvingFailure(error: unknown, allowed: boolean): { code: string; activity: SiteFailureReason; message?: string } {
+  if (!allowed) return { code: MidnightErrorCode.Disconnected, activity: 'other', message: DAPP_PROVING_NOT_CONNECTED };
+  return { code: dappProvingErrorCode(error), activity: dappProvingFailureReason(error) };
 }
 
 /** What the site-activity card says a failed `/prove` stopped on. */
@@ -556,7 +572,8 @@ async function withProvingTarget<T>(
     if (error instanceof ProvingUploadError || error instanceof DappProvingUnavailableError) throw error;
     const detail = error instanceof Error ? error.message : String(error);
     debugLog(`🌙 connector ${op}: failed (${Date.now() - startedAt}ms)`, { origin: ctx.origin, keyLocation, detail });
-    const siteDisconnected = error instanceof DappBrowserProvingError && error.kind === 'disconnected';
+    const siteDisconnected = error instanceof ProvingParkRevoked
+      || (error instanceof DappBrowserProvingError && error.kind === 'disconnected');
     throw new DappProvingFailedError(target ? describeDappProvingFailure(target, detail) : detail, { siteDisconnected });
   }
 }

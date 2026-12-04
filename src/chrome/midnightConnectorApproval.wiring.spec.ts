@@ -269,8 +269,8 @@ describe('DApp proofs can use the browser prover', () => {
   });
 
   it('a browser failure is reported to site activity as a proof failure', () => {
-    // dappProvingFailureReason: 'proof-server' for a proving failure, 'other' for a dropped site's job (midnightDappProving.spec.ts).
-    expect(fn('handleMidnightDappProving')).toContain('reason: mod.dappProvingFailureReason(error),');
+    // dappProvingFailure: 'proof-server' for a proving failure, 'other' for a site that lost access (midnightDappProving.spec.ts).
+    expect(fn('handleMidnightDappProving')).toContain('reason: failure.activity,');
   });
 
   it('the panel prompt for a browser failure names the failure, never an empty URL', () => {

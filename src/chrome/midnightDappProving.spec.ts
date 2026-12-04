@@ -19,7 +19,9 @@ import {
   ProvingUploadStore,
   assertDappProvingAvailable,
   DAPP_PROVING_HEALTH_CACHE_MS,
+  DAPP_PROVING_NOT_CONNECTED,
   dappProvingErrorCode,
+  dappProvingFailure,
   dappProvingFailureReason,
   isParkableDappProvingError,
   preflightDappProving,
@@ -400,7 +402,7 @@ describe('runDappProvingProve with a proving park', () => {
       },
     });
     const prompts: number[] = [];
-    deps.park = new ProvingPark({
+    deps.park = new ProvingPark({ allowed: () => true,
       preflight: async () => true,
       prompt: async (_c, payload) => { prompts.push(payload.attempt); return 'retry'; },
       isUnreachable: (e) => e instanceof Error && e.message === 'down',
@@ -421,7 +423,7 @@ describe('runDappProvingProve with a proving park', () => {
     const { deps } = fakeDeps({
       prove: async (preimage) => { seen.push(preimage); throw new Error('network error contacting proof server /prove'); },
     });
-    deps.park = new ProvingPark({
+    deps.park = new ProvingPark({ allowed: () => true,
       preflight: async () => true,
       prompt: async () => 'cancel',
       isUnreachable: () => true,
@@ -443,7 +445,7 @@ describe('runDappProvingProve with a proving park', () => {
     uploadPart(store, ORIGIN, 'u1', 'preimage', bytes('pre'));
     const { deps } = fakeDeps({ prove: async () => { throw new Error('down'); } });
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
-    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
 
     await expect(runDappProvingProve(store, deps, ctx, { uploadId: 'u1', keyLocation: 'midnight/x' })).rejects.toBeInstanceOf(DappProvingFailedError);
     expect(prompt).not.toHaveBeenCalled();
@@ -500,7 +502,7 @@ describe('runDappProvingProve consent on a parked retry', () => {
     const { deps, built } = fakeDeps({ prove: async () => { throw new Error('network error contacting proof server /prove'); } });
     // The request starts on the local server with a zkPaaS grant on record.
     const live = { ...ctx, provingConsent: ZKPAAS_CONSENT as unknown, tabId: 5 };
-    deps.park = new ProvingPark({
+    deps.park = new ProvingPark({ allowed: () => true,
       preflight: async () => true,
       // While the prompt is up the user revokes the grant and switches to zkPaaS.
       prompt: async () => {
@@ -529,7 +531,7 @@ describe('runDappProvingProve park gating (canPrompt)', () => {
     const { deps } = fakeDeps({ prove: async () => { throw new Error('network error contacting proof server /prove'); } });
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
     const preflight = vi.fn(async () => false);
-    deps.park = new ProvingPark({ preflight, prompt, isUnreachable: () => true, now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight, prompt, isUnreachable: () => true, now: Date.now });
     const canPrompt = vi.fn(() => false);
     deps.canPrompt = canPrompt;
 
@@ -555,7 +557,7 @@ describe('runDappProvingProve park gating (canPrompt)', () => {
       },
     });
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
-    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
     deps.canPrompt = () => true;
 
     const reply = await runDappProvingProve(store, deps, { ...ctx, tabId: 5 }, { uploadId: 'u1', keyLocation: 'midnight/x' });
@@ -773,7 +775,7 @@ describe('runDappProvingProve with the browser prover', () => {
     deps.browser = browser;
     deps.checkHealth = vi.fn(async () => false);
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
-    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
 
     const err = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' }).catch((e: unknown) => e);
 
@@ -798,7 +800,7 @@ describe('runDappProvingProve with the browser prover', () => {
     deps.browser = browser;
     deps.checkHealth = vi.fn(async () => false);
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
-    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
 
     const err = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' }).catch((e: unknown) => e);
 
@@ -812,6 +814,27 @@ describe('runDappProvingProve with the browser prover', () => {
     expect(dappProvingFailureReason(err)).toBe('other');
   });
 
+  it('a crashed job of a site that lost access is not parked and fails as disconnected', async () => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps } = fakeDeps();
+    const { browser } = fakeBrowser({ prove: async () => { throw new DappBrowserProvingError('crashed', 'In-browser proving stopped: missing job'); } });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
+    deps.park = new ProvingPark({
+      allowed: () => false, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now,
+    });
+
+    const err = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' }).catch((e: unknown) => e);
+
+    expect(prompt).not.toHaveBeenCalled();
+    expect(err).toBeInstanceOf(DappProvingFailedError);
+    expect((err as DappProvingFailedError).siteDisconnected).toBe(true);
+    expect(dappProvingFailureReason(err)).toBe('other');
+  });
+
   it.each(['timeout', 'crashed'] as const)('a %s parks, and the retry resolves the target again from the new preference', async (kind) => {
     const { ProvingPark } = await import('./midnightProvingPark');
     const store = new ProvingUploadStore();
@@ -822,7 +845,7 @@ describe('runDappProvingProve with the browser prover', () => {
     deps.checkHealth = vi.fn(async () => false);
     const live = { ...bctx, proofServer: remotePrefB, tabId: 5 };
     const prompts: Array<{ source: string; url: string }> = [];
-    deps.park = new ProvingPark({
+    deps.park = new ProvingPark({ allowed: () => true,
       preflight: async () => true,
       // The user switches to a local proof server while the prompt is up.
       prompt: async (_c, payload) => { prompts.push({ source: payload.source, url: payload.url }); live.proofServer = bLocalPref; return 'retry'; },
@@ -857,7 +880,7 @@ describe('runDappProvingProve with the browser prover', () => {
     deps.browser = browser;
     deps.checkHealth = vi.fn(async () => false);
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
-    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
 
     const reply = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' });
 
@@ -882,7 +905,7 @@ describe('runDappProvingProve with the browser prover', () => {
     const answers = [false, true];
     deps.browser = browser;
     deps.checkHealth = vi.fn(async () => answers.shift() ?? true);
-    deps.park = new ProvingPark({
+    deps.park = new ProvingPark({ allowed: () => true,
       preflight: async () => true,
       prompt: async () => 'retry',
       isUnreachable: (e) => isParkableDappProvingError(e, () => false),
@@ -974,5 +997,21 @@ describe('dappProvingFailureReason', () => {
     expect(dappProvingFailureReason(new DappProvingFailedError('x', { siteDisconnected: true }))).toBe('other');
     expect(dappProvingFailureReason(new ProvingUploadError('x'))).toBe('other');
     expect(dappProvingFailureReason(new Error('x'))).toBe('other');
+  });
+});
+
+describe('dappProvingFailure', () => {
+  it('a site that still has access gets the failure as before', () => {
+    expect(dappProvingFailure(new DappProvingFailedError('x'), true)).toEqual({ code: MidnightErrorCode.InternalError, activity: 'proof-server' });
+    expect(dappProvingFailure(new ProvingUploadError('x'), true)).toEqual({ code: MidnightErrorCode.InvalidRequest, activity: 'other' });
+  });
+
+  it('a site that lost access gets the gate\'s Disconnected answer, whatever failed, and no proof-server failure', () => {
+    for (const error of [new DappProvingFailedError('x'), new DappProvingFailedError('x', { siteDisconnected: true }), new Error('boom')]) {
+      expect(dappProvingFailure(error, false)).toEqual({
+        code: MidnightErrorCode.Disconnected, activity: 'other', message: DAPP_PROVING_NOT_CONNECTED,
+      });
+    }
+    expect(DAPP_PROVING_NOT_CONNECTED).toBe('Not connected. Call connect() first');
   });
 });

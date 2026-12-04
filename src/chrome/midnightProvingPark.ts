@@ -44,7 +44,22 @@ export interface ParkDeps {
   preflight(target: DappProvingTarget): Promise<boolean>;
   prompt(ctx: ProvingParkContext, payload: ProvingParkPayload): Promise<ParkAnswer>;
   isUnreachable(error: unknown): boolean;
+  /**
+   * Whether the site still has access (the proving gate's own question). A
+   * site that lost it is never prompted again and never retried: a job of it
+   * still running, or one whose staged row the release deleted, may fail after
+   * `cancelOrigin` and would otherwise open a new prompt.
+   */
+  allowed(origin: string): boolean;
   now(): number;
+}
+
+/** The site lost access (disconnected, wallet locked or switched) while its proof was failing or waiting. */
+export class ProvingParkRevoked extends Error {
+  constructor() {
+    super('the site disconnected');
+    this.name = 'ProvingParkRevoked';
+  }
 }
 
 /** The user cancelled, the wait expired, or the tab closed. `message` is the last failure detail. */
@@ -86,7 +101,11 @@ export class ProvingPark {
       attempt += 1;
       firstFailureAt ??= this.deps.now();
       if (this.deps.now() - firstFailureAt > DAPP_PROVING_PARK_MS) throw new ProvingParkCancelled(detail);
+      // OX Agent: [javascript-authorization-security] A site that lost access is never prompted for nor retried
+      if (!this.deps.allowed(ctx.origin)) throw new ProvingParkRevoked();
       const answer = await this.ask(ctx, { website: ctx.origin, url: target.url, source: target.source, detail, attempt });
+      // Checked again after the answer: access may have gone while the prompt was up (cancelOrigin answers cancel).
+      if (!this.deps.allowed(ctx.origin)) throw new ProvingParkRevoked();
       if (answer === 'cancel') throw new ProvingParkCancelled(detail);
     }
   }
