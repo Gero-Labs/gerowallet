@@ -2,8 +2,8 @@
  * The worker's side of a vault key held on a Ledger (GV-105) or a Keystone (GV-108): the pages that
  * can reach the device.
  *
- * A Ledger is reached over WebUSB or Bluetooth, and a Keystone through QR codes and the camera,
- * which only a page has. A vault page that unlocks a
+ * A Ledger is reached over WebUSB (the vault key steps use USB only), and a Keystone through QR
+ * codes and the camera, which only a page has. A vault page that unlocks a
  * Ledger wallet's vault key opens a port (`LEDGER_ATTEST_PORT`); the worker names it with an id of
  * its own choosing and the page sends that id with its request. When the invitation service then
  * needs an attestation, the key material asks that port to have the device sign the digest, and

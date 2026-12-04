@@ -7,10 +7,12 @@ import { HexBlob } from '@cardano-sdk/util';
 import { WalletType } from '@/models/types';
 import { signWithRootKey, signerSupport, signsVaultHere } from './signer';
 import { testOwner, type TestOwner } from './__fixtures__/testVault';
-import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
 
-vi.mock('@/modules/gerovault/vaultHardware', async original =>
-  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 
 const TX_ID = '5a'.repeat(32);
 const softwareWallet = { type: WalletType.Normal, encryptionMethod: 'password' as const, encryptedPrivateKey: 'sealed' };
@@ -66,15 +68,23 @@ describe('vault signer', () => {
     // GV-106 and GV-108: a Ledger and a Keystone sign on the device; Trezor not yet.
     expect(signerSupport({ type: WalletType.Ledger })).toBe('ledger');
     expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
-    // The Keystone signs on the device once listed (VAULT_KEY_HARDWARE_WALLET_TYPES); until then, later.
+    // The Keystone signs on the device once listed (vaultHardware.ts); until then, later.
     expect(signerSupport({ type: WalletType.Keystone })).toBe('hardware');
-    vaultHardwareList.types = [WalletType.Ledger, WalletType.Keystone, WalletType.Trezor];
-    expect(signerSupport({ type: WalletType.Keystone })).toBe('keystone');
-    // Trezor has no vault signing on this screen even when listed.
-    expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
-    vaultHardwareList.types = [];
-    expect(signerSupport({ type: WalletType.Ledger })).toBe('hardware');
-    vaultHardwareList.types = null;
+    hardware.allowed = ['Ledger', 'Keystone', 'Trezor'];
+    try {
+      expect(signerSupport({ type: WalletType.Keystone })).toBe('keystone');
+      // Trezor has no vault signing on this screen even when listed.
+      expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
+    } finally {
+      hardware.allowed = ['Ledger'];
+    }
+    // Off the reviewed list (vaultHardware.ts), a Ledger signs nothing for a vault either.
+    hardware.allowed = [];
+    try {
+      expect(signerSupport({ type: WalletType.Ledger })).toBe('hardware');
+    } finally {
+      hardware.allowed = ['Ledger'];
+    }
     expect(['software', 'passkey', 'ledger', 'keystone'].every(s => signsVaultHere(s as never))).toBe(true);
     expect(['hardware', 'none'].some(s => signsVaultHere(s as never))).toBe(false);
     expect(signerSupport({ type: WalletType.Normal, encryptionMethod: 'prf' })).toBe('passkey');

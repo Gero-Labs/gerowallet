@@ -91,14 +91,14 @@ export function walletRoleKeysSource(currentWallet: () => RoleKeysWallet | null 
       const wallet = currentWallet();
       if (!wallet || wallet.id !== walletId) throw new RoleKeysError('NOT_SUPPORTED', 'Not the logged-in wallet');
       let account: MultisigAccountPublicKey;
-      // A device not listed for vault keys holds none (`VAULT_KEY_HARDWARE_WALLET_TYPES`).
-      if ((isLedger(wallet) || isKeystone(wallet)) && !isVaultKeyHardware(wallet.type)) throw new RoleKeysError('NOT_SUPPORTED', 'This device does not hold vault keys yet');
       try {
         if (isLedger(wallet)) {
-          if (!deps.ledger) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
+          // Only a reviewed vault-key device (vaultHardware.ts): a recovered vault is a vault it can fund.
+          if (!deps.ledger || !isVaultKeyHardware(wallet.type)) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
           account = await deps.ledger(wallet);
         } else if (isKeystone(wallet)) {
-          if (!deps.keystone) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
+          // The same list: not before its device run (#1904).
+          if (!deps.keystone || !isVaultKeyHardware(wallet.type)) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
           account = await deps.keystone(wallet);
         } else {
           account = isPassKey(wallet) ? await deps.passKey(wallet) : await deps.request(walletId, spendingPassword);

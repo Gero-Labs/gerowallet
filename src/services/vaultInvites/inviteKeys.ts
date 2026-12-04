@@ -258,12 +258,14 @@ function asKeystoneFailure(error: unknown): unknown {
 
 /**
  * A device wallet's vault key at `index`: a Ledger (GV-105) or a Keystone (GV-108). The keys come
- * from the account public key the page exported, accepted only next to the wallet's own CIP-1852
- * account #0 key from the same device answer, so another device's keys are refused
- * (`*_WRONG_DEVICE`). Each `attest` asks the device through the page's port and keeps only an
- * attestation that verifies against this participant's credential: anything else is discarded and
- * nothing is sent. A Ledger answers CIP-8 (method 0), a Keystone an expired transaction (method 1);
- * each device's answer is taken only in its own form.
+ * from the account public key the page exported. The page checked that device answer
+ * (`assertOwnLedger`, `assertOwnKeystone`: its CIP-1852 account #0 key is the wallet's own). Here
+ * the two keys arrive in one message from the page, so the check below is one of shape and
+ * consistency only (`*_WRONG_DEVICE`), not proof that they came from one device: the account #0 key
+ * is public. The proof is the attestation: each `attest` asks the device through the page's port
+ * and keeps only an attestation that verifies against this participant's credential, derived from
+ * the 1854' key. Anything else is discarded and nothing is sent. A Ledger answers CIP-8 (method 0),
+ * a Keystone an expired transaction (method 1); each device's answer is taken only in its own form.
  */
 export async function openLedgerVaultKey(
   wallet: Wallet,
