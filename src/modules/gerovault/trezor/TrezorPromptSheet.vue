@@ -28,6 +28,7 @@
           </dd>
         </dl>
         <p v-if="prompt.sign.withdrawals.length" class="t-caption trezor-prompt__muted" data-test="trezor-prompt-details">{{ $t('gerovault.trezor.sign.details') }}</p>
+        <p v-if="prompt.sign.more" class="t-caption trezor-prompt__muted" data-test="trezor-prompt-more">{{ $t('gerovault.trezor.sign.more') }}</p>
         <p v-if="prompt.sign.validFrom" class="t-caption trezor-prompt__muted" data-test="trezor-prompt-valid-from">{{ $t('gerovault.trezor.sign.validFrom') }}</p>
       </template>
       <p v-else class="t-body-sm trezor-prompt__muted">{{ $t('gerovault.trezor.export.body') }}</p>

@@ -58,6 +58,8 @@ export function trezorFirmwareMeetsVaultMinimum(version: Partial<TrezorFirmwareV
  * - `TREZOR_FIRMWARE_OUTDATED`: firmware older than `TREZOR_VAULT_MIN_FIRMWARE` (`details.required`).
  * - `TREZOR_WRONG_DEVICE`: the device's keys are not this wallet's.
  * - `TREZOR_BAD_SIGNATURE`: what came back does not verify; nothing was sent.
+ * - `TREZOR_REFUSED`: the device answered and refused the request (a firmware refusal, a wrong
+ *   PIN, a parameter Connect would not take); nothing was signed.
  * - `TREZOR_GOVERNANCE`: the transaction acts as the vault's DRep (a DRep certificate or a vote),
  *   which the firmware cannot sign; nothing was asked of the device.
  * - `TREZOR_UNSIGNABLE`: any other vault transaction the Trezor cannot sign (`isTrezorSignable`); nothing was asked of it.
@@ -73,6 +75,7 @@ export type TrezorVaultErrorCode =
   | 'TREZOR_FIRMWARE_OUTDATED'
   | 'TREZOR_WRONG_DEVICE'
   | 'TREZOR_BAD_SIGNATURE'
+  | 'TREZOR_REFUSED'
   | 'TREZOR_GOVERNANCE'
   | 'TREZOR_UNSIGNABLE'
   | 'TREZOR_UNSIGNABLE_BUILD'
@@ -87,6 +90,7 @@ export const TREZOR_VAULT_ERROR_CODES: readonly TrezorVaultErrorCode[] = Object.
   'TREZOR_FIRMWARE_OUTDATED',
   'TREZOR_WRONG_DEVICE',
   'TREZOR_BAD_SIGNATURE',
+  'TREZOR_REFUSED',
   'TREZOR_GOVERNANCE',
   'TREZOR_UNSIGNABLE',
   'TREZOR_UNSIGNABLE_BUILD',
@@ -109,16 +113,30 @@ export class TrezorVaultError extends Error {
 export const outdatedFirmware = (): TrezorVaultError => new TrezorVaultError('TREZOR_FIRMWARE_OUTDATED', { required: TREZOR_VAULT_MIN_FIRMWARE_LABEL });
 
 /**
- * Connect's failure codes that mean the owner said no: on the device (`Failure_ActionCancelled`),
- * in Trezor Suite (`Method_Cancel`), or by closing Suite's window (`Method_Interrupted`).
+ * Connect's failure codes that mean the owner said no: on the device (`Failure_ActionCancelled`,
+ * a cancelled PIN prompt `Failure_PinCancelled`), in Trezor Suite (`Method_Cancel`), or by closing
+ * Suite's window (`Method_Interrupted`).
  */
-const REJECTED = new Set(['Failure_ActionCancelled', 'Method_Cancel', 'Method_Interrupted', 'Method_PermissionsNotGranted']);
+const REJECTED = new Set(['Failure_ActionCancelled', 'Failure_PinCancelled', 'Method_Cancel', 'Method_Interrupted', 'Method_PermissionsNotGranted']);
+
+/** The session's passphrase is not the wallet's (Connect's `Device_InvalidState`): another wallet on the same device. */
+const WRONG_WALLET = new Set(['Device_InvalidState']);
+
+/**
+ * The device or Connect answered and refused: any firmware `Failure_*` other than a cancel (a
+ * request the firmware will not sign, a wrong PIN), a parameter Connect would not take, or a
+ * firmware exception. The device was reached, so "could not reach" would mislead.
+ */
+const REFUSED_CODES = new Set(['Method_InvalidParameter', 'Method_NotAllowed', 'Device_FwException']);
 
 /** Any failure of a Trezor call as a `TrezorVaultError`. A Connect answer carries `{ code }`. */
 export function trezorVaultFailure(error: unknown): TrezorVaultError {
   if (error instanceof TrezorVaultError) return error;
   const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' && REJECTED.has(code)) return new TrezorVaultError('TREZOR_REJECTED');
+  if (typeof code !== 'string') return new TrezorVaultError('TREZOR_UNREACHABLE');
+  if (REJECTED.has(code)) return new TrezorVaultError('TREZOR_REJECTED');
+  if (WRONG_WALLET.has(code)) return new TrezorVaultError('TREZOR_WRONG_DEVICE');
+  if (code.startsWith('Failure_') || REFUSED_CODES.has(code)) return new TrezorVaultError('TREZOR_REFUSED');
   return new TrezorVaultError('TREZOR_UNREACHABLE');
 }
 

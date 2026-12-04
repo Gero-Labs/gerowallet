@@ -6,7 +6,10 @@ import type { UnsignedTxBundle, VaultWitnessFile } from '@/modules/gerovault/con
 
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: null } }));
+const deviceSigner = vi.hoisted(() => vi.fn());
+vi.mock('@/modules/gerovault/trezor/trezorVaultSign', () => ({ signVaultBundleOnTrezor: deviceSigner }));
 
+import { walletStore } from '@/stores/walletStore';
 import { requestVaultWitnessFile } from './signClient';
 
 const bundle = { txId: 'ab'.repeat(32) } as UnsignedTxBundle;
@@ -20,6 +23,18 @@ describe('requestVaultWitnessFile', () => {
     expect(await requestVaultWitnessFile(input, send, ledger)).toBe(file);
     expect(ledger).toHaveBeenCalledWith({ walletId: 4, vaultId: input.vaultId, bundle });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('never sends an unlisted Trezor to its device signer: the worker answers, and refuses it (GV-107)', async () => {
+    (walletStore as { loggedWallet: unknown }).loggedWallet = { id: 4, type: 'Trezor' };
+    try {
+      const send = vi.fn(async () => ({ data: { success: false, error: 'not-supported' } }));
+      await expect(requestVaultWitnessFile(input, send)).rejects.toMatchObject({ code: 'UNSUPPORTED_WALLET' });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(deviceSigner).not.toHaveBeenCalled();
+    } finally {
+      (walletStore as { loggedWallet: unknown }).loggedWallet = null;
+    }
   });
 
   it('asks the worker for any other wallet', async () => {

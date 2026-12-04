@@ -22,6 +22,12 @@ import { buildVaultSpend } from './buildSpend';
 import { createUnsignedBundle } from './bundle';
 import { spendContextOf } from './vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+vaultHardwareList.types = ['Ledger', 'Trezor'];
 
 const files = vi.hoisted(() => ({ saved: [] as { name: string; text: string }[] }));
 vi.mock('./files', async (original) => ({

@@ -17,7 +17,7 @@ const SIGN: DevicePreview = {
   certificates: [{ kind: 'stakeDeregister', deposit: '2' }],
   withdrawals: [{ account: 'stake_test1vault', ada: '3' }],
   votes: [],
-  more: false,
+  more: true,
   paths: [[H + 1854, H + 1815, H, 0, 3], [H + 1854, H + 1815, H, 2, 3]],
   validFrom: true,
 };
@@ -48,7 +48,7 @@ describe('the Trezor sheet', () => {
     expect(w.text()).toContain('gerovault.trezor.minVersion');
   });
 
-  it('lists a vault transaction as the device shows it, with each key path, the details note and the validity date', () => {
+  it('lists a vault transaction as the device shows it, with each key path and the notes for what it lists apart', () => {
     trezorPrompt.current = { step: 'sign', sign: SIGN };
     const w = render();
     expect(byTest(w, 'ledger-prompt-change').exists()).toBe(true);
@@ -58,6 +58,8 @@ describe('the Trezor sheet', () => {
     expect(byTest(w, 'trezor-prompt-paths').text()).toContain("m/1854'/1815'/0'/2/3");
     expect(byTest(w, 'trezor-prompt-details').text()).toBe('gerovault.trezor.sign.details');
     expect(byTest(w, 'trezor-prompt-valid-from').text()).toBe('gerovault.trezor.sign.validFrom');
+    // A required signer or a metadata hash: the device shows it, the list above does not.
+    expect(byTest(w, 'trezor-prompt-more').text()).toBe('gerovault.trezor.sign.more');
   });
 
   it('asks to share the public keys otherwise, and is closed with no request', () => {

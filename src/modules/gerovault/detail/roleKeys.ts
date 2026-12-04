@@ -4,6 +4,7 @@
  */
 import { deriveRoleKeys, type MultisigAccountPublicKey, type RoleKeys } from '@/shared/gerovault';
 import { WalletType, type Wallet } from '@/models/types';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 
 /** Why the wallet's own role keys could not be read. */
 export type RoleKeysErrorCode = 'UNAVAILABLE' | 'WRONG_PASSWORD' | 'LOCKED' | 'NOT_SUPPORTED';
@@ -89,6 +90,8 @@ export function walletRoleKeysSource(currentWallet: () => RoleKeysWallet | null 
       if (!wallet || wallet.id !== walletId) throw new RoleKeysError('NOT_SUPPORTED', 'Not the logged-in wallet');
       let account: MultisigAccountPublicKey;
       try {
+        // A device not listed for vault keys holds none (`VAULT_KEY_HARDWARE_WALLET_TYPES`).
+        if ((isLedger(wallet) || isTrezor(wallet)) && !isVaultKeyHardware(wallet.type)) throw new RoleKeysError('NOT_SUPPORTED', 'This device does not hold vault keys yet');
         if (isLedger(wallet)) {
           if (!deps.ledger) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
           account = await deps.ledger(wallet);

@@ -59,9 +59,9 @@ describe('vault signer', () => {
 
   it('says which wallets sign here', () => {
     expect(signerSupport(softwareWallet)).toBe('software');
-    // GV-106 and GV-107: a Ledger and a Trezor sign on the device; Keystone not yet.
+    // GV-106: a Ledger signs on the device. A Trezor (GV-107) and a Keystone wait to be listed (`vaultHardware.ts`).
     expect(signerSupport({ type: WalletType.Ledger })).toBe('ledger');
-    expect(signerSupport({ type: WalletType.Trezor })).toBe('trezor');
+    expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
     expect(signerSupport({ type: WalletType.Keystone })).toBe('hardware');
     expect(['software', 'passkey', 'ledger', 'trezor'].every(s => signsVaultHere(s as never))).toBe(true);
     expect(['hardware', 'none'].some(s => signsVaultHere(s as never))).toBe(false);

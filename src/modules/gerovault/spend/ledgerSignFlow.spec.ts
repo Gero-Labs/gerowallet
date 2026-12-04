@@ -2,7 +2,7 @@
 // software signer, then one allowance for the checked transaction id, used up by one device call,
 // and only witnesses at the asked roles with the record's keys turn into a witness file. Keys are
 // generated here; the "device" signs with the owner's test root key.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
 import { Bip32PrivateKey, Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { DREP_ROLE, ROLE } from '@/shared/gerovault';
@@ -23,6 +23,12 @@ import { signWithRootKey } from './signer';
 import { spendContextOf } from './vaultSpendContext';
 import { verifyWitnessFile } from './witnesses';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRandom, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+vaultHardwareList.types = ['Ledger', 'Trezor'];
 
 const TIP = 80_000_000;
 const LEDGER = { id: 31, network: 'Preprod', type: WalletType.Ledger, accountIndex: 0 };

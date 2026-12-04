@@ -13,7 +13,9 @@
  * 3. The device: the firmware check, BEGIN (the worker uses the allowance up), then
  *    `cardanoSignTransaction` in multisig mode with the vault paths only. The device's transaction
  *    id must be the bundle's, and every witness's key must hash to the record's key of a role
- *    asked (Connect returns the public key, not the path); otherwise nothing is kept.
+ *    asked (Connect returns the public key, not the path); otherwise nothing is kept. When no
+ *    witness is the record's key at all, the device holds another wallet (another Trezor, or the
+ *    right one opened with another passphrase): `TREZOR_WRONG_DEVICE`, which names both.
  * 4. FINISH: the worker checks each witness against the vault record and makes the witness file.
  */
 import { Ed25519PublicKey, Ed25519PublicKeyHex, ready } from '@cardano-sdk/crypto';
@@ -116,15 +118,22 @@ export async function signVaultBundleOnTrezor(
       const result = await signVaultTransaction(device, request);
       if (result.hash !== plan.txId) throw new TrezorVaultError('TREZOR_HASH_MISMATCH');
       await ready();
-      const seen = new Set<TrezorWitnessRole>();
-      const kept = result.witnesses.map((witness) => {
+      const roleOf = (witness: { pubKey: string }): TrezorWitnessRole | undefined => {
         let hash: string;
         try {
           hash = Ed25519PublicKey.fromHex(Ed25519PublicKeyHex(witness.pubKey)).hash().hex();
         } catch {
-          throw new TrezorVaultError('TREZOR_WRONG_PATH');
+          return undefined;
         }
-        const role = plan.roles.find(r => plan.keyHashes[r] === hash);
+        return plan.roles.find(r => plan.keyHashes[r] === hash);
+      };
+      const roles = result.witnesses.map(roleOf);
+      // Not one of the record's keys: this device holds another wallet.
+      if (roles.length > 0 && roles.every(role => role === undefined)) throw new TrezorVaultError('TREZOR_WRONG_DEVICE');
+      const seen = new Set<TrezorWitnessRole>();
+      const kept = result.witnesses.map((witness, i) => {
+        const role = roles[i];
+        // An extra witness, or the same key twice: not what was asked.
         if (!role || seen.has(role)) throw new TrezorVaultError('TREZOR_WRONG_PATH');
         seen.add(role);
         return { role, vkey: witness.pubKey, signature: witness.signature };

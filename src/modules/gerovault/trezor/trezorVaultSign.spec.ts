@@ -21,6 +21,12 @@ import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRa
 import { fakeTrezor, type FakeTrezor } from './__fixtures__/fakeTrezor';
 import { trezorPrompt } from './trezorPrompt';
 import { signVaultBundleOnTrezor } from './trezorVaultSign';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+vaultHardwareList.types = ['Ledger', 'Trezor'];
 
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 
@@ -185,12 +191,30 @@ describe('a vault signature on a Trezor', () => {
     expect(w.calls).not.toContain(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH);
   });
 
-  it('discards a witness whose key does not hash to the record\'s (another Trezor)', async () => {
+  it('says another wallet is on the device when no witness is the record\'s key (another Trezor, another passphrase)', async () => {
     const bundle = await sendBundle();
     const w = worker();
     const stranger = await fakeTrezor(8);
-    expect(await codeOf(signVaultBundleOnTrezor({ walletId: WALLET.id, vaultId: record.vaultId, bundle }, { send: w.send, device: use => use(stranger) }))).toEqual({ code: 'TREZOR', detail: 'TREZOR_WRONG_PATH' });
+    expect(await codeOf(signVaultBundleOnTrezor({ walletId: WALLET.id, vaultId: record.vaultId, bundle }, { send: w.send, device: use => use(stranger) }))).toEqual({ code: 'TREZOR', detail: 'TREZOR_WRONG_DEVICE' });
     expect(w.calls).not.toContain(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH);
+  });
+
+  it('discards the same key twice, and a witness set without a key it asked for', async () => {
+    const send = await sendBundle();
+    const twice = worker();
+    device.extraWitness = [H + 1854, H + 1815, H, 0, 2];
+    expect(await codeOf(signVaultBundleOnTrezor({ walletId: WALLET.id, vaultId: record.vaultId, bundle: send }, { send: twice.send, device: twice.device }))).toEqual({ code: 'TREZOR', detail: 'TREZOR_WRONG_PATH' });
+    expect(twice.calls).not.toContain(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH);
+    device.extraWitness = null;
+
+    const stake = await stakeBundle({ kind: 'delegate', poolId: POOL });
+    const missing = worker();
+    const paymentOnly = { ...device, cardanoSignTransaction: async (request: Parameters<FakeTrezor['cardanoSignTransaction']>[0]) => {
+      const answer = await device.cardanoSignTransaction(request);
+      return answer.success ? { ...answer, payload: { ...answer.payload, witnesses: answer.payload.witnesses?.slice(0, 1) } } : answer;
+    } };
+    expect(await codeOf(signVaultBundleOnTrezor({ walletId: WALLET.id, vaultId: record.vaultId, bundle: stake }, { send: missing.send, device: use => use(paymentOnly) }))).toEqual({ code: 'TREZOR', detail: 'TREZOR_WRONG_PATH' });
+    expect(missing.calls).not.toContain(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH);
   });
 
   it('keeps nothing when the device computed another transaction', async () => {

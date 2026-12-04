@@ -18,6 +18,7 @@ import type * as Trezor from '@trezor/connect-webextension';
 import { ROLE } from '@/shared/gerovault';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
+import { debugLog } from '@/utils/debug';
 import type { LedgerSignedDigest } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import {
   TrezorVaultError,
@@ -49,11 +50,17 @@ export interface TrezorVaultDevice {
   cardanoSignTransaction(params: Trezor.CardanoSignTransaction): Promise<Answer<{ readonly hash?: string; readonly witnesses?: readonly TrezorTxWitness[] }>>;
 }
 
-/** A Connect answer's payload, or the call's failure as a `TrezorVaultError`. */
+/**
+ * A Connect answer's payload, or the call's failure as a `TrezorVaultError`. Connect's own code goes
+ * to the debug log, so a support report can name the cause; never its free-text message (which the
+ * device or Suite writes) and never the request.
+ */
 function payloadOf<T>(answer: Answer<T> | null | undefined): T {
   if (!answer) throw new TrezorVaultError('TREZOR_UNREACHABLE');
   if (answer.success === true) return answer.payload;
-  throw trezorVaultFailure({ code: answer.error?.code });
+  const failure = trezorVaultFailure({ code: answer.error?.code });
+  debugLog(`GeroVault Trezor: Connect failed with ${answer.error?.code ?? 'no code'} -> ${failure.code}`);
+  throw failure;
 }
 
 /** Connect's own derivation type, as the wallet was paired with (`trezor.ts`). */

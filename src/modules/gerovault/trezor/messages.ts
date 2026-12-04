@@ -16,6 +16,7 @@ export const TREZOR_VAULT_ERROR_KEYS: Readonly<Record<TrezorVaultErrorCode, stri
   TREZOR_FIRMWARE_OUTDATED: 'gerovault.trezor.error.firmwareOutdated',
   TREZOR_WRONG_DEVICE: 'gerovault.trezor.error.wrongDevice',
   TREZOR_BAD_SIGNATURE: 'gerovault.trezor.error.badSignature',
+  TREZOR_REFUSED: 'gerovault.trezor.error.refused',
   TREZOR_GOVERNANCE: 'gerovault.trezor.error.governance',
   TREZOR_UNSIGNABLE: 'gerovault.trezor.error.unsignable',
   TREZOR_UNSIGNABLE_BUILD: 'gerovault.trezor.error.unsignableBuild',
@@ -50,6 +51,7 @@ export const TREZOR_NOTE_KEYS: readonly string[] = [
   'gerovault.trezor.sign.body',
   'gerovault.trezor.sign.details',
   'gerovault.trezor.sign.validFrom',
+  'gerovault.trezor.sign.more',
   'gerovault.drepKeys.trezorNever',
 ];
 

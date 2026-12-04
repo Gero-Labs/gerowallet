@@ -8,6 +8,12 @@ import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow
 import { WalletType } from '@/models/types';
 import { TrezorVaultError } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { RoleKeysError, walletRoleKeysSource, type RoleKeysWallet } from './roleKeys';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+vaultHardwareList.types = ['Ledger', 'Trezor'];
 
 let account: MultisigAccountPublicKey;
 

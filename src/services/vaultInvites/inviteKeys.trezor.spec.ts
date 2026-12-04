@@ -2,7 +2,7 @@
 // are the ones a software wallet of the same seed derives, another Trezor is refused with Trezor's
 // own codes, the port's own failures read as the Trezor's, and an attestation is kept only when it
 // verifies against this participant's credential.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, verifyAttestation, type AttestedDigest } from '@/shared/gerovault';
 import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
@@ -11,6 +11,12 @@ import { signVaultDigest } from '@/modules/gerovault/trezor/trezorVaultDevice';
 import { TrezorVaultError } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { openVaultKey, type LedgerKeyAuth, type VaultKeyDeps } from './inviteKeys';
 import type { LedgerAttester } from './ledgerAttesters';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+// A Trezor is listed here, as a device-test build lists it (`vaultHardware.ts` leaves it out until its device test passes).
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
+vaultHardwareList.types = ['Ledger', 'Trezor'];
 
 const ATTESTER = '0b'.repeat(16);
 let device: FakeTrezor;

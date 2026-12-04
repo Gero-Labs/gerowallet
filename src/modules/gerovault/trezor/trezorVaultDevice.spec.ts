@@ -109,8 +109,16 @@ describe('an attestation', () => {
 describe('a failed call', () => {
   it.each([
     ['Failure_ActionCancelled', 'TREZOR_REJECTED'],
+    ['Failure_PinCancelled', 'TREZOR_REJECTED'],
     ['Method_Cancel', 'TREZOR_REJECTED'],
     ['Method_Interrupted', 'TREZOR_REJECTED'],
+    // Reached and refused: never "could not reach".
+    ['Failure_DataError', 'TREZOR_REFUSED'],
+    ['Failure_ProcessError', 'TREZOR_REFUSED'],
+    ['Failure_PinInvalid', 'TREZOR_REFUSED'],
+    ['Method_InvalidParameter', 'TREZOR_REFUSED'],
+    // The session's passphrase is not the wallet's.
+    ['Device_InvalidState', 'TREZOR_WRONG_DEVICE'],
     ['Device_Disconnected', 'TREZOR_UNREACHABLE'],
     ['Transport_Missing', 'TREZOR_UNREACHABLE'],
   ])('%s is %s', async (connectCode, code) => {

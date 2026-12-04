@@ -18,6 +18,7 @@ import { Blockchain, CoinTypes, HARDENED, WalletType, WalletTypePurpose, type Wa
 import { CIP1854_ACCOUNT_PATH } from '@/shared/gerovault/paths';
 import { accountXpub, cardanoAccountPath, isHardwareWallet, resolveAccountIndex, secretsWallet } from '@/shared/utils/walletAccount';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 
 /**
  * - `not-found`: no such wallet.
@@ -53,11 +54,13 @@ export function ownAccountKeyErrorCode(value: unknown): OwnAccountKeyErrorCode {
  * keys belong to the recovery phrase, not to one CIP-1852 account: two account records of one
  * phrase would hold the same vault keys and allocate indexes on their own. Only account #0's record
  * holds vaults. A Ledger keeps its vault keys on the device (GV-105: `ledger/`), and so does a
- * Trezor (GV-107: `trezor/`); Keystone does not hold them yet.
+ * Trezor (GV-107: `trezor/`), each only while listed in `VAULT_KEY_HARDWARE_WALLET_TYPES`; Keystone
+ * does not hold them yet.
  */
 export function canHoldVaultKeys(wallet: Pick<Wallet, 'chain' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>): boolean {
   if (wallet.chain !== Blockchain.CARDANO || wallet.type === WalletType.Watch) return false;
-  const onDevice = wallet.type === WalletType.Ledger || wallet.type === WalletType.Trezor;
+  // A device holds vault keys only once it is listed (`vaultHardware.ts`): Ledger now, Trezor after its device test.
+  const onDevice = isVaultKeyHardware(wallet.type);
   if (isHardwareWallet(wallet) && !onDevice) return false;
   if (wallet.type === WalletType.Google && wallet.encryptionMethod !== 'mpc') return false;
   if (wallet.type !== WalletType.Normal && wallet.type !== WalletType.Google && !onDevice) return false;
