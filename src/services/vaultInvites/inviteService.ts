@@ -1895,7 +1895,8 @@ export function createInviteService(deps: InviteServiceDeps) {
    *
    * A key held on a device (a Ledger: `live` is set) makes the own binding only when `interactive`,
    * i.e. from a click (`unlockSetup`, `completeSetup`), never from a poll or a push: the device
-   * would ask to sign with nobody having asked for it, and ask again after every refusal. A refusal
+   * would ask to sign with nobody having asked for it, and ask again after every refusal. Reached
+   * from a poll, such a key is forgotten so the page offers the device again. A refusal
    * or a lost device forgets the key, so the page offers the device again, and is thrown when
    * `interactive === 'throw'`. Nothing else throws.
    */
@@ -1905,7 +1906,13 @@ export function createInviteService(deps: InviteServiceDeps) {
     try {
       if (!s.relay) {
         const material = signer(s.setupId);
-        if (!material || (material.live !== undefined && !interactive)) return s;
+        if (!material) return s;
+        if (material.live !== undefined && !interactive) {
+          // The key closes instead: the page asks for the device again ("Continue with Ledger",
+          // the same way back as after a worker restart), and that click makes the binding.
+          forget(s.setupId);
+          return s;
+        }
         try {
           s = { ...s, relay: await startRelay(s, material) };
         } catch (error) {
@@ -1926,7 +1933,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       s = await sendStates(s);
       await applyFinal(s);
     } catch (error) {
-      if (isDeviceFailure(error)) throw error;
+      if (interactive === 'throw' && isDeviceFailure(error)) throw error;
       log(`vault setup state: ${String((error as { code?: unknown } | null)?.code ?? (error as Error | null)?.name ?? 'error')}`);
     }
     return s;

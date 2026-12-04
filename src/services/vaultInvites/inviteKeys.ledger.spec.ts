@@ -9,10 +9,10 @@ import { LedgerVaultError, ledgerAttestationPath } from '@/modules/gerovault/led
 import { openVaultKey, type LedgerKeyAuth, type VaultKeyDeps } from './inviteKeys';
 import type { LedgerAttester } from './ledgerAttesters';
 
-// The Ledger path as it works once Ledger is a reviewed vault-key type (`vaultKeyHardware.ts`).
+// The Ledger path as it works once Ledger is a reviewed vault-key type (`vaultHardware.ts`).
 const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
-vi.mock('@/modules/gerovault/vaultKeyHardware', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultKeyHardware')>();
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
   return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
 });
 

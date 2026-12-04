@@ -18,7 +18,7 @@ import { Blockchain, CoinTypes, HARDENED, WalletType, WalletTypePurpose, type Wa
 import { CIP1854_ACCOUNT_PATH } from '@/shared/gerovault/paths';
 import { accountXpub, cardanoAccountPath, isHardwareWallet, resolveAccountIndex, secretsWallet } from '@/shared/utils/walletAccount';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
-import { isVaultKeyHardware } from '@/modules/gerovault/vaultKeyHardware';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 
 /**
  * - `not-found`: no such wallet.
@@ -54,7 +54,7 @@ export function ownAccountKeyErrorCode(value: unknown): OwnAccountKeyErrorCode {
  * keys belong to the recovery phrase, not to one CIP-1852 account: two account records of one
  * phrase would hold the same vault keys and allocate indexes on their own. Only account #0's record
  * holds vaults. A hardware wallet holds them only when its type is in the reviewed list
- * (`vaultKeyHardware.ts`): a Ledger keeps its vault keys on the device (GV-105: `ledger/`).
+ * (`vaultHardware.ts`): a Ledger keeps its vault keys on the device (GV-105: `ledger/`).
  */
 export function canHoldVaultKeys(wallet: Pick<Wallet, 'chain' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>): boolean {
   if (wallet.chain !== Blockchain.CARDANO || wallet.type === WalletType.Watch) return false;

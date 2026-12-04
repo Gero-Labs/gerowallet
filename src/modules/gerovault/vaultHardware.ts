@@ -9,8 +9,9 @@
  * for. Each listing needs a real preprod run on the device (Ledger #1897, Trezor #1902, Keystone
  * #1904).
  *
- * Read by `canHoldVaultKeys` (Create, Join, and the worker's key opening through it) and by
- * `signerSupport`. Empty means software wallets only.
+ * Read by `canHoldVaultKeys` (Create, Join, Link this device, and the worker's key opening
+ * through it) and by a recovery import's role keys (`detail/roleKeys.ts`). Empty means software
+ * wallets only.
  */
 export const VAULT_KEY_HARDWARE_WALLET_TYPES: readonly string[] = [
   // Vault keys, invitations and signing on the device (GV-105, GV-106). Device run: #1897.
