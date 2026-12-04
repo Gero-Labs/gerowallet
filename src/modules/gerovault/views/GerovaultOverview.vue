@@ -28,14 +28,14 @@
     <!-- Vault invitations work with alerts off: this device's readiness and the wallet's directory entry. -->
     <VaultInvitationsSettings v-if="state !== 'noWallet'" card />
 
-    <div v-if="state === 'loading'" class="g-skeleton gerovault-page__skeleton" role="status" :aria-label="$t('common.loading')"></div>
+    <div v-if="state === 'loading' || (state === 'ready' && vaults.length === 0 && followingState === 'loading')" class="g-skeleton gerovault-page__skeleton" role="status" :aria-label="$t('common.loading')"></div>
     <section v-else-if="state === 'unavailable'" class="glass-panel" data-test="overview-unavailable">
       <ErrorState :message="$t('gerovault.detail.storeUnavailable')" retryable @retry="reload()" />
     </section>
     <section v-else-if="state === 'noWallet'" class="glass-panel">
       <EmptyState icon="mdi-wallet-outline" :message="$t('gerovault.detail.noWallet')" />
     </section>
-    <section v-else-if="vaults.length === 0" class="glass-panel" data-test="overview-empty">
+    <section v-else-if="vaults.length === 0 && following.length === 0 && followingState === 'ready'" class="glass-panel" data-test="overview-empty">
       <EmptyState icon="mdi-shield-lock-outline" :message="$t('gerovault.detail.overview.empty')" />
     </section>
 
@@ -61,6 +61,24 @@
       </section>
     </template>
 
+    <!-- Vaults this wallet follows or prepares requests for, holding no key (GV-153). An unreadable list says so. -->
+    <section v-if="state !== 'loading' && state !== 'noWallet' && followingState === 'error'" class="glass-panel" data-test="overview-following-error">
+      <ErrorState :message="$t('gerovault.keyless.overview.error')" retryable @retry="reloadFollowing()" />
+    </section>
+    <section v-if="state !== 'loading' && following.length > 0" class="gerovault-page__candidates" data-test="overview-following">
+      <div class="gerovault-page__section-title">
+        <h2 class="t-label">{{ $t('gerovault.keyless.overview.title') }}</h2>
+      </div>
+      <ul class="gerovault-page__list">
+        <li v-for="k in following" :key="k.vaultId">
+          <RouterLink class="glass-panel gerovault-following" :to="{ name: GEROVAULT_KEYLESS_ROUTE, params: { vaultId: k.vaultId } }" :data-test="`overview-following-${k.vaultId}`">
+            <span class="t-body">{{ k.name ? displayLabel(k.name) : $t('gerovault.keyless.page.untitledVault') }}</span>
+            <span class="gvc-chip t-caption">{{ $t(`gerovault.keyless.page.role.${k.role}`) }}</span>
+          </RouterLink>
+        </li>
+      </ul>
+    </section>
+
     <RecoveryImportDialog v-if="importOpen" :is-open="importOpen" @close="importOpen = false" @saved="onSaved" />
   </div>
 </template>
@@ -73,7 +91,9 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
-import { GEROVAULT_CREATE_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { GEROVAULT_CREATE_ROUTE, GEROVAULT_KEYLESS_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
+import { useKeylessVaultList } from '@/modules/gerovault/keyless/useKeylessVault';
+import { displayLabel } from '@/shared/gerovault';
 import { useGerovaultWallet } from '@/modules/gerovault/detail/context';
 import { useVaultList } from '@/modules/gerovault/detail/useVaults';
 import VaultListCard from '@/modules/gerovault/detail/components/VaultListCard.vue';
@@ -95,7 +115,13 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 
 const wallet = useGerovaultWallet();
 const walletNetwork = computed(() => wallet()?.network);
-const { state, vaults, accepted, candidates, reload } = useVaultList();
+const { state, vaults, accepted, candidates, reload: reloadOwned } = useVaultList();
+const { vaults: following, state: followingState, reload: reloadFollowing } = useKeylessVaultList();
+/** Both lists: the vaults this wallet holds keys of, and those it follows without one. */
+async function reload(options?: { quiet?: boolean }): Promise<void> {
+  await Promise.all([reloadOwned(options), reloadFollowing()]);
+}
+void reloadFollowing();
 
 // The route lives inside <keep-alive>: a vault saved on the create screen, or joined from an
 // invitation, shows when this page is come back to, and when a vault push arrives while it is open.
@@ -135,6 +161,16 @@ function onSaved(): void {
 </script>
 
 <style scoped>
+.gerovault-following {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-2);
+  padding: var(--g-s-3) var(--g-s-4);
+  border-radius: var(--g-r-card);
+  color: inherit;
+  text-decoration: none;
+}
 .gerovault-page {
   display: flex;
   flex-direction: column;
