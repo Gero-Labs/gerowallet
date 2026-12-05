@@ -73,6 +73,14 @@
     :checks="view?.checks.value ?? []"
     :details-visible="detailsVisible"
   />
+  <!-- The shared address book (GV-33): names the owners give addresses, beside the owners and threshold. -->
+  <VaultAddressBookCard
+    v-if="tab === 'policy' && record && facts && walletId !== undefined && record.status === 'accepted'"
+    :key="`book-${record.vaultId}`"
+    :wallet-id="walletId"
+    :vault-id="record.vaultId"
+    :participants="facts.participants"
+  />
 
   <!-- History: transactions that touched the vault address, from the chain reader. -->
   <VaultHistoryList
@@ -164,6 +172,7 @@ import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue
 import VaultActivityDialog from '@/modules/gerovault/history/VaultActivityDialog.vue';
 import { networkStore } from '@/stores/networkStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
+import VaultAddressBookCard from '@/modules/gerovault/addressBook/VaultAddressBookCard.vue';
 import VaultBackupCountdown from '@/modules/gerovault/backup/VaultBackupCountdown.vue';
 import VaultBackupClaimDialog from '@/modules/gerovault/backup/VaultBackupClaimDialog.vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';

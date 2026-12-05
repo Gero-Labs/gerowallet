@@ -196,6 +196,7 @@
           {{ $t('gerovault.spend.revoke.note', { name: revokeName }) }}
         </GNote>
         <SpendApprovalSheet
+          :address-book="addressBook"
           :review="review"
           :network="ready.context.network"
           :payment-script-hash="ready.context.paymentScriptHash"
@@ -273,6 +274,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute, useRouter } from 'vue-router';
 import { Cardano } from '@cardano-sdk/core';
@@ -348,6 +350,8 @@ const { load, wallet, walletId, currentSlot, protocolParameters } = useVaultSpen
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(walletId, computed(() => ready.value?.context ?? null));
 const support = computed(() => signerSupport(wallet.value));
 const describe = (error: unknown) => errorText(error, t);
 

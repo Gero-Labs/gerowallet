@@ -150,3 +150,39 @@ describe('the approval sheet with tokens and NFTs', () => {
     expect(mountSheet(true).get('[data-test="sheet-change"] details').attributes('open')).toBeDefined();
   });
 });
+
+describe('the approval sheet with the vault\'s shared address book (GV-33)', () => {
+  beforeEach(() => {
+    walletStore.contacts = { [DANA]: { name: 'Dana Reyes', address: DANA } } as never;
+  });
+  const withBook = (addressBook: unknown) => mount(SpendApprovalSheet, { props: { review, network: 'preprod', paymentScriptHash: 'cd'.repeat(28), addressBook: addressBook as never }, global });
+  const entry = (over: Record<string, unknown> = {}) => ({ address: DANA, label: 'Dana (payroll)', by: 'Adam', byYou: false, at: 1_700_000_000_000, caution: false, ...over });
+  const plain = (text: string) => text.replace(/[⁦-⁩]/g, '');
+
+  it('names a destination from the book with who added it, keeps this device\'s own contact beside it, and warns on one nobody added', () => {
+    const [dana, stranger] = withBook([entry()]).findAll('[data-test="sheet-output"]');
+    expect(plain(dana.text())).toContain('gerovault.spend.sheet.toContact {"name":"Dana (payroll)"}');
+    expect(plain(dana.get('[data-test="sheet-book-source"]').text())).toBe('gerovault.spend.sheet.bookSource {"name":"Adam"}');
+    // The co-owner's name never hides this device's own contact name.
+    expect(plain(dana.get('[data-test="sheet-also-contact"]').text())).toBe('gerovault.spend.sheet.alsoContact {"name":"Dana Reyes"}');
+    expect(dana.find('[data-test="sheet-book-new"]').exists()).toBe(false);
+    expect(dana.find('[data-test="sheet-book-caution"]').exists()).toBe(false);
+    expect(stranger.get('[data-test="sheet-book-new"]').text()).toBe('gerovault.spend.sheet.bookNew');
+    expect(stranger.get('[data-test="sheet-contact-source"]').text()).toBe('gerovault.spend.sheet.notContact');
+  });
+
+  it('asks to check a name that is recent or from the proposer, and one another address shares', () => {
+    const [dana] = withBook([entry({ caution: true }), entry({ address: STRANGER, label: ' dana (PAYROLL)' })]).findAll('[data-test="sheet-output"]');
+    expect(dana.get('[data-test="sheet-book-caution"]').text()).toContain('gerovault.spend.sheet.bookCaution');
+    expect(dana.find('[data-test="sheet-book-twice"]').exists()).toBe(true);
+  });
+
+  it('says "added by you" for this owner\'s entry, and nothing about a book the vault has not got here', () => {
+    const [dana] = withBook([entry({ label: 'Dana Reyes', by: '', byYou: true })]).findAll('[data-test="sheet-output"]');
+    expect(dana.get('[data-test="sheet-book-source"]').text()).toBe('gerovault.spend.sheet.bookSourceYou');
+    // The same name as the contact: said once.
+    expect(dana.find('[data-test="sheet-also-contact"]').exists()).toBe(false);
+    const outputs = withBook(null).findAll('[data-test="sheet-output"]');
+    expect(outputs.some(o => o.find('[data-test="sheet-book-new"]').exists() || o.find('[data-test="sheet-book-source"]').exists())).toBe(false);
+  });
+});

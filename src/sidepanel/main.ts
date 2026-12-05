@@ -19,7 +19,7 @@ import vuetify from '../plugins/vuetify';
 import router from './router';
 import App from './App.vue';
 import { walletStore, hydrateWalletStore } from '@/stores/walletStore';
-import { geroStore, type GeroStore } from '@/stores/geroStore';
+import { hydrateGeroStore, type GeroStore } from '@/stores/geroStore';
 import { activityTracker } from '@/services/activityTracker.service';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { waitForOptionsStartup } from '@/options/startup';
@@ -27,13 +27,13 @@ import { waitForOptionsStartup } from '@/options/startup';
 async function loadSavedState(): Promise<void> {
   const initialLocale = i18n.locale;
   const saved = await chrome.storage.local.get<{ geroStore?: Partial<GeroStore>; walletStore?: { config?: { locale?: string } } }>(['walletStore', 'geroStore']);
-  if (saved.geroStore) Object.assign(geroStore, saved.geroStore);
   const locale = saved.geroStore?.config?.locale || saved.walletStore?.config?.locale || 'us';
   await loadLanguage(locale);
   if (i18n.locale === initialLocale) i18n.locale = locale;
 }
 
-void waitForOptionsStartup({ walletStore: hydrateWalletStore, locale: loadSavedState }).then(() => {
+// geroStore hydrates itself (its wallet list from the extension's own copy); this record is read for the locale only.
+void waitForOptionsStartup({ geroStore: hydrateGeroStore, walletStore: hydrateWalletStore, locale: loadSavedState }).then(() => {
   const app = createApp(App);
   app.use(vuetify);
   app.use(i18nPlugin);

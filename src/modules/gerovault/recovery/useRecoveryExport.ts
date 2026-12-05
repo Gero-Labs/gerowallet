@@ -15,6 +15,7 @@ import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { RoleKeysError, type VaultRoleKeysSource } from '@/modules/gerovault/detail/roleKeys';
 import { checkOwnPassphrase, groupMatches, ownPassphraseReady, passphraseGroups, randomGroupIndex } from './passphrase';
 import { recoveryContentsFromRecord } from './packageContents';
+import { proposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { downloadRecoveryFile, recordRecoveryExport, recoveryFileName } from './exportRecord';
 
 export type RecoveryExportStep = 'choose' | 'write' | 'confirm' | 'own' | 'exporting' | 'done' | 'failed';
@@ -69,6 +70,8 @@ export interface RecoveryExportDeps {
   /** Defaults to the browser download. */
   readonly download?: (bytes: Uint8Array, fileName: string) => void;
   readonly now?: () => number;
+  /** The vault's shared address book as this device holds it (GV-33). Defaults to the background's; unreadable is empty. */
+  readonly addressBook?: (walletId: number, vaultId: string) => Promise<readonly { readonly address: string; readonly label: string; readonly at: number }[]>;
 }
 
 export function useRecoveryExport(record: () => VaultRecord | undefined, deps: RecoveryExportDeps) {
@@ -143,7 +146,10 @@ export function useRecoveryExport(record: () => VaultRecord | undefined, deps: R
         ...(needsPassword.value ? { spendingPassword: spendingPassword.value } : {}),
       });
       const exportedAt = now();
-      const exported = await exportRecoveryPackage(recoveryContentsFromRecord(vault, exportedAt), passphrase, roleKeys);
+      // The book is names: a package without it still restores the vault, so a read that fails leaves it out.
+      // Read after a pull of the room, so the package has what the other owners changed.
+      const book = await (deps.addressBook ?? ((id, vaultId) => proposalClient.addressBook(id, vaultId, true).then(view => view.entries)))(walletId, vault.vaultId).catch(() => []);
+      const exported = await exportRecoveryPackage(recoveryContentsFromRecord(vault, exportedAt, book), passphrase, roleKeys);
       file = exported.file;
       const fileName = recoveryFileName(vault.vaultId);
       result.value = { fileName, bytes: exported.file.length, skipped: exported.skipped };

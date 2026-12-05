@@ -5,6 +5,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ready } from '@cardano-sdk/crypto';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
+import { payeeAddress } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { nextRevisionRemovingDevice, verificationDigest } from '@/shared/gerovault';
 import { VECTOR_REVISED_AT, removalBy } from '@/shared/gerovault/__fixtures__/manifest';
 import { cancelFrameOf, encodeFrame, envelopeKeyOfFirstManifest, newProposalFrames, roomOfFirstManifest, sealEnvelope, signFrame, wrapRecipientsOf, type FrameOrigin } from '@/shared/gerovault/proposals';
@@ -180,6 +181,18 @@ describe('a viewer device (GV-153)', () => {
     expect(await code(viewer.service.announceDRepKey(ids(viewer)))).toBe('VIEWER_DEVICE');
     expect(await code(viewer.service.get(base))).toBe('NOT_FOUND');
     expect(rooms.rooms.get(roomId())?.items.map(i => i.kind)).toEqual(['freeze', 'chunk']);
+  });
+
+  it('holds none of the owners’ address book (GV-33), and neither keyless device writes to it', async () => {
+    const { adam, viewer, bookkeeper } = await setup();
+    await adam.service.setAddressBookEntry({ ...ids(adam), address: payeeAddress(), label: 'Acme' });
+    expect(rooms.rooms.get(roomId())?.items.map(i => i.kind)).toEqual(['announce']);
+    // A viewer sees who acted on a request, never an address the owners named (decision (i)).
+    expect(await viewer.service.addressBook({ ...ids(viewer), sync: true })).toMatchObject({ canEdit: false, entries: [] });
+    expect(await code(viewer.service.setAddressBookEntry({ ...ids(viewer), address: payeeAddress(), label: 'Mine' }))).toBe('VIEWER_DEVICE');
+    expect(await code(viewer.service.removeAddressBookEntry({ ...ids(viewer), address: payeeAddress() }))).toBe('VIEWER_DEVICE');
+    expect(await code(bookkeeper.service.setAddressBookEntry({ ...ids(bookkeeper), address: payeeAddress(), label: 'Mine' }))).toBe('PROPOSER_DEVICE');
+    expect(rooms.rooms.get(roomId())?.items.map(i => i.kind)).toEqual(['announce']);
   });
 
   it('is paged quietly, with the fixed line', async () => {

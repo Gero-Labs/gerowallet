@@ -48,7 +48,15 @@ export interface PushDetails {
   proposalId?: string;
   /** The vault tab such a push opens instead of a proposal (`governance` for a co-owner's DRep key). */
   vaultTab?: string;
+  /** What that vault request asks of this owner, `sign` or `submit` (the worker's own reading, never the push's): the bell's inline actions. */
+  need?: string;
 }
+
+/** The push type of GeroVault proposals (`gerovault/proposals/PROTOCOL.md` 5.6). */
+export const VAULT_PROPOSAL_PUSH_TYPE = 'vault_proposal';
+/** The type of a vault request reminder's bell row and notification (GV-30): one per request, never a push. */
+export const VAULT_REMINDER_TYPE = 'vault_reminder';
+export const vaultReminderTag = (proposalId: string): string => `${VAULT_REMINDER_TYPE}:${proposalId}`;
 
 export interface PushPayload {
   v: number;

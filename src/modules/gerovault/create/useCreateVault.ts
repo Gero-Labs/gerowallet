@@ -7,7 +7,7 @@
  * Dependencies are passed in, so the flow runs in a test without a wallet, a database or a page.
  */
 import { computed, getCurrentInstance, getCurrentScope, onActivated, onDeactivated, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
-import { encodeVaultPublicKeys, multisigAccountPublicKey, vaultKeyHashes, type CosignerVerification, type MultisigAccountPublicKey, type VaultNetwork } from '@/shared/gerovault';
+import { chainScanProblem, encodeVaultPublicKeys, multisigAccountPublicKey, vaultKeyHashes, type CosignerVerification, type MultisigAccountPublicKey, type VaultNetwork } from '@/shared/gerovault';
 import { InviteClientError, type InviteAuth, type InviteClient, type InviteClientCode, type LinkAnswer, type SetupViewModel } from '@/modules/gerovault/invites/inviteClient';
 import { createPoller, pauseWhileHidden, type Poller } from '@/modules/gerovault/invites/poller';
 import { vaultKeysFromRaw } from '@/modules/gerovault/invites/rawKeys';
@@ -18,6 +18,7 @@ import {
   EMPTY_COSIGNER,
   IndexHeldError,
   allocateOwnIndex,
+  allocateOwnIndexOnChain,
   invitationTakesIndex,
   backupTerms,
   buildCreatedVault,
@@ -29,6 +30,7 @@ import {
   firstManifest,
   holdersNamedLikeOwners,
   holdersWithoutDuplicates,
+  localDateTime,
   ownVaultKeys,
   readCosigner,
   recordInviteQr,
@@ -54,6 +56,7 @@ import {
 } from './createVault';
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
 import type { RenewalTerms } from '@/modules/gerovault/backup/backupCountdown';
+import type { SuccessorCosigner, SuccessorTerms } from '@/modules/gerovault/changeOwners/changeOwnersModel';
 import { VaultKeyGroupError, resolveSameKeyWalletIds, vaultsOfRecords } from './vaultKeyGroup';
 
 export const CREATE_STEPS = ['template', 'cosigners', 'backup', 'verify'] as const;
@@ -75,6 +78,13 @@ export interface CreateVaultDeps {
   readonly sameKeyWalletIds?: () => Promise<readonly number[]>;
   /** This wallet's CIP-1854 account key after its credential (`ownAccountKey.ts`). */
   readonly unlockAccountKey: (password: string) => Promise<MultisigAccountPublicKey>;
+  /**
+   * Every key hash in a registered native script on the network (`walletRegisteredKeyHashes`), so
+   * the new vault never takes an index another wallet of the same recovery phrase already used.
+   * A throw refuses the unlock: `CHAIN_UNREADABLE` when trying again may help, `CHAIN_UNSUPPORTED`
+   * when it cannot (`chainScanProblem`).
+   */
+  readonly registeredKeyHashes: (network: VaultNetwork) => Promise<ReadonlySet<string>>;
   /**
    * The vault network's chain reader (`createVaultChainReader`), to say whether the new vault's
    * address already has transactions. A display only: nothing waits on it. Absent: not checked.
@@ -144,6 +154,10 @@ export type UnlockProblem =
   | 'INVALID_HISTORY'
   | 'STORE_UNAVAILABLE'
   | 'KEY_GROUP_UNAVAILABLE'
+  /** The chain could not be checked for vaults that already use this wallet's keys. */
+  | 'CHAIN_UNREADABLE'
+  /** The chain cannot be checked on this network until Gero changes (`chainScanProblem`). */
+  | 'CHAIN_UNSUPPORTED'
   | 'NETWORK'
   | 'EXPIRED';
 
@@ -166,6 +180,8 @@ function unlockProblemOf(code: InviteClientCode): UnlockProblem {
     case 'TOO_MANY_PENDING':
     case 'INDEX_SPACE_EXHAUSTED':
     case 'INVALID_HISTORY':
+    case 'CHAIN_UNREADABLE':
+    case 'CHAIN_UNSUPPORTED':
     case 'EXPIRED':
       return code;
     case 'NETWORK':
@@ -531,16 +547,35 @@ export function useCreateVault(deps: CreateVaultDeps) {
         unlockProblem.value = 'INVALID_HISTORY';
         return;
       }
-      const allocation = allocateOwnIndex(records, holds);
-      if (allocation.ok === false) {
-        unlockProblem.value = allocation.code;
+      // What this device holds alone can already refuse (too many open setups): said before the
+      // credential is asked for and before the chain is read.
+      const local = allocateOwnIndex(records, holds);
+      if (local.ok === false) {
+        unlockProblem.value = local.code;
         return;
       }
+      // Registered vaults that already use this wallet's keys, from another wallet of the same
+      // recovery phrase. Without that answer no index is chosen. Read while the credential is
+      // checked, so a wrong password is said at once; an unused scan still keeps its progress.
+      const scan = deps.registeredKeyHashes(deps.network);
+      scan.catch(() => undefined);
       let account: MultisigAccountPublicKey;
       try {
         account = await deps.unlockAccountKey(password);
       } catch (error) {
         unlockProblem.value = error instanceof OwnAccountKeyError ? error.code : 'not-supported';
+        return;
+      }
+      let registered: ReadonlySet<string>;
+      try {
+        registered = await scan;
+      } catch (error) {
+        unlockProblem.value = chainScanProblem(error);
+        return;
+      }
+      const allocation = await allocateOwnIndexOnChain(account, registered, records, holds);
+      if (allocation.ok === false) {
+        unlockProblem.value = allocation.code;
         return;
       }
       own.value = await ownVaultKeys(account, allocation);
@@ -647,6 +682,53 @@ export function useCreateVault(deps: CreateVaultDeps) {
     const labels = from.holderLabels.length > 0 ? from.holderLabels.slice(0, 20) : [''];
     holderDrafts.value = labels.map(label => ({ id: nextId++, ...EMPTY_COSIGNER, label, mode: 'paste' }));
     setBackupThreshold(from.backupThreshold);
+  }
+
+  /** The vault a change of owners replaces (GV-110), once the page prefilled from it. */
+  const successorOf = shallowRef<{ readonly vaultId: string; readonly name?: string; readonly cosigners: readonly SuccessorCosigner[]; readonly replacesSelf: boolean } | null>(null);
+
+  /**
+   * Starts a change of owners: the old vault's threshold as changed, the owners who stay (by their
+   * names here) and those added, and its dated backup path with the same holders, threshold and,
+   * while it still passes the rules, the same date. Every owner gives a new key, so the rows are
+   * invitations (a vault with a backup path takes keys by paste or QR, as any such vault does).
+   * Only before this wallet's keys exist.
+   */
+  function prefillSuccessor(terms: SuccessorTerms, name: string): void {
+    if (own.value || setup.value || saved.value) return;
+    markSuccessor(terms);
+    template.name = name;
+    template.owners = clampOwners(terms.owners);
+    template.threshold = clampThreshold(terms.threshold, template.owners);
+    template.acknowledged = false;
+    backup.enabled = terms.backup !== undefined;
+    syncDrafts();
+    const mode: DraftRow['mode'] = terms.backup ? 'paste' : 'invite';
+    drafts.value = drafts.value.map((row, i) => ({ ...row, label: terms.cosigners[i]?.label ?? '', mode }));
+    if (terms.backup) {
+      const labels = terms.backup.holderLabels.length > 0 ? terms.backup.holderLabels.slice(0, 20) : [''];
+      holderDrafts.value = labels.map(label => ({ id: nextId++, ...EMPTY_COSIGNER, label, mode: 'paste' }));
+      setBackupThreshold(terms.backup.threshold);
+      // The old date where it still passes; otherwise the default stays and the step says why.
+      if (terms.backup.opensAtMs !== undefined) {
+        const kept = { ...backup, ...localDateTime(terms.backup.opensAtMs) };
+        if (backupTerms(deps.network, now(), kept, holderDrafts.value.length).ok) setBackupTime(localDateTime(terms.backup.opensAtMs));
+      }
+    }
+  }
+
+  /**
+   * Names the vault this page builds a successor for, and changes nothing else: for a resumed setup
+   * of a change of owners, whose terms come from the setup itself.
+   */
+  function markSuccessor(terms: SuccessorTerms): void {
+    if (saved.value) return;
+    successorOf.value = {
+      vaultId: terms.fromVaultId,
+      ...(terms.fromName ? { name: terms.fromName } : {}),
+      cosigners: terms.cosigners,
+      replacesSelf: terms.replacesSelf,
+    };
   }
 
   /** The script terms of the backup choice now: the slot, or the first rule it breaks. */
@@ -909,6 +991,9 @@ export function useCreateVault(deps: CreateVaultDeps) {
     removeHolder,
     renewalOf,
     prefillRenewal,
+    successorOf,
+    prefillSuccessor,
+    markSuccessor,
     setup,
     inviteProblem,
     inviteBusy,

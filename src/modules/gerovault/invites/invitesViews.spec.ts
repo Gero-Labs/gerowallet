@@ -96,6 +96,18 @@ describe('InviteReviewDialog', () => {
     expect(c.accept).toHaveBeenCalledWith({ ref: 'b2'.repeat(16), walletId: 7 }, { password: 'secret' });
   });
 
+  it('says which vault held here an invitation may succeed, only when the device found one (GV-110)', async () => {
+    mountReview(invite({ successorOf: [{ vaultId: 'ee'.repeat(32), name: 'Family', ownerLabel: 'Lena' }] }));
+    await flushPromises();
+    expect(document.querySelector('[data-test="invite-successor"]')?.textContent).toContain('gerovault.changeOwners.invite.successor');
+  });
+
+  it('shows an ordinary invitation without that finding', async () => {
+    mountReview(invite());
+    await flushPromises();
+    expect(document.querySelector('[data-test="invite-successor"]')).toBeNull();
+  });
+
   it('holds Join behind the backup and opens the backup', async () => {
     mountReview(invite({ wallets: [{ walletId: 7, name: 'Main wallet', addressed: true, backedUp: false }] }));
     await flushPromises();
