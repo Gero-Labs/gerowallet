@@ -18,6 +18,7 @@ const composer = i18nPlugin.global;
 const loaders: Record<string, () => Promise<{ default: Messages }>> = {
   de: () => import('virtual:gero-locales/de'),
   es: () => import('virtual:gero-locales/es'),
+  jp: () => import('virtual:gero-locales/jp'),
 };
 const pending = new Map<string, Promise<void>>();
 

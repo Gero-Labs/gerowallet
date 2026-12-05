@@ -215,8 +215,8 @@ const { t } = useTranslation();
 
 import { READY_LANGUAGES } from '@/plugins/i18n.config';
 
-// Feature notification for the newest language (Spanish)
-const hasNewLanguage = computed(() => isFeatureNew('settings.profile.spanishLanguage'));
+// Feature notification for the newest language (Japanese)
+const hasNewLanguage = computed(() => isFeatureNew('settings.profile.japaneseLanguage'));
 
 // Feature notification for new profile picture picker
 const hasNewProfilePicture = computed(() => isFeatureNew('settings.profile.profilePicture'));
@@ -343,7 +343,7 @@ const openProfilePicDialog = () => {
 const handleLanguageSelectorFocus = () => {
   // Mark the new-language feature as seen when user opens the language selector
   if (hasNewLanguage.value) {
-    markFeatureAsSeen('settings.profile.spanishLanguage');
+    markFeatureAsSeen('settings.profile.japaneseLanguage');
   }
 };
 

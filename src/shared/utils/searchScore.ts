@@ -15,9 +15,14 @@
 /**
  * Lowercase and drop diacritics, so "configuracion" finds "Configuración" and
  * "contrasena" finds "contraseña". Spanish users often type without accents.
+ *
+ * Japanese keeps its voicing marks: to Unicode the ゛ of ガ and the ゜ of パ are
+ * combining marks too, and without them カード (card) and ガード (guard) are one
+ * word. Width is folded instead, as a Japanese keyboard types either: ｳｫﾚｯﾄ finds
+ * ウォレット and ＡＤＡ finds ADA.
  */
 export function foldForSearch(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
+  return text.normalize('NFKD').replace(/[^\P{M}\u3099\u309A]+/gu, '').normalize('NFC').toLowerCase();
 }
 
 export function scoreMatch(text: string | null | undefined, rawQuery: string): number {
@@ -39,8 +44,8 @@ export function scoreMatch(text: string | null | undefined, rawQuery: string): n
  * keyword-substring 50) or its resolved title on the `scoreMatch` curve.
  *
  * One curve for every static index, so a page and a setting typed for with
- * the same intent rank against each other honestly. Keywords carry EN, DE and
- * ES terms; both sides are accent-folded.
+ * the same intent rank against each other honestly. Keywords carry EN, DE, ES
+ * and JA terms; both sides are accent-folded.
  */
 export function scoreIndexEntry(keywords: readonly string[], title: string, rawQuery: string): number {
   const query = foldForSearch(rawQuery.trim());

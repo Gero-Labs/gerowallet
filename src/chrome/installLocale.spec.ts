@@ -5,11 +5,13 @@ describe('installLocaleFor', () => {
   it('starts a fresh install in the browser language when it is ready', () => {
     expect(installLocaleFor('install', 'es-419')).toBe('es');
     expect(installLocaleFor('install', 'de-AT')).toBe('de');
+    expect(installLocaleFor('install', 'ja')).toBe('jp');
+    expect(installLocaleFor('install', 'ja-JP')).toBe('jp');
   });
 
   it('keeps the default for English and for languages we do not speak yet', () => {
     expect(installLocaleFor('install', 'en-US')).toBeNull();
-    expect(installLocaleFor('install', 'ja')).toBeNull();
+    expect(installLocaleFor('install', 'ko')).toBeNull();
     expect(installLocaleFor('install', undefined)).toBeNull();
   });
 
@@ -17,5 +19,6 @@ describe('installLocaleFor', () => {
     expect(installLocaleFor('update', 'es-419')).toBeNull();
     expect(installLocaleFor('chrome_update', 'es-419')).toBeNull();
     expect(installLocaleFor('shared_module_update', 'de')).toBeNull();
+    expect(installLocaleFor('update', 'ja')).toBeNull();
   });
 });

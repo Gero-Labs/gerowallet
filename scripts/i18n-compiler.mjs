@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { baseCompile } from '@intlify/message-compiler';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const locales = ['us', 'de', 'es'];
+const locales = ['us', 'de', 'es', 'jp'];
 const prefix = 'virtual:gero-locales/';
 
 /** Read data-only TS catalogs without evaluating arbitrary module code. */

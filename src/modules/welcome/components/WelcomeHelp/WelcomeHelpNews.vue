@@ -15,6 +15,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
 import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { getHelpUpdates, helpLocale } from '@/api/help.api';
 import { updateImage, updateLink } from '@/modules/help/helpUpdates';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -35,7 +36,7 @@ onBeforeUnmount(() => controller.abort());
 const meta = computed(() => {
   const published = post.value?.publishedAt;
   if (!published || !Number.isFinite(Date.parse(published))) return t('help.updateSource.gero-blog');
-  const date = new Intl.DateTimeFormat(helpLocale(i18n.locale), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(published));
+  const date = new Intl.DateTimeFormat(localeTag(i18n.locale), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(published));
   return t('help.welcome.blogMeta', { date });
 });
 
