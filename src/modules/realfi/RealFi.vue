@@ -492,7 +492,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import GButton from '@/shared/components/GButton/GButton.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { formatUsd, formatInt, formatSignedChange } from '@/shared/utils/format';
-import i18n from '@/plugins/i18n';
+import i18n, { getLocaleCode } from '@/plugins/i18n';
 import snackbar from '@/plugins/snackbar';
 import WalletStore from '@/stores/walletStore';
 import { Blockchain, Network } from '@/models/types';
@@ -707,7 +707,7 @@ const apyLabel = computed(() => {
   if (Number.isNaN(date.getTime())) return '';
   return t('realfi.apy', {
     rate: p.apyPercent.toFixed(1),
-    date: date.toLocaleDateString(i18n.locale, { dateStyle: 'medium', timeZone: 'UTC' }),
+    date: date.toLocaleDateString(getLocaleCode(i18n.locale), { dateStyle: 'medium', timeZone: 'UTC' }),
   });
 });
 
@@ -826,7 +826,7 @@ function slotToDate(slot: string | null | undefined): string {
   const tip = currentSlot.value;
   if (!slot || tip === null) return '';
   const at = new Date(Date.now() + (Number(slot) - tip) * 1000);
-  return at.toLocaleString(i18n.locale, { dateStyle: 'medium', timeStyle: 'short' });
+  return at.toLocaleString(getLocaleCode(i18n.locale), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 const unlockDateLabel = computed(() => slotToDate(protocol.value?.nextCooldownSlot));

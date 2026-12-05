@@ -92,14 +92,14 @@ that exact ZIP (`.github/runbooks/chrome-web-store.md`). `ci-cd.yml` alone never
 - Translation files: `src/plugins/i18n/us.ts` (English), `de.ts` (German), `es.ts` (Spanish: neutral Latin American, tú, Lace terminology)
 - **When adding keys to `us.ts`, always add the corresponding German in `de.ts` and Spanish in `es.ts`**. `src/plugins/i18n.parity.spec.ts` fails on any missing key, placeholder or plural drift
 - **Before creating a new i18n key, search for an existing key with the same text** (e.g., `errors.insufficientBalance` already exists — reuse it instead of creating `perpetuals.insufficientBalance`)
-- **Locale keys are flag codes (`us`, `jp`), not language subtags.** `LOCALE_TAGS` (`src/plugins/i18n.config.ts`) is the one table from a key to its tag (`localeTag()`: `<html lang>`, dates) and its language (`localeLanguage()`: Vuetify, push registration, announcement content); never write `locale === 'us' ? 'en' : locale`. A language is wired there before it is ready (`READY_LANGUAGES`): Japanese (`jp`, `ja-JP`) is wired and not offered, with its font stack and line-breaking rules under `html:lang(ja)` in `baseline.css`. `src/plugins/localeWiring.spec.ts` names every file a language still needs
+- **Locale keys are flag codes (`us`, `jp`), not language subtags.** `LOCALE_TAGS` (`src/plugins/i18n.config.ts`) is the one table from a key to its tag (`localeTag()`: `<html lang>`, dates) and its language (`localeLanguage()`: Vuetify, push registration, announcement content); never write `locale === 'us' ? 'en' : locale`, and never hand `i18n.locale` to `Intl` or `toLocaleString` (an unknown key formats for the browser's language without a warning: use `getLocaleCode()`). A language is wired there before it is ready (`READY_LANGUAGES`): Japanese (`jp`, `ja-JP`) is wired and not offered, with its font stack and line-breaking rules under `html:lang(ja)` in `baseline.css`. `src/plugins/localeWiring.spec.ts` names every file a language still needs
 
 ### Vuetify
 - `v-select`, `v-autocomplete`, `v-combobox`: **Always use `attach` prop** (prevents dropdown positioning issues on scroll)
 
 ### Vue Event Handlers
 - **CRITICAL**: `@click="handler"` passes Event as first arg, overriding defaults. Use `@click="handler()"` when function has default params.
-- **Enter handlers need no input-method check.** `installImeEnterGuard()` (`src/shared/utils/imeEnterGuard.ts`, called by both page entries before the app mounts) stops the Enter that confirms a Japanese, Chinese or Korean conversion, its `keydown` and its `keyup`, before any `@keyup.enter` / `@keydown.enter` sees it. A new page entry must install it too
+- **Enter handlers need no input-method check.** `installImeEnterGuard()` (`src/shared/utils/imeEnterGuard.ts`, called by both page entries before the app mounts) stops the Enter that confirms a Japanese, Chinese or Korean conversion, its `keydown` and its `keyup`, before any `@keyup.enter` / `@keydown.enter` sees it, and cancels the `keydown` so the browser does not submit the field's `<form>` either. A new page entry must install it too
 
 ### Security
 - Write stored password secrets through `sealTextSecret` / `sealKeySecret` in

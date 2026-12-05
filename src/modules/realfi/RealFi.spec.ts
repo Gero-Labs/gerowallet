@@ -49,6 +49,7 @@ vi.mock('@/plugins/i18n', () => ({
     t: (key: string, values?: Record<string, unknown>) =>
       values ? `${key}${JSON.stringify(values)}` : key,
   },
+  getLocaleCode: () => 'en-US',
 }));
 
 import RealFiSfc from './RealFi.vue';

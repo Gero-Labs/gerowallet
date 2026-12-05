@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import TimeAgo from 'javascript-time-ago';
@@ -96,6 +96,45 @@ describe('every wired language, ready or not', () => {
       expect((languages as Record<string, { iso: string }>)[key]?.iso).toBe(key);
     });
   }
+});
+
+describe('dates and numbers', () => {
+  // `Intl` takes a key it does not know ('us', 'jp') without complaint and formats for the
+  // BROWSER's language instead: an English wallet in a German browser showed German dates.
+  const RAW_KEY = /(?:Intl\.\w+\(|\.toLocale(?:Date|Time)?String\()\s*(?:String\()?\$?i18n\.(?:global\.)?locale\b/;
+  const sources = (readdirSync(join(__dirname, '..'), { recursive: true }) as string[])
+    .filter((file) => /\.(ts|vue)$/.test(file) && !/\.spec\.ts$/.test(file));
+
+  it('are never formatted with our locale key as it is: use getLocaleCode()', () => {
+    expect(sources.length).toBeGreaterThan(1000);
+    const offenders = sources.filter((file) => RAW_KEY.test(source(join('src', file))));
+    expect(offenders).toEqual([]);
+  });
+
+  it('would catch each form it is written for', () => {
+    for (const line of [
+      "date.toLocaleDateString(i18n.locale, { dateStyle: 'medium' })",
+      'at.toLocaleString( i18n.locale )',
+      'new Intl.NumberFormat(String(i18n.locale))',
+      'new Intl.DateTimeFormat($i18n.locale)',
+      'd.toLocaleTimeString(i18n.global.locale.value)',
+    ]) expect(RAW_KEY.test(line), line).toBe(true);
+    for (const line of [
+      'date.toLocaleDateString(getLocaleCode(i18n.locale))',
+      "value.toLocaleString('en-US')",
+      'new Intl.DateTimeFormat(uiLocale())',
+    ]) expect(RAW_KEY.test(line), line).toBe(false);
+  });
+
+  it('get a tag the browser knows for every wired key, which our keys are not', () => {
+    const date = new Date(Date.UTC(2026, 11, 5));
+    const medium = (locale: string) => date.toLocaleDateString(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+    expect(medium(getLocaleCode('jp'))).toBe('2026/12/05');
+    expect(medium(getLocaleCode('de'))).toBe('05.12.2026');
+    expect(medium(getLocaleCode('us'))).toBe('Dec 5, 2026');
+    // The key itself is no language: it formats for whatever the runtime's own language is.
+    expect(medium('jp')).toBe(medium(new Intl.DateTimeFormat().resolvedOptions().locale));
+  });
 });
 
 describe('the Japanese font stack (baseline.css)', () => {

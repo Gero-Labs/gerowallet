@@ -16,6 +16,19 @@ describe('the input-method Enter guard', () => {
   let remove: () => void;
   const onKeyDown = vi.fn();
   const onKeyUp = vi.fn();
+  const onSubmit = vi.fn();
+
+  /**
+   * An Enter keydown as the browser treats it: a field inside a form submits that form
+   * unless the event was cancelled. Scripted events have no default action, in a test
+   * or in a browser, so the rule is spelled out here.
+   */
+  function down(init: KeyInit = {}): KeyboardEvent {
+    const event = key('keydown', init);
+    input.dispatchEvent(event);
+    if (!event.defaultPrevented) onSubmit();
+    return event;
+  }
 
   beforeEach(() => {
     remove = installImeEnterGuard();
@@ -30,6 +43,7 @@ describe('the input-method Enter guard', () => {
     input.remove();
     onKeyDown.mockClear();
     onKeyUp.mockClear();
+    onSubmit.mockClear();
   });
 
   it('lets a plain Enter through, down and up', () => {
@@ -72,12 +86,13 @@ describe('the input-method Enter guard', () => {
   it('lets through an Enter the browser sends again once the text is committed', () => {
     // Korean: Enter ends the syllable and is then delivered as an ordinary Enter, a second
     // keydown that is no longer flagged. That one submits, once.
-    input.dispatchEvent(key('keydown', { isComposing: true, keyCode: 229 }));
+    down({ isComposing: true, keyCode: 229 });
     input.dispatchEvent(new Event('compositionend', { bubbles: true }));
-    input.dispatchEvent(key('keydown'));
+    expect(down().defaultPrevented).toBe(false);
     input.dispatchEvent(key('keyup'));
     expect(onKeyDown).toHaveBeenCalledTimes(1);
     expect(onKeyUp).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('treats the repeats of a held confirming Enter as the same press', () => {
@@ -120,12 +135,44 @@ describe('the input-method Enter guard', () => {
     expect(onKeyUp).toHaveBeenCalledTimes(1);
   });
 
-  it('never cancels the key: the input method still receives it', () => {
-    const down = key('keydown', { isComposing: true, keyCode: 229 });
+  it('leaves a plain Enter to the browser: the form is submitted', () => {
+    expect(down().defaultPrevented).toBe(false);
+    input.dispatchEvent(key('keyup'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the confirming Enter, so the browser does not submit the form either', () => {
+    expect(down({ isComposing: true, keyCode: 229 }).defaultPrevented).toBe(true);
+    expect(down({ key: 'Process', isComposing: true, keyCode: 229 }).defaultPrevented).toBe(true);
+    // The older signal alone, and an Enter the input method left its key code on.
+    expect(down({ keyCode: 229 }).defaultPrevented).toBe(true);
+    expect(down({ isComposing: true }).defaultPrevented).toBe(true);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('does not submit the form through the repeats of a confirming Enter held too long', () => {
+    down({ isComposing: true, keyCode: 229 });
+    input.dispatchEvent(new Event('compositionend', { bubbles: true }));
+    // By now each repeat is an ordinary Enter: nothing on it says a conversion was just confirmed.
+    expect(down({ repeat: true }).defaultPrevented).toBe(true);
+    expect(down({ repeat: true }).defaultPrevented).toBe(true);
+    input.dispatchEvent(key('keyup'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onKeyDown).not.toHaveBeenCalled();
+  });
+
+  it('submits on the next press, and on its repeats', () => {
+    down({ isComposing: true, keyCode: 229 });
+    input.dispatchEvent(key('keyup'));
+    expect(down().defaultPrevented).toBe(false);
+    expect(down({ repeat: true }).defaultPrevented).toBe(false);
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels nothing on the keyup, which has no default action to stop', () => {
+    down({ isComposing: true, keyCode: 229 });
     const up = key('keyup');
-    input.dispatchEvent(down);
     input.dispatchEvent(up);
-    expect(down.defaultPrevented).toBe(false);
     expect(up.defaultPrevented).toBe(false);
   });
 

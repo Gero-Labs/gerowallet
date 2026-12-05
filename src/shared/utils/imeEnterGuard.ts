@@ -11,11 +11,17 @@
  *    `@keyup.enter` runs on every platform.
  * Either way a search, a rename or a send fires on a half-typed word.
  *
- * The guard listens first (capture, on window) and stops both events of that one
- * key press before any handler sees them. Nothing is prevented: the IME has
- * already taken the key, and the text it committed arrives through `input`.
+ * The guard listens first (capture, on window) and takes that one key press away
+ * from the page, by both of the ways an Enter reaches a form:
+ *  - its handlers: both events are stopped before any of them sees it;
+ *  - the browser itself, which submits the form a field is in when Enter is
+ *    pressed. That is the default action of the keydown, so the keydown is
+ *    cancelled.
+ * Cancelling costs the IME nothing: it takes its keys before the page is told
+ * about them, and the text it committed arrives through `input`.
  * A second, deliberate Enter passes untouched. One install covers every
- * `@keyup.enter` / `@keydown.enter` in the page, so no handler needs its own check.
+ * `@keyup.enter` / `@keydown.enter` and every `<form>` in the page, so no handler
+ * needs its own check.
  */
 
 /** Chrome flags a key the IME consumed with `isComposing`; 229 is the older signal for the same thing. */
@@ -38,7 +44,12 @@ export function installImeEnterGuard(target: KeyTarget = window): () => void {
     if (!isEnter(event)) return;
     // The key is still held: its repeats belong to the same press as the confirmation.
     if (!event.repeat) confirming = isImeKeyEvent(event);
-    if (confirming) event.stopImmediatePropagation();
+    if (!confirming) return;
+    // Not only the handlers: the browser submits the form on an Enter keydown that
+    // nobody cancelled. A repeat is an ordinary Enter by the time it arrives, so
+    // without this a key held a moment too long submits what was only being typed.
+    event.preventDefault();
+    event.stopImmediatePropagation();
   };
   const onKeyUp = (event: KeyboardEvent): void => {
     if (!isEnter(event) || !confirming) return;
