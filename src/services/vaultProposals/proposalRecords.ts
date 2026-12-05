@@ -10,6 +10,12 @@
  *   freeze or its bundle arrives, and the frames still to be posted.
  * - `vaultProposalChunk:<vaultId>:<proposalId>:<seq>`: one opened chunk, until the bundle is whole.
  * - `vaultProposalBundle:<vaultId>:<proposalId>`: the verified bundle file text.
+ * - `vaultRequestRecord:<vaultId>:<proposalId>`: the permanent record of a closed proposal (GV-112):
+ *   its memo, who proposed it, who signed, rejected, cancelled and submitted it, from which device
+ *   and when this device saw each, and how it closed. Written before the working data above is
+ *   pruned, and kept after it, so History and the ledger export still name who proposed and signed
+ *   a transaction years later. It holds no content key, room token, envelope key, bundle or witness
+ *   file: only what the page was already shown.
  *
  * Pages never read these keys: they get views through the background (`proposalService.ts`).
  * Storage is injected (`InviteKv`), so the service runs in a test without IndexedDB.
@@ -22,6 +28,7 @@ export const ROOM_PREFIX = 'vaultProposalRoom:';
 export const PROPOSAL_PREFIX = 'vaultProposal:';
 export const CHUNK_PREFIX = 'vaultProposalChunk:';
 export const BUNDLE_PREFIX = 'vaultProposalBundle:';
+export const RECORD_PREFIX = 'vaultRequestRecord:';
 
 export interface StoredRoom {
   readonly vaultId: string;
@@ -35,6 +42,11 @@ export interface StoredRoom {
   readonly cursor: number;
   /** gero-sync's `createdAt` of the room the cursor counts in (ms). Another value is another room: the cursor starts again. */
   readonly createdAt?: number;
+  /**
+   * The vault was removed from the wallet and the owner kept its request records (GV-112): a later
+   * attempt to leave the room (gero-sync could not be told the first time) keeps them too.
+   */
+  readonly keepRecords?: true;
   /** When gero-sync took this device as a member (ms); absent until it did. */
   readonly joinedAt?: number;
   /** When the room was last read to its end (ms). */
@@ -74,12 +86,24 @@ export interface StoredWitness {
   readonly file: string;
   /** How it came: this wallet signed here, a `sign` frame, or a file the user imported. */
   readonly via: 'own' | 'room' | 'file';
+  /** The device that posted it (hex): this device for `own`, the frame's sender for `room`; none for a file. */
+  readonly deviceId?: string;
   readonly at: number;
 }
 
 export interface StoredReject {
   readonly credential: string;
   readonly reason: RejectReason;
+  /** The device that posted it (hex). */
+  readonly deviceId?: string;
+  readonly at: number;
+}
+
+/** Who did something to a proposal, from which device, and when this device saw it (ms). */
+export interface StoredAct {
+  readonly credential: string;
+  /** Hex; absent on records kept before device ids were. */
+  readonly deviceId?: string;
   readonly at: number;
 }
 
@@ -117,8 +141,9 @@ export interface StoredProposal {
   readonly invalid?: { readonly code: ProposalRefusalCode; readonly detail?: string };
   readonly witnesses: readonly StoredWitness[];
   readonly rejects: readonly StoredReject[];
-  readonly cancelled?: { readonly credential: string; readonly at: number };
-  readonly submitted?: { readonly here: boolean; readonly at: number };
+  readonly cancelled?: StoredAct;
+  /** `deviceId`: the device whose `submitted` frame arrived first, or this one. */
+  readonly submitted?: { readonly here: boolean; readonly deviceId?: string; readonly at: number };
   /** gero-sync will never take this proposal's freeze or one of its chunks: the upload was given up, and the proposal must be built again. */
   readonly uploadFailed?: boolean;
   /** The proposal built on this device to replace this one (its form was filled from it). Local only: never sent. */
@@ -132,6 +157,43 @@ export interface StoredProposal {
   readonly proposedHere: boolean;
   readonly firstSeenAt: number;
   readonly updatedAt: number;
+}
+
+/**
+ * How a proposal stood on this device when its record was written. The chain says the rest: a
+ * `past_validity` proposal whose transaction is on chain was confirmed, one that is not expired.
+ * `vault_removed`: still open when the owner removed the vault and kept its records;
+ * `room_replaced`: still open when the vault was set up again with another manifest (another room).
+ */
+export type RequestClosedAs = 'past_validity' | 'cancelled' | 'conflict' | 'invalid' | 'incomplete' | 'vault_removed' | 'room_replaced';
+
+/** The permanent record of a closed proposal (GV-112). Never a key, a token, a bundle or a witness file. */
+export interface RequestRecord {
+  readonly v: 1;
+  readonly vaultId: string;
+  readonly proposalId: string;
+  readonly txId?: string;
+  /** Unix seconds: the transaction's validity bound. */
+  readonly expiresAt?: number;
+  /** The inputs the transaction spends: what the vault's other proposals are compared with. */
+  readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
+  /** The proposer's note: a claim, shown only through `displayLabel`. */
+  readonly memo: string;
+  /** The proposer's owner and the device that sent the freeze. */
+  readonly proposer: { readonly credential: string; readonly deviceId: string };
+  readonly proposedHere: boolean;
+  /** Owners whose valid witness this device held, the first per owner, and how each came. */
+  readonly signers: readonly (StoredAct & { readonly via: 'own' | 'room' | 'file' })[];
+  readonly rejects: readonly (StoredAct & { readonly reason: RejectReason })[];
+  readonly cancelled?: StoredAct;
+  readonly submitted?: { readonly here: boolean; readonly deviceId?: string; readonly at: number };
+  readonly closedAs: RequestClosedAs;
+  /** Why the freeze or the bundle did not check out, for `invalid`. */
+  readonly invalidCode?: ProposalRefusalCode;
+  /** When this device first saw the proposal, when it last changed, and when the record was written (ms). */
+  readonly firstSeenAt: number;
+  readonly updatedAt: number;
+  readonly recordedAt: number;
 }
 
 export interface ProposalRecords {
@@ -148,6 +210,10 @@ export interface ProposalRecords {
   removeChunks(vaultId: string, proposalId: string): Promise<void>;
   bundle(vaultId: string, proposalId: string): Promise<string | undefined>;
   setBundle(vaultId: string, proposalId: string, text: string): Promise<void>;
+  record(vaultId: string, proposalId: string): Promise<RequestRecord | undefined>;
+  records(vaultId: string): Promise<RequestRecord[]>;
+  setRecord(record: RequestRecord): Promise<void>;
+  removeRecords(vaultId: string): Promise<void>;
 }
 
 export function createProposalRecords(kv: InviteKv): ProposalRecords {
@@ -172,5 +238,11 @@ export function createProposalRecords(kv: InviteKv): ProposalRecords {
     },
     bundle: (vaultId, proposalId) => kv.get<string>(`${BUNDLE_PREFIX}${id(vaultId, proposalId)}`),
     setBundle: (vaultId, proposalId, text) => kv.set(`${BUNDLE_PREFIX}${id(vaultId, proposalId)}`, text),
+    record: (vaultId, proposalId) => kv.get<RequestRecord>(`${RECORD_PREFIX}${id(vaultId, proposalId)}`),
+    records: async vaultId => (await kv.entries(`${RECORD_PREFIX}${vaultId}:`)).map(([, v]) => v as RequestRecord),
+    setRecord: record => kv.set(`${RECORD_PREFIX}${id(record.vaultId, record.proposalId)}`, record),
+    async removeRecords(vaultId) {
+      for (const [key] of await kv.entries(`${RECORD_PREFIX}${vaultId}:`)) await kv.remove(key);
+    },
   };
 }

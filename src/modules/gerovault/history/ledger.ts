@@ -6,7 +6,10 @@
  * direction or counterparty here comes from a provider's summary. Pure.
  */
 import { Cardano, Serialization } from '@cardano-sdk/core';
+import { blake2b } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
+import { ed25519 } from '@noble/curves/ed25519';
+import { hexToBytes } from '@/shared/gerovault/cbor';
 import type { ValueView } from '@/shared/gerovault/decode';
 import { outputRef, type OutputRef } from '@/shared/utils/provenInputs';
 
@@ -66,6 +69,11 @@ export interface LedgerEntry {
   readonly policyAreas?: readonly LedgerPolicyArea[];
   /** A donation to the treasury in the transaction's body. Absent: none. */
   readonly donationLovelace?: bigint;
+  /**
+   * The key hashes whose witness in the transaction verifies over its id (`verifiedSigners`): who
+   * signed it, as the chain holds it. Absent: not read.
+   */
+  readonly signers?: readonly string[];
 }
 
 export type LedgerPolicyArea = 'staking' | 'governance';
@@ -120,6 +128,33 @@ function partyOf(address: string, context: LedgerContext): LedgerParty {
   if (address === context.vaultAddress) return 'vault';
   if (context.ownStakeKeyHash !== undefined && stakeKeyHashOf(address) === context.ownStakeKeyHash) return 'wallet';
   return 'external';
+}
+
+/**
+ * The key hashes (blake2b-224 of each key) whose vkey witness in `txCbor` is a valid signature over
+ * the transaction id, sorted and once each. The id covers the body only, so a witness a provider
+ * served is believed only once its signature checks here. Empty when the bytes are not
+ * transaction `txHash`, or its scripts failed.
+ */
+export function verifiedSigners(txCbor: string, txHash: string): string[] {
+  try {
+    const tx = Serialization.Transaction.fromCbor(HexBlob(txCbor) as unknown as Serialization.TxCBOR);
+    const id = String(tx.getId()).toLowerCase();
+    if (id !== txHash.toLowerCase() || !tx.isValid()) return [];
+    const message = hexToBytes(id) as Uint8Array;
+    const signers = new Set<string>();
+    for (const [vkey, signature] of tx.witnessSet().vkeys()?.toCore() ?? []) {
+      try {
+        if (!ed25519.verify(hexToBytes(String(signature)) as Uint8Array, message, hexToBytes(String(vkey)) as Uint8Array)) continue;
+        signers.add(String(blake2b.hash(HexBlob(String(vkey)), 28)).toLowerCase());
+      } catch {
+        // A witness that does not read is no signer.
+      }
+    }
+    return [...signers].sort();
+  } catch {
+    return [];
+  }
 }
 
 /** The ids of the transactions that created `txCbor`'s inputs, or undefined when it is not transaction `txHash`. */
