@@ -84,6 +84,7 @@ import { InviteApiError, type InviteApi, type SetupResponse, type SetupStateRow 
 import type { VaultIndexChooser, VaultKeyAuth, VaultKeyMaterial } from './inviteKeys';
 import type { BlockedInviter, InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredLink, StoredReceived, StoredRelay, StoredSetup } from './inviteRecords';
 import { resolveCosignerEntry, type ResolveProblem, type ResolvedCosigner } from './resolveCosigner';
+import { successorOf, type SuccessorMatch } from './successorMatch';
 
 // -------------------------------------------------------------------------------------------------
 // Errors and views
@@ -243,6 +244,11 @@ export interface ReceivedView {
   readonly revokedByInviter: boolean;
   /** The inviter's address is blocked on this device now: the sheet offers Unblock, never Join. */
   readonly inviterBlocked?: boolean;
+  /**
+   * The vaults held here that this open invitation may succeed (GV-110): its reply key is a device
+   * a co-owner uses in each (`successorMatch.ts`). Decided on this device; a hint, never proof.
+   */
+  readonly successorOf?: readonly SuccessorMatch[];
   readonly digest: string;
   readonly vault: { readonly name: string; readonly threshold: number; readonly owners: number };
   readonly inviter: { readonly label: string; readonly credential: string; readonly handle?: string; readonly payment: string; readonly stake: string };
@@ -663,9 +669,24 @@ export function createInviteService(deps: InviteServiceDeps) {
     return out;
   }
 
+  /** The vault an open invitation may succeed, from the accepted vaults of the wallets that may answer it. Never throws. */
+  async function successorFor(r: StoredReceived, wallets: readonly AnsweringWallet[]): Promise<readonly SuccessorMatch[] | undefined> {
+    const vaults = deps.vaults;
+    if (!vaults || wallets.length === 0) return undefined;
+    const network = vaultNetworkOf(r.network);
+    try {
+      const held = await Promise.all(wallets.map(w => vaults.list(w.walletId, { status: 'accepted', network })));
+      return successorOf(r.summary.replyKey, network, held);
+    } catch {
+      return undefined;
+    }
+  }
+
   async function receivedView(r: StoredReceived): Promise<ReceivedView> {
     const s = r.summary;
     const expired = r.state === 'open' && nowS() >= s.expiresAt;
+    const wallets = r.state === 'open' ? await answeringWallets(r) : [];
+    const successor = r.state === 'open' && !expired ? await successorFor(r, wallets) : undefined;
     return {
       ref: r.ref,
       source: r.source,
@@ -683,7 +704,8 @@ export function createInviteService(deps: InviteServiceDeps) {
       vault: { name: s.vaultName, threshold: s.threshold, owners: s.owners },
       inviter: { label: s.inviterLabel, credential: s.inviterCredential, ...(s.inviterHandle ? { handle: s.inviterHandle } : {}), payment: s.inviterPayment, stake: s.inviterStake },
       participants: s.participants,
-      wallets: r.state === 'open' ? await answeringWallets(r) : [],
+      wallets,
+      ...(successor ? { successorOf: successor } : {}),
       ...(r.join ? {
         join: {
           walletId: r.join.walletId,

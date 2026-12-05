@@ -249,6 +249,56 @@ you" row while this device's owner has not shared theirs, opening the vault's Go
 copy-and-paste text (`gerovault-drep-key:`) remains for an owner whose device has no room or did
 not read it within the room's retention (5.7).
 
+#### 4.7.1 Address book operations (GV-33, added 3 Dec 2026)
+
+The vault's shared address book travels as announcements too: names the owners give the addresses
+the vault pays, shown on the approval sheet. **Advisory only**: a native script checks signatures,
+never destinations, so an entry allows nothing and a missing one blocks nothing; no screen calls it a
+rule or a policy. The announcement is one operation, canonical CBOR (`../addressBook.ts`):
+
+```
+AddressBookOp = { t: "address-book", v: 1, network: tstr, vaultId: bstr 32, author: bstr 28,
+                  address: bstr (a Shelley payment address on the vault's network),
+                  ? label: tstr (1 to 64 bytes, `labels.ts`; absent: the address is removed),
+                  at: uint (ms, the author's clock) }
+```
+
+- **Signed by the owner who made it.** The frame is signed by the sender's bound vault device key
+  (4), and a receiver takes the operation only when `author` is that device's owner (`NOT_BOUND`,
+  detail `announce_other_owner`, otherwise), for this vault and network (`WRONG_VAULT` /
+  `WRONG_NETWORK`). One dated more than 10 minutes ahead of the receiver's clock is held and taken
+  once that clock reaches it (at most 64 held per vault), so a fast clock neither wins every later
+  change nor loses its entry. A DRep key announcement has no `t`, so a reader tells the two apart by
+  it; a client that reads only DRep keys refuses an operation as `BAD_FRAME` and changes nothing.
+- **The address** is keyed by its canonical bech32 (`addr` / `addr_test`, lower case): an address
+  typed in upper case is the same entry, one re-encoded under another prefix is refused.
+- **Any owner may add, rename or remove any entry.** For one address the operation with the larger
+  `at` wins, then the larger `author`, then the larger BLAKE2b-256 digest
+  (`"gero-vault/v1|address-book|" || op`), whatever the arrival order, so every device holding the
+  same operations shows the same book. A removal is kept, so an older entry arriving later does not
+  come back. At most 256 named addresses per vault: a new address beyond that is not taken (no named
+  entry is ever pushed out, which would differ per device), and at most 1,024 removals (the oldest
+  go). An owner's new operation is dated after the one it replaces.
+- **Stored** per vault in the private store (`vaultAddressBook:<vaultId>`, `addressBookRecords.ts`),
+  never in `chrome.storage.local` or the vault record; forgotten with the vault's room.
+- **Shared again.** gero-sync forgets items 30 days after their last one (5.7), so each device posts
+  its own owner's winning operations again every 14 days (the same bytes, under a fresh id): a
+  device that joins later still reads the book while a device of each author is alive.
+- **In the recovery package.** An export pulls the room, then writes the book's live names and
+  addresses, oldest first, into the package's `addressBook`. The package keeps no author, date or
+  operation, so whatever reads them back on a restore treats them as the restoring owner's own;
+  that reading is not done yet.
+- **Push.** An address book item pushes like any `announce` (5.6). A device whose pull found only
+  address book operations shows a silent line (`addressBook`): "{name} changed the address book of
+  {vault}", with a row in Activity, or, when nothing changed (an entry shared again), "The address
+  book of {vault} is up to date", with no row.
+- **The approval sheet** names an external payment from the book, with who added it, and keeps this
+  device's own contact name beside it when the two differ. It warns when no owner named the address,
+  when the name came from the request's proposer or is less than 3 days old, and when another
+  address in the book has the same name.
+- A vault without a room on a device has no shared book there: the sheet falls back to the device's
+  own contacts and does not warn.
+
 ## 5. gero-sync API
 
 All routes under `/api/notify/v1`, signed and checked exactly like INVITE-PROTOCOL 7.1 (relay-key
@@ -324,7 +374,8 @@ proposal").
 ### 5.8 What gero-sync sees
 
 Which relay devices share a room, when items arrive, their kinds and sizes, and how many owners
-sign. Never the vault id, a manifest or its hash, a device id of the vault, a key, an address, an
+sign. Address book operations (4.7.1) are `announce` items too: their number, timing and sizes (a
+label's length, an enterprise or a base address) are visible, as is the fortnightly re-share. Never the vault id, a manifest or its hash, a device id of the vault, a key, an address, an
 amount or a memo: those are inside the envelope (4.0). It can drop, delay,
 reorder or repeat items: a missing chunk leaves a proposal incomplete, a missing sign leaves it
 collecting, a repeat is ignored by nonce. It cannot forge a frame (device signatures), read one

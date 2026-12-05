@@ -30,6 +30,7 @@ import {
   firstManifest,
   holdersNamedLikeOwners,
   holdersWithoutDuplicates,
+  localDateTime,
   ownVaultKeys,
   readCosigner,
   recordInviteQr,
@@ -56,6 +57,7 @@ import {
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
 import { LedgerVaultError, isLedgerVaultErrorCode, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import type { RenewalTerms } from '@/modules/gerovault/backup/backupCountdown';
+import type { SuccessorCosigner, SuccessorTerms } from '@/modules/gerovault/changeOwners/changeOwnersModel';
 import { VaultKeyGroupError, resolveSameKeyWalletIds, vaultsOfRecords } from './vaultKeyGroup';
 
 export const CREATE_STEPS = ['template', 'cosigners', 'backup', 'verify'] as const;
@@ -673,6 +675,53 @@ export function useCreateVault(deps: CreateVaultDeps) {
     setBackupThreshold(from.backupThreshold);
   }
 
+  /** The vault a change of owners replaces (GV-110), once the page prefilled from it. */
+  const successorOf = shallowRef<{ readonly vaultId: string; readonly name?: string; readonly cosigners: readonly SuccessorCosigner[]; readonly replacesSelf: boolean } | null>(null);
+
+  /**
+   * Starts a change of owners: the old vault's threshold as changed, the owners who stay (by their
+   * names here) and those added, and its dated backup path with the same holders, threshold and,
+   * while it still passes the rules, the same date. Every owner gives a new key, so the rows are
+   * invitations (a vault with a backup path takes keys by paste or QR, as any such vault does).
+   * Only before this wallet's keys exist.
+   */
+  function prefillSuccessor(terms: SuccessorTerms, name: string): void {
+    if (own.value || setup.value || saved.value) return;
+    markSuccessor(terms);
+    template.name = name;
+    template.owners = clampOwners(terms.owners);
+    template.threshold = clampThreshold(terms.threshold, template.owners);
+    template.acknowledged = false;
+    backup.enabled = terms.backup !== undefined;
+    syncDrafts();
+    const mode: DraftRow['mode'] = terms.backup ? 'paste' : 'invite';
+    drafts.value = drafts.value.map((row, i) => ({ ...row, label: terms.cosigners[i]?.label ?? '', mode }));
+    if (terms.backup) {
+      const labels = terms.backup.holderLabels.length > 0 ? terms.backup.holderLabels.slice(0, 20) : [''];
+      holderDrafts.value = labels.map(label => ({ id: nextId++, ...EMPTY_COSIGNER, label, mode: 'paste' }));
+      setBackupThreshold(terms.backup.threshold);
+      // The old date where it still passes; otherwise the default stays and the step says why.
+      if (terms.backup.opensAtMs !== undefined) {
+        const kept = { ...backup, ...localDateTime(terms.backup.opensAtMs) };
+        if (backupTerms(deps.network, now(), kept, holderDrafts.value.length).ok) setBackupTime(localDateTime(terms.backup.opensAtMs));
+      }
+    }
+  }
+
+  /**
+   * Names the vault this page builds a successor for, and changes nothing else: for a resumed setup
+   * of a change of owners, whose terms come from the setup itself.
+   */
+  function markSuccessor(terms: SuccessorTerms): void {
+    if (saved.value) return;
+    successorOf.value = {
+      vaultId: terms.fromVaultId,
+      ...(terms.fromName ? { name: terms.fromName } : {}),
+      cosigners: terms.cosigners,
+      replacesSelf: terms.replacesSelf,
+    };
+  }
+
   /** The script terms of the backup choice now: the slot, or the first rule it breaks. */
   const backupCheck = computed<BackupTerms>(() => backupTerms(deps.network, now(), { ...backup }, holderDrafts.value.length));
 
@@ -933,6 +982,9 @@ export function useCreateVault(deps: CreateVaultDeps) {
     removeHolder,
     renewalOf,
     prefillRenewal,
+    successorOf,
+    prefillSuccessor,
+    markSuccessor,
     setup,
     inviteProblem,
     inviteBusy,

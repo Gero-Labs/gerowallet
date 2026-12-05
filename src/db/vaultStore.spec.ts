@@ -354,6 +354,31 @@ describe('vault store', () => {
     expect(updated.closeOut).toBeUndefined();
   });
 
+  it('remembers a change of owners of an accepted vault on this device, and forgets it (GV-110)', async () => {
+    const wallet = walletId();
+    await vaultStore.addCandidate(wallet, candidate());
+    const change = { startedAt: 1_800_000_000_000, change: 'krk.0.2', walletId: 4 };
+    // A candidate is not the user's yet: nothing to change.
+    expect(await refusal(vaultStore.update(wallet, id, { ownerChange: change }))).toBe('INVALID_INPUT');
+    await vaultStore.accept(wallet, id);
+    let updated = await vaultStore.update(wallet, id, { ownerChange: change });
+    expect(updated.ownerChange).toEqual(change);
+    updated = await vaultStore.update(wallet, id, { ownerChange: { ...change, setupId: 'a'.repeat(32), successorVaultId: 'b'.repeat(64) } });
+    expect(updated.ownerChange).toEqual({ ...change, setupId: 'a'.repeat(32), successorVaultId: 'b'.repeat(64) });
+    for (const ownerChange of [
+      { ...change, change: 'not a change' },
+      { ...change, startedAt: 0 },
+      { ...change, walletId: 0 },
+      { ...change, setupId: 'A'.repeat(32) },
+      { ...change, successorVaultId: 'b'.repeat(63) },
+      { ...change, extra: 1 },
+    ]) {
+      expect(await refusal(vaultStore.update(wallet, id, { ownerChange } as never))).toBe('INVALID_INPUT');
+    }
+    updated = await vaultStore.update(wallet, id, { ownerChange: null });
+    expect(updated.ownerChange).toBeUndefined();
+  });
+
   describe('a vault\u2019s look on this device', () => {
     async function acceptedVault(): Promise<number> {
       const wallet = walletId();
