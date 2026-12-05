@@ -8,12 +8,13 @@ import { computed, getCurrentScope, onScopeDispose, shallowRef, watch, type Comp
 import type { Cardano } from '@cardano-sdk/core';
 import type { VaultChainReader, VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import { proveOutputs, type OutputRef } from '@/shared/utils/provenInputs';
-import { inputRefsOf, ledgerEntry, type LedgerContext, type LedgerEntry } from './ledger';
+import { inputRefsOf, ledgerEntry, verifiedSigners, type LedgerContext, type LedgerEntry } from './ledger';
 
 /** How often a transaction that could not be read is asked for again (a new block triggers the next try). */
 export const LEDGER_MAX_ATTEMPTS = 3;
 
-interface Raw { readonly cbor: string; readonly proven: ReadonlyMap<OutputRef, Cardano.TxOut> }
+/** `signers`: checked once, when read (each witness is a signature check), not on every recompute. */
+interface Raw { readonly cbor: string; readonly proven: ReadonlyMap<OutputRef, Cardano.TxOut>; readonly signers: readonly string[] }
 
 export interface VaultLedger {
   /** Entries by transaction id, for the transactions read so far. */
@@ -49,7 +50,8 @@ export function useVaultLedger(
           const output = proven.get(ref);
           if (output) own.set(ref, output);
         }
-        found.set(hash, { cbor: (cbors.get(hash) as string).toLowerCase(), proven: own });
+        const cbor = (cbors.get(hash) as string).toLowerCase();
+        found.set(hash, { cbor, proven: own, signers: verifiedSigners(cbor, hash) });
       }
     } catch {
       // Nothing read this time: the rows stay without an amount, and the next block asks again.
@@ -87,7 +89,7 @@ export function useVaultLedger(
     if (!current) return out;
     for (const [hash, item] of raw.value) {
       const entry = ledgerEntry(item.cbor, hash, item.proven, current);
-      if (entry) out.set(hash, entry);
+      if (entry) out.set(hash, { ...entry, signers: item.signers });
     }
     return out;
   });

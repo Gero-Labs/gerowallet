@@ -5,8 +5,8 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Ed25519PrivateKey, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
-import { signingBundleHash, type UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import { newManifest, nextRevisionRemovingDevice } from '@/shared/gerovault';
+import { signingBundleHash, type UnsignedTxBundle, type VaultRecord } from '@/modules/gerovault/contracts';
+import { displayLabel, newManifest, nextRevisionRemovingDevice } from '@/shared/gerovault';
 import { proposalState } from '@/shared/gerovault/proposals';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { drepKeyDigest, encodeDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
@@ -32,10 +32,16 @@ import {
 } from '@/shared/gerovault/proposals';
 import { fixedBytes, fixedRandom, roomDevice, testRoom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
-import { RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
-import { CHUNK_PREFIX, PROPOSAL_PREFIX, ROOM_PREFIX } from './proposalRecords';
+import { NAMES, RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
+import { BUNDLE_PREFIX, CHUNK_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
 import type { RoomTransport } from './proposalApi';
-import { ADDRESS_BOOK_RESHARE_MS, MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, ProposalServiceError, type ProposalDetail } from './proposalService';
+import { ADDRESS_BOOK_RESHARE_MS, MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPOSAL_RETENTION_MS, ProposalServiceError, type ProposalDetail } from './proposalService';
+import { historyProposalsOf } from '@/modules/gerovault/history/useHistoryProposals';
+import { historyRow } from '@/modules/gerovault/history/historyDisplay';
+import { exportRows, geroCsv, geroJson, GERO_CSV_HEADER } from '@/modules/gerovault/history/ledgerExport';
+import { filterRows, proposalRow } from '@/modules/gerovault/proposals/proposalModel';
+import { rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
+import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { ADDRESS_BOOK_PREFIX } from './addressBookRecords';
 import { encodeAddressBookOp } from '@/shared/gerovault/addressBook';
 import { Cardano } from '@cardano-sdk/core';
@@ -1064,6 +1070,268 @@ describe('removing a vault from a wallet (GV-90)', () => {
   });
 });
 
+describe('a closed request keeps its record (GV-112)', () => {
+  const recordKeys = (d: HarnessDevice) => [...d.kv.map.keys()].filter(k => k.startsWith(RECORD_PREFIX));
+  const stored = (d: HarnessDevice, proposalId: string) => d.kv.map.get(`${RECORD_PREFIX}${two.id}:${proposalId}`) as RequestRecord | undefined;
+  // Only what a row reads of the spend context: the threshold, the owners and this wallet's own credential.
+  const context = (owner: number) => ({ threshold: 2, owners: two.people.map(p => p.credential), self: { credential: two.people[owner].credential } }) as unknown as Pick<VaultSpendContext, 'threshold' | 'owners' | 'self'>;
+  const names = (credential: string) => NAMES[two.people.findIndex(p => p.credential === credential)] ?? credential.slice(0, 8);
+  const t = (key: string) => key;
+
+  /** Adam proposes and signs, Dana signs, Adam submits: the transaction "went on chain". */
+  async function confirmedRequest(): Promise<{ adam: HarnessDevice; dana: HarnessDevice; proposalId: string; expiresAt: number }> {
+    const [adam, dana] = await devices(two);
+    const { proposalId, expiresAt } = await proposeBy(adam, two, spend2, 'Q4 payroll');
+    await dana.service.sync(ids(dana, two));
+    await signIn(dana, two, proposalId, RIGHT);
+    await adam.service.sync(ids(adam, two));
+    await adam.service.markSubmitted({ ...ids(adam, two), proposalId });
+    await dana.service.sync(ids(dana, two));
+    return { adam, dana, proposalId, expiresAt: expiresAt as number };
+  }
+
+  it('prunes a confirmed request after the retention, and History and the export still name its memo, proposer and signers', async () => {
+    const { adam, dana, proposalId, expiresAt } = await confirmedRequest();
+    // Within the retention nothing changes: the request is still held whole.
+    clock = expiresAt * 1000 + 1000;
+    await dana.service.syncAll();
+    expect(dana.kv.map.has(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`)).toBe(true);
+    expect(recordKeys(dana)).toEqual([]);
+
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    // The working data is gone: the proposal, its bundle and its chunks.
+    expect([...dana.kv.map.keys()].filter(k => k.startsWith(PROPOSAL_PREFIX) || k.startsWith(BUNDLE_PREFIX) || k.startsWith(CHUNK_PREFIX))).toEqual([]);
+    expect(recordKeys(dana)).toEqual([`${RECORD_PREFIX}${two.id}:${proposalId}`]);
+
+    const listing = await dana.service.list(ids(dana, two));
+    expect(listing.proposals).toEqual([]);
+    expect(listing.records).toHaveLength(1);
+    expect(listing.records[0]).toMatchObject({ proposalId, archived: true, status: 'open', txId: spend2.bundle.txId, memo: 'Q4 payroll', proposer: two.people[0].credential, submitted: true, submittedHere: false });
+    expect([...listing.records[0].signed].sort()).toEqual(two.people.map(p => p.credential).sort());
+
+    // History: the row of the transaction is named by the memo, and says who proposed and signed.
+    const byTx = historyProposalsOf(listing);
+    const proposal = byTx.get(spend2.bundle.txId);
+    expect(proposal).toMatchObject({ proposalId, memo: 'Q4 payroll', proposer: two.people[0].credential });
+    expect(historyRow({ txHash: spend2.bundle.txId }, undefined, false, proposal, { vault: 'Ops', wallet: 'Main' }, t).title).toBe(displayLabel('Q4 payroll'));
+
+    // The ledger export of that row, Gero CSV and JSON, with memos and approvers asked for.
+    const history = [{ txHash: spend2.bundle.txId, blockHeight: 100, blockTime: 1_700_000_000 }];
+    const rows = exportRows(history, new Map(), byTx, 200, { memos: true, approvers: true }, names);
+    expect(rows[0]).toMatchObject({ memo: 'Q4 payroll', proposer: 'Adam' });
+    expect([...(rows[0].approvers ?? [])].sort()).toEqual(['Adam', 'Dana']);
+    const csv = geroCsv(rows, two.id, { memos: true, approvers: true }).split('\r\n');
+    const cells = csv[1].split(',');
+    expect(cells[GERO_CSV_HEADER.indexOf('memo')]).toBe('Q4 payroll');
+    expect(cells[GERO_CSV_HEADER.indexOf('proposer')]).toBe('Adam');
+    expect(cells[GERO_CSV_HEADER.indexOf('approvers')].split('; ').sort()).toEqual(['Adam', 'Dana']);
+    const json = JSON.parse(geroJson(rows, { vaultId: two.id, network: 'preprod', exportedAt: clock, tipHeight: 200 }, { memos: true, approvers: true })) as { rows: { memo?: string; proposer?: string; approvers?: string[] }[] };
+    expect(json.rows[0]).toMatchObject({ memo: 'Q4 payroll', proposer: 'Adam' });
+    expect(json.rows[0].approvers?.sort()).toEqual(['Adam', 'Dana']);
+    // Not asked for: not written.
+    expect(exportRows(history, new Map(), byTx, 200, { memos: false, approvers: false }, names)[0]).not.toHaveProperty('memo');
+
+    // Its page opens from the record: who signed, nothing to sign or send.
+    const detail = await dana.service.get({ ...ids(dana, two), proposalId });
+    expect(detail).toMatchObject({ archived: true, memo: 'Q4 payroll', witnessFiles: [] });
+    expect(detail).not.toHaveProperty('bundleText');
+    expect(await code(signIn(dana, two, proposalId, RIGHT))).toBe('NOT_FOUND');
+    expect(await code(dana.service.cancel({ ...ids(dana, two), proposalId }))).toBe('NOT_FOUND');
+
+    // Adam's device keeps its own record, with its own signature marked as made here.
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await adam.service.syncAll();
+    expect(stored(adam, proposalId)).toMatchObject({ proposedHere: true, closedAs: 'past_validity', submitted: { here: true } });
+  });
+
+  it('records who acted from which device, and when this device saw it', async () => {
+    const { dana, proposalId, expiresAt } = await confirmedRequest();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    const record = stored(dana, proposalId) as RequestRecord;
+    const adamDevice = two.devices[0].binding.deviceId;
+    const danaDevice = two.devices[1].binding.deviceId;
+    expect(record.proposer).toEqual({ credential: two.people[0].credential, deviceId: adamDevice });
+    expect(record.signers.map(s => ({ credential: s.credential, deviceId: s.deviceId, via: s.via }))).toEqual([
+      { credential: two.people[0].credential, deviceId: adamDevice, via: 'room' },
+      { credential: two.people[1].credential, deviceId: danaDevice, via: 'own' },
+    ]);
+    expect(record.submitted).toMatchObject({ here: false, deviceId: adamDevice });
+    expect(record.signers.every(s => typeof s.at === 'number')).toBe(true);
+    expect(record.recordedAt).toBe(clock);
+  });
+
+  it('keeps no content key, room token, envelope key, bundle or witness file in a record', async () => {
+    const { dana, proposalId, expiresAt } = await confirmedRequest();
+    const working = dana.kv.map.get(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`) as { freeze: { contentKey: string }; witnesses: { file: string }[] };
+    const room = dana.kv.map.get(`${ROOM_PREFIX}${two.id}`) as { roomToken: string; envelopeKey: string };
+    const bundleText = dana.kv.map.get(`${BUNDLE_PREFIX}${two.id}:${proposalId}`) as string;
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    const record = stored(dana, proposalId) as RequestRecord;
+    const text = JSON.stringify(record);
+    expect(text).not.toContain(working.freeze.contentKey);
+    expect(text).not.toContain(room.roomToken);
+    expect(text).not.toContain(room.envelopeKey);
+    expect(text).not.toContain(spend2.bundle.bodyCbor);
+    expect(bundleText.length).toBeGreaterThan(0);
+    for (const w of working.witnesses) expect(text).not.toContain(w.file);
+    expect(Object.keys(record).sort()).toEqual(['closedAs', 'expiresAt', 'firstSeenAt', 'inputs', 'memo', 'proposalId', 'proposedHere', 'proposer', 'recordedAt', 'rejects', 'signers', 'submitted', 'txId', 'updatedAt', 'v', 'vaultId']);
+  });
+
+  it('keeps an expired request and a cancelled one that never reached the chain, and lists them under closed requests', async () => {
+    const [adam, dana] = await devices(two);
+    const expired = await proposeBy(adam, two, spend2, 'Never sent');
+    const other = await testSpend(two, { lovelace: 4_000_000n, seed: 5 });
+    const cancelled = await proposeBy(adam, two, other, 'Changed my mind');
+    await dana.service.sync(ids(dana, two));
+    await dana.service.reject({ ...ids(dana, two), proposalId: expired.proposalId, reason: 'declined_by_owner' });
+    await adam.service.cancel({ ...ids(adam, two), proposalId: cancelled.proposalId });
+    await dana.service.sync(ids(dana, two));
+
+    clock = Math.max(expired.expiresAt as number, cancelled.expiresAt as number) * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    const listing = await dana.service.list(ids(dana, two));
+    expect(listing.proposals).toEqual([]);
+    expect(listing.records.map(r => r.proposalId).sort()).toEqual([expired.proposalId, cancelled.proposalId].sort());
+    expect(stored(dana, expired.proposalId)).toMatchObject({ closedAs: 'past_validity', rejects: [{ credential: two.people[1].credential, reason: 'declined_by_owner', deviceId: two.devices[1].binding.deviceId }] });
+    expect(stored(dana, cancelled.proposalId)).toMatchObject({ closedAs: 'cancelled', cancelled: { credential: two.people[0].credential, deviceId: two.devices[0].binding.deviceId } });
+
+    // The inbox: the chain holds neither transaction, so one is expired and the other cancelled; both closed, with nothing to do.
+    const chain = { confirmed: new Set<string>(), utxoRefs: new Set(spend2.bundle.inputs.map(i => `${i.txId}#${i.index}`)) };
+    const rows = listing.records.map(view => proposalRow(view, context(1), clock, chain));
+    const byId = new Map(rows.map(r => [r.view.proposalId, r]));
+    expect(byId.get(expired.proposalId)?.state).toBe('expired');
+    expect(byId.get(cancelled.proposalId)?.state).toBe('cancelled');
+    expect(rows.every(r => r.closed && !r.canSign && !r.canSubmit && !r.needsMe && rowAction(r) === 'view')).toBe(true);
+    expect(filterRows(rows, 'closed')).toHaveLength(2);
+    expect(filterRows(rows, 'all')).toHaveLength(0);
+    expect(filterRows(rows, 'needsMe')).toHaveLength(0);
+    // Not on chain: no History row can match them, but a record of a confirmed one would.
+    expect(historyProposalsOf({ proposals: [], records: listing.records }).size).toBe(2);
+  });
+
+  it('lists a proposal held and its record once, the proposal first (a worker stopped between the two writes)', async () => {
+    const { dana, proposalId, expiresAt } = await confirmedRequest();
+    const working = dana.kv.map.get(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`);
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    // The record was written and the worker stopped before the working data went.
+    const first = stored(dana, proposalId);
+    dana.kv.map.set(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`, working);
+    const listing = await dana.service.list(ids(dana, two));
+    expect(listing.proposals.map(p => p.proposalId)).toEqual([proposalId]);
+    expect(listing.records).toEqual([]);
+    clock += 60_000;
+    await dana.service.syncAll();
+    expect((await dana.service.list(ids(dana, two))).records.map(r => r.proposalId)).toEqual([proposalId]);
+    // The record kept wins: written again, nothing of it changes.
+    expect(stored(dana, proposalId)).toEqual(first);
+  });
+
+  it('removes the records with the vault, unless the owner keeps them', async () => {
+    const { adam, proposalId, expiresAt } = await confirmedRequest();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await adam.service.syncAll();
+    expect(recordKeys(adam)).toHaveLength(1);
+    const record = adam.records.get(two.id) as VaultRecord;
+
+    expect(await code(adam.service.leave({ ...ids(adam, two), keepRecords: 'yes' }))).toBe('INVALID_INPUT');
+    expect(await adam.service.leave({ ...ids(adam, two), keepRecords: true })).toEqual({ cancelled: 0, left: true });
+    expect(recordKeys(adam)).toHaveLength(1);
+    // A later sync of the device does not drop what the owner kept.
+    await adam.service.syncAll();
+    expect(recordKeys(adam)).toHaveLength(1);
+
+    // Added back: shown again.
+    adam.records.set(two.id, record);
+    expect((await adam.service.list(ids(adam, two))).records.map(r => r.proposalId)).toEqual([proposalId]);
+
+    // Removed again without keeping them: gone.
+    expect(await adam.service.leave(ids(adam, two))).toEqual({ cancelled: 0, left: true });
+    expect(recordKeys(adam)).toEqual([]);
+  });
+
+  it('records every request still held when the vault is removed with its records kept, through a room leave retried later', async () => {
+    const { dana, proposalId } = await confirmedRequest();
+    // Dana's own open request too: removing cancels it, and it is recorded as cancelled.
+    const open = await proposeBy(dana, two, await testSpend(two, { lovelace: 3_000_000n, seed: 7 }), 'Still open');
+    rooms.fault = (_device, method) => (method === 'DELETE' ? new FakeRoomsError(503, 'unavailable') : undefined);
+    expect(await dana.service.leave({ ...ids(dana, two), keepRecords: true })).toMatchObject({ left: false });
+    expect(dana.kv.map.get(`${ROOM_PREFIX}${two.id}`)).toMatchObject({ keepRecords: true });
+    rooms.fault = undefined;
+    await dana.service.syncAll();
+    expect(dana.kv.map.has(`${ROOM_PREFIX}${two.id}`)).toBe(false);
+    expect(recordKeys(dana).sort()).toEqual([`${RECORD_PREFIX}${two.id}:${proposalId}`, `${RECORD_PREFIX}${two.id}:${open.proposalId}`].sort());
+    expect(stored(dana, open.proposalId)).toMatchObject({ closedAs: 'cancelled', memo: 'Still open' });
+    // Sent, its validity not passed yet: how it stood when the vault was removed. The chain says the rest.
+    expect(stored(dana, proposalId)).toMatchObject({ closedAs: 'vault_removed', submitted: { here: false } });
+  });
+
+  it('never lets the room\u2019s old frames open a recorded request again, or hide or overwrite its record (review finding)', async () => {
+    const { adam, dana, proposalId, expiresAt } = await confirmedRequest();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    const kept = stored(dana, proposalId);
+    const record = dana.records.get(two.id) as VaultRecord;
+    // Removed with the records kept, then added back: the room is read again from the start, and
+    // gero-sync still serves the request's freeze, chunk and signatures.
+    await dana.service.leave({ ...ids(dana, two), keepRecords: true });
+    dana.records.set(two.id, record);
+    const listing = await dana.service.sync(ids(dana, two));
+    expect(rooms.rooms.get(roomIdOf(two))?.items.some(i => i.proposalId === proposalId && i.kind === 'freeze')).toBe(true);
+    expect(listing.proposals).toEqual([]);
+    expect(listing.records.map(r => r.proposalId)).toEqual([proposalId]);
+    // A late frame alone (Adam's device signs it again) hides nothing either.
+    rooms.inject(roomIdOf(two), frameBy(two, adam.device, proposalId, origin => cancelFrameOf(origin, fixedRandom('late cancel'))));
+    expect((await dana.service.sync(ids(dana, two))).records.map(r => r.proposalId)).toEqual([proposalId]);
+    clock += PROPOSAL_RETENTION_MS * 2;
+    await dana.service.syncAll();
+    expect(stored(dana, proposalId)).toEqual(kept);
+  });
+
+  it('keeps the records when the worker stops part way through a removal that kept them (review finding)', async () => {
+    const { dana, expiresAt } = await confirmedRequest();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    // The device's wallet list cannot be read right after the vault was removed: the leave stops there.
+    let failing = false;
+    const walletIds = async () => {
+      if (failing) throw new Error('wallets unreadable');
+      return [dana.walletId];
+    };
+    const again = await makeDevice(rooms, now, two, 1, two.devices[1], { deps: { vaults: { walletIds, list: async id => (id === dana.walletId ? [...dana.records.values()] : []), get: async (id, v) => (id === dana.walletId ? dana.records.get(v) : undefined), update: async () => undefined, remove: async (_id, v) => { dana.records.delete(v); failing = true; } } } });
+    for (const [k, v] of dana.kv.map) again.kv.map.set(k, v);
+    again.records.clear();
+    await expect(again.service.leave({ ...ids(again, two), keepRecords: true })).rejects.toThrow();
+    failing = false;
+    await again.service.syncAll();
+    expect([...again.kv.map.keys()].filter(k => k.startsWith(RECORD_PREFIX))).toHaveLength(1);
+  });
+
+  it('drops the records of a vault no wallet of the device holds any more', async () => {
+    const { dana, expiresAt } = await confirmedRequest();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    expect(recordKeys(dana)).toHaveLength(1);
+    dana.records.delete(two.id);
+    await dana.service.syncAll();
+    expect([...dana.kv.map.keys()]).toEqual([]);
+  });
+
+  it('records the requests of a vault set up again with the same owners', async () => {
+    const [adam] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2, 'Before the new manifest');
+    const again = newManifest({ vault: two.vault, network: 'preprod', owners: two.people.map((p, i) => ({ vaultKeys: p.vaultKeys, devices: [two.devices[i].binding] })), revisedAt: VECTOR_REVISED_AT + 3600 });
+    adam.records.set(two.id, await recordFor(two, 0, again));
+    const listing = await adam.service.sync(ids(adam, two));
+    expect(listing.proposals).toEqual([]);
+    expect(listing.records.map(r => r.proposalId)).toEqual([proposalId]);
+    expect(stored(adam, proposalId)).toMatchObject({ closedAs: 'room_replaced', memo: 'Before the new manifest' });
+  });
+});
+
 describe('the shared address book (GV-33)', () => {
   const testnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
   const mainnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
@@ -1179,6 +1447,14 @@ describe('the shared address book (GV-33)', () => {
     // A wallet that does not hold the vault is shown no counterparties, whatever this device keeps.
     expect(await adam.service.addressBook({ walletId: 99, vaultId: two.id })).toEqual({ available: false, reason: 'no_vault', canEdit: false, entries: [] });
     await adam.service.leave(ids(adam, two));
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(false);
+  });
+
+  it('is forgotten with the vault also when the owner keeps its request records (GV-112)', async () => {
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(true);
+    await adam.service.leave({ ...ids(adam, two), keepRecords: true });
     expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(false);
   });
 });

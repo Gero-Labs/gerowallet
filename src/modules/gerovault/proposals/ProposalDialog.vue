@@ -84,6 +84,14 @@
             <SpendSignersCard nested :progress="progress" :details="detailsVisible" :self-label="selfLabel" :self-can-sign="canSignHere" />
           </template>
 
+          <!-- A closed request's record (GV-112): its working data is gone, so who signed is read from the record. -->
+          <section v-if="detail.archived" class="proposal-dialog__record" data-test="proposal-record">
+            <p class="t-body-sm proposal-dialog__line" data-test="proposal-record-signers">
+              {{ detail.signed.length > 0 ? $t('gerovault.proposals.record.signers', { names: detail.signed.map(ownerName).join(', ') }) : $t('gerovault.proposals.record.noSigners') }}
+            </p>
+            <p class="t-caption proposal-dialog__hint">{{ $t('gerovault.proposals.record.note') }}</p>
+          </section>
+
           <!-- This wallet's signature is asked for, and this kind of wallet cannot sign for a vault here yet: said so, no control. -->
           <div v-if="cannotSignHere" data-test="proposal-cannot-sign">
             <VaultSignPanel :support="support" />
@@ -929,7 +937,8 @@ watch(mark, (next, previous) => {
   margin-inline-start: var(--g-s-2);
   color: var(--g-accent);
 }
-.proposal-dialog__rejects {
+.proposal-dialog__rejects,
+.proposal-dialog__record {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
