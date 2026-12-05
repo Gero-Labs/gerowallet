@@ -476,3 +476,38 @@ Which code for the cases the sections above do not name:
 | A `cancel` from a proposer device for a request another device froze | `NOT_BOUND` |
 | A `cancel` from an owner other than the proposer's | `NOT_BOUND` |
 | An `announce` whose announcement names another owner than the sender device's | `NOT_BOUND` |
+
+## 7. Activity export (GV-113, added 3 Dec 2026)
+
+Each device keeps, for every request, the frames it accepted or sent: `freeze`, `sign`, `reject`,
+`cancel` and `submitted`, as signed and never a chunk (at most 145 per request). It keeps them after
+the request's working data is pruned, beside its record, and drops them with the records. These
+frames are evidence: each one shows which device of the manifest sent what, for which vault and
+request. Their sealed parts stay sealed: no key that opens them is kept or exported, so a request's
+transaction id and memo in the export are the exporting device's own reading. Times are when that
+device accepted or sent each frame; a frame carries no time from its sender. There is no hash chain:
+an export proves the acts it lists, not that none was left out.
+
+```
+ActivityExport (JSON) = {
+  format: "gero-vault-activity/v1", vaultId: hex 32, network, exportedAt: ISO 8601,
+  manifest: hex,                       ; the canonical CBOR of the manifest the device holds
+  requests: [{ proposalId: hex 16, txId?: hex 32, memo?: text,   ; memo only when the exporter chose
+               entries: [{ kind: "proposed" | "signed" | "rejected" | "cancelled" | "submitted",
+                           deviceId?: hex 16, credential?: hex 28, via?: "own" | "room" | "file",
+                           reason?: text, seenAt: ISO 8601,
+                           frame?: hex }] }]           ; the frame's canonical CBOR, signature included
+}
+```
+
+**Verification** (`verifyActivityExport`, offline, against only the manifest inside):
+1. The manifest decodes, and its `vaultId` is the export's.
+2. For each entry with a `frame`, the frame decodes. Its `vaultId` is the export's (`wrong_vault`). Its
+   `proposalId`, its type (`freeze` for `proposed` and so on) and its sender match the entry
+   (`mismatch`).
+3. The sender is a device the manifest names, bound or kept in a tombstone (`unknown_device`), and the
+   signature is that device's key over the frame digest of 4 (`bad_signature`).
+
+An entry without a frame (a signature imported by file, whose device is not known, or one this device
+never posted) is counted as unproven and never shown as device-signed.
+
