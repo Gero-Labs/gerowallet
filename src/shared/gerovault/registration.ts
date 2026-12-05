@@ -10,12 +10,18 @@
  * candidate, never a vault (spec 4.0). `decodeRegistration` checks the shape only and never
  * throws; `rebuildFromRegistration` is the check that the scripts are the vault the participants'
  * own keys make, each participant's keys at one index of their own.
+ *
+ * A registration may also carry a DRep script (role 3, CIP-0105's DRep role under 1854'), as
+ * Eternl writes `types` [0, 2, 3]. It is decoded and hashed like the others, but nothing checks it
+ * against the participants' keys yet: `rebuildFromRegistration` rebuilds payment and stake only and
+ * says that a DRep script was present (`drep: 'unverified'`).
  */
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { CborError, CborItem, CborValue, bytesToHex, hexToBytes, readCbor } from './cbor';
 import { CIP83_CHUNK, CIP83_DEFAULT_PASSPHRASE, cip83Decrypt, cip83Encrypt } from './cip83';
+import { DREP_ROLE } from './drep';
 import { GeroVaultError } from './errors';
 import { deriveParticipantKeyHashes, deriveVaultKey, vaultKeyHashes } from './keys';
 import { DISCOVERY_GAP_LIMIT, ParticipantIndexHistory } from './indexAllocation';
@@ -48,8 +54,11 @@ export const MAX_REGISTRATION_BYTES = 16384;
 const METADATA_LIMITS = { maxDepth: 16, maxItems: 4096 };
 const SCRIPT_LIMITS = { maxDepth: 8, maxItems: 512 };
 const MAX_SCRIPT_KEYS = 64;
-/** Two sets of at most 20 owners and 20 backup holders, payment and stake keys each. */
-export const MAX_PARTICIPANTS = 80;
+/**
+ * 20 owners with payment, stake and DRep keys and 20 backup holders with payment and stake keys:
+ * a registration may name a participant by any of their keys.
+ */
+export const MAX_PARTICIPANTS = 100;
 /** An encrypted field longer than this many 64-character chunks is refused (4 KiB of base64). */
 const MAX_CHUNKS = 64;
 /**
@@ -62,7 +71,7 @@ const MAX_CHUNKS = 64;
 export const MAX_ENCRYPTED_FIELDS = 64;
 
 const KEY_HASH = /^[0-9a-f]{56}$/;
-const SUPPORTED_TYPES: readonly number[] = [ROLE.PAYMENT, ROLE.STAKE];
+const SUPPORTED_TYPES: readonly number[] = [ROLE.PAYMENT, ROLE.STAKE, DREP_ROLE];
 
 // ---------------------------------------------------------------------------------------------
 // Encoding
@@ -237,12 +246,26 @@ export interface DecodedParticipant {
   readonly icon?: RegistrationText;
 }
 
+/** A role a registration's `types` may name: the vault's two, or the DRep role. */
+export type RegistrationRole = Role | typeof DREP_ROLE;
+
+/** A script as a registration publishes it; a payment or stake one is a `VaultScript`. */
+export interface RegisteredScript extends Omit<VaultScript, 'role'> {
+  readonly role: RegistrationRole;
+}
+
 export interface DecodedRegistration {
   readonly encryption: 'none' | 'basic';
-  /** The scripts in `types` order, each hashed over its published bytes. */
-  readonly scripts: readonly VaultScript[];
+  /** The scripts in `types` order, each hashed over its published bytes, the DRep script included. */
+  readonly scripts: readonly RegisteredScript[];
   readonly payment: VaultScript;
   readonly stake?: VaultScript;
+  /**
+   * The DRep script (role 3), when `types` names one. Decoded and hashed only: no check ties it to
+   * the participants' keys, so it is a claim of the registration's publisher, never the vault's
+   * DRep credential.
+   */
+  readonly drep?: RegisteredScript;
   readonly name?: RegistrationText;
   readonly description?: RegistrationText;
   readonly icon?: RegistrationText;
@@ -417,7 +440,7 @@ function scriptFromCbor(item: CborItem, depth: number, keys: Set<string>): Carda
   }
 }
 
-function decodeScript(bytes: Uint8Array, role: Role): VaultScript {
+function decodeScript(bytes: Uint8Array, role: RegistrationRole): RegisteredScript {
   const item = cbor(bytes, SCRIPT_LIMITS);
   const script = scriptFromCbor(item, 0, new Set());
   const hex = bytesToHex(bytes);
@@ -428,13 +451,18 @@ function decodeScript(bytes: Uint8Array, role: Role): VaultScript {
     return refuse('SCRIPT_INVALID', 'not serializable');
   }
   if (canonical !== hex) refuse('NON_CANONICAL_SCRIPT');
-  return vaultScript(role, script);
+  // `vaultScript` hashes the same canonical bytes; the role is the registration's.
+  return Object.freeze({ ...vaultScript(ROLE.PAYMENT, script), role });
 }
+
+const isVaultScript = (s: RegisteredScript): s is VaultScript => s.role === ROLE.PAYMENT || s.role === ROLE.STAKE;
 
 function scriptItems(input: RegistrationInput['nativeScripts']): Uint8Array[] {
   if (input && 'cbor' in input) {
     const bytes = readHex(input.cbor, 'native scripts');
-    const root = cbor(bytes, SCRIPT_LIMITS);
+    // The array holds up to one script per role, each bounded as `SCRIPT_LIMITS` again below, so
+    // the array is given each script's budget: the verdict must not depend on the input form.
+    const root = cbor(bytes, { maxDepth: SCRIPT_LIMITS.maxDepth + 1, maxItems: SCRIPT_LIMITS.maxItems * SUPPORTED_TYPES.length + 1 });
     if (root.value.type !== 'array') return refuse('SCRIPT_INVALID', 'not an array');
     return root.value.value.map(i => bytes.subarray(i.start, i.end));
   }
@@ -470,14 +498,14 @@ function text(value: Meta | undefined, encrypted: boolean, what: string): Regist
   return { kind: 'encrypted', chunks: Object.freeze(chunks) };
 }
 
-function decodeTypes(value: Meta | undefined): Role[] {
+function decodeTypes(value: Meta | undefined): RegistrationRole[] {
   if (value?.k !== 'list' || value.v.length === 0) return refuse('TYPES_INVALID', 'types is not a non-empty list');
   const types = value.v.map(asInt);
   if (types.some(t => t === undefined || !SUPPORTED_TYPES.includes(t)) || new Set(types).size !== types.length) {
-    refuse('TYPES_INVALID', 'types are distinct roles 0 and 2');
+    refuse('TYPES_INVALID', 'types are distinct roles 0, 2 and 3');
   }
   if (!types.includes(ROLE.PAYMENT)) refuse('NO_PAYMENT_SCRIPT');
-  return types as Role[];
+  return types as RegistrationRole[];
 }
 
 function decodeParticipants(value: Meta | undefined, encrypted: boolean, keys: Set<string>): Record<string, DecodedParticipant> {
@@ -522,11 +550,14 @@ function decode(input: RegistrationInput): DecodedRegistration {
   const registration: { -readonly [K in keyof DecodedRegistration]: DecodedRegistration[K] } = {
     encryption: encrypted ? 'basic' : 'none',
     scripts: Object.freeze(scripts),
-    payment: scripts.find(s => s.role === ROLE.PAYMENT),
+    payment: scripts.filter(isVaultScript).find(s => s.role === ROLE.PAYMENT),
+    // A participant may be keyed by a key hash of the DRep script too.
     participants: Object.freeze(decodeParticipants(fields.get('participants'), encrypted, keys)),
   };
-  const stake = scripts.find(s => s.role === ROLE.STAKE);
+  const stake = scripts.filter(isVaultScript).find(s => s.role === ROLE.STAKE);
   if (stake) registration.stake = stake;
+  const drep = scripts.find(s => s.role === DREP_ROLE);
+  if (drep) registration.drep = drep;
   for (const field of ['name', 'description', 'icon'] as const) {
     const value = text(fields.get(field), encrypted, field);
     if (value) registration[field] = value;
@@ -662,6 +693,11 @@ export type RebuildResult =
       readonly indexes: readonly (number | undefined)[];
       /** The key order is the one `buildVaultScripts` writes (sorted by bytes). */
       readonly canonicalOrder: boolean;
+      /**
+       * `'unverified'` when the registration carries a DRep script: it was not rebuilt or checked,
+       * so nothing about it is known beyond its hash. `'absent'` otherwise.
+       */
+      readonly drep: 'absent' | 'unverified';
     }
   | { readonly ok: false; readonly code: RebuildRefusalCode; /** Position of the participant at fault. */ readonly participant?: number };
 
@@ -733,13 +769,14 @@ async function locate(
 }
 
 /**
- * Rebuilds a registered vault from its participants' keys (the wallet's own among them), each
+ * Rebuilds a registered vault's payment and stake scripts from its participants' keys (the
+ * wallet's own among them), each
  * participant found on their own (CIP-0146 discovery): a participant's payment key must be in
  * the payment script and their stake key in the stake script, at one index of theirs, while
  * different participants may sit at different indexes. Every key hash of both scripts must belong
  * to exactly one participant, and a participant is an owner or a backup holder in both scripts.
  * The scripts are then instantiated again in the registration's key order and must hash the same.
- * Never throws.
+ * A DRep script is not read: the result says it is there (`drep: 'unverified'`). Never throws.
  */
 export async function rebuildFromRegistration(
   registration: DecodedRegistration,
@@ -824,13 +861,18 @@ function assemble(
     backups: Object.freeze(backups),
     indexes: Object.freeze(located.map(l => l.index)),
     canonicalOrder: canonical.payment.hash === vault.payment.hash && canonical.stake.hash === vault.stake.hash,
+    drep: registration.drep ? 'unverified' : 'absent',
   };
 }
 
 /**
  * Registrations are discovery hints: the same scripts can be registered any number of times, by
  * anyone. This keeps one registration per pair of script hashes, the first in the order given
- * (CIP-0146 discovery keeps the oldest, so pass them oldest first).
+ * (CIP-0146 discovery keeps the oldest, so pass them oldest first). The DRep script is not part of
+ * the key: a later registration of the same vault with another DRep script is dropped, and anyone
+ * who knows the scripts can register first with a DRep script of their own. So the kept `drep` is
+ * never evidence of the vault's DRep credential: whatever verifies it must read every registration
+ * of the vault, not the deduped one.
  */
 export function dedupeRegistrations(registrations: readonly DecodedRegistration[]): DecodedRegistration[] {
   const seen = new Set<string>();
