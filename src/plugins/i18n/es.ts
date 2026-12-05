@@ -3026,6 +3026,8 @@ export default {
   'gerovault.settings.notify.sent.hint': 'Un copropietario dice que se envió una solicitud',
   'gerovault.settings.notify.governance.title': 'Gobernanza',
   'gerovault.settings.notify.governance.hint': 'Un copropietario comparte su clave de DRep',
+  'gerovault.settings.notify.reminders.title': 'Recordatorios',
+  'gerovault.settings.notify.reminders.hint': 'Una solicitud aún espera tu firma: una vez al día y otra vez 2 horas antes de que venza. Los muestra este navegador mientras está abierto',
   'gerovault.settings.notify.failed': 'No se pudo guardar ese cambio. Inténtalo de nuevo.',
   'gerovault.settings.settle.title': 'Cuándo cuenta un pago',
   'gerovault.settings.settle.received': 'Recibido',

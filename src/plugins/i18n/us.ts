@@ -3090,6 +3090,8 @@ export default {
   'gerovault.settings.notify.sent.hint': 'A co-owner says a request was sent',
   'gerovault.settings.notify.governance.title': 'Governance',
   'gerovault.settings.notify.governance.hint': 'A co-owner shares their DRep key',
+  'gerovault.settings.notify.reminders.title': 'Reminders',
+  'gerovault.settings.notify.reminders.hint': 'A request still waits for your signature: once a day, and once more 2 hours before it expires. Shown by this browser while it is open',
   'gerovault.settings.notify.failed': 'That change couldn\'t be saved. Try again.',
   'gerovault.settings.settle.title': 'When a payment counts',
   'gerovault.settings.settle.received': 'Received',
