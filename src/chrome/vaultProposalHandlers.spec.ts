@@ -52,6 +52,8 @@ describe('vault proposal handlers', () => {
       leave: { walletId: 3, vaultId: 'v' },
       activity: { walletId: 3, vaultId: 'v' },
       exportActivity: { walletId: 3, vaultId: 'v' },
+      notes: { walletId: 3, vaultId: 'v' },
+      addNote: { walletId: 3, vaultId: 'v', txId: 't' },
       addressBook: { walletId: 3, vaultId: 'v', sync: true },
       setAddressBookEntry: { walletId: 3, vaultId: 'v', address: 'addr', label: 'Acme' },
       removeAddressBookEntry: { walletId: 3, vaultId: 'v', address: 'addr' },

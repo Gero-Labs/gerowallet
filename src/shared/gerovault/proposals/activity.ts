@@ -206,3 +206,23 @@ function senderOf(bytes: Uint8Array, devices: readonly KnownDevice[]): ActivityF
   const device = devices.find(d => d.deviceId === deviceId);
   return { deviceId, ...(device?.credential ? { credential: device.credential } : {}), ...(device ? { role: device.role } : {}) };
 }
+
+/**
+ * Checks a note's kept frame (GV-114): a `note` of this vault and network, with this id, from the
+ * device it is attributed to, that device an owner's (the author named), and its signature. Never throws.
+ */
+export async function checkNoteEvidence(
+  frameBytes: Uint8Array,
+  devices: readonly KnownDevice[],
+  expect: { readonly vaultId: string; readonly network: string; readonly noteId: string; readonly deviceId: string; readonly credential: string },
+): Promise<EvidenceVerdict> {
+  const decoded = decodeFrame(frameBytes);
+  if (decoded.ok === false) return 'not_a_frame';
+  const frame: Frame = decoded.value;
+  if (bytesToHex(frame.vaultId) !== expect.vaultId || frame.network !== expect.network) return 'wrong_vault';
+  if (frame.type !== 'note' || bytesToHex(frame.proposalId) !== expect.noteId || bytesToHex(frame.from) !== expect.deviceId) return 'mismatch';
+  const device = devices.find(d => d.deviceId === expect.deviceId);
+  if (!device) return 'unknown_device';
+  if (device.credential !== expect.credential) return 'mismatch';
+  return (await verifyFrameSignature(frame, device.ed25519Pub)) ? 'ok' : 'bad_signature';
+}

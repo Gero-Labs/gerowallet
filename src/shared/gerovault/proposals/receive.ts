@@ -21,7 +21,7 @@ import type { InviteNetwork } from '../invite/constants';
 import { sameBytes } from '../invite/codec';
 import { refuseProposal, type RejectReason } from './constants';
 import { compareBytes, verifyFrameSignature, type Frame, type FrameOf } from './frame';
-import { decodeHead, decodeReject, decodeSubmitted, joinPlaintext, recipientSetHash, type ProposalHead } from './payloads';
+import { decodeHead, decodeNote, decodeReject, decodeSubmitted, joinPlaintext, recipientSetHash, type NotePayload, type ProposalHead } from './payloads';
 import { openPart, openWrap, type ProposalRef } from './seal';
 
 /** What a room's frames are checked against: the manifest this device accepted, and its hashes. */
@@ -159,4 +159,20 @@ export function manifestHasRoom(manifest: VaultManifest): boolean {
   const m = normalizeManifest(manifest);
   if (m.roles.external.some(e => e.role === 'owner')) return false;
   return m.roles.owners.length > 0 && m.roles.owners.every(o => o.devices.length > 0);
+}
+
+/**
+ * Opens a `note` (GV-114, PROTOCOL 4.9) whose sender `checkSender` accepted as an owner device: the
+ * wraps cover exactly the manifest's key-wrap recipients (`SUBSET_MISMATCH`), this device's wrap
+ * opens the key and the note opens under it (`DECRYPT_FAILED`), the note reads (`BAD_FRAME`).
+ */
+export function openNote(frame: FrameOf<'note'>, ctx: RoomContext, own: OwnDevice): NotePayload {
+  const expected = keyWrapRecipients(ctx.manifest).map(b => hexToBytes(b.deviceId) as Uint8Array).sort(compareBytes);
+  const wraps = frame.body.wraps;
+  if (wraps.length !== expected.length || wraps.some((w, i) => !sameBytes(w.to, expected[i]))) return refuseProposal('SUBSET_MISMATCH', 'wraps');
+  if (!sameBytes(frame.body.recipientSetHash, recipientSetHash(expected))) return refuseProposal('SUBSET_MISMATCH', 'recipientSetHash');
+  const mine = wraps.find(w => sameBytes(w.to, own.deviceId));
+  if (!mine) return refuseProposal('SUBSET_MISMATCH', 'own');
+  const ref = refOf(frame);
+  return decodeNote(openPart('note', ref, openWrap(ref, frame.from, mine, own.x25519Secret), frame.body.part));
 }

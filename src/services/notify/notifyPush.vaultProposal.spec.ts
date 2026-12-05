@@ -66,6 +66,14 @@ describe('vault proposal push', () => {
     expect((await h.store.getInbox())[0].needsYou).toBe(false);
   });
 
+  it('words a co-owner’s comment on a transaction and opens the vault’s History, asking nothing (GV-114)', async () => {
+    const h = harness(found({ kind: 'note', proposalId: '', who: 'Dana', needsMe: false }));
+    const r = await h.handlers.handlePush(push());
+    expect(strip(r.body)).toBe('Dana added a comment to a transaction of Ops petty cash');
+    expect(r.route).toEqual({ dashboard: `/vaults/${VAULT}/history`, sidepanel: null });
+    expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: false, x: { vaultId: VAULT, vaultTab: 'history' } });
+  });
+
   it('names a proposer device with its role, never as a co-owner (GV-111)', async () => {
     const h = harness(found({ who: 'Bookkeeper', byProposer: true }));
     expect(strip((await h.handlers.handlePush(push())).body)).toBe('Bookkeeper (proposer) asks the owners to sign a payment from Ops petty cash');

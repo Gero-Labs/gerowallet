@@ -21,7 +21,7 @@ export const PLAINTEXT_TAG = `${PROPOSAL_PROTOCOL}|proposal|`;
  * The six proposal kinds, and `announce`: a vault announcement (an owner's DRep key, GV-93) that
  * travels in the room under its own random proposal id and belongs to no proposal (PROTOCOL 4.7).
  */
-export const FRAME_TYPES = ['freeze', 'chunk', 'sign', 'reject', 'submitted', 'cancel', 'announce'] as const;
+export const FRAME_TYPES = ['freeze', 'chunk', 'sign', 'reject', 'submitted', 'cancel', 'announce', 'note'] as const;
 export type FrameType = (typeof FRAME_TYPES)[number];
 
 export const VAULT_ID_BYTES = 32;
@@ -46,6 +46,10 @@ export const MAX_PLAINTEXT_BYTES = 4_194_304;
 export const CHUNK_BYTES = 49_152;
 /** A memo is at most this many UTF-16 code units (the contract says "chars"; see the PR notes). */
 export const MAX_MEMO_CHARS = 280;
+/** A request's or a note's reference (GV-114): an invoice or order number, at most this many UTF-16 code units. */
+export const MAX_REFERENCE_CHARS = 64;
+/** A note's sealed payload (GV-114): a transaction id, at most 280 code units of text and a reference. */
+export const MAX_NOTE_BYTES = 2048;
 /** One wrap per key-wrap recipient: a manifest binds at most this many devices. */
 export const MAX_WRAPS = 64;
 

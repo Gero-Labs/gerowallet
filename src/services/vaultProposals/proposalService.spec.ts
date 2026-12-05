@@ -35,12 +35,13 @@ import {
 import { fixedBytes, fixedRandom, roomDevice, testRoom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
 import { NAMES, RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
-import { BUNDLE_PREFIX, CHUNK_PREFIX, EVIDENCE_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
+import { BUNDLE_PREFIX, CHUNK_PREFIX, EVIDENCE_PREFIX, NOTE_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
 import type { RoomTransport } from './proposalApi';
 import { ADDRESS_BOOK_RESHARE_MS, MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPOSAL_RETENTION_MS, ProposalServiceError, type ProposalDetail } from './proposalService';
 import { historyProposalsOf } from '@/modules/gerovault/history/useHistoryProposals';
+import { notesByTxOf } from '@/modules/gerovault/history/useHistoryNotes';
 import { historyRow } from '@/modules/gerovault/history/historyDisplay';
-import { exportRows, geroCsv, geroJson, GERO_CSV_HEADER } from '@/modules/gerovault/history/ledgerExport';
+import { csvCell, exportRows, geroCsv, geroJson, koinlyCsv, GERO_CSV_HEADER } from '@/modules/gerovault/history/ledgerExport';
 import { filterRows, proposalRow } from '@/modules/gerovault/proposals/proposalModel';
 import { rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
@@ -1596,6 +1597,116 @@ describe('the activity log (GV-113)', () => {
   });
 });
 
+describe('references and notes (GV-114)', () => {
+  const DEPOSIT = 'de'.repeat(32);
+  const names = (credential: string) => NAMES[two.people.findIndex(p => p.credential === credential)] ?? credential.slice(0, 8);
+
+  it('carries a request\u2019s reference to every co-owner\u2019s device, its record, History and the export', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await adam.service.propose({ ...ids(adam, two), bundle: JSON.parse(spend2.text) as unknown, memo: 'Rent', reference: 'INV-2026-042' });
+    const seen = (await dana.service.sync(ids(dana, two))).proposals[0];
+    expect(seen).toMatchObject({ proposalId, memo: 'Rent', reference: 'INV-2026-042' });
+    const byTx = historyProposalsOf(await dana.service.list(ids(dana, two)));
+    expect(byTx.get(spend2.bundle.txId)).toMatchObject({ reference: 'INV-2026-042' });
+    const rows = exportRows([{ txHash: spend2.bundle.txId, blockHeight: 1, blockTime: 1 }], new Map(), byTx, 2, { memos: true, approvers: false }, names);
+    const cells = geroCsv(rows, two.id, { memos: true, approvers: false }).split('\r\n')[1].split(',');
+    expect(cells[GERO_CSV_HEADER.indexOf('order_id')]).toBe('INV-2026-042');
+    expect(cells[GERO_CSV_HEADER.indexOf('memo')]).toBe('Rent');
+    expect(exportRows([{ txHash: spend2.bundle.txId, blockHeight: 1, blockTime: 1 }], new Map(), byTx, 2, { memos: false, approvers: false }, names)[0]).not.toHaveProperty('reference');
+    // Malformed references are refused before anything is sent.
+    for (const bad of [' padded', 'x'.repeat(65), 'line\nbreak', 'rtl\u202eoverride', 7]) {
+      expect(await code(adam.service.propose({ ...ids(adam, two), bundle: JSON.parse(spend2.text) as unknown, reference: bad }))).toBe('INVALID_INPUT');
+    }
+  });
+
+  it('lets an owner note a deposit; the co-owner\u2019s device shows it with its author, and the export carries it', async () => {
+    const [adam, dana] = await devices(two);
+    const note = await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7' });
+    expect(note).toMatchObject({ txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7', credential: two.people[0].credential, mine: true, proof: 'signed' });
+    expect(note).not.toHaveProperty('pending');
+    await dana.service.sync(ids(dana, two));
+    const { notes } = await dana.service.notes(ids(dana, two));
+    expect(notes).toEqual([expect.objectContaining({ txId: DEPOSIT, text: '=Client refund', reference: 'RMA-7', credential: two.people[0].credential, deviceId: two.devices[0].binding.deviceId, mine: false, proof: 'signed' })]);
+    const byTx = notesByTxOf(notes);
+    const rows = exportRows([{ txHash: DEPOSIT, blockHeight: 1, blockTime: 1 }], new Map(), new Map(), 2, { memos: true, approvers: false }, names, undefined, byTx);
+    expect(rows[0].notes).toEqual([{ author: 'Adam', text: '=Client refund', reference: 'RMA-7' }]);
+    // The notes cell is JSON: a note's text can never read as another note or author.
+    const csv = geroCsv(rows, two.id, { memos: true, approvers: false });
+    expect(csv).toContain(csvCell(JSON.stringify([{ author: 'Adam', text: '=Client refund', reference: 'RMA-7' }])));
+    expect(exportRows([{ txHash: DEPOSIT, blockHeight: 1, blockTime: 1 }], new Map(), new Map(), 2, { memos: false, approvers: false }, names, undefined, byTx)[0]).not.toHaveProperty('notes');
+    // gero-sync learns nothing of it: not the text, the reference or the transaction.
+    const sent = JSON.stringify(rooms.calls);
+    for (const secret of ['Client refund', 'RMA-7', DEPOSIT]) expect(sent).not.toContain(secret);
+  });
+
+  it('never changes a request\u2019s memo, and is refused from a proposer device', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2, 'Original memo');
+    await dana.service.sync(ids(dana, two));
+    await dana.service.addNote({ ...ids(dana, two), txId: spend2.bundle.txId, text: 'Paid late' });
+    expect((await adam.service.sync(ids(adam, two))).proposals.find(p => p.proposalId === proposalId)?.memo).toBe('Original memo');
+    expect((await adam.service.notes(ids(adam, two))).notes.map(n => n.text)).toEqual(['Paid late']);
+    expect(await code(adam.service.addNote({ ...ids(adam, two), txId: 'zz', text: 'x' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: '   ' }))).toBe('INVALID_INPUT');
+    const prop = await testRoom(2, 2, [], [{ n: 9 }]);
+    const bookkeeper = await makeDevice(rooms, now, prop, 0, prop.proposers[0]);
+    expect(await code(bookkeeper.service.addNote({ walletId: bookkeeper.walletId, vaultId: prop.id, txId: DEPOSIT, text: 'x' }))).toBe('PROPOSER_DEVICE');
+  });
+
+  it('says in a push that a co-owner commented, and opens the vault\u2019s History', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'Refund' });
+    const push = rooms.pushes[rooms.pushes.length - 1];
+    expect(push).toMatchObject({ to: dana.name });
+    expect(await dana.service.forPush(push.roomId, push.seq)).toMatchObject({ kind: 'note', vaultId: two.id, who: 'Adam', needsMe: false });
+  });
+
+  it('refuses a note sent under another item kind, and keeps the first note under an id', async () => {
+    const [adam, dana] = await devices(two);
+    await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'First' });
+    const item = rooms.rooms.get(roomIdOf(two))?.items.find(i => i.kind === 'announce') as { proposalId: string; frame: string };
+    // The same sealed note relabelled as a signature: the kind beside it disagrees with the frame.
+    rooms.inject(roomIdOf(two), { proposalId: item.proposalId, kind: 'sign', frame: item.frame });
+    // And repeated as it was: the first under the id counts once.
+    rooms.inject(roomIdOf(two), { proposalId: item.proposalId, kind: 'announce', frame: item.frame });
+    await dana.service.sync(ids(dana, two));
+    expect((await dana.service.notes(ids(dana, two))).notes.map(n => n.text)).toEqual(['First']);
+    expect(dana.logs.some(l => l.includes('BAD_FRAME') && l.includes('item'))).toBe(true);
+  });
+
+  it('escapes a reference and a memo that start like a formula, in Gero CSV and in Koinly', async () => {
+    const byTx = new Map([[DEPOSIT, { proposalId: 'p', memo: '+SUM(1)', signed: [], reference: '=CMD()' }]]);
+    const history = [{ txHash: DEPOSIT, blockHeight: 1, blockTime: 1 }];
+    const rows = exportRows(history, new Map([[DEPOSIT, { txHash: DEPOSIT, kind: 'received' as const, amount: { lovelace: 1n, tokens: [] }, more: 0, fee: 0n, feeFromVault: false, inputs: [], outputs: [], left: { lovelace: 0n, tokens: [] }, arrived: { lovelace: 1n, tokens: [] } }]]), byTx, 2, { memos: true, approvers: false }, names);
+    const cells = geroCsv(rows, two.id, { memos: true, approvers: false }).split('\r\n')[1].split(',');
+    expect(cells[GERO_CSV_HEADER.indexOf('order_id')]).toBe("'=CMD()");
+    expect(cells[GERO_CSV_HEADER.indexOf('memo')]).toBe("'+SUM(1)");
+    expect(koinlyCsv(rows, { memos: true }, () => '').split('\r\n')[1]).toContain("'+SUM(1) · =CMD()");
+  });
+
+  it('keeps a note the room did not take as pending, sends it once with the next pull, and drops notes with the vault unless kept', async () => {
+    const [adam, dana] = await devices(two);
+    rooms.fault = (_device, method) => (method === 'POST' ? new FakeRoomsError(503, 'unavailable') : undefined);
+    expect(await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'Later' })).toMatchObject({ pending: true });
+    rooms.fault = undefined;
+    await adam.service.sync(ids(adam, two));
+    expect((await adam.service.notes(ids(adam, two))).notes[0]).not.toHaveProperty('pending');
+    await dana.service.sync(ids(dana, two));
+    expect((await dana.service.notes(ids(dana, two))).notes.map(n => n.text)).toEqual(['Later']);
+    // Its answer lost: gero-sync took it, and the next send of the same id is refused. One note, not two.
+    const stored = [...adam.kv.map.entries()].find(([k]) => k.startsWith(NOTE_PREFIX)) as [string, Record<string, unknown>];
+    const posted = rooms.rooms.get(roomIdOf(two))?.items.filter(i => i.kind === 'announce').length;
+    adam.kv.map.set(stored[0], { ...stored[1], pending: rooms.rooms.get(roomIdOf(two))?.items.find(i => i.kind === 'announce')?.frame });
+    await adam.service.sync(ids(adam, two));
+    expect(rooms.rooms.get(roomIdOf(two))?.items.filter(i => i.kind === 'announce').length).toBe(posted);
+    expect((await adam.service.notes(ids(adam, two))).notes[0]).not.toHaveProperty('pending');
+    await adam.service.addNote({ ...ids(adam, two), txId: DEPOSIT, text: 'Kept' });
+    await adam.service.leave(ids(adam, two));
+    expect([...adam.kv.map.keys()].filter(k => k.startsWith(NOTE_PREFIX))).toEqual([]);
+  });
+});
+
 describe('the shared address book (GV-33)', () => {
   const testnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
   const mainnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
@@ -1699,6 +1810,17 @@ describe('the shared address book (GV-33)', () => {
     await adam.service.syncAll();
     const again = rooms.pushes.filter(p => p.to === dana.name).pop()!;
     expect(await dana.service.forPush(again.roomId, again.seq)).toMatchObject({ kind: 'addressBook', quiet: true });
+  });
+
+  it('takes an address book change and a comment (GV-114) from one pull, both under the item kind `announce`, and tells the comment', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    await adam.service.addNote({ ...ids(adam, two), txId: 'de'.repeat(32), text: 'Refund to Acme' });
+    const push = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(push.roomId, push.seq)).toMatchObject({ kind: 'note', vaultId: two.id, who: 'Adam', needsMe: false });
+    expect((await dana.service.addressBook(ids(dana, two))).entries).toMatchObject([{ address: ACME(), label: 'Acme', author: two.people[0].credential }]);
+    expect((await dana.service.notes(ids(dana, two))).notes).toMatchObject([{ txId: 'de'.repeat(32), text: 'Refund to Acme', credential: two.people[0].credential }]);
   });
 
   it('is unavailable for a vault without a room, and forgotten with the vault', async () => {
