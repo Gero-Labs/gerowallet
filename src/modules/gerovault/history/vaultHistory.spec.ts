@@ -525,6 +525,15 @@ describe('the History list', () => {
     expect(details.get('[data-test="vault-history-change-breakdown"]').text()).toBe('230.5 sent + 0.181 fee');
   });
 
+  it('names a proposer device that prepared the payment, with its role, beside who signed (GV-111)', async () => {
+    const wrapper = await mountList(payment.id, {
+      proposals: new Map<string, HistoryProposal>([[payment.id, { proposalId: PROPOSAL, memo: 'Invoice 42', signed: ['k1', 'k2'], preparedBy: { label: 'Bookkeeper', standing: 'bound' } }]]),
+    });
+    const details = row(wrapper, payment).get('[data-test="vault-history-details"]');
+    expect(details.get('[data-test="vault-history-prepared-by"]').text()).toBe(`gerovault.proposals.preparedBy ${JSON.stringify({ name: displayLabel('Bookkeeper') })}`);
+    expect(details.get('[data-test="vault-history-signers"]').text()).toBe('Adam (you), Dana');
+  });
+
   it('shows the facts of a payment: the id with copy and the explorer, when, the fee, the proposal and who signed; every output whole on request', async () => {
     const tip = historyOf(consolidate, payment, deposit)[1].blockHeight as number;
     const wrapper = await mountList(payment.id, { tipHeight: tip + 99 });

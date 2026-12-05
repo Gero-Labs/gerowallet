@@ -210,6 +210,10 @@
                     <dd class="t-body-sm vault-history__fact-main">
                       <router-link class="vault-history__link" :to="proposalTo(proposal.proposalId)" data-test="vault-history-proposal-link">{{ view.title }}</router-link>
                     </dd>
+                    <!-- Prepared by a proposer device (GV-111): it holds no vault key and signed nothing. -->
+                    <dd v-if="proposal.preparedBy" class="t-caption" data-test="vault-history-prepared-by">
+                      {{ $t('gerovault.proposals.preparedBy', { name: displayLabel(proposal.preparedBy.label) }) }}
+                    </dd>
                     <dd v-if="proposal.signed.length > 0" class="t-caption">
                       {{ $t('gerovault.history.signedBy') }}
                       <span data-test="vault-history-signers">{{ proposal.signed.map(ownerName).join(', ') }}</span>
@@ -279,7 +283,7 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
-import type { VaultNetwork } from '@/shared/gerovault';
+import { displayLabel, type VaultNetwork } from '@/shared/gerovault';
 import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
 import { GEROVAULT_PROPOSAL_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import VaultAssetIcon from '@/modules/gerovault/assets/VaultAssetIcon.vue';

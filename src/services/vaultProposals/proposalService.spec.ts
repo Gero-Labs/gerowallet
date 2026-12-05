@@ -6,7 +6,7 @@ import { Ed25519PrivateKey, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
 import { signingBundleHash, type UnsignedTxBundle, type VaultRecord } from '@/modules/gerovault/contracts';
-import { displayLabel, newManifest, nextRevisionRemovingDevice } from '@/shared/gerovault';
+import { displayLabel, newManifest, nextManifestRevision, nextRevisionRemovingDevice } from '@/shared/gerovault';
 import { proposalState } from '@/shared/gerovault/proposals';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { drepKeyDigest, encodeDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
@@ -1302,6 +1302,171 @@ describe('a closed request keeps its record (GV-112)', () => {
     expect(listing.proposals).toEqual([]);
     expect(listing.records.map(r => r.proposalId)).toEqual([proposalId]);
     expect(stored(adam, proposalId)).toMatchObject({ closedAs: 'room_replaced', memo: 'Before the new manifest' });
+  });
+});
+
+describe('a proposer device (GV-111)', () => {
+  let prop: TestRoom;
+  let propSpend: TestSpend;
+  beforeAll(async () => {
+    prop = await testRoom(2, 2, [], [{ n: 9 }]);
+    propSpend = await testSpend(prop);
+  }, 120_000);
+
+  /** The owners' devices, and the proposer device (its wallet holds the vault as owner 0 would; its device is bound as a proposer). */
+  async function setup(): Promise<{ adam: HarnessDevice; dana: HarnessDevice; bookkeeper: HarnessDevice }> {
+    const [adam, dana] = await Promise.all(prop.people.map((_, i) => makeDevice(rooms, now, prop, i, prop.devices[i])));
+    const bookkeeper = await makeDevice(rooms, now, prop, 0, prop.proposers[0]);
+    return { adam, dana, bookkeeper };
+  }
+  const pids = (d: HarnessDevice) => ({ walletId: d.walletId, vaultId: prop.id });
+
+  it('prepares a request the owners receive at 0 signatures, named by the proposer, and the owners sign and submit it', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    expect((await bookkeeper.service.list(pids(bookkeeper))).room).toMatchObject({ available: true, proposerDevice: true, canPost: false });
+    const made = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Invoice 42' });
+    expect(made).toMatchObject({ status: 'open', signed: [], preparedBy: { label: 'Proposer 9', standing: 'bound' } });
+    expect(made).not.toHaveProperty('proposer');
+    expect(rooms.rooms.get(roomIdOf(prop))?.items.map(i => i.kind)).toEqual(['freeze', 'chunk']);
+
+    const seen = (await dana.service.sync(pids(dana))).proposals[0];
+    expect(seen).toMatchObject({ proposalId: made.proposalId, status: 'open', memo: 'Invoice 42', signed: [], preparedBy: { deviceId: prop.proposers[0].binding.deviceId, label: 'Proposer 9', standing: 'bound' } });
+    expect(seen).not.toHaveProperty('proposer');
+    await signIn(dana, prop, made.proposalId);
+    await adam.service.sync(pids(adam));
+    const both = await signIn(adam, prop, made.proposalId);
+    expect(both.signed).toHaveLength(2);
+    expect(await adam.service.markSubmitted({ ...pids(adam), proposalId: made.proposalId })).toMatchObject({ submitted: true });
+    // The proposer device follows its own request.
+    expect((await bookkeeper.service.sync(pids(bookkeeper))).proposals[0]).toMatchObject({ signed: expect.arrayContaining(prop.people.map(p => p.credential)), submitted: true });
+  });
+
+  it('has no signing path: it signs, rejects, submits and imports nothing, and never asks the wallet to sign', async () => {
+    const { bookkeeper } = await setup();
+    const { proposalId, txId } = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: '' });
+    const base = { ...pids(bookkeeper), proposalId };
+    expect(await code(bookkeeper.service.sign({ ...base, txId, password: RIGHT }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.reject({ ...base, reason: 'declined_by_owner' }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.markSubmitted(base))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.addWitness({ ...base, witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.announceDRepKey(pids(bookkeeper)))).toBe('PROPOSER_DEVICE');
+    // The shared address book (GV-33) is the owners': a proposer device reads no edit right and writes nothing.
+    const payee = Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16('a1'.repeat(28)) }).toAddress().toBech32();
+    expect(await bookkeeper.service.addressBook(pids(bookkeeper))).toMatchObject({ canEdit: false });
+    expect(await code(bookkeeper.service.setAddressBookEntry({ ...pids(bookkeeper), address: payee, label: 'Acme' }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.removeAddressBookEntry({ ...pids(bookkeeper), address: payee }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) }))).toBe('PROPOSER_DEVICE');
+    expect(bookkeeper.signs).toBe(0);
+    expect(rooms.rooms.get(roomIdOf(prop))?.items.map(i => i.kind)).toEqual(['freeze', 'chunk']);
+  });
+
+  it('does not read the owners\u2019 requests, and withdraws only its own', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const owners = await adam.service.propose({ ...pids(adam), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Owners only' });
+    expect((await bookkeeper.service.sync(pids(bookkeeper))).proposals).toEqual([]);
+    expect(await code(bookkeeper.service.cancel({ ...pids(bookkeeper), proposalId: owners.proposalId }))).toBe('NOT_FOUND');
+
+    const mine = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Mine' });
+    await dana.service.sync(pids(dana));
+    // An owner's device cannot withdraw it, and a cancel an owner device posts anyway is refused.
+    expect(await code(dana.service.cancel({ ...pids(dana), proposalId: mine.proposalId }))).toBe('NOT_PROPOSER');
+    rooms.inject(roomIdOf(prop), frameBy(prop, prop.devices[1], mine.proposalId, origin => cancelFrameOf(origin, fixedRandom('owner cancels proposer'))));
+    expect((await adam.service.sync(pids(adam))).proposals.find(p => p.proposalId === mine.proposalId)?.cancelled).toBe(false);
+    expect(await bookkeeper.service.cancel({ ...pids(bookkeeper), proposalId: mine.proposalId })).toMatchObject({ cancelled: true });
+    expect((await dana.service.sync(pids(dana))).proposals.find(p => p.proposalId === mine.proposalId)?.cancelled).toBe(true);
+  });
+
+  /** A freeze the proposer device signs for `proposalId`, posted to the room as another build would. */
+  function proposerFreeze(proposalId: string, memo: string, recipients = wrapRecipientsOf(prop.manifest, prop.proposers[0].binding.deviceId)) {
+    const origin = prop.origin(prop.proposers[0], hexToBytes(proposalId) as Uint8Array);
+    const [freeze] = newProposalFrames({ origin, recipients, plaintext: new TextEncoder().encode(propSpend.text), head: { txId: propSpend.bundle.txId, bundleHash: signingBundleHash(propSpend.bundle.vaultId, propSpend.bundle.bodyCbor), expiresAt: Math.floor(clock / 1000) + 3600, memo }, contentKey: fixedBytes(`${memo} key`), random: fixedRandom(memo) });
+    return frameBy(prop, prop.proposers[0], proposalId, () => freeze);
+  }
+
+  it('shows five of a proposer’s open requests on every owner device, the same five, and the rest as earlier ones close', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) made.push((await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` })).proposalId);
+    // Its own device refuses a sixth.
+    expect(await code(bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'One too many' }))).toBe('RATE_LIMITED');
+    // A sixth posted anyway (another build) waits on the owners' devices: kept, not shown.
+    const sixth = bytesToHex(fixedBytes('sixth proposal', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(sixth, 'Sixth'));
+    const shownTo = async (d: HarnessDevice) => (await d.service.sync(pids(d))).proposals.map(p => p.proposalId).sort();
+    expect(await shownTo(adam)).toEqual([...made].sort());
+    // The proposer withdraws its first; Dana's device was offline all along and reads everything now.
+    await bookkeeper.service.cancel({ ...pids(bookkeeper), proposalId: made[0] });
+    const now5 = [...made.slice(1), sixth].sort();
+    expect((await shownTo(dana)).filter(id => id !== made[0])).toEqual(now5);
+    expect((await shownTo(adam)).filter(id => id !== made[0])).toEqual(now5);
+  });
+
+  it('asks the owners about a proposer’s shown requests only, names the proposer in a reminder, and asks nothing of the proposer device (GV-30)', async () => {
+    const { adam, bookkeeper } = await setup();
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) made.push((await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` })).proposalId);
+    // A sixth posted anyway waits unseen on the owners' devices: the bell and the reminders do not ask for it either.
+    const sixth = bytesToHex(fixedBytes('sixth, waiting unseen', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(sixth, 'Sixth'));
+    await adam.service.sync(pids(adam));
+    expect((await adam.service.waiting())?.map(w => w.proposalId).sort()).toEqual([...made].sort());
+    await bookkeeper.service.sync(pids(bookkeeper));
+    expect(await bookkeeper.service.waiting()).toEqual([]);
+
+    clock += 24 * 60 * 60 * 1000 + 60_000;
+    const told = await adam.service.reminders();
+    expect(told.map(r => r.proposalId).sort()).toEqual([...made].sort());
+    for (const r of told) expect(r).toMatchObject({ kind: 'waiting', who: 'Proposer 9', byProposer: true });
+    expect(await bookkeeper.service.reminders()).toEqual([]);
+  });
+
+  it('never lets a proposer make someone else’s request a conflict, nor show a freeze that does not open (review findings)', async () => {
+    const { adam, dana } = await setup();
+    const owners = await adam.service.propose({ ...pids(adam), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Owners only', witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) });
+    await dana.service.sync(pids(dana));
+    // The proposer posts a freeze under the owners' request id.
+    rooms.inject(roomIdOf(prop), proposerFreeze(owners.proposalId, 'Hijack'));
+    const seen = (await dana.service.sync(pids(dana))).proposals.find(p => p.proposalId === owners.proposalId);
+    expect(seen).toMatchObject({ status: 'open', memo: 'Owners only' });
+    expect(dana.logs.some(l => l.includes('proposer_conflict'))).toBe(true);
+    expect((await signIn(dana, prop, owners.proposalId)).signed).toHaveLength(2);
+    // A freeze from the proposer that leaves an owner device out of its wraps does not open: nothing is listed.
+    const junk = bytesToHex(fixedBytes('junk proposal', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(junk, 'Junk', wrapRecipientsOf(prop.manifest).filter(r => bytesToHex(r.deviceId) !== prop.devices[1].binding.deviceId)));
+    expect((await dana.service.sync(pids(dana))).proposals.map(p => p.proposalId)).not.toContain(junk);
+  });
+
+  it('stays signable, marked, after the owners remove the proposer, and the removed device can post nothing more', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const made = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Before removal' });
+    // Both owners' devices hold the room of the first manifest before the revision (PROTOCOL 3).
+    await dana.service.sync(pids(dana));
+    await adam.service.sync(pids(adam));
+    const removed = nextManifestRevision(prop.manifest, { roles: { proposers: [] }, revisedAt: VECTOR_REVISED_AT + 60 });
+    for (const d of [adam, dana]) d.records.set(prop.id, await recordFor(prop, d.owner, removed));
+    const seen = (await dana.service.sync(pids(dana))).proposals[0];
+    expect(seen).toMatchObject({ proposalId: made.proposalId, preparedBy: { standing: 'removed' } });
+    expect((await signIn(dana, prop, made.proposalId)).signed).toEqual([prop.people[1].credential]);
+    // A freeze it sends now is refused on the owners' devices.
+    const later = bytesToHex(fixedBytes('after removal', 16));
+    const removedCtx = roomContext(removed);
+    const origin: FrameOrigin = { network: removedCtx.network, vaultId: removedCtx.vaultId, manifestHash: removedCtx.manifestHash, proposalId: hexToBytes(later) as Uint8Array, from: prop.proposers[0].deviceId };
+    const [freeze] = newProposalFrames({ origin, recipients: wrapRecipientsOf(prop.manifest, prop.proposers[0].binding.deviceId), plaintext: new TextEncoder().encode(propSpend.text), head: { txId: propSpend.bundle.txId, bundleHash: signingBundleHash(propSpend.bundle.vaultId, propSpend.bundle.bodyCbor), expiresAt: Math.floor(clock / 1000) + 3600, memo: 'After' }, contentKey: fixedBytes('after key'), random: fixedRandom('after') });
+    rooms.inject(roomIdOf(prop), frameBy(prop, prop.proposers[0], later, () => freeze, removedCtx));
+    expect((await adam.service.sync(pids(adam))).proposals.map(p => p.proposalId)).toEqual([made.proposalId]);
+    expect(adam.logs.some(l => l.includes('NOT_BOUND'))).toBe(true);
+  });
+
+  it('keeps the proposer and its role in the request\u2019s record (GV-112)', async () => {
+    const { dana, bookkeeper } = await setup();
+    const made = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Recorded' });
+    await dana.service.sync(pids(dana));
+    clock = (made.expiresAt as number) * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    const record = dana.kv.map.get(`${RECORD_PREFIX}${prop.id}:${made.proposalId}`) as RequestRecord;
+    expect(record.proposer).toEqual({ deviceId: prop.proposers[0].binding.deviceId, role: 'proposer', label: 'Proposer 9' });
+    expect((await dana.service.list(pids(dana))).records[0]).toMatchObject({ preparedBy: { label: 'Proposer 9', standing: 'bound' } });
+    expect(historyProposalsOf((await dana.service.list(pids(dana))))).toEqual(new Map([[made.txId, expect.objectContaining({ preparedBy: { label: 'Proposer 9', standing: 'bound' } })]]));
   });
 });
 

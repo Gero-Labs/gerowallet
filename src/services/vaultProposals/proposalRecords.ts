@@ -69,8 +69,12 @@ export interface PendingEvent {
 export interface StoredFreeze {
   /** The sender device id, hex. */
   readonly from: string;
-  /** The owner that device is bound under: the proposer's owner. */
+  /** The owner that device is bound under: the proposer's owner. Empty for a proposer device (GV-111). */
   readonly proposerCredential: string;
+  /** The freeze came from a proposer device (GV-111): no owner credential, and it signed nothing. */
+  readonly proposerRole?: 'proposer';
+  /** That proposer device's label in the manifest: a claim. */
+  readonly proposerLabel?: string;
   /** The content key, hex. Never leaves the worker. */
   readonly contentKey: string;
   readonly head: ProposalHead;
@@ -155,6 +159,8 @@ export interface StoredProposal {
   /** Why the last frame gero-sync refused was dropped (its code). */
   readonly sendError?: string;
   readonly proposedHere: boolean;
+  /** The room item `seq` its freeze came in (absent for this device's own): the order a proposer's requests are shown in (GV-111). */
+  readonly seq?: number;
   readonly firstSeenAt: number;
   readonly updatedAt: number;
 }
@@ -179,8 +185,11 @@ export interface RequestRecord {
   readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
   /** The proposer's note: a claim, shown only through `displayLabel`. */
   readonly memo: string;
-  /** The proposer's owner and the device that sent the freeze. */
-  readonly proposer: { readonly credential: string; readonly deviceId: string };
+  /**
+   * The proposer's owner and the device that sent the freeze; for a proposer device (GV-111), its
+   * role and label instead of a credential.
+   */
+  readonly proposer: { readonly credential?: string; readonly deviceId: string; readonly role?: 'proposer'; readonly label?: string };
   readonly proposedHere: boolean;
   /** Owners whose valid witness this device held, the first per owner, and how each came. */
   readonly signers: readonly (StoredAct & { readonly via: 'own' | 'room' | 'file' })[];
