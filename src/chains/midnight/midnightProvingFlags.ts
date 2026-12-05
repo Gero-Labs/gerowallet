@@ -22,6 +22,15 @@ import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 
 export const GERO_PROVER_FLAG = 'isGeroProverEnabled';
 export const THREADED_PROVING_FLAG = 'isMidnightThreadedProvingEnabled';
+export const DAPP_BROWSER_PROVING_FLAG = 'isMidnightDappBrowserProvingEnabled';
+
+/**
+ * A connected DApp's proofs may be made in this browser (`resolveDappProvingTarget`).
+ * Only narrows: off or unreadable, DApp proofs route exactly as before.
+ */
+export async function dappBrowserProvingOffered(): Promise<boolean> {
+  return (await readFeatureFlagMirror())[DAPP_BROWSER_PROVING_FLAG] === true;
+}
 
 /** The browser prover may use its multi-threaded build. */
 export async function threadedProvingOffered(): Promise<boolean> {

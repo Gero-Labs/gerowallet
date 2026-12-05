@@ -36,7 +36,9 @@ export type PushStringKey =
   // is shown when it could not. `{name}` and `{vault}` fall back to the two words below.
   | 'PUSH_VAULT_PROPOSAL_TITLE' | 'PUSH_VAULT_PROPOSAL_BODY' | 'PUSH_VAULT_PROPOSAL_NEW' | 'PUSH_VAULT_PROPOSAL_SIGNED' | 'PUSH_VAULT_PROPOSAL_READY'
   | 'PUSH_VAULT_PROPOSAL_SENT' | 'PUSH_VAULT_PROPOSAL_REJECTED' | 'PUSH_VAULT_PROPOSAL_CANCELLED' | 'PUSH_VAULT_PROPOSAL_COOWNER' | 'PUSH_VAULT_PROPOSER' | 'PUSH_VAULT_PROPOSAL_VAULT'
-  | 'PUSH_VAULT_DREP_KEY'
+  | 'PUSH_VAULT_DREP_KEY' | 'PUSH_VAULT_PROPOSAL_COMPLETES'
+  // GeroVault reminders (GV-30): worked out on this device, never a push from gero-sync.
+  | 'PUSH_VAULT_REMINDER_TITLE' | 'PUSH_VAULT_REMINDER' | 'PUSH_VAULT_REMINDER_EXPIRING'
   | 'PUSH_AMOUNT_ADA' | 'PUSH_AMOUNT_OTHER_ONE' | 'PUSH_AMOUNT_OTHER' | 'PUSH_AMOUNT_JOIN'
   | 'PUSH_TOAST_VIEW' | 'PUSH_TOAST_DISMISS';
 
@@ -109,6 +111,10 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSER: '{name} (proposer)',
     PUSH_VAULT_PROPOSAL_VAULT: 'your vault',
     PUSH_VAULT_DREP_KEY: '{name} shared their DRep key for {vault}',
+    PUSH_VAULT_PROPOSAL_COMPLETES: '{name} signed a payment from {vault}. Your signature completes it',
+    PUSH_VAULT_REMINDER_TITLE: 'Your signature is still needed',
+    PUSH_VAULT_REMINDER: '{name} is still waiting for your signature on a payment from {vault}',
+    PUSH_VAULT_REMINDER_EXPIRING: 'A payment from {vault} expires in under 2 hours and still needs your signature',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 other token',
     PUSH_AMOUNT_OTHER: '{n} other tokens',
@@ -184,6 +190,10 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSER: '{name} (Antragsteller)',
     PUSH_VAULT_PROPOSAL_VAULT: 'deinem Tresor',
     PUSH_VAULT_DREP_KEY: '{name} hat den DRep-Schlüssel für {vault} geteilt',
+    PUSH_VAULT_PROPOSAL_COMPLETES: '{name} hat eine Zahlung aus {vault} signiert. Deine Signatur macht sie vollständig',
+    PUSH_VAULT_REMINDER_TITLE: 'Deine Signatur fehlt noch',
+    PUSH_VAULT_REMINDER: '{name} wartet noch auf deine Signatur für eine Zahlung aus {vault}',
+    PUSH_VAULT_REMINDER_EXPIRING: 'Eine Zahlung aus {vault} läuft in weniger als 2 Stunden ab und braucht noch deine Signatur',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 weiterer Token',
     PUSH_AMOUNT_OTHER: '{n} weitere Token',
@@ -259,6 +269,10 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_PROPOSER: '{name} (proponente)',
     PUSH_VAULT_PROPOSAL_VAULT: 'tu bóveda',
     PUSH_VAULT_DREP_KEY: '{name} compartió su clave de DRep para {vault}',
+    PUSH_VAULT_PROPOSAL_COMPLETES: '{name} firmó un pago desde {vault}. Tu firma lo completa',
+    PUSH_VAULT_REMINDER_TITLE: 'Aún falta tu firma',
+    PUSH_VAULT_REMINDER: '{name} aún espera tu firma en un pago desde {vault}',
+    PUSH_VAULT_REMINDER_EXPIRING: 'Un pago desde {vault} vence en menos de 2 horas y aún necesita tu firma',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 token más',
     PUSH_AMOUNT_OTHER: '{n} tokens más',
