@@ -150,3 +150,113 @@ describe('the route of a proposal', () => {
     expect(isPushRoute({ dashboard: `/vaults/${VAULT}/spend`, sidepanel: null })).toBe(false);
   });
 });
+
+describe('vault address book push (GV-33)', () => {
+  it('tells a co-owner\u2019s change silently, with a row in Activity that opens Owners & policy', async () => {
+    const h = harness(found({ kind: 'addressBook', proposalId: '', who: 'Dana', needsMe: false }));
+    const r = await h.handlers.handlePush(push());
+    expect(r.title).toBe('Vault address book');
+    expect(strip(r.body)).toBe('Dana changed the address book of Ops petty cash');
+    expect(r.route).toEqual({ dashboard: `/vaults/${VAULT}/policy`, sidepanel: null });
+    expect(isPushRoute(r.route)).toBe(true);
+    expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: false, x: { vaultId: VAULT, vaultTab: 'policy' } });
+    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault address book', expect.objectContaining({ silent: true, requireInteraction: false }));
+    expect(h.deps.presentToPages).not.toHaveBeenCalled();
+  });
+
+  it('shows an entry shared again as a silent line with no row, never as a signing request', async () => {
+    const h = harness(found({ kind: 'addressBook', proposalId: '', who: 'Dana', needsMe: false, quiet: true }));
+    const r = await h.handlers.handlePush(push());
+    expect(strip(r.body)).toBe('The address book of Ops petty cash is up to date');
+    expect(await h.store.getInbox()).toEqual([]);
+    expect(h.deps.showNotification).toHaveBeenCalledWith('Vault address book', expect.objectContaining({ silent: true }));
+  });
+});
+
+describe('vault request reminders and the last signature (GV-30)', () => {
+  const reminder = { kind: 'waiting' as const, vaultId: VAULT, proposalId: PROPOSAL, vault: 'Ops petty cash', who: 'Adam' };
+
+  it('says a co-owner\u2019s signature leaves this owner\u2019s as the last one, and offers Sign in the bell', async () => {
+    const h = harness(found({ kind: 'signed', who: 'Dana', needsMe: true, need: 'sign', completes: true }));
+    const r = await h.handlers.handlePush(push());
+    expect(strip(r.body)).toBe('Dana signed a payment from Ops petty cash. Your signature completes it');
+    expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: true, x: { vaultId: VAULT, proposalId: PROPOSAL, need: 'sign' } });
+  });
+
+  it('leaves `need` off a row that asks nothing of this owner', async () => {
+    const h = harness(found({ kind: 'signed', who: 'Dana', needsMe: false, need: 'sign' }));
+    await h.handlers.handlePush(push());
+    expect((await h.store.getInbox())[0].x).toEqual({ vaultId: VAULT, proposalId: PROPOSAL });
+  });
+
+  it('shows a reminder as a Needs you row that opens the request, the snackbar first', async () => {
+    const h = harness(null);
+    (h.deps.presentToPages as ReturnType<typeof vi.fn>).mockResolvedValue(true);
+    await h.handlers.showVaultReminder(reminder);
+    const [row] = await h.store.getInbox();
+    expect(row).toMatchObject({ e: `vault_reminder:${PROPOSAL}`, t: 'vault_reminder', c: 'vault_proposal', d: 'vault', needsYou: true, title: 'Your signature is still needed', x: { vaultId: VAULT, proposalId: PROPOSAL, need: 'sign' } });
+    expect(strip(row.body)).toBe('Adam is still waiting for your signature on a payment from Ops petty cash');
+    expect(h.deps.presentToPages).toHaveBeenCalledWith(expect.objectContaining({ route: { dashboard: `/vaults/${VAULT}/proposal/${PROPOSAL}`, sidepanel: null } }));
+    expect(h.deps.showNotification).not.toHaveBeenCalled();
+  });
+
+  it('raises a system notification for a reminder only where this browser has notifications on', async () => {
+    const off = harness(null);
+    await off.handlers.showVaultReminder({ ...reminder, kind: 'expiring' });
+    expect(off.deps.showNotification).not.toHaveBeenCalled();
+    expect(strip((await off.store.getInbox())[0].body)).toBe('A payment from Ops petty cash expires in under 2 hours and still needs your signature');
+
+    const on = harness(null, 'de');
+    await on.store.updateDevice({ browserEnabled: true });
+    await on.handlers.showVaultReminder({ ...reminder, vault: '', who: '' });
+    expect(on.deps.showNotification).toHaveBeenCalledWith('Deine Signatur fehlt noch', expect.objectContaining({ tag: `vault_reminder:${PROPOSAL}`, data: expect.objectContaining({ d: 'vault', x: { vaultId: VAULT, proposalId: PROPOSAL, need: 'sign' } }) }));
+    expect(strip((await on.store.getInbox())[0].body)).toBe('Ein Miteigentümer wartet noch auf deine Signatur für eine Zahlung aus deinem Tresor');
+  });
+
+  it('names a proposer device as a proposer in a reminder, never as a co-owner (GV-111)', async () => {
+    const h = harness(null);
+    await h.handlers.showVaultReminder({ ...reminder, who: 'Bookkeeper', byProposer: true });
+    expect(strip((await h.store.getInbox())[0].body)).toBe('Bookkeeper (proposer) is still waiting for your signature on a payment from Ops petty cash');
+  });
+
+  it('carries no amount, address or memo in what it shows (only the two labels)', async () => {
+    const h = harness(null);
+    await h.store.updateDevice({ browserEnabled: true });
+    await h.handlers.showVaultReminder(reminder);
+    const [row] = await h.store.getInbox();
+    expect(Object.keys(row.x ?? {}).sort()).toEqual(['need', 'proposalId', 'vaultId']);
+    expect(row.title).toBe('Your signature is still needed');
+    expect(strip(row.body)).toBe('Adam is still waiting for your signature on a payment from Ops petty cash');
+    const [, options] = (h.deps.showNotification as ReturnType<typeof vi.fn>).mock.calls[0] as [string, { body: string; data: Record<string, unknown> }];
+    expect(strip(options.body)).toBe(strip(row.body));
+    expect(options.data).toEqual({ v: 1, t: 'vault_reminder', c: 'vault_proposal', w: '', e: `vault_reminder:${PROPOSAL}`, d: 'vault', x: { vaultId: VAULT, proposalId: PROPOSAL, need: 'sign' }, walletId: null, degraded: 'none' });
+  });
+
+  it('settles the bell after a vault push added its row, so an older row of a closed request leaves Needs you', async () => {
+    const h = harness(found({ kind: 'cancelled', who: 'Adam', needsMe: false }));
+    const settled: number[] = [];
+    h.deps.settleVaultRows = vi.fn(async () => { settled.push((await h.store.getInbox()).length); });
+    const handlers = createNotifyPushHandlers(h.deps);
+    await handlers.handlePush(push());
+    // Called once, after the push's own row was added.
+    expect(settled).toEqual([1]);
+  });
+
+  it('shows every reminder not switched off, one failing does not stop the next, and settles after', async () => {
+    const h = harness(null);
+    const settle = vi.fn(async () => undefined);
+    h.deps.settleVaultRows = settle;
+    let calls = 0;
+    const present = h.deps.presentToPages as ReturnType<typeof vi.fn>;
+    present.mockImplementation(async () => { calls++; if (calls === 1) throw new Error('page gone'); return true; });
+    h.deps.store = { ...h.store, addInbox: vi.fn(async (item) => { if (item.e === `vault_reminder:${'01'.repeat(16)}`) throw new Error('disk'); await h.store.addInbox(item); }) };
+    const handlers = createNotifyPushHandlers(h.deps);
+    await handlers.showVaultReminders([
+      { ...reminder, proposalId: '01'.repeat(16) },
+      { ...reminder, proposalId: '02'.repeat(16), muted: true },
+      { ...reminder, proposalId: '03'.repeat(16) },
+    ]);
+    expect((await h.store.getInbox()).map(i => i.e)).toEqual([`vault_reminder:${'03'.repeat(16)}`]);
+    expect(settle).toHaveBeenCalledTimes(1);
+  });
+});

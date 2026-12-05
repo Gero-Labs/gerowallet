@@ -118,6 +118,7 @@ export interface FeatureFlags {
   // to ship. A speed setting, not a trust decision: both builds are the same prover with the
   // same pinned keys.
   isMidnightThreadedProvingEnabled: boolean;
+  isMidnightDappBrowserProvingEnabled: boolean;
   // CIP-113 Send (Gero's own transfer of a programmable token). Default OFF, ships dark.
   // Gates the UI ONLY: the Send action on a CIP-113 token. Display, the signing refusals and
   // the background's checks stay on the build-time network gates (cip113Deployments.ts).
@@ -211,6 +212,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
     isMidnightThreadedProvingEnabled: false,
+    isMidnightDappBrowserProvingEnabled: false,
     isCip113Enabled: false,
     isMidnightSponsoredFeesEnabled: false,
     isNftMarketEnabled: false,
@@ -315,6 +317,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isGeroProverEnabled = featureFlagService.getFlag('isGeroProverEnabled', false);
     // Threaded browser proving ships DARK (default false).
     featureFlagsState.flags.isMidnightThreadedProvingEnabled = featureFlagService.getFlag('isMidnightThreadedProvingEnabled', false);
+    featureFlagsState.flags.isMidnightDappBrowserProvingEnabled = featureFlagService.getFlag('isMidnightDappBrowserProvingEnabled', false);
     // CIP-113 Send ships DARK (default false); UI-only gate for the Send action.
     featureFlagsState.flags.isCip113Enabled = featureFlagService.getFlag('isCip113Enabled', false);
     // Station-paid Midnight fees ship DARK (default false); UI-only gate.
@@ -443,6 +446,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isMidnightThreadedProvingEnabled', (newValue) => {
       featureFlagsState.flags['isMidnightThreadedProvingEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isMidnightDappBrowserProvingEnabled', (newValue) => {
+      featureFlagsState.flags['isMidnightDappBrowserProvingEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isCip113Enabled', (newValue) => {
       featureFlagsState.flags['isCip113Enabled'] = newValue === true;
@@ -745,6 +751,9 @@ export const featureFlagsStore = {
   isMidnightThreadedProvingEnabled(): boolean {
     return featureFlagsState.flags.isMidnightThreadedProvingEnabled;
   },
+  isMidnightDappBrowserProvingEnabled(): boolean {
+    return featureFlagsState.flags.isMidnightDappBrowserProvingEnabled;
+  },
 
   /** Gero Card cardholder-details step; on unless the flag service says false. */
   isCardholderDetailsEnabled(): boolean {
@@ -860,6 +869,7 @@ export const featureFlagsStore = {
       isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
     isMidnightThreadedProvingEnabled: false,
+    isMidnightDappBrowserProvingEnabled: false,
       isCip113Enabled: false,
       isMidnightSponsoredFeesEnabled: false,
       isNftMarketEnabled: false,
