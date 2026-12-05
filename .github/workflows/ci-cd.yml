@@ -30,7 +30,9 @@ permissions:
 jobs:
   build:
     name: Build and Test
-    runs-on: ubuntu-latest
+    # A fixed image rather than ubuntu-latest (GV-128). The package does not depend on it: the
+    # release's rebuild job makes the same ZIP in a pinned Debian container.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
       version: ${{ steps.candidate.outputs.version }}
@@ -125,6 +127,12 @@ jobs:
           NODE
           /usr/bin/time --verbose --output=release-evidence/build-resources.txt npm run build
 
+      # What this build read from outside the repository, shipped in the package so anyone can
+      # rebuild it from the package alone (scripts/reproduce-release.mjs, GV-128): the commit,
+      # the repository variables (all inlined in the code anyway) and the secret's SHA-256 only.
+      - name: Record the build inputs in the package
+        run: node scripts/release-inputs.mjs write --env .env.production --commit "$GITHUB_SHA" --out extension/build-inputs.json
+
       - name: Verify and archive the exact built candidate
         env:
           CANDIDATE_VERSION: ${{ steps.candidate.outputs.version }}
@@ -141,7 +149,9 @@ jobs:
           Object.assign(report, { sourceSha: process.env.GITHUB_SHA, workflowRun: process.env.GITHUB_RUN_ID, channel: process.env.VITE_IS_BETA === 'true' ? 'beta' : 'production' });
           fs.writeFileSync('release-evidence/artifact.json', JSON.stringify(report, null, 2) + '\n');
           NODE
-          (cd extension && zip -qr "../release-evidence/Gero-v${CANDIDATE_VERSION}.zip" .)
+          # Deterministic: sorted entries, the commit time as every timestamp, fixed permissions,
+          # pure-JS DEFLATE (scripts/release-zip.mjs). The same files always give the same ZIP.
+          node scripts/release-zip.mjs pack extension "release-evidence/Gero-v${CANDIDATE_VERSION}.zip" --epoch "$(git log -1 --format=%ct)"
           (cd release-evidence && sha256sum "Gero-v${CANDIDATE_VERSION}.zip" > SHA256SUMS)
 
       # Upload the built extension (./extension is gitignored). The store release
