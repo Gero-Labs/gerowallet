@@ -12,6 +12,7 @@
         <div class="vault-invitations__text">
           <span class="t-body">{{ $t('gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
           <span class="t-caption gvc-muted">{{ $t('gerovault.invite.overview.terms', { threshold: i.vault.threshold, owners: i.vault.owners, left: rel(timeLeft(i.expiresAt, now)) }) }}</span>
+          <span v-if="i.successorOf?.length" class="t-caption gvc-muted" data-test="overview-successor">{{ $t('gerovault.changeOwners.invite.successorShort', { vault: successorName(i) }) }}</span>
         </div>
         <GButton tier="primary" compact data-test="overview-review" @click="review(i)">{{ $t('gerovault.invite.overview.review') }}</GButton>
       </li>
@@ -136,6 +137,9 @@ const rel = (time: RelativeTime) => t(time.key, { n: time.n });
 const openOpen = ref(false);
 const reviewing = shallowRef<ReceivedView | null>(null);
 const verifying = shallowRef<ReceivedView | null>(null);
+
+/** The vault held here that an invitation may succeed (GV-110), by its name on this device. */
+const successorName = (i: ReceivedView): string => (i.successorOf ?? []).map(v => (v.name ? displayLabel(v.name) : t('gerovault.vault.title'))).join(', ');
 
 function review(i: ReceivedView): void {
   reviewing.value = i;

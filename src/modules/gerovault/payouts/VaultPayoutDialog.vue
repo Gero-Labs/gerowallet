@@ -100,7 +100,7 @@
         </div>
         <div v-for="(part, k) in parts" :key="part.bundle.txId" class="payout__sheet">
           <span v-if="parts.length > 1" class="t-caption">{{ $t('gerovault.payout.partHeading', { k: k + 1, n: parts.length, range: `${part.rows[0].line}–${part.rows[part.rows.length - 1].line}` }) }}</span>
-          <SpendApprovalSheet nested :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
+          <SpendApprovalSheet nested :address-book="addressBook" :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
         </div>
       </section>
 
@@ -144,6 +144,7 @@
  * owner signs. The note goes to the co-owners with each proposal; it is not put on chain.
  */
 import { computed, ref, shallowRef, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import debounce from 'lodash/debounce';
 import { useRouter } from 'vue-router';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -182,6 +183,8 @@ const { t } = useTranslation();
 const proposals = useProposalClient();
 const gov = useVaultGovProposal(props.spend);
 const ready = computed(() => (props.spend.load.value.status === 'ready' ? props.spend.load.value : null));
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(props.spend.walletId, computed(() => ready.value?.context ?? null));
 const threshold = computed(() => ready.value?.context.threshold ?? 0);
 const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
 
