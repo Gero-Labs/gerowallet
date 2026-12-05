@@ -61,8 +61,10 @@ import {
 } from '@/shared/gerovault/invite';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import {
+  chainScanProblem,
   decodeManifest,
   nextVaultIndex,
+  ownIndexesOnChain,
   verificationDigest,
   writeLabel,
   type CosignerVerification,
@@ -79,7 +81,7 @@ import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, 
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, type DeviceVaultKey } from './deviceVaultKey';
 import { InviteApiError, type InviteApi, type SetupResponse, type SetupStateRow } from './inviteApi';
-import type { VaultKeyAuth, VaultKeyMaterial } from './inviteKeys';
+import type { VaultIndexChooser, VaultKeyAuth, VaultKeyMaterial } from './inviteKeys';
 import type { BlockedInviter, InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredLink, StoredReceived, StoredRelay, StoredSetup } from './inviteRecords';
 import { resolveCosignerEntry, type ResolveProblem, type ResolvedCosigner } from './resolveCosigner';
 
@@ -101,6 +103,10 @@ export type InviteErrorCode =
   | 'TOO_MANY_PENDING'
   | 'INDEX_SPACE_EXHAUSTED'
   | 'INVALID_HISTORY'
+  /** The chain could not be checked for vaults that already use this wallet's keys: try again. */
+  | 'CHAIN_UNREADABLE'
+  /** The chain cannot be checked on this network until Gero changes (`chainScanProblem`). */
+  | 'CHAIN_UNSUPPORTED'
   | 'EXPIRED'
   | 'REVOKED'
   | 'ALREADY_ANSWERED'
@@ -273,8 +279,16 @@ export interface InviteWallets {
 export interface InviteServiceDeps {
   readonly api: InviteApi;
   readonly records: InviteRecords;
-  readonly keys: { open(walletId: number, auth: VaultKeyAuth, index: number): Promise<VaultKeyMaterial> };
+  readonly keys: { open(walletId: number, auth: VaultKeyAuth, index: number | VaultIndexChooser): Promise<VaultKeyMaterial> };
   readonly wallets: InviteWallets;
+  /**
+   * Every key hash in a registered native script on `network` (`walletRegisteredKeyHashes`). A new
+   * index is chosen only with this answer, so a vault never takes keys another wallet of the same
+   * recovery phrase already put into a vault. A throw refuses the allocation (`CHAIN_UNREADABLE`,
+   * or `CHAIN_UNSUPPORTED` when trying again cannot help: `chainScanProblem`). Read before an
+   * operation joins the queue, so a slow first scan holds up no other invitation.
+   */
+  registeredKeyHashes(network: VaultNetwork): Promise<ReadonlySet<string>>;
   /**
    * The indexes the wallet's CIP-1854 keys hold in stored vaults, removed ones included: all are
    * taken. The background answers for every record of the same recovery phrase (GV-15,
@@ -481,7 +495,8 @@ export function createInviteService(deps: InviteServiceDeps) {
     return { held, released };
   }
 
-  async function allocate(walletId: number): Promise<number> {
+  /** What this device knows of the wallet's indexes: stored vaults and invitation holds. */
+  async function localHistory(walletId: number): Promise<ParticipantIndexHistory> {
     let vaults: readonly { ownIndex: number; status: string }[];
     try {
       vaults = await deps.vaultIndexes(walletId);
@@ -490,18 +505,46 @@ export function createInviteService(deps: InviteServiceDeps) {
     }
     // Read after the vaults: a setup that became a vault meanwhile is then in one of the two reads.
     const holds = await inviteHolds(walletId);
-    const history: ParticipantIndexHistory = {
+    return {
       onChain: [],
       // A removed vault's index stays taken (GV-90).
       held: [...vaults.map(v => ({ index: v.ownIndex, kind: v.status === 'candidate' ? 'candidate' as const : 'vault' as const })), ...holds.held],
       released: holds.released,
     };
+  }
+
+  async function allocated(history: ParticipantIndexHistory): Promise<number> {
     const allocation = nextVaultIndex(history);
     if (allocation.ok === false) {
       if (allocation.code === 'TOO_MANY_PENDING') return fail('TOO_MANY_PENDING', { open: pendingList(await records.setups()) });
       return fail(allocation.code);
     }
     return allocation.index;
+  }
+
+  /**
+   * The key hashes registered on `network`, read OUTSIDE the queue (`serial`): a first scan can take
+   * a while, and it touches no record. What this device holds refuses first, so a refusal that
+   * needs no chain is said without reading it; the queue checks the device again.
+   */
+  async function chainKeys(walletId: number, network: VaultNetwork): Promise<ReadonlySet<string>> {
+    await allocated(await localHistory(walletId));
+    try {
+      return await deps.registeredKeyHashes(network);
+    } catch (error) {
+      return fail(chainScanProblem(error));
+    }
+  }
+
+  /**
+   * The index for a new vault of `walletId`, as a chooser for `openKey`, inside the queue: what this
+   * device holds refuses first (before the credential is used), and the chooser itself only derives
+   * this wallet's keys and compares them with `registered` (`ownIndexesOnChain`).
+   */
+  async function indexChooser(walletId: number, registered: ReadonlySet<string>): Promise<VaultIndexChooser> {
+    const history = await localHistory(walletId);
+    await allocated(history);
+    return async account => allocated({ ...history, onChain: await ownIndexesOnChain(account, registered, history) });
   }
 
   // ---- wallets -----------------------------------------------------------------------------
@@ -514,7 +557,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     return wallet;
   }
 
-  async function openKey(walletId: number, auth: VaultKeyAuth, index: number): Promise<VaultKeyMaterial> {
+  async function openKey(walletId: number, auth: VaultKeyAuth, index: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
     try {
       return await deps.keys.open(walletId, auth, index);
     } catch (error) {
@@ -743,6 +786,10 @@ export function createInviteService(deps: InviteServiceDeps) {
   }
 
   async function startSetup(input: { walletId?: unknown; auth?: VaultKeyAuth; name?: unknown; owners?: unknown; threshold?: unknown }) {
+    const registered = await (async () => {
+      const wallet = await walletOf(input.walletId);
+      return chainKeys(wallet.id, walletNetwork(wallet) ?? fail('WRONG_NETWORK'));
+    })();
     return serial(async () => {
       const wallet = await walletOf(input.walletId);
       const network = walletNetwork(wallet) ?? fail('WRONG_NETWORK');
@@ -757,8 +804,8 @@ export function createInviteService(deps: InviteServiceDeps) {
       })();
       const ownStakeCredential = deps.wallets.stakeCredential(wallet) ?? fail('NOT_SUPPORTED');
       await requireDeviceKey();
-      const index = await allocate(wallet.id);
-      const material = await openKey(wallet.id, input.auth ?? {}, index);
+      const material = await openKey(wallet.id, input.auth ?? {}, await indexChooser(wallet.id, registered));
+      const index = material.index;
       const setupId = randomHex(16);
       const now = nowMs();
       const setup: StoredSetup = {
@@ -1499,6 +1546,12 @@ export function createInviteService(deps: InviteServiceDeps) {
   }
 
   async function accept(input: { ref?: unknown; walletId?: unknown; auth?: VaultKeyAuth; label?: unknown }) {
+    const registered = await (async () => {
+      const r = answerable(await loadReceived(input.ref));
+      const wallet = await walletOf(input.walletId);
+      if (walletNetwork(wallet) !== vaultNetworkOf(r.network)) return fail('WRONG_NETWORK');
+      return chainKeys(wallet.id, vaultNetworkOf(r.network));
+    })();
     return serial(async () => {
       const r = answerable(await loadReceived(input.ref));
       const wallet = await walletOf(input.walletId);
@@ -1522,8 +1575,8 @@ export function createInviteService(deps: InviteServiceDeps) {
       const label = labelOf(input.label === undefined || input.label === '' ? wallet.name : input.label);
       const replyKey = bytes(r.summary.replyKey);
       if (!isUsableX25519Key(replyKey)) return fail('REFUSED');
-      const index = await allocate(wallet.id);
-      const material = await openKey(wallet.id, input.auth ?? {}, index);
+      const material = await openKey(wallet.id, input.auth ?? {}, await indexChooser(wallet.id, registered));
+      const index = material.index;
       try {
         if (material.payment === r.summary.inviterPayment || material.stake === r.summary.inviterStake) return fail('REFUSED');
         // This device: its vault device key and its invite key, where the inviter seals the setup state.

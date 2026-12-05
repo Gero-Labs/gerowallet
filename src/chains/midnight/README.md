@@ -187,6 +187,9 @@ proves a transaction can therefore spend what it reveals.
 | local | the user's loopback proof server; Gero Prover with `isGeroProverEnabled` and `localEngine: 'helper'`; this device with `isMidnightThreadedProvingEnabled` and `localEngine: 'browser'` | same |
 | zkPaaS | Arkhia, consent-gated | same |
 
+A connected DApp's proofs (`getProvingProvider`) follow the same mode, with one
+addition: the browser route below.
+
 - **This device** (`midnightDeviceProver.ts`): zkir-v2 2.2.0 (which fixes
   in-process DUST proofs being rejected, midnight-ledger#832) in a Worker inside
   an offscreen document, reached over one dedicated port. Chains on ledger 9
@@ -229,6 +232,24 @@ proves a transaction can therefore spend what it reveals.
   pinned). The helper program itself is not in this repository: its source is
   in `Gero-Labs/gero-prover` (work in progress, nothing released). Design:
   `docs/superpowers/specs/2026-11-21-gero-prover-design.md` (docs/ is gitignored).
+- **A DApp's proofs in the browser** (`isMidnightDappBrowserProvingEnabled`,
+  default off; `resolveDappProvingTarget`): a connected DApp's circuit is proved
+  here when the user chose "In this browser" (which also needs
+  `isMidnightThreadedProvingEnabled`), or in Gero Cloud mode when no local proof
+  server answers (Gero Cloud cannot serve a DApp's per-circuit proofs). Flag off,
+  or the network cannot prove on this device: routing is unchanged. The
+  background stages the DApp's key material and preimage in the extension's own
+  IndexedDB `gero-midnight-dapp-proving` (`midnightDappProvingStaging.ts`: the
+  worker takes a job in one read-and-delete transaction, unclaimed jobs are
+  swept), and the offscreen document starts one module Worker per job
+  (`midnightDappCircuitWorker.ts`), terminated when the job ends. The worker
+  reads the circuit's `k` from its IR and refuses `k > 15`
+  (`DAPP_BROWSER_MAX_K`) before reading any parameter. Parameters are the
+  pinned, hash-checked `bls_midnight_2p<k>` files (`MIDNIGHT_SRS_FILES`): k 1-13
+  ship in the package, k 14-15 are fetched from `VITE_MIDNIGHT_ZK_KEYS_URL`. Both
+  ZKIR generations are handled (`midnightZkirVersion.ts`: v2 and v3 IR, zkir-v3
+  for compactc 0.37 output). The DApp's preimage never leaves the browser; a
+  failure is described to the DApp by `describeDappProvingFailure`.
 - **Local proof server**: `midnightntwrk/proof-server:9.0.0` for ledger 9 on
   `127.0.0.1:6301`, the ledger 8 server (8.1.0) on 6300. Ledger 9 keeps 6301
   on every network so a ledger 8 server still running on 6300 never gets

@@ -49,7 +49,7 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
   let service: ProposalService | null = null;
 
   const get = async (): Promise<ProposalService> => {
-    service ??= createProposalService({
+    service ??= settling(createProposalService({
       api: createProposalApi(deps.transport),
       kv: deps.kv,
       device: {
@@ -64,7 +64,7 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
       now: () => Date.now(),
       later: (ms, work) => { setTimeout(work, ms); },
       log: deps.log,
-    });
+    }));
     return service;
   };
 
@@ -80,5 +80,30 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
     if (!(await vaultProposalsAvailable())) return null;
     return (await get()).inboxNeedsMe(vaultId, proposalId, governance);
   };
+  vaultProposalHooks.waiting = async () => {
+    if (!(await vaultProposalsAvailable())) return null;
+    return (await get()).waiting();
+  };
+  vaultProposalHooks.reminders = async () => {
+    if (!(await vaultProposalsAvailable())) return [];
+    return (await get()).reminders();
+  };
   return get;
+}
+
+/** The operations after which what a request asks of this owner may have changed (`propose`: a rebuild closes the old one). */
+const SETTLING: readonly (keyof ProposalService)[] = ['sync', 'syncAll', 'propose', 'sign', 'addWitness', 'reject', 'cancel', 'markSubmitted', 'leave'];
+
+/**
+ * The service, with the bell's vault rows held to it after each operation that can change what a
+ * request asks of this owner (`vaultProposalHooks.settle`). Never awaited: the operation's own
+ * result is what the caller gets, whatever the bell does.
+ */
+export function settling(service: ProposalService, settle: () => Promise<void> = () => vaultProposalHooks.settle()): ProposalService {
+  const wrapped = { ...service } as Record<keyof ProposalService, unknown>;
+  for (const name of SETTLING) {
+    const operation = service[name] as (...args: unknown[]) => Promise<unknown>;
+    wrapped[name] = (...args: unknown[]) => operation(...args).finally(() => { void settle().catch(() => undefined); });
+  }
+  return wrapped as unknown as ProposalService;
 }

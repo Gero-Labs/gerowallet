@@ -12,7 +12,8 @@
     @close="resetState(); emit('close')"
     :title="t('wallet.quickSend')"
     :loading="txSignLoading"
-    :min-height="0"
+    :min-height="SEND_DIALOG_HEIGHT"
+    :height="SEND_DIALOG_HEIGHT"
     :subtitle="t('wallet.quickSendSubtitle', { currency: nativeTicker })"
     :persistent="false"
     :img="assets.sendSvg"
@@ -80,7 +81,10 @@
       </v-card-title>
 
       <!-- Content area -->
-      <v-card-text class="send-dialog-content pa-0">
+      <v-card-text ref="contentRef" class="send-dialog-content pa-0">
+        <!-- A sweep in flight, or where it stopped: at the top of the content area, which scrolls
+             back to it when it appears, so the summary under it scrolls and the buttons stay put. -->
+        <SweepProgressPanel v-if="currentStep === 2 && (sweepProgress || sweepStop)" class="mb-3" :progress="sweepProgress" :stop="sweepStop" />
         <CustomStepper :currentStep="currentStep" :steps="steps">
           <!-- Step 1: Recipients -->
           <v-stepper-window-item :value="1">
@@ -171,14 +175,6 @@
                   </div>
                   <div v-if="buildError" class="global-total__row global-total__error" role="alert">{{ buildError }}</div>
                 </div>
-                <!-- A destination that is one of this wallet's vaults while its deposits are off. -->
-                <VaultDepositNote
-                  v-if="depositBlock"
-                  :block="depositBlock"
-                  :can-open="canOpenVaults"
-                  class="mt-3"
-                  @open="openVault"
-                />
               </div>
             </div>
           </v-stepper-window-item>
@@ -212,13 +208,14 @@
       </v-card-text>
 
       <!-- Actions -->
-      <v-card-actions class="send-dialog-actions" :style="loggedWallet?.btSupported ? { display: 'block', height: '96px', alignContent: 'end'} : { flexFlow: 'column'}">
-        <!-- A sweep in flight, or where it stopped. The auth section below stays mounted
-             (its field holds the password for a retry) but out of sight while it runs. -->
-        <SweepProgressPanel v-if="currentStep === 2 && (sweepProgress || sweepStop)" :progress="sweepProgress" :stop="sweepStop" />
-        <!-- Checked again right before signing: a refusal there is said here. -->
+      <v-card-actions class="send-dialog-actions" :style="loggedWallet?.btSupported ? { display: 'block', minHeight: '96px', alignContent: 'end'} : { flexFlow: 'column'}">
+        <!-- While a sweep runs, the auth section below stays mounted (its field holds the password
+             for a retry) but out of sight. -->
+        <!-- A destination that is one of this wallet's vaults while its deposits are off, checked
+             again right before signing. On both steps it sits right above the button it holds,
+             where the content area's scroll never hides it. -->
         <VaultDepositNote
-          v-if="currentStep === 2 && depositBlock"
+          v-if="depositBlock"
           :block="depositBlock"
           :can-open="canOpenVaults"
           class="mb-2"
@@ -328,6 +325,7 @@ import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch }
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CustomStepper from '@/shared/components/CustomStepper.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
@@ -394,6 +392,11 @@ const props = defineProps({
   initialAddress: { type: String, default: undefined },
 });
 const emit = defineEmits(['close']);
+
+/** The Summary with a password field is the tallest step (580px in German): Recipients takes its
+ *  height, so the dialog keeps one size and Continue becomes Sign in the same place. More
+ *  recipients or outputs, and a vault deposit note, scroll inside the content area. */
+const SEND_DIALOG_HEIGHT = stepDialogHeight(600);
 
 const { t, tc } = useTranslation();
 
@@ -477,6 +480,14 @@ const sweepProgress = ref<SweepProgress | null>(null);
 const sweepPreparing = ref<{ built: number; total: number; utxoCount: number; waiting: boolean } | null>(null);
 /** Where the last sweep stopped, until the next attempt starts or the dialog resets. */
 const sweepStop = ref<SweepStop | null>(null);
+
+/** The content area: a sweep's panel sits at its top, so bring it into view when one starts or stops. */
+const contentRef = ref<{ $el?: HTMLElement } | null>(null);
+watch([() => !!sweepProgress.value, () => !!sweepStop.value], ([running, stopped], [wasRunning, wasStopped]) => {
+  if ((running && !wasRunning) || (stopped && !wasStopped)) {
+    void nextTick(() => contentRef.value?.$el?.scrollTo?.({ top: 0 }));
+  }
+});
 /** A sweep whose payment went out: the dialog shows this instead of closing. */
 const sweepDone = ref<SweepDoneSummary | null>(null);
 /**
@@ -1876,8 +1887,9 @@ onMounted(() => {
 </script>
 <style scoped>
 /* ─── Content area ───
-   No height of its own: the dialog grows with its content up to the window, and only a
-   window too short for it makes this area scroll. What only some sends need (a sweep's plan,
+   Takes the card's free space (the card has one height, its tallest step's), so the actions
+   stay at the foot on both steps. More recipients, more outputs or a vault deposit note make
+   this area scroll: the dialog's one scroll container. What only some sends need (a sweep's plan,
    the note on what Max leaves behind) sits in a drawer beside the dialog instead. */
 .send-dialog-content {
   z-index: 1;

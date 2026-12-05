@@ -14,28 +14,26 @@
  * proved it from its creating transaction. What this file does refuse is an answer it cannot read
  * whole: a malformed page, an output at another address, more UTxOs than it pages through.
  */
-import axios, { type AxiosAdapter, type AxiosError, type AxiosInstance, type AxiosRequestConfig } from 'axios';
+import axios, { type AxiosInstance } from 'axios';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import { Messaging } from '@/chrome/messaging';
 import { toNexusNetwork } from '@/api/nexus-tx-api';
 import { MessageTypes } from '@/models/MessageTypes';
 import { Network } from '@/models/types';
-import { getNexusAccessToken, reauthenticateNexus } from '@/services/nexusDevice.service';
 import { convertNexusUtxos } from '@/services/nexusUtxo';
 import { backendSource, type TxCborSource } from '@/shared/utils/provenInputs';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { VaultChainReader, VaultHistoryEntry, VaultHistoryOptions, VaultReadOptions } from '../contracts';
+import { createNexusReadClient } from './nexusReadClient';
 
-/** The direct Nexus origin, as `midnightConfig.ts` and `nexusDevice.service.ts` read it. */
-const NEXUS_API_BASE: string = import.meta.env['VITE_NEXUS_API_URL'] || 'https://nexus.gerowallet.io';
+export { createNexusReadClient } from './nexusReadClient';
 
 /** Nexus's largest page. */
 export const UTXO_PAGE_SIZE = 100;
 /** A vault with more UTxOs than this is refused rather than shown in part. */
 export const MAX_UTXO_PAGES = 20;
 const MAX_HISTORY_PAGE = 1000;
-const READ_TIMEOUT_MS = 30_000;
 
 const WALLET_NETWORK: Readonly<Record<VaultNetwork, string>> = {
   mainnet: Network.MAINNET,
@@ -58,39 +56,6 @@ export interface VaultChainReaderOptions {
   readonly txCbor?: TxCborSource;
   /** The page-to-background messenger; defaults to `Messaging.sendToBackgroundFromOptions`. */
   readonly sendToBackground?: SendToBackground;
-}
-
-/**
- * An axios client for Nexus's Cardano reads: the device token on every request, and on a 401 or a
- * 403 one fresh login and one retry (a cached token can predate a scope), as `MidnightApi` does.
- */
-export function createNexusReadClient(options: { adapter?: AxiosAdapter } = {}): AxiosInstance {
-  const client = axios.create({
-    baseURL: NEXUS_API_BASE,
-    timeout: READ_TIMEOUT_MS,
-    headers: { Accept: 'application/json' },
-    ...(options.adapter ? { adapter: options.adapter } : {}),
-  });
-  client.interceptors.request.use(async config => {
-    config.headers.Authorization = `Bearer ${await getNexusAccessToken()}`;
-    return config;
-  });
-  client.interceptors.response.use(undefined, async (error: AxiosError) => {
-    const config = error.config as (AxiosRequestConfig & { _retried?: boolean }) | undefined;
-    const status = error.response?.status;
-    if ((status === 401 || status === 403) && config && !config._retried) {
-      config._retried = true;
-      // The request interceptor sets the header again, from the fresh token.
-      try {
-        await reauthenticateNexus();
-      } catch {
-        throw error;
-      }
-      return client.request(config);
-    }
-    throw error;
-  });
-  return client;
 }
 
 const isNotFound = (error: unknown): boolean => axios.isAxiosError(error) && error.response?.status === 404;
