@@ -231,8 +231,9 @@ describe('geroStore private copy of the wallet list', () => {
     env.hangPrivateReads = true;
     const { geroStore, hydrateGeroStore, OWN_WALLETS_READ_TIMEOUT_MS } = await load('browser');
     vi.useRealTimers();
-    // The handler this page's store gave the port: the newest subscription, as earlier pages
-    // of this file subscribed through the same mock.
+    // The handler this page's store gave the port. The mock is shared by every page this file
+    // loads, so it is the newest subscription: the only one when this test runs alone, the last
+    // one after any others, in whatever order they ran.
     const { default: storeMessaging } = await import('@/services/storeMessaging.service');
     const subscribed = vi.mocked(storeMessaging.subscribe).mock.calls.filter(([name]) => name === 'geroStore').at(-1);
     const deliver = subscribed![1] as (updates: Record<string, unknown>) => void;
