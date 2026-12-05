@@ -4344,6 +4344,7 @@ export default {
   'gerovault.drill.noteNotOwner': 'Bis dieser Tresor einmal mit den Signaturen von {threshold} Eigentümern gesendet hat, zahlt nur ein Eigentümer ein: höchstens {max} ADA, aus der eigenen Wallet und ohne Token. Empfangen und die Adresse des Tresors werden verfügbar, sobald diese Transaktion bestätigt ist.',
   'gerovault.drill.noteUnknown': 'Dieses Gerät konnte nicht prüfen, ob der Tresor schon seine erste Transaktion gesendet hat, deshalb bleiben Empfangen und die Adresse des Tresors geschlossen. Versuchen Sie es gleich noch einmal.',
   'gerovault.drill.addressHidden': 'Die Adresse wird nach der ersten Transaktion des Tresors verfügbar. Bis dahin zahlt ein Eigentümer mit Einzahlen ein.',
+  'gerovault.drill.cardAddressHidden': 'Die Adresse wird nach der ersten Transaktion des Tresors verfügbar.',
   'gerovault.drill.over': '{name} kann höchstens 100 ADA halten, bis die Eigentümer einmal daraus gesendet haben. Damit würde das überschritten: höchstens {room} ADA passen noch hinein.',
   'gerovault.drill.assets': '{name} nimmt keine Token an, bis die Eigentümer einmal daraus gesendet haben. Senden Sie nur ADA.',
   'gerovault.drill.notOwner': 'Bis die Eigentümer einmal aus {name} gesendet haben, zahlt nur die eigene Wallet eines Eigentümers ein.',
