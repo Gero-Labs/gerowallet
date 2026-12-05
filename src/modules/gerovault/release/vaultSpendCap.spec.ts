@@ -3,7 +3,7 @@
 // screens use, read by the same review; the cap is mainnet's Stage 0 ($1,000 per vault).
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
-import type { VaultRecord } from '@/modules/gerovault/contracts';
+import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import type { GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, testOwner, testReader, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
@@ -12,7 +12,9 @@ import { knownVaultsOf, reviewBundle, type SpendReview } from '@/modules/gerovau
 import { spendContextOf, vaultBaseAddress, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { planSweep } from '@/modules/gerovault/closeout/sweep';
 import { splitPayout } from '@/modules/gerovault/payouts/payoutSplit';
-import { outputsLeavingVault, vaultSpendCapBlock } from './vaultSpendCap';
+import { createApp } from 'vue';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
+import { outputsLeavingVault, useVaultSpendCap, vaultSpendCapBlock } from './vaultSpendCap';
 import type { DrillInputs, DrillState } from './firstSpendDrill';
 
 /** Drill inputs answering `state` for every vault: the destination's first-spend drill (GV-21). */
@@ -164,6 +166,24 @@ describe('a vault paying into another vault that is in its first-spend drill (GV
     const reviews = await preprod.send(addressOf(preprod.from), 10n);
     expect(await check(preprod, reviews, inputs(0n), drill)).toBeNull();
     expect(drill.state).not.toHaveBeenCalled();
+  });
+});
+
+describe('a migration into the new vault of a change of owners, held by another wallet on this device (GV-110)', () => {
+  it('is held to that vault\'s cap as one of this wallet\'s would be', async () => {
+    const app = createApp({});
+    // This wallet holds only the vault that moves; the new vault is the other wallet's.
+    app.provide(GEROVAULT_STORE, { list: async () => [mainnet.from] } as unknown as VaultStore);
+    app.provide(GEROVAULT_WALLET, () => ({ walletId: 1, network: 'mainnet' }));
+    app.provide(GEROVAULT_CAP_INPUTS, inputs(0n));
+    // The new vault has spent once already, so only the cap is left to check (GV-21).
+    app.provide(GEROVAULT_DRILL_INPUTS, DONE);
+    const cap = app.runWithContext(() => useVaultSpendCap());
+    const reviews = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
+    expect(await cap.check(mainnet.from, reviews, [mainnet.to])).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, capUsd: 1_000 });
+    expect(await cap.check(mainnet.from, await mainnet.sweep(addressOf(mainnet.to), 1_500n), [mainnet.to])).toBeNull();
+    // A vault of another network is never added.
+    expect(await cap.check(mainnet.from, reviews, [preprod.to])).toBeNull();
   });
 });
 

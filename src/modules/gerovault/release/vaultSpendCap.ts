@@ -71,8 +71,12 @@ export function useVaultSpendCap() {
   const inputs = inject(GEROVAULT_CAP_INPUTS, null) ?? walletCapInputs;
   const drill = inject(GEROVAULT_DRILL_INPUTS, null) ?? walletDrillInputs;
 
-  /** Null when the proposal fits every cap. Never throws. */
-  async function check(spending: Pick<VaultRecord, 'vaultId' | 'network'>, reviews: readonly SpendReview[]): Promise<DepositBlock | null> {
+  /**
+   * Null when the proposal fits every cap. Never throws. `alsoVaults` are vaults of other wallets on
+   * this device the proposal may pay into (a change of owners' new vault, GV-110): capped as this
+   * wallet's are.
+   */
+  async function check(spending: Pick<VaultRecord, 'vaultId' | 'network'>, reviews: readonly SpendReview[], alsoVaults: readonly VaultRecord[] = []): Promise<DepositBlock | null> {
     const logged = wallet();
     return vaultSpendCapBlock(
       spending.vaultId,
@@ -80,7 +84,9 @@ export function useVaultSpendCap() {
       reviews,
       async () => {
         if (!logged) throw new Error('No wallet');
-        return store.list(logged.walletId, { network: spending.network });
+        const own = await store.list(logged.walletId, { network: spending.network });
+        const extra = alsoVaults.filter(v => v.network === spending.network && !own.some(o => o.vaultId === v.vaultId));
+        return [...own, ...extra];
       },
       inputs,
       drill,
