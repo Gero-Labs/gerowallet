@@ -489,7 +489,7 @@ The source code is published under a **source-available, Non-Commercial license*
 
 ### What this means:
 - ✅ View and study the source code
-- ⚠️ Modify, build on and distribute it **only for Non-Commercial Use** (personal use, non-profit, educational and public institutions, or up to 10,000 monthly active users), as defined in the [LICENSE](LICENSE)
+- ⚠️ Modify, build on and distribute it **only for Non-Commercial Use** (personal use, or use by non-profit, educational and public institutions), as defined in the [LICENSE](LICENSE)
 - ⚠️ You must give prominent notice that your work uses this Program and that it is the copyright of A.D. Labs
 - ⚠️ You may contribute back to this repository
 - ❌ Commercial use is **not** permitted without a separate agreement
