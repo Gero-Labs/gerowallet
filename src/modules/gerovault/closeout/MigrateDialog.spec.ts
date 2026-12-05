@@ -47,10 +47,11 @@ beforeEach(() => {
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
 const settle = async () => { await new Promise(r => setTimeout(r, 450)); await flushPromises(); await flushPromises(); };
 
-async function mountDialog(extra: Record<string, unknown> = {}) {
+/** `held`: the vaults this wallet holds (the dialog offers the others among them). */
+async function mountDialog(extra: Record<string, unknown> = {}, held: () => VaultRecord[] = () => [record, target]) {
   const { reader } = testReader([funding]);
   const spend: GovProposalSpend = {
-    load: ref({ status: 'ready', record, context, reader, knownVaults: knownVaultsOf([record, target], record.vaultId) }),
+    load: ref({ status: 'ready', record, context, reader, knownVaults: knownVaultsOf(held(), record.vaultId) }),
     wallet: computed(() => ({ type: 'Normal', encryptedPrivateKey: 'x', chain: 'cardano', network: 'Preprod' })),
     walletId: computed(() => WALLET_ID),
     currentSlot: computed(() => 70_000_000),
@@ -117,6 +118,18 @@ describe('moving a vault to a new one', () => {
   it('opens with the vault a renewal made already picked (GV-70)', async () => {
     await mountDialog({ preferVaultId: target.vaultId });
     expect(document.body.querySelector('[data-test="migrate-vault"]')?.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('offers the new vault of a change of owners that another wallet on this device holds, picked (GV-110)', async () => {
+    await mountDialog({ preferVaultId: target.vaultId, successorElsewhere: target }, () => [record]);
+    const offered = Array.from(document.body.querySelectorAll('[data-test="migrate-vault"]'));
+    expect(offered.map(e => e.textContent?.replace(/[⁦-⁩]/g, '').trim())).toEqual(['Payroll']);
+    expect(offered[0].getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('never offers such a vault that is not accepted, or of another network', async () => {
+    await mountDialog({ successorElsewhere: { ...target, status: 'candidate' } }, () => [record]);
+    expect(document.body.querySelectorAll('[data-test="migrate-vault"]')).toHaveLength(0);
   });
 
   it('picks nothing for a renewal vault that is not among the accepted vaults', async () => {

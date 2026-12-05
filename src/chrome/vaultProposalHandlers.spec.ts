@@ -36,7 +36,7 @@ describe('vault proposal handlers', () => {
   it('hands a page\'s arguments to the service by name, and nothing else', async () => {
     const seen: Record<string, unknown> = {};
     const service = new Proxy({}, { get: (_t, name: string) => async (input: unknown) => { seen[name] = input; return null; } }) as unknown as ProposalService;
-    const data = { walletId: 3, vaultId: 'v', proposalId: 'p', txId: 't', password: 'pw', reason: 'expired', bundle: { a: 1 }, memo: 'm', witnessFile: 'w', extra: 'ignored' };
+    const data = { walletId: 3, vaultId: 'v', proposalId: 'p', txId: 't', password: 'pw', reason: 'expired', bundle: { a: 1 }, memo: 'm', witnessFile: 'w', address: 'addr', label: 'Acme', sync: true, extra: 'ignored' };
     for (const method of VAULT_PROPOSAL_MESSAGES) await VAULT_PROPOSAL_ROUTES[method](service, data);
     expect(seen).toEqual({
       list: { walletId: 3, vaultId: 'v' },
@@ -50,6 +50,9 @@ describe('vault proposal handlers', () => {
       markSubmitted: { walletId: 3, vaultId: 'v', proposalId: 'p' },
       announceDRepKey: { walletId: 3, vaultId: 'v' },
       leave: { walletId: 3, vaultId: 'v' },
+      addressBook: { walletId: 3, vaultId: 'v', sync: true },
+      setAddressBookEntry: { walletId: 3, vaultId: 'v', address: 'addr', label: 'Acme' },
+      removeAddressBookEntry: { walletId: 3, vaultId: 'v', address: 'addr' },
     });
   });
 
