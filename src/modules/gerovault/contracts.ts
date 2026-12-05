@@ -204,8 +204,12 @@ export interface VaultIndexRow {
   readonly status: VaultStatus | 'removed';
 }
 
-/** The vault events a push can be about (GV-35), each switched on or off per vault, on this device. */
-export const VAULT_NOTIFY_GROUPS = ['proposed', 'signed', 'ready', 'sent', 'governance'] as const;
+/**
+ * The vault events a notification can be about (GV-35), each switched on or off per vault, on this
+ * device. `reminders` are this device's own repeat reminders of a request still waiting for its
+ * owner's signature (GV-30), never a push.
+ */
+export const VAULT_NOTIFY_GROUPS = ['proposed', 'signed', 'ready', 'sent', 'governance', 'reminders'] as const;
 export type VaultNotifyGroup = (typeof VAULT_NOTIFY_GROUPS)[number];
 export type VaultNotifyPrefs = Readonly<Partial<Record<VaultNotifyGroup, boolean>>>;
 
