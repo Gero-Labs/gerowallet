@@ -37,7 +37,7 @@ import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
 import { NAMES, RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
 import { BUNDLE_PREFIX, CHUNK_PREFIX, EVIDENCE_PREFIX, NOTE_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
 import type { RoomTransport } from './proposalApi';
-import { MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPOSAL_RETENTION_MS, ProposalServiceError, type ProposalDetail } from './proposalService';
+import { ADDRESS_BOOK_RESHARE_MS, MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPOSAL_RETENTION_MS, ProposalServiceError, type ProposalDetail } from './proposalService';
 import { historyProposalsOf } from '@/modules/gerovault/history/useHistoryProposals';
 import { notesByTxOf } from '@/modules/gerovault/history/useHistoryNotes';
 import { historyRow } from '@/modules/gerovault/history/historyDisplay';
@@ -45,6 +45,10 @@ import { csvCell, exportRows, geroCsv, geroJson, koinlyCsv, GERO_CSV_HEADER } fr
 import { filterRows, proposalRow } from '@/modules/gerovault/proposals/proposalModel';
 import { rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import { ADDRESS_BOOK_PREFIX } from './addressBookRecords';
+import { encodeAddressBookOp } from '@/shared/gerovault/addressBook';
+import { Cardano } from '@cardano-sdk/core';
+import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 
 let clock = TIP_MS + 60_000;
 const now = () => clock;
@@ -550,7 +554,7 @@ describe('every room of the device', () => {
     const { proposalId } = await proposeBy(adam, two, spend2);
     const push = rooms.pushes[rooms.pushes.length - 1];
     expect(push).toMatchObject({ to: dana.name, roomId: roomIdOf(two) });
-    expect(await dana.service.forPush(push.roomId, push.seq)).toEqual({ kind: 'proposed', vaultId: two.id, proposalId, vault: 'Ops petty cash', who: 'Adam', needsMe: true });
+    expect(await dana.service.forPush(push.roomId, push.seq)).toEqual({ kind: 'proposed', vaultId: two.id, proposalId, vault: 'Ops petty cash', who: 'Adam', needsMe: true, need: 'sign' });
     // The same push again: nothing new moved.
     expect(await dana.service.forPush(push.roomId, push.seq)).toBeNull();
     expect(await dana.service.forPush('ab'.repeat(16), 1)).toBeNull();
@@ -1349,6 +1353,11 @@ describe('a proposer device (GV-111)', () => {
     expect(await code(bookkeeper.service.markSubmitted(base))).toBe('PROPOSER_DEVICE');
     expect(await code(bookkeeper.service.addWitness({ ...base, witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) }))).toBe('PROPOSER_DEVICE');
     expect(await code(bookkeeper.service.announceDRepKey(pids(bookkeeper)))).toBe('PROPOSER_DEVICE');
+    // The shared address book (GV-33) is the owners': a proposer device reads no edit right and writes nothing.
+    const payee = Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16('a1'.repeat(28)) }).toAddress().toBech32();
+    expect(await bookkeeper.service.addressBook(pids(bookkeeper))).toMatchObject({ canEdit: false });
+    expect(await code(bookkeeper.service.setAddressBookEntry({ ...pids(bookkeeper), address: payee, label: 'Acme' }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.removeAddressBookEntry({ ...pids(bookkeeper), address: payee }))).toBe('PROPOSER_DEVICE');
     expect(await code(bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) }))).toBe('PROPOSER_DEVICE');
     expect(bookkeeper.signs).toBe(0);
     expect(rooms.rooms.get(roomIdOf(prop))?.items.map(i => i.kind)).toEqual(['freeze', 'chunk']);
@@ -1393,6 +1402,25 @@ describe('a proposer device (GV-111)', () => {
     const now5 = [...made.slice(1), sixth].sort();
     expect((await shownTo(dana)).filter(id => id !== made[0])).toEqual(now5);
     expect((await shownTo(adam)).filter(id => id !== made[0])).toEqual(now5);
+  });
+
+  it('asks the owners about a proposer’s shown requests only, names the proposer in a reminder, and asks nothing of the proposer device (GV-30)', async () => {
+    const { adam, bookkeeper } = await setup();
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) made.push((await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` })).proposalId);
+    // A sixth posted anyway waits unseen on the owners' devices: the bell and the reminders do not ask for it either.
+    const sixth = bytesToHex(fixedBytes('sixth, waiting unseen', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(sixth, 'Sixth'));
+    await adam.service.sync(pids(adam));
+    expect((await adam.service.waiting())?.map(w => w.proposalId).sort()).toEqual([...made].sort());
+    await bookkeeper.service.sync(pids(bookkeeper));
+    expect(await bookkeeper.service.waiting()).toEqual([]);
+
+    clock += 24 * 60 * 60 * 1000 + 60_000;
+    const told = await adam.service.reminders();
+    expect(told.map(r => r.proposalId).sort()).toEqual([...made].sort());
+    for (const r of told) expect(r).toMatchObject({ kind: 'waiting', who: 'Proposer 9', byProposer: true });
+    expect(await bookkeeper.service.reminders()).toEqual([]);
   });
 
   it('never lets a proposer make someone else’s request a conflict, nor show a freeze that does not open (review findings)', async () => {
@@ -1677,4 +1705,258 @@ describe('references and notes (GV-114)', () => {
     await adam.service.leave(ids(adam, two));
     expect([...adam.kv.map.keys()].filter(k => k.startsWith(NOTE_PREFIX))).toEqual([]);
   });
+});
+
+describe('the shared address book (GV-33)', () => {
+  const testnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
+  const mainnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
+  const ACME = () => testnet('a1');
+  const book = async (d: HarnessDevice, room: TestRoom) => (await d.service.addressBook({ ...ids(d, room), sync: true })).entries.map(e => [e.label, e.author]);
+  /** An operation another client posts, signed by `device`. */
+  const opBy = (room: TestRoom, device: RoomDevice, op: Parameters<typeof encodeAddressBookOp>[0]) =>
+    frameBy(room, device, bytesToHex(crypto.getRandomValues(new Uint8Array(16))), origin => announceFrameOf(origin, encodeAddressBookOp(op), fixedRandom('op')));
+
+  it('shares an entry with every owner, and a rename or a removal by another owner reaches the first', async () => {
+    const [adam, dana] = await devices(two);
+    const added = await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: '  Acme Ltd ' });
+    expect(added).toMatchObject({ available: true, canEdit: true });
+    expect(added.entries).toMatchObject([{ address: ACME(), label: 'Acme Ltd', author: two.people[0].credential }]);
+    expect(await book(dana, two)).toEqual([['Acme Ltd', two.people[0].credential]]);
+
+    clock += 60_000;
+    await dana.service.setAddressBookEntry({ ...ids(dana, two), address: ACME(), label: 'Acme (invoices)' });
+    expect(await book(adam, two)).toEqual([['Acme (invoices)', two.people[1].credential]]);
+
+    clock += 60_000;
+    await adam.service.removeAddressBookEntry({ ...ids(adam, two), address: ACME() });
+    expect(await book(dana, two)).toEqual([]);
+    // gero-sync saw only announce items: nothing it can read.
+    expect(new Set(rooms.rooms.get(roomIdOf(two))?.items.map(i => i.kind))).toEqual(new Set(['announce']));
+  });
+
+  it('keeps the latest change whatever order changes arrive in, and never takes one for another owner or from the future', async () => {
+    const [adam, dana] = await devices(two);
+    const base = { network: 'preprod' as const, vaultId: two.id, address: ACME() };
+    const roomId = roomIdOf(two);
+    await dana.service.syncAll();
+    // Adam's later rename arrives first, his older entry after it.
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, author: two.people[0].credential, label: 'Newer', at: clock - 1_000 }));
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, author: two.people[0].credential, label: 'Older', at: clock - 5_000 }));
+    // Dana's device speaking for Adam, a date ahead of this clock, another vault.
+    rooms.inject(roomId, opBy(two, two.devices[1], { ...base, address: testnet('b2'), author: two.people[0].credential, label: 'Forged', at: clock }));
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, address: testnet('c3'), author: two.people[0].credential, label: 'Future', at: clock + 60 * 60_000 }));
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, vaultId: three.id, address: testnet('d4'), author: two.people[0].credential, label: 'Elsewhere', at: clock }));
+    expect(await book(dana, two)).toEqual([['Newer', two.people[0].credential]]);
+    expect(dana.logs.some(l => l.includes('NOT_BOUND (announce_other_owner)'))).toBe(true);
+    // The one dated ahead is held, not lost: taken once this clock reaches it.
+    clock += 60 * 60_000;
+    expect((await book(dana, two)).map(([label]) => label).sort()).toEqual(['Future', 'Newer']);
+    expect(dana.logs.some(l => l.includes('WRONG_VAULT'))).toBe(true);
+    // The DRep keys are untouched by address book announcements.
+    expect(dana.records.get(two.id)?.drep).toBeUndefined();
+    expect(adam.logs).toEqual([]);
+  });
+
+  it('checks what a page sends', async () => {
+    const [adam] = await devices(two);
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: mainnet('a1'), label: 'Acme' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: 'stake_test1nope', label: 'Acme' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: '\u0007' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME() }))).toBe('INVALID_INPUT');
+    expect(rooms.rooms.get(roomIdOf(two))?.items ?? []).toEqual([]);
+  });
+
+  it('shares this owner\u2019s entries again every two weeks, so a device that joins later still gets them', async () => {
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    const announces = () => rooms.rooms.get(roomIdOf(two))?.items.filter(i => i.kind === 'announce').length ?? 0;
+    expect(announces()).toBe(1);
+    await adam.service.syncAll();
+    expect(announces()).toBe(1);
+    clock += ADDRESS_BOOK_RESHARE_MS;
+    await adam.service.syncAll();
+    expect(announces()).toBe(2);
+    // gero-sync forgot the first item (retention): a device that reads only the re-share holds the same entry.
+    const room = rooms.rooms.get(roomIdOf(two))!;
+    room.items.splice(room.items.findIndex(i => i.kind === 'announce'), 1);
+    const late = await makeDevice(rooms, now, two, 1, two.devices[1]);
+    expect(await book(late, two)).toEqual([['Acme', two.people[0].credential]]);
+  });
+
+  it('keys an address typed in upper case as the same entry, and refuses a new one when the book is full', async () => {
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME().toUpperCase(), label: 'Acme' });
+    clock += 1_000;
+    const renamed = await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme Ltd' });
+    expect(renamed.entries.map(e => [e.address, e.label])).toEqual([[ACME(), 'Acme Ltd']]);
+
+    const stored = adam.kv.map.get(`${ADDRESS_BOOK_PREFIX}${two.id}`) as { entries: unknown[] };
+    const nth = (n: number) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(n.toString(16).padStart(56, '0')) }).toAddress().toBech32();
+    const filler = Array.from({ length: 256 - 1 }, (_, i) => ({ address: nth(i + 1), label: `E${i}`, author: two.people[0].credential, at: 1, digest: `${i}`.padStart(64, '0'), op: '' }));
+    adam.kv.map.set(`${ADDRESS_BOOK_PREFIX}${two.id}`, { ...stored, entries: [...stored.entries, ...filler] });
+    const posts = rooms.rooms.get(roomIdOf(two))?.items.length;
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: testnet('fe'), label: 'One more' }))).toBe('INVALID_INPUT');
+    expect(rooms.rooms.get(roomIdOf(two))?.items.length).toBe(posts);
+  });
+
+  it('tells a co-owner’s change by a silent push, and a mere re-share by a silent line with no row', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    const push = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(push.roomId, push.seq)).toEqual({ kind: 'addressBook', vaultId: two.id, proposalId: '', vault: 'Ops petty cash', who: 'Adam', needsMe: false });
+    expect(await dana.service.forPush(push.roomId, push.seq)).toBeNull();
+    clock += ADDRESS_BOOK_RESHARE_MS;
+    await adam.service.syncAll();
+    const again = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(again.roomId, again.seq)).toMatchObject({ kind: 'addressBook', quiet: true });
+  });
+
+  it('takes an address book change and a comment (GV-114) from one pull, both under the item kind `announce`, and tells the comment', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    await adam.service.addNote({ ...ids(adam, two), txId: 'de'.repeat(32), text: 'Refund to Acme' });
+    const push = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(push.roomId, push.seq)).toMatchObject({ kind: 'note', vaultId: two.id, who: 'Adam', needsMe: false });
+    expect((await dana.service.addressBook(ids(dana, two))).entries).toMatchObject([{ address: ACME(), label: 'Acme', author: two.people[0].credential }]);
+    expect((await dana.service.notes(ids(dana, two))).notes).toMatchObject([{ txId: 'de'.repeat(32), text: 'Refund to Acme', credential: two.people[0].credential }]);
+  });
+
+  it('is unavailable for a vault without a room, and forgotten with the vault', async () => {
+    const noRoom = await makeDevice(rooms, now, two, 0, two.devices[0], { manifest: null });
+    expect(await noRoom.service.addressBook(ids(noRoom, two))).toEqual({ available: false, reason: 'no_manifest', canEdit: false, entries: [] });
+    expect(await code(noRoom.service.setAddressBookEntry({ ...ids(noRoom, two), address: ACME(), label: 'Acme' }))).toBe('NO_ROOM:no_manifest');
+
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    // A wallet that does not hold the vault is shown no counterparties, whatever this device keeps.
+    expect(await adam.service.addressBook({ walletId: 99, vaultId: two.id })).toEqual({ available: false, reason: 'no_vault', canEdit: false, entries: [] });
+    await adam.service.leave(ids(adam, two));
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(false);
+  });
+
+  it('is forgotten with the vault also when the owner keeps its request records (GV-112)', async () => {
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(true);
+    // An address book operation is no act on a request: the activity log (GV-113) keeps nothing of it.
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(EVIDENCE_PREFIX))).toBe(false);
+    expect((await adam.service.activity(ids(adam, two))).entries).toEqual([]);
+    await adam.service.leave({ ...ids(adam, two), keepRecords: true });
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(false);
+  });
+});
+
+describe('what a request asks of this owner, and repeat reminders (GV-30)', () => {
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
+
+  it('names the requests waiting for this owner: a signature, then a send, never a signed or rejected one', async () => {
+    const [adam, dana, yuval] = await devices(three);
+    const { proposalId } = await proposeBy(adam, three, spend3);
+    await dana.service.sync(ids(dana, three));
+    await yuval.service.sync(ids(yuval, three));
+    expect(await adam.service.waiting()).toEqual([]);
+    expect(await dana.service.waiting()).toEqual([{ vaultId: three.id, proposalId, need: 'sign' }]);
+
+    await yuval.service.reject({ ...ids(yuval, three), proposalId, reason: 'declined_by_owner' });
+    expect(await yuval.service.waiting()).toEqual([]);
+
+    await signIn(dana, three, proposalId, RIGHT);
+    expect(await dana.service.waiting()).toEqual([{ vaultId: three.id, proposalId, need: 'submit' }]);
+    await adam.service.sync(ids(adam, three));
+    expect(await adam.service.waiting()).toEqual([{ vaultId: three.id, proposalId, need: 'submit' }]);
+
+    await adam.service.markSubmitted({ ...ids(adam, three), proposalId });
+    expect(await adam.service.waiting()).toEqual([]);
+  });
+
+  it('reminds an owner who has not signed once a day and once before the expiry, each once, also after a restart', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId, expiresAt } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    if (expiresAt === undefined) throw new Error('no expiry');
+
+    // Nothing within the first day.
+    clock += DAY - 60_000;
+    expect(await dana.service.reminders()).toEqual([]);
+    clock += 120_000;
+    expect(await dana.service.reminders()).toEqual([{ kind: 'waiting', vaultId: two.id, proposalId, vault: 'Ops petty cash', who: 'Adam', expiresAt }]);
+    expect(await dana.service.reminders()).toEqual([]);
+    dana.restart();
+    expect(await dana.service.reminders()).toEqual([]);
+    // The proposer signed: never reminded.
+    expect(await adam.service.reminders()).toEqual([]);
+
+    // Inside the last two hours: one more, then nothing, also past the expiry.
+    clock = expiresAt * 1000 - HOUR;
+    expect((await dana.service.reminders()).map(r => r.kind)).toEqual(['expiring']);
+    expect(await dana.service.reminders()).toEqual([]);
+    clock = expiresAt * 1000 + 1;
+    expect(await dana.service.reminders()).toEqual([]);
+  });
+
+  it('stops when the owner’s signature reached the room since the last pull, and when the request is cancelled', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    // Dana's signature reaches the room from elsewhere (a second install of her device): this one
+    // has not pulled it yet, and the reminder reads the room first.
+    const other = await makeDevice(rooms, now, two, 1, two.devices[1]);
+    await other.service.sync(ids(other, two));
+    await signIn(other, two, proposalId, RIGHT);
+    expect(await dana.service.waiting()).toEqual([{ vaultId: two.id, proposalId, need: 'sign' }]);
+    clock += DAY + 60_000;
+    expect(await dana.service.reminders()).toEqual([]);
+
+    const [adam3, dana3] = await devices(three);
+    const second = await proposeBy(adam3, three, spend3);
+    await dana3.service.sync(ids(dana3, three));
+    await adam3.service.cancel({ ...ids(adam3, three), proposalId: second.proposalId });
+    clock += DAY;
+    expect(await dana3.service.reminders()).toEqual([]);
+  });
+
+  it('cannot tell what waits when a vault cannot be read, and asks nothing for a request rebuilt here', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const broken = await makeDevice(rooms, now, two, 1, two.devices[1], { deps: { manifestVerified: async () => { throw new Error('db'); } } });
+    expect(await broken.service.waiting()).toBeNull();
+
+    // Dana signs (2 of 2: ready to send), then Adam rebuilds it on his device: his copy asks nothing.
+    await signIn(dana, two, proposalId, RIGHT);
+    await adam.service.sync(ids(adam, two));
+    expect(await adam.service.waiting()).toEqual([{ vaultId: two.id, proposalId, need: 'submit' }]);
+    const stored = adam.kv.map.get(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`) as Record<string, unknown>;
+    adam.kv.map.set(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`, { ...stored, rebuiltAs: 'cd'.repeat(16) });
+    expect(await adam.service.waiting()).toEqual([]);
+  });
+
+  it('marks a reminder of a vault with reminders switched off as muted, and tells it once all the same', async () => {
+    const [adam, dana] = await devices(two);
+    await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const record = dana.records.get(two.id);
+    if (!record) throw new Error('no record');
+    dana.records.set(two.id, { ...record, notifications: { reminders: false } });
+    clock += DAY + 60_000;
+    expect(await dana.service.reminders()).toMatchObject([{ kind: 'waiting', muted: true }]);
+    expect(await dana.service.reminders()).toEqual([]);
+  });
+
+  it('says when a co-owner\u2019s signature leaves this owner\u2019s as the last one needed', async () => {
+    const all = await testRoom(3, 3);
+    const spend = await testSpend(all);
+    const [adam, dana, yuval] = await Promise.all(all.people.map((_, i) => makeDevice(rooms, now, all, i, all.devices[i])));
+    const { proposalId } = await proposeBy(adam, all, spend);
+    await yuval.service.sync(ids(yuval, all));
+    await dana.service.syncAll();
+    await dana.service.forPush(roomIdOf(all), 3);
+    await signIn(yuval, all, proposalId, RIGHT);
+    const push = rooms.pushes.filter(p => p.to === dana.name).pop();
+    if (!push) throw new Error('no push');
+    expect(await dana.service.forPush(push.roomId, push.seq)).toMatchObject({ kind: 'signed', who: 'Yuval', needsMe: true, need: 'sign', completes: true });
+  }, 120_000);
 });

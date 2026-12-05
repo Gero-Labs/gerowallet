@@ -44,7 +44,7 @@ async function mountStep() {
   wallets.push(walletId);
   const scope = effectScope();
   scopes.push(scope);
-  const flow = scope.run(() => useCreateVault({ store: vaultStore, walletId, network: 'preprod', unlockAccountKey: async () => accounts[0], now: () => NOW }))!;
+  const flow = scope.run(() => useCreateVault({ store: vaultStore, walletId, network: 'preprod', unlockAccountKey: async () => accounts[0], registeredKeyHashes: async () => new Set<string>(), now: () => NOW }))!;
   flow.setBackupEnabled(true);
   flow.goToCosigners();
   await flow.unlock('right');
