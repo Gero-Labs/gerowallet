@@ -212,6 +212,35 @@ describe('the vault device key (D1)', () => {
   });
 });
 
+describe('an invitation from a co-owner of a vault held here (GV-110)', () => {
+  it('names that vault as the one it may succeed, decided on the device; anyone else sees an ordinary invitation', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const yuval = device(YUVAL);
+    const first = await start(adam, 2);
+    await joinByName(adam, dana, first.setupId, 0);
+    const done = await adam.service.refreshSetup({ setupId: first.setupId });
+    await dana.service.refreshInvites();
+    const oldVault = await saveInitiatorVault(adam, first);
+    expect((await vaultStore.get(DANA, oldVault))?.status).toBe('accepted');
+    expect(done.relay?.vaultId).toBe(oldVault);
+
+    // Adam's device invites Dana and Yuval to a new vault ("Change owners": one owner added).
+    const next = (await adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Ops petty cash, new owners', owners: 3, threshold: 2 })).setup;
+    await yuval.service.status();
+    await adam.service.invite({ setupId: next.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    await adam.service.invite({ setupId: next.setupId, n: 1, stakeCredential: credentialOf('Yuval') });
+
+    const forDana = (await dana.service.refreshInvites()).invites;
+    expect(forDana.find(i => i.setupId === next.setupId)?.successorOf).toMatchObject([{ vaultId: oldVault, name: 'Ops petty cash' }]);
+    // The invitation she already answered is not a successor of anything.
+    expect(forDana.find(i => i.setupId === first.setupId)?.successorOf).toBeUndefined();
+    // Yuval holds no vault with Adam: an ordinary invitation.
+    const forYuval = (await yuval.service.refreshInvites()).invites;
+    expect(forYuval.find(i => i.setupId === next.setupId)?.successorOf).toBeUndefined();
+  });
+});
+
 describe('two owners: the binding rides in the ACCEPT', () => {
   it('finishes in one round, stores the final manifest on both sides, and opens deposits only when both verified', async () => {
     const adam = device(ADAM);
