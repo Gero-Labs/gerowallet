@@ -547,7 +547,7 @@ describe('every room of the device', () => {
     const { proposalId } = await proposeBy(adam, two, spend2);
     const push = rooms.pushes[rooms.pushes.length - 1];
     expect(push).toMatchObject({ to: dana.name, roomId: roomIdOf(two) });
-    expect(await dana.service.forPush(push.roomId, push.seq)).toEqual({ kind: 'proposed', vaultId: two.id, proposalId, vault: 'Ops petty cash', who: 'Adam', needsMe: true });
+    expect(await dana.service.forPush(push.roomId, push.seq)).toEqual({ kind: 'proposed', vaultId: two.id, proposalId, vault: 'Ops petty cash', who: 'Adam', needsMe: true, need: 'sign' });
     // The same push again: nothing new moved.
     expect(await dana.service.forPush(push.roomId, push.seq)).toBeNull();
     expect(await dana.service.forPush('ab'.repeat(16), 1)).toBeNull();
@@ -1392,6 +1392,25 @@ describe('a proposer device (GV-111)', () => {
     expect((await shownTo(adam)).filter(id => id !== made[0])).toEqual(now5);
   });
 
+  it('asks the owners about a proposer’s shown requests only, names the proposer in a reminder, and asks nothing of the proposer device (GV-30)', async () => {
+    const { adam, bookkeeper } = await setup();
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) made.push((await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` })).proposalId);
+    // A sixth posted anyway waits unseen on the owners' devices: the bell and the reminders do not ask for it either.
+    const sixth = bytesToHex(fixedBytes('sixth, waiting unseen', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(sixth, 'Sixth'));
+    await adam.service.sync(pids(adam));
+    expect((await adam.service.waiting())?.map(w => w.proposalId).sort()).toEqual([...made].sort());
+    await bookkeeper.service.sync(pids(bookkeeper));
+    expect(await bookkeeper.service.waiting()).toEqual([]);
+
+    clock += 24 * 60 * 60 * 1000 + 60_000;
+    const told = await adam.service.reminders();
+    expect(told.map(r => r.proposalId).sort()).toEqual([...made].sort());
+    for (const r of told) expect(r).toMatchObject({ kind: 'waiting', who: 'Proposer 9', byProposer: true });
+    expect(await bookkeeper.service.reminders()).toEqual([]);
+  });
+
   it('never lets a proposer make someone else’s request a conflict, nor show a freeze that does not open (review findings)', async () => {
     const { adam, dana } = await setup();
     const owners = await adam.service.propose({ ...pids(adam), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Owners only', witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) });
@@ -1440,4 +1459,117 @@ describe('a proposer device (GV-111)', () => {
     expect((await dana.service.list(pids(dana))).records[0]).toMatchObject({ preparedBy: { label: 'Proposer 9', standing: 'bound' } });
     expect(historyProposalsOf((await dana.service.list(pids(dana))))).toEqual(new Map([[made.txId, expect.objectContaining({ preparedBy: { label: 'Proposer 9', standing: 'bound' } })]]));
   });
+});
+
+describe('what a request asks of this owner, and repeat reminders (GV-30)', () => {
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
+
+  it('names the requests waiting for this owner: a signature, then a send, never a signed or rejected one', async () => {
+    const [adam, dana, yuval] = await devices(three);
+    const { proposalId } = await proposeBy(adam, three, spend3);
+    await dana.service.sync(ids(dana, three));
+    await yuval.service.sync(ids(yuval, three));
+    expect(await adam.service.waiting()).toEqual([]);
+    expect(await dana.service.waiting()).toEqual([{ vaultId: three.id, proposalId, need: 'sign' }]);
+
+    await yuval.service.reject({ ...ids(yuval, three), proposalId, reason: 'declined_by_owner' });
+    expect(await yuval.service.waiting()).toEqual([]);
+
+    await signIn(dana, three, proposalId, RIGHT);
+    expect(await dana.service.waiting()).toEqual([{ vaultId: three.id, proposalId, need: 'submit' }]);
+    await adam.service.sync(ids(adam, three));
+    expect(await adam.service.waiting()).toEqual([{ vaultId: three.id, proposalId, need: 'submit' }]);
+
+    await adam.service.markSubmitted({ ...ids(adam, three), proposalId });
+    expect(await adam.service.waiting()).toEqual([]);
+  });
+
+  it('reminds an owner who has not signed once a day and once before the expiry, each once, also after a restart', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId, expiresAt } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    if (expiresAt === undefined) throw new Error('no expiry');
+
+    // Nothing within the first day.
+    clock += DAY - 60_000;
+    expect(await dana.service.reminders()).toEqual([]);
+    clock += 120_000;
+    expect(await dana.service.reminders()).toEqual([{ kind: 'waiting', vaultId: two.id, proposalId, vault: 'Ops petty cash', who: 'Adam', expiresAt }]);
+    expect(await dana.service.reminders()).toEqual([]);
+    dana.restart();
+    expect(await dana.service.reminders()).toEqual([]);
+    // The proposer signed: never reminded.
+    expect(await adam.service.reminders()).toEqual([]);
+
+    // Inside the last two hours: one more, then nothing, also past the expiry.
+    clock = expiresAt * 1000 - HOUR;
+    expect((await dana.service.reminders()).map(r => r.kind)).toEqual(['expiring']);
+    expect(await dana.service.reminders()).toEqual([]);
+    clock = expiresAt * 1000 + 1;
+    expect(await dana.service.reminders()).toEqual([]);
+  });
+
+  it('stops when the owner’s signature reached the room since the last pull, and when the request is cancelled', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    // Dana's signature reaches the room from elsewhere (a second install of her device): this one
+    // has not pulled it yet, and the reminder reads the room first.
+    const other = await makeDevice(rooms, now, two, 1, two.devices[1]);
+    await other.service.sync(ids(other, two));
+    await signIn(other, two, proposalId, RIGHT);
+    expect(await dana.service.waiting()).toEqual([{ vaultId: two.id, proposalId, need: 'sign' }]);
+    clock += DAY + 60_000;
+    expect(await dana.service.reminders()).toEqual([]);
+
+    const [adam3, dana3] = await devices(three);
+    const second = await proposeBy(adam3, three, spend3);
+    await dana3.service.sync(ids(dana3, three));
+    await adam3.service.cancel({ ...ids(adam3, three), proposalId: second.proposalId });
+    clock += DAY;
+    expect(await dana3.service.reminders()).toEqual([]);
+  });
+
+  it('cannot tell what waits when a vault cannot be read, and asks nothing for a request rebuilt here', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const broken = await makeDevice(rooms, now, two, 1, two.devices[1], { deps: { manifestVerified: async () => { throw new Error('db'); } } });
+    expect(await broken.service.waiting()).toBeNull();
+
+    // Dana signs (2 of 2: ready to send), then Adam rebuilds it on his device: his copy asks nothing.
+    await signIn(dana, two, proposalId, RIGHT);
+    await adam.service.sync(ids(adam, two));
+    expect(await adam.service.waiting()).toEqual([{ vaultId: two.id, proposalId, need: 'submit' }]);
+    const stored = adam.kv.map.get(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`) as Record<string, unknown>;
+    adam.kv.map.set(`${PROPOSAL_PREFIX}${two.id}:${proposalId}`, { ...stored, rebuiltAs: 'cd'.repeat(16) });
+    expect(await adam.service.waiting()).toEqual([]);
+  });
+
+  it('marks a reminder of a vault with reminders switched off as muted, and tells it once all the same', async () => {
+    const [adam, dana] = await devices(two);
+    await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const record = dana.records.get(two.id);
+    if (!record) throw new Error('no record');
+    dana.records.set(two.id, { ...record, notifications: { reminders: false } });
+    clock += DAY + 60_000;
+    expect(await dana.service.reminders()).toMatchObject([{ kind: 'waiting', muted: true }]);
+    expect(await dana.service.reminders()).toEqual([]);
+  });
+
+  it('says when a co-owner\u2019s signature leaves this owner\u2019s as the last one needed', async () => {
+    const all = await testRoom(3, 3);
+    const spend = await testSpend(all);
+    const [adam, dana, yuval] = await Promise.all(all.people.map((_, i) => makeDevice(rooms, now, all, i, all.devices[i])));
+    const { proposalId } = await proposeBy(adam, all, spend);
+    await yuval.service.sync(ids(yuval, all));
+    await dana.service.syncAll();
+    await dana.service.forPush(roomIdOf(all), 3);
+    await signIn(yuval, all, proposalId, RIGHT);
+    const push = rooms.pushes.filter(p => p.to === dana.name).pop();
+    if (!push) throw new Error('no push');
+    expect(await dana.service.forPush(push.roomId, push.seq)).toMatchObject({ kind: 'signed', who: 'Yuval', needsMe: true, need: 'sign', completes: true });
+  }, 120_000);
 });
