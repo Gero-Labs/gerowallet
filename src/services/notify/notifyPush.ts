@@ -42,8 +42,8 @@ export type VaultPushLookup =
  * (`proposalService.forPush`): who did what to which proposal of which vault.
  */
 export interface VaultProposalPushLookup {
-  /** `drepKey`: a co-owner shared their DRep key (GV-93); `addressBook`: a co-owner changed the vault's address book (GV-33). Neither names a proposal. */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook';
+  /** `drepKey`: a co-owner shared their DRep key (GV-93); `addressBook`: a co-owner changed the vault's address book (GV-33); `note`: a co-owner commented on a transaction (GV-114). None names a proposal. */
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook' | 'note';
   /** `addressBook` only: nothing changed (an entry shared again). */
   readonly quiet?: boolean;
   /** This owner switched this kind of event off for the vault (GV-35). */
@@ -327,6 +327,7 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
             : found.kind === 'submitted' ? strings.PUSH_VAULT_PROPOSAL_SENT
               : found.kind === 'rejected' ? strings.PUSH_VAULT_PROPOSAL_REJECTED
                 : found.kind === 'drepKey' ? strings.PUSH_VAULT_DREP_KEY
+                  : found.kind === 'note' ? strings.PUSH_VAULT_NOTE
                   : strings.PUSH_VAULT_PROPOSAL_CANCELLED;
       // Both names are claims (a participant label, a local vault name): shown through displayLabel.
       body = template
@@ -336,7 +337,8 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     }
     // A DRep key opens the vault's Governance tab, where the keys are listed; anything else its proposal.
     const x = !found ? {} : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' }
-      : { vaultId: found.vaultId, proposalId: found.proposalId, ...(found.needsMe && found.need ? { need: found.need } : {}) };
+      : found.kind === 'note' ? { vaultId: found.vaultId, vaultTab: 'history' }
+        : { vaultId: found.vaultId, proposalId: found.proposalId, ...(found.needsMe && found.need ? { need: found.need } : {}) };
     const route = routeFor('vault', x, true);
     const tag = p.e;
     const timestamp = p.ts || now();

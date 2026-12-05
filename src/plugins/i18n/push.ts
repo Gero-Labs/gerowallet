@@ -41,6 +41,8 @@ export type PushStringKey =
   | 'PUSH_VAULT_REMINDER_TITLE' | 'PUSH_VAULT_REMINDER' | 'PUSH_VAULT_REMINDER_EXPIRING'
   // A vault's shared address book (GV-33): a co-owner changed it, or only shared it again (silent either way).
   | 'PUSH_VAULT_BOOK_TITLE' | 'PUSH_VAULT_BOOK_CHANGED' | 'PUSH_VAULT_BOOK_SHARED'
+  // A co-owner's comment on a vault transaction (GV-114).
+  | 'PUSH_VAULT_NOTE'
   | 'PUSH_AMOUNT_ADA' | 'PUSH_AMOUNT_OTHER_ONE' | 'PUSH_AMOUNT_OTHER' | 'PUSH_AMOUNT_JOIN'
   | 'PUSH_TOAST_VIEW' | 'PUSH_TOAST_DISMISS';
 
@@ -120,6 +122,7 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_BOOK_TITLE: 'Vault address book',
     PUSH_VAULT_BOOK_CHANGED: '{name} changed the address book of {vault}',
     PUSH_VAULT_BOOK_SHARED: 'The address book of {vault} is up to date',
+    PUSH_VAULT_NOTE: '{name} added a comment to a transaction of {vault}',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 other token',
     PUSH_AMOUNT_OTHER: '{n} other tokens',
@@ -202,6 +205,7 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_BOOK_TITLE: 'Tresor-Adressbuch',
     PUSH_VAULT_BOOK_CHANGED: '{name} hat das Adressbuch von {vault} geändert',
     PUSH_VAULT_BOOK_SHARED: 'Das Adressbuch von {vault} ist aktuell',
+    PUSH_VAULT_NOTE: '{name} hat eine Transaktion von {vault} kommentiert',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 weiterer Token',
     PUSH_AMOUNT_OTHER: '{n} weitere Token',
@@ -284,6 +288,7 @@ export const pushStrings: Record<PushLocale, Record<PushStringKey, string>> = {
     PUSH_VAULT_BOOK_TITLE: 'Libreta de direcciones de la bóveda',
     PUSH_VAULT_BOOK_CHANGED: '{name} cambió la libreta de direcciones de {vault}',
     PUSH_VAULT_BOOK_SHARED: 'La libreta de direcciones de {vault} está al día',
+    PUSH_VAULT_NOTE: '{name} comentó una transacción de {vault}',
     PUSH_AMOUNT_ADA: '{ada} ADA',
     PUSH_AMOUNT_OTHER_ONE: '1 token más',
     PUSH_AMOUNT_OTHER: '{n} tokens más',

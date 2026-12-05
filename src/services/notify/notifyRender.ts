@@ -189,6 +189,8 @@ export function routeFor(d: string, x: PushPayload['x'] | undefined, deepLinks: 
       const vault = deepLinks && typeof x?.vaultId === 'string' && /^[0-9a-f]{64}$/.test(x.vaultId) ? x.vaultId : undefined;
       const proposal = vault && typeof x?.proposalId === 'string' && /^[0-9a-f]{32}$/.test(x.proposalId) ? x.proposalId : undefined;
       if (vault && !proposal && x?.vaultTab === 'governance') return { dashboard: `/vaults/${vault}/governance`, sidepanel: null };
+      // A co-owner's note on a transaction (GV-114): the vault's History.
+      if (vault && !proposal && x?.vaultTab === 'history') return { dashboard: `/vaults/${vault}/history`, sidepanel: null };
       // The vault's address book (GV-33) is on its Owners & policy tab.
       if (vault && !proposal && x?.vaultTab === 'policy') return { dashboard: `/vaults/${vault}/policy`, sidepanel: null };
       if (vault) return { dashboard: proposal ? `/vaults/${vault}/proposal/${proposal}` : `/vaults/${vault}/proposals`, sidepanel: null };

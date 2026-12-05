@@ -5,14 +5,17 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { bytesToHex } from '../cbor';
+import { bytesToHex, hexToBytes } from '../cbor';
+import { encodeCanonicalCbor } from '../canonicalCbor';
 import { encodeManifest, manifestHash, proposerAdmissionDigest } from '../manifest';
 import {
   cancelFrameOf,
   encodeFrame,
   encodeHead,
+  decodeHead,
   frameDigest,
   newProposalFrames,
+  noteFrameOf,
   partAad,
   plaintextHash,
   recipientSetHash,
@@ -75,6 +78,16 @@ function compute(): Record<string, unknown> {
       cancelDigest: hex(frameDigest(cancel)),
       cancel: hex(encodeFrame(signFrame(cancel, adam.sign))),
     },
+    reference: {
+      note: 'GV-114: a head with a reference. A client written before it refuses the head (BAD_FRAME); a head without one is the same bytes as before.',
+      headCbor: hex(encodeHead({ ...head, ref: 'INV-2026-042' })),
+      // Refused by every client: BAD_FRAME, detail head.ref (a reference of 65 code units; one with a zero-width space, category Cf).
+      refusedHeads: [refusedHead('x'.repeat(65)), refusedHead('INV\u200b42')],
+    },
+    noteFrame: {
+      note: 'GV-114: a note on a vault transaction, sealed to every owner device; posted under the item kind announce (PROTOCOL 5.4).',
+      frame: hex(encodeFrame(signFrame(noteFrameOf(room.origin(adam, fixedBytes('vector note id', 16)), wrapRecipientsOf(room.manifest), { txId: '33'.repeat(32), text: 'Vector note', ref: 'RMA-7' }, fixedBytes('vector note key'), fixedRandom('vector note')), adam.sign))),
+    },
     proposer: {
       note: 'GV-111: a manifest with a proposer. A client written before the role refuses it whole (roles and bindings are read with exact key sets); a client with the role accepts the freeze below from the proposer device and refuses a sign, reject, submitted or announce from it.',
       manifest: encodeManifest(withProposer.manifest),
@@ -87,10 +100,20 @@ function compute(): Record<string, unknown> {
   };
 }
 
+/** A head that carries `ref` as given, written by hand (this client would not write it). */
+function refusedHead(ref: string): string {
+  return hex(encodeCanonicalCbor({ txId: hexToBytes('11'.repeat(32)) as Uint8Array, bundleHash: hexToBytes('22'.repeat(32)) as Uint8Array, expiresAt: 1_800_000_000, memo: 'Vector memo', ref }));
+}
+
 describe('proposal vectors (provisional)', () => {
   it('reproduces the stored vectors byte for byte', () => {
     const computed = JSON.parse(JSON.stringify(compute())) as Record<string, unknown>;
     if (process.env['UPDATE_PROPOSAL_VECTORS'] === '1' || !existsSync(FILE)) writeFileSync(FILE, `${JSON.stringify(computed, null, 2)}\n`);
     expect(computed).toEqual(JSON.parse(readFileSync(FILE, 'utf8')));
+  });
+
+  it('refuses the stored malformed references as every client must (GV-114)', () => {
+    const stored = JSON.parse(readFileSync(FILE, 'utf8')) as { reference: { refusedHeads: string[] } };
+    for (const h of stored.reference.refusedHeads) expect(() => decodeHead(hexToBytes(h) as Uint8Array)).toThrow(/BAD_FRAME: head\.ref/);
   });
 });
