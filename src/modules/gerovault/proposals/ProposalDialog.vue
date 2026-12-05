@@ -71,6 +71,7 @@
               <span>{{ review.status === 'ready' ? $t('gerovault.spend.sheet.proven', { count: review.inputCount }) : $t('gerovault.proposals.dialog.blocked') }}</span>
             </p>
             <SpendApprovalSheet
+              :address-book="addressBook"
               nested
               :review="review"
               :network="ready.context.network"
@@ -204,6 +205,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import { useRoute, useRouter } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -294,6 +296,11 @@ const detail = shallowRef<ProposalDetail | null>(null);
 /** A handle of this proposal points elsewhere now and the owner has not acknowledged it (GV-102). */
 const handlesBlocked = ref(false);
 const room = shallowRef<RoomView | null>(null);
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(walletId, computed(() => ready.value?.context ?? null), {
+  proposer: computed(() => detail.value?.proposer),
+  version: computed(() => room.value?.syncedAt),
+});
 /** Every proposal of the vault this device holds, for what spends the same funds. */
 const others = shallowRef<readonly ProposalView[]>([]);
 const nowMs = ref(Date.now());

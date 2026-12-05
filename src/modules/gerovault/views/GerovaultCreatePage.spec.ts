@@ -103,6 +103,26 @@ describe('GerovaultCreatePage', () => {
     expect(wrapper.vm.$router.currentRoute.value.query).toEqual({});
   });
 
+  it('keeps a change of owners on a restart after a refused save, dropping only the setup (GV-110)', async () => {
+    const { wrapper, go, text } = await app();
+    const change = { successor: 'd'.repeat(64), change: 'krk.0.2', from: '5' };
+    await go({ name: GEROVAULT_CREATE_ROUTE, query: { ...change, setup: SETUP } });
+    expect(text()).toBe('page 2');
+    fake.restart!();
+    await flushPromises();
+    expect(fake.resumed.at(-1)).toBeUndefined();
+    expect(wrapper.vm.$router.currentRoute.value.query).toEqual(change);
+  });
+
+  it('builds a fresh page for another change of owners, never the draft of the last one (GV-110)', async () => {
+    const { go, text } = await app();
+    await go({ name: GEROVAULT_CREATE_ROUTE, query: { successor: 'd'.repeat(64), change: 'krk.0.2' } });
+    expect(text()).toBe('page 2');
+    await go('/vaults');
+    await go({ name: GEROVAULT_CREATE_ROUTE, query: { successor: 'd'.repeat(64), change: 'kkk.1.2' } });
+    expect(text()).toBe('page 3');
+  });
+
   it('builds a fresh page for "Continue setup" of another setup, and under another wallet', async () => {
     const { go, text } = await app();
     await go('/vaults');

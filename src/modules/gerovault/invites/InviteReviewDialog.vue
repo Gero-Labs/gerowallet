@@ -56,6 +56,10 @@
       </template>
 
       <template v-else>
+        <!-- From a device a co-owner uses in a vault held here (GV-110): decided on this device, never a claim. -->
+        <GNote v-if="invite.successorOf?.length" icon="mdi-swap-horizontal" role="status" data-test="invite-successor">
+          {{ $t('gerovault.changeOwners.invite.successor', { owner: successorOwner, vault: successorVault }) }}
+        </GNote>
         <!-- What joining costs and means, before anything else is asked (UX rule 1). -->
         <section class="invite-review__means" :aria-label="$t('gerovault.invite.review.meansTitle')">
           <h3 class="t-label invite-review__means-title">{{ $t('gerovault.invite.review.meansTitle') }}</h3>
@@ -194,6 +198,12 @@ const now = ref(Date.now());
 const rel = (time: RelativeTime) => t(time.key, { n: time.n });
 const inviter = computed(() => displayLabel(props.invite.inviter.label));
 const vaultName = computed(() => displayLabel(props.invite.vault.name));
+// The vault this invitation may succeed (GV-110), and the co-owner whose device sent it, as named here.
+const successorVault = computed(() => (props.invite.successorOf ?? []).map(v => (v.name ? displayLabel(v.name) : t('gerovault.vault.title'))).join(', '));
+const successorOwner = computed(() => {
+  const label = props.invite.successorOf?.[0]?.ownerLabel;
+  return label ? displayLabel(label) : inviter.value;
+});
 const initial = computed(() => [...props.invite.inviter.label][0]?.toUpperCase() ?? '?');
 /** The other owners, by their own labels; the line says "you and …". */
 const people = computed(() => [props.invite.inviter.label, ...props.invite.participants.map(p => p.label)].map(displayLabel).join(', '));
