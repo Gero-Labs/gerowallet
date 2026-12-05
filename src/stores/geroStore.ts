@@ -181,6 +181,11 @@ let walletsHydrated = false;
 let resolveWalletsHydrated: () => void = () => {};
 const walletsHydratedPromise = new Promise<void>((resolve) => { resolveWalletsHydrated = resolve; });
 
+/** Resolves once the worker's wallet list has been read from gero-db (the first setWallets()). */
+export function walletsLoaded(): Promise<void> {
+  return walletsHydratedPromise;
+}
+
 /**
  * What the worker writes to chrome.storage.local. Every content script can read that
  * area, so the wallet records go without their encrypted keys, recovery phrases and

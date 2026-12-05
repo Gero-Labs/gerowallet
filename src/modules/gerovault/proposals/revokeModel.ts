@@ -27,7 +27,8 @@ const LIVE: ReadonlySet<ProposalDisplayState> = new Set<ProposalDisplayState>(['
 
 /** An owner may revoke it: it could still confirm, and the chain reader says its inputs are all still in the vault. */
 export function canRevoke(row: ProposalRow, chain: VaultChainFacts): boolean {
-  return REVOCABLE.has(row.state) && row.view.status === 'open' && (row.view.inputs?.length ?? 0) > 0
+  // A record (GV-112) is past its validity or no longer followed here: there is nothing left to revoke.
+  return row.view.archived !== true && REVOCABLE.has(row.state) && row.view.status === 'open' && (row.view.inputs?.length ?? 0) > 0
     && chainFactsOf(row.view, chain).inputsUnspent === true;
 }
 
