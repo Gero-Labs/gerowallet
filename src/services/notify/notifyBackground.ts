@@ -361,6 +361,7 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   announcement: (aid, kind) => announcementHooks.forPush(aid, kind),
   vaultInvite: (t, setupId) => vaultInviteHooks.forPush(t, setupId),
   vaultProposal: (roomId, seq) => vaultProposalHooks.forPush(roomId, seq),
+  settleVaultRows: () => vaultProposalHooks.settle(),
   locale: storedLocale,
   tokenInfo: storedTokenInfo,
   walletName: storedWalletName,
@@ -369,6 +370,24 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   iconUrl: chrome.runtime.getURL('public/logo128.png'),
   log,
 });
+
+// ---- GeroVault request reminders and the bell's vault rows (GV-30) -----------------------------
+
+/** The bell's vault request rows follow what each request still asks of this device's owner. */
+vaultProposalHooks.settle = () => notifyStore.settleVaultRows(async () => {
+  const waiting = await vaultProposalHooks.waiting();
+  return waiting ? new Map(waiting.map((w) => [`${w.vaultId}:${w.proposalId}`, w.need])) : null;
+});
+
+/**
+ * The reminder alarm (`VAULT_REMINDER_ALARM`): every reminder due now is shown once, as a vault push
+ * is, unless its vault has reminders switched off; then the bell's vault rows are settled. Never throws.
+ */
+export async function vaultReminders(): Promise<void> {
+  try {
+    await notifyPushHandlers.showVaultReminders(await vaultProposalHooks.reminders());
+  } catch (e) { log(`vault reminders failed: ${String(e)}`); }
+}
 
 /** Installs the push handlers behind the worker's gate (notifyListeners.ts; called last by background.ts). */
 export function installNotifyListeners(): void {

@@ -782,9 +782,19 @@ function readNativeChain(
     const decoded = decodeRegistration(input);
     if (decoded.ok !== true) continue;
     const r = decoded.registration;
-    if (r.payment.hash === vault.payment.hash && (r.stake === undefined || r.stake.hash === vault.stake.hash)) registered = true;
-    // Both keys against every script, whatever role the registration declares for it.
-    for (const sc of r.scripts) if (!ours.has(sc.hash) && holdsOwnKey(keyHashesIn(sc.script))) conflicts.add(sc.hash);
+    const registersThisVault = r.payment.hash === vault.payment.hash && (r.stake === undefined || r.stake.hash === vault.stake.hash);
+    if (registersThisVault) registered = true;
+    // Both keys against every script, whatever role the registration declares for it. The DRep
+    // script of a registration of this whole vault (payment and stake) is not another script using
+    // the key when it holds no stake key of the restorer: some wallets put the owners' payment keys
+    // in it.
+    const ownDRep = registersThisVault && r.stake !== undefined && r.drep !== undefined && !keyHashesIn(r.drep.script).has(own.stake)
+      ? r.drep
+      : undefined;
+    for (const sc of r.scripts) {
+      if (sc === ownDRep) continue;
+      if (!ours.has(sc.hash) && holdsOwnKey(keyHashesIn(sc.script))) conflicts.add(sc.hash);
+    }
   }
 
   let ran = false;

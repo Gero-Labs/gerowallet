@@ -21,6 +21,8 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   TOO_MANY_PENDING: 'gerovault.create.own.problem.tooManyPending',
   INDEX_SPACE_EXHAUSTED: 'gerovault.create.own.problem.indexSpace',
   INVALID_HISTORY: 'gerovault.create.own.problem.history',
+  CHAIN_UNREADABLE: 'gerovault.create.own.problem.chainScan',
+  CHAIN_UNSUPPORTED: 'gerovault.create.own.problem.chainUnsupported',
   EXPIRED: 'gerovault.invite.problem.EXPIRED',
   REVOKED: 'gerovault.invite.problem.REVOKED',
   ALREADY_ANSWERED: 'gerovault.invite.problem.ALREADY_ANSWERED',

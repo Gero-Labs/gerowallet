@@ -361,3 +361,42 @@ describe('TxApprovalIntents: Gero market listings, in general', () => {
     expect(w.text()).not.toContain('signTx.createsMarketListing');
   });
 });
+
+// The approval popup finds the warnings and the unticked acknowledgements in this component's
+// markup by selector (approvalCues.ts): the cue above its controls counts the warnings scrolled out
+// of view and brings the first unticked box into view. A renamed class or a banner drawn another
+// way would silently drop them.
+describe('TxApprovalIntents: the markup the popup\'s cue reads', () => {
+  const warnings = () => summaryWith({
+    certificates: [
+      { type: Cardano.CertificateType.StakeDelegation, stakeCredentialIsOwn: false },
+      { type: Cardano.CertificateType.StakeDelegation, stakeCredentialIsOwn: true },
+    ],
+    withdrawals: [{ rewardAccount: 'stake_test1uforeign', ada: '1.00', lovelace: 1_000_000n, isOwn: false }],
+    hasMetadata: true,
+    bodyNetworkMismatch: true,
+    requiresForeignValueAck: true,
+  });
+
+  it('finds every warning row and banner, and no row that only informs', async () => {
+    const { APPROVAL_WARNING_SELECTOR } = await import('@/shared/utils/approvalCues');
+    const view = mountWith(warnings(), { inputsMisreported: true });
+    const found = view.findAll(APPROVAL_WARNING_SELECTOR).map((warning) => warning.text());
+    expect(found.some((text) => text.includes('signTx.notYourStakeKey'))).toBe(true);
+    expect(found.some((text) => text.includes('signTx.notYourAccount'))).toBe(true);
+    expect(found.filter((text) => text.includes('signTx.networkMismatchTitle'))).toHaveLength(1);
+    expect(found.filter((text) => text.includes('txGuard.foreignValueTitle'))).toHaveLength(1);
+    expect(found.filter((text) => text.includes('txGuard.inputsMisreportedTitle'))).toHaveLength(1);
+    // The own delegation and the metadata row inform and are not counted.
+    expect(found).toHaveLength(5);
+  });
+
+  it('reaches every acknowledgement box while it is unticked, and none once ticked', async () => {
+    const { PENDING_ACKNOWLEDGEMENT_SELECTOR } = await import('@/shared/utils/approvalCues');
+    const risky = withMarket([createdListing({ ownerIsOwn: false, paysSomeoneElse: true })], [], { bodyNetworkMismatch: true, requiresForeignValueAck: true });
+    const unticked = mountWith(risky, { inputsMisreported: true });
+    expect(unticked.findAll(PENDING_ACKNOWLEDGEMENT_SELECTOR)).toHaveLength(4);
+    const ticked = mountWith(risky, { inputsMisreported: true, networkAck: true, marketAck: true, foreignValueAck: true, inputsMisreportedAck: true });
+    expect(ticked.findAll(PENDING_ACKNOWLEDGEMENT_SELECTOR)).toHaveLength(0);
+  });
+});

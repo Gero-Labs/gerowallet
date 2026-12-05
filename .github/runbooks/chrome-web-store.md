@@ -8,8 +8,9 @@ Workflow: [`chrome-web-store.yml`](../workflows/chrome-web-store.yml) (Actions �
 
 1. Commit the reviewed version to `package.json` and `package-lock.json`.
 2. Run **Chrome Web Store release** with that version and `dry_run=true`. Its first job is **Chrome Extension CI/CD** (`ci-cd.yml`), which builds the commit, runs the unit suite and archives the package with its checksums. The run then re-checks that package and runs the e2e suites against it. Nothing is tagged, and nothing is sent to the store.
-3. Run it again with `dry_run=false`. Everything in step 2 runs again, on a fresh build. The upload job then waits until an environment reviewer approves it. After approval it tags the commit `v<version>`, and the tag message names the run. It then uploads and submits the ZIP.
+3. Run it again with `dry_run=false`. Everything in step 2 runs again, on a fresh build. The upload job then waits until an environment reviewer approves it. After approval it tags the commit `v<version>`, and the tag message names the run. Before the upload it attests the ZIP's build provenance; after it, it publishes the ZIP and its SHA-256 on the GitHub release `v<version>` (see [Release integrity](#release-integrity)).
 4. Google reviews the submission. With `submission=publish` (the default), it goes live as soon as it is approved. With `staged`, publish it from the Developer Dashboard once it is approved. This holds for both channels. With `publish`, approving the upload job is approving the release itself: the only way to stop it afterwards is to cancel the review in the Developer Dashboard before Google approves it. Choose `staged` when the version must not go live before something else is ready (a backend deploy, a feature flag, an announcement).
+5. **Required once the store version is live:** publish the GitHub release `v<version>` the run created as a draft (its notes start with the SHA-256; add the release notes). Until it is published, the ZIP and its SHA-256 are not public, and the release-integrity promise (see [Release integrity](#release-integrity)) is not met. The build provenance attestation is public from the run itself.
 
 The upload job uses the package built at the start of the same run, so approve it before that package expires (see [Artifact retention](#artifact-retention)). Running **Chrome Extension CI/CD** on its own still builds, tests and archives a package, but it no longer tags or releases anything.
 
@@ -24,11 +25,31 @@ The upload job uses the package built at the start of the same run, so approve i
 | ZIP | Its SHA-256 differs from `SHA256SUMS`, or from the hash the verify job recorded |
 | E2E suites | Any test in the full isolated suites of [gerowallet-e2e-tests](https://github.com/Gero-Labs/gerowallet-e2e-tests) fails, times out or passes only on retry, or a suite runs no tests. They are post-v2.7 in three shards, plus legacy, run against the extracted ZIP (see below) |
 | Upgrade rehearsal | A profile of the release users have now does not survive the in-place update to this ZIP and then to its forward recovery package, for a password or a PassKey wallet; anything in the rehearsal is skipped or passes only on retry; or its evidence names another commit, version or extension ID (see below) |
+| Rebuild | The public recipe, run on the candidate ZIP alone in the pinned image, does not make the same ZIP byte for byte (see [The independent rebuild](#the-independent-rebuild)) |
 | Releaser | The person who started or re-ran the run is not in the environment's `CWS_RELEASERS` |
 | Store credentials | "Get a store access token" cannot get a token from Google, or the store refuses the token at its first status read |
 | Store item | `CWS_ITEM_ID` is not the package's extension ID, or the item's public key belongs to another extension |
 | Store state | The item is taken down; another version is in review or approved and waiting; or the published version is not lower than this one |
 | Upload | The store reads a different version from the ZIP, or does not accept the upload |
+| Provenance | GitHub cannot sign or store the build provenance attestation of the ZIP: nothing is uploaded |
+
+### Release integrity
+
+Every release publishes, for the exact ZIP the store receives (decided 26 Nov 2026, GeroVault #1731):
+
+- a signed [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation naming this repository, the workflow run and the commit. It is made before the upload, so no uploaded package lacks one, and it is public at once;
+- `Gero-v<version>.zip` and `Gero-v<version>.zip.sha256` on the GitHub release `v<version>`. A release that does not exist yet is created as a **draft** whose notes start with the SHA-256: write the release notes there and publish it when the store version goes live. A `Gero-v<version>.zip` already on the release that is not this package is never replaced (the step fails).
+
+Anyone can check a copy of the package:
+
+```
+gh attestation verify Gero-v<version>.zip --repo Gero-Labs/gerowallet --signer-workflow Gero-Labs/gerowallet/.github/workflows/chrome-web-store.yml --source-ref refs/heads/development
+sha256sum -c Gero-v<version>.zip.sha256
+```
+
+`--signer-workflow` and `--source-ref` matter: with `--repo` alone, an attestation made by any workflow on any branch of this repository would pass. Releases run from `development`; a release run from another branch is checked with that branch in `--source-ref`.
+
+The run's summary lists the SHA-256 and the attestation's link.
 
 ## 2. One-time setup
 
@@ -148,6 +169,14 @@ It runs after a failed rehearsal too, and writes the evidence the run keeps as `
 
 When a newer version reaches users, move the four `OLD_RELEASE_*` values together, and the harness spec's expected old version with them (it names it in `upgrade-recovery.spec.ts`, and receives `RELEASE_OLD_VERSION`).
 
+### The independent rebuild
+
+The `rebuild` job runs the public recipe ([REPRODUCIBLE_BUILD.md](../../REPRODUCIBLE_BUILD.md), `scripts/reproduce-release.mjs`) on the verified candidate ZIP, and the upload needs it. It gets no variable or secret: it reads the commit and the inputs from the package's `build-inputs.json`, the manifest key from `manifest.json` and the MoonPay key from the code by its SHA-256, exports the commit with `git archive`, builds it in the Node image pinned by digest (Debian, `npm ci --ignore-scripts`) and packs the deterministic ZIP. It must give the candidate's SHA-256; otherwise it lists the files that differ in its summary and the release stops.
+
+`Reproducible build` (`reproducible-build.yml`) runs the same pair, a release-style build and the recipe, with placeholder values on pull requests that touch the build and weekly on `development`, so a change that breaks it is found before a release.
+
+To move Node, update `BUILD_IMAGE` in `scripts/reproduce-release.mjs` (a `node:<version>-bookworm-slim` image by its digest) together with `node-version` in `ci-cd.yml`; `reproduce-release.spec.mjs` fails if they differ.
+
 Each run writes a summary. The upload job keeps the store's answer as the artifact `chrome-web-store-<channel>-<version>-<run>`. That answer holds states and versions only, never a token or credential.
 
 ## 4. When something goes wrong
@@ -164,7 +193,9 @@ Each run writes a summary. The upload job keeps the store's answer as the artifa
 | `Another version is already in review` / `waiting to be published` | Publish or cancel that submission in the Developer Dashboard, then run again. The workflow never cancels a submission itself. |
 | `The store already serves X; Y must be higher` | Bump the version and release again. |
 | The upload failed | The commit is already tagged. The tag stays on that commit, so once the cause is fixed in the store or its settings, run the release again on the same commit. |
-| The upload succeeded but the submission failed | The listing's draft now holds the new package, and the commit is tagged. Submit that draft from the Developer Dashboard; don't run the workflow again. |
+| "Attest the package's build provenance" fails | Nothing was uploaded, and the commit is tagged. A `not allowed` message means the repository's allowed actions do not include `actions/attest` (allow it, pinned by SHA as the workflow does); otherwise it is usually GitHub's side (Sigstore or the attestations API). Run the release again on the same commit. |
+| "Publish the package and its SHA-256 on the GitHub release" fails | The store already has the package; don't run the workflow again. With `not this package`, someone attached another file under that name: find out why before anything else. Otherwise attach `Gero-v<version>.zip` (from the run's `gero-extension-<commit>` artifact, `release-evidence/`) and a `.sha256` file with the SHA-256 from the run summary to release `v<version>` by hand. |
+| The upload succeeded but the submission failed | The listing's draft now holds the new package, and the commit is tagged; its provenance is attested, but "Publish the package and its SHA-256 on the GitHub release" did not run. Submit that draft from the Developer Dashboard; don't run the workflow again. Then attach `Gero-v<version>.zip` and its `.sha256` to release `v<version>` by hand, as in the row below. |
 | "Get a store access token" fails with `Permission 'iam.serviceAccounts.getAccessToken' denied`, "permission denied on resource (or it may not exist)" or `unauthorized_client` | Google refused this job. Check that `CWS_WIF_PROVIDER` is the exact provider path (project number, pool `github`, provider `gerowallet`), that the provider's attribute condition names this repository and `chrome-web-store-production`, that the run used that environment, and that the service account has the `roles/iam.workloadIdentityUser` binding for `attribute.repository/Gero-Labs/gerowallet`. The commit is already tagged; once fixed, run the release again on the same commit. |
 | `The action google-github-actions/auth … is not allowed` | The repository's or organization's allowed actions (Settings → Actions → General) do not include it. Allow `google-github-actions/auth`. Actions must be pinned to a full commit SHA, as the workflow does. |
 | `… is not in this environment's CWS_RELEASERS and may not release` | Someone outside the list started or re-ran the release. Nothing was tagged or uploaded. One of the listed releasers starts it again. To change who may release, an administrator edits `CWS_RELEASERS` and the required reviewers together. |
@@ -173,3 +204,4 @@ Each run writes a summary. The upload job keeps the store's answer as the artifa
 | HTTP 403 from the store API | The service account's email is not on the publisher's API access in the Developer Dashboard, or `CWS_PUBLISHER_ID` or `CWS_ITEM_ID` is wrong. With federation, the token came from Google, so this is the store's side. |
 | Google rejects the submission | Fix the cause, bump the version and release again. |
 | A published version must be withdrawn | The store cannot go back to an older version. Ship a higher-version forward recovery package (see [RELEASE-READINESS.md](../../spikes/vue3-migration/RELEASE-READINESS.md#forward-recovery-package)). For a staged rollout, keeping its percentage low limits who receives it in the meantime. |
+| The independent rebuild is `NOT REPRODUCED` | Something made the package that is not in the commit, or the build stopped being deterministic. Don't release. The job summary lists the differing files; rebuild the same ZIP locally with `node scripts/reproduce-release.mjs` (REPRODUCIBLE_BUILD.md) and compare the two trees. A file that differs between two clean builds of one commit is a new source of nondeterminism to fix in the build; a file that differs only from the release build points at that runner or a build input outside the repository. |
