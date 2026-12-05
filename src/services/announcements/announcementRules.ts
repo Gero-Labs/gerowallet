@@ -64,7 +64,12 @@ export const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** The only hosts an announcement may link to: exact names, no wildcard, https only. */
 export const ALLOWED_URL = /^https:\/\/(gerowallet\.io|www\.gerowallet\.io|support\.gerowallet\.io)(\/[A-Za-z0-9/_.~%?&=#-]*)?$/;
 const SEVERITIES: readonly string[] = ['info', 'warning', 'critical'];
-const LOCALES: readonly string[] = ['en', 'de', 'es'];
+// A document that carries any other locale is refused WHOLE, its English included, so a language is
+// added here one release before the first announcement uses it: a wallet that updates late then
+// still shows the English. 'ja' is here ahead of gero-sync's list, which still refuses to publish
+// it (the client may know more languages than the server, never fewer). Languages are keyed by
+// `localeLanguage()` (i18n.config.ts), and `localeWiring.spec.ts` checks every ready one is listed.
+export const LOCALES: readonly string[] = ['en', 'de', 'es', 'ja'];
 const NETWORK = /^[a-z0-9-]{1,40}$/;
 const VERSION = /^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$/;
 const ROUTE = /^\/[A-Za-z0-9/_-]{0,80}$/;

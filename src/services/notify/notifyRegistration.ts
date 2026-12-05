@@ -20,6 +20,7 @@
 // Dependencies are injected (push manager, identity, proof store, wallets, clock,
 // randomness) so the whole machine is unit-testable without chrome.
 
+import { LOCALE_TAGS, localeLanguage } from '@/plugins/i18n.config';
 import { bytesToHex } from './notifyAuth';
 import { isEligibleWallet } from './notifyEligibility';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -159,11 +160,11 @@ export function wireNetworkOf(network: string): string {
   return `cardano-${network.toLowerCase()}`;
 }
 
-/** Our locale keys are not all BCP-47 (`us` is English); the API wants BCP-47. Keys that
- *  already are a language subtag (`de`, `es`) pass through. */
+/** Our locale keys are flag codes, not BCP-47 (`us` is English, `jp` is Japanese); the API
+ *  wants the language. A key the locale table does not know passes through as it is. */
 export function toBcp47(locale: string): string {
   const l = (locale || 'us').toLowerCase();
-  return (l === 'us' ? 'en' : l).slice(0, 16);
+  return (Object.prototype.hasOwnProperty.call(LOCALE_TAGS, l) ? localeLanguage(l) : l).slice(0, 16);
 }
 
 // Lives in its own module so the UI can import it without this one; re-exported

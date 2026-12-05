@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { check, MAX_FUTURE_MS, MAX_LIFETIME_MS, MAX_PAYLOAD, type AnnouncementTier } from './announcementRules';
+import { check, LOCALES, MAX_FUTURE_MS, MAX_LIFETIME_MS, MAX_PAYLOAD, type AnnouncementTier } from './announcementRules';
 import { at, bytes, editorial, feed, ID, NOW, type Doc } from './__fixtures__/docs';
 
 // A port of gero-sync's AnnouncementRulesTest: the same documents and the same verdicts.
@@ -163,5 +163,39 @@ describe('announcement content rules', () => {
     expect(summary('\u00BFQu\u00E9 hay de nuevo? \u00A1M\u00E1s staking!')).toBeNull();
     // The allowlist is for the server-held feed key only: an editorial document may say anything.
     expect(ofEditorial((d) => { at(d, 'content', 'en')['title'] = 'Big news \u{1F680} \u65E5\u672C\u8A9E'; })).toBeNull();
+  });
+});
+
+// Not part of the server's AnnouncementRulesTest: the client learns a language one release before
+// gero-sync publishes in it, so that a wallet which updates late still shows the English.
+describe('locales the client knows ahead of gero-sync', () => {
+  const japanese = { title: 'メインネットの同期が遅れています', summary: '残高は安全です', body: '' };
+
+  it('accept a Japanese block and keep it beside the English', () => {
+    const d = editorial();
+    at(d, 'content')['ja'] = japanese;
+    const r = check(bytes(d), 'editorial', NOW);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.document.content['ja']?.title).toBe(japanese.title);
+    expect(r.document.content['en']?.title).toBeTruthy();
+  });
+
+  it('still refuse the whole document for a language they do not know, and for our own locale keys', () => {
+    expect(LOCALES).toEqual(['en', 'de', 'es', 'ja']);
+    for (const locale of ['fr', 'jp', 'us', 'ja-JP', 'JA']) {
+      expect(ofEditorial((d) => { at(d, 'content')[locale] = japanese; }), locale).toBe('bad_content');
+    }
+  });
+
+  it('hold a Japanese block to the same limits as any other', () => {
+    expect(ofEditorial((d) => { at(d, 'content')['ja'] = { ...japanese, title: 'あ'.repeat(81) }; })).toBe('title_too_long');
+    expect(ofEditorial((d) => { at(d, 'content')['ja'] = { ...japanese, title: '' }; })).toBe('bad_content');
+  });
+
+  // A headline is signed by the one key a server holds, and its allowlist of characters has no
+  // Japanese in it: a fullwidth or ideographic full stop would otherwise carry a domain past it.
+  it('never take a Japanese headline from the feed tier', () => {
+    expect(ofFeed((d) => { at(d, 'content')['ja'] = { title: japanese.title, summary: japanese.summary }; })).toBe('feed_text_not_allowed');
   });
 });
