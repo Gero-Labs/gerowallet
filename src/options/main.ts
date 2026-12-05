@@ -20,7 +20,7 @@ import vuetify from '../plugins/vuetify';
 import router from '../modules/navigation/router';
 import { ClickOutside } from 'vuetify/directives';
 import App from './App.vue';
-import { geroStore, type GeroStore } from '@/stores/geroStore';
+import { hydrateGeroStore, type GeroStore } from '@/stores/geroStore';
 import Notifications from '@/shared/components/ToastNotifications.vue';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { walletStore as walletStoreState, hydrateWalletStore } from '@/stores/walletStore';
@@ -28,25 +28,6 @@ import { activityTracker } from '@/services/activityTracker.service';
 import { waitForOptionsStartup } from './startup';
 
 type SavedStartupState = { geroStore?: Partial<GeroStore>; walletStore?: { config?: { locale?: string } } };
-
-function loadPersistedGero(): Promise<void> {
-  return new Promise(resolve => {
-    try {
-      chrome.storage.local.get<SavedStartupState>('geroStore', ({ geroStore: saved } = {}) => {
-        if (chrome.runtime.lastError) {
-          console.warn('Chrome storage error:', chrome.runtime.lastError.message);
-          resolve();
-          return;
-        }
-        if (saved) Object.assign(geroStore, saved);
-        resolve();
-      });
-    } catch (error) {
-      console.warn('Error loading persisted gero store:', error);
-      resolve();
-    }
-  });
-}
 
 async function loadSavedLocale(): Promise<void> {
   const initialLocale = i18n.locale;
@@ -82,7 +63,7 @@ async function initializeFeatureFlags(): Promise<void> {
 // storage read that does not settle. Existing route guards still enforce login,
 // lock, and sync state; the watcher below reconciles a late hydration.
 void waitForOptionsStartup({
-  geroStore: loadPersistedGero,
+  geroStore: hydrateGeroStore,
   walletStore: hydrateWalletStore,
   locale: loadSavedLocale,
 }).then(() => {
