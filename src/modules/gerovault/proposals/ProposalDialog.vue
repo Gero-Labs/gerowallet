@@ -212,7 +212,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -255,6 +255,7 @@ import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersC
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import { useDecideQuery } from '@/modules/gerovault/proposals/useDecideQuery';
 import { countdown, countdownText, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import { canRevoke, liveInputs, liveSharing, movesNothing, proposalLabel, sharingInputs, spentBy } from '@/modules/gerovault/proposals/revokeModel';
 import { ProposalClientError, useProposalClient, type ProposalDetail, type ProposalView, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
@@ -719,6 +720,11 @@ function openDecision(mode: 'reject' | 'cancel'): void {
 function closeDecision(): void {
   if (busy.value !== 'decision') decision.value = null;
 }
+// Reject from the bell (GV-30, `?decide=reject`): the sheet loads, then its reasons open on top,
+// once, and only where Reject is offered here anyway.
+const route = useRoute();
+useDecideQuery(route, query => router.replace({ query }), canReject, () => openDecision('reject'));
+
 async function decide(reason: RejectReason | null): Promise<void> {
   const current = ready.value;
   const id = walletId.value;

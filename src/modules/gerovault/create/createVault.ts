@@ -40,6 +40,7 @@ import {
   isIndexTaken,
   nextVaultIndex,
   numberVerification,
+  ownIndexesOnChain,
   parseExternalCosignerKeys,
   parseVaultScript,
   parseVaultPublicKeys,
@@ -139,16 +140,19 @@ export function templateProblem(choice: TemplateChoice): TemplateProblem | undef
 // 2 and 3. This wallet's own keys
 
 /**
- * This wallet's index history as far as this device knows it: its accepted vaults and its
- * candidates. No chain scan feeds it yet, so an index used from another install of the same
- * recovery phrase is not seen (a later discovery scan fills `onChain`).
+ * This wallet's index history: its accepted vaults and its candidates on this device, and
+ * `onChain`, the indexes whose keys a registered vault already uses (`ownIndexesOnChain` over the
+ * registration scan). That scan is what keeps a vault from taking keys another wallet of the same
+ * recovery phrase (Eternl, another Gero install) put into a vault; it does not see scripts that
+ * were never registered.
  */
 export function ownIndexHistory(
   records: readonly Pick<VaultIndexRow, 'ownIndex' | 'status'>[],
   invites: Pick<ParticipantIndexHistory, 'held' | 'released'> = { held: [], released: [] },
+  onChain: readonly number[] = [],
 ): ParticipantIndexHistory {
   return {
-    onChain: [],
+    onChain: [...onChain],
     // A removed vault's index stays taken (GV-90): its keys are the removed vault's.
     held: [...records.map(r => ({ index: r.ownIndex, kind: r.status === 'candidate' ? 'candidate' as const : 'vault' as const })), ...invites.held],
     released: [...invites.released],
@@ -164,8 +168,24 @@ export function ownIndexHistory(
 export function allocateOwnIndex(
   records: readonly Pick<VaultIndexRow, 'ownIndex' | 'status'>[],
   invites?: Pick<ParticipantIndexHistory, 'held' | 'released'>,
+  onChain?: readonly number[],
 ): VaultIndexAllocation {
-  return nextVaultIndex(ownIndexHistory(records, invites));
+  return nextVaultIndex(ownIndexHistory(records, invites, onChain));
+}
+
+/**
+ * The index for a new vault with the chain taken into account: this wallet's own indexes found in
+ * `registered` (the registration scan's key hashes) are taken, on top of what the device holds.
+ */
+export async function allocateOwnIndexOnChain(
+  account: MultisigAccountPublicKey,
+  registered: ReadonlySet<string>,
+  records: readonly Pick<VaultIndexRow, 'ownIndex' | 'status'>[],
+  invites?: Pick<ParticipantIndexHistory, 'held' | 'released'>,
+): Promise<VaultIndexAllocation> {
+  const local = ownIndexHistory(records, invites);
+  const onChain = await ownIndexesOnChain(account, registered, local);
+  return allocateOwnIndex(records, invites, onChain);
 }
 
 /** This wallet's contribution to the vault. Lives in memory for the flow only; nothing here is secret. */
