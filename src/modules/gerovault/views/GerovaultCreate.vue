@@ -160,6 +160,7 @@ import { useCreateVault } from '@/modules/gerovault/create/useCreateVault';
 import type { CreateEntryState } from '@/modules/gerovault/create/createEntry';
 import { sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
+import { walletRegisteredKeyHashes } from '@/modules/gerovault/chain/registrationScan';
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
 import { inviteClient, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
@@ -212,6 +213,7 @@ const flow = eligibility.ok
       if (keySource === 'passkey') return passKeyMultisigAccountKey(wallet);
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },
+    registeredKeyHashes: walletRegisteredKeyHashes,
     invites: {
       client: inviteClient,
       auth: inviteAuth,

@@ -28,7 +28,7 @@ import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
-import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
+import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
 import { ACK_PREFIX, VAULT_DEVICE_KEY, createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
 import { stakeAddressOf } from '@/modules/gerovault/invites/blockedDisplay';
 import { setupManifest } from './bindingFlow';
@@ -51,9 +51,12 @@ const YUVAL = 642203;
 const ACCOUNT_OF: Record<number, number> = { [ADAM]: 0, [DANA]: 1, [YUVAL]: 2 };
 const NAMES: Record<number, string> = { [ADAM]: 'Adam', [DANA]: 'Dana', [YUVAL]: 'Yuval' };
 
-async function material(walletId: number, index: number): Promise<VaultKeyMaterial> {
+async function material(walletId: number, chooseOrIndex: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
   const account = accounts[ACCOUNT_OF[walletId]];
-  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(account.toPublic().hex())), index);
+  const accountKey = multisigAccountPublicKey(account.toPublic().hex());
+  // The service hands over a chooser for a new index, as the worker's `openVaultKey` takes it.
+  const index = typeof chooseOrIndex === 'function' ? await chooseOrIndex(accountKey) : chooseOrIndex;
+  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(accountKey), index);
   const credential = (await vaultKeyHashes(keys)).payment;
   const signer = account.derive([0, index]).toRawKey();
   let wiped = false;
@@ -114,6 +117,7 @@ function device(walletId: number, more: readonly number[] = []): Device {
     },
     vaultIndexes: id => vaultStore.indexes(id),
     keyGroup: async () => [],
+    registeredKeyHashes: async () => new Set<string>(),
     vaults: vaultStore,
     resolveHandle: async () => null,
     random: n => fixed(`${name} random ${++seed}`, n),

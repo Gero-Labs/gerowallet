@@ -18,7 +18,7 @@ import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { FakeSync } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
-import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
+import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
 import { createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
 import { InviteServiceError, createInviteService, type InviteService } from './inviteService';
 import type { VaultIndexRow } from '@/modules/gerovault/contracts';
@@ -42,9 +42,12 @@ function wallet(id: number, overrides: Partial<Wallet> = {}): Wallet {
 }
 
 /** The vault payment key of a test account at `index`, as the background would open it. */
-async function material(walletId: number, index: number): Promise<VaultKeyMaterial> {
+async function material(walletId: number, chooseOrIndex: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
   const account = accounts[ACCOUNT_OF[walletId]];
-  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(account.toPublic().hex())), index);
+  const accountKey = multisigAccountPublicKey(account.toPublic().hex());
+  // The service hands over a chooser for a new index, as the worker's `openVaultKey` takes it.
+  const index = typeof chooseOrIndex === 'function' ? await chooseOrIndex(accountKey) : chooseOrIndex;
+  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(accountKey), index);
   const credential = (await vaultKeyHashes(keys)).payment;
   const signer = account.derive([0, index]).toRawKey();
   let wiped = false;
@@ -84,6 +87,8 @@ function device(
   vaultIndexes: readonly VaultIndexRow[] = [],
   /** The other records of a wallet's recovery phrase; none unless a test stores a phrase twice. */
   keyGroup: (walletId: number) => Promise<readonly number[]> = async () => [],
+  /** The registration scan's key hashes (`walletRegisteredKeyHashes`); none registered by default. */
+  registeredKeyHashes: () => Promise<ReadonlySet<string>> = async () => new Set<string>(),
 ): Device {
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
@@ -110,6 +115,7 @@ function device(
     },
     vaultIndexes: async () => vaultIndexes,
     keyGroup,
+    registeredKeyHashes,
     resolveHandle: async () => null,
     random: n => fixed(`${name} random ${++seed}`, n),
     now,
@@ -218,6 +224,63 @@ describe('index allocation across the records of one recovery phrase', () => {
     await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana'), label: 'Dana' });
     const { invites } = await joiner.service.refreshInvites();
     expect(await code(joiner.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' }))).toBe('INVALID_HISTORY');
+  });
+});
+
+// Another wallet of the same recovery phrase (Eternl, another Gero install) may already have put
+// this wallet's keys at some index into a registered vault: that index is taken (onChainIndexes.ts).
+describe('index allocation against the chain\'s registrations', () => {
+  /** The payment key hash of a test account at `index`: what a registration's script would name. */
+  const keyHashAt = async (walletId: number, index: number) => (await material(walletId, index)).credential;
+
+  it('skips every index whose keys a registered vault already uses, when starting a setup', async () => {
+    const registered = new Set([await keyHashAt(1, 1), await keyHashAt(1, 2)]);
+    const adam = device('adam', [1], [], async () => [], async () => registered);
+    const { setup } = await startSetup(adam);
+    expect(setup.ownIndex).toBe(3);
+  });
+
+  it('skips them when joining an invitation too', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2], [], async () => [], async () => new Set([await keyHashAt(2, 1)]));
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana'), label: 'Dana' });
+    const { invites } = await dana.service.refreshInvites();
+    const joined = await dana.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' });
+    expect(joined.join?.ownIndex).toBe(2);
+  });
+
+  it('chooses no index, and opens no key, when the chain cannot be read', async () => {
+    const adam = device('adam', [1], [], async () => [], async () => { throw new Error('Nexus unreachable'); });
+    expect(await code(startSetup(adam))).toBe('CHAIN_UNREADABLE');
+    expect(adam.opened).toBe(0);
+    expect((await adam.service.holds({ walletId: 1 })).held).toEqual([]);
+  });
+
+  it('says when trying again cannot help', async () => {
+    const tooMany = Object.assign(new Error('More registrations than Nexus pages through'), { name: 'RegistrationScanError', code: 'TOO_MANY' });
+    const adam = device('adam', [1], [], async () => [], async () => { throw tooMany; });
+    expect(await code(startSetup(adam))).toBe('CHAIN_UNSUPPORTED');
+    expect(adam.opened).toBe(0);
+  });
+
+  it('reads the chain outside the queue, so a slow first scan holds up no other operation', async () => {
+    let release!: (set: ReadonlySet<string>) => void;
+    const slow = new Promise<ReadonlySet<string>>(resolve => { release = resolve; });
+    let calls = 0;
+    const adam = device('adam', [1], [], async () => [], () => (++calls === 1 ? slow : Promise.resolve(new Set<string>())));
+    const first = startSetup(adam);
+    const second = await startSetup(adam);
+    expect(second.setup.ownIndex).toBe(1);
+    release(new Set<string>());
+    expect((await first).setup.ownIndex).toBe(2);
+  });
+
+  it('still refuses what the device alone refuses before reading the chain', async () => {
+    const scan = async () => { throw new Error('must not be asked'); };
+    const unreadable = device('dana', [2], [], async () => { throw new Error('wallet list closed'); }, scan);
+    expect(await code(unreadable.service.startSetup({ walletId: 2, auth: RIGHT, name: 'Ops petty cash', owners: 2, threshold: 2 }))).toBe('INVALID_HISTORY');
   });
 });
 

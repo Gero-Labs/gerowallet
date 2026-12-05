@@ -9,6 +9,7 @@ export * from './paths';
 export * from './keys';
 export * from './scripts';
 export * from './indexAllocation';
+export * from './onChainIndexes';
 export * from './backupTime';
 export * from './vaultId';
 export {
