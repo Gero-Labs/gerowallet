@@ -35,7 +35,11 @@ import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
 import { RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
 import { CHUNK_PREFIX, PROPOSAL_PREFIX, ROOM_PREFIX } from './proposalRecords';
 import type { RoomTransport } from './proposalApi';
-import { MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, ProposalServiceError, type ProposalDetail } from './proposalService';
+import { ADDRESS_BOOK_RESHARE_MS, MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, ProposalServiceError, type ProposalDetail } from './proposalService';
+import { ADDRESS_BOOK_PREFIX } from './addressBookRecords';
+import { encodeAddressBookOp } from '@/shared/gerovault/addressBook';
+import { Cardano } from '@cardano-sdk/core';
+import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 
 let clock = TIP_MS + 60_000;
 const now = () => clock;
@@ -1030,6 +1034,125 @@ describe('removing a vault from a wallet (GV-90)', () => {
     const adam = await makeDevice(rooms, now, two, 0, two.devices[0], { manifest: null });
     expect(await adam.service.leave(ids(adam, two))).toEqual({ cancelled: 0, left: true });
     expect(adam.records.has(two.id)).toBe(false);
+  });
+});
+
+describe('the shared address book (GV-33)', () => {
+  const testnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
+  const mainnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
+  const ACME = () => testnet('a1');
+  const book = async (d: HarnessDevice, room: TestRoom) => (await d.service.addressBook({ ...ids(d, room), sync: true })).entries.map(e => [e.label, e.author]);
+  /** An operation another client posts, signed by `device`. */
+  const opBy = (room: TestRoom, device: RoomDevice, op: Parameters<typeof encodeAddressBookOp>[0]) =>
+    frameBy(room, device, bytesToHex(crypto.getRandomValues(new Uint8Array(16))), origin => announceFrameOf(origin, encodeAddressBookOp(op), fixedRandom('op')));
+
+  it('shares an entry with every owner, and a rename or a removal by another owner reaches the first', async () => {
+    const [adam, dana] = await devices(two);
+    const added = await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: '  Acme Ltd ' });
+    expect(added).toMatchObject({ available: true, canEdit: true });
+    expect(added.entries).toMatchObject([{ address: ACME(), label: 'Acme Ltd', author: two.people[0].credential }]);
+    expect(await book(dana, two)).toEqual([['Acme Ltd', two.people[0].credential]]);
+
+    clock += 60_000;
+    await dana.service.setAddressBookEntry({ ...ids(dana, two), address: ACME(), label: 'Acme (invoices)' });
+    expect(await book(adam, two)).toEqual([['Acme (invoices)', two.people[1].credential]]);
+
+    clock += 60_000;
+    await adam.service.removeAddressBookEntry({ ...ids(adam, two), address: ACME() });
+    expect(await book(dana, two)).toEqual([]);
+    // gero-sync saw only announce items: nothing it can read.
+    expect(new Set(rooms.rooms.get(roomIdOf(two))?.items.map(i => i.kind))).toEqual(new Set(['announce']));
+  });
+
+  it('keeps the latest change whatever order changes arrive in, and never takes one for another owner or from the future', async () => {
+    const [adam, dana] = await devices(two);
+    const base = { network: 'preprod' as const, vaultId: two.id, address: ACME() };
+    const roomId = roomIdOf(two);
+    await dana.service.syncAll();
+    // Adam's later rename arrives first, his older entry after it.
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, author: two.people[0].credential, label: 'Newer', at: clock - 1_000 }));
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, author: two.people[0].credential, label: 'Older', at: clock - 5_000 }));
+    // Dana's device speaking for Adam, a date ahead of this clock, another vault.
+    rooms.inject(roomId, opBy(two, two.devices[1], { ...base, address: testnet('b2'), author: two.people[0].credential, label: 'Forged', at: clock }));
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, address: testnet('c3'), author: two.people[0].credential, label: 'Future', at: clock + 60 * 60_000 }));
+    rooms.inject(roomId, opBy(two, two.devices[0], { ...base, vaultId: three.id, address: testnet('d4'), author: two.people[0].credential, label: 'Elsewhere', at: clock }));
+    expect(await book(dana, two)).toEqual([['Newer', two.people[0].credential]]);
+    expect(dana.logs.some(l => l.includes('NOT_BOUND (announce_other_owner)'))).toBe(true);
+    // The one dated ahead is held, not lost: taken once this clock reaches it.
+    clock += 60 * 60_000;
+    expect((await book(dana, two)).map(([label]) => label).sort()).toEqual(['Future', 'Newer']);
+    expect(dana.logs.some(l => l.includes('WRONG_VAULT'))).toBe(true);
+    // The DRep keys are untouched by address book announcements.
+    expect(dana.records.get(two.id)?.drep).toBeUndefined();
+    expect(adam.logs).toEqual([]);
+  });
+
+  it('checks what a page sends', async () => {
+    const [adam] = await devices(two);
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: mainnet('a1'), label: 'Acme' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: 'stake_test1nope', label: 'Acme' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: '\u0007' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME() }))).toBe('INVALID_INPUT');
+    expect(rooms.rooms.get(roomIdOf(two))?.items ?? []).toEqual([]);
+  });
+
+  it('shares this owner\u2019s entries again every two weeks, so a device that joins later still gets them', async () => {
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    const announces = () => rooms.rooms.get(roomIdOf(two))?.items.filter(i => i.kind === 'announce').length ?? 0;
+    expect(announces()).toBe(1);
+    await adam.service.syncAll();
+    expect(announces()).toBe(1);
+    clock += ADDRESS_BOOK_RESHARE_MS;
+    await adam.service.syncAll();
+    expect(announces()).toBe(2);
+    // gero-sync forgot the first item (retention): a device that reads only the re-share holds the same entry.
+    const room = rooms.rooms.get(roomIdOf(two))!;
+    room.items.splice(room.items.findIndex(i => i.kind === 'announce'), 1);
+    const late = await makeDevice(rooms, now, two, 1, two.devices[1]);
+    expect(await book(late, two)).toEqual([['Acme', two.people[0].credential]]);
+  });
+
+  it('keys an address typed in upper case as the same entry, and refuses a new one when the book is full', async () => {
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME().toUpperCase(), label: 'Acme' });
+    clock += 1_000;
+    const renamed = await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme Ltd' });
+    expect(renamed.entries.map(e => [e.address, e.label])).toEqual([[ACME(), 'Acme Ltd']]);
+
+    const stored = adam.kv.map.get(`${ADDRESS_BOOK_PREFIX}${two.id}`) as { entries: unknown[] };
+    const nth = (n: number) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(n.toString(16).padStart(56, '0')) }).toAddress().toBech32();
+    const filler = Array.from({ length: 256 - 1 }, (_, i) => ({ address: nth(i + 1), label: `E${i}`, author: two.people[0].credential, at: 1, digest: `${i}`.padStart(64, '0'), op: '' }));
+    adam.kv.map.set(`${ADDRESS_BOOK_PREFIX}${two.id}`, { ...stored, entries: [...stored.entries, ...filler] });
+    const posts = rooms.rooms.get(roomIdOf(two))?.items.length;
+    expect(await code(adam.service.setAddressBookEntry({ ...ids(adam, two), address: testnet('fe'), label: 'One more' }))).toBe('INVALID_INPUT');
+    expect(rooms.rooms.get(roomIdOf(two))?.items.length).toBe(posts);
+  });
+
+  it('tells a co-owner’s change by a silent push, and a mere re-share by a silent line with no row', async () => {
+    const [adam, dana] = await devices(two);
+    await dana.service.syncAll();
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    const push = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(push.roomId, push.seq)).toEqual({ kind: 'addressBook', vaultId: two.id, proposalId: '', vault: 'Ops petty cash', who: 'Adam', needsMe: false });
+    expect(await dana.service.forPush(push.roomId, push.seq)).toBeNull();
+    clock += ADDRESS_BOOK_RESHARE_MS;
+    await adam.service.syncAll();
+    const again = rooms.pushes.filter(p => p.to === dana.name).pop()!;
+    expect(await dana.service.forPush(again.roomId, again.seq)).toMatchObject({ kind: 'addressBook', quiet: true });
+  });
+
+  it('is unavailable for a vault without a room, and forgotten with the vault', async () => {
+    const noRoom = await makeDevice(rooms, now, two, 0, two.devices[0], { manifest: null });
+    expect(await noRoom.service.addressBook(ids(noRoom, two))).toEqual({ available: false, reason: 'no_manifest', canEdit: false, entries: [] });
+    expect(await code(noRoom.service.setAddressBookEntry({ ...ids(noRoom, two), address: ACME(), label: 'Acme' }))).toBe('NO_ROOM:no_manifest');
+
+    const [adam] = await devices(two);
+    await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
+    // A wallet that does not hold the vault is shown no counterparties, whatever this device keeps.
+    expect(await adam.service.addressBook({ walletId: 99, vaultId: two.id })).toEqual({ available: false, reason: 'no_vault', canEdit: false, entries: [] });
+    await adam.service.leave(ids(adam, two));
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(false);
   });
 });
 
