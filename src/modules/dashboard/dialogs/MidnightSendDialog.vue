@@ -5,7 +5,8 @@
       @close="onDialogClose"
       :title="t('wallet.quickSend')"
       :loading="false"
-      :min-height="0"
+      :min-height="MIDNIGHT_SEND_HEIGHT"
+      :height="MIDNIGHT_SEND_HEIGHT"
       :subtitle="t('wallet.quickSendSubtitle', { currency: selectedTicker })"
       :persistent="sendDispatched"
       :img="assets.sendSvg"
@@ -494,6 +495,7 @@ import { hasMidnightProvingConsent, type MidnightRemoteProver } from '@/chains/m
 import MidnightPrivateBalances from '@/modules/dashboard/components/MidnightPrivateBalances.vue';
 import { computed, nextTick, onBeforeUnmount, ref, toRefs, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import MidnightDustFeeRecovery from '@/shared/components/MidnightDustFeeRecovery.vue';
@@ -562,6 +564,11 @@ interface Props {
 }
 const props = defineProps<Props>();
 const emit = defineEmits(['close']);
+
+/** The review with the DUST fee note, the password field and an error under it is the tallest
+ *  state (731px in German): every step takes its height, so the dialog keeps one size and
+ *  Back / Sign and send stay put when a note or an error appears. */
+const MIDNIGHT_SEND_HEIGHT = stepDialogHeight(748);
 
 const { t } = useTranslation();
 const { loggedWallet } = toRefs(walletStore);
@@ -1699,9 +1706,10 @@ function shortToken(colour: string): string {
 <style scoped lang="scss">
 /* ─── Content / stepper / total / buttons — copied verbatim from the Cardano
    SendDialog so the two dialogs are visually identical. ─── */
+/* The dialog's one scroll container, and only when the window is too short for it: no cap of
+   its own (the card stops at the window), and nothing inside scrolls separately. */
 .send-dialog-content {
   z-index: 1;
-  max-height: 500px;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -1715,9 +1723,6 @@ function shortToken(colour: string): string {
 .step-recipients-inner {
   width: 100%;
   min-width: 340px;
-  max-height: 480px;
-  overflow-y: auto;
-  overflow-x: hidden;
 }
 
 .global-total {

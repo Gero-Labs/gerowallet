@@ -35,7 +35,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { useCnightDustRegistration } from '@/shared/composables/useCnightDustRegistration';
 import { useFetchedMidnightTip, useMidnightDataFreshness } from '@/shared/composables/useMidnightDataFreshness';
 import { getDustPending, dustPendingRevision } from '@/shared/composables/useDustPending';
-import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
+import { formatDustCapacity } from '@/shared/utils/dustCapacity';
 import { debugLog } from '@/utils/debug';
 
 const props = withDefaults(defineProps<{
@@ -115,16 +115,8 @@ const ctaLabel = computed(() => {
  */
 const capacityLabel = computed(() => {
   if (effectiveStatus.value !== 'Registered') return '';
-  const raw = status.value?.maxCapacity;
-  if (!raw) return '';
-  try {
-    const units = BigInt(raw);
-    if (units <= 0n) return '';
-    const whole = units / (10n ** BigInt(MIDNIGHT_DECIMALS.DUST));
-    return `${whole.toLocaleString()} DUST`;
-  } catch {
-    return '';
-  }
+  const whole = formatDustCapacity(status.value?.maxCapacity);
+  return whole ? `${whole} DUST` : '';
 });
 
 const statusKey = computed(() => {

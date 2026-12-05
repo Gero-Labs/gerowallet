@@ -84,6 +84,7 @@
               <span>{{ review.status === 'ready' ? $t('gerovault.spend.sheet.proven', { count: review.inputCount }) : $t('gerovault.proposals.dialog.blocked') }}</span>
             </p>
             <SpendApprovalSheet
+              :address-book="addressBook"
               nested
               :review="review"
               :network="ready.context.network"
@@ -225,7 +226,8 @@
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
+import { useRoute, useRouter } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -268,6 +270,7 @@ import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersC
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import { useDecideQuery } from '@/modules/gerovault/proposals/useDecideQuery';
 import { countdown, countdownText, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import { canRevoke, liveInputs, liveSharing, movesNothing, proposalLabel, sharingInputs, spentBy } from '@/modules/gerovault/proposals/revokeModel';
 import { ProposalClientError, useProposalClient, type ProposalDetail, type ProposalView, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
@@ -315,6 +318,11 @@ const detail = shallowRef<ProposalDetail | null>(null);
 /** A handle of this proposal points elsewhere now and the owner has not acknowledged it (GV-102). */
 const handlesBlocked = ref(false);
 const room = shallowRef<RoomView | null>(null);
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(walletId, computed(() => ready.value?.context ?? null), {
+  proposer: computed(() => detail.value?.proposer),
+  version: computed(() => room.value?.syncedAt),
+});
 /** Every proposal of the vault this device holds, for what spends the same funds. */
 const others = shallowRef<readonly ProposalView[]>([]);
 const nowMs = ref(Date.now());
@@ -733,6 +741,11 @@ function openDecision(mode: 'reject' | 'cancel'): void {
 function closeDecision(): void {
   if (busy.value !== 'decision') decision.value = null;
 }
+// Reject from the bell (GV-30, `?decide=reject`): the sheet loads, then its reasons open on top,
+// once, and only where Reject is offered here anyway.
+const route = useRoute();
+useDecideQuery(route, query => router.replace({ query }), canReject, () => openDecision('reject'));
+
 async function decide(reason: RejectReason | null): Promise<void> {
   const current = ready.value;
   const id = walletId.value;

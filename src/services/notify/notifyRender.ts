@@ -191,6 +191,8 @@ export function routeFor(d: string, x: PushPayload['x'] | undefined, deepLinks: 
       if (vault && !proposal && x?.vaultTab === 'governance') return { dashboard: `/vaults/${vault}/governance`, sidepanel: null };
       // A co-owner's note on a transaction (GV-114): the vault's History.
       if (vault && !proposal && x?.vaultTab === 'history') return { dashboard: `/vaults/${vault}/history`, sidepanel: null };
+      // The vault's address book (GV-33) is on its Owners & policy tab.
+      if (vault && !proposal && x?.vaultTab === 'policy') return { dashboard: `/vaults/${vault}/policy`, sidepanel: null };
       if (vault) return { dashboard: proposal ? `/vaults/${vault}/proposal/${proposal}` : `/vaults/${vault}/proposals`, sidepanel: null };
       return {
         dashboard: deepLinks && x?.ref ? `/vaults?invite=${x.ref}` : deepLinks && x?.setupId ? `/vaults?setup=${x.setupId}` : '/vaults',
@@ -207,7 +209,7 @@ export function routeFor(d: string, x: PushPayload['x'] | undefined, deepLinks: 
 // Every route routeFor() can return, and nothing else. The tx and DRep patterns are the ones
 // notifyPayload.ts accepts for `x`. Add a destination to routeFor() and here together:
 // notifyRender.spec.ts runs each destination through isPushRoute().
-const DASHBOARD_ROUTE = /^\/(?:|transactions(?:\?tx=[0-9a-f]{64})?|staking|swap|\?view=collectibles|governance\/(?:me|dreps\/drep1[a-z0-9]{6,})|vaults(?:\?invite=(?:[0-9a-f]{32}|l[0-9a-f]{64})|\?setup=[0-9a-f]{32}|\/[0-9a-f]{64}\/proposals|\/[0-9a-f]{64}\/governance|\/[0-9a-f]{64}\/proposal\/[0-9a-f]{32})?)$/;
+const DASHBOARD_ROUTE = /^\/(?:|transactions(?:\?tx=[0-9a-f]{64})?|staking|swap|\?view=collectibles|governance\/(?:me|dreps\/drep1[a-z0-9]{6,})|vaults(?:\?invite=(?:[0-9a-f]{32}|l[0-9a-f]{64})|\?setup=[0-9a-f]{32}|\/[0-9a-f]{64}\/proposals|\/[0-9a-f]{64}\/governance|\/[0-9a-f]{64}\/policy|\/[0-9a-f]{64}\/proposal\/[0-9a-f]{32})?)$/;
 const SIDEPANEL_ROUTES: ReadonlySet<string> = new Set(['/', '/activity', '/staking']);
 // An announcement opens by id on both surfaces; the id pattern is notifyPayload.ts's for `aid`.
 const ANNOUNCEMENT_ROUTE = /^\/\?announcement=[0-9A-HJKMNP-TV-Z]{26}$/;

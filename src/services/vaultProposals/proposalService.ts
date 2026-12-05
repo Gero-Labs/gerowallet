@@ -93,6 +93,20 @@ import type { InviteKv } from '@/services/vaultInvites/inviteRecords';
 import { ProposalApiError, type ProposalApi, type RoomItem } from './proposalApi';
 import { bundleExpiresAt, readProposalBundle, readProposalWitness } from './proposalChecks';
 import { MAX_SEALED_PER_PROPOSER, createProposalRecords, type StoredSealed, type StoredNote, type EvidenceFrame, type HeldFrame, type PendingEvent, type RequestClosedAs, type RequestRecord, type StoredProposal, type StoredRoom } from './proposalRecords';
+import { createAddressBookRecords } from './addressBookRecords';
+import {
+  MAX_ADDRESS_BOOK_ENTRIES,
+  MAX_FUTURE_SKEW_MS,
+  addressBookEntryOf,
+  canonicalAddressBookAddress,
+  decodeAddressBookOp,
+  isAddressBookAnnouncement,
+  mergeAddressBook,
+  newAddressBookOp,
+  shownAddressBook,
+} from '@/shared/gerovault/addressBook';
+import { GeroVaultError } from '@/shared/gerovault/errors';
+import { createReminderRecords, reminderDue, type ReminderKind } from './proposalReminders';
 
 /**
  * Why a vault has no room on this device (it keeps the signing-file path):
@@ -367,6 +381,17 @@ export interface NoteView {
   readonly pending?: true;
 }
 
+/** A vault's shared address book as a page sees it (GV-33): labels the owners gave addresses, never a rule. */
+export interface AddressBookView {
+  /** The vault has a room here: its book is shared with the other owners' devices. */
+  readonly available: boolean;
+  readonly reason?: RoomUnavailable;
+  /** This device can add, rename and remove entries for the open wallet's owner. */
+  readonly canEdit: boolean;
+  /** By label. Each label is a claim of the owner who wrote it: show it only through `displayLabel`. */
+  readonly entries: readonly { readonly address: string; readonly label: string; readonly author: string; readonly at: number }[];
+}
+
 /** What removing a vault from a wallet did (`ProposalService.leave`, GV-90). */
 export interface LeaveResult {
   /** This owner's open proposals cancelled for every owner. */
@@ -377,8 +402,14 @@ export interface LeaveResult {
 
 /** What a `vault_proposal` push pointed at, once the room was pulled and opened. */
 export interface ProposalPushLookup {
-  /** `drepKey`: a co-owner shared their DRep key (no proposal: `proposalId` is empty). */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'note';
+  /**
+   * `drepKey`: a co-owner shared their DRep key; `addressBook`: a co-owner changed the vault's
+   * address book (GV-33), or shared it again; `note`: a co-owner commented on a transaction (GV-114).
+   * None names a proposal: `proposalId` is empty for the first two and the note's id for a note.
+   */
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook' | 'note';
+  /** `addressBook` only: the pull changed nothing a person would notice (an entry shared again): a silent line, no row. */
+  readonly quiet?: boolean;
   /** This owner switched this kind of event off for this vault (GV-35): shown quietly, as a generic line. */
   readonly muted?: boolean;
   /** `who` is a proposer device's label (GV-111), not an owner's: the line says its role. */
@@ -391,6 +422,37 @@ export interface ProposalPushLookup {
   readonly who: string;
   /** This device's owner has not signed a proposal that still collects signatures. */
   readonly needsMe: boolean;
+  /** What is asked of this device's owner (`needsMe`): their signature, or a send now that enough owners signed. */
+  readonly need?: OwnerNeed;
+  /** A `signed` event after which this owner's signature is the last one the vault needs. */
+  readonly completes?: boolean;
+}
+
+/** What an open request asks of this device's owner: a signature, or (enough owners signed) a send. */
+export type OwnerNeed = 'sign' | 'submit';
+
+/** An open request that asks something of this device's owner (`ProposalService.waiting`). */
+export interface WaitingProposal {
+  readonly vaultId: string;
+  readonly proposalId: string;
+  readonly need: OwnerNeed;
+}
+
+/** A reminder due for a request still waiting for this device's owner's signature (`ProposalService.reminders`). */
+export interface ProposalReminder {
+  readonly kind: ReminderKind;
+  /** This owner switched reminders off for the vault: nothing is shown (the slot is marked all the same). */
+  readonly muted?: boolean;
+  readonly vaultId: string;
+  readonly proposalId: string;
+  /** The vault's local name, or empty. */
+  readonly vault: string;
+  /** The label of the owner who proposed, or of the proposer device that prepared it (a claim), or empty. */
+  readonly who: string;
+  /** A proposer device prepared it (GV-111): `who` is that device's label. */
+  readonly byProposer?: true;
+  /** Unix seconds. */
+  readonly expiresAt: number;
 }
 
 export interface ProposalService {
@@ -431,10 +493,28 @@ export interface ProposalService {
    * when gero-sync does not take it now, it is `pending` and goes with the next pull, under its own id.
    */
   addNote(input: { walletId?: unknown; vaultId?: unknown; txId?: unknown; text?: unknown; reference?: unknown }): Promise<NoteView>;
+  /** The vault's shared address book (GV-33); `sync` reads the room first (a failure is not thrown). */
+  addressBook(input: { walletId?: unknown; vaultId?: unknown; sync?: unknown }): Promise<AddressBookView>;
+  /** Adds or renames an entry, for every owner: posted to the room first, kept here once taken. */
+  setAddressBookEntry(input: { walletId?: unknown; vaultId?: unknown; address?: unknown; label?: unknown }): Promise<AddressBookView>;
+  /** Removes an entry for every owner (whoever added it). */
+  removeAddressBookEntry(input: { walletId?: unknown; vaultId?: unknown; address?: unknown }): Promise<AddressBookView>;
   /** Joins and pulls every room of this device, leaves the rooms of vaults it no longer holds. Never throws. */
   syncAll(): Promise<void>;
   /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
   forPush(roomId: string, seq: number): Promise<ProposalPushLookup | null>;
+  /**
+   * The open requests that ask something of this device's owner, from what this device holds (no
+   * pull). Never throws: null when a vault or the records cannot be read (not "nothing waits",
+   * which would clear its "Needs you" rows).
+   */
+  waiting(): Promise<WaitingProposal[] | null>;
+  /**
+   * The reminders due now (`proposalReminders.ts`), each marked told before it is returned, so it
+   * is never given twice. When one is due the rooms are read first, so a signature made on another
+   * device of this owner stops it. Never throws.
+   */
+  reminders(): Promise<ProposalReminder[]>;
 }
 
 /** What a room's target reads of the vault's record: a keyed `VaultRecord` or a keyless one (GV-153). */
@@ -491,6 +571,11 @@ export const MAX_PROPOSAL_NONCES = 1 + 96 + 64 + 64 + 8 + 8;
 export const MAX_PAGES_PER_PULL = 50;
 /** Un-notified events kept per room, and how old one may be when a push takes it. */
 const MAX_PENDING_EVENTS = 20;
+/** How often this device shares its owner's address book entries again (gero-sync keeps items 30 days), and how many at a time. */
+export const ADDRESS_BOOK_RESHARE_MS = 14 * DAY_MS;
+const MAX_RESHARE_PER_SYNC = 16;
+/** Address book operations held per vault until this device's clock reaches their date. */
+const MAX_HELD_AHEAD = 64;
 const PENDING_EVENT_TTL_MS = 30 * 60_000;
 
 const isWalletId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -508,6 +593,8 @@ function apiCode(error: unknown): string {
 
 export function createProposalService(deps: ProposalServiceDeps): ProposalService {
   const records = createProposalRecords(deps.kv);
+  const books = createAddressBookRecords(deps.kv);
+  const reminderRecords = createReminderRecords(deps.kv);
   const log = deps.log ?? (() => undefined);
   const now = deps.now;
 
@@ -1040,6 +1127,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const sender = await checkSender(frame, t.ctx);
     const credential = sender.credential as string;
     if (!t.context.owners.includes(credential)) return { code: 'NOT_BOUND', detail: 'announce_not_owner' };
+    if (isAddressBookAnnouncement(frame.body.announcement)) return addressBookTaken(t, credential, frame.body.announcement);
     const hex = bytesToHex(frame.body.announcement);
     let drepKey: string;
     try {
@@ -1179,6 +1267,62 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
     if (next) await records.setSealed({ ...next, updatedAt: now() });
     return { code: 'ok' };
+  }
+
+  /**
+   * An address book operation of an owner (GV-33): taken only from a device of that same owner, for
+   * this vault, and not dated ahead of this device's clock; kept when it wins for its address.
+   */
+  async function addressBookTaken(t: Target, credential: string, bytes: Uint8Array): Promise<Outcome> {
+    let op;
+    try {
+      op = decodeAddressBookOp(bytes);
+    } catch {
+      return { code: 'BAD_FRAME', detail: 'address_book' };
+    }
+    if (op.author !== credential) return { code: 'NOT_BOUND', detail: 'announce_other_owner' };
+    if (op.vaultId !== t.room.vaultId) return { code: 'WRONG_VAULT', detail: 'address_book' };
+    if (op.network !== t.record.network) return { code: 'WRONG_NETWORK', detail: 'address_book' };
+    const book = await books.book(t.room.vaultId);
+    const own = credential === t.binding.credential;
+    // Another owner's device: a push tells what it did (a change, or only an entry shared again).
+    const notice = own ? book.notice : { credential, changed: book.notice?.changed === true, at: now() };
+    // Dated ahead of this clock: held, and taken once the clock reaches it (`takeAhead`), so a
+    // device whose clock runs fast neither wins every later change nor loses its entry for good.
+    if (op.at > now() + MAX_FUTURE_SKEW_MS) {
+      const hex = bytesToHex(bytes);
+      const ahead = book.ahead?.includes(hex) ? book.ahead : [...(book.ahead ?? []), hex].slice(-MAX_HELD_AHEAD);
+      await books.setBook({ ...book, ahead, ...(notice ? { notice } : {}) });
+      return { code: 'held', detail: 'address_book_ahead' };
+    }
+    const entry = addressBookEntryOf(op, bytes);
+    const merged = mergeAddressBook(book.entries, entry);
+    if (merged.full) return { code: 'dropped', detail: 'address_book_full' };
+    await books.setBook({
+      ...book,
+      entries: merged.book,
+      // This owner's own entry, from another of its devices: just posted, so not posted again now.
+      ...(own && merged.changed ? { shared: { ...book.shared, [entry.digest]: now() } } : {}),
+      ...(notice ? { notice: own ? notice : { ...notice, changed: notice.changed || merged.changed } } : {}),
+    });
+    return { code: 'ok' };
+  }
+
+  /** Takes the held operations whose date this device's clock has reached. */
+  async function takeAhead(vaultId: string): Promise<void> {
+    const book = await books.book(vaultId);
+    if (!book.ahead?.length) return;
+    let entries = book.entries;
+    const ahead: string[] = [];
+    for (const hex of book.ahead) {
+      const bytes = hexToBytes(hex);
+      let op;
+      try { op = bytes ? decodeAddressBookOp(bytes) : undefined; } catch { op = undefined; }
+      if (!bytes || !op) continue;
+      if (op.at > now() + MAX_FUTURE_SKEW_MS) { ahead.push(hex); continue; }
+      entries = mergeAddressBook(entries, addressBookEntryOf(op, bytes)).book;
+    }
+    await books.setBook({ ...book, entries, ahead });
   }
 
   async function applyItem(t: Target, item: RoomItem, events: RoomEvent[]): Promise<Outcome> {
@@ -1806,11 +1950,95 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const announcement = t.record.drep?.announcements?.[t.context.self.credential];
     const bytes = typeof announcement === 'string' ? hexToBytes(announcement) : undefined;
     if (!bytes) return fail('NOT_READY');
+    await postAnnouncement(t, bytes);
+    return { posted: true };
+  }
+
+  /** Posts an announcement of this device's owner to the vault's room (PROTOCOL 4.7): each under a fresh id. */
+  async function postAnnouncement(t: Target, bytes: Uint8Array): Promise<void> {
     await join(t);
     const frame = signed(t, announceFrameOf(originOf(t, bytesToHex(deps.random(PROPOSAL_ID_BYTES))), bytes, deps.random));
     const sealed = sealEnvelope(encodeFrame(frame), t.envelopeKey, t.room.roomId, deps.random(SEAL_NONCE_BYTES));
     await deps.api.post(t.room.roomId, { proposalId: bytesToHex(frame.proposalId), kind: 'announce', frame: toBase64Url(sealed) });
-    return { posted: true };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The shared address book (GV-33)
+
+  async function bookView(walletId: number, vaultId: string, found: Resolved): Promise<AddressBookView> {
+    // A wallet that does not hold the vault (or holds it as a candidate) is not shown its counterparties.
+    if (found.ok === false && (found.reason === 'no_vault' || found.reason === 'not_accepted')) return { available: false, reason: found.reason, canEdit: false, entries: [] };
+    await takeAhead(vaultId);
+    const book = await books.book(vaultId);
+    const entries = shownAddressBook(book.entries).map(e => ({ address: e.address, label: e.label, author: e.author, at: e.at }));
+    if (found.ok === false) return { available: false, reason: found.reason, canEdit: false, entries };
+    return { available: true, canEdit: found.target.canPost, entries };
+  }
+
+  async function addressBook(input: { walletId?: unknown; vaultId?: unknown; sync?: unknown }): Promise<AddressBookView> {
+    const { walletId, vaultId } = ids(input);
+    const found = await resolve(walletId, vaultId);
+    if (found.ok && input.sync === true) await pull(found.target).catch(error => { log(`address book pull: ${apiCode(error)}`); });
+    return bookView(walletId, vaultId, found);
+  }
+
+  /** Makes, posts and keeps this owner's operation for `address` (a label, or none to remove it). */
+  async function writeAddressBook(input: { walletId?: unknown; vaultId?: unknown; address?: unknown; label?: unknown }, remove: boolean): Promise<AddressBookView> {
+    const t = await need(input);
+    // A proposer (GV-111) or viewer (GV-153) device names no address for the owners: receivers refuse its announcements.
+    noKeyless(t);
+    if (!t.canPost) return fail('NOT_OWN_DEVICE');
+    const address = canonicalAddressBookAddress(input.address, t.record.network);
+    if (!address) return fail('INVALID_INPUT', { field: 'address' });
+    if (!remove && typeof input.label !== 'string') return fail('INVALID_INPUT', { field: 'label' });
+    await takeAhead(t.room.vaultId);
+    const book = await books.book(t.room.vaultId);
+    const held = book.entries.find(e => e.address === address);
+    if (!remove && held?.label === undefined && shownAddressBook(book.entries).length >= MAX_ADDRESS_BOOK_ENTRIES) return fail('INVALID_INPUT', { field: 'full' });
+    let made: ReturnType<typeof newAddressBookOp>;
+    try {
+      made = newAddressBookOp({
+        network: t.record.network,
+        vaultId: t.room.vaultId,
+        author: t.binding.credential as string,
+        address,
+        ...(remove ? {} : { label: input.label }),
+        // Later than what it replaces, whatever this device's clock says.
+        at: Math.max(now(), (held?.at ?? 0) + 1),
+      });
+    } catch (error) {
+      return fail('INVALID_INPUT', { field: error instanceof GeroVaultError ? 'label' : 'address' });
+    }
+    await postAnnouncement(t, made.bytes);
+    const entry = addressBookEntryOf(made.op, made.bytes);
+    const merged = mergeAddressBook(book.entries, entry);
+    await books.setBook({ ...book, entries: merged.book, shared: { ...book.shared, [entry.digest]: now() } });
+    return bookView(t.walletId, t.room.vaultId, { ok: true, target: t });
+  }
+
+  /**
+   * Shares this owner's entries again before gero-sync forgets them (items go 30 days after their
+   * last one, PROTOCOL 5.7), so a device that joins later still gets the book: each operation of
+   * this device's owner that still wins for its address, every `ADDRESS_BOOK_RESHARE_MS`, a few at
+   * a time. The same bytes, so every device keeps the entry exactly as it was.
+   */
+  async function reshare(t: Target): Promise<void> {
+    const book = await books.book(t.room.vaultId);
+    const me = t.binding.credential as string;
+    const shared: Record<string, number> = {};
+    for (const e of book.entries) if (book.shared?.[e.digest] !== undefined) shared[e.digest] = book.shared[e.digest];
+    const due = book.entries.filter(e => e.author === me && now() - (shared[e.digest] ?? 0) >= ADDRESS_BOOK_RESHARE_MS).slice(0, MAX_RESHARE_PER_SYNC);
+    if (due.length === 0 && Object.keys(shared).length === Object.keys(book.shared ?? {}).length) return;
+    try {
+      for (const e of due) {
+        const bytes = hexToBytes(e.op);
+        if (!bytes) continue;
+        await postAnnouncement(t, bytes);
+        shared[e.digest] = now();
+      }
+    } finally {
+      await books.setBook({ ...book, shared });
+    }
   }
 
   async function markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
@@ -2011,14 +2239,16 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // Every room of the device
 
   /** Every vault some wallet of this device holds, and the first wallet a room resolves for. */
-  async function holdings(): Promise<{ held: Set<string>; targets: Target[] }> {
+  /** `unread`: a vault whose room could not be worked out (an error, not a reason): its target is missing. */
+  async function holdings(): Promise<{ held: Set<string>; targets: Target[]; unread: boolean }> {
     const held = new Set<string>();
     const targets = new Map<string, Target>();
+    let unread = false;
     for (const walletId of await deps.vaults.walletIds()) {
       for (const record of await deps.vaults.list(walletId)) {
         held.add(record.vaultId);
         if (targets.has(record.vaultId) || record.status !== 'accepted' || !record.manifest) continue;
-        const found = await resolve(walletId, record.vaultId).catch(() => undefined);
+        const found = await resolve(walletId, record.vaultId).catch(() => { unread = true; return undefined; });
         if (found?.ok) targets.set(record.vaultId, found.target);
       }
       // Vaults followed without a key (GV-153). A wallet holding the vault keyed as well is refused
@@ -2030,7 +2260,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         if (found?.ok) targets.set(record.vaultId, found.target);
       }
     }
-    return { held, targets: [...targets.values()] };
+    return { held, targets: [...targets.values()], unread };
   }
 
   async function prune(vaultId: string): Promise<void> {
@@ -2071,6 +2301,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
     // A viewer's rows (GV-153) are no records: they go either way.
     await records.removeSealed(vaultId);
+    // The shared address book is the room's working data: it goes with the room, records kept or not.
+    await books.removeBook(vaultId);
     if (!room) return true;
     if (room.joinedAt !== undefined) {
       try {
@@ -2146,6 +2378,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           const owes = (await records.proposals(t.room.vaultId)).some(p => p.outbox.length > 0);
           if (owes || !listed || listed.lastSeq > t.room.cursor) await pull(t);
           await prune(t.room.vaultId);
+          await takeAhead(t.room.vaultId);
+          // Never in the way of the other rooms: a rate limit here waits for the next sync.
+          await reshare(t).catch(error => { log(`address book reshare: ${apiCode(error)}`); });
         } catch (error) {
           const code = apiCode(error);
           log(`vault room sync: ${code}`);
@@ -2159,6 +2394,110 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
     } catch (error) {
       log(`vault rooms: ${String((error as Error | null)?.name ?? 'error')}`);
+    }
+  }
+
+  /** The vault's owners whose valid witness this device holds for `p`. */
+  function signedOwners(t: Target, p: StoredProposal): Set<string> {
+    return new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
+  }
+
+  /**
+   * What an open request asks of this device's owner: `submit` once enough owners signed (any
+   * owner can send it), `sign` while this owner has neither signed nor rejected it, else nothing.
+   * A request that is incomplete, refused, cancelled, said to be sent, given up, rebuilt here or
+   * past its expiry asks nothing.
+   */
+  function needOf(t: Target, p: StoredProposal): OwnerNeed | null {
+    if (!p.freeze || !p.complete || p.conflict || p.invalid || p.cancelled || p.submitted || p.uploadFailed) return null;
+    if (p.expiresAt === undefined || now() >= p.expiresAt * 1000 || p.rebuiltAs !== undefined) return null;
+    // A proposer device (GV-111) signs and submits nothing: nothing ever waits for it.
+    if (t.binding.role === 'proposer') return null;
+    const me = t.binding.credential as string;
+    if (!t.context.owners.includes(me)) return null;
+    if (signedOwners(t, p).size >= t.context.threshold) return 'submit';
+    if (p.witnesses.some(w => w.credential === me) || p.rejects.some(r => r.credential === me)) return null;
+    return 'sign';
+  }
+
+  async function waitingRequests(): Promise<WaitingProposal[] | null> {
+    try {
+      const { targets, unread } = await holdings();
+      // A vault left out would read as "nothing waits" for it, and clear its rows.
+      if (unread) return null;
+      const out: WaitingProposal[] = [];
+      for (const t of targets) {
+        const proposals = await records.proposals(t.record.vaultId);
+        // A proposer's requests over its limit wait unseen (PROTOCOL 4.8): the bell does not ask for them.
+        const waiting = waitingProposerRequests(proposals);
+        for (const p of proposals) {
+          if (waiting.has(p.proposalId)) continue;
+          const need = needOf(t, p);
+          if (need) out.push({ vaultId: p.vaultId, proposalId: p.proposalId, need });
+        }
+      }
+      return out;
+    } catch (error) {
+      log(`vault requests waiting: ${apiCode(error)}`);
+      return null;
+    }
+  }
+
+  interface DueReminder {
+    readonly t: Target;
+    readonly p: StoredProposal;
+    readonly kind: ReminderKind;
+    readonly slots: readonly string[];
+  }
+
+  async function dueReminders(): Promise<DueReminder[]> {
+    const { targets } = await holdings();
+    const out: DueReminder[] = [];
+    for (const t of targets) {
+      const proposals = await records.proposals(t.record.vaultId);
+      // A proposer's requests over its limit wait unseen (PROTOCOL 4.8): no reminder for them either.
+      const waiting = waitingProposerRequests(proposals);
+      for (const p of proposals) {
+        if (waiting.has(p.proposalId) || needOf(t, p) !== 'sign' || p.expiresAt === undefined) continue;
+        const due = reminderDue(p.firstSeenAt, p.expiresAt, now(), await reminderRecords.told(p.vaultId, p.proposalId));
+        if (due) out.push({ t, p, ...due });
+      }
+    }
+    return out;
+  }
+
+  async function reminders(): Promise<ProposalReminder[]> {
+    try {
+      // Records of requests this device no longer holds go first.
+      const keep = new Set<string>();
+      for (const room of await records.rooms()) {
+        for (const p of await records.proposals(room.vaultId)) keep.add(`${p.vaultId}:${p.proposalId}`);
+      }
+      await reminderRecords.prune(keep);
+      if ((await dueReminders()).length === 0) return [];
+      // Something is due: read the rooms first, so a signature, a rejection or a cancel that
+      // reached gero-sync since the last pull stops the reminder.
+      await syncAll();
+      const out: ProposalReminder[] = [];
+      for (const { t, p, kind, slots } of await dueReminders()) {
+        // Not marked: not told now, and due again at the next check.
+        try { await reminderRecords.mark(p.vaultId, p.proposalId, slots); } catch (error) { log(`vault reminder mark: ${apiCode(error)}`); continue; }
+        out.push({
+          ...(t.record.notifications?.reminders === false ? { muted: true } : {}),
+          kind,
+          vaultId: p.vaultId,
+          proposalId: p.proposalId,
+          vault: t.record.name ?? '',
+          // A proposer device (GV-111) is named by its own label: it is no participant.
+          who: t.context.participants.find(x => x.credential === p.freeze?.proposerCredential)?.label ?? (p.freeze?.proposerRole === 'proposer' ? p.freeze.proposerLabel ?? '' : ''),
+          ...(p.freeze?.proposerRole === 'proposer' ? { byProposer: true as const } : {}),
+          expiresAt: p.expiresAt as number,
+        });
+      }
+      return out;
+    } catch (error) {
+      log(`vault reminders: ${apiCode(error)}`);
+      return [];
     }
   }
 
@@ -2187,6 +2526,24 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       if (t.binding.role === 'viewer') return { muted: true, kind: 'proposed', vaultId: t.room.vaultId, proposalId: '', vault: t.record.name ?? '', who: '', needsMe: false };
       // Only frames of other devices make events: this device's own come back as repeats.
       const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
+      // An address book change pulled with it (GV-33): told when nothing else is, taken either way.
+      const book = await books.book(t.room.vaultId);
+      const notice = book.notice && now() - book.notice.at <= PENDING_EVENT_TTL_MS ? book.notice : undefined;
+      if (book.notice) {
+        const { notice: _notice, ...rest } = book;
+        await books.setBook(rest);
+      }
+      if (!event && notice) {
+        return {
+          kind: 'addressBook',
+          ...(notice.changed ? {} : { quiet: true }),
+          vaultId: t.room.vaultId,
+          proposalId: '',
+          vault: t.record.name ?? '',
+          who: t.context.participants.find(x => x.credential === notice.credential)?.label ?? '',
+          needsMe: false,
+        };
+      }
       if (!event) return null;
       if (event.type === 'note') {
         // A co-owner's note on a transaction: a quiet line that opens the vault's History.
@@ -2218,9 +2575,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       // A proposer's request over its limit waits unseen: no push for it either.
       if (waitingProposerRequests(await records.proposals(t.room.vaultId)).has(p.proposalId)) return null;
       const byProposer = p.freeze?.proposerRole === 'proposer' && (event.type === 'freeze' || event.type === 'cancel');
-      const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
+      const owners = signedOwners(t, p);
       const ready = owners.size >= t.context.threshold;
-      const open = p.complete && !p.conflict && !p.invalid && !p.cancelled && (p.expiresAt === undefined || now() < p.expiresAt * 1000);
+      // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
+      const need = event.type === 'submitted' ? null : needOf(t, p);
       const kind: ProposalPushLookup['kind'] = event.type === 'freeze' ? 'proposed'
         : event.type === 'sign' ? (ready ? 'ready' : 'signed')
           : event.type === 'submitted' ? 'submitted'
@@ -2235,9 +2593,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         // A proposer device (GV-111) is named by its own label: it is no participant.
         who: t.context.participants.find(x => x.credential === event.credential)?.label ?? (event.type === 'freeze' || event.type === 'cancel' ? p.freeze?.proposerLabel ?? '' : ''),
         ...(byProposer ? { byProposer: true as const } : {}),
-        // A `submitted` is another owner's word, not the chain's: it never asks for this owner. A
-        // proposer device signs and submits nothing: nothing ever waits for it.
-        needsMe: t.binding.role !== 'proposer' && open && event.type !== 'submitted' && !p.submitted && (ready || !owners.has(t.binding.credential as string)),
+        needsMe: need !== null,
+        ...(need ? { need } : {}),
+        ...(event.type === 'sign' && need === 'sign' && owners.size === t.context.threshold - 1 ? { completes: true } : {}),
       };
     } catch (error) {
       log(`vault proposal push: ${apiCode(error)}`);
@@ -2265,7 +2623,12 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     notes: input => serial(() => notes(input)),
     addNote: input => serial(() => addNote(input)),
     exportActivity: input => serial(() => exportActivity(input)),
+    addressBook: input => serial(() => addressBook(input)),
+    setAddressBookEntry: input => serial(() => writeAddressBook(input, false)),
+    removeAddressBookEntry: input => serial(() => writeAddressBook(input, true)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
+    waiting: () => serial(waitingRequests),
+    reminders: () => serial(reminders),
   };
 }
