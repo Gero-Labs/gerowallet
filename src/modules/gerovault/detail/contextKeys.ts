@@ -8,6 +8,7 @@ import type { InjectionKey } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import { vaultNetworkOf, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import type { VaultHolding } from '@/modules/gerovault/release/releaseCaps';
+import type { DrillInputs } from '@/modules/gerovault/release/firstSpendDrill';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { FundingVerifier } from './verification';
 
@@ -38,6 +39,9 @@ export interface GerovaultCapInputs {
 }
 
 export const GEROVAULT_CAP_INPUTS: InjectionKey<GerovaultCapInputs> = Symbol('gerovault.capInputs');
+
+/** What the first-spend drill (GV-21) reads of a vault: its drill state from its history, its holdings. A test hands in its own. */
+export const GEROVAULT_DRILL_INPUTS: InjectionKey<DrillInputs> = Symbol('gerovault.drillInputs');
 
 /** The release gate (`release/releaseGate.ts`): whether a network is open to new value. A test hands in its own. */
 export const GEROVAULT_NETWORK_GATE: InjectionKey<(network: unknown) => boolean> = Symbol('gerovault.networkGate');

@@ -13,8 +13,17 @@ import { spendContextOf, vaultBaseAddress, type VaultSpendContext } from '@/modu
 import { planSweep } from '@/modules/gerovault/closeout/sweep';
 import { splitPayout } from '@/modules/gerovault/payouts/payoutSplit';
 import { createApp } from 'vue';
-import { GEROVAULT_CAP_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
 import { outputsLeavingVault, useVaultSpendCap, vaultSpendCapBlock } from './vaultSpendCap';
+import type { DrillInputs, DrillState } from './firstSpendDrill';
+
+/** Drill inputs answering `state` for every vault: the destination's first-spend drill (GV-21). */
+const drillOf = (state: DrillState): DrillInputs & { state: ReturnType<typeof vi.fn> } => ({
+  state: vi.fn(async () => state),
+  held: async () => ({ lovelace: 0n, assets: 0 }),
+});
+/** The destination has spent once already: only the cap is left to check. */
+const DONE = drillOf({ kind: 'done', txId: 'ab'.repeat(32) });
 
 const SLOT = 70_000_000;
 const ADA = 1_000_000n;
@@ -91,7 +100,7 @@ beforeAll(async () => {
   preprod = await vaultsOn('preprod');
 });
 
-const check = (n: Network, reviews: SpendReview[], capInputs: GerovaultCapInputs) => vaultSpendCapBlock(n.from.vaultId, n.from.network, reviews, n.records, capInputs);
+const check = (n: Network, reviews: SpendReview[], capInputs: GerovaultCapInputs, drill: DrillInputs = DONE) => vaultSpendCapBlock(n.from.vaultId, n.from.network, reviews, n.records, capInputs, drill);
 
 describe('a vault Send into another vault of this wallet', () => {
   it('is refused past the destination\'s cap, and says how much more fits', async () => {
@@ -128,16 +137,35 @@ describe('a vault Send into another vault of this wallet', () => {
   it('refuses a payment to a script address when the wallet\'s vaults cannot be read', async () => {
     const reviews = await mainnet.send(addressOf(mainnet.to), 10n);
     const unreadable = async () => { throw new Error('db closed'); };
-    expect(await vaultSpendCapBlock(mainnet.from.vaultId, 'mainnet', reviews, unreadable, inputs(0n))).toEqual({ blocked: true, reason: 'STORE_UNAVAILABLE' });
+    expect(await vaultSpendCapBlock(mainnet.from.vaultId, 'mainnet', reviews, unreadable, inputs(0n), DONE)).toEqual({ blocked: true, reason: 'STORE_UNAVAILABLE' });
   });
 
-  it('is uncapped on preprod, with nothing read', async () => {
+  it('is uncapped on preprod: past the drill, no holding is read for a cap', async () => {
     const capInputs = inputs(1_000_000n);
-    const records = vi.fn(preprod.records);
     const reviews = await preprod.send(addressOf(preprod.to), 1_000n);
-    expect(await vaultSpendCapBlock(preprod.from.vaultId, 'preprod', reviews, records, capInputs)).toBeNull();
-    expect(records).not.toHaveBeenCalled();
+    expect(await vaultSpendCapBlock(preprod.from.vaultId, 'preprod', reviews, preprod.records, capInputs, DONE)).toBeNull();
     expect(capInputs.held).not.toHaveBeenCalled();
+  });
+});
+
+describe('a vault paying into another vault that is in its first-spend drill (GV-21)', () => {
+  it('is refused on every network: the drill deposit comes from an owner\'s own wallet', async () => {
+    for (const n of [preprod, mainnet]) {
+      const reviews = await n.send(addressOf(n.to), 10n);
+      expect(await check(n, reviews, inputs(0n), drillOf({ kind: 'in_force' }))).toMatchObject({ blocked: true, reason: 'DRILL_FROM_VAULT', vaultId: n.to.vaultId });
+    }
+  });
+
+  it('is refused while the destination\'s drill cannot be read', async () => {
+    const reviews = await preprod.send(addressOf(preprod.to), 10n);
+    expect(await check(preprod, reviews, inputs(0n), drillOf({ kind: 'unknown' }))).toMatchObject({ blocked: true, reason: 'DRILL_UNKNOWN', vaultId: preprod.to.vaultId });
+  });
+
+  it('asks nothing of the spending vault\'s own drill: its change, or a spend back to itself, is the drill spend', async () => {
+    const drill = drillOf({ kind: 'in_force' });
+    const reviews = await preprod.send(addressOf(preprod.from), 10n);
+    expect(await check(preprod, reviews, inputs(0n), drill)).toBeNull();
+    expect(drill.state).not.toHaveBeenCalled();
   });
 });
 
@@ -148,6 +176,8 @@ describe('a migration into the new vault of a change of owners, held by another 
     app.provide(GEROVAULT_STORE, { list: async () => [mainnet.from] } as unknown as VaultStore);
     app.provide(GEROVAULT_WALLET, () => ({ walletId: 1, network: 'mainnet' }));
     app.provide(GEROVAULT_CAP_INPUTS, inputs(0n));
+    // The new vault has spent once already, so only the cap is left to check (GV-21).
+    app.provide(GEROVAULT_DRILL_INPUTS, DONE);
     const cap = app.runWithContext(() => useVaultSpendCap());
     const reviews = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
     expect(await cap.check(mainnet.from, reviews, [mainnet.to])).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, capUsd: 1_000 });
