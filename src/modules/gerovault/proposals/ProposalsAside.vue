@@ -17,6 +17,8 @@
           <StateChip v-if="owner.status" :tone="STATUS_TONES[owner.status]" data-test="owner-status">{{ $t(STATUS_KEYS[owner.status]) }}</StateChip>
         </li>
       </ul>
+      <!-- Change owners (GV-110): a new vault and a move, since a native vault's owners can't change. -->
+      <ChangeOwnersEntry :record="record" :wallet-id="walletId" />
     </section>
 
     <section class="glass-panel proposals-aside__card" data-test="policy-card">
@@ -60,6 +62,7 @@ import { readRecoveryExport, recoveryExportStaleness } from '@/modules/gerovault
 import { nameInitial, ownLabelOf, participantName } from '@/modules/gerovault/spend/display';
 import { participantByCredential, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import StateChip from './StateChip.vue';
+import ChangeOwnersEntry from '@/modules/gerovault/changeOwners/ChangeOwnersEntry.vue';
 import { ownerStatuses, type OwnerStatus } from './proposalDisplay';
 import type { ProposalRow } from './proposalModel';
 
