@@ -78,6 +78,17 @@ describe('a Ledger wallet\'s vault key', () => {
     expect(await verifyAttestation(attestation, material.credential, subject)).toEqual({ ok: true });
   });
 
+  it('takes the index a chooser picks from the device\'s account key (the chain check of a new vault)', async () => {
+    const a = attester(device);
+    let seen: unknown;
+    const material = await openVaultKey(9, auth(), async account => { seen = account; return 4; }, deps(ledgerWallet(), a));
+    const expected = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(device.multisigAccountKey)), 4);
+    expect(seen).toEqual(multisigAccountPublicKey(device.multisigAccountKey));
+    expect(material).toMatchObject({ index: 4, payment: expected.payment, stake: expected.stake });
+    await material.attest(subject);
+    expect(a.asked).toEqual([{ index: 4, subject }]);
+  });
+
   it('refuses another Ledger\'s keys, and keys without a reachable device', async () => {
     expect(await codeOf(openVaultKey(9, auth(other), 0, deps(ledgerWallet(), attester(other))))).toBe('LEDGER_WRONG_DEVICE');
     expect(await codeOf(openVaultKey(9, auth(), 0, deps(ledgerWallet(), null)))).toBe('LEDGER_UNREACHABLE');

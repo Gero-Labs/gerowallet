@@ -7,7 +7,7 @@
  * Dependencies are passed in, so the flow runs in a test without a wallet, a database or a page.
  */
 import { computed, getCurrentInstance, getCurrentScope, onActivated, onDeactivated, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
-import { encodeVaultPublicKeys, multisigAccountPublicKey, vaultKeyHashes, type CosignerVerification, type MultisigAccountPublicKey, type VaultNetwork } from '@/shared/gerovault';
+import { chainScanProblem, encodeVaultPublicKeys, multisigAccountPublicKey, vaultKeyHashes, type CosignerVerification, type MultisigAccountPublicKey, type VaultNetwork } from '@/shared/gerovault';
 import { InviteClientError, type InviteAuth, type InviteClient, type InviteClientCode, type LinkAnswer, type SetupViewModel } from '@/modules/gerovault/invites/inviteClient';
 import { createPoller, pauseWhileHidden, type Poller } from '@/modules/gerovault/invites/poller';
 import { vaultKeysFromRaw } from '@/modules/gerovault/invites/rawKeys';
@@ -18,6 +18,7 @@ import {
   EMPTY_COSIGNER,
   IndexHeldError,
   allocateOwnIndex,
+  allocateOwnIndexOnChain,
   invitationTakesIndex,
   backupTerms,
   buildCreatedVault,
@@ -76,6 +77,13 @@ export interface CreateVaultDeps {
   readonly sameKeyWalletIds?: () => Promise<readonly number[]>;
   /** This wallet's CIP-1854 account key after its credential (`ownAccountKey.ts`). */
   readonly unlockAccountKey: (password: string) => Promise<MultisigAccountPublicKey>;
+  /**
+   * Every key hash in a registered native script on the network (`walletRegisteredKeyHashes`), so
+   * the new vault never takes an index another wallet of the same recovery phrase already used.
+   * A throw refuses the unlock: `CHAIN_UNREADABLE` when trying again may help, `CHAIN_UNSUPPORTED`
+   * when it cannot (`chainScanProblem`).
+   */
+  readonly registeredKeyHashes: (network: VaultNetwork) => Promise<ReadonlySet<string>>;
   /**
    * The vault network's chain reader (`createVaultChainReader`), to say whether the new vault's
    * address already has transactions. A display only: nothing waits on it. Absent: not checked.
@@ -144,6 +152,10 @@ export type UnlockProblem =
   | 'INVALID_HISTORY'
   | 'STORE_UNAVAILABLE'
   | 'KEY_GROUP_UNAVAILABLE'
+  /** The chain could not be checked for vaults that already use this wallet's keys. */
+  | 'CHAIN_UNREADABLE'
+  /** The chain cannot be checked on this network until Gero changes (`chainScanProblem`). */
+  | 'CHAIN_UNSUPPORTED'
   | 'NETWORK'
   | 'EXPIRED';
 
@@ -167,6 +179,8 @@ function unlockProblemOf(code: InviteClientCode): UnlockProblem {
     case 'TOO_MANY_PENDING':
     case 'INDEX_SPACE_EXHAUSTED':
     case 'INVALID_HISTORY':
+    case 'CHAIN_UNREADABLE':
+    case 'CHAIN_UNSUPPORTED':
     case 'EXPIRED':
       return code;
     case 'NETWORK':
@@ -522,16 +536,35 @@ export function useCreateVault(deps: CreateVaultDeps) {
         unlockProblem.value = 'INVALID_HISTORY';
         return;
       }
-      const allocation = allocateOwnIndex(records, holds);
-      if (allocation.ok === false) {
-        unlockProblem.value = allocation.code;
+      // What this device holds alone can already refuse (too many open setups): said before the
+      // credential is asked for and before the chain is read.
+      const local = allocateOwnIndex(records, holds);
+      if (local.ok === false) {
+        unlockProblem.value = local.code;
         return;
       }
+      // Registered vaults that already use this wallet's keys, from another wallet of the same
+      // recovery phrase. Without that answer no index is chosen. Read while the credential is
+      // checked, so a wrong password is said at once; an unused scan still keeps its progress.
+      const scan = deps.registeredKeyHashes(deps.network);
+      scan.catch(() => undefined);
       let account: MultisigAccountPublicKey;
       try {
         account = await deps.unlockAccountKey(password);
       } catch (error) {
         unlockProblem.value = error instanceof OwnAccountKeyError || error instanceof LedgerVaultError ? error.code : 'not-supported';
+        return;
+      }
+      let registered: ReadonlySet<string>;
+      try {
+        registered = await scan;
+      } catch (error) {
+        unlockProblem.value = chainScanProblem(error);
+        return;
+      }
+      const allocation = await allocateOwnIndexOnChain(account, registered, records, holds);
+      if (allocation.ok === false) {
+        unlockProblem.value = allocation.code;
         return;
       }
       own.value = await ownVaultKeys(account, allocation);
