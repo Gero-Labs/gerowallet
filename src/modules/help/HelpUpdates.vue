@@ -72,6 +72,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { helpLocale, type HelpSource, type HelpUpdate } from '@/api/help.api';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -122,7 +123,7 @@ function select(value: 'all' | UpdatePillSource): void {
   void router.push({ path: '/help/updates', query: { ...route.query, source: value, chain: props.chain } }).catch(() => {});
 }
 function sourceLabel(value: string): string { return t('help.updateSource.' + value); }
-function date(value?: string | null): string { return formatHelpDate(value, helpLocale(i18n.locale)) || t('help.dateUnknown'); }
+function date(value?: string | null): string { return formatHelpDate(value, localeTag(i18n.locale)) || t('help.dateUnknown'); }
 function caption(item: HelpUpdate): string {
   const stale = known.value[item.source]?.status === 'stale' && item.kind !== 'social';
   return [sourceLabel(item.source), date(item.publishedAt), ...(stale ? [t('help.sourceState.stale')] : [])].join(' · ');

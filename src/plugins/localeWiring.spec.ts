@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import TimeAgo from 'javascript-time-ago';
 import { helpLocale } from '@/api/help.api';
+import { formatHelpDate, helpReadsInEnglish } from '@/modules/help/helpFormat';
 import { LOCALES as ANNOUNCEMENT_LOCALES } from '@/services/announcements/announcementRules';
 import { toBcp47 } from '@/services/notify/notifyRegistration';
 import { getLocaleCode, loadLanguage } from './i18n';
@@ -58,10 +59,11 @@ describe('the locale table', () => {
     }
   });
 
-  it('has Japanese wired under the key jp, and not offered yet', () => {
+  it('has Japanese under the key jp, and offers it to a Japanese browser', () => {
     expect(LOCALE_TAGS['jp']).toEqual({ tag: 'ja-JP', language: 'ja' });
-    expect(READY_LANGUAGES).not.toContain('jp');
-    expect(readyLanguageFor('ja')).toBe('us');
+    expect(READY_LANGUAGES).toContain('jp');
+    expect(readyLanguageFor('ja')).toBe('jp');
+    expect(readyLanguageFor('ja-JP')).toBe('jp');
   });
 });
 
@@ -165,12 +167,29 @@ describe('every ready language', () => {
     for (const key of READY_LANGUAGES) expect(wired, key).toContain(key);
   });
 
+  // Languages the help backend has no content in yet. It answers a locale name it does not
+  // know with 400 (`/api/help/home?locale=ja-JP`, checked 2026-12-06), so such a language must
+  // go on asking for English, and the reader says the article is in English. Take a key off
+  // this list in the change that gives `helpLocale` its name for it.
+  const HELP_STILL_IN_ENGLISH: readonly string[] = ['jp'];
+
   for (const key of READY_LANGUAGES) {
     // The backend's own names (its Spanish is 'es-ES'), so only the language is compared.
-    it(`${key}: the help centre asks the backend for it (helpLocale in help.api.ts)`, () => {
-      expect(helpLocale(key).split('-')[0]).toBe(localeLanguage(key));
+    it(`${key}: the help centre asks the backend for it, or says it reads in English (help.api.ts)`, () => {
+      if (HELP_STILL_IN_ENGLISH.includes(key)) {
+        expect(helpLocale(key)).toBe('en-US');
+        expect(helpReadsInEnglish(key)).toBe(true);
+      } else {
+        expect(helpLocale(key).split('-')[0]).toBe(localeLanguage(key));
+        expect(helpReadsInEnglish(key)).toBe(false);
+      }
     });
   }
+
+  it('formats help dates in the wallet\'s language, whatever the backend is asked for', () => {
+    expect(formatHelpDate('2026-12-05T00:00:00Z', localeTag('jp'))).toBe('2026年12月5日');
+    expect(formatHelpDate('2026-12-05T00:00:00Z', localeTag('us'))).toBe('Dec 5, 2026');
+  });
 
   for (const key of READY_LANGUAGES.filter((l) => l !== 'us')) {
     it(`${key}: is compiled (scripts/i18n-compiler.mjs)`, () => {

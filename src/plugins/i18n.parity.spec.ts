@@ -89,8 +89,8 @@ describe('i18n parity', () => {
 
     it('says the listing does not hold exactly one NFT, which is true for no NFT at all as well as for extras', () => {
       const text = dict['signTx.listingHoldsMore']!;
-      expect(text).not.toMatch(/more than the one NFT|mehr als das eine NFT|más que el único NFT/i);
-      expect(text).toMatch(/exactly one NFT|genau ein NFT|exactamente un NFT/i);
+      expect(text).not.toMatch(/more than the one NFT|mehr als das eine NFT|más que el único NFT|1つより多|複数のNFT/i);
+      expect(text).toMatch(/exactly one NFT|genau ein NFT|exactamente un NFT|ちょうど1つ/i);
     });
 
     it('never names the marketplace anywhere in the market copy', () => {
@@ -152,7 +152,8 @@ describe('readyLanguageFor', () => {
     ['es', 'es'], ['es-419', 'es'], ['es-MX', 'es'], ['es_AR', 'es'],
     ['de', 'de'], ['de-AT', 'de'],
     ['en', 'us'], ['en-GB', 'us'], ['EN-us', 'us'],
-    ['pt-BR', 'us'], ['ja', 'us'], ['', 'us'], [undefined, 'us'], [null, 'us'],
+    ['ja', 'jp'], ['ja-JP', 'jp'], ['JA_jp', 'jp'],
+    ['pt-BR', 'us'], ['ko', 'us'], ['', 'us'], [undefined, 'us'], [null, 'us'],
     ['constructor', 'us'], ['toString', 'us'], ['__proto__', 'us'],
   ])('%s -> %s', (tag, expected) => {
     expect(readyLanguageFor(tag)).toBe(expected);
