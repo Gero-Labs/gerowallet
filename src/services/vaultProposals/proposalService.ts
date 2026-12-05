@@ -76,6 +76,19 @@ import type { InviteKv } from '@/services/vaultInvites/inviteRecords';
 import { ProposalApiError, type ProposalApi, type RoomItem } from './proposalApi';
 import { bundleExpiresAt, readProposalBundle, readProposalWitness } from './proposalChecks';
 import { createProposalRecords, type HeldFrame, type PendingEvent, type StoredProposal, type StoredRoom } from './proposalRecords';
+import { createAddressBookRecords } from './addressBookRecords';
+import {
+  MAX_ADDRESS_BOOK_ENTRIES,
+  MAX_FUTURE_SKEW_MS,
+  addressBookEntryOf,
+  canonicalAddressBookAddress,
+  decodeAddressBookOp,
+  isAddressBookAnnouncement,
+  mergeAddressBook,
+  newAddressBookOp,
+  shownAddressBook,
+} from '@/shared/gerovault/addressBook';
+import { GeroVaultError } from '@/shared/gerovault/errors';
 import { createReminderRecords, reminderDue, type ReminderKind } from './proposalReminders';
 
 /**
@@ -236,6 +249,17 @@ export interface ProposalListing {
   readonly proposals: readonly ProposalView[];
 }
 
+/** A vault's shared address book as a page sees it (GV-33): labels the owners gave addresses, never a rule. */
+export interface AddressBookView {
+  /** The vault has a room here: its book is shared with the other owners' devices. */
+  readonly available: boolean;
+  readonly reason?: RoomUnavailable;
+  /** This device can add, rename and remove entries for the open wallet's owner. */
+  readonly canEdit: boolean;
+  /** By label. Each label is a claim of the owner who wrote it: show it only through `displayLabel`. */
+  readonly entries: readonly { readonly address: string; readonly label: string; readonly author: string; readonly at: number }[];
+}
+
 /** What removing a vault from a wallet did (`ProposalService.leave`, GV-90). */
 export interface LeaveResult {
   /** This owner's open proposals cancelled for every owner. */
@@ -246,8 +270,13 @@ export interface LeaveResult {
 
 /** What a `vault_proposal` push pointed at, once the room was pulled and opened. */
 export interface ProposalPushLookup {
-  /** `drepKey`: a co-owner shared their DRep key (no proposal: `proposalId` is empty). */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
+  /**
+   * `drepKey`: a co-owner shared their DRep key; `addressBook`: a co-owner changed the vault's
+   * address book (GV-33), or shared it again. Neither names a proposal: `proposalId` is empty.
+   */
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook';
+  /** `addressBook` only: the pull changed nothing a person would notice (an entry shared again): a silent line, no row. */
+  readonly quiet?: boolean;
   /** This owner switched this kind of event off for this vault (GV-35): shown quietly, as a generic line. */
   readonly muted?: boolean;
   readonly vaultId: string;
@@ -311,6 +340,12 @@ export interface ProposalService {
    * here has nothing to cancel.
    */
   leave(input: { walletId?: unknown; vaultId?: unknown }): Promise<LeaveResult>;
+  /** The vault's shared address book (GV-33); `sync` reads the room first (a failure is not thrown). */
+  addressBook(input: { walletId?: unknown; vaultId?: unknown; sync?: unknown }): Promise<AddressBookView>;
+  /** Adds or renames an entry, for every owner: posted to the room first, kept here once taken. */
+  setAddressBookEntry(input: { walletId?: unknown; vaultId?: unknown; address?: unknown; label?: unknown }): Promise<AddressBookView>;
+  /** Removes an entry for every owner (whoever added it). */
+  removeAddressBookEntry(input: { walletId?: unknown; vaultId?: unknown; address?: unknown }): Promise<AddressBookView>;
   /** Joins and pulls every room of this device, leaves the rooms of vaults it no longer holds. Never throws. */
   syncAll(): Promise<void>;
   /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
@@ -383,6 +418,11 @@ export const MAX_PROPOSAL_NONCES = 1 + 96 + 64 + 64 + 8 + 8;
 export const MAX_PAGES_PER_PULL = 50;
 /** Un-notified events kept per room, and how old one may be when a push takes it. */
 const MAX_PENDING_EVENTS = 20;
+/** How often this device shares its owner's address book entries again (gero-sync keeps items 30 days), and how many at a time. */
+export const ADDRESS_BOOK_RESHARE_MS = 14 * DAY_MS;
+const MAX_RESHARE_PER_SYNC = 16;
+/** Address book operations held per vault until this device's clock reaches their date. */
+const MAX_HELD_AHEAD = 64;
 const PENDING_EVENT_TTL_MS = 30 * 60_000;
 
 const isWalletId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -400,6 +440,7 @@ function apiCode(error: unknown): string {
 
 export function createProposalService(deps: ProposalServiceDeps): ProposalService {
   const records = createProposalRecords(deps.kv);
+  const books = createAddressBookRecords(deps.kv);
   const reminderRecords = createReminderRecords(deps.kv);
   const log = deps.log ?? (() => undefined);
   const now = deps.now;
@@ -716,6 +757,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const sender = await checkSender(frame, t.ctx);
     const credential = sender.credential as string;
     if (!t.context.owners.includes(credential)) return { code: 'NOT_BOUND', detail: 'announce_not_owner' };
+    if (isAddressBookAnnouncement(frame.body.announcement)) return addressBookTaken(t, credential, frame.body.announcement);
     const hex = bytesToHex(frame.body.announcement);
     let drepKey: string;
     try {
@@ -736,6 +778,62 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
     if (credential !== t.binding.credential) events.push({ proposalId: bytesToHex(frame.proposalId), type: 'announce', credential });
     return { code: 'ok' };
+  }
+
+  /**
+   * An address book operation of an owner (GV-33): taken only from a device of that same owner, for
+   * this vault, and not dated ahead of this device's clock; kept when it wins for its address.
+   */
+  async function addressBookTaken(t: Target, credential: string, bytes: Uint8Array): Promise<Outcome> {
+    let op;
+    try {
+      op = decodeAddressBookOp(bytes);
+    } catch {
+      return { code: 'BAD_FRAME', detail: 'address_book' };
+    }
+    if (op.author !== credential) return { code: 'NOT_BOUND', detail: 'announce_other_owner' };
+    if (op.vaultId !== t.room.vaultId) return { code: 'WRONG_VAULT', detail: 'address_book' };
+    if (op.network !== t.record.network) return { code: 'WRONG_NETWORK', detail: 'address_book' };
+    const book = await books.book(t.room.vaultId);
+    const own = credential === t.binding.credential;
+    // Another owner's device: a push tells what it did (a change, or only an entry shared again).
+    const notice = own ? book.notice : { credential, changed: book.notice?.changed === true, at: now() };
+    // Dated ahead of this clock: held, and taken once the clock reaches it (`takeAhead`), so a
+    // device whose clock runs fast neither wins every later change nor loses its entry for good.
+    if (op.at > now() + MAX_FUTURE_SKEW_MS) {
+      const hex = bytesToHex(bytes);
+      const ahead = book.ahead?.includes(hex) ? book.ahead : [...(book.ahead ?? []), hex].slice(-MAX_HELD_AHEAD);
+      await books.setBook({ ...book, ahead, ...(notice ? { notice } : {}) });
+      return { code: 'held', detail: 'address_book_ahead' };
+    }
+    const entry = addressBookEntryOf(op, bytes);
+    const merged = mergeAddressBook(book.entries, entry);
+    if (merged.full) return { code: 'dropped', detail: 'address_book_full' };
+    await books.setBook({
+      ...book,
+      entries: merged.book,
+      // This owner's own entry, from another of its devices: just posted, so not posted again now.
+      ...(own && merged.changed ? { shared: { ...book.shared, [entry.digest]: now() } } : {}),
+      ...(notice ? { notice: own ? notice : { ...notice, changed: notice.changed || merged.changed } } : {}),
+    });
+    return { code: 'ok' };
+  }
+
+  /** Takes the held operations whose date this device's clock has reached. */
+  async function takeAhead(vaultId: string): Promise<void> {
+    const book = await books.book(vaultId);
+    if (!book.ahead?.length) return;
+    let entries = book.entries;
+    const ahead: string[] = [];
+    for (const hex of book.ahead) {
+      const bytes = hexToBytes(hex);
+      let op;
+      try { op = bytes ? decodeAddressBookOp(bytes) : undefined; } catch { op = undefined; }
+      if (!bytes || !op) continue;
+      if (op.at > now() + MAX_FUTURE_SKEW_MS) { ahead.push(hex); continue; }
+      entries = mergeAddressBook(entries, addressBookEntryOf(op, bytes)).book;
+    }
+    await books.setBook({ ...book, entries, ahead });
   }
 
   async function applyItem(t: Target, item: RoomItem, events: RoomEvent[]): Promise<Outcome> {
@@ -1203,11 +1301,93 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const announcement = t.record.drep?.announcements?.[t.context.self.credential];
     const bytes = typeof announcement === 'string' ? hexToBytes(announcement) : undefined;
     if (!bytes) return fail('NOT_READY');
+    await postAnnouncement(t, bytes);
+    return { posted: true };
+  }
+
+  /** Posts an announcement of this device's owner to the vault's room (PROTOCOL 4.7): each under a fresh id. */
+  async function postAnnouncement(t: Target, bytes: Uint8Array): Promise<void> {
     await join(t);
     const frame = signed(t, announceFrameOf(originOf(t, bytesToHex(deps.random(PROPOSAL_ID_BYTES))), bytes, deps.random));
     const sealed = sealEnvelope(encodeFrame(frame), t.envelopeKey, t.room.roomId, deps.random(SEAL_NONCE_BYTES));
     await deps.api.post(t.room.roomId, { proposalId: bytesToHex(frame.proposalId), kind: 'announce', frame: toBase64Url(sealed) });
-    return { posted: true };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The shared address book (GV-33)
+
+  async function bookView(walletId: number, vaultId: string, found: Resolved): Promise<AddressBookView> {
+    // A wallet that does not hold the vault (or holds it as a candidate) is not shown its counterparties.
+    if (found.ok === false && (found.reason === 'no_vault' || found.reason === 'not_accepted')) return { available: false, reason: found.reason, canEdit: false, entries: [] };
+    await takeAhead(vaultId);
+    const book = await books.book(vaultId);
+    const entries = shownAddressBook(book.entries).map(e => ({ address: e.address, label: e.label, author: e.author, at: e.at }));
+    if (found.ok === false) return { available: false, reason: found.reason, canEdit: false, entries };
+    return { available: true, canEdit: found.target.canPost, entries };
+  }
+
+  async function addressBook(input: { walletId?: unknown; vaultId?: unknown; sync?: unknown }): Promise<AddressBookView> {
+    const { walletId, vaultId } = ids(input);
+    const found = await resolve(walletId, vaultId);
+    if (found.ok && input.sync === true) await pull(found.target).catch(error => { log(`address book pull: ${apiCode(error)}`); });
+    return bookView(walletId, vaultId, found);
+  }
+
+  /** Makes, posts and keeps this owner's operation for `address` (a label, or none to remove it). */
+  async function writeAddressBook(input: { walletId?: unknown; vaultId?: unknown; address?: unknown; label?: unknown }, remove: boolean): Promise<AddressBookView> {
+    const t = await need(input);
+    if (!t.canPost) return fail('NOT_OWN_DEVICE');
+    const address = canonicalAddressBookAddress(input.address, t.record.network);
+    if (!address) return fail('INVALID_INPUT', { field: 'address' });
+    if (!remove && typeof input.label !== 'string') return fail('INVALID_INPUT', { field: 'label' });
+    await takeAhead(t.room.vaultId);
+    const book = await books.book(t.room.vaultId);
+    const held = book.entries.find(e => e.address === address);
+    if (!remove && held?.label === undefined && shownAddressBook(book.entries).length >= MAX_ADDRESS_BOOK_ENTRIES) return fail('INVALID_INPUT', { field: 'full' });
+    let made: ReturnType<typeof newAddressBookOp>;
+    try {
+      made = newAddressBookOp({
+        network: t.record.network,
+        vaultId: t.room.vaultId,
+        author: t.binding.credential as string,
+        address,
+        ...(remove ? {} : { label: input.label }),
+        // Later than what it replaces, whatever this device's clock says.
+        at: Math.max(now(), (held?.at ?? 0) + 1),
+      });
+    } catch (error) {
+      return fail('INVALID_INPUT', { field: error instanceof GeroVaultError ? 'label' : 'address' });
+    }
+    await postAnnouncement(t, made.bytes);
+    const entry = addressBookEntryOf(made.op, made.bytes);
+    const merged = mergeAddressBook(book.entries, entry);
+    await books.setBook({ ...book, entries: merged.book, shared: { ...book.shared, [entry.digest]: now() } });
+    return bookView(t.walletId, t.room.vaultId, { ok: true, target: t });
+  }
+
+  /**
+   * Shares this owner's entries again before gero-sync forgets them (items go 30 days after their
+   * last one, PROTOCOL 5.7), so a device that joins later still gets the book: each operation of
+   * this device's owner that still wins for its address, every `ADDRESS_BOOK_RESHARE_MS`, a few at
+   * a time. The same bytes, so every device keeps the entry exactly as it was.
+   */
+  async function reshare(t: Target): Promise<void> {
+    const book = await books.book(t.room.vaultId);
+    const me = t.binding.credential as string;
+    const shared: Record<string, number> = {};
+    for (const e of book.entries) if (book.shared?.[e.digest] !== undefined) shared[e.digest] = book.shared[e.digest];
+    const due = book.entries.filter(e => e.author === me && now() - (shared[e.digest] ?? 0) >= ADDRESS_BOOK_RESHARE_MS).slice(0, MAX_RESHARE_PER_SYNC);
+    if (due.length === 0 && Object.keys(shared).length === Object.keys(book.shared ?? {}).length) return;
+    try {
+      for (const e of due) {
+        const bytes = hexToBytes(e.op);
+        if (!bytes) continue;
+        await postAnnouncement(t, bytes);
+        shared[e.digest] = now();
+      }
+    } finally {
+      await books.setBook({ ...book, shared });
+    }
   }
 
   async function markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
@@ -1261,6 +1441,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   async function forget(vaultId: string): Promise<boolean> {
     const room = await records.room(vaultId);
     for (const p of await records.proposals(vaultId)) await records.removeProposal(p.vaultId, p.proposalId);
+    await books.removeBook(vaultId);
     if (!room) return true;
     if (room.joinedAt !== undefined) {
       try {
@@ -1325,6 +1506,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           const owes = (await records.proposals(t.room.vaultId)).some(p => p.outbox.length > 0);
           if (owes || !listed || listed.lastSeq > t.room.cursor) await pull(t);
           await prune(t.room.vaultId);
+          await takeAhead(t.room.vaultId);
+          // Never in the way of the other rooms: a rate limit here waits for the next sync.
+          await reshare(t).catch(error => { log(`address book reshare: ${apiCode(error)}`); });
         } catch (error) {
           const code = apiCode(error);
           log(`vault room sync: ${code}`);
@@ -1471,6 +1655,24 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       }
       // Only frames of other devices make events: this device's own come back as repeats.
       const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
+      // An address book change pulled with it (GV-33): told when nothing else is, taken either way.
+      const book = await books.book(t.room.vaultId);
+      const notice = book.notice && now() - book.notice.at <= PENDING_EVENT_TTL_MS ? book.notice : undefined;
+      if (book.notice) {
+        const { notice: _notice, ...rest } = book;
+        await books.setBook(rest);
+      }
+      if (!event && notice) {
+        return {
+          kind: 'addressBook',
+          ...(notice.changed ? {} : { quiet: true }),
+          vaultId: t.room.vaultId,
+          proposalId: '',
+          vault: t.record.name ?? '',
+          who: t.context.participants.find(x => x.credential === notice.credential)?.label ?? '',
+          needsMe: false,
+        };
+      }
       if (!event) return null;
       if (event.type === 'announce') {
         // A co-owner's DRep key: this owner is asked for theirs until it is in.
@@ -1529,6 +1731,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     markSubmitted: input => serial(() => markSubmitted(input)),
     announceDRepKey: input => serial(() => announceDRepKey(input)),
     leave: input => serial(() => leave(input)),
+    addressBook: input => serial(() => addressBook(input)),
+    setAddressBookEntry: input => serial(() => writeAddressBook(input, false)),
+    removeAddressBookEntry: input => serial(() => writeAddressBook(input, true)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
     inboxNeedsMe: (vaultId, proposalId, governance) => serial(() => inboxNeedsMe(vaultId, proposalId, governance)),

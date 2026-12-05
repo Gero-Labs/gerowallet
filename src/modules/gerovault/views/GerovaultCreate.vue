@@ -25,6 +25,11 @@
           <GNote v-if="flow.renewalOf.value && !flow.saved.value" icon="mdi-calendar-refresh" role="status" data-test="create-renewal">
             {{ $t('gerovault.create.renew.lead', { name: renewName }) }}
           </GNote>
+          <!-- A change of owners (GV-110): the old vault's people as changed, every one with a new key. -->
+          <GNote v-if="flow.successorOf.value && !flow.saved.value" icon="mdi-account-switch-outline" role="status" data-test="create-successor">
+            {{ $t('gerovault.changeOwners.create.lead', { name: successorName }) }}
+            <template v-if="successorNotes.length"><br>{{ successorNotes.join(' ') }}</template>
+          </GNote>
           <TemplateStep v-if="flow.step.value === 'template'" :flow="flow" />
           <template v-else-if="flow.step.value === 'cosigners'">
             <OwnKeysCard :flow="flow" :key-source="keySource" :details="detailsVisible" @cancel-pending="cancelPending($event)" />
@@ -69,6 +74,13 @@
             </GNote>
           </template>
           <VerifyStep v-else :flow="flow" :details="detailsVisible" />
+          <section v-if="flow.successorOf.value && flow.saved.value" class="glass-panel gerovault-create__renewed" data-test="create-successor-move">
+            <p class="t-body-sm">{{ $t('gerovault.changeOwners.create.saved', { name: successorName }) }}</p>
+            <GButton v-if="successorFromOther" tier="primary" compact :loading="switching" data-test="create-successor-switch" @click="switchAndMove()">
+              {{ $t('gerovault.changeOwners.create.switchAndMove', { wallet: fromWalletName }) }}
+            </GButton>
+            <GButton v-else tier="primary" compact :to="successorMoveTo" data-test="create-successor-move-button">{{ $t('gerovault.create.renew.move', { name: successorName }) }}</GButton>
+          </section>
           <section v-if="flow.renewalOf.value && flow.saved.value" class="glass-panel gerovault-create__renewed" data-test="create-renewal-move">
             <p class="t-body-sm">{{ $t('gerovault.create.renew.saved', { name: renewName }) }}</p>
             <GButton tier="primary" compact :to="renewMoveTo" data-test="create-renewal-move-button">{{ $t('gerovault.create.renew.move', { name: renewName }) }}</GButton>
@@ -142,9 +154,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useFillScroller } from '@/shared/composables/useFillScroller';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -153,8 +165,13 @@ import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { getAllWallets } from '@/db/gero-db';
 import { vaultStore } from '@/db/vaultStore';
 import { walletStore } from '@/stores/walletStore';
+import { geroStore } from '@/stores/geroStore';
 import { GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_TAB_ROUTES, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { renewalFrom } from '@/modules/gerovault/backup/backupCountdown';
+import { decodeOwnerChange, successorTerms } from '@/modules/gerovault/changeOwners/changeOwnersModel';
+import { successorQuery } from '@/modules/gerovault/create/createEntry';
+import { findChangeBySetup, switchToWallet } from '@/modules/gerovault/changeOwners/ownerChangeLinks';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
 import BackupStep from '@/modules/gerovault/create/BackupStep.vue';
 import CosignerCard from '@/modules/gerovault/create/CosignerCard.vue';
 import CreateSteps from '@/modules/gerovault/create/CreateSteps.vue';
@@ -180,7 +197,7 @@ import { inviteProblemMessage } from '@/modules/gerovault/invites/messages';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
 import { displayLabel } from '@/shared/gerovault';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import type { Contact } from '@/models/types';
+import type { Contact, Wallet } from '@/models/types';
 import '@/modules/gerovault/create/createCard.css';
 
 defineOptions({ name: 'GerovaultCreate' });
@@ -248,6 +265,123 @@ if (flow && renewId && eligibility.ok && !resumeSetupId) {
     flow.prefillRenewal(terms, t('gerovault.create.renew.name', { name: terms.name ?? t('gerovault.vault.title') }).slice(0, 64));
   }).catch(() => undefined);
 }
+// "Change owners" (GV-110): the vault this page builds a successor for, read from the wallet that
+// holds it (this one, or the wallet whose key this one takes). The change must be the one that wallet
+// stored on the old vault for this wallet to create: a link alone starts nothing. "Continue setup"
+// names the setup only, so a resumed setup is matched to the change that stored its id.
+const successorId = typeof route.query['successor'] === 'string' && /^[0-9a-f]{64}$/.test(route.query['successor']) ? route.query['successor'] : undefined;
+const fromWalletId = typeof route.query['from'] === 'string' && /^[1-9]\d{0,15}$/.test(route.query['from']) ? Number(route.query['from']) : undefined;
+const successorChange = typeof route.query['change'] === 'string' ? route.query['change'] : undefined;
+const successorKey = successorQuery(route.query);
+/** The wallet that holds the old vault, once the change is found. */
+const oldWalletId = ref<number | undefined>(undefined);
+const successorFromOther = computed(() => !!flow?.successorOf.value && oldWalletId.value !== undefined && eligibility.ok && oldWalletId.value !== eligibility.walletId);
+const oldRecord = shallowRef<VaultRecord | null>(null);
+
+/** Takes the old vault's change for this page, or nothing when it is not one this wallet may carry out. */
+function takeChange(record: VaultRecord | undefined, holder: number): void {
+  if (!flow || !eligibility.ok || !record || record.status !== 'accepted' || record.network !== eligibility.network || record.closeOut) return;
+  const change = record.ownerChange;
+  if (!change || change.walletId !== eligibility.walletId || change.successorVaultId) return;
+  const plan = decodeOwnerChange(change.change, record);
+  const terms = plan ? successorTerms(record, plan) : undefined;
+  // This wallet keeps its key and holds the old vault, or takes the key of the wallet that does.
+  if (!terms || terms.replacesSelf !== (holder !== eligibility.walletId)) return;
+  oldRecord.value = record;
+  oldWalletId.value = holder;
+  // A resumed setup holds the terms itself: this only links the two, and only its own setup.
+  if (resumeSetupId) {
+    if (change.setupId === resumeSetupId) flow.markSuccessor(terms);
+    return;
+  }
+  flow.prefillSuccessor(terms, t('gerovault.changeOwners.create.name', { name: terms.fromName ?? t('gerovault.vault.title') }).slice(0, 64));
+}
+if (flow && eligibility.ok && !renewId) {
+  const creator = eligibility.walletId;
+  if (successorId) {
+    const holder = fromWalletId ?? creator;
+    void vaultStore.get(holder, successorId)
+      .then(record => (record?.ownerChange?.change === successorChange ? takeChange(record, holder) : undefined))
+      .catch(() => undefined);
+  } else if (resumeSetupId) {
+    // This wallet first (the usual case), then every other wallet of the device ("Replace my key").
+    void getAllWallets()
+      .catch(() => ({}))
+      .then(wallets => findChangeBySetup(vaultStore, [...new Set([creator, ...Object.values(wallets as Record<number, Wallet>).map(w => w.id)])], resumeSetupId, creator))
+      .then(found => (found ? takeChange(found.record, found.walletId) : undefined))
+      .catch(() => undefined);
+  }
+}
+const successorName = computed(() => {
+  const name = flow?.successorOf.value?.name;
+  return name ? displayLabel(name) : t('gerovault.vault.title');
+});
+/** Who is replaced or added, in one line each kind. */
+const successorNotes = computed(() => {
+  const of = flow?.successorOf.value;
+  if (!of) return [];
+  const replaced = of.cosigners.filter(c => c.from === 'replaced').map(c => (c.label ? displayLabel(c.label) : t('gerovault.changeOwners.unnamed')));
+  const added = of.cosigners.filter(c => c.from === 'added').length;
+  return [
+    ...(of.replacesSelf ? [t('gerovault.changeOwners.create.selfReplaced')] : []),
+    ...(replaced.length ? [t('gerovault.changeOwners.create.replaced', { names: replaced.join(', ') })] : []),
+    ...(added ? [t('gerovault.changeOwners.create.added', { n: added })] : []),
+  ];
+});
+const fromWalletName = computed(() => {
+  const wallet = oldWalletId.value === undefined ? undefined : geroStore.wallets[oldWalletId.value];
+  return wallet ? displayLabel(wallet.name) : t('gerovault.changeOwners.otherWallet');
+});
+const successorMoveTo = computed(() => ({
+  name: GEROVAULT_TAB_ROUTES.settings,
+  params: { vaultId: flow?.successorOf.value?.vaultId ?? '' },
+  query: { migrate: '1', ...(flow?.saved.value ? { to: flow.saved.value.vaultId } : {}) },
+}));
+
+/** Writes where the change stands on the old vault's record, in the wallet that holds it. Never throws. */
+async function noteOnOldVault(patch: { setupId?: string; successorVaultId?: string }): Promise<void> {
+  const old = oldRecord.value;
+  const holder = oldWalletId.value;
+  if (!old?.ownerChange || holder === undefined) return;
+  try {
+    const current = await vaultStore.get(holder, old.vaultId);
+    const change = current?.ownerChange;
+    // Only the change this page builds: one left or replaced meanwhile is not written over.
+    if (!current || !change || change.change !== old.ownerChange.change || change.startedAt !== old.ownerChange.startedAt) return;
+    oldRecord.value = await vaultStore.update(holder, old.vaultId, { ownerChange: { ...change, ...patch } });
+  } catch {
+    // Not written: the old vault's status reads the setup again, and a completed setup names its vault.
+  }
+}
+if (flow) {
+  watch(() => flow.setup.value?.setupId, setupId => {
+    if (setupId && flow.successorOf.value && oldRecord.value?.ownerChange?.setupId !== setupId) void noteOnOldVault({ setupId });
+  });
+  watch(flow.saved, async saved => {
+    if (!saved || !flow.successorOf.value || !eligibility.ok) return;
+    await noteOnOldVault({ successorVaultId: saved.vaultId });
+    // The look carries over on this device (it is device-local, like the name).
+    const look = oldRecord.value?.look;
+    if (look && !saved.look) await vaultStore.update(eligibility.walletId, saved.vaultId, { look }).catch(() => undefined);
+  });
+}
+
+/** "Replace my key": the move is proposed from the wallet that holds the old vault, so this switches to it. */
+const router = useRouter();
+const switching = ref(false);
+async function switchAndMove(): Promise<void> {
+  const wallet = oldWalletId.value === undefined ? undefined : geroStore.wallets[oldWalletId.value];
+  if (!wallet || switching.value) return;
+  switching.value = true;
+  try {
+    if (await switchToWallet(wallet)) await router.push(successorMoveTo.value).catch(() => undefined);
+  } catch {
+    // Still on this wallet: the button stays.
+  } finally {
+    switching.value = false;
+  }
+}
+
 const renewName = computed(() => {
   const name = flow?.renewalOf.value?.name;
   return name ? displayLabel(name) : t('gerovault.vault.title');
@@ -284,6 +418,7 @@ watch(
   () => ({
     setupId: setupStarted.value ? flow?.setup.value?.setupId : resumeSetupId,
     saved: !!flow?.saved.value,
+    ...(successorKey ? { successor: successorKey } : {}),
   }),
   state => emit('entry', state),
   { immediate: true },
