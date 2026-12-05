@@ -28,7 +28,7 @@ import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
-import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
+import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
 import { ACK_PREFIX, VAULT_DEVICE_KEY, createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
 import { stakeAddressOf } from '@/modules/gerovault/invites/blockedDisplay';
 import { setupManifest } from './bindingFlow';
@@ -51,9 +51,12 @@ const YUVAL = 642203;
 const ACCOUNT_OF: Record<number, number> = { [ADAM]: 0, [DANA]: 1, [YUVAL]: 2 };
 const NAMES: Record<number, string> = { [ADAM]: 'Adam', [DANA]: 'Dana', [YUVAL]: 'Yuval' };
 
-async function material(walletId: number, index: number): Promise<VaultKeyMaterial> {
+async function material(walletId: number, chooseOrIndex: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
   const account = accounts[ACCOUNT_OF[walletId]];
-  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(account.toPublic().hex())), index);
+  const accountKey = multisigAccountPublicKey(account.toPublic().hex());
+  // The service hands over a chooser for a new index, as the worker's `openVaultKey` takes it.
+  const index = typeof chooseOrIndex === 'function' ? await chooseOrIndex(accountKey) : chooseOrIndex;
+  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(accountKey), index);
   const credential = (await vaultKeyHashes(keys)).payment;
   const signer = account.derive([0, index]).toRawKey();
   let wiped = false;
@@ -114,6 +117,7 @@ function device(walletId: number, more: readonly number[] = []): Device {
     },
     vaultIndexes: id => vaultStore.indexes(id),
     keyGroup: async () => [],
+    registeredKeyHashes: async () => new Set<string>(),
     vaults: vaultStore,
     resolveHandle: async () => null,
     random: n => fixed(`${name} random ${++seed}`, n),
@@ -205,6 +209,35 @@ describe('the vault device key (D1)', () => {
     // No page view carries the secret.
     expect(JSON.stringify(after)).not.toContain(key.secret);
     expect(JSON.stringify((await dana.service.refreshInvites()).invites)).not.toContain(key.secret);
+  });
+});
+
+describe('an invitation from a co-owner of a vault held here (GV-110)', () => {
+  it('names that vault as the one it may succeed, decided on the device; anyone else sees an ordinary invitation', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const yuval = device(YUVAL);
+    const first = await start(adam, 2);
+    await joinByName(adam, dana, first.setupId, 0);
+    const done = await adam.service.refreshSetup({ setupId: first.setupId });
+    await dana.service.refreshInvites();
+    const oldVault = await saveInitiatorVault(adam, first);
+    expect((await vaultStore.get(DANA, oldVault))?.status).toBe('accepted');
+    expect(done.relay?.vaultId).toBe(oldVault);
+
+    // Adam's device invites Dana and Yuval to a new vault ("Change owners": one owner added).
+    const next = (await adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Ops petty cash, new owners', owners: 3, threshold: 2 })).setup;
+    await yuval.service.status();
+    await adam.service.invite({ setupId: next.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    await adam.service.invite({ setupId: next.setupId, n: 1, stakeCredential: credentialOf('Yuval') });
+
+    const forDana = (await dana.service.refreshInvites()).invites;
+    expect(forDana.find(i => i.setupId === next.setupId)?.successorOf).toMatchObject([{ vaultId: oldVault, name: 'Ops petty cash' }]);
+    // The invitation she already answered is not a successor of anything.
+    expect(forDana.find(i => i.setupId === first.setupId)?.successorOf).toBeUndefined();
+    // Yuval holds no vault with Adam: an ordinary invitation.
+    const forYuval = (await yuval.service.refreshInvites()).invites;
+    expect(forYuval.find(i => i.setupId === next.setupId)?.successorOf).toBeUndefined();
   });
 });
 

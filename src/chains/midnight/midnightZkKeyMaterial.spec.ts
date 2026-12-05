@@ -124,6 +124,17 @@ describe('midnightZkKeys pins', () => {
     }
   });
 
+  it('bundle the SRS for k = 1..13, each matching its pin, and host 14 and 15', async () => {
+    expect(Object.keys(MIDNIGHT_SRS_FILES).map(Number).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 15 }, (_, i) => i + 1),
+    );
+    for (const [k, file] of Object.entries(MIDNIGHT_SRS_FILES)) {
+      expect(file.name).toBe(`bls_midnight_2p${k}`);
+      expect(file.source).toBe(Number(k) <= 13 ? 'bundled' : 'hosted');
+      if (file.source === 'bundled') await expect(readVerifiedZkFile(fetchFromDisk, file)).resolves.toHaveLength(file.bytes);
+    }
+  });
+
   it('keep the SRS sizes the ledger defines (192 * 2^k + 388)', () => {
     for (const [k, file] of Object.entries(MIDNIGHT_SRS_FILES)) {
       expect(file.bytes).toBe(192 * 2 ** Number(k) + 388);
@@ -151,6 +162,8 @@ describe('makePinnedKeyMaterial', () => {
     expect(await km.lookupKey('midnight/zswap/spend')).toBeUndefined();
     expect(await km.lookupKey('some-contract/transfer')).toBeUndefined();
     await expect(km.getParams(15)).rejects.toBeInstanceOf(MidnightZkKeyError);
+    // Pinned for DApp circuits, never served to the wallet's own.
+    await expect(km.getParams(6)).rejects.toBeInstanceOf(MidnightZkKeyError);
     await expect(km.preload('midnight/zswap/spend')).rejects.toBeInstanceOf(MidnightZkKeyError);
   });
 

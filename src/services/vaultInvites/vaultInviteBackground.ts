@@ -15,6 +15,7 @@ import { getRewardAddress } from '@/chrome/serialization';
 import { getDb } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
 import { indexesOfKeyGroup, sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
+import { walletRegisteredKeyHashes } from '@/modules/gerovault/chain/registrationScan';
 import adaHandleApi from '@/api/ada-handle.api';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { publishableInviteKey } from './deviceInviteKey';
@@ -96,6 +97,8 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
       api: createInviteApi(deps.transport),
       records: inviteRecords,
       keys: { open: async (walletId, auth, index) => openVaultKey(walletId, auth, index, await deps.keys()) },
+      // CIP-0146 registrations of the network, matched against this wallet's keys in the chooser.
+      registeredKeyHashes: walletRegisteredKeyHashes,
       wallets: {
         all: allWallets,
         stakeCredential: walletStakeCredential,

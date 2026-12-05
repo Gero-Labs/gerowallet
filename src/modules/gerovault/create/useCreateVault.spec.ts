@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
-import { defaultBackupTime, multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
+import { defaultBackupTime, deriveRoleKeys, deriveVaultKey, multisigAccountPublicKey, type MultisigAccountPublicKey } from '@/shared/gerovault';
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
@@ -47,6 +47,7 @@ function start(overrides: Partial<CreateVaultDeps> = {}) {
     walletId,
     network: 'preprod',
     unlockAccountKey,
+    registeredKeyHashes: async () => new Set<string>(),
     now: () => 1_790_000_000_000,
     ...overrides,
   }))!;
@@ -119,6 +120,47 @@ describe('unlocking this wallet\'s keys', () => {
     await flow.unlock('right');
     expect(flow.unlockProblem.value).toBe('STORE_UNAVAILABLE');
     expect(unlockAccountKey).not.toHaveBeenCalled();
+  });
+
+  // Another wallet of the same recovery phrase (Eternl, another Gero install) registered a vault
+  // with this wallet's keys: those indexes are not given to a new vault.
+  it('skips the indexes whose keys a registered vault already uses', async () => {
+    const roles = await deriveRoleKeys(accounts[0]);
+    const registered = new Set([(await deriveVaultKey(roles.payment, 1)).keyHash, (await deriveVaultKey(roles.stake, 2)).keyHash]);
+    const { flow } = start({ registeredKeyHashes: async () => registered });
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBeNull();
+    expect(flow.own.value?.index).toBe(3);
+  });
+
+  it('chooses no index while the chain cannot be checked, and asks again on the next try', async () => {
+    const registeredKeyHashes = vi.fn()
+      .mockRejectedValueOnce(new Error('Nexus unreachable'))
+      .mockResolvedValue(new Set<string>());
+    const { flow } = start({ registeredKeyHashes });
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBe('CHAIN_UNREADABLE');
+    expect(flow.own.value).toBeNull();
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBeNull();
+    expect(flow.own.value?.index).toBe(1);
+    expect(registeredKeyHashes).toHaveBeenCalledWith('preprod');
+  });
+
+  it('says when trying again cannot help', async () => {
+    const tooMany = Object.assign(new Error('More registrations than Nexus pages through'), { name: 'RegistrationScanError', code: 'TOO_MANY' });
+    const { flow } = start({ registeredKeyHashes: async () => { throw tooMany; } });
+    await flow.unlock('right');
+    expect(flow.unlockProblem.value).toBe('CHAIN_UNSUPPORTED');
+    expect(flow.own.value).toBeNull();
+  });
+
+  it('says a wrong password without waiting for the chain', async () => {
+    const registeredKeyHashes = vi.fn(() => new Promise<ReadonlySet<string>>(() => undefined));
+    const { flow } = start({ registeredKeyHashes });
+    await flow.unlock('wrong');
+    expect(flow.unlockProblem.value).toBe('wrong-password');
+    expect(registeredKeyHashes).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -478,5 +520,58 @@ describe('renewing a vault with a dated backup path (GV-70)', () => {
     flow.prefillRenewal(terms, 'Ops treasury, renewed');
     expect(flow.renewalOf.value).toBeNull();
     expect(flow.backup.enabled).toBe(false);
+  });
+});
+
+describe('the new vault of a change of owners (GV-110)', () => {
+  const terms = {
+    fromVaultId: 'cd'.repeat(32),
+    fromName: 'Family',
+    owners: 4,
+    threshold: 3,
+    cosigners: [{ label: 'Dana', from: 'kept' as const }, { label: 'Yuval', from: 'replaced' as const }, { label: '', from: 'added' as const }],
+    replacesSelf: false,
+  };
+
+  it('starts from the changed people and threshold, each owner invited again, no backup path', () => {
+    const { flow } = start();
+    flow.prefillSuccessor(terms, 'Family, new owners');
+    expect(flow.successorOf.value).toEqual({ vaultId: terms.fromVaultId, name: 'Family', cosigners: terms.cosigners, replacesSelf: false });
+    expect(flow.template).toMatchObject({ name: 'Family, new owners', owners: 4, threshold: 3, acknowledged: false });
+    expect(flow.backup.enabled).toBe(false);
+    expect(flow.drafts.value.map(d => [d.label, d.keys, d.mode])).toEqual([['Dana', '', 'invite'], ['Yuval', '', 'invite'], ['', '', 'invite']]);
+  });
+
+  it('keeps a dated backup path’s holders and threshold, and its date while it still passes the rules', () => {
+    const { flow } = start();
+    // Two years after the flow's clock: far enough away.
+    const opensAtMs = 1_790_000_000_000 + 2 * 365 * 86_400_000;
+    flow.prefillSuccessor({ ...terms, backup: { holderLabels: ['Erin'], threshold: 1, opensAtMs } }, 'Family, new owners');
+    expect(flow.backup.enabled).toBe(true);
+    expect(flow.drafts.value.every(d => d.mode === 'paste')).toBe(true);
+    expect(flow.holderDrafts.value.map(d => d.label)).toEqual(['Erin']);
+    expect(flow.backupCheck.value.ok).toBe(true);
+    const at = new Date(opensAtMs);
+    expect(flow.backup.date).toBe(`${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`);
+  });
+
+  it('falls back to the default date when the old one is too close now', () => {
+    const { flow } = start();
+    const before = { ...flow.backup };
+    flow.prefillSuccessor({ ...terms, backup: { holderLabels: ['Erin'], threshold: 1, opensAtMs: 1_790_000_000_000 + 86_400_000 } }, 'Family, new owners');
+    expect([flow.backup.date, flow.backup.time]).toEqual([before.date, before.time]);
+  });
+
+  it('only names the old vault for a resumed setup, and changes nothing once this wallet’s keys exist', async () => {
+    const resumed = start();
+    resumed.flow.template.name = 'From the setup';
+    resumed.flow.markSuccessor(terms);
+    expect(resumed.flow.successorOf.value?.vaultId).toBe(terms.fromVaultId);
+    expect(resumed.flow.template.name).toBe('From the setup');
+    const { flow } = start();
+    await flow.unlock('right');
+    flow.prefillSuccessor(terms, 'Family, new owners');
+    expect(flow.successorOf.value).toBeNull();
+    expect(flow.template.owners).toBe(3);
   });
 });

@@ -17,6 +17,7 @@ vi.mock('@noble/hashes/argon2.js', async () => {
 
 import Dexie from 'dexie';
 import { Cardano } from '@cardano-sdk/core';
+import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import { blake2b } from '@noble/hashes/blake2.js';
 import {
   exportRecoveryPackage,
@@ -123,6 +124,26 @@ describe('recovery export', () => {
     flow.reset();
     expect(flow.generated.value).toBe('');
     expect(flow.step.value).toBe('choose');
+  });
+
+  it('carries the vault\'s shared address book, oldest first, and still exports when it cannot be read (GV-33)', async () => {
+    const addr = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
+    const book = [{ address: addr('b2'), label: 'Payroll', at: 20 }, { address: addr('a1'), label: 'Acme', at: 10 }];
+    const cases: Array<[() => Promise<typeof book>, unknown]> = [
+      [async () => book, [{ address: addr('a1'), label: 'Acme' }, { address: addr('b2'), label: 'Payroll' }]],
+      [async () => { throw new Error('worker gone'); }, []],
+    ];
+    for (const [read, expected] of cases) {
+      const download = vi.fn<(bytes: Uint8Array, name: string) => void>();
+      const flow = useRecoveryExport(() => f.record, { walletId: () => 7, roleKeys: source(f.people[0].roleKeys), download, now: () => 1_800_000_500_000, addressBook: read });
+      flow.chooseOwn();
+      flow.ownPassphrase.value = 'correct horse battery staple';
+      flow.ownRepeat.value = 'correct horse battery staple';
+      await flow.runExport();
+      expect(flow.step.value).toBe('done');
+      const opened = await openRecoveryPackage(download.mock.calls[0]![0], 'correct horse battery staple');
+      expect(opened.ok === true && opened.package.addressBook).toEqual(expected);
+    }
   });
 
   it('with the user\'s own passphrase of at least 16 code points', async () => {
