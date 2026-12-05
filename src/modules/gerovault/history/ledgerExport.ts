@@ -86,6 +86,15 @@ export function statusOf(blockHeight: number | null, tipHeight: number | null): 
 }
 
 /** The rows, newest first as History lists them. */
+/**
+ * Who proposed a request, as the export writes it: the owner's name, or a proposer device's label
+ * with its role (GV-111), so a reader sees it was prepared by a device that cannot sign.
+ */
+function proposerOf(proposal: HistoryProposal, ownerName: (credential: string) => string): string | undefined {
+  if (proposal.preparedBy) return `${proposal.preparedBy.label} (proposer)`;
+  return proposal.proposer ? ownerName(proposal.proposer) : undefined;
+}
+
 export function exportRows(
   history: readonly VaultHistoryEntry[],
   entries: ReadonlyMap<string, LedgerEntry>,
@@ -104,7 +113,7 @@ export function exportRows(
     const signers = [...new Set((entry?.signers ?? []).map(participantOf).filter((c): c is string => c !== undefined))].map(c => (options.approvers ? ownerName(c) : c));
     const extra = {
       ...(options.memos && proposal?.memo ? { memo: proposal.memo } : {}),
-      ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposal.proposer ? { proposer: ownerName(proposal.proposer) } : {}) } : {}),
+      ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposerOf(proposal, ownerName) ? { proposer: proposerOf(proposal, ownerName) } : {}) } : {}),
       ...(signers.length > 0 ? { signers } : {}),
     };
     const base = {

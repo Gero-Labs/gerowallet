@@ -60,6 +60,7 @@ import {
   scriptsHaveCanonicalKeyOrder,
   verifyDeviceSignature,
   viewerAdmissionDigest,
+  proposerAdmissionDigest,
 } from './manifest';
 import { RoleKeys, VaultNetwork, VaultPublicKeys, VaultTemplate } from './types';
 import { verificationDigest } from './verificationNumber';
@@ -88,7 +89,7 @@ export type OwnParticipant =
   | { readonly kind: 'viewer'; readonly device: OwnDevice };
 
 /** Revision changes that need the owners' threshold attestations (GV-22), not verified here. */
-export type UnverifiedChange = 'VIEWER_REMOVED' | 'EXTERNAL_CHANGE';
+export type UnverifiedChange = 'VIEWER_REMOVED' | 'PROPOSER_REMOVED' | 'EXTERNAL_CHANGE';
 
 /** One accepted revision of a vault, as the history index keeps it. */
 export interface AcceptedRevision {
@@ -207,7 +208,7 @@ function hasDevice(devices: readonly OwnerDeviceBinding[], own: OwnDevice): bool
 }
 
 function allBindings(m: VaultManifest): OwnerDeviceBinding[] {
-  return [...m.roles.owners, ...m.roles.backupHolders, ...m.roles.viewers].flatMap(e => e.devices);
+  return [...m.roles.owners, ...m.roles.backupHolders, ...m.roles.viewers, ...(m.roles.proposers ?? [])].flatMap(e => e.devices);
 }
 
 const tombstonesOf = (m: VaultManifest) => [...m.roles.owners, ...m.roles.backupHolders].flatMap(e => e.removedDevices);
@@ -217,6 +218,9 @@ function unverifiedChanges(prev: VaultManifest, next: VaultManifest): Unverified
   const out: UnverifiedChange[] = [];
   const viewersNow = new Set(next.roles.viewers.flatMap(e => e.devices.map(d => d.deviceId)));
   if (prev.roles.viewers.flatMap(e => e.devices).some(d => !viewersNow.has(d.deviceId))) out.push('VIEWER_REMOVED');
+  // Removing a proposer (GV-111) is the owners' decision, as removing a viewer is.
+  const proposersNow = new Set((next.roles.proposers ?? []).flatMap(e => e.devices.map(d => d.deviceId)));
+  if ((prev.roles.proposers ?? []).flatMap(e => e.devices).some(d => !proposersNow.has(d.deviceId))) out.push('PROPOSER_REMOVED');
   const labels = (m: VaultManifest) => JSON.stringify(m.roles.external.map(e => [e.credential, e.label]));
   if (labels(prev) !== labels(next)) out.push('EXTERNAL_CHANGE');
   return out;
@@ -388,6 +392,18 @@ export async function checkManifestBeforeAck(input: ManifestAckInput): Promise<M
           hexToBytes(admitter), hexToBytes(binding.admittedBy.signature), hexToBytes(viewerAdmissionDigest(binding)),
         );
         if (!admitted) return refuse('ADMISSION_INVALID');
+      }
+    }
+    // A proposer (GV-111): its own device signature, and every admission by the owner device it names.
+    // That they come from `threshold` distinct owners is a rule of the manifest itself (`normalize`).
+    for (const proposer of manifest.roles.proposers ?? []) {
+      for (const binding of proposer.devices) {
+        if (!(await verifyDeviceSignature(binding))) return refuse('DEVICE_SIGNATURE_INVALID');
+        const digest = hexToBytes(proposerAdmissionDigest(binding));
+        for (const admission of binding.admissions ?? []) {
+          const admitter = ownerKey.get(admission.deviceId);
+          if (admitter === undefined || !(await verifyEd25519(hexToBytes(admitter), hexToBytes(admission.signature), digest))) return refuse('ADMISSION_INVALID');
+        }
       }
     }
     for (const entry of external) {

@@ -22,7 +22,13 @@ export function historyProposalsOf(listing: Pick<ProposalListing, 'proposals' | 
     if (!p.txId || p.status !== 'open') continue;
     const key = p.txId.toLowerCase();
     if (byTx.has(key)) continue;
-    byTx.set(key, { proposalId: p.proposalId, memo: p.memo, signed: p.signed, ...(p.proposer ? { proposer: p.proposer } : {}) });
+    byTx.set(key, {
+      proposalId: p.proposalId,
+      memo: p.memo,
+      signed: p.signed,
+      ...(p.proposer ? { proposer: p.proposer } : {}),
+      ...(p.preparedBy ? { preparedBy: { label: p.preparedBy.label, standing: p.preparedBy.standing } } : {}),
+    });
   }
   return byTx;
 }

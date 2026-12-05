@@ -16,6 +16,11 @@
  *   pruned, and kept after it, so History and the ledger export still name who proposed and signed
  *   a transaction years later. It holds no content key, room token, envelope key, bundle or witness
  *   file: only what the page was already shown.
+ * - `vaultRequestEvidence:<vaultId>:<proposalId>`: the signed frames of a proposal this device
+ *   accepted or sent (GV-113): `freeze`, `sign`, `reject`, `cancel` and `submitted`, never a chunk.
+ *   Each proves which bound device sent what for the proposal, checked again against the manifest
+ *   whenever it is shown or exported. Their sealed parts stay sealed: no key to open them is kept.
+ *   Kept and removed with the records.
  *
  * Pages never read these keys: they get views through the background (`proposalService.ts`).
  * Storage is injected (`InviteKv`), so the service runs in a test without IndexedDB.
@@ -29,6 +34,20 @@ export const PROPOSAL_PREFIX = 'vaultProposal:';
 export const CHUNK_PREFIX = 'vaultProposalChunk:';
 export const BUNDLE_PREFIX = 'vaultProposalBundle:';
 export const RECORD_PREFIX = 'vaultRequestRecord:';
+export const EVIDENCE_PREFIX = 'vaultRequestEvidence:';
+
+/** Frames kept per proposal: one per frame a proposal can have that is not a chunk (PROTOCOL 4.5). */
+export const MAX_EVIDENCE_FRAMES = 1 + 64 + 64 + 8 + 8;
+
+/** A frame kept as evidence (GV-113): as signed, base64url, and when this device accepted or sent it (ms). */
+export interface EvidenceFrame {
+  readonly type: FrameType;
+  /** The sender's device id, hex. */
+  readonly from: string;
+  /** The frame's canonical CBOR, signature included, base64url: never the envelope. */
+  readonly frame: string;
+  readonly at: number;
+}
 
 export interface StoredRoom {
   readonly vaultId: string;
@@ -69,8 +88,12 @@ export interface PendingEvent {
 export interface StoredFreeze {
   /** The sender device id, hex. */
   readonly from: string;
-  /** The owner that device is bound under: the proposer's owner. */
+  /** The owner that device is bound under: the proposer's owner. Empty for a proposer device (GV-111). */
   readonly proposerCredential: string;
+  /** The freeze came from a proposer device (GV-111): no owner credential, and it signed nothing. */
+  readonly proposerRole?: 'proposer';
+  /** That proposer device's label in the manifest: a claim. */
+  readonly proposerLabel?: string;
   /** The content key, hex. Never leaves the worker. */
   readonly contentKey: string;
   readonly head: ProposalHead;
@@ -155,6 +178,8 @@ export interface StoredProposal {
   /** Why the last frame gero-sync refused was dropped (its code). */
   readonly sendError?: string;
   readonly proposedHere: boolean;
+  /** The room item `seq` its freeze came in (absent for this device's own): the order a proposer's requests are shown in (GV-111). */
+  readonly seq?: number;
   readonly firstSeenAt: number;
   readonly updatedAt: number;
 }
@@ -179,8 +204,11 @@ export interface RequestRecord {
   readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
   /** The proposer's note: a claim, shown only through `displayLabel`. */
   readonly memo: string;
-  /** The proposer's owner and the device that sent the freeze. */
-  readonly proposer: { readonly credential: string; readonly deviceId: string };
+  /**
+   * The proposer's owner and the device that sent the freeze; for a proposer device (GV-111), its
+   * role and label instead of a credential.
+   */
+  readonly proposer: { readonly credential?: string; readonly deviceId: string; readonly role?: 'proposer'; readonly label?: string };
   readonly proposedHere: boolean;
   /** Owners whose valid witness this device held, the first per owner, and how each came. */
   readonly signers: readonly (StoredAct & { readonly via: 'own' | 'room' | 'file' })[];
@@ -214,6 +242,11 @@ export interface ProposalRecords {
   records(vaultId: string): Promise<RequestRecord[]>;
   setRecord(record: RequestRecord): Promise<void>;
   removeRecords(vaultId: string): Promise<void>;
+  evidence(vaultId: string, proposalId: string): Promise<EvidenceFrame[]>;
+  /** Adds a frame once (the same bytes twice are kept once), up to `MAX_EVIDENCE_FRAMES`. */
+  addEvidence(vaultId: string, proposalId: string, item: EvidenceFrame): Promise<void>;
+  /** The evidence of every proposal of a vault. */
+  removeEvidence(vaultId: string): Promise<void>;
 }
 
 export function createProposalRecords(kv: InviteKv): ProposalRecords {
@@ -243,6 +276,16 @@ export function createProposalRecords(kv: InviteKv): ProposalRecords {
     setRecord: record => kv.set(`${RECORD_PREFIX}${id(record.vaultId, record.proposalId)}`, record),
     async removeRecords(vaultId) {
       for (const [key] of await kv.entries(`${RECORD_PREFIX}${vaultId}:`)) await kv.remove(key);
+    },
+    evidence: async (vaultId, proposalId) => (await kv.get<EvidenceFrame[]>(`${EVIDENCE_PREFIX}${id(vaultId, proposalId)}`)) ?? [],
+    async addEvidence(vaultId, proposalId, item) {
+      const key = `${EVIDENCE_PREFIX}${id(vaultId, proposalId)}`;
+      const held = (await kv.get<EvidenceFrame[]>(key)) ?? [];
+      if (held.length >= MAX_EVIDENCE_FRAMES || held.some(e => e.frame === item.frame)) return;
+      await kv.set(key, [...held, item]);
+    },
+    async removeEvidence(vaultId) {
+      for (const [key] of await kv.entries(`${EVIDENCE_PREFIX}${vaultId}:`)) await kv.remove(key);
     },
   };
 }

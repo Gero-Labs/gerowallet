@@ -117,6 +117,17 @@ describe('the ledger export', () => {
   });
 });
 
+describe('a request a proposer device prepared (GV-111)', () => {
+  it('writes the proposer’s label and role in the proposer column, only when who approved is asked for', () => {
+    const prepared = new Map<string, HistoryProposal>([[hash(2), { proposalId: 'p', memo: 'Invoice 42', signed: ['aa', 'bb'], preparedBy: { label: 'Bookkeeper', standing: 'removed' } }]]);
+    const row = exportRows(history, entries, prepared, TIP, ALL, names).find(r => r.txHash === hash(2));
+    expect(row).toMatchObject({ proposer: 'Bookkeeper (proposer)', approvers: ['Adam', 'Bob'] });
+    const line = geroCsv([row as NonNullable<typeof row>], VAULT_ID, ALL).split('\r\n')[1].split(',');
+    expect(line[GERO_CSV_HEADER.indexOf('proposer')]).toBe('Bookkeeper (proposer)');
+    expect(exportRows(history, entries, prepared, TIP, NONE, names).find(r => r.txHash === hash(2))).not.toHaveProperty('proposer');
+  });
+});
+
 describe('the on-chain signers (GV-112)', () => {
   /** A transaction whose witnesses are `signers`' signatures over its id, and one forged witness when asked. */
   async function signedTx(signers: readonly Ed25519PrivateKey[], forged?: Ed25519PrivateKey): Promise<{ id: string; cbor: string }> {

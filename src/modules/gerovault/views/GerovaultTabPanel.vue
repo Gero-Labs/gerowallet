@@ -114,6 +114,15 @@
     @more="view.chain.loadMoreHistory()"
     @open="openHistoryRow"
     @export="exportOpen = true"
+    @activity="activityOpen = true"
+  />
+  <VaultActivityDialog
+    v-if="activityOpen && record && walletId !== undefined"
+    :is-open="activityOpen"
+    :wallet-id="walletId"
+    :vault-id="record.vaultId"
+    :owner-name="ownerName"
+    @close="activityOpen = false"
   />
   <VaultExportDialog
     v-if="exportOpen && record && view"
@@ -165,6 +174,7 @@ import type { HistoryNames } from '@/modules/gerovault/history/historyDisplay';
 import { vaultBaseAddress } from '@/modules/gerovault/spend/vaultSpendContext';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue';
+import VaultActivityDialog from '@/modules/gerovault/history/VaultActivityDialog.vue';
 import VaultTaxPanel from '@/modules/gerovault/tax/VaultTaxPanel.vue';
 import type { HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
 import { otherTaxVaults, type TaxVault } from '@/modules/gerovault/tax/taxVaults';
@@ -269,6 +279,8 @@ function ownerName(credential: string): string {
 
 // The ledger export (GV-45): every page of the history is read first, and every transaction on it.
 const exportOpen = ref(false);
+/** The activity log (GV-113). */
+const activityOpen = ref(false);
 const tipHeight = computed(() => {
   const n = (networkStore.tip as { blockNo?: unknown } | null)?.blockNo;
   return typeof n === 'number' && Number.isSafeInteger(n) ? n : null;

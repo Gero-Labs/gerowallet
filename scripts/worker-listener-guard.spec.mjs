@@ -11,6 +11,7 @@ const listeners = (target = 'self') => [
   `${target}.addEventListener("notificationclick",e=>h(e));`,
   `${target}.addEventListener("pushsubscriptionchange",e=>h(e));`,
   'chrome.runtime.onConnect.addListener(c.listener);',
+  'chrome.runtime.onMessage.addListener(m.listener);',
 ].join('');
 const wasmAwait = 'const w=await __vite__initWasm({},"x.wasm");';
 const tlaIife = (body) => `(function(){self.addEventListener=self.addEventListener})();(async function(){"use strict";${body}})();`;
@@ -28,8 +29,8 @@ describe('analyseWorkerListeners', () => {
 
   it('refuses listeners that come after the first top-level await (the development bug)', () => {
     const { problems } = analyseWorkerListeners(tlaIife(`${wasmAwait}const R=!!chrome.sidePanel;!function installNotifyListeners(){if(self.registration?.pushManager){${listeners()}}}();`));
-    expect(problems.filter((p) => p.includes('after the first top-level await'))).toHaveLength(4);
-    expect(problems.filter((p) => p.startsWith('No '))).toHaveLength(4);
+    expect(problems.filter((p) => p.includes('after the first top-level await'))).toHaveLength(5);
+    expect(problems.filter((p) => p.startsWith('No '))).toHaveLength(5);
   });
 
   it('refuses a listener added inside a function that runs later, even one placed before the await', () => {
@@ -45,12 +46,12 @@ describe('analyseWorkerListeners', () => {
   });
 
   it('reports a missing event', () => {
-    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);chrome.runtime.onConnect.addListener(c);${wasmAwait}`));
+    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);chrome.runtime.onConnect.addListener(c);chrome.runtime.onMessage.addListener(m);${wasmAwait}`));
     expect(problems).toEqual([expect.stringContaining("No addEventListener('pushsubscriptionchange')")]);
   });
 
   it('reports a missing onConnect listener', () => {
-    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);self.addEventListener("pushsubscriptionchange",h);${wasmAwait}`));
+    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);self.addEventListener("pushsubscriptionchange",h);chrome.runtime.onMessage.addListener(m);${wasmAwait}`));
     expect(problems).toEqual([expect.stringContaining('No chrome.runtime.onConnect.addListener()')]);
   });
 
@@ -74,8 +75,24 @@ describe('analyseWorkerListeners', () => {
     expect(topLevel.problems).toEqual([expect.stringMatching(/onConnect.*after the first top-level await/)]);
   });
 
-  it('does not count other chrome events, nor a connect handler registered through a variable', () => {
-    const { problems } = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}chrome.runtime.onMessage.addListener(m);function f(){const e=chrome.runtime.onConnect;e.addListener(h)}`));
+  it('reports a missing or late runtime.onMessage listener, and never counts the onMessage of a port', () => {
+    const missing = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);self.addEventListener("pushsubscriptionchange",h);chrome.runtime.onConnect.addListener(c);${wasmAwait}function f(p){p.onMessage.addListener(h);e.port.onMessage.addListener(h)}`));
+    expect(missing.problems).toEqual([expect.stringContaining('No chrome.runtime.onMessage.addListener()')]);
+    const late = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}class C{listen(){chrome?.runtime&&chrome.runtime.onMessage.addListener((e,r,n)=>!0)}}`));
+    expect(late.problems).toEqual([expect.stringMatching(/onMessage.*inside a function/)]);
+  });
+
+  it('allows the Bring SDK late onMessage listener by its own string, and only for onMessage', () => {
+    const bring = 'xt=(e,r)=>{chrome.runtime.onMessage.addListener((n,i,s)=>{if("bringweb3"!==n?.from)return;log(`[bg-msg] ${n.action} event received`)})};';
+    const ok = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}${bring}`));
+    expect(ok.problems).toEqual([]);
+    expect(ok.allowed.map((a) => a.allowedAs)).toEqual(['@bringweb3/chrome-extension-kit']);
+    const wrongEvent = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}g=()=>{chrome.runtime.onConnect.addListener(p=>log("[bg-msg]"))};`));
+    expect(wrongEvent.problems).toEqual([expect.stringMatching(/onConnect.*inside a function/)]);
+  });
+
+  it('does not count other chrome events, nor handlers registered through a variable', () => {
+    const { problems } = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}chrome.runtime.onInstalled.addListener(i);function f(){const e=chrome.runtime.onConnect;e.addListener(h);const o=chrome.runtime.onMessage;o.addListener(h)}`));
     expect(problems).toEqual([]);
   });
 

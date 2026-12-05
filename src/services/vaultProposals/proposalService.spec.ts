@@ -6,7 +6,7 @@ import { Ed25519PrivateKey, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { signingFileText } from '@/modules/gerovault/spend/bundle';
 import { signingBundleHash, type UnsignedTxBundle, type VaultRecord } from '@/modules/gerovault/contracts';
-import { displayLabel, newManifest, nextRevisionRemovingDevice } from '@/shared/gerovault';
+import { displayLabel, newManifest, nextManifestRevision, nextRevisionRemovingDevice } from '@/shared/gerovault';
 import { proposalState } from '@/shared/gerovault/proposals';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { drepKeyDigest, encodeDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
@@ -26,6 +26,8 @@ import {
   signFrameOf,
   submittedFrameOf,
   wrapRecipientsOf,
+  verifyActivityExport,
+  type ActivityExport,
   type Frame,
   type FrameOrigin,
   type UnsignedFrame,
@@ -33,7 +35,7 @@ import {
 import { fixedBytes, fixedRandom, roomDevice, testRoom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { FakeRooms, FakeRoomsError } from './__fixtures__/fakeRooms';
 import { NAMES, RIGHT, TIP_MS, makeDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
-import { BUNDLE_PREFIX, CHUNK_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
+import { BUNDLE_PREFIX, CHUNK_PREFIX, EVIDENCE_PREFIX, PROPOSAL_PREFIX, RECORD_PREFIX, ROOM_PREFIX, type RequestRecord } from './proposalRecords';
 import type { RoomTransport } from './proposalApi';
 import { ADDRESS_BOOK_RESHARE_MS, MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPOSAL_RETENTION_MS, ProposalServiceError, type ProposalDetail } from './proposalService';
 import { historyProposalsOf } from '@/modules/gerovault/history/useHistoryProposals';
@@ -1305,6 +1307,295 @@ describe('a closed request keeps its record (GV-112)', () => {
   });
 });
 
+describe('a proposer device (GV-111)', () => {
+  let prop: TestRoom;
+  let propSpend: TestSpend;
+  beforeAll(async () => {
+    prop = await testRoom(2, 2, [], [{ n: 9 }]);
+    propSpend = await testSpend(prop);
+  }, 120_000);
+
+  /** The owners' devices, and the proposer device (its wallet holds the vault as owner 0 would; its device is bound as a proposer). */
+  async function setup(): Promise<{ adam: HarnessDevice; dana: HarnessDevice; bookkeeper: HarnessDevice }> {
+    const [adam, dana] = await Promise.all(prop.people.map((_, i) => makeDevice(rooms, now, prop, i, prop.devices[i])));
+    const bookkeeper = await makeDevice(rooms, now, prop, 0, prop.proposers[0]);
+    return { adam, dana, bookkeeper };
+  }
+  const pids = (d: HarnessDevice) => ({ walletId: d.walletId, vaultId: prop.id });
+
+  it('prepares a request the owners receive at 0 signatures, named by the proposer, and the owners sign and submit it', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    expect((await bookkeeper.service.list(pids(bookkeeper))).room).toMatchObject({ available: true, proposerDevice: true, canPost: false });
+    const made = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Invoice 42' });
+    expect(made).toMatchObject({ status: 'open', signed: [], preparedBy: { label: 'Proposer 9', standing: 'bound' } });
+    expect(made).not.toHaveProperty('proposer');
+    expect(rooms.rooms.get(roomIdOf(prop))?.items.map(i => i.kind)).toEqual(['freeze', 'chunk']);
+
+    const seen = (await dana.service.sync(pids(dana))).proposals[0];
+    expect(seen).toMatchObject({ proposalId: made.proposalId, status: 'open', memo: 'Invoice 42', signed: [], preparedBy: { deviceId: prop.proposers[0].binding.deviceId, label: 'Proposer 9', standing: 'bound' } });
+    expect(seen).not.toHaveProperty('proposer');
+    await signIn(dana, prop, made.proposalId);
+    await adam.service.sync(pids(adam));
+    const both = await signIn(adam, prop, made.proposalId);
+    expect(both.signed).toHaveLength(2);
+    expect(await adam.service.markSubmitted({ ...pids(adam), proposalId: made.proposalId })).toMatchObject({ submitted: true });
+    // The proposer device follows its own request.
+    expect((await bookkeeper.service.sync(pids(bookkeeper))).proposals[0]).toMatchObject({ signed: expect.arrayContaining(prop.people.map(p => p.credential)), submitted: true });
+  });
+
+  it('has no signing path: it signs, rejects, submits and imports nothing, and never asks the wallet to sign', async () => {
+    const { bookkeeper } = await setup();
+    const { proposalId, txId } = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: '' });
+    const base = { ...pids(bookkeeper), proposalId };
+    expect(await code(bookkeeper.service.sign({ ...base, txId, password: RIGHT }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.reject({ ...base, reason: 'declined_by_owner' }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.markSubmitted(base))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.addWitness({ ...base, witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.announceDRepKey(pids(bookkeeper)))).toBe('PROPOSER_DEVICE');
+    // The shared address book (GV-33) is the owners': a proposer device reads no edit right and writes nothing.
+    const payee = Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16('a1'.repeat(28)) }).toAddress().toBech32();
+    expect(await bookkeeper.service.addressBook(pids(bookkeeper))).toMatchObject({ canEdit: false });
+    expect(await code(bookkeeper.service.setAddressBookEntry({ ...pids(bookkeeper), address: payee, label: 'Acme' }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.removeAddressBookEntry({ ...pids(bookkeeper), address: payee }))).toBe('PROPOSER_DEVICE');
+    expect(await code(bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) }))).toBe('PROPOSER_DEVICE');
+    expect(bookkeeper.signs).toBe(0);
+    expect(rooms.rooms.get(roomIdOf(prop))?.items.map(i => i.kind)).toEqual(['freeze', 'chunk']);
+  });
+
+  it('does not read the owners\u2019 requests, and withdraws only its own', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const owners = await adam.service.propose({ ...pids(adam), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Owners only' });
+    expect((await bookkeeper.service.sync(pids(bookkeeper))).proposals).toEqual([]);
+    expect(await code(bookkeeper.service.cancel({ ...pids(bookkeeper), proposalId: owners.proposalId }))).toBe('NOT_FOUND');
+
+    const mine = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Mine' });
+    await dana.service.sync(pids(dana));
+    // An owner's device cannot withdraw it, and a cancel an owner device posts anyway is refused.
+    expect(await code(dana.service.cancel({ ...pids(dana), proposalId: mine.proposalId }))).toBe('NOT_PROPOSER');
+    rooms.inject(roomIdOf(prop), frameBy(prop, prop.devices[1], mine.proposalId, origin => cancelFrameOf(origin, fixedRandom('owner cancels proposer'))));
+    expect((await adam.service.sync(pids(adam))).proposals.find(p => p.proposalId === mine.proposalId)?.cancelled).toBe(false);
+    expect(await bookkeeper.service.cancel({ ...pids(bookkeeper), proposalId: mine.proposalId })).toMatchObject({ cancelled: true });
+    expect((await dana.service.sync(pids(dana))).proposals.find(p => p.proposalId === mine.proposalId)?.cancelled).toBe(true);
+  });
+
+  /** A freeze the proposer device signs for `proposalId`, posted to the room as another build would. */
+  function proposerFreeze(proposalId: string, memo: string, recipients = wrapRecipientsOf(prop.manifest, prop.proposers[0].binding.deviceId)) {
+    const origin = prop.origin(prop.proposers[0], hexToBytes(proposalId) as Uint8Array);
+    const [freeze] = newProposalFrames({ origin, recipients, plaintext: new TextEncoder().encode(propSpend.text), head: { txId: propSpend.bundle.txId, bundleHash: signingBundleHash(propSpend.bundle.vaultId, propSpend.bundle.bodyCbor), expiresAt: Math.floor(clock / 1000) + 3600, memo }, contentKey: fixedBytes(`${memo} key`), random: fixedRandom(memo) });
+    return frameBy(prop, prop.proposers[0], proposalId, () => freeze);
+  }
+
+  it('shows five of a proposer’s open requests on every owner device, the same five, and the rest as earlier ones close', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) made.push((await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` })).proposalId);
+    // Its own device refuses a sixth.
+    expect(await code(bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'One too many' }))).toBe('RATE_LIMITED');
+    // A sixth posted anyway (another build) waits on the owners' devices: kept, not shown.
+    const sixth = bytesToHex(fixedBytes('sixth proposal', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(sixth, 'Sixth'));
+    const shownTo = async (d: HarnessDevice) => (await d.service.sync(pids(d))).proposals.map(p => p.proposalId).sort();
+    expect(await shownTo(adam)).toEqual([...made].sort());
+    // The proposer withdraws its first; Dana's device was offline all along and reads everything now.
+    await bookkeeper.service.cancel({ ...pids(bookkeeper), proposalId: made[0] });
+    const now5 = [...made.slice(1), sixth].sort();
+    expect((await shownTo(dana)).filter(id => id !== made[0])).toEqual(now5);
+    expect((await shownTo(adam)).filter(id => id !== made[0])).toEqual(now5);
+  });
+
+  it('asks the owners about a proposer’s shown requests only, names the proposer in a reminder, and asks nothing of the proposer device (GV-30)', async () => {
+    const { adam, bookkeeper } = await setup();
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) made.push((await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: `Request ${i}` })).proposalId);
+    // A sixth posted anyway waits unseen on the owners' devices: the bell and the reminders do not ask for it either.
+    const sixth = bytesToHex(fixedBytes('sixth, waiting unseen', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(sixth, 'Sixth'));
+    await adam.service.sync(pids(adam));
+    expect((await adam.service.waiting())?.map(w => w.proposalId).sort()).toEqual([...made].sort());
+    await bookkeeper.service.sync(pids(bookkeeper));
+    expect(await bookkeeper.service.waiting()).toEqual([]);
+
+    clock += 24 * 60 * 60 * 1000 + 60_000;
+    const told = await adam.service.reminders();
+    expect(told.map(r => r.proposalId).sort()).toEqual([...made].sort());
+    for (const r of told) expect(r).toMatchObject({ kind: 'waiting', who: 'Proposer 9', byProposer: true });
+    expect(await bookkeeper.service.reminders()).toEqual([]);
+  });
+
+  it('never lets a proposer make someone else’s request a conflict, nor show a freeze that does not open (review findings)', async () => {
+    const { adam, dana } = await setup();
+    const owners = await adam.service.propose({ ...pids(adam), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Owners only', witnessFile: signingFileText(witnessBy(prop, 0, propSpend.bundle)) });
+    await dana.service.sync(pids(dana));
+    // The proposer posts a freeze under the owners' request id.
+    rooms.inject(roomIdOf(prop), proposerFreeze(owners.proposalId, 'Hijack'));
+    const seen = (await dana.service.sync(pids(dana))).proposals.find(p => p.proposalId === owners.proposalId);
+    expect(seen).toMatchObject({ status: 'open', memo: 'Owners only' });
+    expect(dana.logs.some(l => l.includes('proposer_conflict'))).toBe(true);
+    expect((await signIn(dana, prop, owners.proposalId)).signed).toHaveLength(2);
+    // A freeze from the proposer that leaves an owner device out of its wraps does not open: nothing is listed.
+    const junk = bytesToHex(fixedBytes('junk proposal', 16));
+    rooms.inject(roomIdOf(prop), proposerFreeze(junk, 'Junk', wrapRecipientsOf(prop.manifest).filter(r => bytesToHex(r.deviceId) !== prop.devices[1].binding.deviceId)));
+    expect((await dana.service.sync(pids(dana))).proposals.map(p => p.proposalId)).not.toContain(junk);
+  });
+
+  it('stays signable, marked, after the owners remove the proposer, and the removed device can post nothing more', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const made = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Before removal' });
+    // Both owners' devices hold the room of the first manifest before the revision (PROTOCOL 3).
+    await dana.service.sync(pids(dana));
+    await adam.service.sync(pids(adam));
+    const removed = nextManifestRevision(prop.manifest, { roles: { proposers: [] }, revisedAt: VECTOR_REVISED_AT + 60 });
+    for (const d of [adam, dana]) d.records.set(prop.id, await recordFor(prop, d.owner, removed));
+    const seen = (await dana.service.sync(pids(dana))).proposals[0];
+    expect(seen).toMatchObject({ proposalId: made.proposalId, preparedBy: { standing: 'removed' } });
+    expect((await signIn(dana, prop, made.proposalId)).signed).toEqual([prop.people[1].credential]);
+    // A freeze it sends now is refused on the owners' devices.
+    const later = bytesToHex(fixedBytes('after removal', 16));
+    const removedCtx = roomContext(removed);
+    const origin: FrameOrigin = { network: removedCtx.network, vaultId: removedCtx.vaultId, manifestHash: removedCtx.manifestHash, proposalId: hexToBytes(later) as Uint8Array, from: prop.proposers[0].deviceId };
+    const [freeze] = newProposalFrames({ origin, recipients: wrapRecipientsOf(prop.manifest, prop.proposers[0].binding.deviceId), plaintext: new TextEncoder().encode(propSpend.text), head: { txId: propSpend.bundle.txId, bundleHash: signingBundleHash(propSpend.bundle.vaultId, propSpend.bundle.bodyCbor), expiresAt: Math.floor(clock / 1000) + 3600, memo: 'After' }, contentKey: fixedBytes('after key'), random: fixedRandom('after') });
+    rooms.inject(roomIdOf(prop), frameBy(prop, prop.proposers[0], later, () => freeze, removedCtx));
+    expect((await adam.service.sync(pids(adam))).proposals.map(p => p.proposalId)).toEqual([made.proposalId]);
+    expect(adam.logs.some(l => l.includes('NOT_BOUND'))).toBe(true);
+  });
+
+  it('shows a request of a proposer the owners removed as from a device no longer in the vault, never as tampered (GV-113)', async () => {
+    const { adam, dana, bookkeeper } = await setup();
+    const made = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Before removal' });
+    await dana.service.sync(pids(dana));
+    await adam.service.sync(pids(adam));
+    const removed = nextManifestRevision(prop.manifest, { roles: { proposers: [] }, revisedAt: VECTOR_REVISED_AT + 60 });
+    dana.records.set(prop.id, await recordFor(prop, dana.owner, removed));
+    const proposed = (await dana.service.activity(pids(dana))).entries.find(e => e.proposalId === made.proposalId && e.kind === 'proposed');
+    expect(proposed).toMatchObject({ proposerLabel: 'Proposer 9', proof: 'removed_device', device: { removed: true } });
+    // The export still carries the frame; the verifier names why it does not check out against this manifest.
+    const text = (await dana.service.exportActivity(pids(dana))).text;
+    expect((await verifyActivityExport(text)).frames.find(f => f.proposalId === made.proposalId)?.verdict).toBe('unknown_device');
+  });
+
+  it('keeps the proposer and its role in the request\u2019s record (GV-112)', async () => {
+    const { dana, bookkeeper } = await setup();
+    const made = await bookkeeper.service.propose({ ...pids(bookkeeper), bundle: JSON.parse(propSpend.text) as unknown, memo: 'Recorded' });
+    await dana.service.sync(pids(dana));
+    clock = (made.expiresAt as number) * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    const record = dana.kv.map.get(`${RECORD_PREFIX}${prop.id}:${made.proposalId}`) as RequestRecord;
+    expect(record.proposer).toEqual({ deviceId: prop.proposers[0].binding.deviceId, role: 'proposer', label: 'Proposer 9' });
+    expect((await dana.service.list(pids(dana))).records[0]).toMatchObject({ preparedBy: { label: 'Proposer 9', standing: 'bound' } });
+    expect(historyProposalsOf((await dana.service.list(pids(dana))))).toEqual(new Map([[made.txId, expect.objectContaining({ preparedBy: { label: 'Proposer 9', standing: 'bound' } })]]));
+  });
+});
+
+describe('the activity log (GV-113)', () => {
+  /** Adam proposes with his signature, Dana signs, Adam submits. */
+  async function confirmed(): Promise<{ adam: HarnessDevice; dana: HarnessDevice; proposalId: string; expiresAt: number }> {
+    const [adam, dana] = await devices(two);
+    const { proposalId, expiresAt } = await proposeBy(adam, two, spend2, 'Q4 payroll');
+    await dana.service.sync(ids(dana, two));
+    await signIn(dana, two, proposalId);
+    await adam.service.sync(ids(adam, two));
+    await adam.service.markSubmitted({ ...ids(adam, two), proposalId });
+    await dana.service.sync(ids(dana, two));
+    return { adam, dana, proposalId, expiresAt: expiresAt as number };
+  }
+  const [adamDevice, danaDevice] = [0, 1];
+
+  it('lists who proposed, signed and submitted, from which device, each backed by the signed frame it came in', async () => {
+    const { dana, proposalId } = await confirmed();
+    const { entries } = await dana.service.activity(ids(dana, two));
+    expect(entries.map(e => [e.kind, e.credential ?? '', e.device?.deviceId ?? '', e.via ?? '', e.proof])).toEqual([
+      ['proposed', two.people[0].credential, two.devices[adamDevice].binding.deviceId, '', 'signed'],
+      ['signed', two.people[0].credential, two.devices[adamDevice].binding.deviceId, 'room', 'signed'],
+      ['signed', two.people[1].credential, two.devices[danaDevice].binding.deviceId, 'own', 'signed'],
+      // A `submitted` names no owner of its own: it is the owner its device belongs to.
+      ['submitted', two.people[0].credential, two.devices[adamDevice].binding.deviceId, '', 'signed'],
+    ]);
+    expect(entries.every(e => e.proposalId === proposalId && e.memo === 'Q4 payroll' && e.txId === spend2.bundle.txId)).toBe(true);
+    expect(entries[0].device).toMatchObject({ label: two.devices[adamDevice].binding.label, removed: false });
+  });
+
+  it('keeps the proof after the request\u2019s working data is gone, and drops it with the vault unless kept', async () => {
+    const { dana, expiresAt } = await confirmed();
+    clock = expiresAt * 1000 + PROPOSAL_RETENTION_MS + 60_000;
+    await dana.service.syncAll();
+    expect((await dana.service.activity(ids(dana, two))).entries.map(e => e.proof)).toEqual(['signed', 'signed', 'signed', 'signed']);
+    await dana.service.leave(ids(dana, two));
+    expect([...dana.kv.map.keys()].filter(k => k.startsWith(EVIDENCE_PREFIX))).toEqual([]);
+  });
+
+  it('shows a signature imported by file as by file, its device unknown, never as device-signed', async () => {
+    const [adam] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await adam.service.addWitness({ ...ids(adam, two), proposalId, witnessFile: signingFileText(witnessBy(two, 1, spend2.bundle)) });
+    const filed = (await adam.service.activity(ids(adam, two))).entries.find(e => e.kind === 'signed' && e.credential === two.people[1].credential);
+    expect(filed).toMatchObject({ via: 'file', proof: 'file' });
+    expect(filed).not.toHaveProperty('device');
+  });
+
+  it('exports a log that verifies offline against the manifest inside it, memos only when asked', async () => {
+    const { dana } = await confirmed();
+    const { text } = await dana.service.exportActivity({ ...ids(dana, two), memos: false });
+    expect(text).not.toContain('Q4 payroll');
+    expect(await verifyActivityExport(text)).toMatchObject({ manifestOk: true, ok: true, unproven: 0 });
+    expect((await verifyActivityExport(text)).frames).toHaveLength(4);
+    expect((await dana.service.exportActivity({ ...ids(dana, two), memos: true })).text).toContain('Q4 payroll');
+    expect(await code(dana.service.exportActivity({ ...ids(dana, two), memos: 'yes' }))).toBe('INVALID_INPUT');
+  });
+
+  it('never lets an act without a device borrow another device\u2019s frame (review finding: records written before devices were)', async () => {
+    const { dana, proposalId } = await confirmed();
+    // As a record kept before this change: Adam's room signature names no device.
+    const key = `${PROPOSAL_PREFIX}${two.id}:${proposalId}`;
+    const stored = dana.kv.map.get(key) as { witnesses: { credential: string; deviceId?: string }[] };
+    dana.kv.map.set(key, { ...stored, witnesses: stored.witnesses.map(w => (w.credential === two.people[0].credential ? { ...w, deviceId: undefined } : w)) });
+    const adams = (await dana.service.activity(ids(dana, two))).entries.find(e => e.kind === 'signed' && e.credential === two.people[0].credential);
+    expect(adams).toMatchObject({ proof: 'none' });
+    expect(adams).not.toHaveProperty('device');
+    const file = JSON.parse((await dana.service.exportActivity(ids(dana, two))).text) as ActivityExport;
+    expect(file.requests[0].entries.find(e => e.kind === 'signed' && e.credential === two.people[0].credential)).not.toHaveProperty('frame');
+  });
+
+  it('keeps the evidence with the records when the owner keeps them, and reads the log without a room', async () => {
+    const { dana } = await confirmed();
+    const record = dana.records.get(two.id) as VaultRecord;
+    await dana.service.leave({ ...ids(dana, two), keepRecords: true });
+    expect([...dana.kv.map.keys()].filter(k => k.startsWith(EVIDENCE_PREFIX))).toHaveLength(1);
+    // Added back, but its manifest not checked on this device yet: no room, and the log still reads.
+    const unverified = await makeDevice(rooms, now, two, 1, two.devices[1], { verified: false });
+    unverified.records.set(two.id, record);
+    for (const [k, v] of dana.kv.map) unverified.kv.map.set(k, v);
+    expect((await unverified.service.list(ids(unverified, two))).room).toMatchObject({ available: false, reason: 'not_verified' });
+    expect((await unverified.service.activity(ids(unverified, two))).entries.map(e => e.proof)).toEqual(['signed', 'signed', 'signed', 'signed']);
+  });
+
+  it('refuses a proposal whose witness file is another owner\u2019s, so a signature is never recorded as made here (review finding)', async () => {
+    const [adam] = await devices(two);
+    expect(await code(adam.service.propose({ ...ids(adam, two), bundle: JSON.parse(spend2.text) as unknown, witnessFile: signingFileText(witnessBy(two, 1, spend2.bundle)) }))).toBe('WITNESS_INVALID:key_not_signer');
+  });
+
+  it('names what is wrong with an export: an altered frame, a frame of an unbound device, an act that is not the frame\u2019s', async () => {
+    const { dana, proposalId } = await confirmed();
+    const file = JSON.parse((await dana.service.exportActivity(ids(dana, two))).text) as ActivityExport;
+    const verdicts = async (f: ActivityExport) => (await verifyActivityExport(JSON.stringify(f))).frames.map(x => x.verdict);
+    const withEntry = (i: number, change: (e: ActivityExport['requests'][number]['entries'][number]) => object): ActivityExport =>
+      ({ ...file, requests: [{ ...file.requests[0], entries: file.requests[0].entries.map((e, k) => (k === i ? { ...e, ...change(e) } : e)) }] });
+    // One byte of the signature flipped.
+    const flipped = (hex: string) => `${hex.slice(0, -2)}${hex.slice(-2) === '00' ? '01' : '00'}`;
+    expect((await verdicts(withEntry(1, e => ({ frame: flipped(e.frame as string) }))))[1]).toBe('bad_signature');
+    // A frame for this vault and proposal, signed by a device no manifest of the vault names.
+    const stranger = await roomDevice(77, two.id, two.people[0]);
+    const forged = frameBy(two, stranger, proposalId, origin => cancelFrameOf(origin, fixedRandom('stranger cancel')));
+    expect((await verdicts(withEntry(3, () => ({ kind: 'cancelled', deviceId: bytesToHex(stranger.deviceId), frame: bytesToHex(encodeFrame(forged.signed)) }))))[3]).toBe('unknown_device');
+    // The frame of a signature claimed as a rejection, and two entries' frames swapped.
+    expect((await verdicts(withEntry(1, () => ({ kind: 'rejected' }))))[1]).toBe('mismatch');
+    const swapped: ActivityExport = { ...file, requests: [{ ...file.requests[0], entries: [file.requests[0].entries[1], file.requests[0].entries[0], ...file.requests[0].entries.slice(2)].map((e, i) => ({ ...e, frame: file.requests[0].entries[i].frame })) }] };
+    expect((await verdicts(swapped)).slice(0, 2)).toEqual(['mismatch', 'mismatch']);
+    // Not an export, or a manifest of another vault: refused whole.
+    expect(await verifyActivityExport('{}')).toMatchObject({ manifestOk: false, ok: false });
+    expect(await verifyActivityExport(JSON.stringify({ ...file, vaultId: 'ab'.repeat(32) }))).toMatchObject({ manifestOk: false });
+  });
+});
+
 describe('the shared address book (GV-33)', () => {
   const testnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
   const mainnet = (byte: string) => Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, { type: Cardano.CredentialType.KeyHash, hash: Hash28ByteBase16(byte.repeat(28)) }).toAddress().toBech32();
@@ -1427,6 +1718,9 @@ describe('the shared address book (GV-33)', () => {
     const [adam] = await devices(two);
     await adam.service.setAddressBookEntry({ ...ids(adam, two), address: ACME(), label: 'Acme' });
     expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(true);
+    // An address book operation is no act on a request: the activity log (GV-113) keeps nothing of it.
+    expect([...adam.kv.map.keys()].some(k => k.startsWith(EVIDENCE_PREFIX))).toBe(false);
+    expect((await adam.service.activity(ids(adam, two))).entries).toEqual([]);
     await adam.service.leave({ ...ids(adam, two), keepRecords: true });
     expect([...adam.kv.map.keys()].some(k => k.startsWith(ADDRESS_BOOK_PREFIX))).toBe(false);
   });
