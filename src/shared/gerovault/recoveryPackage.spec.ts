@@ -48,6 +48,7 @@ import {
   verifyOwnAttestationInManifests,
 } from './recoveryPackage';
 import { RegistrationInput, encodeRegistration } from './registration';
+import { vaultDRepScript } from './drep';
 import { buildVaultFromParticipants, vaultAddresses } from './scripts';
 import { vaultId } from './vaultId';
 import { ATTESTATION_METHOD, OwnerAttestation, isCanonicalAttestation, verifyAttestation } from './attestation';
@@ -570,6 +571,55 @@ describe('restore of a native vault', () => {
     const revealed = candidateOf(await restoreVaultFromPackage(honest, { roleKeys: people[0], chain: { network: 'preprod', revealedScripts: [b.payment.cbor] } }));
     expect(revealed.conflicts).toEqual([b.payment.hash]);
     expect(revealed.chainState.used).toBe(false);
+  });
+
+  it('a DRep script in this vault\'s own registration is not a conflict; one in another vault\'s is', async () => {
+    const honest = await opened(await standardContents(people, 0));
+    const paymentKeys = (standard.payment.script as Cardano.RequireAtLeastScript).scripts
+      .map(s => (s as Cardano.RequireSignatureScript).keyHash);
+    // Some wallets put an owners' payment keys in the DRep slot of a registration (types [0, 2, 3]).
+    // Threshold 1, so it is not the payment script itself.
+    const drep = vaultDRepScript(1, paymentKeys);
+    expect(drep.hash).not.toBe(standard.payment.hash);
+    const drepCbor = Serialization.NativeScript.fromCore(drep.script).toCbor();
+    const withDRep = (payment: string, stake: string): RegistrationInput => ({
+      metadata: { json: { types: [0, 2, 3] } },
+      nativeScripts: { cbors: [payment, stake, drepCbor] },
+    });
+    const own = candidateOf(await restoreVaultFromPackage(honest, {
+      roleKeys: people[0],
+      chain: { network: 'preprod', registrations: [withDRep(standard.payment.cbor, standard.stake.cbor)] },
+    }));
+    expect(own.chainState.registered).toBe(true);
+    expect(own.conflicts).toEqual([]);
+
+    const other = await buildVaultFromParticipants({
+      template: { kind: 'standard', threshold: 2 },
+      owners: [{ roleKeys: outsider, index: 1 }, { roleKeys: outsider2, index: 1 }, { roleKeys: outsider, index: 2 }],
+    });
+    const foreign = candidateOf(await restoreVaultFromPackage(honest, {
+      roleKeys: people[0],
+      chain: { network: 'preprod', registrations: [withDRep(other.payment.cbor, other.stake.cbor)] },
+    }));
+    expect(foreign.chainState.registered).toBe(false);
+    expect(foreign.conflicts).toEqual([drep.hash]);
+
+    const restoreWith = async (...registrations: RegistrationInput[]) =>
+      candidateOf(await restoreVaultFromPackage(honest, { roleKeys: people[0], chain: { network: 'preprod', registrations } }));
+    // The DRep script identical to the payment script (same keys, same threshold) is no conflict either.
+    const same = await restoreWith({ metadata: { json: { types: [0, 2, 3] } }, nativeScripts: { cbors: [standard.payment.cbor, standard.stake.cbor, standard.payment.cbor] } });
+    expect(same).toMatchObject({ chainState: { registered: true }, conflicts: [] });
+    // Without the stake script the registration is not of this whole vault: its DRep script counts.
+    const noStake = await restoreWith({ metadata: { json: { types: [0, 3] } }, nativeScripts: { cbors: [standard.payment.cbor, drepCbor] } });
+    expect(noStake.conflicts).toEqual([drep.hash]);
+    // Nor is a DRep script that holds the restorer's stake key.
+    const stakeKeys = (standard.stake.script as Cardano.RequireAtLeastScript).scripts.map(s => (s as Cardano.RequireSignatureScript).keyHash);
+    const withStake = vaultDRepScript(1, stakeKeys);
+    const stakeDRep = await restoreWith({
+      metadata: { json: { types: [0, 2, 3] } },
+      nativeScripts: { cbors: [standard.payment.cbor, standard.stake.cbor, Serialization.NativeScript.fromCore(withStake.script).toCbor()] },
+    });
+    expect(stakeDRep.conflicts).toEqual([withStake.hash]);
   });
 
   it('decodes registrations itself: hand-built objects and published noise are ignored', async () => {
