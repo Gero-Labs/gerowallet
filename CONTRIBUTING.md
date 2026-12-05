@@ -168,6 +168,18 @@ It is plain Markdown, so it reads fine without any AI tooling.
 - Check [CLAUDE.md](CLAUDE.md) for detailed technical documentation
 - Ask questions in [Issues](https://github.com/Gero-Labs/gerowallet/issues)
 
-## License
+## License and contributor terms
 
-By contributing, you agree that your contributions will be licensed under the project's [source-available, Non-Commercial license](LICENSE) (Copyright A.D. Labs).
+The project is published under a [source-available, Non-Commercial license](LICENSE) (Copyright A.D. Labs). Once merged, your contribution is distributed to everyone else under that license.
+
+By submitting a contribution (a pull request, a patch, or anything else you intend to be included in this repository), you agree that:
+
+1. **You keep the copyright in your contribution.** Nothing here transfers ownership.
+2. **You license it to A.D. Labs.** You grant A.D. Labs, and its successors and assigns, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, reproduce, modify, prepare derivative works of, publicly display, publicly perform, sublicense and distribute your contribution, in source or any other form, for any purpose, including commercial use, and to license it to others under the project's license or any other terms A.D. Labs chooses.
+3. **You license your patents.** You grant A.D. Labs, and everyone who receives the project from A.D. Labs, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license under any patent claims you own or control that your contribution, alone or combined with the project, would otherwise infringe.
+4. **You have the right to contribute it.** The contribution is your own original work, or you have the right to submit it on these terms. If your employer owns rights in what you create, you have their permission. If any part comes from someone else, you say so in the pull request and name its license.
+5. **No warranty.** You provide the contribution "as is" and are not required to support it.
+
+If you cannot agree to these terms, please open an issue instead of a pull request.
+
+Contributions made while the project was under the Apache License 2.0 remain under that license; see [NOTICE](NOTICE) and [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt).
