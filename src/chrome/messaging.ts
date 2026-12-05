@@ -5,6 +5,7 @@ import { isOptionsSenderAllowed, isOwnExtensionPageSender, ownExtension } from '
 import { claimedOriginMatchesSender } from './originBinding';
 import { BITCOIN_DAPP_ENABLED, isDappMethodAvailable } from './bitcoinDappGate';
 import { toMidnightConnectorError } from './midnightConnectorError';
+import { addWorkerConnectHandler } from './workerEventGate';
 
 interface Message {
   method?: string;
@@ -453,13 +454,14 @@ export const Messaging = {
         void Promise.resolve(chrome.tabs.remove(popupTabId)).catch(() => undefined);
       };
       popupLockDecliners.add(declineOnLock);
+      let removeConnectHandler: () => void = () => {};
       const answer = (response: unknown) => {
         if (answered) return;
         answered = true;
         popupLockDecliners.delete(declineOnLock);
         const entry = popupWaiters.get(popupTabId);
         if (entry && --entry.count <= 0) popupWaiters.delete(popupTabId);
-        chrome.runtime.onConnect.removeListener(connectionHandler);
+        removeConnectHandler();
         chrome.tabs.onRemoved.removeListener(tabsHandler);
         for (const port of [...bound.keys()]) unbind(port);
         resolve(response);
@@ -500,7 +502,7 @@ export const Messaging = {
         port.onDisconnect.addListener(disconnect);
       }
 
-      chrome.runtime.onConnect.addListener(connectionHandler);
+      removeConnectHandler = addWorkerConnectHandler(connectionHandler);
       chrome.tabs.onRemoved.addListener(tabsHandler);
     });
   },

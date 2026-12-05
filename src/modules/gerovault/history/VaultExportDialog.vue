@@ -136,6 +136,8 @@ const props = defineProps<{
   /** Reads every remaining page and waits for this device to read their transactions. */
   loadAll: () => Promise<void>;
   ownerName: (credential: string) => string;
+  /** The vault's participants' payment and stake key hashes: who an on-chain witness belongs to. */
+  participants?: readonly { readonly credential: string; readonly stakeKeyHash: string }[];
   tipHeight: number | null;
   /** A test hands the file in here instead of downloading it. */
   save?: (bytes: Uint8Array, fileName: string) => void;
@@ -158,7 +160,16 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 
 const options = computed<ExportOptions>(() => ({ memos: memos.value, approvers: approvers.value && format.value !== 'koinly_csv' }));
-const rows = computed(() => exportRows(props.history, props.entries, props.proposals, props.tipHeight, options.value, props.ownerName));
+/** A signing key hash to the participant it belongs to (its payment or its stake vault key). */
+const participantOf = computed(() => {
+  const byKey = new Map<string, string>();
+  for (const p of props.participants ?? []) {
+    byKey.set(p.credential, p.credential);
+    byKey.set(p.stakeKeyHash, p.credential);
+  }
+  return (keyHash: string) => byKey.get(keyHash);
+});
+const rows = computed(() => exportRows(props.history, props.entries, props.proposals, props.tipHeight, options.value, props.ownerName, participantOf.value));
 const summary = computed(() => exportSummary(rows.value));
 const subtitle = computed(() => t('gerovault.export.subtitle', {
   vault: props.vaultName ? displayLabel(props.vaultName) : t('gerovault.vault.title'),

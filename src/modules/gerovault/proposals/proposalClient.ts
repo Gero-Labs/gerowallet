@@ -10,11 +10,11 @@ import { inject, type InjectionKey } from 'vue';
 import { Messaging } from '@/chrome/messaging';
 import type { VaultProposalMessage } from '@/chrome/vaultProposalMessages';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import type { LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
+import type { AddressBookView, LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
 
-export type { LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
+export type { AddressBookView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
 
 /**
  * A background code (`ProposalErrorCode`), a code of the wallet's signing flow (`wrong-password`,
@@ -65,8 +65,16 @@ export interface ProposalClient {
   markSubmitted(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
   /** Posts this owner's stored DRep key announcement to the vault's room, for the co-owners' devices. */
   announceDRepKey(walletId: number, vaultId: string): Promise<{ readonly posted: true }>;
-  /** Removes the vault from this wallet (GV-90): this owner's proposals cancelled, the room left, a tombstone kept. */
-  leave(walletId: number, vaultId: string): Promise<LeaveResult>;
+  /**
+   * Removes the vault from this wallet (GV-90): this owner's proposals cancelled, the room left, a
+   * tombstone kept. Its request records go too unless `keepRecords` (GV-112).
+   */
+  leave(walletId: number, vaultId: string, keepRecords?: boolean): Promise<LeaveResult>;
+  /** The vault's shared address book (GV-33); `sync` reads the vault's room first. */
+  addressBook(walletId: number, vaultId: string, sync?: boolean): Promise<AddressBookView>;
+  /** Adds or renames an entry for every owner of the vault. */
+  setAddressBookEntry(walletId: number, vaultId: string, address: string, label: string): Promise<AddressBookView>;
+  removeAddressBookEntry(walletId: number, vaultId: string, address: string): Promise<AddressBookView>;
 }
 
 export function createProposalClient(send: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request)): ProposalClient {
@@ -96,7 +104,10 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     cancel: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_CANCEL', { walletId, vaultId, proposalId }),
     markSubmitted: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_SUBMITTED', { walletId, vaultId, proposalId }),
     announceDRepKey: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ANNOUNCE_DREP_KEY', { walletId, vaultId }),
-    leave: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_LEAVE', { walletId, vaultId }),
+    leave: (walletId, vaultId, keepRecords) => call('GEROVAULT_PROPOSAL_LEAVE', { walletId, vaultId, ...(keepRecords ? { keepRecords: true } : {}) }),
+    addressBook: (walletId, vaultId, sync = false) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_GET', { walletId, vaultId, sync }),
+    setAddressBookEntry: (walletId, vaultId, address, label) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_SET', { walletId, vaultId, address, label }),
+    removeAddressBookEntry: (walletId, vaultId, address) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_REMOVE', { walletId, vaultId, address }),
   };
 }
 

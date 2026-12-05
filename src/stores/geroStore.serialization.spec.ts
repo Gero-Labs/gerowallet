@@ -18,6 +18,7 @@ vi.mock('@/db/gero-db', () => ({
   deleteWallet: vi.fn(), createNewWallet: vi.fn(), createNewHardwareWallet: vi.fn(),
   getAllWallets: vi.fn(), setWalletName: vi.fn(), setWalletIcon: vi.fn(), updatePrivateKeyAndMnemonic: vi.fn(),
 }));
+vi.mock('@/utils/privateStore', () => ({ getPrivate: vi.fn(async () => undefined), setPrivate: vi.fn(async () => undefined) }));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -35,6 +36,8 @@ describe('geroStore persistence serialization', () => {
     const properties = reactive({ amount: 7n, labels: new Map([['ticker', 'GERO']]), updated: new Date('2026-10-13T00:00:00Z') });
     const record = reactive({ id: 1, name: 'Synthetic wallet', properties });
     store.setWallets({ 1: record as unknown as Wallet });
+    // The record is written once the private copy of the wallet list is (persistNow).
+    await vi.advanceTimersByTimeAsync(0);
     if (mode === 'debounced') {
       env.writes.length = 0;
       env.set.mockClear();

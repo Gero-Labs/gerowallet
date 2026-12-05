@@ -3,7 +3,8 @@
 # 1. "Chrome Extension CI/CD" (ci-cd.yml, called as the first job) builds the commit this
 #    workflow runs on, runs the unit suite and archives the package with its checksums.
 # 2. That package is re-checked: version, channel, identity and every file hash, for both
-#    the extension directory and its extracted ZIP.
+#    the extension directory and its extracted ZIP. Beside the tests, an independent rebuild
+#    (job "rebuild") makes the package again from the public recipe: it must be the same ZIP.
 # 3. The full isolated browser suites of Gero-Labs/gerowallet-e2e-tests (post-v2.7 in three
 #    shards, plus legacy) run against that ZIP, extracted. Any failure, or a test that
 #    passed only on retry, stops the release.
@@ -278,6 +279,69 @@ jobs:
           path: e2e-evidence/
           retention-days: 90
           if-no-files-found: warn
+
+  # Reproducible build (GV-128, #1884): the candidate is built again from its own package with
+  # the public recipe (scripts/reproduce-release.mjs, runbook: Reproducible build), the one
+  # anyone outside the team runs, and the upload waits until it gives the same ZIP, byte for
+  # byte. It is a different environment from "build": Debian in an image pinned by digest instead
+  # of this runner image, Node and npm from that image instead of setup-node, `npm ci` without
+  # install scripts, and a `git archive` of the commit instead of the checkout. It gets no
+  # repository variable or secret: every input comes from the package (build-inputs.json, the
+  # manifest key, the secret found in the code by its SHA-256), as it would for anyone else.
+  # The build runs inside the container; nothing is cached.
+  rebuild:
+    name: Independent rebuild (same ZIP from the public recipe)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      ZIP_SHA256: ${{ needs.verify.outputs.zip_sha256 }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+
+      - name: Download the tested package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gero-extension-${{ github.sha }}
+          path: candidate
+
+      # reproduce-release.mjs exits 1 when the rebuild differs and 2 when it could not run (Docker
+      # Hub, the npm registry, a bad package). Only the second is tried again, once.
+      - name: Rebuild with the public recipe
+        run: |
+          zip="candidate/release-evidence/Gero-v${RELEASE_VERSION}.zip"
+          echo "${ZIP_SHA256}  ${zip}" | sha256sum -c -
+          rebuild() { status=0; node scripts/reproduce-release.mjs "$zip" --out rebuild > rebuild.log 2>&1 || status=$?; cat rebuild.log; }
+          rebuild
+          if [ "$status" = 2 ]; then
+            echo "::warning::The rebuild could not run; trying once more"
+            rebuild
+          fi
+          case "$status" in
+            0) title="the same ZIP"; text="The public recipe rebuilt \`${GITHUB_SHA}\` from the package alone and got SHA-256 \`${ZIP_SHA256}\`." ;;
+            1) title="NOT the same package"; text="The release stops here. Differences:" ;;
+            *) title="could not run"; text="Nothing was compared; the release stops here. See the job log." ;;
+          esac
+          {
+            echo "### Independent rebuild: ${title}"
+            echo ""
+            echo "${text}"
+            echo ""
+            echo '```'
+            grep -E '^(Source|SHA-256|Reference|Files|differs|only in|REPRODUCED|NOT REPRODUCED|reproduce-release)' rebuild.log | head -200 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   # The two other packages of the in-place upgrade rehearsal (#1296), under the store's
   # extension ID so all three are one extension to Chrome:
@@ -592,7 +656,7 @@ jobs:
 
   submit:
     name: Tag and upload to the Chrome Web Store
-    needs: [verify, e2e, upgrade-rehearsal]
+    needs: [verify, e2e, upgrade-rehearsal, rebuild]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 30

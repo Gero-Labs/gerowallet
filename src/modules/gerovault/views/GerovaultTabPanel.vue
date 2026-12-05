@@ -73,6 +73,14 @@
     :checks="view?.checks.value ?? []"
     :details-visible="detailsVisible"
   />
+  <!-- The shared address book (GV-33): names the owners give addresses, beside the owners and threshold. -->
+  <VaultAddressBookCard
+    v-if="tab === 'policy' && record && facts && walletId !== undefined && record.status === 'accepted'"
+    :key="`book-${record.vaultId}`"
+    :wallet-id="walletId"
+    :vault-id="record.vaultId"
+    :participants="facts.participants"
+  />
 
   <!-- History › Tax: Nexus's tax data for the vault (`?view=tax`). -->
   <VaultTaxPanel
@@ -119,6 +127,7 @@
     :more="view.chain.historyMore.value"
     :load-all="loadAllHistory"
     :owner-name="ownerName"
+    :participants="facts?.participants ?? []"
     :tip-height="tipHeight"
     @close="exportOpen = false"
   />
@@ -161,6 +170,7 @@ import type { HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
 import { otherTaxVaults, type TaxVault } from '@/modules/gerovault/tax/taxVaults';
 import { networkStore } from '@/stores/networkStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
+import VaultAddressBookCard from '@/modules/gerovault/addressBook/VaultAddressBookCard.vue';
 import VaultBackupCountdown from '@/modules/gerovault/backup/VaultBackupCountdown.vue';
 import VaultBackupClaimDialog from '@/modules/gerovault/backup/VaultBackupClaimDialog.vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';

@@ -42,7 +42,7 @@ function deps(extra: Partial<CreateInviteDeps> = {}, client: Partial<CreateInvit
     client: full, auth: async password => ({ password }), untitledName: 'Shared vault', resumeSetupId: SETUP,
     push: onPush => { pushes.push(onPush); }, document: page.doc, ...extra,
   };
-  const options = { store: {} as VaultStore, walletId: WALLET, network: 'preprod' as const, unlockAccountKey: async () => { throw new Error('unused'); }, invites };
+  const options = { store: {} as VaultStore, walletId: WALLET, network: 'preprod' as const, unlockAccountKey: async () => { throw new Error('unused'); }, registeredKeyHashes: async () => new Set<string>(), invites };
   return { options, refreshSetup: full.refreshSetup as typeof refreshSetup, client: full, push: (event: VaultPushEvent) => pushes.forEach(fn => fn(event)), page };
 }
 

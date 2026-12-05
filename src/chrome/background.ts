@@ -1,4 +1,7 @@
-// Keep first: lands every locale before its reader (see backgroundLocales.ts).
+// Keep first: adds the push and onConnect listeners before the bundle's first top-level await,
+// or a push or port that wakes the worker is lost (workerEventGate.ts; scripts/worker-listener-guard.mjs).
+import { addWorkerConnectHandler, openWorkerConnectGate } from './workerEventGate';
+// Then: lands every locale before its reader (see backgroundLocales.ts).
 import './backgroundLocales';
 // Next: wraps fetch before anything can call it (signed-response check).
 import '@/api/signedFetchInstall';
@@ -82,13 +85,14 @@ import { installLocaleFor } from '@/chrome/installLocale';
 import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
-import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport } from '@/services/notify/notifyBackground';
+import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport, vaultReminders } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
 import { createVaultProposalBackground } from '@/services/vaultProposals/vaultProposalBackground';
 import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks';
+import { VAULT_REMINDER_ALARM, VAULT_REMINDER_PERIOD_MINUTES } from '@/services/vaultProposals/proposalReminders';
 import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
@@ -257,11 +261,6 @@ loadConfig().then(() => {
 // instead). Every chrome.sidePanel touch must be gated on this — an unguarded
 // call throws and, at top level, would kill the whole service worker.
 const sidePanelSupported = !!chrome.sidePanel;
-
-// Push notifications (handover B2/B3): service-worker listeners must be added in the
-// worker's first turn, synchronously, or a push wake never sees them. Feature-detected
-// inside (no-op where the worker has no push registration).
-installNotifyListeners();
 
 // Broadcast announcements: read the public feed once per worker start. Not awaited, and behind no
 // login: it is the same public feed for everyone, and only what verifies against the keys pinned
@@ -599,9 +598,9 @@ function syncDappRequestBadge(): void {
 }
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
-chrome.runtime.onConnect.addListener((port) => { acceptMidnightProverPort(port); });
+addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
 
-chrome.runtime.onConnect.addListener((port) => {
+addWorkerConnectHandler((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative
   // key (see admitPanelPort), which never collides with a real chrome tab id.
   const tabId = admitPanelPort(port, ownExtension(), () => syntheticPortSeq--);
@@ -870,6 +869,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     coinGeckoStore.updatePrices().catch(error => {
       console.warn('❌ Error refreshing CoinGecko prices:', error);
     });
+  } else if (alarm.name === VAULT_REMINDER_ALARM) {
+    // A vault request still waiting for this owner's signature reminds them again (GV-30).
+    void vaultReminders();
   } else if (alarm.name === 'wc-keepalive') {
     import('@/services/walletConnect/walletConnect.service').then(({ walletConnectService }) => {
       walletConnectService.pingAll().catch(() => {});
@@ -3165,6 +3167,11 @@ const vaultProposals = createVaultProposalBackground({
 for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
+// Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more
+// often than the period, and re-creating the alarm on every start would keep pushing it back.
+void chrome.alarms.get(VAULT_REMINDER_ALARM).then((existing) => {
+  if (!existing) void chrome.alarms.create(VAULT_REMINDER_ALARM, { delayInMinutes: 1, periodInMinutes: VAULT_REMINDER_PERIOD_MINUTES });
+}).catch(() => undefined);
 
 app.addToOptions(MessageTypes.REFRESH_LOGGED_WALLET_SECRET, async (request, sendResponse) => {
   try {
@@ -9141,3 +9148,12 @@ chrome.action.onClicked.addListener(openUI);
 app.listen();
 // A badge left over from a previous service-worker life would point at nothing.
 syncDappRequestBadge();
+
+// Keep last. workerEventGate.ts holds what woke the worker until here:
+// - push events, until the notify handlers are installed. They reach the vault and
+//   announcement hooks bound above (vaultInviteHooks, vaultProposalHooks), so a push
+//   released earlier would get the default hooks and show only the generic line;
+// - ports, until every connect handler above (and storeMessagingBg's) is registered.
+// Both are released in this turn's last statements, so nothing above may await first.
+installNotifyListeners();
+openWorkerConnectGate();
