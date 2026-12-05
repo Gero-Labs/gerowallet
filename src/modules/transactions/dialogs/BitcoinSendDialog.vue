@@ -6,13 +6,14 @@
     :subtitle="t('bitcoin.sendSubtitle', { currency: ticker })"
     :img="assts.sendSvg"
     img-color="var(--g-text-1)"
-    :min-height="0"
+    :min-height="BTC_SEND_HEIGHT"
+    :height="BTC_SEND_HEIGHT"
     :scrollable="true"
     :loading="loading"
     :persistent="true"
     @close="closeDialog"
   >
-    <v-card-text class="px-5 pt-1 pb-5 btc-send">
+    <v-card-text class="px-5 pt-1 pb-4 btc-send">
 
       <!-- ── Step progress ── -->
       <ol class="btc-send__steps">
@@ -226,26 +227,25 @@
           </div>
         </div>
       </transition>
-
-      <!-- ── Navigation ── -->
-      <div class="btc-send__nav">
-        <GButton v-if="currentStep > 1 && !loading" tier="secondary" @click="prevStep()">
-          <v-icon size="small" start>mdi-arrow-left</v-icon>
-          {{ $t('common.back') }}
-        </GButton>
-        <span v-else />
-
-        <GButton v-if="currentStep < 3" tier="primary" :disabled="!isStepValid" @click="nextStep()">
-          {{ $t('common.continue') }}
-          <v-icon size="small" end>mdi-arrow-right</v-icon>
-        </GButton>
-        <GButton v-else tier="primary" :disabled="!isStepValid" :loading="loading" @click="confirmSend()">
-          <v-icon size="small" start>mdi-send</v-icon>
-          {{ $t('send.send') }}
-        </GButton>
-      </div>
-
     </v-card-text>
+
+    <!-- ── Navigation: outside the content area, so it never scrolls or moves ── -->
+    <v-card-actions class="btc-send__nav px-5 pt-0 pb-5">
+      <GButton v-if="currentStep > 1 && !loading" tier="secondary" @click="prevStep()">
+        <v-icon size="small" start>mdi-arrow-left</v-icon>
+        {{ $t('common.back') }}
+      </GButton>
+      <span v-else />
+
+      <GButton v-if="currentStep < 3" tier="primary" :disabled="!isStepValid" @click="nextStep()">
+        {{ $t('common.continue') }}
+        <v-icon size="small" end>mdi-arrow-right</v-icon>
+      </GButton>
+      <GButton v-else tier="primary" :disabled="!isStepValid" :loading="loading" @click="confirmSend()">
+        <v-icon size="small" start>mdi-send</v-icon>
+        {{ $t('send.send') }}
+      </GButton>
+    </v-card-actions>
   </BaseDialog>
 </template>
 
@@ -258,6 +258,7 @@ import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import assts from '@/utils/assets';
 import networks from '@/utils/networks';
@@ -280,6 +281,11 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void;
   (e: 'success', txId: string): void;
 }>();
+
+/** The fee step with the fallback-rates warning is the tallest (708px in English, German and
+ *  Spanish): every step takes its height, so the dialog keeps one size and Back / Continue / Send
+ *  stay put. */
+const BTC_SEND_HEIGHT = stepDialogHeight(724);
 
 const ticker = computed(() =>
   networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network)
@@ -880,6 +886,7 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 }
 
 /* ── Navigation ─────────────────────────────────────────── */
+/* The card's foot on every step: a v-card-actions after the content area. */
 .btc-send__nav {
   display: flex;
   align-items: center;

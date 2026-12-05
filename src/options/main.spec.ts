@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const env = vi.hoisted(() => ({
   wallet: { loggedWallet: null as { id: number } | null, isLocked: true, isSyncing: false },
   hydration: () => Promise.resolve(),
+  geroHydration: () => Promise.resolve(),
   language: () => Promise.resolve(),
   i18n: { locale: 'us' },
   router: null as unknown as Router,
@@ -30,7 +31,7 @@ vi.mock('@/stores/walletStore', async () => {
   env.wallet = reactive(env.wallet);
   return { walletStore: env.wallet, hydrateWalletStore: () => env.hydration() };
 });
-vi.mock('@/stores/geroStore', () => ({ geroStore: { config: { locale: 'us' } } }));
+vi.mock('@/stores/geroStore', () => ({ geroStore: { config: { locale: 'us' } }, hydrateGeroStore: () => env.geroHydration() }));
 vi.mock('@/stores/featureFlagsStore', () => ({ default: { initialize: async () => {} } }));
 vi.mock('@/services/activityTracker.service', () => ({ activityTracker: { start: vi.fn(), stop: vi.fn() } }));
 vi.mock('@/plugins/i18n', () => ({ default: env.i18n, i18nPlugin: { install() {} }, loadLanguage: () => env.language() }));
@@ -60,6 +61,7 @@ beforeEach(() => {
   env.i18n.locale = 'us';
   env.mounted.mockClear();
   env.hydration = async () => {};
+  env.geroHydration = async () => {};
   env.language = async () => {};
 
   const component = { render: () => h('div') };
@@ -119,6 +121,7 @@ describe('options entry point', () => {
   it('mounts once after five seconds when all storage remains pending', async () => {
     storage.mockImplementation(() => {});
     env.hydration = () => new Promise(() => {});
+    env.geroHydration = () => new Promise(() => {});
     await import('./main');
     await vi.advanceTimersByTimeAsync(4999);
     expect(mount).not.toHaveBeenCalled();
@@ -154,6 +157,7 @@ describe('options entry point', () => {
   it('mounts after rejected hydration and a synchronous storage failure', async () => {
     storage.mockImplementation(() => { throw new Error('storage unavailable'); });
     env.hydration = () => Promise.reject(new Error('read failed'));
+    env.geroHydration = () => Promise.reject(new Error('read failed'));
     await import('./main');
     await tick();
     expect(mount.mock.calls.filter(([target]) => target === '#app')).toHaveLength(1);
