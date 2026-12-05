@@ -6,6 +6,10 @@ This product includes software developed by A.D. Labs (https://gerowallet.io).
 Licensed under the source-available, Non-Commercial license in the LICENSE
 file. See that file for the full terms.
 
+Third-party components included in or distributed with this product
+(dependencies and vendored files) remain under their own licenses, and
+the LICENSE file does not change their terms.
+
 Earlier versions of this repository were published under the Apache License,
 Version 2.0. Copies of those versions obtained under that license remain
 under it. Their attribution notice was:
