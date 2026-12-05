@@ -106,7 +106,7 @@
     "crx": "^5.0.1",
     "crypto-random-string": "^5.0.0",
     "dexie": "^4.4.7",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "flag-icons": "6.15.0",
     "highcharts": "^11.4.9",
     "howler": "^2.2.4",
