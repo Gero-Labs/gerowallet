@@ -11,7 +11,7 @@ import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { createInviteApi, type InviteTransport } from '../inviteApi';
 import { publishableInviteKey } from '../deviceInviteKey';
-import { cip8AttestationOf, type VaultKeyMaterial } from '../inviteKeys';
+import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from '../inviteKeys';
 import { createInviteRecords, memoryInviteKv, type InviteRecords } from '../inviteRecords';
 import { InviteServiceError, createInviteService, type InviteService } from '../inviteService';
 import type { FakeSync } from './fakeSync';
@@ -36,9 +36,12 @@ export function wallet(id: number, overrides: Partial<Wallet> = {}): Wallet {
 }
 
 /** The vault payment key of a test account at `index`, as the background would open it. */
-export async function material(walletId: number, index: number): Promise<VaultKeyMaterial> {
+export async function material(walletId: number, chooseOrIndex: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
   const account = accounts![ACCOUNT_OF[walletId]];
-  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(account.toPublic().hex())), index);
+  const accountKey = multisigAccountPublicKey(account.toPublic().hex());
+  // The service hands over a chooser for a new index, as the worker's `openVaultKey` takes it.
+  const index = typeof chooseOrIndex === 'function' ? await chooseOrIndex(accountKey) : chooseOrIndex;
+  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(accountKey), index);
   const credential = (await vaultKeyHashes(keys)).payment;
   const signer = account.derive([0, index]).toRawKey();
   let wiped = false;
@@ -114,6 +117,7 @@ export function makeDevice(sync: FakeSync, now: () => number, name: string, wall
     },
     vaultIndexes: async () => [],
     keyGroup: async () => [],
+    registeredKeyHashes: async () => new Set<string>(),
     resolveHandle: async () => null,
     random,
     now,

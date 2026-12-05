@@ -28,6 +28,10 @@ vi.mock('@/modules/gerovault/create/ownAccountKey', () => ({
 vi.mock('@/modules/gerovault/chain/vaultChainReader', () => ({
   createVaultChainReader: () => ({ history: mocks.history }),
 }));
+// No vault on chain uses this wallet's keys (the scan itself: registrationScan.spec.ts).
+vi.mock('@/modules/gerovault/chain/registrationScan', () => ({
+  walletRegisteredKeyHashes: async () => new Set<string>(),
+}));
 // The registration dialog signs through the wallet's own signing path, covered by registrationTx.spec.ts.
 // Invitations do not answer on this page (the key-by-paste flow is what is tested); the indexes
 // they hold are this device's own records and are read all the same.

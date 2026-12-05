@@ -9,6 +9,7 @@ export * from './paths';
 export * from './keys';
 export * from './scripts';
 export * from './indexAllocation';
+export * from './onChainIndexes';
 export * from './backupTime';
 export * from './vaultId';
 export {
@@ -35,12 +36,14 @@ export type {
   RebuildParticipant,
   RebuildRefusalCode,
   RebuildResult,
+  RegisteredScript,
   RegistrationEncryption,
   RegistrationInput,
   RegistrationJson,
   RegistrationJsonValue,
   RegistrationRefusal,
   RegistrationRefusalCode,
+  RegistrationRole,
   RegistrationText,
   VaultDescription,
 } from './registration';

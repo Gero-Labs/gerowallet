@@ -450,14 +450,18 @@ function serializeValue(_key: string, value: unknown): unknown {
 // Content scripts can read and rewrite that record (privateStore.ts). The Arkhia
 // credentials never go there, and the proof-server choice and the proving consent,
 // which decide where a shielded transaction is sent to be proven, are read from the
-// extension's private copy.
+// extension's private copy. The keys beside the addresses stay out of it as well.
 const persister = new StorePersister(midnightStore as unknown as Record<string, unknown>, {
   storeName: STORE_NAME,
   bulkFields: ['transactions', 'utxos', 'refreshSnapshot'],
   replacer: serializeValue,
   // Per-wallet chain state is keyed by the active unshielded address.
   scope: (state) => (typeof state['activeWalletKey'] === 'string' ? state['activeWalletKey'] : null),
-  redact: (field, value) => (field === 'proofServer' ? withoutProofServerCredentials(value) : value),
+  redact: (field, value) => {
+    if (field === 'proofServer') return withoutProofServerCredentials(value);
+    if (field === 'addresses') return withoutAddressKeys(value);
+    return value;
+  },
   // After a restart, the previous worker's values until this one has its own (see bootStandIn).
   standIn: (field, value) => bootStandIn(field, value),
   trustedFields: ['proofServer', 'shieldedProvingConsent'],
@@ -467,6 +471,21 @@ function withoutProofServerCredentials(value: unknown): unknown {
   if (!value || typeof value !== 'object') return value;
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- taken out, not used
   const { zkpaasApiKey: _key, zkpaasApiSecret: _secret, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
+/**
+ * `addresses` as chrome.storage.local may hold it: the addresses, without the two public
+ * keys derived beside them. `cardanoXpub` is the Cardano account key, which derives
+ * every address of that account (storageRedaction.ts); `publicKeyHex` is the unshielded
+ * signing key. Nothing reads either from this store: the worker takes them from the
+ * wallet record (walletBg.getMidnightWalletKeys). The same object when it has neither.
+ */
+function withoutAddressKeys(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  if (!('cardanoXpub' in value) && !('publicKeyHex' in value)) return value;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- taken out, not used
+  const { cardanoXpub: _xpub, publicKeyHex: _key, ...rest } = value as Record<string, unknown>;
   return rest;
 }
 
