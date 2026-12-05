@@ -6720,6 +6720,8 @@ export default {
   'signTx.decodeFailedTitle': 'Diese Transaktion konnte nicht entschlüsselt werden',
   'signTx.decodeFailedBody': 'Gero konnte nicht lesen, was diese Transaktion tatsächlich bewirkt. Blind zu signieren ist unsicher - fahren Sie nur fort, wenn Sie dieser dApp voll vertrauen.',
   'signTx.decodeFailedAck': 'Ich verstehe das Risiko und möchte trotzdem signieren',
+  'signTx.ackPendingCue': 'Prüfen Sie die Warnung und setzen Sie das Häkchen, um zu signieren',
+  'signTx.warningsBelow': '{count} Warnung weiter unten | {count} Warnungen weiter unten',
   'signTx.networkMismatchTitle': 'Diese Transaktion zielt auf ein anderes Netzwerk ab',
   'signTx.networkMismatchBody': 'Diese Transaktion oder eine ihrer Adressen gehört zu einem anderen Netzwerk als Ihre aktive Wallet. Das bedeutet meist, dass die dApp die Transaktion falsch erstellt hat - das Signieren kann fehlschlagen oder Gelder an eine unerwartete Adresse senden.',
   'signTx.networkMismatchAck': 'Ich verstehe das Risiko und möchte trotzdem signieren',

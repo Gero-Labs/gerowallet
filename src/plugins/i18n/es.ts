@@ -6226,6 +6226,8 @@ export default {
   'signTx.decodeFailedTitle': 'No se pudo decodificar esta transacción',
   'signTx.decodeFailedBody': 'Gero no pudo leer lo que realmente hace esta transacción. Firmar a ciegas no es seguro - continúa solo si confías plenamente en esta dApp.',
   'signTx.decodeFailedAck': 'Entiendo el riesgo y quiero firmar de todos modos',
+  'signTx.ackPendingCue': 'Revisa la advertencia y marca su casilla para firmar',
+  'signTx.warningsBelow': '{count} advertencia más abajo | {count} advertencias más abajo',
   'signTx.networkMismatchTitle': 'Esta transacción apunta a otra red',
   'signTx.networkMismatchBody': 'Esta transacción, o una de sus direcciones, pertenece a una red distinta de la de tu billetera activa. Esto suele significar que la dApp creó la transacción de forma incorrecta - firmarla puede fallar o enviar fondos a un lugar inesperado.',
   'signTx.networkMismatchAck': 'Entiendo el riesgo y quiero firmar de todos modos',
