@@ -3,7 +3,7 @@
   "displayName": "Gero Dashboard",
   "version": "2.8.1",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "A Multi-chain Light Wallet Merging Web2 and Web3",
   "scripts": {
     "dev": "npm run clear && cross-env NODE_ENV=development NODE_OPTIONS='--max-old-space-size=6144 --max-semi-space-size=256' run-p dev:*",

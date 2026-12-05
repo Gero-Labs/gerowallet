@@ -1,4 +1,7 @@
-// Keep first: lands every locale before its reader (see backgroundLocales.ts).
+// Keep first: adds the push and onConnect listeners before the bundle's first top-level await,
+// or a push or port that wakes the worker is lost (workerEventGate.ts; scripts/worker-listener-guard.mjs).
+import { addWorkerConnectHandler, openWorkerConnectGate } from './workerEventGate';
+// Then: lands every locale before its reader (see backgroundLocales.ts).
 import './backgroundLocales';
 // Next: wraps fetch before anything can call it (signed-response check).
 import '@/api/signedFetchInstall';
@@ -260,11 +263,6 @@ loadConfig().then(() => {
 // instead). Every chrome.sidePanel touch must be gated on this — an unguarded
 // call throws and, at top level, would kill the whole service worker.
 const sidePanelSupported = !!chrome.sidePanel;
-
-// Push notifications (handover B2/B3): service-worker listeners must be added in the
-// worker's first turn, synchronously, or a push wake never sees them. Feature-detected
-// inside (no-op where the worker has no push registration).
-installNotifyListeners();
 
 // Broadcast announcements: read the public feed once per worker start. Not awaited, and behind no
 // login: it is the same public feed for everyone, and only what verifies against the keys pinned
@@ -602,7 +600,7 @@ function syncDappRequestBadge(): void {
 }
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
-chrome.runtime.onConnect.addListener((port) => { acceptMidnightProverPort(port); });
+addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
 
 // The vault pages that reach a Ledger wallet's device, for its vault key's attestations (GV-105,
 // services/vaultInvites/ledgerAttesters.ts). Our own extension pages only.
@@ -610,9 +608,9 @@ const ledgerAttesters = createLedgerAttesterRegistry({
   own: ownExtension,
   random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
 });
-chrome.runtime.onConnect.addListener((port) => { ledgerAttesters.accept(port); });
+addWorkerConnectHandler((port) => { ledgerAttesters.accept(port); });
 
-chrome.runtime.onConnect.addListener((port) => {
+addWorkerConnectHandler((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative
   // key (see admitPanelPort), which never collides with a real chrome tab id.
   const tabId = admitPanelPort(port, ownExtension(), () => syntheticPortSeq--);
@@ -9181,3 +9179,12 @@ chrome.action.onClicked.addListener(openUI);
 app.listen();
 // A badge left over from a previous service-worker life would point at nothing.
 syncDappRequestBadge();
+
+// Keep last. workerEventGate.ts holds what woke the worker until here:
+// - push events, until the notify handlers are installed. They reach the vault and
+//   announcement hooks bound above (vaultInviteHooks, vaultProposalHooks), so a push
+//   released earlier would get the default hooks and show only the generic line;
+// - ports, until every connect handler above (and storeMessagingBg's) is registered.
+// Both are released in this turn's last statements, so nothing above may await first.
+installNotifyListeners();
+openWorkerConnectGate();

@@ -4,8 +4,12 @@
  * ledger" draws it. Pure.
  *
  * - Gero CSV is one row per event and per asset leg, under the design's header (`GERO_CSV_HEADER`).
- *   Columns this device cannot fill yet (the fiat value at the time, its rate, the slot, on-chain
- *   signers, the executor) are left empty: a value is never invented, and unpriced is never zero.
+ *   Columns this device cannot fill yet (the fiat value at the time, its rate, the slot, the
+ *   executor) are left empty: a value is never invented, and unpriced is never zero.
+ * - `signers` are the vault's participants whose witness in the transaction itself verifies over its
+ *   id (`verifiedSigners`): chain data, so always filled, by their payment key hash; by the names
+ *   this device gives them only when the options ask for who approved. `approvers` and `proposer`
+ *   are this device's record of the request (GV-112), kept after the request's working data is gone.
  * - A transaction this device could not read is a provider-only row: its id and time, no amounts,
  *   marked. Koinly gets no row for it.
  * - Settled at 15 blocks, final at 2,160 (DECISION 13): every row carries its depth and status, and
@@ -58,6 +62,8 @@ export interface ExportRow {
   readonly memo?: string;
   readonly proposer?: string;
   readonly approvers?: readonly string[];
+  /** The vault's participants who signed the transaction on chain: named, or by key hash without approvers. Absent: none known. */
+  readonly signers?: readonly string[];
 }
 
 export interface ExportSummary {
@@ -87,14 +93,19 @@ export function exportRows(
   tipHeight: number | null,
   options: ExportOptions,
   ownerName: (credential: string) => string,
+  /** The participant a signing key belongs to (by its payment or stake key hash); undefined for any other key. */
+  participantOf: (keyHash: string) => string | undefined = () => undefined,
 ): ExportRow[] {
   return history.map(item => {
     const hash = item.txHash.toLowerCase();
     const entry = entries.get(hash);
     const proposal = proposals.get(hash);
+    // Names are this device's: written only when asked for, as for the approvers; the key hashes are the chain's.
+    const signers = [...new Set((entry?.signers ?? []).map(participantOf).filter((c): c is string => c !== undefined))].map(c => (options.approvers ? ownerName(c) : c));
     const extra = {
       ...(options.memos && proposal?.memo ? { memo: proposal.memo } : {}),
       ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposal.proposer ? { proposer: ownerName(proposal.proposer) } : {}) } : {}),
+      ...(signers.length > 0 ? { signers } : {}),
     };
     const base = {
       txHash: hash,
@@ -202,7 +213,7 @@ export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: Ex
       `${r.txHash}#${i}`, vaultId, isoText(r.blockTime), r.blockHeight === null ? '' : String(r.blockHeight), '',
       r.depth === null ? '' : String(r.depth), r.reconciled ? r.status : 'provider_only', '', r.kind, categoryOf(r.kind), r.counterparty, '',
       leg.asset, leg.amount, i === 0 && r.feeLovelace > 0n ? adaText(r.feeLovelace) : '', '', '', '', '',
-      options.approvers ? r.proposer ?? '' : '', options.approvers ? (r.approvers ?? []).join('; ') : '', '',
+      options.approvers ? r.proposer ?? '' : '', options.approvers ? (r.approvers ?? []).join('; ') : '', (r.signers ?? []).join('; '),
       '', '', '', options.memos ? r.memo ?? '' : '',
     ])));
   }
@@ -247,6 +258,7 @@ export function geroJson(rows: readonly ExportRow[], meta: ExportMeta, options: 
       ...(r.memo !== undefined ? { memo: r.memo } : {}),
       ...(r.proposer !== undefined ? { proposer: r.proposer } : {}),
       ...(r.approvers !== undefined ? { approvers: r.approvers } : {}),
+      ...(r.signers !== undefined ? { signers: r.signers } : {}),
     })),
   }, null, 2)}\n`;
 }

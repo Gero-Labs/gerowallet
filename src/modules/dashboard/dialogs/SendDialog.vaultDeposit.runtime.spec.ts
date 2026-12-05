@@ -7,6 +7,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import type { Cardano } from '@cardano-sdk/core';
 import type { TransactionSigningOptions } from '@/shared/composables/useTransactionSigning';
 import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE } from '@/modules/gerovault/detail/context';
+import { GEROVAULT_DRILL_INPUTS } from '@/modules/gerovault/detail/contextKeys';
 import { memoryStore, vaultFixture, withManifest, type VaultFixture } from '@/modules/gerovault/detail/__fixtures__/vaultFixtures';
 
 const mocks = vi.hoisted(() => ({
@@ -104,7 +105,8 @@ async function withRecipient(address: string, verifier?: () => Promise<boolean>)
   const store = memoryStore([withManifest(f.record, f.manifest)]);
   const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: true }, global: {
     plugins: [createTestVuetify()], mocks: { $t: (key: string) => key },
-    provide: { [GEROVAULT_STORE as symbol]: store, [GEROVAULT_FUNDING_VERIFIER as symbol]: verifier ?? (async () => false) },
+    // The vault has spent once already: its first-spend drill (GV-21) is over, so only the funding gate is under test.
+    provide: { [GEROVAULT_STORE as symbol]: store, [GEROVAULT_FUNDING_VERIFIER as symbol]: verifier ?? (async () => false), [GEROVAULT_DRILL_INPUTS as symbol]: { state: async () => ({ kind: 'done' as const, txId: 'cd'.repeat(32) }), held: async () => ({ lovelace: 0n, assets: 0 }) } },
   } });
   await flushPromises();
   await dialog().get('[data-recipient]').trigger('click');
