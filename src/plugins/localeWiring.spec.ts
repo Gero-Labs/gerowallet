@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import TimeAgo from 'javascript-time-ago';
-import { helpLocale } from '@/api/help.api';
+import { helpLocale } from '@/api/helpLocale';
 import { formatHelpDate, helpReadsInEnglish } from '@/modules/help/helpFormat';
 import { LOCALES as ANNOUNCEMENT_LOCALES } from '@/services/announcements/announcementRules';
 import { toBcp47 } from '@/services/notify/notifyRegistration';
@@ -175,7 +175,7 @@ describe('every ready language', () => {
 
   for (const key of READY_LANGUAGES) {
     // The backend's own names (its Spanish is 'es-ES'), so only the language is compared.
-    it(`${key}: the help centre asks the backend for it, or says it reads in English (help.api.ts)`, () => {
+    it(`${key}: the help centre asks the backend for it, or says it reads in English (api/helpLocale.ts)`, () => {
       if (HELP_STILL_IN_ENGLISH.includes(key)) {
         expect(helpLocale(key)).toBe('en-US');
         expect(helpReadsInEnglish(key)).toBe(true);

@@ -34,12 +34,8 @@ export interface HelpResult extends HelpArticleSummary {
 export interface HelpPage { items?: HelpResult[]; results?: HelpResult[]; total: number; nextCursor: string | null; sources: HelpSource[] }
 export interface HelpArticleResponse { article: PublishedHelpArticle; resolvedLocale: string; isLocaleFallback: boolean; sources: HelpSource[] }
 const client = axios.create({ baseURL: import.meta.env['VITE_BACKEND_URL'], timeout: 12000, withCredentials: false });
-/** The help backend's name for one of our locale keys. A list of its own, not `localeTag()`: the names are
- *  the backend's (its Spanish is 'es-ES'), and a language is added only once the backend accepts it. Until
- *  then its help is asked for in English (the backend answers an unknown name with 400, so sending
- *  'ja-JP' would fail every help request) and `helpReadsInEnglish()` tells the reader to say so. Japanese
- *  is in that state: `localeWiring.spec.ts` names it and fails if it is forgotten. */
-export const helpLocale = (locale: string): string => locale === 'de' ? 'de-DE' : locale === 'es' ? 'es-ES' : 'en-US';
+/** The backend's name for a locale key. Defined in `helpLocale.ts`, which has no HTTP client. */
+export { helpLocale } from './helpLocale';
 export async function getHelpHome(locale: string, signal: AbortSignal): Promise<HelpHome> {
   return (await client.get<HelpHome>('/api/help/home', { params: { locale }, signal })).data;
 }

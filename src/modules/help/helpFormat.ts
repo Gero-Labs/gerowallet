@@ -1,4 +1,4 @@
-import { helpLocale } from '@/api/help.api';
+import { helpLocale } from '@/api/helpLocale';
 import { localeLanguage } from '@/plugins/i18n.config';
 
 /** Short, locale-aware calendar date for Help content ("Oct 2, 2026"); empty when the value is not a date. */
