@@ -322,7 +322,14 @@ const backupChip = computed(() => {
 const walletVaults = ref<readonly VaultRecord[]>([]);
 watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async ([id, to]) => {
   if (id === undefined || !to) return;
-  walletVaults.value = await store.list(id).catch(() => []);
+  const own = await store.list(id).catch(() => [] as VaultRecord[]);
+  // A change of owners (GV-110) whose new vault another wallet on this device holds: named from there.
+  // Read from the store: the change's new vault is written on the record from Create.
+  const change = own.find(v => v.vaultId === record.value?.vaultId)?.ownerChange;
+  const elsewhere = change && change.walletId !== id && change.successorVaultId === to && !own.some(v => v.vaultId === to)
+    ? await store.get(change.walletId, to).catch(() => undefined)
+    : undefined;
+  walletVaults.value = elsewhere ? [...own, elsewhere] : own;
 }, { immediate: true });
 const { openSendDialog } = useQuickActionDialogs();
 function deposit(): void {

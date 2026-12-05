@@ -18,6 +18,10 @@ export const VAULT_PROPOSAL_MESSAGES = [
   'GEROVAULT_PROPOSAL_LEAVE',
   'GEROVAULT_PROPOSAL_ACTIVITY',
   'GEROVAULT_PROPOSAL_EXPORT_ACTIVITY',
+  // The vault's shared address book (GV-33), kept and shared by the same room service.
+  'GEROVAULT_PROPOSAL_ADDRESS_BOOK_GET',
+  'GEROVAULT_PROPOSAL_ADDRESS_BOOK_SET',
+  'GEROVAULT_PROPOSAL_ADDRESS_BOOK_REMOVE',
 ] as const;
 
 export type VaultProposalMessage = (typeof VAULT_PROPOSAL_MESSAGES)[number];

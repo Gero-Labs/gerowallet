@@ -10,11 +10,11 @@ import { inject, type InjectionKey } from 'vue';
 import { Messaging } from '@/chrome/messaging';
 import type { VaultProposalMessage } from '@/chrome/vaultProposalMessages';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import type { ActivityEntryView, LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
+import type { ActivityEntryView, AddressBookView, LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
 
-export type { ActivityEntryView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
+export type { ActivityEntryView, AddressBookView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
 
 /**
  * A background code (`ProposalErrorCode`), a code of the wallet's signing flow (`wrong-password`,
@@ -74,6 +74,11 @@ export interface ProposalClient {
   activity(walletId: number, vaultId: string): Promise<{ readonly entries: readonly ActivityEntryView[] }>;
   /** The activity log as a file to save (`gero-vault-activity/v1`); memos only when asked. */
   exportActivity(walletId: number, vaultId: string, memos: boolean): Promise<{ readonly text: string }>;
+  /** The vault's shared address book (GV-33); `sync` reads the vault's room first. */
+  addressBook(walletId: number, vaultId: string, sync?: boolean): Promise<AddressBookView>;
+  /** Adds or renames an entry for every owner of the vault. */
+  setAddressBookEntry(walletId: number, vaultId: string, address: string, label: string): Promise<AddressBookView>;
+  removeAddressBookEntry(walletId: number, vaultId: string, address: string): Promise<AddressBookView>;
 }
 
 export function createProposalClient(send: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request)): ProposalClient {
@@ -106,6 +111,9 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     leave: (walletId, vaultId, keepRecords) => call('GEROVAULT_PROPOSAL_LEAVE', { walletId, vaultId, ...(keepRecords ? { keepRecords: true } : {}) }),
     activity: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ACTIVITY', { walletId, vaultId }),
     exportActivity: (walletId, vaultId, memos) => call('GEROVAULT_PROPOSAL_EXPORT_ACTIVITY', { walletId, vaultId, memos }),
+    addressBook: (walletId, vaultId, sync = false) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_GET', { walletId, vaultId, sync }),
+    setAddressBookEntry: (walletId, vaultId, address, label) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_SET', { walletId, vaultId, address, label }),
+    removeAddressBookEntry: (walletId, vaultId, address) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_REMOVE', { walletId, vaultId, address }),
   };
 }
 

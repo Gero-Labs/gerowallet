@@ -36,6 +36,9 @@ export const VAULT_PROPOSAL_ROUTES: Readonly<Record<VaultProposalMessage, (servi
   GEROVAULT_PROPOSAL_LEAVE: (s, d) => s.leave({ walletId: d['walletId'], vaultId: d['vaultId'], keepRecords: d['keepRecords'] }),
   GEROVAULT_PROPOSAL_ACTIVITY: (s, d) => s.activity({ walletId: d['walletId'], vaultId: d['vaultId'] }),
   GEROVAULT_PROPOSAL_EXPORT_ACTIVITY: (s, d) => s.exportActivity({ walletId: d['walletId'], vaultId: d['vaultId'], memos: d['memos'] }),
+  GEROVAULT_PROPOSAL_ADDRESS_BOOK_GET: (s, d) => s.addressBook({ walletId: d['walletId'], vaultId: d['vaultId'], sync: d['sync'] }),
+  GEROVAULT_PROPOSAL_ADDRESS_BOOK_SET: (s, d) => s.setAddressBookEntry({ walletId: d['walletId'], vaultId: d['vaultId'], address: d['address'], label: d['label'] }),
+  GEROVAULT_PROPOSAL_ADDRESS_BOOK_REMOVE: (s, d) => s.removeAddressBookEntry({ walletId: d['walletId'], vaultId: d['vaultId'], address: d['address'] }),
 };
 
 /** One message's handler. `service` is resolved per request (the worker builds it lazily). */

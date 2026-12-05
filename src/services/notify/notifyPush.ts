@@ -42,8 +42,10 @@ export type VaultPushLookup =
  * (`proposalService.forPush`): who did what to which proposal of which vault.
  */
 export interface VaultProposalPushLookup {
-  /** `drepKey`: a co-owner shared their DRep key (GV-93); it names no proposal. */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
+  /** `drepKey`: a co-owner shared their DRep key (GV-93); `addressBook`: a co-owner changed the vault's address book (GV-33). Neither names a proposal. */
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook';
+  /** `addressBook` only: nothing changed (an entry shared again). */
+  readonly quiet?: boolean;
   /** This owner switched this kind of event off for the vault (GV-35). */
   readonly muted?: boolean;
   /** `who` is a proposer device's label (GV-111): the line names its role. */
@@ -300,6 +302,23 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
       await deps.showNotification(title, { body, icon: deps.iconUrl, tag, silent: true, renotify: false, requireInteraction: false, timestamp, data });
       log('vault proposal push shown: switched off for this vault, quiet');
       return { title, body, tag, requireInteraction: false, timestamp, data, route: routeFor('vault', {}, true), unknownWalletTag: null };
+    }
+    if (found?.kind === 'addressBook') {
+      // A push must show something (userVisibleOnly): an address book change is told silently, with a
+      // row in Activity (who changed whom the vault pays is worth seeing); a mere re-share has no row.
+      const bookTitle = strings.PUSH_VAULT_BOOK_TITLE;
+      const bookBody = (found.quiet ? strings.PUSH_VAULT_BOOK_SHARED : strings.PUSH_VAULT_BOOK_CHANGED)
+        .replace('{name}', found.who ? displayLabel(found.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+        .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
+      const bx = { vaultId: found.vaultId, vaultTab: 'policy' };
+      const tag = p.e;
+      const timestamp = p.ts || now();
+      const data: NotificationData = { v: p.v, t: p.t, c: p.c || VAULT_PROPOSAL_PUSH_TYPE, w: '', e: tag, d: 'vault', x: bx, walletId: null, degraded: 'none' };
+      await deps.store.markSeen(tag, now());
+      if (!found.quiet) await deps.store.addInbox({ e: tag, t: p.t, c: data.c, d: 'vault', x: bx, walletId: null, walletName: null, title: bookTitle, body: bookBody, ts: timestamp, readAt: null, needsYou: false });
+      await deps.showNotification(bookTitle, { body: bookBody, icon: deps.iconUrl, tag, silent: true, renotify: false, requireInteraction: false, timestamp, data });
+      log(`vault address book push shown: quiet=${found.quiet === true}`);
+      return { title: bookTitle, body: bookBody, tag, requireInteraction: false, timestamp, data, route: routeFor('vault', bx, true), unknownWalletTag: null };
     }
     if (found) {
       const template = found.kind === 'proposed' ? strings.PUSH_VAULT_PROPOSAL_NEW
