@@ -9,7 +9,7 @@
     icon="mdi-shield-key-outline"
     @close="close"
   >
-    <v-card-text class="proof-body pt-3 px-5">
+    <v-card-text class="proof-body pt-2 pt-sm-3 px-1 px-sm-5 pb-0 pb-sm-5">
       <section v-if="intro" class="proof-intro">
         <h3 class="t-body">{{ t('settings.ownership.intro.title') }}</h3>
         <p class="t-body mt-1">{{ t('settings.ownership.intro.description') }}</p>
@@ -59,8 +59,10 @@
             {{ t('settings.ownership.success') }}
           </h3>
           <p class="t-body mb-4">{{ t('settings.ownership.match') }}</p>
-          <p class="t-caption mb-1">{{ t('settings.ownership.credential') }}</p>
-          <code class="proof-hash">{{ credential }}</code>
+          <details class="proof-result">
+            <summary class="t-body-sm">{{ t('settings.ownership.credential') }}</summary>
+            <code class="proof-hash">{{ credential }}</code>
+          </details>
         </div>
         <div v-else-if="running" role="status" aria-live="polite">
           <h3>{{ t('settings.ownership.stage.' + stage) }}</h3>
@@ -129,7 +131,7 @@
           </form>
           <p v-if="error" role="alert" class="t-body proof-error mt-3 mb-0">{{ t('settings.ownership.error.' + error) }}</p>
         </template>
-        <div class="proof-actions mt-5">
+        <div class="proof-actions mt-2 mt-sm-5">
           <GButton v-if="credential" tier="primary" @click="close">{{ t('common.done') }}</GButton>
           <template v-else>
             <GButton tier="secondary" @click="close">{{ t('common.cancel') }}</GButton>
@@ -484,6 +486,7 @@ async function prove(): Promise<void> {
 .proof-method time { color: var(--g-accent); }
 .proof-success { align-items: center; margin-bottom: var(--g-s-2); }
 .proof-actions { justify-content: flex-end; flex-wrap: wrap; }
+.proof-result summary { color: var(--g-accent); cursor: pointer; padding-block: var(--g-s-2); }
 .proof-hash { overflow-wrap: anywhere; user-select: all; }
 .proof-error { color: var(--g-error); }
 </style>

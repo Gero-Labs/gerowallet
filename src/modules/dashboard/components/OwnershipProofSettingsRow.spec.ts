@@ -146,6 +146,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (view?.exists()) view.unmount();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
@@ -256,6 +257,56 @@ describe('optional Cardano ownership proof', () => {
     expect(env.status).not.toHaveBeenCalled();
     expect(env.permission).not.toHaveBeenCalled();
     expect(env.prepare).not.toHaveBeenCalled();
+  });
+
+  it('keeps timing and NVIDIA help separate from selecting or pairing a method', async () => {
+    view = render(true);
+    await open();
+    await view.get('button[aria-label="settings.ownership.method.timingLabel"]').trigger('click');
+    await advanced();
+    const help = view.get('button[aria-label="settings.ownership.method.gpuLabel"]');
+    expect(help.element.closest('label')).toBeNull();
+    await help.trigger('click');
+    await flushPromises();
+    expect(document.getElementById(help.attributes('aria-describedby')!)?.textContent).toContain('settings.ownership.method.gpu');
+    expect((view.get('input[value=browser]').element as HTMLInputElement).checked).toBe(true);
+    expect(view.find('.native').exists()).toBe(false);
+    expect(env.status).not.toHaveBeenCalled();
+    expect(env.permission).not.toHaveBeenCalled();
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(env.evaluate).not.toHaveBeenCalled();
+  });
+
+  it.each(['cpu', 'cuda'] as const)('explains where to get a %s code before asking for it and wipes it on return', async method => {
+    vi.stubEnv('VITE_OWNERSHIP_LOCAL_PREVIEW', 'false');
+    view = render(true);
+    await open();
+    await select(method);
+    expect(view.findAll('.pair-steps li').map(li => li.text())).toEqual([
+      'settings.ownership.method.install', 'settings.ownership.method.findCode',
+    ]);
+    expect(view.find('.pair').exists()).toBe(false);
+    await view.get('.setup-pair').trigger('click');
+    expect(view.get('#pair-help').text()).toBe('settings.ownership.method.paste');
+    await view.get('.pair input').setValue('fa'.repeat(32));
+    await view.get('.pair-back').trigger('click');
+    expect(view.get('.pair-steps').text()).toContain('settings.ownership.method.findCode');
+    await view.get('.setup-pair').trigger('click');
+    expect((view.get('.pair input').element as HTMLInputElement).value).toBe('');
+    expect(env.permission).not.toHaveBeenCalled();
+    expect(env.pair).not.toHaveBeenCalled();
+    expect(env.evaluate).not.toHaveBeenCalled();
+  });
+
+  it('shows launcher instructions only in a local preview', async () => {
+    vi.stubEnv('VITE_OWNERSHIP_LOCAL_PREVIEW', 'true');
+    view = render();
+    await open();
+    await select('cuda');
+    const steps = view.get('.pair-steps').text();
+    expect(steps).toContain('settings.ownership.method.previewSetup');
+    expect(steps).not.toContain('settings.ownership.method.install');
+    expect(env.permission).not.toHaveBeenCalled();
   });
 
   it('opens the native guide without revealing a code field or requesting native permission', async () => {
@@ -381,7 +432,7 @@ describe('optional Cardano ownership proof', () => {
     await flushPromises();
     await select('cuda');
     expect(view.text()).toContain('settings.ownership.method.disclosure');
-    expect(view.text()).toContain('settings.ownership.method.gpu');
+    expect(view.find('button[aria-label="settings.ownership.method.gpuLabel"]').exists()).toBe(true);
     expect(view.find('.pair').exists()).toBe(false);
     await view.get('.setup-pair').trigger('click');
     expect(view.find('#ownership-auth').exists()).toBe(false);
@@ -407,6 +458,8 @@ describe('optional Cardano ownership proof', () => {
     expect(bytes).toEqual(new Array(32).fill(0xb3));
     expect([...env.pair.mock.calls[0][0]]).toEqual(new Array(32).fill(0));
     expect(view.text()).toContain('Synthetic GPU');
+    expect(view.get('.consent').text()).toContain('settings.ownership.method.consent');
+    expect(view.find('.pair-steps').exists()).toBe(false);
     expect(view.text()).toContain('settings.ownership.method.faster');
     expect(view.find('#ownership-auth').exists()).toBe(false);
     expect(env.evaluate).not.toHaveBeenCalled();

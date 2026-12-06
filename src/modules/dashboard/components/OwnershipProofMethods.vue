@@ -1,6 +1,14 @@
 <template>
   <fieldset class="methods">
-    <legend v-if="NATIVE_OWNERSHIP_ENABLED" class="t-body">{{ t('settings.ownership.method.title') }}</legend>
+    <legend v-if="NATIVE_OWNERSHIP_ENABLED" class="t-body">
+      {{ t('settings.ownership.method.title') }}
+      <InfoTooltip
+        :label="t('settings.ownership.method.timingLabel')"
+        :text="t('settings.ownership.method.timing', { hardware: benchmark.hardware })"
+        :open-delay="160"
+        :open-on-click="true"
+      />
+    </legend>
     <label class="method" :class="{ selected: modelValue === 'browser', single: !NATIVE_OWNERSHIP_ENABLED }">
       <input
         type="radio"
@@ -55,13 +63,14 @@
         {{ t('settings.ownership.method.platform.' + platform) }}
       </p>
       <div class="methods-list">
-        <label
+        <div
           v-for="option in options"
           :key="option.id"
           class="method"
           :class="{ selected: modelValue === option.id, unsupported: !platformAllowed }"
         >
           <input
+            :id="'ownership-' + option.id"
             type="radio"
             name="ownership-method"
             :value="option.id"
@@ -71,19 +80,34 @@
           />
           <v-icon class="method-icon" size="19" aria-hidden="true">{{ option.icon }}</v-icon>
           <span class="method-name t-body">
-            {{ t('settings.ownership.method.' + option.id) }}
+            <label :for="'ownership-' + option.id">{{ t('settings.ownership.method.' + option.id) }}</label>
+            <InfoTooltip
+              v-if="option.id === 'cuda'"
+              :label="t('settings.ownership.method.gpuLabel')"
+              :text="t('settings.ownership.method.gpu')"
+              :open-delay="160"
+              :open-on-click="true"
+            />
             <span v-if="faster === option.id" class="t-caption faster">
               {{ t('settings.ownership.method.faster') }}
             </span>
           </span>
           <span class="t-body-sm method-time g-num">{{ estimate(option.id) }}</span>
-        </label>
+        </div>
       </div>
-      <p class="t-caption mt-2 mb-0">{{ t('settings.ownership.method.timing', { hardware: benchmark.hardware }) }}</p>
     </div>
   </fieldset>
 
   <div v-if="NATIVE_OWNERSHIP_ENABLED && modelValue !== 'browser' && advanced" class="native">
+    <div v-if="platformAllowed && !status?.paired && busy !== 'check'" class="pair-steps">
+      <h4 class="t-body">{{ t('settings.ownership.method.setup') }}</h4>
+      <ol v-if="!pairing" class="t-body-sm">
+        <li v-if="localPreview">{{ t('settings.ownership.method.previewSetup', localPreview) }}</li>
+        <li v-else>{{ t('settings.ownership.method.install') }}</li>
+        <li>{{ t('settings.ownership.method.findCode') }}</li>
+      </ol>
+      <p v-else id="pair-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.paste') }}</p>
+    </div>
     <div class="method-note">
       <v-icon aria-hidden="true" size="19">mdi-key-outline</v-icon>
       <div>
@@ -91,7 +115,6 @@
         <p class="t-caption">{{ t('settings.ownership.method.trust') }}</p>
       </div>
     </div>
-    <p v-if="modelValue === 'cuda'" class="t-body-sm mb-2">{{ t('settings.ownership.method.gpu') }}</p>
     <div v-if="busy === 'check' || platform === 'checking'" class="status t-body-sm" role="status">
       <v-progress-circular indeterminate size="16" width="2" color="var(--g-accent)" />
       {{ t('settings.ownership.method.checking') }}
@@ -122,22 +145,25 @@
       </label>
     </template>
     <template v-else-if="platformAllowed">
-      <h4 class="t-body mb-1">{{ t('settings.ownership.method.setup') }}</h4>
-      <p class="t-body-sm mb-2">{{ t('settings.ownership.method.install') }}</p>
       <div class="setup-actions">
         <GButton type="button" class="setup-guide" compact tier="tertiary" :disabled="!!busy" @click="guide">
           <v-icon start size="16" aria-hidden="true">mdi-book-open-page-variant-outline</v-icon>
           {{ t('settings.ownership.method.guide') }}
         </GButton>
-        <GButton v-if="!pairing" type="button" class="setup-pair" compact @click="pairing = true">
+        <GButton v-if="!pairing" type="button" class="setup-pair" tier="primary" compact @click="pairing = true">
           {{ t('settings.ownership.method.enterCode') }}
+          <v-icon end size="16" aria-hidden="true">mdi-arrow-right</v-icon>
+        </GButton>
+        <GButton v-else type="button" compact tier="tertiary" class="pair-back" :disabled="!!busy" @click="backToSetup">
+          {{ t('settings.ownership.method.findHelp') }}
         </GButton>
       </div>
       <template v-if="pairing">
-        <p class="t-body-sm mt-2 mb-3">{{ t('settings.ownership.method.paste') }}</p>
-        <form class="pair" autocomplete="off" @submit.prevent="pair">
+        <form class="pair mt-2" autocomplete="off" @submit.prevent="pair">
           <v-text-field
             v-model="setupCode"
+            autofocus
+            aria-describedby="pair-help"
             type="password"
             :label="t('settings.ownership.method.code')"
             autocomplete="off"
@@ -169,12 +195,17 @@ import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags'
 import type { NativeStatus } from '@/chains/cardano/ownership/nativeClient';
 import type { OwnershipMethod } from '@/chains/cardano/ownership/protocol';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const props = defineProps<{ modelValue: OwnershipMethod }>();
 const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean]; guide: [] }>();
 const { t } = useTranslation();
 const domain = new URL(OWNERSHIP_ASSET_BASE).hostname;
+// Only the local test bundle includes a separate, temporary launcher.
+const localPreview = import.meta.env['VITE_OWNERSHIP_LOCAL_PREVIEW'] === 'true'
+  ? { folder: 'Gero Ownership Preview', launcher: 'Start Gero Prover.cmd' }
+  : undefined;
 const advanced = ref(NATIVE_OWNERSHIP_ENABLED && props.modelValue !== 'browser');
 const loadNativeClient = NATIVE_OWNERSHIP_ENABLED ? () => import('@/chains/cardano/ownership/nativeClient') : undefined;
 const platform = ref<'checking' | 'supported' | 'unsupported' | 'unknown'>('checking');
@@ -252,9 +283,14 @@ function toggleAdvanced(): void {
   }
 }
 
-function guide(): void {
+function backToSetup(): void {
   setupCode.value = '';
   pairing.value = false;
+  problem.value = '';
+}
+
+function guide(): void {
+  backToSetup();
   emit('guide');
 }
 
@@ -337,7 +373,7 @@ onBeforeUnmount(cancel);
 <style scoped>
 .methods { border: 0; min-width: 0; margin: 0 0 var(--g-s-3); padding: 0; }
 .methods legend, .native h4 { font-weight: 600; color: var(--g-text-1); }
-.methods legend { margin-bottom: var(--g-s-2); }
+.methods legend { display: flex; align-items: center; gap: var(--g-s-2); margin-bottom: var(--g-s-2); }
 .browser { margin-block: var(--g-s-2); }
 .download-info { background: var(--g-raised); border-radius: var(--g-r-control); }
 .download-info summary, .advanced-toggle {
@@ -371,6 +407,7 @@ onBeforeUnmount(cancel);
 .download-info summary:focus-visible, .consent:has(input:focus-visible) { outline: 2px solid var(--g-accent); outline-offset: 2px; }
 .methods-list { display: grid; gap: var(--g-s-1); }
 .method {
+  position: relative;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
@@ -394,7 +431,12 @@ onBeforeUnmount(cancel);
 .method:has(input:focus-visible) { outline: 2px solid var(--g-accent); outline-offset: 2px; }
 .method input:focus-visible, .consent input:focus-visible { outline: 0; }
 .method input, .consent input { appearance: auto; width: 16px; height: 16px; accent-color: var(--g-accent); }
+.methods-list .method input { position: relative; z-index: 1; }
 .method-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--g-s-1) var(--g-s-2); color: var(--g-text-1); font-weight: 500; }
+/* The label covers its row. The adjacent help button stays independently clickable. */
+.method-name label { cursor: inherit; }
+.method-name label::after { content: ''; position: absolute; inset: 0; }
+.method-name :deep(.info-tooltip__trigger) { position: relative; }
 .method-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .selected .method-icon, .selected .method-time, .method-note > i { color: var(--g-accent); }
 .faster { color: var(--g-success); padding-inline: var(--g-s-2); border-radius: var(--g-r-pill); background: var(--g-success-fill); }
@@ -408,6 +450,16 @@ onBeforeUnmount(cancel);
 .method-note p { margin: 0; color: var(--g-text-1); }
 .method-note p + p { margin-top: var(--g-s-1); color: var(--g-text-2); }
 .native { margin-bottom: var(--g-s-3); }
+.pair-steps { overflow-wrap: anywhere; }
+.pair-steps ol {
+  display: grid;
+  gap: var(--g-s-2);
+  margin: var(--g-s-2) 0 0;
+  padding-inline-start: var(--g-s-5);
+}
+.pair-steps li { padding-inline-start: var(--g-s-1); }
+.pair-steps li::marker { font-weight: 600; color: var(--g-accent); }
+.pair-steps li:first-child { color: var(--g-text-1); }
 .status, .pair, .setup-actions { flex-wrap: wrap; }
 .setup-actions { justify-content: space-between; }
 .consent {
@@ -423,9 +475,14 @@ onBeforeUnmount(cancel);
 .pair > :first-child { flex: 1 1 205px; }
 .ready { color: var(--g-success); }
 .problem { color: var(--g-error); }
-@media (max-width: 510px) {
-  .method { grid-template-columns: auto auto minmax(0, 1fr); row-gap: 0; }
-  .method-time { grid-column: 3; }
-  .method.single .method-time { grid-column: auto; }
+@media (max-width: 420px) {
+  .method:not(.single) { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: var(--g-s-2); min-height: 40px; }
+  .method:not(.single) .method-icon { display: none; }
+  .method-note { padding: var(--g-s-2); margin-block: var(--g-s-2); }
+  .pair-steps ol { gap: var(--g-s-1); margin-top: var(--g-s-1); }
+}
+@media (max-width: 340px) {
+  .method:not(.single) { grid-template-columns: auto minmax(0, 1fr); row-gap: 0; }
+  .method:not(.single) .method-time { grid-column: 2; }
 }
 </style>

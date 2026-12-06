@@ -29,6 +29,7 @@ const online = full && methods.includes('browser');
 const profile = stale ? join(temp, 'profile') : '';
 const launchOptions = {
   headless: !headed,
+  hasTouch: !headed && !full,
   ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
   viewport: { width: 1380, height: 1020 },
   locale: 'en-US',
@@ -261,6 +262,21 @@ try {
   await guide.locator('.proof-guide-close').click();
   await guide.waitFor({ state: 'detached' });
   await dialog.locator('.proof-explore').click();
+  if (!full && !headed && await dialog.locator('.advanced-toggle').count()) {
+    // Tapping help can generate both a hover and a click. Check that the
+    // tooltip actually stays open and that the radio selection hasn't changed.
+    const advanced = dialog.locator('.advanced-toggle');
+    await advanced.click();
+    const help = dialog.getByRole('button', { name: 'NVIDIA requirements' });
+    await help.tap();
+    const tip = page.locator('.v-tooltip.v-overlay--active').filter({ hasText: 'CUDA add-on' });
+    await tip.waitFor();
+    assert.equal(await help.getAttribute('aria-describedby'), await tip.getAttribute('id'));
+    assert.ok(await dialog.locator('input[value=browser]').isChecked());
+    assert.equal(await dialog.locator('.native').count(), 0);
+    assert.equal(await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
+    await advanced.click();
+  }
   await dialog.locator('.download-info > summary').click();
   if (process.env.METHOD_SCREENSHOT) await card.screenshot({ path: process.env.METHOD_SCREENSHOT });
   assert.equal(await dialog.locator('#ownership-auth, .pair, input[type=password]').count(), 0);
@@ -284,7 +300,7 @@ try {
     await explore();
     if (native) {
       await dialog.locator('.advanced-toggle').click();
-      await dialog.locator('label.method').filter({ has: page.locator('input[value=' + method + ']') }).click();
+      await dialog.locator('input[name=ownership-method][value=' + method + ']').check();
       if (!index) {
         const hasGrant = () => page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] }));
         assert.equal(await hasGrant(), pregrant || stale, 'Unexpected initial native messaging grant');
@@ -383,7 +399,7 @@ try {
       }
       assert.equal(await dialog.locator('.proof-error').count(), 0, 'The extension reported a proof error');
       assert.equal(await dialog.locator('.proof-hash').textContent(), expected, 'First payment key does not match');
-      await dialog.getByText('Proof verified on this device', { exact: true }).waitFor();
+      await dialog.getByText('Proof verified', { exact: true }).waitFor();
       assert.equal(assertions, initialAssertions + index + 1);
       if (native) {
         assert.equal(proofRequests, 0);

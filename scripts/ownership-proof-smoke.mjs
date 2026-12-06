@@ -75,9 +75,11 @@ try {
     assert.equal(await passwordInput.inputValue(), '');
     await passwordInput.fill(password);
     await submit.click();
-    const status = page.locator('.proof-hash, .proof-body .proof-error');
+    const status = page.locator('.proof-success, .proof-body .proof-error');
     await status.waitFor({ timeout: 31 * 60_000 });
-    assert.equal(await status.textContent(), '19e07fbcc7577359d6c51f1e49cf1b0bf4c943b48ba4e4905a8702e4');
+    assert.equal(await page.locator('.proof-body .proof-error').count(), 0);
+    await page.locator('.proof-result summary').click();
+    assert.equal(await page.locator('.proof-hash').innerText(), '19e07fbcc7577359d6c51f1e49cf1b0bf4c943b48ba4e4905a8702e4');
     await page.locator('.proof-body').getByRole('button', { name: 'Done' }).click();
   } else {
     assert.equal(await passwordInput.count(), 0);
