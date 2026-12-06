@@ -118,6 +118,22 @@ describe('asking for a signature', () => {
     await expect(cancelled).rejects.toMatchObject({ code: 'KEYSTONE_CANCELLED' });
   });
 
+  it('takes a Trezor page\'s own failure codes (GV-107), and its CIP-8 answer in the Ledger\'s form', async () => {
+    const r = registry();
+    const page = fakePort();
+    r.accept(page.port);
+    const attester = r.get(idOf(page.posted))!;
+    const rejected = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 1, ok: false, code: 'TREZOR_REJECTED' });
+    await expect(rejected).rejects.toMatchObject({ name: 'TrezorVaultError', code: 'TREZOR_REJECTED' });
+    const outdated = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 2, ok: false, code: 'TREZOR_FIRMWARE_OUTDATED' });
+    await expect(outdated).rejects.toMatchObject({ code: 'TREZOR_FIRMWARE_OUTDATED' });
+    const ok = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 3, ok: true, signed });
+    await expect(ok).resolves.toEqual(signed);
+  });
+
   it('fails what is pending when the page goes away, and forgets the page', async () => {
     const r = registry();
     const page = fakePort();

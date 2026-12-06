@@ -183,6 +183,7 @@
               inline
               :support="support"
               :vault-id="ready?.context.vaultId"
+              :body-cbor="bundle?.bodyCbor"
               :disabled="review?.status !== 'ready' || busy !== null || handlesBlocked"
               :busy="busy === 'sign'"
               :password-too="passwordToo"
@@ -310,7 +311,7 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const support = computed(() => signerSupport(wallet.value));
-/** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
+/** A recovery-phrase, PassKey, Ledger or Trezor wallet signs for a vault here; Keystone, Google or watch wallets do not yet. */
 // A device bound as a proposer (GV-111) signs nothing, whatever the wallet: the worker refuses it too.
 const canSignHere = computed(() => signsVaultHere(support.value) && room.value?.proposerDevice !== true);
 const describe = (error: unknown) => proposalErrorText(error, t);
@@ -601,10 +602,10 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     busy.value = 'sign';
     clearMessages();
     try {
-      if (support.value === 'ledger' || support.value === 'keystone') {
-        // A Ledger (GV-106) or Keystone (GV-108) signs the bundle this sheet read, through the worker's
-        // device entry; the worker checks the witness as this owner's own again and posts it to the
-        // room as a signature.
+      if (support.value === 'ledger' || support.value === 'keystone' || support.value === 'trezor') {
+        // A Ledger (GV-106), Keystone (GV-108) or Trezor (GV-107) signs the bundle this sheet read,
+        // through the worker's device entry; the worker checks the witness as this owner's own again
+        // and posts it to the room as a signature.
         const active = bundle.value;
         // The proposal changed under the sheet: said, not signed (the sheet reads it again).
         if (!active || active.txId !== review.value.txId) throw new VaultSpendError('BUNDLE_INVALID', 'The sheet no longer shows this proposal');

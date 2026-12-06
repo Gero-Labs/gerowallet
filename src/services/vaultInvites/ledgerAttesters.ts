@@ -1,9 +1,11 @@
 /**
- * The worker's side of a vault key held on a Ledger (GV-105) or a Keystone (GV-108): the pages that
- * can reach the device.
+ * The worker's side of a vault key held on a Ledger (GV-105), a Keystone (GV-108) or a Trezor
+ * (GV-107): the pages that can reach the device.
  *
- * A Ledger is reached over WebUSB (the vault key steps use USB only), and a Keystone through QR
- * codes and the camera, which only a page has. A vault page that unlocks a
+ * A Ledger is reached over WebUSB (the vault key steps use USB only), a Keystone through QR codes
+ * and the camera, and a Trezor through Trezor Suite, which the page's Connect reaches: only a page
+ * has them. A Trezor answers in the Ledger's own CIP-8 form; only its failure codes are its own. A
+ * vault page that unlocks a
  * Ledger wallet's vault key opens a port (`LEDGER_ATTEST_PORT`); the worker names it with an id of
  * its own choosing and the page sends that id with its request. When the invitation service then
  * needs an attestation, the key material asks that port to have the device sign the digest, and
@@ -33,6 +35,7 @@ import {
   readKeystoneSignedTx,
   type KeystoneSignedTx,
 } from '@/modules/gerovault/keystone/keystoneVaultRules';
+import { TrezorVaultError, isTrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import type { AttestedDigest } from '@/shared/gerovault';
 
 /**
@@ -111,7 +114,9 @@ export function createLedgerAttesterRegistry(deps: {
         else entry.reject(new LedgerVaultError('LEDGER_BAD_SIGNATURE'));
       } else {
         const code = (reply as { code?: unknown }).code;
-        entry.reject(isKeystoneVaultErrorCode(code) ? new KeystoneVaultError(code) : new LedgerVaultError(isLedgerVaultErrorCode(code) ? code : 'LEDGER_UNREACHABLE'));
+        entry.reject(isKeystoneVaultErrorCode(code) ? new KeystoneVaultError(code)
+          : isTrezorVaultErrorCode(code) ? new TrezorVaultError(code)
+            : new LedgerVaultError(isLedgerVaultErrorCode(code) ? code : 'LEDGER_UNREACHABLE'));
       }
     });
     port.onDisconnect.addListener(() => {

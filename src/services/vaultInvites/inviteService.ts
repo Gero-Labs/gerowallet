@@ -94,6 +94,7 @@ import type { Wallet } from '@/models/types';
 import { OwnAccountKeyError, canHoldVaultKeys } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { LedgerVaultError, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { KeystoneVaultError, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
+import { TrezorVaultError, type TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, readDeviceVaultKey, signWithDeviceKey, type DeviceVaultKey } from './deviceVaultKey';
@@ -157,7 +158,9 @@ export type InviteErrorCode =
   /** A Ledger wallet's device refused, could not be reached or answered something unusable (GV-105). */
   | LedgerVaultErrorCode
   /** The same for a Keystone wallet's device (GV-108). */
-  | KeystoneVaultErrorCode;
+  | KeystoneVaultErrorCode
+  /** The same for a Trezor wallet's device (GV-107). */
+  | TrezorVaultErrorCode;
 
 export class InviteServiceError extends Error {
   constructor(
@@ -450,7 +453,7 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
  * read by `isDeviceFailure` and `apiFailure`: a device left out of one of them fails silently (a
  * refusal on the device during the binding logged and dropped, the page told nothing happened).
  */
-const VAULT_DEVICE_ERRORS = [LedgerVaultError, KeystoneVaultError] as const;
+const VAULT_DEVICE_ERRORS = [LedgerVaultError, KeystoneVaultError, TrezorVaultError] as const;
 type VaultDeviceError = InstanceType<typeof VAULT_DEVICE_ERRORS[number]>;
 
 function isVaultDeviceError(error: unknown): error is VaultDeviceError {
@@ -724,7 +727,7 @@ export function createInviteService(deps: InviteServiceDeps) {
   function signer(setupId: string): VaultKeyMaterial | null {
     const s = sessions.get(setupId);
     if (!s) return null;
-    // A Ledger's key is live only while the page that reaches the device is (GV-105).
+    // A Ledger's or Trezor's key is live only while the page that reaches the device is (GV-105, GV-107).
     if (nowMs() >= s.until || s.material.live?.() === false) {
       s.material.wipe();
       sessions.delete(setupId);

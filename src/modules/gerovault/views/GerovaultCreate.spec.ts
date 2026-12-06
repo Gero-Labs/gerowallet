@@ -137,7 +137,9 @@ describe('who may create a vault here', () => {
   it.each([
     ['a mainnet wallet the staged release has not reached', { network: Network.MAINNET }, 'gerovault.create.unavailable.staged'],
     ['a preview wallet', { network: Network.PREVIEW }, 'gerovault.create.unavailable.network'],
-    ['a Trezor wallet', { type: WalletType.Trezor }, 'gerovault.create.unavailable.wallet'],
+    ['a watch wallet', { type: WalletType.Watch }, 'gerovault.create.unavailable.wallet'],
+    // Listed (`vaultHardware.ts`), but a new Trezor key waits on its flag, off here (GV-107).
+    ['a Trezor wallet before its flag', { type: WalletType.Trezor, encryptionMethod: undefined }, 'gerovault.create.unavailable.device'],
     ['an added account', { accountIndex: 1 }, 'gerovault.create.unavailable.wallet'],
   ])('refuses %s and says why', async (_name, overrides, key) => {
     Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, overrides);

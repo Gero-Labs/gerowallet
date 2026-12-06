@@ -8,6 +8,7 @@ import type { CreateEligibility } from './eligibility';
 import type { CreateStep, UnlockProblem } from './useCreateVault';
 import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
 import { KEYSTONE_VAULT_ERROR_KEYS } from '@/modules/gerovault/keystone/messages';
+import { TREZOR_VAULT_ERROR_KEYS } from '@/modules/gerovault/trezor/messages';
 
 export const STEP_KEYS: Readonly<Record<CreateStep, string>> = {
   template: 'gerovault.create.steps.template',
@@ -63,6 +64,7 @@ export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   CHAIN_UNSUPPORTED: 'gerovault.create.own.problem.chainUnsupported',
   ...LEDGER_VAULT_ERROR_KEYS,
   ...KEYSTONE_VAULT_ERROR_KEYS,
+  ...TREZOR_VAULT_ERROR_KEYS,
 };
 
 export const COSIGNER_PROBLEM_KEYS: Readonly<Record<CosignerProblem, string>> = {

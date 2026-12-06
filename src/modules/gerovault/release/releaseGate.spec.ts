@@ -121,11 +121,12 @@ describe('creating a vault, and joining one by invitation (both read createEligi
     expect(vaultKeyEligibility(wallet(Network.MAINNET))).toEqual({ ok: true, walletId: 7, network: 'mainnet', keySource: 'password' });
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { encryptionMethod: 'prf' }))).toMatchObject({ ok: true, keySource: 'passkey' });
     expect(vaultKeyEligibility(wallet(Network.PREVIEW))).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
-    // GV-105: a Ledger holds its vault key on the device; Trezor does not yet.
+    // GV-105: a Ledger holds its vault key on the device; a Trezor (GV-107) and a Keystone wait to be listed.
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Ledger }))).toMatchObject({ ok: true, keySource: 'ledger' });
     // GV-108: a Keystone, reached by QR codes, only once listed (VAULT_KEY_HARDWARE_WALLET_TYPES, ownAccountKey.spec).
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Keystone }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Trezor }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Keystone }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
     expect(mocks.flagReads).toBe(before);
   });
 });

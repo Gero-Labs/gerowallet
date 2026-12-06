@@ -4,7 +4,7 @@
 // device's page talks to its own worker service (the real one, through the real handlers) over one
 // fake gero-sync; only the messaging, the spending password and the wallet's key are stood in for.
 // Template text shows its keys; text composed in script is the English message.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished as afterTest, vi } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, KeepAlive, ref, type VNode } from 'vue';
 import { Serialization } from '@cardano-sdk/core';
@@ -34,6 +34,10 @@ import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import ProposalsTab from './ProposalsTab.vue';
 import { GEROVAULT_PROPOSAL_CLIENT, createProposalClient } from './proposalClient';
 import { shortAddress } from './proposalDisplay';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 const store = vi.hoisted(() => ({ records: new Map<number, VaultRecord[]>() }));
 vi.mock('@/db/vaultStore', () => ({
@@ -823,6 +827,9 @@ describe('GeroVault proposals, two owners on two devices', () => {
     const adam = await proposeFromSpend('December rent');
     adam.wrapper.unmount();
     const dana = await tabOf(1);
+    // A device this build does not list for vault keys (`vaultHardware.ts`): signing on it comes later.
+    vaultHardwareList.types = ['Ledger'];
+    afterTest(() => { vaultHardwareList.types = null; });
     walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Trezor' } as never;
     await settle();
     const row = dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"]`);

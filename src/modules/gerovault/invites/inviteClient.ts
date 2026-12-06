@@ -46,14 +46,17 @@ async function call<T>(method: VaultInviteMessage, data: Record<string, unknown>
 type DeviceKeyAuth = { readonly cardanoAccountKey: string; readonly multisigAccountKey: string; readonly attesterId: string };
 
 /**
- * The credential of one request: a password, PassKey root key bytes, a Ledger's (GV-105) or a
- * Keystone's (GV-108) public account keys with this page's attester, or nothing (a Google session).
+ * The credential of one request: a password, PassKey root key bytes, a Ledger's (GV-105), a
+ * Keystone's (GV-108) or a Trezor's (GV-107) public account keys with this page's attester, or
+ * nothing (a Google session).
  */
 export type InviteAuth = {
   readonly password?: string;
   readonly privateKeyBytes?: number[];
   readonly ledger?: DeviceKeyAuth;
   readonly keystone?: DeviceKeyAuth;
+  /** A Trezor wallet's (GV-107), the same shape as a Ledger's. */
+  readonly trezor?: DeviceKeyAuth;
 };
 
 /** A Ledger wallet's credential: its account keys from the device, checked as this wallet's. */
@@ -82,6 +85,21 @@ export async function keystoneAuth(wallet: Pick<Wallet, 'publicKey'> & { readonl
     return { keystone: await keystoneKeyAuth(wallet) };
   } catch (error) {
     const failure = keystoneVaultFailure(error);
+    throw new InviteClientError(failure.code, failure.details);
+  }
+}
+
+/** A Trezor wallet's credential: its account keys from the device through Trezor Suite, checked as this wallet's. */
+export async function trezorAuth(wallet: Pick<Wallet, 'publicKey'>): Promise<InviteAuth> {
+  // The Trezor code loads only when a Trezor is used.
+  const [{ trezorKeyAuth }, { trezorVaultFailure }] = await Promise.all([
+    import('@/modules/gerovault/trezor/trezorAttester'),
+    import('@/modules/gerovault/trezor/trezorVaultRules'),
+  ]);
+  try {
+    return { trezor: await trezorKeyAuth(wallet) };
+  } catch (error) {
+    const failure = trezorVaultFailure(error);
     throw new InviteClientError(failure.code, failure.details);
   }
 }

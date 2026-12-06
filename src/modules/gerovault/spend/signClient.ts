@@ -11,6 +11,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 import type { UnsignedTxBundle, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { signingFileText } from './bundle';
 import { VaultSpendError, type VaultSpendErrorCode } from './errors';
@@ -39,27 +40,32 @@ const CODES: Readonly<Record<string, VaultSpendErrorCode>> = {
 const defaultSend: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request);
 
 /**
- * The logged wallet, when it is a device: its signature is made on the Ledger (GV-106) or the
- * Keystone (GV-108). Null for any other wallet.
+ * The logged wallet, when it is a device listed for vault keys (`vaultHardware.ts`): its signature
+ * is made on the Ledger (GV-106), the Keystone (GV-108) or the Trezor (GV-107). Null for any other
+ * wallet, an unlisted device included: the worker's own signer then refuses it.
  */
 export type LedgerSigner = (input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle }) => Promise<VaultWitnessFile> | null;
 
 const defaultLedger: LedgerSigner = (input) => {
   const wallet = walletStore.loggedWallet as { id?: unknown; type?: unknown; publicKey?: string; xfp?: string } | null;
-  if (wallet?.id !== input.walletId) return null;
+  if (wallet?.id !== input.walletId || !isVaultKeyHardware(typeof wallet.type === 'string' ? wallet.type : null)) return null;
   if (wallet.type === WalletType.Ledger) {
     return import('@/modules/gerovault/ledger/ledgerVaultSign').then(m => m.signVaultBundleOnLedger({ ...input, wallet: { publicKey: wallet.publicKey } }));
   }
   if (wallet.type === WalletType.Keystone) {
     return import('@/modules/gerovault/keystone/keystoneVaultSign').then(m => m.signVaultBundleOnKeystone({ ...input, wallet: { xfp: wallet.xfp } }));
   }
+  if (wallet.type === WalletType.Trezor) {
+    return import('@/modules/gerovault/trezor/trezorVaultSign').then(m => m.signVaultBundleOnTrezor(input));
+  }
   return null;
 };
 
 /**
  * Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`, and
- * the rest of `CODES`. For a Ledger or Keystone wallet, the device signs instead
- * (`signVaultBundleOnLedger`, `signVaultBundleOnKeystone`) and no password is sent: every screen that
+ * the rest of `CODES`. For a Ledger, Keystone or Trezor wallet, the device signs instead
+ * (`signVaultBundleOnLedger`, `signVaultBundleOnKeystone`, `signVaultBundleOnTrezor`) and no
+ * password is sent: every screen that
  * signs for a vault goes through here.
  */
 export async function requestVaultWitnessFile(

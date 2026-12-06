@@ -209,6 +209,7 @@
           <VaultSignPanel
             :support="support"
             :vault-id="vaultId"
+            :body-cbor="session?.bundle.bodyCbor"
             :signed="ownSigned"
             :disabled="review.status !== 'ready'"
             :busy="signing"
@@ -272,6 +273,7 @@
     </template>
     <LedgerPromptSheet v-if="support === 'ledger'" />
     <KeystonePromptSheet v-if="support === 'keystone'" />
+    <TrezorPromptSheet v-if="support === 'trezor'" />
   </div>
 </template>
 
@@ -333,6 +335,7 @@ import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprov
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
+import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
 

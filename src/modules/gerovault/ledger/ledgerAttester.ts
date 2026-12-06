@@ -125,7 +125,7 @@ export function createLedgerAttester(deps: LedgerAttesterDeps = defaultDeps) {
     }
     let busy: ReturnType<typeof setInterval> | undefined;
     try {
-      // The device step (`signOnLedger`, the Keystone's own) shows the owner what it signs.
+      // The device step (`signOnLedger`, the Keystone's or the Trezor's own) shows the owner what it signs.
       busy = setInterval(() => reply({ type: 'busy', reqId: request.reqId }), BUSY_MS);
       const signed = await deps.sign(request);
       reply({ type: 'result', reqId: request.reqId, ok: true, signed });

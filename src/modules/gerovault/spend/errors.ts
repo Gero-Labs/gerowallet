@@ -20,6 +20,7 @@
  * - `KEY_MISMATCH`: the key derived at this wallet's index is not the one the vault holds.
  * - `LEDGER`: signing on the Ledger failed; `detail` is the Ledger code (`LedgerVaultErrorCode`).
  * - `KEYSTONE`: signing on the Keystone failed; `detail` is the Keystone code (`KeystoneVaultErrorCode`).
+ * - `TREZOR`: signing on the Trezor failed; `detail` is the Trezor code (`TrezorVaultErrorCode`).
  */
 export type VaultSpendErrorCode =
   | 'VAULT_INVALID'
@@ -44,7 +45,8 @@ export type VaultSpendErrorCode =
   | 'WRONG_PASSWORD'
   | 'KEY_MISMATCH'
   | 'LEDGER'
-  | 'KEYSTONE';
+  | 'KEYSTONE'
+  | 'TREZOR';
 
 export class VaultSpendError extends Error {
   readonly code: VaultSpendErrorCode;

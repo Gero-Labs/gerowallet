@@ -16,8 +16,10 @@
  *    must verify over the transaction id (`verifyOwnWitness`); then the witness file is made here.
  *
  * The page never decides what is signed: it relays the body the worker checked and the witnesses
- * the device returned. A Keystone (GV-108) signs through the same three steps, under its own message
- * types and allowances (`deps.walletType`): its page shows the body as a full sign request.
+ * the device returned. A Keystone (GV-108) and a Trezor (GV-107) sign through the same three steps,
+ * under their own message types and allowances (`deps.walletType`). A Keystone's page shows the body
+ * as a full sign request; a Trezor is never asked for a DRep witness: its firmware has no DRep
+ * certificates and no votes (`trezor/trezorVaultRules.ts`).
  * Kept free of page-only imports: the background imports this file.
  */
 import { Ed25519PublicKey, Ed25519PublicKeyHex, ready } from '@cardano-sdk/crypto';
@@ -46,7 +48,7 @@ export interface LedgerVaultSignPlan {
   readonly roles: readonly LedgerWitnessRole[];
   /** The vault's own address (bech32): an output paying it is the change. */
   readonly vaultAddress: string;
-  /** The key hash the vault record holds for this owner in each role: a Keystone request names them. */
+  /** The key hash the vault record holds for this owner in each role: a Keystone request names them, and a Trezor's witnesses are matched by them. */
   readonly keyHashes: Readonly<Partial<Record<LedgerWitnessRole, string>>>;
 }
 
@@ -105,7 +107,7 @@ export interface LedgerVaultSignDeps extends Pick<SignVaultBundleDeps, 'getVault
   wallet(): (SignBundleWallet & { readonly accountIndex?: number; readonly parentWalletId?: number }) | null | undefined;
   readonly allowances: LedgerVaultAllowances;
   /** The device these steps sign on: a Ledger unless said otherwise. */
-  readonly walletType?: typeof WalletType.Ledger | typeof WalletType.Keystone;
+  readonly walletType?: typeof WalletType.Ledger | typeof WalletType.Keystone | typeof WalletType.Trezor;
 }
 
 const fail = (code: ConstructorParameters<typeof SignVaultBundleError>[0], detail?: string): never => {
@@ -132,6 +134,8 @@ export async function prepareLedgerVaultSign(
   const roles: LedgerWitnessRole[] = ['payment'];
   if (stakeWitnessNeeded(bundle.bodyCbor, context)) roles.push('stake');
   if (drepWitnessNeeded(bundle.bodyCbor, context)) {
+    // A Trezor cannot sign as the vault's DRep: no allowance, and the page says so (GV-107).
+    if (wallet.type === WalletType.Trezor) return fail('not-supported', 'governance');
     if (!context.self.drepKeyHash) return fail('key-mismatch', 'This owner has no DRep key in the vault');
     roles.push('drep');
   }

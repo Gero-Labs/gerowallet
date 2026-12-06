@@ -204,6 +204,7 @@ const JOIN_KEYS: Readonly<Partial<Record<KeySource, string>>> = {
   passkey: 'gerovault.invite.review.joinPassKey',
   ledger: 'gerovault.ledger.join',
   keystone: 'gerovault.keystone.join',
+  trezor: 'gerovault.trezor.join',
 };
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.invite');
 

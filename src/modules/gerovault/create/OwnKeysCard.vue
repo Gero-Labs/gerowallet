@@ -83,6 +83,7 @@ const UNLOCK_KEYS: Readonly<Partial<Record<KeySource, string>>> = {
   passkey: 'gerovault.create.own.unlockPassKey',
   ledger: 'gerovault.ledger.unlock',
   keystone: 'gerovault.keystone.unlock',
+  trezor: 'gerovault.trezor.unlock',
 };
 const emit = defineEmits<{ (e: 'cancelPending', setupId: string): void }>();
 const { own, unlocking, unlockProblem, unlock } = props.flow;

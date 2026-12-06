@@ -200,7 +200,7 @@ import { closeOutStage, endStakingFrom, type CloseOutFacts, type CloseOutStage }
 import { readCloseOutDestination } from './destination';
 import { KEEP_FOR_STAKING_LOVELACE, planSweep, keptForStaking, type SweepBatch } from './sweep';
 import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
-import { ownLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
+import { ownLedgerCanSign, unsignableBuildKey } from '@/modules/gerovault/ledger/proposerCheck';
 import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 
 defineOptions({ name: 'VaultCloseOutDialog' });
@@ -477,7 +477,7 @@ async function plan(): Promise<void> {
     return;
   }
   if (!(await ownLedgerCanSign(spend.wallet.value as Parameters<typeof ownLedgerCanSign>[0], current.context, result.batches.map(b => b.bundle)))) {
-    if (!stale() && destination.value === dest) planError.value = t('gerovault.ledger.error.unsignableBuild');
+    if (!stale() && destination.value === dest) planError.value = t(unsignableBuildKey(spend.wallet.value as Parameters<typeof unsignableBuildKey>[0]));
     return;
   }
   const reviewed = await Promise.all(result.batches.map(b => reviewBundle(b.bundle, current.context, { currentSlot: slot, knownVaults: knownVaults.value })));

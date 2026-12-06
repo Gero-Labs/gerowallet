@@ -56,8 +56,9 @@ import type { DevicePreview, PreviewCertificateKind, PreviewDRep } from './devic
  * What a hardware wallet shows for a vault transaction, in its own order: each output with its
  * tokens (the change back to the vault marked, which no device can), the certificates, withdrawals,
  * votes and the fee. Shared by the Ledger sheet (GV-106) and the Keystone sheet (GV-108); each adds
- * what only its own device shows. A token is named as the device names it: by CIP-14 fingerprint on a
- * Ledger, by `<policy id>#<asset name>` on a Keystone (`tokenForm: 'id'`).
+ * what only its own device shows (the Trezor's sheet uses it too, GV-107). A token is named as the
+ * device names it: by CIP-14 fingerprint on a Ledger or Trezor, by `<policy id>#<asset name>` on a
+ * Keystone (`tokenForm: 'id'`).
  */
 withDefaults(defineProps<{ preview: DevicePreview; tokenForm?: 'fingerprint' | 'id' }>(), { tokenForm: 'fingerprint' });
 

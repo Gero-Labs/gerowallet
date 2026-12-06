@@ -20,6 +20,15 @@
         <v-icon size="small" start aria-hidden="true">mdi-qrcode-scan</v-icon>{{ $t('gerovault.keystone.sign.button') }}
       </GButton>
     </div>
+    <!-- A Trezor signs on the device (GV-107), never as the vault's DRep: such a request is refused here, before the device is asked. -->
+    <GNote v-else-if="support === 'trezor' && trezorRefused" icon="mdi-usb-flash-drive-outline" role="status" data-test="sign-trezor-governance">
+      {{ $t('gerovault.trezor.error.governance') }}
+    </GNote>
+    <div v-else-if="support === 'trezor'" class="vault-sign__form" data-test="sign-trezor">
+      <GButton class="vault-sign__button" tier="primary" :loading="busy" :disabled="disabled" data-test="sign-trezor-button" @click="emit('sign', '')">
+        <v-icon size="small" start aria-hidden="true">mdi-usb-flash-drive-outline</v-icon>{{ $t('gerovault.trezor.sign.button') }}
+      </GButton>
+    </div>
     <GNote v-else-if="support === 'hardware'" icon="mdi-usb-flash-drive-outline" role="status" data-test="sign-not-yet">
       {{ $t('gerovault.spend.sign.hardwareNotYet') }}
     </GNote>
@@ -84,6 +93,7 @@ import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { ledgerCheckedHere } from '@/modules/gerovault/ledger/ledgerCheckMemory';
 import type { VaultSignerSupport } from '../signer';
+import { trezorGovernanceRefused } from '@/modules/gerovault/trezor/trezorVaultRules';
 
 const props = withDefaults(defineProps<{
   support: VaultSignerSupport;
@@ -100,7 +110,9 @@ const props = withDefaults(defineProps<{
   inline?: boolean;
   /** The vault being signed for: a Ledger owner is offered the script check until this device ran it. */
   vaultId?: string;
-}>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false, inline: false, vaultId: undefined });
+  /** The transaction body being signed: a Trezor owner is told before the device is asked when a Trezor cannot sign it. */
+  bodyCbor?: string | null;
+}>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false, inline: false, vaultId: undefined, bodyCbor: null });
 
 /**
  * `sign(password)` for a recovery-phrase wallet; `sign(password, rootKeyBytes)` for a PassKey
@@ -112,6 +124,8 @@ const emit = defineEmits<{ (e: 'sign', password: string, rootKeyBytes?: Uint8Arr
 const { t } = useTranslation();
 /** Whether this device's Ledger check of the vault passed once (`LedgerScriptCheck`): a hint, never a gate. */
 const ledgerChecked = computed(() => !!props.vaultId && ledgerCheckedHere(props.vaultId));
+/** A DRep action or a vote, which no Trezor can sign (GV-107). */
+const trezorRefused = computed(() => props.support === 'trezor' && !!props.bodyCbor && trezorGovernanceRefused(props.bodyCbor));
 const password = ref('');
 const passKeyError = ref<string | null>(null);
 

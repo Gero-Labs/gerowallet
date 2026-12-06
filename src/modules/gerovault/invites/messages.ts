@@ -7,6 +7,7 @@ import type { InviteClientCode } from './inviteClient';
 import { TIME_KEYS } from './inviteTime';
 import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
 import { KEYSTONE_VAULT_ERROR_KEYS } from '@/modules/gerovault/keystone/messages';
+import { TREZOR_VAULT_ERROR_KEYS } from '@/modules/gerovault/trezor/messages';
 
 export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
@@ -47,6 +48,7 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   CANCELLED: 'gerovault.create.own.problem.cancelled',
   ...LEDGER_VAULT_ERROR_KEYS,
   ...KEYSTONE_VAULT_ERROR_KEYS,
+  ...TREZOR_VAULT_ERROR_KEYS,
 };
 
 export const RESOLVE_PROBLEM_KEYS: Readonly<Record<ResolveProblem, string>> = {

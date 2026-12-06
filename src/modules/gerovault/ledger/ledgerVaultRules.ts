@@ -18,6 +18,7 @@ import { encodeCanonicalCbor, type CborWritable } from '@/shared/gerovault/canon
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
 import type { KeystoneSignedTx, KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
+import type { TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 
 /**
  * The oldest Cardano app that may hold a vault key: 8.0.4 added the DRep role under 1854'
@@ -168,8 +169,9 @@ export function ledgerAttestationOf(answer: LedgerSignedDigest, subject: Atteste
 }
 
 // ---- the attestation port --------------------------------------------------------------------
-// One port for every device a page reaches (a Ledger, and a Keystone since GV-108): the worker
-// asks, the page answers in its device's own form, and the worker verifies (`inviteKeys.ts`).
+// One port for every device a page reaches (a Ledger, a Keystone since GV-108 and a Trezor since
+// GV-107): the worker asks, the page answers in its device's own form, and the worker verifies
+// (`inviteKeys.ts`).
 
 /** Worker to page. `network` is the attested digest's: a Keystone signs a transaction for it. */
 export type LedgerAttesterRequest =
@@ -187,12 +189,13 @@ export type LedgerAttesterRequest =
 
 /**
  * Page to worker. `busy` keeps the worker awake while the owner reads the device. A Ledger answers
- * its CIP-8 signature, a Keystone the witness of an expired transaction (`keystoneVaultRules.ts`).
+ * its CIP-8 signature, a Trezor the same CIP-8 form (`trezorVaultRules.ts`), and a Keystone the
+ * witness of an expired transaction (`keystoneVaultRules.ts`).
  */
 export type LedgerAttesterReply =
   | { readonly type: 'busy'; readonly reqId: number }
   | { readonly type: 'result'; readonly reqId: number; readonly ok: true; readonly signed: LedgerSignedDigest | KeystoneSignedTx }
-  | { readonly type: 'result'; readonly reqId: number; readonly ok: false; readonly code: LedgerVaultErrorCode | KeystoneVaultErrorCode };
+  | { readonly type: 'result'; readonly reqId: number; readonly ok: false; readonly code: LedgerVaultErrorCode | KeystoneVaultErrorCode | TrezorVaultErrorCode };
 
 /** An attester id: 16 random bytes the worker chose, in hex. */
 export const ATTESTER_ID = HEX(32);
