@@ -87,25 +87,32 @@ describe('which wallets hold vault keys', () => {
     expect(canHoldVaultKeys(wallet({ encryptionMethod: 'prf' }))).toBe(true);
   });
 
-  it('takes a Ledger only once Ledger is a reviewed vault-key type, and never Trezor or Keystone through it alone', () => {
+  it('takes a Ledger, Keystone or Trezor only once its type is a reviewed vault-key type', () => {
     try {
       hardware.allowed = [];
       expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(false);
       // GV-105: listed, a Ledger's vault keys stay on the device.
       hardware.allowed = ['Ledger'];
       expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger }))).toBe(true);
-      // Listing Trezor or Keystone is not enough: their vault keys are not wired here.
-      hardware.allowed = ['Ledger', 'Trezor', 'Keystone'];
-      expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(false);
+      // GV-108 and GV-107: a Keystone's and a Trezor's too, but only once listed (after each device run).
       expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(false);
+      expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(false);
+      hardware.allowed = ['Ledger', 'Trezor', 'Keystone'];
+      expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(true);
+      expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(true);
     } finally {
       hardware.allowed = ['Ledger'];
     }
   });
 
-  it('refuses Trezor, Keystone, watch, legacy Google, other chains and added accounts', () => {
-    expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(false);
+  it('refuses an unlisted Keystone or Trezor, watch, legacy Google, other chains and added accounts', () => {
     expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone, accountIndex: 1 }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Keystone, parentWalletId: 3 }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor, accountIndex: 1 }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor, parentWalletId: 3 }))).toBe(false);
+    expect(canHoldVaultKeys(wallet({ type: WalletType.Trezor, chain: Blockchain.BITCOIN }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, chain: Blockchain.BITCOIN }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, accountIndex: 1 }))).toBe(false);
     expect(canHoldVaultKeys(wallet({ type: WalletType.Ledger, parentWalletId: 3 }))).toBe(false);
@@ -155,7 +162,10 @@ describe('the background flow', () => {
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 7, password: 'right' }, deps(wallet({ encryptionMethod: 'prf' })).deps))).toBe('not-supported');
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 8, password: 'right' }, deps(wallet()).deps))).toBe('not-found');
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: '7', password: 'right' }, deps(wallet()).deps))).toBe('not-found');
+    // A Trezor's account key comes from the device in its page, never from the worker.
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 7, password: 'right' }, deps(wallet({ type: WalletType.Trezor })).deps))).toBe('not-supported');
+    // A Keystone's account key comes from the device in its page, never from the worker.
+    expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 7, password: 'right' }, deps(wallet({ type: WalletType.Keystone })).deps))).toBe('not-supported');
     expect(await codeOf(deriveMultisigAccountKeyFlow({ walletId: 7, password: 'right' }, deps(wallet({ accountIndex: 2 })).deps))).toBe('not-supported');
   });
 });

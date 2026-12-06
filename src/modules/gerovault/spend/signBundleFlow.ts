@@ -24,6 +24,7 @@ import {
   isVaultNetwork,
   UNSIGNED_BUNDLE_TYPE,
   vaultNetworkOf,
+  type UnsignedTxBundle,
   type VaultRecord,
   type VaultWitnessFile,
 } from '@/modules/gerovault/contracts';
@@ -32,7 +33,7 @@ import { parseUnsignedBundle, checkBundleForVault, signingFileText } from './bun
 import { VaultSpendError } from './errors';
 import { knownVaultsOf, reviewBundle } from './review';
 import { signerSupport, signWithRootKey, type SignerWallet } from './signer';
-import { backupSpendContextOf, spendContextOf } from './vaultSpendContext';
+import { backupSpendContextOf, spendContextOf, type VaultSpendContext } from './vaultSpendContext';
 import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
 import { createWitnessFile, verifyOwnWitness } from './witnesses';
 
@@ -50,6 +51,7 @@ import { createWitnessFile, verifyOwnWitness } from './witnesses';
  * - `bundle-invalid`: the bundle is malformed, or for another vault or network.
  * - `bundle-refused`: the sheet refuses it (`detail` lists the refusal codes).
  * - `key-mismatch`: the key at the record's index is not the one the vault holds for this wallet.
+ * - `not-authorized`: a Ledger step for a transaction the worker did not prepare, or already used (`ledgerSignFlow.ts`).
  * A back-off wait is the background's own error (`UnlockThrottledError`), passed through unchanged.
  */
 export type SignVaultBundleErrorCode =
@@ -62,7 +64,8 @@ export type SignVaultBundleErrorCode =
   | 'not-owner'
   | 'bundle-invalid'
   | 'bundle-refused'
-  | 'key-mismatch';
+  | 'key-mismatch'
+  | 'not-authorized';
 
 export class SignVaultBundleError extends Error {
   readonly code: SignVaultBundleErrorCode;
@@ -145,6 +148,49 @@ function wipeHanded(value: unknown): void {
   else if (Array.isArray(value)) value.fill(0);
 }
 
+/**
+ * Steps 2 and 3 of a vault signature, the same for every signer (the software one here, the Ledger
+ * entry in `ledgerSignFlow.ts`): the vault read again from this wallet's own store, accepted (or a
+ * backup holder's candidate), on its own network, and the bundle read again as a file and held to
+ * the sheet the screen showed. Throws `SignVaultBundleError`.
+ */
+export async function checkedSignRequest(
+  wallet: SignBundleWallet,
+  input: { readonly vaultId?: unknown; readonly bundle?: unknown },
+  deps: Pick<SignVaultBundleDeps, 'getVault' | 'acceptedVaults' | 'currentSlot' | 'clockSlot' | 'now'>,
+): Promise<{ readonly record: VaultRecord; readonly context: VaultSpendContext; readonly bundle: UnsignedTxBundle }> {
+  const vaultId = input.vaultId;
+  if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return fail('not-found');
+  const record = await deps.getVault(wallet.id, vaultId);
+  if (!record) return fail('not-found');
+  // A backup holder signs a claim on the dated backup path (GV-71), from a restored candidate too:
+  // the review then holds the transaction to the date, and no Gero service is read.
+  const backupPath = record.participants.some(p => p.self === true && p.role === 'backupHolder');
+  if (!backupPath && record.status !== 'accepted') return fail('not-accepted');
+  if (backupPath && record.status !== 'accepted' && record.status !== 'candidate') return fail('not-accepted');
+  // Never a release flag: signing is the way out of a vault this wallet already holds.
+  if (!isVaultNetwork(record.network) || vaultNetworkOf(wallet.network) !== record.network) return fail('network-closed');
+  const context = await (backupPath ? backupSpendContextOf(record) : spendContextOf(record)).catch(asSpendFailure);
+
+  // The bundle as a file would be read, never as the page shaped it.
+  const raw = input.bundle as { type?: unknown; version?: unknown } | null | undefined;
+  if (!raw || typeof raw !== 'object' || raw.type !== UNSIGNED_BUNDLE_TYPE || raw.version !== SIGNING_FILE_VERSION) return fail('bundle-invalid', 'shape');
+  let bundle: ReturnType<typeof parseUnsignedBundle>;
+  try {
+    bundle = parseUnsignedBundle(signingFileText(raw));
+    checkBundleForVault(bundle, context);
+  } catch (error) {
+    return asSpendFailure(error);
+  }
+  const clock = (network: VaultNetwork) => backupPathSlotAt(network, deps.now?.() ?? Date.now()) ?? null;
+  const review = await reviewBundle(bundle, context, {
+    currentSlot: backupPath ? (deps.clockSlot ?? clock)(record.network) : deps.currentSlot(record.network),
+    knownVaults: knownVaultsOf(await deps.acceptedVaults(wallet.id, record.network), record.vaultId),
+  });
+  if (review.status !== 'ready') return fail('bundle-refused', review.refusals.map(refusal => refusal.code).join(','));
+  return { record, context, bundle };
+}
+
 export async function signVaultBundleFlow(
   input: { readonly walletId?: unknown; readonly vaultId?: unknown; readonly bundle?: unknown; readonly password?: unknown; readonly privateKeyBytes?: unknown },
   deps: SignVaultBundleDeps,
@@ -173,35 +219,7 @@ export async function signVaultBundleFlow(
       if (!(await deps.verifyPassword(password))) return fail('wrong-password');
     }
 
-    const vaultId = input.vaultId;
-    if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return fail('not-found');
-    const record = await deps.getVault(wallet.id, vaultId);
-    if (!record) return fail('not-found');
-    // A backup holder signs a claim on the dated backup path (GV-71), from a restored candidate too:
-    // the review then holds the transaction to the date, and no Gero service is read.
-    const backupPath = record.participants.some(p => p.self === true && p.role === 'backupHolder');
-    if (!backupPath && record.status !== 'accepted') return fail('not-accepted');
-    if (backupPath && record.status !== 'accepted' && record.status !== 'candidate') return fail('not-accepted');
-    // Never a release flag: signing is the way out of a vault this wallet already holds.
-    if (!isVaultNetwork(record.network) || vaultNetworkOf(wallet.network) !== record.network) return fail('network-closed');
-    const context = await (backupPath ? backupSpendContextOf(record) : spendContextOf(record)).catch(asSpendFailure);
-
-    // The bundle as a file would be read, never as the page shaped it.
-    const raw = input.bundle as { type?: unknown; version?: unknown } | null | undefined;
-    if (!raw || typeof raw !== 'object' || raw.type !== UNSIGNED_BUNDLE_TYPE || raw.version !== SIGNING_FILE_VERSION) return fail('bundle-invalid', 'shape');
-    let bundle: ReturnType<typeof parseUnsignedBundle>;
-    try {
-      bundle = parseUnsignedBundle(signingFileText(raw));
-      checkBundleForVault(bundle, context);
-    } catch (error) {
-      return asSpendFailure(error);
-    }
-    const clock = (network: VaultNetwork) => backupPathSlotAt(network, deps.now?.() ?? Date.now()) ?? null;
-    const review = await reviewBundle(bundle, context, {
-      currentSlot: backupPath ? (deps.clockSlot ?? clock)(record.network) : deps.currentSlot(record.network),
-      knownVaults: knownVaultsOf(await deps.acceptedVaults(wallet.id, record.network), record.vaultId),
-    });
-    if (review.status !== 'ready') return fail('bundle-refused', review.refusals.map(refusal => refusal.code).join(','));
+    const { context, bundle } = await checkedSignRequest(wallet, input, deps);
 
     if (!rootKey) {
       let opened: Uint8Array;

@@ -6,7 +6,8 @@
  * site that obtained either through an ordinary sign-message prompt could use it
  * as the user. `gero-signing/v1|…` is how Gero's root keys approve the keys that
  * sign its server answers. `gero-station/v1|…` asks Gero's fee station for a day
- * of paid Midnight fees.
+ * of paid Midnight fees. `gero-tax/v1|…` gets a grant to read the account's tax
+ * data (History › Tax).
  *
  * Every Gero subject has the shape `gero-<name>/v<N>` followed by `|` or the end,
  * so the pattern covers subjects added later; the list names the current ones
@@ -23,6 +24,8 @@ export const RESERVED_SIGNING_DOMAINS = [
   'gero-signing/',
   // The stake-key proof that asks Gero's fee station for vouchers (midnightStationChallenge.ts).
   'gero-station/',
+  // The stake-key proof that gets a grant to read the account's tax data (taxGrants.ts).
+  'gero-tax/',
 ] as const;
 
 const GERO_SUBJECT = /^gero-[a-z0-9-]+\/v\d+(?:\||$)/;

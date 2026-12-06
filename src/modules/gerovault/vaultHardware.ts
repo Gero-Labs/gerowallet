@@ -6,12 +6,12 @@
  * A type is listed only once the whole path works on that device: its vault keys exported, the
  * invitation attestations, AND every vault signature (spend, proposals, close-out, migration, the
  * backup claim). Listed before signing works, an owner could fund a vault that no screen can sign
- * for. Each listing needs a real preprod run on the device (Ledger #1897, Trezor #1902, Keystone
- * #1904).
+ * for. A listed device's flag (below) waits on a real preprod run on the device (Ledger #1897,
+ * Trezor #1902, Keystone #1904).
  *
  * Read by `canHoldVaultKeys` (Create, Join, Link this device, and the worker's key opening
- * through it) and by a recovery import's role keys (`detail/roleKeys.ts`). Empty means software
- * wallets only.
+ * through it), by a recovery import's role keys (`detail/roleKeys.ts`), and by the vault signers
+ * (`signerSupport`, `ledgerSignFlow.ts`). Empty means software wallets only.
  *
  * Two gates, both required for a device to take a NEW vault key: this build list (the device's code
  * is in the build and reviewed) AND its flag in the gero-sync flag service
@@ -21,7 +21,17 @@
  * flag switched off (a kill switch) strands nobody's funds. `vaultHardwareGate.spec.ts` fails if one
  * of those paths starts reading it.
  */
-export const VAULT_KEY_HARDWARE_WALLET_TYPES: readonly string[] = [];
+export const VAULT_KEY_HARDWARE_WALLET_TYPES: readonly string[] = [
+  // Vault keys, invitations and signing on the device (GV-105, GV-106). Device run: #1897.
+  'Ledger',
+  // Vault keys, invitations and full-display signing through QR codes (GV-108), built from the
+  // firmware source. Device run: #1904; until it passes, `isVaultsKeystoneEnabled` stays off, so
+  // no Keystone takes a new vault key.
+  'Keystone',
+  // Vault keys, invitations and signing on the device (GV-107). A NEW Trezor key waits on its flag
+  // (`isVaultsTrezorEnabled`, off) until the device run passes: #1902.
+  'Trezor',
+];
 
 const HARDWARE_WALLET_TYPES: readonly string[] = ['Ledger', 'Trezor', 'Keystone'];
 

@@ -9,6 +9,7 @@ import {
   ledgerAppMeetsVaultMinimum,
   ledgerAttestationOf,
   ledgerAttestationPath,
+  ledgerDRepPossessionPath,
   readSignedDigest,
 } from './ledgerVaultRules';
 
@@ -82,5 +83,12 @@ describe('the attestation rebuilt from the device answer', () => {
   it('signs with the vault payment key path m/1854\'/1815\'/0\'/0/index', () => {
     const H = 0x80000000;
     expect(ledgerAttestationPath(7)).toEqual([H + 1854, H + 1815, H, 0, 7]);
+  });
+
+  it('proves a DRep key with m/1854\'/1815\'/0\'/3/index, and refuses an index that is not a vault index', () => {
+    const H = 0x80000000;
+    expect(ledgerDRepPossessionPath(7)).toEqual([H + 1854, H + 1815, H, 3, 7]);
+    expect(ledgerDRepPossessionPath(0)).toEqual([H + 1854, H + 1815, H, 3, 0]);
+    expect(() => ledgerDRepPossessionPath(-1)).toThrow();
   });
 });

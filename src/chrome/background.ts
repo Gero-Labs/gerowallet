@@ -72,7 +72,7 @@ import {
   submitTx,
   urlScan,
 } from '@/chrome/serialization';
-import { Blockchain, coin_type, Paginate, purpose } from '@/models/types';
+import { Blockchain, coin_type, Paginate, purpose, WalletType } from '@/models/types';
 import { canReplaceWalletKey } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import { isOnRemovedNetwork } from '@/shared/utils/supportedWallet';
@@ -138,7 +138,8 @@ import { runOwnershipProof } from '@/chrome/ownershipRunner';
 import { isOwnershipEnabled, onOwnershipEnabledChange } from '@/chains/cardano/ownership/preference';
 import { decryptPrivateKey as decryptOwnershipRoot } from '@/shared/utils/crypto';
 import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
-import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
 import { keylessVaultStore } from '@/db/keylessVaultStore';
@@ -3141,6 +3142,28 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
 
+// GeroVault on a Ledger (GV-106): the vault owner's device signs only through these three steps, for
+// the one transaction the worker checked and allowed (ledgerSignFlow.ts). The generic Ledger signer
+// keeps refusing every vault key (vaultSignGuard.ts).
+const ledgerVaultAllowances = createLedgerVaultAllowances();
+const ledgerVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: ledgerVaultAllowances });
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await ledgerVaultSignDeps())));
+// GeroVault on a Keystone (GV-108): the same three steps, for a Keystone wallet only, with allowances
+// of their own. The generic Keystone signer keeps refusing every vault key (vaultSignGuard.ts).
+const keystoneVaultAllowances = createLedgerVaultAllowances();
+const keystoneVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: keystoneVaultAllowances, walletType: WalletType.Keystone });
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await keystoneVaultSignDeps())));
+// A Trezor signs through the same three steps (GV-107), under its own messages and allowances.
+const trezorVaultAllowances = createLedgerVaultAllowances();
+const trezorVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: trezorVaultAllowances, walletType: WalletType.Trezor });
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await trezorVaultSignDeps())));
+
 // GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
 // key's attestation, from the same key material as invitations. Never log request.data.
 app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRepKeyHandler(async () => {
@@ -3154,6 +3177,8 @@ app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRep
       decryptRootKey: decryptPrivateKey,
       // A wrong password counts toward the wallet's unlock back-off, and a wait refuses.
       throttle: (id, attempt, outcome) => withUnlockThrottle(id, attempt, outcome),
+      // A Ledger wallet's device signs through its page (GV-109).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     }),
     storeDRepKey: (walletId, vaultId, announcement) => vaultStore.update(walletId, vaultId, { drepKey: announcement }),
   };
@@ -5362,7 +5387,10 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
         signatureHex: string;
         signingPublicKeyHex: string;
         addressFieldHex: string;
-      } = await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
+      } = request.data.rewardAddressHeader === true
+        // Only Gero's own proofs ask for it (History › Tax); a dApp's signData never does.
+        ? await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, { protocolMagic: network.networkParams.networkMagic })
+        : await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
 
       assertCip45SigningRequest(request.data);
       sendResponse({

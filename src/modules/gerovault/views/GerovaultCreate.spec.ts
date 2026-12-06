@@ -137,7 +137,9 @@ describe('who may create a vault here', () => {
   it.each([
     ['a mainnet wallet the staged release has not reached', { network: Network.MAINNET }, 'gerovault.create.unavailable.staged'],
     ['a preview wallet', { network: Network.PREVIEW }, 'gerovault.create.unavailable.network'],
-    ['a Trezor wallet', { type: WalletType.Trezor }, 'gerovault.create.unavailable.wallet'],
+    ['a watch wallet', { type: WalletType.Watch }, 'gerovault.create.unavailable.wallet'],
+    // Listed (`vaultHardware.ts`), but a new Trezor key waits on its flag, off here (GV-107).
+    ['a Trezor wallet before its flag', { type: WalletType.Trezor, encryptionMethod: undefined }, 'gerovault.create.unavailable.device'],
     ['an added account', { accountIndex: 1 }, 'gerovault.create.unavailable.wallet'],
   ])('refuses %s and says why', async (_name, overrides, key) => {
     Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, overrides);
@@ -145,6 +147,33 @@ describe('who may create a vault here', () => {
     expect(byTest(wrapper, 'create-unavailable').text()).toContain('gerovault.createUnavailable');
     expect(wrapper.text()).toContain(key);
     expect(byTest(wrapper, 'create-continue').exists()).toBe(false);
+  });
+});
+
+describe('a Ledger wallet and its gero-sync flag', () => {
+  it('opens Create when the flag arrives after the page did, and closes it again with the flag', async () => {
+    const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
+    const flags = featureFlagsStore.state.flags as unknown as Record<string, unknown>;
+    const before = flags['isVaultsLedgerEnabled'];
+    try {
+      flags['isVaultsLedgerEnabled'] = false;
+      Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { type: WalletType.Ledger, encryptionMethod: undefined });
+      const { wrapper } = await mountCreate();
+      expect(byTest(wrapper, 'create-unavailable').exists()).toBe(true);
+      expect(wrapper.text()).toContain('gerovault.create.unavailable.device');
+
+      // The flags load: the same page opens, without a reload.
+      flags['isVaultsLedgerEnabled'] = true;
+      await flushPromises();
+      expect(byTest(wrapper, 'create-unavailable').exists()).toBe(false);
+      expect(wrapper.text()).toContain('gerovault.create.template.title');
+
+      flags['isVaultsLedgerEnabled'] = false;
+      await flushPromises();
+      expect(wrapper.text()).toContain('gerovault.create.unavailable.device');
+    } finally {
+      flags['isVaultsLedgerEnabled'] = before;
+    }
   });
 });
 

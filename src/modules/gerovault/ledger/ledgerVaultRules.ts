@@ -13,10 +13,12 @@
  * Kept free of page-only imports: the background imports this file.
  */
 import { blake2b } from '@noble/hashes/blake2.js';
-import { ATTESTATION_METHOD, ROLE, cip8Proof, type AttestedDigest, type OwnerAttestation } from '@/shared/gerovault';
+import { ATTESTATION_METHOD, DREP_ROLE, ROLE, cip8Proof, type AttestedDigest, type OwnerAttestation } from '@/shared/gerovault';
 import { encodeCanonicalCbor, type CborWritable } from '@/shared/gerovault/canonicalCbor';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
+import type { KeystoneSignedTx, KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
+import type { TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 
 /**
  * The oldest Cardano app that may hold a vault key: 8.0.4 added the DRep role under 1854'
@@ -55,6 +57,12 @@ export const LEDGER_ATTEST_PORT = 'gerovault-ledger-attest';
  * - `LEDGER_WRONG_DEVICE`: the device's keys are not this wallet's.
  * - `LEDGER_BAD_SIGNATURE`: what came back does not verify; nothing was sent.
  * - `LEDGER_SCRIPT_MISMATCH`: the device computed another script hash than the vault record holds.
+ * - `LEDGER_UNSIGNABLE`: a vault transaction the Ledger cannot sign (`isLedgerSignable`), or a digest
+ *   the page will not sign with the key named; nothing was asked of it.
+ * - `LEDGER_UNSIGNABLE_BUILD`: the same, found while a Ledger owner builds a request: it is not proposed.
+ * - `LEDGER_HASH_MISMATCH`: the device computed another transaction id than the request's; no witness is kept.
+ * - `LEDGER_WRONG_PATH`: the device returned a witness for a key that was not asked; none is kept.
+ * - `LEDGER_EXPIRED`: the worker's allowance for this transaction is gone (used, or older than 5 minutes).
  */
 export type LedgerVaultErrorCode =
   | 'LEDGER_REJECTED'
@@ -63,7 +71,12 @@ export type LedgerVaultErrorCode =
   | 'LEDGER_APP_OUTDATED'
   | 'LEDGER_WRONG_DEVICE'
   | 'LEDGER_BAD_SIGNATURE'
-  | 'LEDGER_SCRIPT_MISMATCH';
+  | 'LEDGER_SCRIPT_MISMATCH'
+  | 'LEDGER_UNSIGNABLE'
+  | 'LEDGER_UNSIGNABLE_BUILD'
+  | 'LEDGER_HASH_MISMATCH'
+  | 'LEDGER_WRONG_PATH'
+  | 'LEDGER_EXPIRED';
 
 export const LEDGER_VAULT_ERROR_CODES: readonly LedgerVaultErrorCode[] = Object.freeze([
   'LEDGER_REJECTED',
@@ -73,6 +86,11 @@ export const LEDGER_VAULT_ERROR_CODES: readonly LedgerVaultErrorCode[] = Object.
   'LEDGER_WRONG_DEVICE',
   'LEDGER_BAD_SIGNATURE',
   'LEDGER_SCRIPT_MISMATCH',
+  'LEDGER_UNSIGNABLE',
+  'LEDGER_UNSIGNABLE_BUILD',
+  'LEDGER_HASH_MISMATCH',
+  'LEDGER_WRONG_PATH',
+  'LEDGER_EXPIRED',
 ]);
 
 export function isLedgerVaultErrorCode(value: unknown): value is LedgerVaultErrorCode {
@@ -91,6 +109,20 @@ export const outdatedApp = (): LedgerVaultError => new LedgerVaultError('LEDGER_
 /** The path the device signs an attestation with: the vault payment key, `m/1854'/1815'/0'/0/index`. */
 export function ledgerAttestationPath(index: number): number[] {
   return [...vaultKeyPath(ROLE.PAYMENT, index)];
+}
+
+/**
+ * Which vault key signs a digest on the device: the payment key (every attestation) or the DRep
+ * key, `m/1854'/1815'/0'/3/index`, only for the possession proof of a DRep key announcement (GV-109).
+ */
+export type LedgerDigestSigner = 'payment' | 'drep';
+
+/** The path the device signs a DRep key announcement's possession proof with. */
+export function ledgerDRepPossessionPath(index: number): number[] {
+  // Checked as a vault index, then role 3 (not a `Role` of `keys.ts`) in place of the payment role.
+  const path = [...vaultKeyPath(ROLE.PAYMENT, index)];
+  path[3] = DREP_ROLE;
+  return path;
 }
 
 /** What the device answers to `signMessage`, as ledgerjs returns it. */
@@ -137,17 +169,33 @@ export function ledgerAttestationOf(answer: LedgerSignedDigest, subject: Atteste
 }
 
 // ---- the attestation port --------------------------------------------------------------------
+// One port for every device a page reaches (a Ledger, a Keystone since GV-108 and a Trezor since
+// GV-107): the worker asks, the page answers in its device's own form, and the worker verifies
+// (`inviteKeys.ts`).
 
-/** Worker to page. */
+/** Worker to page. `network` is the attested digest's: a Keystone signs a transaction for it. */
 export type LedgerAttesterRequest =
   | { readonly type: 'hello'; readonly attesterId: string }
-  | { readonly type: 'attest'; readonly reqId: number; readonly index: number; readonly kind: AttestedDigest['kind']; readonly digest: string };
+  | {
+    readonly type: 'attest';
+    readonly reqId: number;
+    readonly index: number;
+    readonly kind: AttestedDigest['kind'];
+    readonly digest: string;
+    readonly network: AttestedDigest['network'];
+    /** Absent: the vault payment key. `drep` only with kind `drepKey`, and only a Ledger signs it. */
+    readonly signer?: LedgerDigestSigner;
+  };
 
-/** Page to worker. `busy` keeps the worker awake while the owner reads the device. */
+/**
+ * Page to worker. `busy` keeps the worker awake while the owner reads the device. A Ledger answers
+ * its CIP-8 signature, a Trezor the same CIP-8 form (`trezorVaultRules.ts`), and a Keystone the
+ * witness of an expired transaction (`keystoneVaultRules.ts`).
+ */
 export type LedgerAttesterReply =
   | { readonly type: 'busy'; readonly reqId: number }
-  | { readonly type: 'result'; readonly reqId: number; readonly ok: true; readonly signed: LedgerSignedDigest }
-  | { readonly type: 'result'; readonly reqId: number; readonly ok: false; readonly code: LedgerVaultErrorCode };
+  | { readonly type: 'result'; readonly reqId: number; readonly ok: true; readonly signed: LedgerSignedDigest | KeystoneSignedTx }
+  | { readonly type: 'result'; readonly reqId: number; readonly ok: false; readonly code: LedgerVaultErrorCode | KeystoneVaultErrorCode | TrezorVaultErrorCode };
 
 /** An attester id: 16 random bytes the worker chose, in hex. */
 export const ATTESTER_ID = HEX(32);

@@ -36,6 +36,7 @@ import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import type { Wallet } from '@/models/types';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { checkVaultOnLedger } from './scriptCheckFlow';
+import { rememberLedgerCheck } from './ledgerCheckMemory';
 import { ledgerVaultFailure } from './ledgerVaultDevice';
 import { LEDGER_VAULT_ERROR_KEYS } from './messages';
 import type { LedgerVaultErrorCode } from './ledgerVaultRules';
@@ -57,6 +58,7 @@ async function run(): Promise<void> {
   try {
     await checkVaultOnLedger(props.wallet, props.record);
     outcome.value = 'ok';
+    rememberLedgerCheck(props.record.vaultId);
   } catch (error) {
     outcome.value = ledgerVaultFailure(error).code;
   } finally {

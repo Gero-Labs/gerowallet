@@ -145,6 +145,11 @@ export interface FeatureFlags {
   // and never stops spending from one, signing, closing out, migrating or a backup claim. Preprod
   // does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
   isVaultsMainnetEnabled: boolean;
+  // History › Tax for a Cardano account and a vault (Nexus's tax data, read through gero-backend; an
+  // account after a stake-key proof). Default OFF, ships dark. Gates the UI ONLY: the Ledger / Tax
+  // switch and `?view=tax` in the account's History and in an accepted vault's History (which the
+  // vault screens' own gates hold too).
+  isTaxViewEnabled: boolean;
   // GeroVault with a hardware wallet's key, one flag per device type (vaultHardware.ts). Default
   // OFF, only an exact true opens it, each turned on after that device's preprod run. They gate a
   // NEW key going into a vault (Create, Join, Link this device), never signing with a key a vault
@@ -229,6 +234,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     // recovery must never wait for the flag service (an outage, a fresh profile).
     isVaultsEnabled: true,
     isVaultsMainnetEnabled: false,
+    isTaxViewEnabled: false,
     isVaultsLedgerEnabled: false,
     isVaultsTrezorEnabled: false,
     isVaultsKeystoneEnabled: false,
@@ -342,6 +348,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isVaultsEnabled = GEROVAULT_FORCED_ON || featureFlagService.getFlag<boolean>('isVaultsEnabled', true) !== false;
     // GeroVault on mainnet stays CLOSED (default false) until the service says true, exactly.
     featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
+    // The account Tax view ships DARK (default false); UI-only gate.
+    featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
     // Vault keys on each hardware type stay CLOSED until the service says true, exactly.
     featureFlagsState.flags.isVaultsLedgerEnabled = (featureFlagService.getFlag('isVaultsLedgerEnabled', false) as unknown) === true;
     featureFlagsState.flags.isVaultsTrezorEnabled = (featureFlagService.getFlag('isVaultsTrezorEnabled', false) as unknown) === true;
@@ -482,6 +490,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isVaultsMainnetEnabled', (newValue) => {
       featureFlagsState.flags['isVaultsMainnetEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isTaxViewEnabled', (newValue) => {
+      featureFlagsState.flags['isTaxViewEnabled'] = newValue === true;
     });
     for (const flag of ['isVaultsLedgerEnabled', 'isVaultsTrezorEnabled', 'isVaultsKeystoneEnabled'] as const) {
       featureFlagService.onFlagChange(flag, (newValue) => {
@@ -856,6 +867,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Check if a Cardano account's History offers the Tax view (Nexus's tax data). Ships DARK
+   * (default false, and false until the flags load). Gates the UI only.
+   */
+  isTaxViewEnabled(): boolean {
+    return featureFlagsState.flags.isTaxViewEnabled === true;
+  },
+
+  /**
    * The vault hardware flags (`vaultHardware.ts`): a hardware wallet's NEW vault key, per device
    * type. False until the flags have loaded. Never read by signing or recovery.
    */
@@ -910,6 +929,7 @@ export const featureFlagsStore = {
       isMultiAccountEnabled: false,
       isVaultsEnabled: true,
       isVaultsMainnetEnabled: false,
+      isTaxViewEnabled: false,
       isVaultsLedgerEnabled: false,
       isVaultsTrezorEnabled: false,
       isVaultsKeystoneEnabled: false,

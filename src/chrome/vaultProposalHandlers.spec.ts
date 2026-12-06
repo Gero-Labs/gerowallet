@@ -43,7 +43,7 @@ describe('vault proposal handlers', () => {
       sync: { walletId: 3, vaultId: 'v' },
       get: { walletId: 3, vaultId: 'v', proposalId: 'p' },
       propose: { walletId: 3, vaultId: 'v', bundle: { a: 1 }, memo: 'm', witnessFile: 'w' },
-      sign: { walletId: 3, vaultId: 'v', proposalId: 'p', txId: 't', password: 'pw' },
+      sign: { walletId: 3, vaultId: 'v', proposalId: 'p', txId: 't', password: 'pw', witnessFile: 'w' },
       addWitness: { walletId: 3, vaultId: 'v', proposalId: 'p', witnessFile: 'w' },
       reject: { walletId: 3, vaultId: 'v', proposalId: 'p', reason: 'expired' },
       cancel: { walletId: 3, vaultId: 'v', proposalId: 'p' },

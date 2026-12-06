@@ -10,8 +10,9 @@
  *   asked; the device cannot be made to say which path a key is for, so the 1852' key is then
  *   checked against the wallet's stored account key (`exportOwnLedgerKeys`), and every key the
  *   1854' one gives must sign what the worker verifies.
- * - `signVaultDigest`: CIP-8 over a 32-byte digest with the vault payment key `0/index`, the
- *   payload not hashed and shown in hex, the key hash as the address field.
+ * - `signVaultDigest`: CIP-8 over a 32-byte digest with the vault payment key `0/index` (or, for a
+ *   DRep key announcement's possession proof, the DRep key `3/index`), the payload not hashed and
+ *   shown in hex, the key hash as the address field.
  * - `checkVaultScripts`: the device computes the payment and stake script hashes, showing each of
  *   its own keys as a path, and they must equal the vault record's.
  */
@@ -26,20 +27,23 @@ import {
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import ledgerUtils from '@/shared/utils/ledger';
+import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { ROLE } from '@/shared/gerovault';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
 import {
   LedgerVaultError,
   ledgerAppMeetsVaultMinimum,
   ledgerAttestationPath,
+  ledgerDRepPossessionPath,
   outdatedApp,
   readSignedDigest,
   type LedgerAppVersion,
+  type LedgerDigestSigner,
   type LedgerSignedDigest,
 } from './ledgerVaultRules';
 
 /** The device calls this file makes, as ledgerjs's `Ada` has them; tests stand in for it. */
-export type LedgerVaultDevice = Pick<Ada, 'getVersion' | 'getExtendedPublicKeys' | 'signMessage' | 'deriveNativeScriptHash'>;
+export type LedgerVaultDevice = Pick<Ada, 'getVersion' | 'getExtendedPublicKeys' | 'signMessage' | 'deriveNativeScriptHash' | 'signTransaction'>;
 
 const HARDENED = 0x80000000;
 const CARDANO_ACCOUNT_ZERO: BIP32Path = [1852 + HARDENED, 1815 + HARDENED, HARDENED];
@@ -74,8 +78,8 @@ export async function assertVaultApp(device: LedgerVaultDevice): Promise<LedgerA
 
 /**
  * Runs `use` on the logged Ledger over USB: the connection is kept while it runs and released
- * after, so Ledger Live or another wallet can have the device. Every failure is a
- * `LedgerVaultError`.
+ * after, so Ledger Live or another wallet can have the device. Every device failure is a
+ * `LedgerVaultError`; a `VaultSpendError` thrown by `use` (the worker's answer) passes unchanged.
  */
 export async function withLedgerVaultDevice<T>(use: (device: LedgerVaultDevice) => Promise<T>): Promise<T> {
   let transport: Awaited<ReturnType<typeof ledgerUtils.connectViaUSB>> | undefined;
@@ -85,6 +89,9 @@ export async function withLedgerVaultDevice<T>(use: (device: LedgerVaultDevice) 
       return use(new Ada(transport));
     });
   } catch (error) {
+    // The worker's own answer inside `use` (BEGIN refused, no answer) is not a device failure: it
+    // keeps its code instead of reading as "Ledger unreachable".
+    if (error instanceof VaultSpendError) throw error;
     throw ledgerVaultFailure(error);
   } finally {
     if (transport) void ledgerUtils.releaseTransport(transport).catch(() => undefined);
@@ -122,15 +129,15 @@ export async function exportVaultAccountKeys(device: LedgerVaultDevice): Promise
   return { cardanoAccountKey: read(0), multisigAccountKey: read(1), version };
 }
 
-/** The device's CIP-8 signature of `digest` (32 bytes, hex) by the vault payment key at `index`. */
-export async function signVaultDigest(device: LedgerVaultDevice, index: number, digest: string): Promise<LedgerSignedDigest> {
+/** The device's CIP-8 signature of `digest` (32 bytes, hex) by the vault payment key (or DRep key) at `index`. */
+export async function signVaultDigest(device: LedgerVaultDevice, index: number, digest: string, signer: LedgerDigestSigner = 'payment'): Promise<LedgerSignedDigest> {
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new LedgerVaultError('LEDGER_BAD_SIGNATURE');
   await assertVaultApp(device);
   let answer: unknown;
   try {
     answer = await device.signMessage({
       messageHex: digest,
-      signingPath: ledgerAttestationPath(index),
+      signingPath: signer === 'drep' ? ledgerDRepPossessionPath(index) : ledgerAttestationPath(index),
       hashPayload: false,
       preferHexDisplay: true,
       addressFieldType: MessageAddressFieldType.KEY_HASH,
