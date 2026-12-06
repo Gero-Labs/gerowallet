@@ -100,6 +100,7 @@
       :key-source="keySource"
       :unlock-account-key="unlockAccountKey"
       :auth="auth"
+      :device-closed="deviceClosed"
       :store="store"
       :client="client"
       @close="closeVerify()"

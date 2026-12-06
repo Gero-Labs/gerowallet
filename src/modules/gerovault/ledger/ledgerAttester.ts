@@ -67,14 +67,15 @@ export function createLedgerAttester(deps: LedgerAttesterDeps = defaultDeps) {
     const reply = (message: LedgerAttesterReply) => {
       try { port.postMessage(message); } catch { /* the worker went away */ }
     };
-    ledgerPrompt.current = {
-      step: 'attest',
-      kind: request.kind,
-      path: formatVaultKeyPath(ROLE.PAYMENT, request.index),
-      digest: request.digest,
-    };
-    const busy = setInterval(() => reply({ type: 'busy', reqId: request.reqId }), BUSY_MS);
+    let busy: ReturnType<typeof setInterval> | undefined;
     try {
+      ledgerPrompt.current = {
+        step: 'attest',
+        kind: request.kind,
+        path: formatVaultKeyPath(ROLE.PAYMENT, request.index),
+        digest: request.digest,
+      };
+      busy = setInterval(() => reply({ type: 'busy', reqId: request.reqId }), BUSY_MS);
       const signed = await deps.sign(request.index, request.digest);
       reply({ type: 'result', reqId: request.reqId, ok: true, signed });
     } catch (error) {
@@ -100,8 +101,8 @@ export function createLedgerAttester(deps: LedgerAttesterDeps = defaultDeps) {
         clearTimeout(timer);
         named(m.attesterId);
       } else if (isAttestRequest(message)) {
-        // One device, one request at a time.
-        queue = queue.then(() => answer(port, message));
+        // One device, one request at a time; a request that fails never stops the ones after it.
+        queue = queue.then(() => answer(port, message)).catch(() => undefined);
       }
     });
     port.onDisconnect.addListener(() => {
