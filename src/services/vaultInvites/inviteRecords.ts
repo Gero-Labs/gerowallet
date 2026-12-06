@@ -203,6 +203,11 @@ export interface StoredKeyless {
   readonly revokeSecret?: string;
   /** Its signature over its binding body, once its keyless BINDING checked out (hex). */
   readonly deviceSig?: string;
+  /**
+   * The initiator admitted it (GV-153): ticked on the create screen before the round. This device's
+   * own admission is made at the round's start for those only; anyone not ticked is never ready.
+   */
+  readonly initiatorAdmits?: true;
   /** Admissions by owner devices (this device's own included), by admitting device id: signature hex. */
   readonly admissions?: Readonly<Record<string, string>>;
 }
