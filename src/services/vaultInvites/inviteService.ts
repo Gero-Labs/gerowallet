@@ -92,6 +92,7 @@ import {
 import type { KeylessVaultStore, VaultStore } from '@/modules/gerovault/contracts';
 import type { Wallet } from '@/models/types';
 import { OwnAccountKeyError, canHoldVaultKeys } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, readDeviceVaultKey, signWithDeviceKey, type DeviceVaultKey } from './deviceVaultKey';
@@ -100,11 +101,14 @@ import type { VaultIndexChooser, VaultKeyAuth, VaultKeyMaterial } from './invite
 import type { BlockedInviter, InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredKeyless, StoredLink, StoredReceived, StoredRelay, StoredSetup } from './inviteRecords';
 import { resolveCosignerEntry, type ResolveProblem, type ResolvedCosigner } from './resolveCosigner';
 import { successorOf, type SuccessorMatch } from './successorMatch';
+import { newVaultKeyOpenInWorker } from './vaultHardwareFlags';
 
 // -------------------------------------------------------------------------------------------------
 // Errors and views
 
 export type InviteErrorCode =
+  /** A hardware wallet's device type is not open to new vault keys yet (its flag, `vaultHardware.ts`). */
+  | 'DEVICE_NOT_OPEN'
   | 'NOT_FOUND'
   | 'INVALID_INPUT'
   | 'INVALID_NAME'
@@ -148,7 +152,9 @@ export type InviteErrorCode =
    */
   | 'KEYLESS_CLOSED'
   /** The answer does not fit the invitation (GV-153): an owner's to a viewer's or proposer's, or a keyless one to an owner's. */
-  | 'WRONG_ROLE';
+  | 'WRONG_ROLE'
+  /** A Ledger wallet's device refused, could not be reached or answered something unusable (GV-105). */
+  | LedgerVaultErrorCode;
 
 export class InviteServiceError extends Error {
   constructor(
@@ -360,6 +366,12 @@ export interface InviteServiceDeps {
    */
   registeredKeyHashes(network: VaultNetwork): Promise<ReadonlySet<string>>;
   /**
+   * Whether a wallet of this type may put a NEW key into a vault now: a hardware wallet only while
+   * its device flag is on (`vaultHardware.ts`). Asked by Create, Join and Link this device only.
+   * Absent: the private-store flag mirror (`vaultHardwareFlags.ts`).
+   */
+  newVaultKeyOpen?(walletType: string | undefined): Promise<boolean>;
+  /**
    * The indexes the wallet's CIP-1854 keys hold in stored vaults, removed ones included: all are
    * taken. The background answers for every record of the same recovery phrase (GV-15,
    * `indexesOfKeyGroup`). Throws when any of them cannot be read.
@@ -430,8 +442,13 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
   return n === 'mainnet' || n === 'preprod' || n === 'preview' ? n : null;
 }
 
+/** The device refused, timed out or went away while the vault key signed (a Ledger). */
+function isDeviceFailure(error: unknown): error is LedgerVaultError | OwnAccountKeyError {
+  return error instanceof LedgerVaultError || error instanceof OwnAccountKeyError;
+}
+
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
-  if (error instanceof InviteServiceError) throw error;
+  if (error instanceof InviteServiceError || error instanceof LedgerVaultError) throw error;
   if (error instanceof OwnAccountKeyError) {
     if (error.code === 'wrong-password' || error.code === 'cancelled') return fail('WRONG_PASSWORD');
     if (error.code === 'throttled') return fail('THROTTLED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);
@@ -518,6 +535,40 @@ export function createInviteService(deps: InviteServiceDeps) {
     const run = chain.then(fn, fn);
     chain = run.catch(() => undefined);
     return run;
+  }
+
+  // A hardware device waiting on its owner (a Ledger signature: up to LEDGER_ATTEST_TIMEOUT_MS)
+  // holds the queue. A lookup (a poll, another tab, a push) never waits behind it: once a device
+  // waits, the lookup answers from what is stored, and its queued refresh still runs afterwards.
+  let deviceWaits = 0;
+  const deviceWaitListeners = new Set<() => void>();
+
+  /** A key held on a device (`live` set) counts its signatures as device waits. */
+  function trackDevice(material: VaultKeyMaterial): VaultKeyMaterial {
+    if (material.live === undefined) return material;
+    const attest = material.attest.bind(material);
+    return {
+      ...material,
+      async attest(subject) {
+        deviceWaits++;
+        for (const notify of [...deviceWaitListeners]) notify();
+        try {
+          return await attest(subject);
+        } finally {
+          deviceWaits--;
+        }
+      },
+    };
+  }
+
+  /** `serial(fn)`, or `stored()` as soon as a device waits (now or while this is queued). */
+  function lookup<T>(fn: () => Promise<T>, stored: () => Promise<T>): Promise<T> {
+    if (deviceWaits > 0) return stored();
+    let notify = () => undefined as void;
+    const waiting = new Promise<void>(resolve => { notify = resolve; });
+    deviceWaitListeners.add(notify);
+    const queued = serial(fn);
+    return Promise.race([queued, waiting.then(stored)]).finally(() => deviceWaitListeners.delete(notify));
   }
 
   // ---- device key --------------------------------------------------------------------------
@@ -633,9 +684,18 @@ export function createInviteService(deps: InviteServiceDeps) {
     return wallet;
   }
 
+  /**
+   * A NEW key into a vault (Create, Join, Link this device): a hardware wallet only while its device
+   * flag is on. Signing and recovery never come here, so a flag switched off strands no vault.
+   */
+  async function assertNewVaultKeyOpen(wallet: Pick<Wallet, 'type'>): Promise<void> {
+    const open = await (deps.newVaultKeyOpen ?? newVaultKeyOpenInWorker)(wallet.type);
+    if (!open) fail('DEVICE_NOT_OPEN');
+  }
+
   async function openKey(walletId: number, auth: VaultKeyAuth, index: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
     try {
-      return await deps.keys.open(walletId, auth, index);
+      return trackDevice(await deps.keys.open(walletId, auth, index));
     } catch (error) {
       return apiFailure(error);
     }
@@ -649,7 +709,8 @@ export function createInviteService(deps: InviteServiceDeps) {
   function signer(setupId: string): VaultKeyMaterial | null {
     const s = sessions.get(setupId);
     if (!s) return null;
-    if (nowMs() >= s.until) {
+    // A Ledger's key is live only while the page that reaches the device is (GV-105).
+    if (nowMs() >= s.until || s.material.live?.() === false) {
       s.material.wipe();
       sessions.delete(setupId);
       return null;
@@ -917,6 +978,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     })();
     return serial(async () => {
       const wallet = await walletOf(input.walletId);
+      await assertNewVaultKeyOpen(wallet);
       const network = walletNetwork(wallet) ?? fail('WRONG_NETWORK');
       const { owners, threshold } = validTerms(input.owners, input.threshold);
       const name = labelOf(input.name, 'INVALID_NAME');
@@ -965,13 +1027,19 @@ export function createInviteService(deps: InviteServiceDeps) {
     const loaded = await loadSetup(input.setupId);
     // A saved vault whose bindings are not exchanged yet still takes the key: this device's own binding needs it.
     const s = loaded.state === 'completed' && relayPending(loaded) ? loaded : openSetup(loaded);
+    await assertNewVaultKeyOpen(await walletOf(s.walletId));
     const material = await openKey(s.walletId, input.auth ?? {}, s.ownIndex);
     if (material.payment !== s.ownPayment || material.stake !== s.ownStake) {
       material.wipe();
       return fail('NOT_SUPPORTED');
     }
     remember(s.setupId, material);
-    const next = await serial(async () => advanceRelay((await records.setup(s.setupId)) ?? s));
+    let next: StoredSetup;
+    try {
+      next = await serial(async () => advanceRelay((await records.setup(s.setupId)) ?? s, 'throw'));
+    } catch (error) {
+      return apiFailure(error);
+    }
     return { setup: setupView(next), accountKey: material.accountKey };
   }
 
@@ -1380,7 +1448,7 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   /** Reads the answers gero-sync holds for a setup and fills the slots (fail closed). */
   async function refreshSetup(input: { setupId?: unknown }) {
-    return serial(async () => {
+    return lookup(async () => {
       let s = await loadSetup(input.setupId);
       if (s.state === 'open' && nowMs() >= s.expiresAt) {
         s = { ...s, state: 'expired' };
@@ -1448,7 +1516,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       // Every cosigner joined: this device's binding, the manifest, and the setup state for each of them.
       next = await advanceRelay(next);
       return setupView(next);
-    });
+    }, async () => setupView(await loadSetup(input.setupId)));
   }
 
   /**
@@ -1570,7 +1638,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         for (const l of next.links.filter(x => x.state === 'open')) await api.deleteLink(s.setupId, l.joinTokenHash).catch(() => undefined);
         next = { ...next, links: next.links.map(l => (l.state === 'open' ? { ...l, state: 'withdrawn' as const } : l)) };
         await records.putSetup(next);
-        next = await advanceRelay(next);
+        // Saving is a click: a Ledger is asked here. Declined, the vault screen offers it again.
+        next = await advanceRelay(next, true);
       } else if (s.registered && s.state === 'open') {
         await api.deleteSetup(s.setupId).catch(() => undefined);
       }
@@ -1650,7 +1719,7 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   /** `GET /vault-invites`: opens every new invitation with this device's secret (fail closed). */
   async function refreshInvites(): Promise<{ invites: ReceivedView[]; refused: number; busy?: { retryAfterMs: number } }> {
-    return serial(async () => {
+    return lookup(async () => {
       // A device that reads its mailbox has a key and publishes it: without one it is in no
       // directory, and an invitation sent to this wallet would reach only decoys.
       const device = await deviceKey(true).catch(() => null);
@@ -1724,10 +1793,15 @@ export function createInviteService(deps: InviteServiceDeps) {
       }
       // The setup states of the vaults this device joined come through the same mailbox.
       if (device && !busy) refused += await syncStatesNow().catch(() => 0);
-      const all = (await records.receivedAll()).filter(r => r.state !== 'completed' || nowMs() - (r.endedAt ?? r.receivedAt) < DELETE_AFTER_MS);
-      all.sort((a, b) => b.receivedAt - a.receivedAt);
-      return { invites: await Promise.all(all.map(receivedView)), refused, ...(busy ? { busy } : {}) };
-    });
+      return { invites: await storedInvites(), refused, ...(busy ? { busy } : {}) };
+    }, async () => ({ invites: await storedInvites(), refused: 0 }));
+  }
+
+  /** The invitations this device holds, newest first (completed ones for a while). */
+  async function storedInvites(): Promise<ReceivedView[]> {
+    const all = (await records.receivedAll()).filter(r => r.state !== 'completed' || nowMs() - (r.endedAt ?? r.receivedAt) < DELETE_AFTER_MS);
+    all.sort((a, b) => b.receivedAt - a.receivedAt);
+    return Promise.all(all.map(receivedView));
   }
 
   async function plaintextOf(setupId: string, delivery: WireDelivery, secret: Uint8Array): Promise<string> {
@@ -1835,6 +1909,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       // A viewer's or proposer's invitation is answered without a vault key (`joinKeyless`).
       if (r.summary.role) return fail('WRONG_ROLE');
       const wallet = await walletOf(input.walletId);
+      await assertNewVaultKeyOpen(wallet);
       if (walletNetwork(wallet) !== vaultNetworkOf(r.network)) return fail('WRONG_NETWORK');
       const credential = deps.wallets.stakeCredential(wallet) ?? fail('NOT_SUPPORTED');
       if (r.source === 'mailbox' && credential !== r.addressedTo) return fail('NOT_ADDRESSED');
@@ -2360,9 +2435,16 @@ export function createInviteService(deps: InviteServiceDeps) {
    * Moves a setup's binding exchange forward as far as it goes now: this device's own binding and
    * the manifest (needs the vault key open), the final manifest once every cosigner's binding is
    * in, the setup state for each cosigner, and the final manifest into the stored vault. Each step
-   * is stored before the next, so a worker restart or a lost reply resumes here. Never throws.
+   * is stored before the next, so a worker restart or a lost reply resumes here.
+   *
+   * A key held on a device (a Ledger: `live` is set) makes the own binding only when `interactive`,
+   * i.e. from a click (`unlockSetup`, `completeSetup`), never from a poll or a push: the device
+   * would ask to sign with nobody having asked for it, and ask again after every refusal. Reached
+   * from a poll, such a key is forgotten so the page offers the device again. A refusal
+   * or a lost device forgets the key, so the page offers the device again, and is thrown when
+   * `interactive === 'throw'`. Nothing else throws.
    */
-  async function advanceRelay(setup: StoredSetup): Promise<StoredSetup> {
+  async function advanceRelay(setup: StoredSetup, interactive: boolean | 'throw' = false): Promise<StoredSetup> {
     let s = setup;
     if (s.state !== 'open' && s.state !== 'completed') return s;
     if (!allJoined(s)) return tellRefused(s);
@@ -2370,8 +2452,22 @@ export function createInviteService(deps: InviteServiceDeps) {
       if (!s.relay) {
         const material = signer(s.setupId);
         if (!material) return s;
-        const started = await startRelay(s, material);
-        s = { ...s, relay: started.relay, ...(started.keyless ? { keyless: started.keyless } : {}) };
+        if (material.live !== undefined && !interactive) {
+          // The key closes instead: the page asks for the device again ("Continue with Ledger",
+          // the same way back as after a worker restart), and that click makes the binding.
+          forget(s.setupId);
+          return s;
+        }
+        try {
+          const started = await startRelay(s, material);
+          s = { ...s, relay: started.relay, ...(started.keyless ? { keyless: started.keyless } : {}) };
+        } catch (error) {
+          if (!isDeviceFailure(error)) throw error;
+          forget(s.setupId);
+          if (interactive === 'throw') throw error;
+          log(`vault setup binding: ${error.code}`);
+          return s;
+        }
         await records.putSetup(s);
         // No viewer or proposer joins once the round started: their links are withdrawn.
         const open = s.links.filter(l => l.role && l.state === 'open');
@@ -2423,6 +2519,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       s = await sendStates(s);
       await applyFinal(s);
     } catch (error) {
+      if (interactive === 'throw' && isDeviceFailure(error)) throw error;
       log(`vault setup state: ${String((error as { code?: unknown } | null)?.code ?? (error as Error | null)?.name ?? 'error')}`);
     }
     return s;
@@ -2897,7 +2994,7 @@ export function createInviteService(deps: InviteServiceDeps) {
   }
 
   function syncStates(): Promise<number> {
-    return serial(syncStatesNow);
+    return lookup(syncStatesNow, async () => 0);
   }
 
   /**
@@ -2923,6 +3020,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         if (r !== r0) await records.putReceived(r);
         return receivedView(await advanceJoin(r));
       }
+      // A joining owner's device binding goes into the vault: its device flag must be on.
+      await assertNewVaultKeyOpen(await walletOf(j.walletId));
       const material = await openKey(j.walletId, input.auth ?? {}, j.ownIndex);
       try {
         if (material.payment !== j.payment || material.stake !== j.stake) return fail('NOT_SUPPORTED');
@@ -3057,6 +3156,19 @@ export function createInviteService(deps: InviteServiceDeps) {
   // ---- push --------------------------------------------------------------------------------
 
   /**
+   * Whether the invitation a bell row names still waits for this device: open and not expired, or
+   * joined with this device's approval of the setup still to give. From this device's records only
+   * (an answer here updates them at once); one it no longer holds waits for nothing.
+   */
+  async function inboxNeedsYou(ref: unknown): Promise<boolean> {
+    if (typeof ref !== 'string' || ref.length === 0) return false;
+    const r = await records.received(ref);
+    if (!r) return false;
+    if (r.state === 'open') return nowS() < r.summary.expiresAt;
+    return joinLink(r) === 'needsApproval';
+  }
+
+  /**
    * A `vault_invite` / `vault_response` push: fetch and open what it points at, so the notification
    * says who and what. `null` when nothing opened (the generic line is shown then).
    */
@@ -3128,6 +3240,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     getReceived,
     holds,
     forPush,
+    inboxNeedsYou,
     linkDevice,
     joinKeyless,
     removeKeyless,

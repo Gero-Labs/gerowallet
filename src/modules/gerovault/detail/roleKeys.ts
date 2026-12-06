@@ -3,7 +3,8 @@
  * from `context.ts` so the recovery flows load nothing of the wallet's stores.
  */
 import { deriveRoleKeys, type MultisigAccountPublicKey, type RoleKeys } from '@/shared/gerovault';
-import type { Wallet } from '@/models/types';
+import { WalletType, type Wallet } from '@/models/types';
+import { isVaultKeyHardware } from '@/modules/gerovault/vaultHardware';
 
 /** Why the wallet's own role keys could not be read. */
 export type RoleKeysErrorCode = 'UNAVAILABLE' | 'WRONG_PASSWORD' | 'LOCKED' | 'NOT_SUPPORTED';
@@ -32,6 +33,7 @@ export interface VaultRoleKeysSource {
 
 /** What a role key source reads of the logged-in wallet. */
 export type RoleKeysWallet = Pick<Wallet, 'id' | 'publicKey' | 'encryptionMethod' | 'webAuthnCredentialId' | 'webAuthnTransports' | 'prfEncryptedPrivateKey'>
+  & { readonly type?: Wallet['type'] }
   & { readonly secretsWalletId?: number };
 
 export interface WalletRoleKeysDeps {
@@ -39,19 +41,27 @@ export interface WalletRoleKeysDeps {
   readonly request: (walletId: number, password?: string) => Promise<MultisigAccountPublicKey>;
   /** A PassKey wallet's account key, decrypted where WebAuthn runs and wiped at once. */
   readonly passKey: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
+  /** A Ledger wallet's account key, exported from the device in this page (GV-105). */
+  readonly ledger?: (wallet: RoleKeysWallet) => Promise<MultisigAccountPublicKey>;
 }
 
 const defaultWalletDeps: WalletRoleKeysDeps = {
   request: async (walletId, password) => (await import('@/modules/gerovault/create/ownAccountKey')).requestMultisigAccountKey(walletId, password),
   passKey: async wallet => (await import('@/modules/gerovault/create/ownAccountKey')).passKeyMultisigAccountKey(wallet),
+  ledger: async wallet => (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(wallet),
 };
+
+const isLedger = (wallet: RoleKeysWallet): boolean => wallet.type === WalletType.Ledger;
 
 const isPassKey = (wallet: RoleKeysWallet): boolean =>
   wallet.encryptionMethod === 'prf' || (!!wallet.prfEncryptedPrivateKey && !!wallet.webAuthnCredentialId);
 
 /** Maps the account key flow's codes (`ownAccountKeyFlow.ts`) to this file's. */
 function roleKeysFailure(error: unknown): RoleKeysError {
+  if (error instanceof RoleKeysError) return error;
   const code = (error as { code?: unknown })?.code;
+  // The Ledger could not be read (not connected, the app closed or too old, refused).
+  if (typeof code === 'string' && code.startsWith('LEDGER_')) return new RoleKeysError('UNAVAILABLE', 'The Ledger did not give the vault keys');
   if (code === 'wrong-password') return new RoleKeysError('WRONG_PASSWORD', 'The spending password was refused');
   if (code === 'locked') return new RoleKeysError('LOCKED', 'The wallet\'s session is locked');
   if (code === 'unavailable') return new RoleKeysError('UNAVAILABLE', 'This build cannot read the wallet\'s vault keys');
@@ -68,14 +78,20 @@ export function walletRoleKeysSource(currentWallet: () => RoleKeysWallet | null 
   return Object.freeze({
     get needsSpendingPassword(): boolean {
       const wallet = currentWallet();
-      return !!wallet && wallet.encryptionMethod !== 'mpc' && !isPassKey(wallet);
+      return !!wallet && wallet.encryptionMethod !== 'mpc' && !isPassKey(wallet) && !isLedger(wallet);
     },
     async roleKeys({ walletId, spendingPassword }: { readonly walletId: number; readonly spendingPassword?: string }): Promise<RoleKeys> {
       const wallet = currentWallet();
       if (!wallet || wallet.id !== walletId) throw new RoleKeysError('NOT_SUPPORTED', 'Not the logged-in wallet');
       let account: MultisigAccountPublicKey;
       try {
-        account = isPassKey(wallet) ? await deps.passKey(wallet) : await deps.request(walletId, spendingPassword);
+        if (isLedger(wallet)) {
+          // Only a reviewed vault-key device (vaultHardware.ts): a recovered vault is a vault it can fund.
+          if (!deps.ledger || !isVaultKeyHardware(wallet.type)) throw new RoleKeysError('NOT_SUPPORTED', 'This wallet cannot read its vault keys here');
+          account = await deps.ledger(wallet);
+        } else {
+          account = isPassKey(wallet) ? await deps.passKey(wallet) : await deps.request(walletId, spendingPassword);
+        }
       } catch (error) {
         throw roleKeysFailure(error);
       }

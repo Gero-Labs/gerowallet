@@ -291,12 +291,14 @@ onMounted(() => {
   notifyInboxStore.init();
   announcementsStore.init();
 });
-// Opening the menu refreshes the push status line (cheap: the worker's stored state, no /config)
-// and asks the worker to look for new announcements (it decides whether that means a request).
+// Opening the menu refreshes the push status line (cheap: the worker's stored state, no /config),
+// asks the worker to look for new announcements (it decides whether that means a request), and
+// moves vault invitations and proposals already answered out of "Needs you" (local records only).
 watch(() => props.open, (isOpen) => {
   if (!isOpen) return;
   void notifySettingsStore.refresh();
   announcementsStore.refreshIfStale();
+  void notifyInboxStore.settle().catch(() => undefined);
 }, { immediate: true });
 </script>
 

@@ -5,8 +5,10 @@
 import type { ResolveProblem } from '@/services/vaultInvites/resolveCosigner';
 import type { InviteClientCode } from './inviteClient';
 import { TIME_KEYS } from './inviteTime';
+import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
 
 export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
+  DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
   NOT_FOUND: 'gerovault.invite.problem.NOT_FOUND',
   INVALID_INPUT: 'gerovault.invite.problem.INVALID_INPUT',
   INVALID_NAME: 'gerovault.create.labelRule',
@@ -42,6 +44,7 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   WRONG_ROLE: 'gerovault.invite.problem.WRONG_ROLE',
   UNAVAILABLE: 'gerovault.create.own.problem.unavailable',
   CANCELLED: 'gerovault.create.own.problem.cancelled',
+  ...LEDGER_VAULT_ERROR_KEYS,
 };
 
 export const RESOLVE_PROBLEM_KEYS: Readonly<Record<ResolveProblem, string>> = {

@@ -88,6 +88,7 @@ import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore
 import { walletManager } from '@/services/walletManager.service';
 import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport, vaultReminders } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
+import { createLedgerAttesterRegistry } from '@/services/vaultInvites/ledgerAttesters';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
@@ -623,6 +624,14 @@ addWorkerConnectHandler(createOwnershipProofPort({
   decryptRootKey: decryptOwnershipRoot,
   prove: runOwnershipProof,
 }));
+
+// The vault pages that reach a Ledger wallet's device, for its vault key's attestations (GV-105,
+// services/vaultInvites/ledgerAttesters.ts). Our own extension pages only.
+const ledgerAttesters = createLedgerAttesterRegistry({
+  own: ownExtension,
+  random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+});
+addWorkerConnectHandler((port) => { ledgerAttesters.accept(port); });
 
 addWorkerConnectHandler((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative
@@ -3162,6 +3171,8 @@ const vaultInvites = createVaultInviteBackground({
       sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
       decryptRootKey: decryptPrivateKey,
       throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
+      // A Ledger wallet's vault key signs on the device, through the page that reaches it (GV-105).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     };
   },
   publishDevice: () => { void notifyReassert('settings'); },
@@ -3636,6 +3647,17 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
   try {
     const prefs = await announcementActions.setPrefs(request.data?.off);
     sendResponse(crossDeviceReply(request.id, { success: true, result: prefs }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+// The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
+app.addToOptions(MessageTypes.NOTIFY_INBOX_SETTLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    await notifyActions.inboxSettle();
+    sendResponse(crossDeviceReply(request.id, { success: true }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }

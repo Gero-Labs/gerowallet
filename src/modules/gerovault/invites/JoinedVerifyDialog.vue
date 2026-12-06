@@ -61,9 +61,11 @@
             @keyup.enter="link()"
           />
         </div>
+        <!-- Linking puts this wallet's key into the vault: held back, before the device is asked, while vaults are not open to it. -->
+        <GNote v-if="deviceClosed" icon="mdi-lock-outline" role="status" data-test="joined-link-device-closed">{{ $t('gerovault.invite.link.deviceClosed') }}</GNote>
         <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="joined-verify-problem">{{ $t(problem) }}</GNote>
         <div class="joined-verify__actions">
-          <GButton tier="primary" :loading="busy" :disabled="keySource === 'password' && !password" data-test="joined-link" @click="link()">
+          <GButton tier="primary" :loading="busy" :disabled="deviceClosed || (keySource === 'password' && !password)" data-test="joined-link" @click="link()">
             {{ $t('gerovault.invite.link.action') }}
           </GButton>
         </div>
@@ -174,6 +176,7 @@ import { GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import type { KeySource } from '@/modules/gerovault/create/eligibility';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { UNLOCK_PROBLEM_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { inviteErrorCode, type InviteAuth, type InviteClient, type ReceivedView } from './inviteClient';
 import { buildJoinedVault, saveJoinedVault, type JoinedVault } from './joinedVault';
@@ -201,6 +204,8 @@ const props = defineProps<{
   unlockAccountKey: (password: string) => Promise<MultisigAccountPublicKey>;
   /** The credential of one request, to link this device (three or more owners). */
   auth?: (password: string) => Promise<InviteAuth>;
+  /** Vaults are not open to this hardware wallet yet (its gero-sync flag): linking waits. */
+  deviceClosed?: boolean;
   store: VaultStore;
   client: Pick<InviteClient, 'markJoined'> & Partial<Pick<InviteClient, 'linkDevice' | 'admitProposers'>>;
 }>();
@@ -292,7 +297,7 @@ const mode = computed<'admit' | 'approve' | 'waiting' | 'record' | 'build'>(() =
 
 async function link(): Promise<void> {
   const linkDevice = props.client.linkDevice;
-  if (busy.value || !linkDevice || !props.auth) return;
+  if (busy.value || props.deviceClosed || !linkDevice || !props.auth) return;
   busy.value = true;
   problem.value = null;
   const typed = password.value;
@@ -361,7 +366,7 @@ async function open(): Promise<void> {
     }
     joined.value = built;
   } catch (error) {
-    if (error instanceof OwnAccountKeyError) problem.value = UNLOCK_PROBLEM_KEYS[error.code];
+    if (error instanceof OwnAccountKeyError || error instanceof LedgerVaultError) problem.value = UNLOCK_PROBLEM_KEYS[error.code];
     else problem.value = (error as { code?: string })?.code === 'KEY_MISMATCH' ? 'gerovault.invite.verify.keyMismatch' : 'gerovault.invite.problem.REFUSED';
   } finally {
     busy.value = false;

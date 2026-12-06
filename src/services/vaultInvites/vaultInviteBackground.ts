@@ -12,6 +12,7 @@ import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/util
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { Blockchain, type Wallet } from '@/models/types';
 import { getRewardAddress } from '@/chrome/serialization';
+import { isHardwareWallet } from '@/shared/utils/walletAccount';
 import { getDb } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
 import { indexesOfKeyGroup, sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
@@ -104,6 +105,9 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
         all: allWallets,
         stakeCredential: walletStakeCredential,
         async backedUp(walletId) {
+          // A hardware wallet's recovery phrase lives on the device, not in this extension.
+          const wallet = (await allWallets())[walletId];
+          if (wallet && isHardwareWallet(wallet)) return true;
           const db = await getDb(walletId);
           if (!db) return false;
           // No row: a wallet with no recovery phrase to back up (a Google MPC wallet).
@@ -164,6 +168,10 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
   vaultInviteHooks.resume = async () => {
     if (!(await vaultInvitesAvailable())) return;
     await (await get()).syncAll();
+  };
+  vaultInviteHooks.inboxNeedsYou = async (ref) => {
+    if (!(await vaultInvitesAvailable())) return null;
+    return (await get()).inboxNeedsYou(ref);
   };
   return get;
 }

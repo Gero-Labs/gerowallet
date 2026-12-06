@@ -16,6 +16,7 @@ import { deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, vaultK
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { FakeSync } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
@@ -89,6 +90,8 @@ function device(
   keyGroup: (walletId: number) => Promise<readonly number[]> = async () => [],
   /** The registration scan's key hashes (`walletRegisteredKeyHashes`); none registered by default. */
   registeredKeyHashes: () => Promise<ReadonlySet<string>> = async () => new Set<string>(),
+  /** Wraps the opened key (a Ledger's, GV-105). */
+  wrap: (key: VaultKeyMaterial) => VaultKeyMaterial = key => key,
 ): Device {
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
@@ -104,7 +107,7 @@ function device(
       open: async (walletId, auth, index) => {
         if (auth.password !== 'right') throw new OwnAccountKeyError('wrong-password');
         d.opened++;
-        return material(walletId, index);
+        return wrap(await material(walletId, index));
       },
     },
     wallets: {
@@ -580,5 +583,63 @@ describe('push text', () => {
     await dana.service.accept({ ref: (pushed as { ref: string }).ref, walletId: 2, auth: RIGHT, label: 'Dana' });
     expect(await adam.service.forPush('vault_response', setup.setupId)).toMatchObject({ kind: 'joined', cosigner: 'Dana', vault: 'Ops petty cash' });
     expect(await dana.service.forPush('vault_invite', 'cd'.repeat(16))).toBeNull();
+  });
+});
+
+describe('a bell row of an invitation', () => {
+  it('waits while the invitation is open, and no longer once it is answered or expired', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2]);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(true);
+    expect(await dana.service.inboxNeedsYou('unknown-ref')).toBe(false);
+    expect(await dana.service.inboxNeedsYou(7)).toBe(false);
+
+    clock += 8 * 86_400_000;
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(false);
+  });
+
+  it('no longer waits once this device accepted', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2]);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    await dana.service.accept({ ref: invite.ref, walletId: 2, auth: RIGHT });
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(false);
+  });
+});
+
+describe('a vault key held on a Ledger (GV-105)', () => {
+  const refusing = (key: VaultKeyMaterial): VaultKeyMaterial => ({
+    ...key,
+    attest: async () => { throw new LedgerVaultError('LEDGER_WRONG_DEVICE'); },
+  });
+
+  it('sends no ACCEPT when the device attestation is not by this participant', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2], [], async () => [], undefined, refusing);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    const thrown = await dana.service.accept({ ref: invite.ref, walletId: 2, auth: RIGHT }).catch((e: unknown) => e);
+    expect((thrown as LedgerVaultError).code).toBe('LEDGER_WRONG_DEVICE');
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(0);
+    expect((await dana.service.getReceived({ ref: invite.ref })).state).toBe('open');
+  });
+
+  it('asks for the Ledger again once the page that reached it is gone', async () => {
+    let connected = true;
+    const adam = device('adam', [1], [], async () => [], undefined, key => ({ ...key, live: () => connected }));
+    const { setup } = await startSetup(adam);
+    expect(setup.signerReady).toBe(true);
+    connected = false;
+    expect(await code(adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') }))).toBe('LOCKED');
+    expect((await adam.service.getSetup({ setupId: setup.setupId })).signerReady).toBe(false);
   });
 });

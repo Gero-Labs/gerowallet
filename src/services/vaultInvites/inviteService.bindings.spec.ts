@@ -5,7 +5,7 @@
 // Test keys only.
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bip32PrivateKey, ready } from '@cardano-sdk/crypto';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex } from '@/shared/gerovault/cbor';
@@ -26,6 +26,7 @@ import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
@@ -90,7 +91,7 @@ let clock = 1_790_000_000_000;
 let sync: FakeSync;
 let seed = 0;
 
-function device(walletId: number, more: readonly number[] = []): Device {
+function device(walletId: number, more: readonly number[] = [], wrap: (m: VaultKeyMaterial) => VaultKeyMaterial = m => m): Device {
   const name = NAMES[walletId].toLowerCase();
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
@@ -103,10 +104,11 @@ function device(walletId: number, more: readonly number[] = []): Device {
   const build = (): InviteService => createInviteService({
     api: createInviteApi(sync.transport(name, async () => (await records.deviceKey())?.publicKey ?? null)),
     records,
+    newVaultKeyOpen: async type => deviceGate.open(type),
     keys: {
       open: async (id, auth, index) => {
         if (auth.password !== 'right') throw new OwnAccountKeyError('wrong-password');
-        return material(id, index);
+        return wrap(await material(id, index));
       },
     },
     wallets: {
@@ -130,7 +132,12 @@ function device(walletId: number, more: readonly number[] = []): Device {
 
 const RIGHT = { password: 'right' };
 
+/** The vault hardware flag gate the services ask (vaultHardware.ts); open unless a test closes it. */
+const deviceGate = { asked: [] as (string | undefined)[], closed: false, open(type: string | undefined): boolean { this.asked.push(type); return !this.closed; } };
+
 beforeEach(() => {
+  deviceGate.asked = [];
+  deviceGate.closed = false;
   clock += 60_000;
   sync = new FakeSync(() => clock);
 });
@@ -209,6 +216,134 @@ describe('the vault device key (D1)', () => {
     // No page view carries the secret.
     expect(JSON.stringify(after)).not.toContain(key.secret);
     expect(JSON.stringify((await dana.service.refreshInvites()).invites)).not.toContain(key.secret);
+  });
+});
+
+describe('a closed vault hardware flag (isVaults<Device>Enabled)', () => {
+  const codeOf = async (work: Promise<unknown>) => work.then(() => 'none', (e: unknown) => (e as { code?: string }).code);
+
+  it('refuses a new vault key at Create, Join and Link this device, asking with the wallet\'s type', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    expect(deviceGate.asked).toEqual(['Normal']);
+    await dana.service.status();
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const { invites } = await dana.service.refreshInvites();
+
+    deviceGate.closed = true;
+    expect(await codeOf(adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Another', owners: 2, threshold: 2 }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(0);
+
+    // Open again, the same invitation goes through: nothing was used up.
+    deviceGate.closed = false;
+    await dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT });
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(1);
+  });
+});
+
+describe('a vault key held on a Ledger: the own binding only from a click (GV-105)', () => {
+  /** A device-held key (`live` set) that counts its binding requests and refuses the first `refusals`. */
+  function ledgerKey(refusals = 0) {
+    const asked = { bindings: 0 };
+    const wrap = (m: VaultKeyMaterial): VaultKeyMaterial => ({
+      ...m,
+      live: () => true,
+      attest: async subject => {
+        if (subject.kind === 'binding' && ++asked.bindings <= refusals) throw new LedgerVaultError('LEDGER_REJECTED');
+        return m.attest(subject);
+      },
+    });
+    return { asked, wrap };
+  }
+
+  it('never asks the device from a poll; the next click does', async () => {
+    const ledger = ledgerKey();
+    const adam = device(ADAM, [], ledger.wrap);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+
+    // Every cosigner joined: a software key would make its binding here. The Ledger is not asked;
+    // its key closes, so the page offers "Continue with Ledger" (signerReady false).
+    const polled = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(polled.slots[0].status).toBe('accepted');
+    expect(polled.relay).toMatchObject({ status: 'locked' });
+    expect(polled.signerReady).toBe(false);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(ledger.asked.bindings).toBe(0);
+    expect(sync.calls.filter(c => c.method === 'PUT' && /\/state\//.test(c.path))).toHaveLength(0);
+
+    // "Continue with Ledger": one request, and the final state goes out.
+    const { setup: clicked } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+    expect(ledger.asked.bindings).toBe(1);
+    expect(clicked.relay).toMatchObject({ status: 'final', unsent: [] });
+  });
+
+  it('asks once when the owner declines on the device, says so, and closes the key so nothing asks again', async () => {
+    const ledger = ledgerKey(1);
+    const adam = device(ADAM, [], ledger.wrap);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(ledger.asked.bindings).toBe(0);
+
+    const refused = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }).catch((e: unknown) => e);
+    expect((refused as LedgerVaultError).code).toBe('LEDGER_REJECTED');
+    expect(ledger.asked.bindings).toBe(1);
+    // The key is forgotten: the page offers the Ledger again, and the poll does not ask it.
+    const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(after.signerReady).toBe(false);
+    expect(after.relay).toMatchObject({ status: 'locked' });
+    expect(ledger.asked.bindings).toBe(1);
+
+    // The owner tries again and approves.
+    const { setup: again } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+    expect(ledger.asked.bindings).toBe(2);
+    expect(again.relay).toMatchObject({ status: 'final' });
+  });
+
+  it('keeps polls and push lookups answering while the owner sits on the device screen', async () => {
+    let approve = () => undefined as void;
+    const onScreen = new Promise<void>(resolve => { approve = resolve; });
+    const asked = { bindings: 0 };
+    const adam = device(ADAM, [], m => ({
+      ...m,
+      live: () => true,
+      attest: async subject => {
+        if (subject.kind === 'binding') {
+          asked.bindings++;
+          await onScreen;
+        }
+        return m.attest(subject);
+      },
+    }));
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+
+    // "Continue with Ledger": the device asks, and the owner has not answered yet.
+    const clicked = adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+    // A lookup asked in the same moment, queued before or after the click's own step, returns too.
+    const early = adam.service.refreshSetup({ setupId: setup.setupId });
+    await vi.waitFor(() => expect(asked.bindings).toBe(1));
+    expect((await early).setupId).toBe(setup.setupId);
+
+    // A poll, another tab and a push lookup answer from what is stored instead of waiting.
+    const polled = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(polled.relay).toMatchObject({ status: 'locked' });
+    expect((await adam.service.refreshInvites()).invites).toEqual([]);
+    expect(await adam.service.forPush('vault_response', setup.setupId)).toBeNull();
+
+    // The owner approves on the device: the binding goes out.
+    approve();
+    const { setup: done } = await clicked;
+    expect(done.relay).toMatchObject({ status: 'final', unsent: [] });
+    expect((await adam.service.refreshSetup({ setupId: setup.setupId })).relay).toMatchObject({ status: 'final' });
   });
 });
 
@@ -385,6 +520,10 @@ describe('three owners: bindings, each cosigner\'s approval, final', () => {
     // Each cosigner sees it needs one approval; a wrong password changes nothing.
     const [danaInvite] = (await dana.service.refreshInvites()).invites;
     expect(danaInvite.join?.link).toBe('needsApproval');
+    // A joining owner's device binding is a new key going in: held back while the device flag is off.
+    deviceGate.closed = true;
+    await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_NOT_OPEN' });
+    deviceGate.closed = false;
     await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: { password: 'wrong' } })).rejects.toMatchObject({ code: 'WRONG_PASSWORD' });
     expect((await dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).join?.link).toBe('sent');
     const half = await adam.service.refreshSetup({ setupId: setup.setupId });
