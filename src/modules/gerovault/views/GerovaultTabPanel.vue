@@ -111,7 +111,7 @@
     :open="openTx"
     :details-visible="detailsVisible"
     :tip-height="tipHeight"
-    :view-switch="record.status === 'accepted'"
+    :view-switch="taxViewOpen"
     @view="setHistoryView"
     @retry="view.chain.refresh()"
     @more="view.chain.loadMoreHistory()"
@@ -184,6 +184,7 @@ import VaultTaxPanel from '@/modules/gerovault/tax/VaultTaxPanel.vue';
 import type { HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
 import { otherTaxVaults, type TaxVault } from '@/modules/gerovault/tax/taxVaults';
 import { networkStore } from '@/stores/networkStore';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
 import VaultAddressBookCard from '@/modules/gerovault/addressBook/VaultAddressBookCard.vue';
 import VaultBackupCountdown from '@/modules/gerovault/backup/VaultBackupCountdown.vue';
@@ -301,7 +302,14 @@ async function loadAllHistory(): Promise<void> {
 }
 
 /** History's view, as the route names it (`?view=tax`); the ledger otherwise. */
-const historyView = computed<HistoryView>(() => (route.query['view'] === 'tax' && record.value?.status === 'accepted' ? 'tax' : 'ledger'));
+/**
+ * Whether History offers the Tax view: an accepted vault, while `isTaxViewEnabled` is on (as the
+ * account's Tax view). With the flag off gero-backend answers TAX_DISABLED, so the switch would
+ * only ever lead to "unavailable".
+ */
+const taxViewOpen = computed(() => record.value?.status === 'accepted' && featureFlagsStore.isTaxViewEnabled());
+/** History's view, as the route names it (`?view=tax`); the ledger otherwise, a deep link included while the Tax view is off. */
+const historyView = computed<HistoryView>(() => (route.query['view'] === 'tax' && taxViewOpen.value ? 'tax' : 'ledger'));
 function setHistoryView(next: HistoryView): void {
   const { view: _view, tx: _tx, ...rest } = route.query;
   void router.replace({ query: next === 'tax' ? { ...rest, view: 'tax' } : rest }).catch(() => undefined);
