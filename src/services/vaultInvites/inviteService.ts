@@ -253,6 +253,8 @@ export interface KeylessJoinerView {
   readonly status: 'joined' | 'signed' | 'ready' | 'included' | 'leftOut';
   readonly admittedBy: number;
   readonly joinedAt: number;
+  /** The initiator ticked it (before the round): only those are admitted by the initiator's device. */
+  readonly initiatorAdmits: boolean;
 }
 
 export interface AnsweringWallet {
@@ -319,7 +321,16 @@ export interface ReceivedView {
    * setup), `signed` (its binding went to the inviter), `done` (the vault is kept on this device),
    * `leftOut` (the final manifest was built without it).
    */
-  readonly keylessJoin?: { readonly walletId: number; readonly role: KeylessInviteRole; readonly label: string; readonly acceptedAt: number; readonly status: 'waiting' | 'signed' | 'done' | 'leftOut'; readonly vaultId?: string };
+  readonly keylessJoin?: {
+    readonly walletId: number;
+    readonly role: KeylessInviteRole;
+    readonly label: string;
+    readonly acceptedAt: number;
+    readonly status: 'waiting' | 'signed' | 'done' | 'leftOut';
+    readonly vaultId?: string;
+    /** The vault is kept and its verification number was compared with the inviter. */
+    readonly verified?: boolean;
+  };
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -716,7 +727,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       : relay?.keylessLeftOut?.includes(k.deviceId) ? 'leftOut'
         : !k.deviceSig ? 'joined'
           : ownId && keylessReady(s, k, ownId) ? 'ready' : 'signed';
-    return { role: k.role, label: k.label, deviceId: k.deviceId, status, admittedBy: admittingOwners(s, k, ownId).size, joinedAt: k.receivedAt };
+    return { role: k.role, label: k.label, deviceId: k.deviceId, status, admittedBy: admittingOwners(s, k, ownId).size, joinedAt: k.receivedAt, initiatorAdmits: k.initiatorAdmits === true };
   }
 
   async function answeringWallets(r: StoredReceived): Promise<AnsweringWallet[]> {
@@ -799,6 +810,9 @@ export function createInviteService(deps: InviteServiceDeps) {
           acceptedAt: r.keylessJoin.acceptedAt * 1000,
           status: r.keylessJoin.leftOut ? 'leftOut' as const : r.keylessJoin.stored ? 'done' as const : r.keylessJoin.bindingSentSeq !== undefined ? 'signed' as const : 'waiting' as const,
           ...(r.keylessJoin.setupState ? { vaultId: r.keylessJoin.setupState.vaultId } : {}),
+          ...(r.keylessJoin.stored && r.keylessJoin.setupState && deps.keylessVaults
+            ? { verified: (await deps.keylessVaults.get(r.keylessJoin.walletId, r.keylessJoin.setupState.vaultId).catch(() => undefined))?.verified !== undefined }
+            : {}),
         },
       } : {}),
     };
@@ -1314,6 +1328,24 @@ export function createInviteService(deps: InviteServiceDeps) {
       };
       await records.putSetup(next);
       return setupView(await tellRefused(next));
+    });
+  }
+
+  /**
+   * The initiator admits a viewer or proposer, or takes the tick back, before the bindings round
+   * (GV-153). Nobody is admitted by the initiator's device without it.
+   */
+  async function admitKeyless(input: { setupId?: unknown; deviceId?: unknown; admit?: unknown }) {
+    return serial(async () => {
+      const s = await loadSetup(input.setupId);
+      if (s.relay) return fail('KEYLESS_CLOSED', { reason: 'started' });
+      if (typeof input.admit !== 'boolean') return fail('INVALID_INPUT', { field: 'admit' });
+      const k = (s.keyless ?? []).find(x => x.deviceId === input.deviceId) ?? fail('NOT_FOUND');
+      const { initiatorAdmits: _was, ...rest } = k;
+      void _was;
+      const next: StoredSetup = { ...s, keyless: (s.keyless ?? []).map(x => (x === k ? { ...rest, ...(input.admit ? { initiatorAdmits: true as const } : {}) } : x)) };
+      await records.putSetup(next);
+      return setupView(next);
     });
   }
 
@@ -2219,7 +2251,9 @@ export function createInviteService(deps: InviteServiceDeps) {
     const ownId = deviceIdOf(bytesToHex(deviceKey.publicKey));
     // One joiner whose body cannot be built is left without this device's admission (never ready),
     // instead of stopping the round for everyone.
+    // Only the joiners the initiator ticked (fail closed): the others get no admission and never go in.
     const admitted = keyless.map(k => {
+      if (!k.initiatorAdmits) return k;
       try {
         return { ...k, admissions: { ...(k.admissions ?? {}), [ownId]: signWithDeviceKey(deviceKey, bytesToHex(keylessAdmissionSubject(vaultId, joinerOf(k)))) } };
       } catch {
@@ -3097,6 +3131,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     linkDevice,
     joinKeyless,
     removeKeyless,
+    admitKeyless,
     finishSetupNow,
     keylessNumber,
     confirmKeylessNumber,
