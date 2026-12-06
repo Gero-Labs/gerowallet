@@ -14,6 +14,12 @@
         <v-icon size="small" start aria-hidden="true">mdi-usb-flash-drive-outline</v-icon>{{ $t('gerovault.ledger.sign.button') }}
       </GButton>
     </div>
+    <!-- A Keystone signs from a QR code (GV-108): the sheet lists what it will show, then reads its answer. -->
+    <div v-else-if="support === 'keystone'" class="vault-sign__form" data-test="sign-keystone">
+      <GButton class="vault-sign__button" tier="primary" :loading="busy" :disabled="disabled" data-test="sign-keystone-button" @click="emit('sign', '')">
+        <v-icon size="small" start aria-hidden="true">mdi-qrcode-scan</v-icon>{{ $t('gerovault.keystone.sign.button') }}
+      </GButton>
+    </div>
     <!-- A Trezor signs on the device (GV-107), never as the vault's DRep: such a request is refused here, before the device is asked. -->
     <GNote v-else-if="support === 'trezor' && trezorRefused" icon="mdi-usb-flash-drive-outline" role="status" data-test="sign-trezor-governance">
       {{ $t('gerovault.trezor.error.governance') }}

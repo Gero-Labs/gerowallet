@@ -81,6 +81,7 @@ describe('the page attester', () => {
   it('answers a request whose path cannot be written with a failure, and still answers the next one', async () => {
     const p = fakePort();
     const sign = vi.fn(async (index: number, digest: string) => device.signMessage({ messageHex: digest, signingPath: [0x80000000 + 1854, 0x80000000 + 1815, 0x80000000, 0, index] }));
+    // The Ledger's device step (`signOnLedger`) writes the path for the prompt before it asks the device.
     const a = createLedgerAttester({ connect: () => p.port, sign: request => signOnLedger(request, sign) });
     const id = a.id();
     p.send({ type: 'hello', attesterId: ID });

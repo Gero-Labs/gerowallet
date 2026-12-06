@@ -221,6 +221,7 @@
     />
     <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
     <LedgerPromptSheet v-if="linkKeySource === 'ledger'" />
+    <KeystonePromptSheet v-if="linkKeySource === 'keystone'" />
     <TrezorPromptSheet v-if="linkKeySource === 'trezor'" />
   </div>
 </template>
@@ -250,8 +251,9 @@ import { walletStore } from '@/stores/walletStore';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { linkEligibility, vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
-import { InviteClientError, inviteClient, ledgerAuth, passKeyAuth, trezorAuth } from '@/modules/gerovault/invites/inviteClient';
+import { InviteClientError, inviteClient, keystoneAuth, ledgerAuth, passKeyAuth, trezorAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
 import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
@@ -416,6 +418,7 @@ async function linkThisDevice(password: string): Promise<void> {
   if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
   const auth = e.keySource === 'passkey' ? await passKeyAuth(logged)
     : e.keySource === 'ledger' ? await ledgerAuth(logged)
+      : e.keySource === 'keystone' ? await keystoneAuth(logged)
       : e.keySource === 'trezor' ? await trezorAuth(logged)
         : e.keySource === 'password' ? { password } : {};
   // Throws while the binding is still not made (a refusal on the device, too): the dialog stays.

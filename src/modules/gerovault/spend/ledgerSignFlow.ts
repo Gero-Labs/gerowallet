@@ -16,9 +16,10 @@
  *    must verify over the transaction id (`verifyOwnWitness`); then the witness file is made here.
  *
  * The page never decides what is signed: it relays the body the worker checked and the witnesses
- * the device returned. A Trezor (GV-107) signs through the same three steps, under its own message
- * types and allowances (`deps.walletType`), and is never asked for a DRep witness: its firmware has
- * no DRep certificates and no votes (`trezor/trezorVaultRules.ts`).
+ * the device returned. A Keystone (GV-108) and a Trezor (GV-107) sign through the same three steps,
+ * under their own message types and allowances (`deps.walletType`). A Keystone's page shows the body
+ * as a full sign request; a Trezor is never asked for a DRep witness: its firmware has no DRep
+ * certificates and no votes (`trezor/trezorVaultRules.ts`).
  * Kept free of page-only imports: the background imports this file.
  */
 import { Ed25519PublicKey, Ed25519PublicKeyHex, ready } from '@cardano-sdk/crypto';
@@ -47,7 +48,7 @@ export interface LedgerVaultSignPlan {
   readonly roles: readonly LedgerWitnessRole[];
   /** The vault's own address (bech32): an output paying it is the change. */
   readonly vaultAddress: string;
-  /** The key hash the vault record holds for this owner in each role: a Trezor's witnesses are matched by it. */
+  /** The key hash the vault record holds for this owner in each role: a Keystone request names them, and a Trezor's witnesses are matched by them. */
   readonly keyHashes: Readonly<Partial<Record<LedgerWitnessRole, string>>>;
 }
 
@@ -106,7 +107,7 @@ export interface LedgerVaultSignDeps extends Pick<SignVaultBundleDeps, 'getVault
   wallet(): (SignBundleWallet & { readonly accountIndex?: number; readonly parentWalletId?: number }) | null | undefined;
   readonly allowances: LedgerVaultAllowances;
   /** The device these steps sign on: a Ledger unless said otherwise. */
-  readonly walletType?: typeof WalletType.Ledger | typeof WalletType.Trezor;
+  readonly walletType?: typeof WalletType.Ledger | typeof WalletType.Keystone | typeof WalletType.Trezor;
 }
 
 const fail = (code: ConstructorParameters<typeof SignVaultBundleError>[0], detail?: string): never => {
@@ -117,8 +118,9 @@ function ledgerWallet(input: { readonly walletId?: unknown }, deps: LedgerVaultS
   const wallet = deps.wallet();
   if (!wallet || typeof input?.walletId !== 'number' || wallet.id !== input.walletId) return fail('not-found');
   // Account #0 only: the vault keys belong to the device, as for every wallet (canHoldVaultKeys).
-  // Only a listed device signs for a vault (`vaultHardware.ts`), whatever the page asked.
-  if (wallet.type !== (deps.walletType ?? WalletType.Ledger) || !isVaultKeyHardware(wallet.type) || (wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
+  // A device not listed for vault keys signs nothing here (`vaultHardware.ts`).
+  if (wallet.type !== (deps.walletType ?? WalletType.Ledger) || !isVaultKeyHardware(wallet.type)) return fail('not-supported');
+  if ((wallet.accountIndex ?? 0) !== 0 || wallet.parentWalletId != null) return fail('not-supported');
   return wallet;
 }
 

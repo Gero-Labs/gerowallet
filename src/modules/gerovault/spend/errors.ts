@@ -19,6 +19,7 @@
  * - `WRONG_PASSWORD`: the spending password was refused (or is in a back-off wait).
  * - `KEY_MISMATCH`: the key derived at this wallet's index is not the one the vault holds.
  * - `LEDGER`: signing on the Ledger failed; `detail` is the Ledger code (`LedgerVaultErrorCode`).
+ * - `KEYSTONE`: signing on the Keystone failed; `detail` is the Keystone code (`KeystoneVaultErrorCode`).
  * - `TREZOR`: signing on the Trezor failed; `detail` is the Trezor code (`TrezorVaultErrorCode`).
  */
 export type VaultSpendErrorCode =
@@ -44,6 +45,7 @@ export type VaultSpendErrorCode =
   | 'WRONG_PASSWORD'
   | 'KEY_MISMATCH'
   | 'LEDGER'
+  | 'KEYSTONE'
   | 'TREZOR';
 
 export class VaultSpendError extends Error {

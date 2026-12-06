@@ -602,10 +602,10 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     busy.value = 'sign';
     clearMessages();
     try {
-      if (support.value === 'ledger' || support.value === 'trezor') {
-        // A Ledger or Trezor signs the bundle this sheet read (GV-106, GV-107), through the worker's
-        // device entry; the worker checks the witness as this owner's own again and posts it to the room
-        // as a signature.
+      if (support.value === 'ledger' || support.value === 'keystone' || support.value === 'trezor') {
+        // A Ledger (GV-106), Keystone (GV-108) or Trezor (GV-107) signs the bundle this sheet read,
+        // through the worker's device entry; the worker checks the witness as this owner's own again
+        // and posts it to the room as a signature.
         const active = bundle.value;
         // The proposal changed under the sheet: said, not signed (the sheet reads it again).
         if (!active || active.txId !== review.value.txId) throw new VaultSpendError('BUNDLE_INVALID', 'The sheet no longer shows this proposal');

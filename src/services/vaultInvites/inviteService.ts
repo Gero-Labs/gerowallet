@@ -93,6 +93,7 @@ import type { KeylessVaultStore, VaultStore } from '@/modules/gerovault/contract
 import type { Wallet } from '@/models/types';
 import { OwnAccountKeyError, canHoldVaultKeys } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { LedgerVaultError, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KeystoneVaultError, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
 import { TrezorVaultError, type TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
@@ -156,6 +157,8 @@ export type InviteErrorCode =
   | 'WRONG_ROLE'
   /** A Ledger wallet's device refused, could not be reached or answered something unusable (GV-105). */
   | LedgerVaultErrorCode
+  /** The same for a Keystone wallet's device (GV-108). */
+  | KeystoneVaultErrorCode
   /** The same for a Trezor wallet's device (GV-107). */
   | TrezorVaultErrorCode;
 
@@ -450,7 +453,7 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
  * read by `isDeviceFailure` and `apiFailure`: a device left out of one of them fails silently (a
  * refusal on the device during the binding logged and dropped, the page told nothing happened).
  */
-const VAULT_DEVICE_ERRORS = [LedgerVaultError, TrezorVaultError] as const;
+const VAULT_DEVICE_ERRORS = [LedgerVaultError, KeystoneVaultError, TrezorVaultError] as const;
 type VaultDeviceError = InstanceType<typeof VAULT_DEVICE_ERRORS[number]>;
 
 function isVaultDeviceError(error: unknown): error is VaultDeviceError {

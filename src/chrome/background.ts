@@ -3127,6 +3127,13 @@ const ledgerVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(awa
 app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await ledgerVaultSignDeps())));
 app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await ledgerVaultSignDeps())));
 app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await ledgerVaultSignDeps())));
+// GeroVault on a Keystone (GV-108): the same three steps, for a Keystone wallet only, with allowances
+// of their own. The generic Keystone signer keeps refusing every vault key (vaultSignGuard.ts).
+const keystoneVaultAllowances = createLedgerVaultAllowances();
+const keystoneVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: keystoneVaultAllowances, walletType: WalletType.Keystone });
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await keystoneVaultSignDeps())));
 // A Trezor signs through the same three steps (GV-107), under its own messages and allowances.
 const trezorVaultAllowances = createLedgerVaultAllowances();
 const trezorVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: trezorVaultAllowances, walletType: WalletType.Trezor });

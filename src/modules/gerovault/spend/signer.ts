@@ -7,9 +7,9 @@
  * record holds for this wallet; otherwise nothing is signed. Only the transaction id is signed.
  * A PassKey (PRF) wallet's root key is opened by its PassKey in a page (a service worker cannot run
  * WebAuthn) and handed to the background for the one signature, as for an ordinary send. A Ledger
- * signs on the device through its own entry (`ledgerSignFlow.ts`, GV-106), and so does a Trezor
- * through Trezor Suite (GV-107); Keystone and Google wallets do not sign for a vault yet
- * (`signerSupport`).
+ * signs on the device through its own entry (`ledgerSignFlow.ts`, GV-106), and so do a Keystone
+ * through QR codes (GV-108) and a Trezor through Trezor Suite (GV-107); Google wallets do not sign
+ * for a vault yet (`signerSupport`).
  *
  * Kept free of page-only imports: the background imports this file.
  */
@@ -28,16 +28,17 @@ const TX_ID = /^[0-9a-f]{64}$/;
 /**
  * - `software`: a recovery-phrase wallet with a spending password: signs here.
  * - `ledger`: a Ledger listed in `vaultHardware.ts`: signs on the device, in multisig mode (GV-106).
- * - `trezor`: a Trezor listed in `vaultHardware.ts`: signs on the device, in multisig mode, never as the vault's DRep (GV-107).
- * - `hardware`: another hardware wallet, or a Ledger or Trezor not listed: vault signing on it comes later.
+ * - `keystone`: a Keystone listed there: signs on the device from a full sign request, through QR codes (GV-108).
+ * - `trezor`: a Trezor listed there: signs on the device, in multisig mode, never as the vault's DRep (GV-107).
+ * - `hardware`: a Ledger, Keystone or Trezor not listed: vault signing on it comes later.
  * - `passkey`: a PassKey (PRF) wallet: signs here too, with the root key bytes its PassKey opened in the page.
  * - `none`: Google and watch wallets, and no wallet.
  */
-export type VaultSignerSupport = 'software' | 'ledger' | 'trezor' | 'hardware' | 'passkey' | 'none';
+export type VaultSignerSupport = 'software' | 'ledger' | 'keystone' | 'trezor' | 'hardware' | 'passkey' | 'none';
 
 /** Whether a wallet with this support signs a vault request on this screen (in the worker or on its device). */
 export function signsVaultHere(support: VaultSignerSupport): boolean {
-  return support === 'software' || support === 'passkey' || support === 'ledger' || support === 'trezor';
+  return support === 'software' || support === 'passkey' || support === 'ledger' || support === 'keystone' || support === 'trezor';
 }
 
 export type SignerWallet = Pick<Wallet, 'type' | 'encryptionMethod' | 'prfEncryptedPrivateKey' | 'webAuthnCredentialId' | 'encryptedPrivateKey' | 'prfSpendingPassword'>;
@@ -46,8 +47,8 @@ export function signerSupport(wallet: SignerWallet | null | undefined): VaultSig
   if (!wallet) return 'none';
   // A device signs for a vault only while it is listed (`vaultHardware.ts`); otherwise: not available yet.
   if (wallet.type === WalletType.Ledger) return isVaultKeyHardware(wallet.type) ? 'ledger' : 'hardware';
+  if (wallet.type === WalletType.Keystone) return isVaultKeyHardware(wallet.type) ? 'keystone' : 'hardware';
   if (wallet.type === WalletType.Trezor) return isVaultKeyHardware(wallet.type) ? 'trezor' : 'hardware';
-  if (wallet.type === WalletType.Keystone) return 'hardware';
   if (wallet.type !== WalletType.Normal) return 'none';
   if (wallet.encryptionMethod === 'prf' || (!!wallet.prfEncryptedPrivateKey && !!wallet.webAuthnCredentialId)) return 'passkey';
   if (wallet.encryptionMethod === 'mpc') return 'none';

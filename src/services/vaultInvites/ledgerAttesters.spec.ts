@@ -90,6 +90,23 @@ describe('asking for a signature', () => {
     await expect(unknown).rejects.toMatchObject({ code: 'LEDGER_UNREACHABLE' });
   });
 
+  it('takes a Keystone expired-transaction witness, and its own codes (GV-108)', async () => {
+    const r = registry();
+    const page = fakePort();
+    r.accept(page.port);
+    const attester = r.get(idOf(page.posted))!;
+    const keystone = { method: 'expiredTx', vkeyHex: 'AA'.repeat(32), signatureHex: 'bb'.repeat(64) };
+    const ok = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 1, ok: true, signed: keystone });
+    await expect(ok).resolves.toEqual({ method: 'expiredTx', vkeyHex: 'aa'.repeat(32), signatureHex: 'bb'.repeat(64) });
+    const malformed = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 2, ok: true, signed: { ...keystone, vkeyHex: 'aa' } });
+    await expect(malformed).rejects.toMatchObject({ code: 'KEYSTONE_BAD_SIGNATURE' });
+    const cancelled = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 3, ok: false, code: 'KEYSTONE_CANCELLED' });
+    await expect(cancelled).rejects.toMatchObject({ code: 'KEYSTONE_CANCELLED' });
+  });
+
   it('takes a Trezor page\'s own failure codes (GV-107), and its CIP-8 answer in the Ledger\'s form', async () => {
     const r = registry();
     const page = fakePort();

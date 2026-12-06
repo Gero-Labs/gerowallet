@@ -172,6 +172,7 @@
       />
     </template>
     <LedgerPromptSheet v-if="keySource === 'ledger'" />
+    <KeystonePromptSheet v-if="keySource === 'keystone'" />
     <TrezorPromptSheet v-if="keySource === 'trezor'" />
   </div>
 </template>
@@ -217,8 +218,9 @@ import InviteSetupStatus from '@/modules/gerovault/invites/InviteSetupStatus.vue
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
 import KeylessInvitesCard from '@/modules/gerovault/invites/KeylessInvitesCard.vue';
 import KeylessQrDialog from '@/modules/gerovault/invites/KeylessQrDialog.vue';
-import { inviteClient, ledgerAuth, passKeyAuth, trezorAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import { inviteClient, keystoneAuth, ledgerAuth, passKeyAuth, trezorAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
 import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import { inviteProblemMessage } from '@/modules/gerovault/invites/messages';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
@@ -256,6 +258,7 @@ async function inviteAuth(password: string): Promise<InviteAuth> {
   if (!wallet || !eligibility.ok || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
   if (keySource === 'passkey') return passKeyAuth(wallet);
   if (keySource === 'ledger') return ledgerAuth(wallet);
+  if (keySource === 'keystone') return keystoneAuth(wallet);
   if (keySource === 'trezor') return trezorAuth(wallet);
   return keySource === 'password' ? { password } : {};
 }
@@ -273,6 +276,7 @@ const flow = eligibility.ok
       if (!wallet || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
       if (keySource === 'passkey') return passKeyMultisigAccountKey(wallet);
       if (keySource === 'ledger') return (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(wallet);
+      if (keySource === 'keystone') return (await import('@/modules/gerovault/keystone/keystoneAttester')).keystoneMultisigAccountKey(wallet);
       if (keySource === 'trezor') return (await import('@/modules/gerovault/trezor/trezorAttester')).trezorMultisigAccountKey(wallet);
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },

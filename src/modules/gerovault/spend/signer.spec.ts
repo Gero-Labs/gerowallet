@@ -65,11 +65,19 @@ describe('vault signer', () => {
 
   it('says which wallets sign here', () => {
     expect(signerSupport(softwareWallet)).toBe('software');
-    // GV-106: a Ledger signs on the device. A Trezor (GV-107) and a Keystone wait to be listed (`vaultHardware.ts`).
+    // GV-106, GV-108, GV-107: a Ledger, a Keystone and a Trezor sign on the device once listed (`vaultHardware.ts`).
     expect(signerSupport({ type: WalletType.Ledger })).toBe('ledger');
     expect(signerSupport({ type: WalletType.Trezor })).toBe('hardware');
+    // The Keystone signs on the device once listed (vaultHardware.ts); until then, later.
     expect(signerSupport({ type: WalletType.Keystone })).toBe('hardware');
-    expect(['software', 'passkey', 'ledger', 'trezor'].every(s => signsVaultHere(s as never))).toBe(true);
+    hardware.allowed = ['Ledger', 'Keystone', 'Trezor'];
+    try {
+      expect(signerSupport({ type: WalletType.Keystone })).toBe('keystone');
+      expect(signerSupport({ type: WalletType.Trezor })).toBe('trezor');
+    } finally {
+      hardware.allowed = ['Ledger'];
+    }
+    expect(['software', 'passkey', 'ledger', 'keystone', 'trezor'].every(s => signsVaultHere(s as never))).toBe(true);
     expect(['hardware', 'none'].some(s => signsVaultHere(s as never))).toBe(false);
     // Off the reviewed list (vaultHardware.ts), a Ledger signs nothing for a vault either.
     hardware.allowed = [];
@@ -78,6 +86,8 @@ describe('vault signer', () => {
     } finally {
       hardware.allowed = ['Ledger'];
     }
+    expect(['software', 'passkey', 'ledger', 'keystone'].every(s => signsVaultHere(s as never))).toBe(true);
+    expect(['hardware', 'none'].some(s => signsVaultHere(s as never))).toBe(false);
     expect(signerSupport({ type: WalletType.Normal, encryptionMethod: 'prf' })).toBe('passkey');
     expect(signerSupport({ type: WalletType.Normal, prfEncryptedPrivateKey: 'x', webAuthnCredentialId: 'y', encryptedPrivateKey: 'z' })).toBe('passkey');
     expect(signerSupport({ type: WalletType.Google, encryptionMethod: 'mpc' })).toBe('none');

@@ -5,8 +5,8 @@
         <span class="g-mono t-caption device-tx__address">{{ output.address }}</span>
         <span class="t-body-sm g-num">{{ $t('gerovault.ledger.sign.ada', { amount: output.ada }) }}</span>
         <span v-if="output.change" class="t-caption device-tx__change" data-test="ledger-prompt-change">{{ $t('gerovault.ledger.sign.change') }}</span>
-        <span v-for="token in output.tokens" :key="token.fingerprint" class="device-tx__token" data-test="ledger-prompt-token">
-          <span class="g-mono t-caption">{{ token.fingerprint }}</span>
+        <span v-for="token in output.tokens" :key="token.id" class="device-tx__token" data-test="ledger-prompt-token">
+          <span class="g-mono t-caption">{{ tokenForm === 'id' ? token.id : token.fingerprint }}</span>
           <span class="t-caption g-num">{{ token.quantity }}</span>
         </span>
       </li>
@@ -56,9 +56,11 @@ import type { DevicePreview, PreviewCertificateKind, PreviewDRep } from './devic
  * What a hardware wallet shows for a vault transaction, in its own order: each output with its
  * tokens (the change back to the vault marked, which no device can), the certificates, withdrawals,
  * votes and the fee. Shared by the Ledger sheet (GV-106) and the Keystone sheet (GV-108); each adds
- * what only its own device shows.
+ * what only its own device shows (the Trezor's sheet uses it too, GV-107). A token is named as the
+ * device names it: by CIP-14 fingerprint on a Ledger or Trezor, by `<policy id>#<asset name>` on a
+ * Keystone (`tokenForm: 'id'`).
  */
-defineProps<{ preview: DevicePreview }>();
+withDefaults(defineProps<{ preview: DevicePreview; tokenForm?: 'fingerprint' | 'id' }>(), { tokenForm: 'fingerprint' });
 
 const CERTIFICATE_KEYS: Readonly<Record<PreviewCertificateKind, string>> = {
   stakeRegister: 'gerovault.ledger.sign.cert.stakeRegister',

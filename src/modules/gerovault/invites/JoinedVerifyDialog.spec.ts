@@ -9,6 +9,7 @@ import JoinedVerifyDialog from './JoinedVerifyDialog.vue';
 import { encodeManifest } from '@/shared/gerovault';
 import { vectorFixture } from '@/shared/gerovault/__fixtures__/manifest';
 import type { ReceivedView } from './inviteClient';
+import { KeystoneVaultError } from '@/modules/gerovault/keystone/keystoneVaultRules';
 
 enableAutoUnmount(afterEach);
 
@@ -116,5 +117,14 @@ describe('JoinedVerifyDialog', () => {
     expect(update.mock.calls[0][2].verifications).toMatchObject([{ method: 'number', credential: people[2].credential }]);
     // One owner is still unverified: the invitation is not marked finished yet.
     expect(markJoined).not.toHaveBeenCalled();
+  });
+
+  // Review of #1903: a Keystone's own failure (closed QR sheet, another device) says what happened.
+  it('says why a Keystone did not give the vault keys', async () => {
+    mountWith(invite(), { keySource: 'keystone', unlockAccountKey: async () => { throw new KeystoneVaultError('KEYSTONE_CANCELLED'); } });
+    await flushPromises();
+    (document.querySelector('[data-test="joined-verify-unlock"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(document.querySelector('[data-test="joined-verify-problem"]')?.textContent).toContain('gerovault.keystone.error.cancelled');
   });
 });

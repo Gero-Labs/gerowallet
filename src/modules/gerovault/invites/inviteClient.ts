@@ -42,17 +42,19 @@ async function call<T>(method: VaultInviteMessage, data: Record<string, unknown>
   throw new InviteClientError(typeof answer.error === 'string' ? answer.error as InviteErrorCode : 'SERVER', details);
 }
 
-/**
- * The credential of one request: a password, PassKey root key bytes, a Ledger's public account keys
- * with this page's attester (GV-105), or nothing (a Google session).
- */
 /** A device wallet's public account keys and this page's attester id. */
 type DeviceKeyAuth = { readonly cardanoAccountKey: string; readonly multisigAccountKey: string; readonly attesterId: string };
 
+/**
+ * The credential of one request: a password, PassKey root key bytes, a Ledger's (GV-105), a
+ * Keystone's (GV-108) or a Trezor's (GV-107) public account keys with this page's attester, or
+ * nothing (a Google session).
+ */
 export type InviteAuth = {
   readonly password?: string;
   readonly privateKeyBytes?: number[];
   readonly ledger?: DeviceKeyAuth;
+  readonly keystone?: DeviceKeyAuth;
   /** A Trezor wallet's (GV-107), the same shape as a Ledger's. */
   readonly trezor?: DeviceKeyAuth;
 };
@@ -68,6 +70,21 @@ export async function ledgerAuth(wallet: Pick<Wallet, 'publicKey'>): Promise<Inv
     return { ledger: await ledgerKeyAuth(wallet) };
   } catch (error) {
     const failure = ledgerVaultFailure(error);
+    throw new InviteClientError(failure.code, failure.details);
+  }
+}
+
+/** A Keystone wallet's credential: its account keys from the device by QR code, checked as this wallet's. */
+export async function keystoneAuth(wallet: Pick<Wallet, 'publicKey'> & { readonly xfp?: string }): Promise<InviteAuth> {
+  // The Keystone code loads only when a Keystone is used.
+  const [{ keystoneKeyAuth }, { keystoneVaultFailure }] = await Promise.all([
+    import('@/modules/gerovault/keystone/keystoneAttester'),
+    import('@/modules/gerovault/keystone/keystoneVaultRules'),
+  ]);
+  try {
+    return { keystone: await keystoneKeyAuth(wallet) };
+  } catch (error) {
+    const failure = keystoneVaultFailure(error);
     throw new InviteClientError(failure.code, failure.details);
   }
 }
