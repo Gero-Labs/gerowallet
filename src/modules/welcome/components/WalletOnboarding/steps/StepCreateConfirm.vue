@@ -153,6 +153,29 @@
           </template>
         </v-checkbox>
       </v-form>
+
+      <!-- A preference only. Keep it separate from the required acknowledgments. -->
+      <div v-if="network.blockchain === Blockchain.CARDANO" class="ownership-option mt-2 pt-3 pb-2">
+        <div class="d-flex align-center justify-space-between ga-2">
+          <div class="d-flex align-center flex-wrap ga-2">
+            <span class="t-body font-weight-medium">{{ $t('settings.ownership.title') }}</span>
+            <span class="ownership-beta t-caption">{{ $t('settings.ownership.beta') }}</span>
+          </div>
+          <ToggleSwitch
+            v-model="enableOwnership"
+            :disabled="creatingWalletLoader"
+            :label="$t('settings.ownership.title')"
+            describedby="create-ownership-help"
+            :text-left="$t('common.off')"
+            :text-right="$t('common.on')"
+            font-size="10px"
+          />
+        </div>
+        <p id="create-ownership-help" class="t-caption mt-1 mb-0">
+          {{ $t('welcome.ownershipCheck') }}
+          <span v-if="accountCount > 1">{{ $t('welcome.ownershipFirstAccount') }}</span>
+        </p>
+      </div>
     </template>
     </div>
 
@@ -177,7 +200,9 @@
 import { ref, reactive, computed, getCurrentInstance } from 'vue';
 import rules from '@/utils/rules';
 import assets from '@/utils/assets';
-import { Theme } from '@/models/types';
+import { Blockchain, Theme } from '@/models/types';
+import { setOwnershipEnabled } from '@/chains/cardano/ownership/preference';
+import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
 import GeroStore from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
@@ -187,6 +212,7 @@ import type { AccountXpub } from '@/shared/utils/walletAccount';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 
 interface Props {
   network: NetworkInfo;
@@ -224,6 +250,7 @@ const show2 = ref(false);
 
 // Creating state
 const creatingWalletLoader = ref(false);
+const enableOwnership = ref(false);
 
 // Acknowledgments
 const acknowledgments = reactive({
@@ -380,6 +407,16 @@ const walletCreationStep = async (): Promise<void> => {
         undefined,  // addressType - use default based on chain
         { ...(midnightAddresses ? { midnightAddresses } : {}), ...newPhrase }
       );
+
+      // The wallet already exists. A preference write must never cause creation
+      // to be retried or opt any additional accounts into the beta.
+      if (enableOwnership.value && isOwnershipWallet(wallet)) {
+        try {
+          await setOwnershipEnabled(wallet.id, true);
+        } catch {
+          vmProxy['$snackbar']?.setError(vmProxy.$t('welcome.ownershipSaveError') as string);
+        }
+      }
     }
 
     await addCreatedAccounts(wallet, accounts);
@@ -443,6 +480,9 @@ const addCreatedAccounts = async (wallet: Wallet | undefined, accounts: AccountX
 // only set line height and lift each value to the primary tone.
 .summary-label { line-height: 1.2; }
 .summary-value { color: var(--g-text-1); line-height: 1.3; }
+
+.ownership-option { border-top: 1px solid var(--g-hairline-1); }
+.ownership-beta { color: var(--g-accent); font-weight: 600; }
 
 // Terms link
 .terms-link {

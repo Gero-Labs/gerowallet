@@ -4,15 +4,17 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import StepCreateConfirm from './StepCreateConfirm.vue';
 import networks, { type NetworkInfo } from '@/utils/networks';
-import { Blockchain, Network } from '@/models/types';
+import { Blockchain, Network, WalletType } from '@/models/types';
 import { deriveAccountXpubsFromMnemonic } from '@/shared/utils/softwareAccounts';
 
-const { createNewWallet, addAccounts, sendToBackground } = vi.hoisted(() => ({
+const { createNewWallet, addAccounts, sendToBackground, setOwnershipEnabled } = vi.hoisted(() => ({
   createNewWallet: vi.fn(),
   addAccounts: vi.fn(async () => []),
   sendToBackground: vi.fn(async () => ({})),
+  setOwnershipEnabled: vi.fn(async () => {}),
 }));
 
+vi.mock('@/chains/cardano/ownership/preference', () => ({ setOwnershipEnabled }));
 vi.mock('@/stores/geroStore', () => ({ default: { createNewWallet, addAccounts } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: sendToBackground } }));
 vi.mock('@/plugins/i18n', () => ({ default: { t: (key: string) => key, tc: (key: string, count: number) => `${key}:${count}` } }));
@@ -25,20 +27,25 @@ const setError = vi.fn();
 const storedWallet = (publicKey?: string) => async (...args: unknown[]) => {
   const [mnemonic, chain, network] = [args[3] as string | null, args[5] as string, args[6] as string];
   const own = mnemonic ? (await deriveAccountXpubsFromMnemonic(mnemonic, [0], { chain, network }))[0].publicKey : 'xpub-generated-inside';
-  return { id: 7, publicKey: publicKey ?? own };
+  return { id: 7, publicKey: publicKey ?? own, chain, type: WalletType.Normal, encryptionMethod: 'password' };
 };
 
-/** Fill the password path and press Create. */
-const create = async (props: { network: NetworkInfo; accountCount?: number }) => {
-  const wrapper = mount(StepCreateConfirm, {
-    props: { securityMethod: 'password' as const, name: 'Daily', ...props },
+type CreateProps = { network: NetworkInfo; accountCount?: number };
+const render = (props: CreateProps, securityMethod: 'password' | 'prf' = 'password') =>
+  mount(StepCreateConfirm, {
+    props: { securityMethod, name: 'Daily', ...props },
     global: {
       plugins: [createTestVuetify()],
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key, $router: { push: vi.fn(async () => {}) }, $snackbar: { setError } }) },
     },
   });
+
+/** Accept only the required acknowledgments unless the user also opts in. */
+const create = async (props: CreateProps, optIn = false) => {
+  const wrapper = render(props);
   for (const input of wrapper.findAll('input[type=password]')) await input.setValue('Valid-Pass-123!');
-  for (const box of wrapper.findAll('input[type=checkbox]')) await box.setValue(true);
+  for (const box of wrapper.findAll('form input[type=checkbox]')) await box.setValue(true);
+  if (optIn) await wrapper.get('input[role=switch]').setValue(true);
   const button = wrapper.find('button.step-next');
   await vi.waitFor(() => expect(button.attributes('disabled')).toBeUndefined());
   await button.trigger('click');
@@ -50,6 +57,48 @@ const create = async (props: { network: NetworkInfo; accountCount?: number }) =>
 beforeEach(() => {
   vi.clearAllMocks();
   createNewWallet.mockImplementation(storedWallet());
+});
+
+describe('optional ownership proof on wallet creation', () => {
+  it('leaves the beta off and lets the user create without it', async () => {
+    const wrapper = await create({ network: cardano });
+    try {
+      expect(wrapper.get<HTMLInputElement>('input[role=switch]').element.checked).toBe(false);
+      expect(wrapper.text()).not.toContain('welcome.ownershipFirstAccount');
+      expect(setOwnershipEnabled).not.toHaveBeenCalled();
+      expect(wrapper.emitted('created')).toHaveLength(1);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('saves only the first account choice before login, without starting a proof', async () => {
+    const wrapper = await create({ network: cardano, accountCount: 2 }, true);
+    try {
+      expect(wrapper.text()).toContain('welcome.ownershipFirstAccount');
+      expect(setOwnershipEnabled).toHaveBeenCalledExactlyOnceWith(7, true);
+      expect(setOwnershipEnabled.mock.invocationCallOrder[0]).toBeLessThan(sendToBackground.mock.invocationCallOrder[0]);
+      expect(sendToBackground).toHaveBeenCalledTimes(1);
+      expect(addAccounts).toHaveBeenCalledOnce();
+    } finally { wrapper.unmount(); }
+  });
+
+  it('keeps the created wallet and logs in if saving the optional setting fails', async () => {
+    setOwnershipEnabled.mockRejectedValueOnce(new Error('storage unavailable'));
+    const wrapper = await create({ network: cardano }, true);
+    try {
+      expect(setError).toHaveBeenCalledExactlyOnceWith('welcome.ownershipSaveError');
+      expect(createNewWallet).toHaveBeenCalledOnce();
+      expect(wrapper.emitted('created')).toHaveLength(1);
+      expect(sendToBackground).toHaveBeenCalledOnce();
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each([[cardano, 'prf'], [bitcoin, 'password']] as const)('hides the switch for unsupported wallets (%s, %s)', (network, method) => {
+    const wrapper = render({ network }, method);
+    try {
+      expect(wrapper.find('[role=switch]').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('settings.ownership.title');
+    } finally { wrapper.unmount(); }
+  });
 });
 
 describe('creating a wallet with several accounts', () => {
