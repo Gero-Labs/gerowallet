@@ -301,11 +301,10 @@ async function loadAllHistory(): Promise<void> {
   while (v.ledger.reading.value.size > 0 && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 250));
 }
 
-/** History's view, as the route names it (`?view=tax`); the ledger otherwise. */
 /**
  * Whether History offers the Tax view: an accepted vault, while `isTaxViewEnabled` is on (as the
- * account's Tax view). With the flag off gero-backend answers TAX_DISABLED, so the switch would
- * only ever lead to "unavailable".
+ * account's Tax view). Until gero-backend's tax routes and Nexus's taxData add-on are live, the
+ * switch would only ever lead to "unavailable".
  */
 const taxViewOpen = computed(() => record.value?.status === 'accepted' && featureFlagsStore.isTaxViewEnabled());
 /** History's view, as the route names it (`?view=tax`); the ledger otherwise, a deep link included while the Tax view is off. */
