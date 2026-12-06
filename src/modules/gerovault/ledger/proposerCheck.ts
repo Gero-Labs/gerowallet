@@ -17,14 +17,14 @@ import type { TrezorWitnessRole } from '@/modules/gerovault/trezor/trezorVaultTx
 type ProposerContext = Pick<VaultSpendContext, 'network' | 'ownIndex' | 'stakeScriptHash' | 'drep'>;
 
 /** Why `wallet`, a Trezor, cannot sign one of `bundles`: a Trezor code, or null when it can. */
-async function ownTrezorProblem(context: ProposerContext, bundles: readonly Pick<UnsignedTxBundle, 'bodyCbor'>[]): Promise<'TREZOR_GOVERNANCE' | 'TREZOR_UNSIGNABLE_BUILD' | null> {
+async function ownTrezorProblem(context: ProposerContext, bundles: readonly Pick<UnsignedTxBundle, 'bodyCbor'>[]): Promise<'TREZOR_GOVERNANCE_BUILD' | 'TREZOR_UNSIGNABLE_BUILD' | null> {
   const { isTrezorSignable } = await import('@/modules/gerovault/trezor/trezorVaultTx');
   for (const bundle of bundles) {
     const roles: TrezorWitnessRole[] = ['payment'];
     if (stakeWitnessNeeded(bundle.bodyCbor, context)) roles.push('stake');
     if (drepWitnessNeeded(bundle.bodyCbor, context)) roles.push('drep');
     const result = await isTrezorSignable(bundle.bodyCbor, { network: context.network, ownIndex: context.ownIndex, roles });
-    if (result.ok === false) return result.reason === 'GOVERNANCE' ? 'TREZOR_GOVERNANCE' : 'TREZOR_UNSIGNABLE_BUILD';
+    if (result.ok === false) return result.reason === 'GOVERNANCE' ? 'TREZOR_GOVERNANCE_BUILD' : 'TREZOR_UNSIGNABLE_BUILD';
   }
   return null;
 }
@@ -54,8 +54,10 @@ export async function ownLedgerCanSign(
 
 /**
  * `ownLedgerCanSign`, throwing when it is false: `VaultSpendError('LEDGER', …, 'LEDGER_UNSIGNABLE_BUILD')`,
- * or for a Trezor `VaultSpendError('TREZOR', …)` with `TREZOR_GOVERNANCE` (a DRep action or a vote)
- * or `TREZOR_UNSIGNABLE_BUILD`.
+ * or for a Trezor `VaultSpendError('TREZOR', …)` with `TREZOR_GOVERNANCE_BUILD` (a DRep action or a
+ * vote) or `TREZOR_UNSIGNABLE_BUILD`. Refused, not built, even where co-owners could sign without
+ * this owner: in an n-of-n vault such a request could never complete, and the proposer cannot tell
+ * here which co-owners sign with a device. The text says another owner can propose it.
  */
 export async function assertOwnLedgerCanSign(wallet: SignerWallet | null | undefined, context: ProposerContext, bundles: readonly Pick<UnsignedTxBundle, 'bodyCbor'>[]): Promise<void> {
   if (signerSupport(wallet) === 'trezor') {

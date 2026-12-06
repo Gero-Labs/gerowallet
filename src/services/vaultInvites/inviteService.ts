@@ -445,13 +445,25 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
   return n === 'mainnet' || n === 'preprod' || n === 'preview' ? n : null;
 }
 
-/** The device refused, timed out or went away while the vault key signed (a Ledger). */
-function isDeviceFailure(error: unknown): error is LedgerVaultError | OwnAccountKeyError {
-  return error instanceof LedgerVaultError || error instanceof OwnAccountKeyError;
+/**
+ * The error of each device that can hold a vault key, passed to the page with its own code. One list,
+ * read by `isDeviceFailure` and `apiFailure`: a device left out of one of them fails silently (a
+ * refusal on the device during the binding logged and dropped, the page told nothing happened).
+ */
+const VAULT_DEVICE_ERRORS = [LedgerVaultError, TrezorVaultError] as const;
+type VaultDeviceError = InstanceType<typeof VAULT_DEVICE_ERRORS[number]>;
+
+function isVaultDeviceError(error: unknown): error is VaultDeviceError {
+  return VAULT_DEVICE_ERRORS.some(type => error instanceof type);
+}
+
+/** The device refused, timed out or went away while the vault key signed, or the key closed. */
+function isDeviceFailure(error: unknown): error is VaultDeviceError | OwnAccountKeyError {
+  return isVaultDeviceError(error) || error instanceof OwnAccountKeyError;
 }
 
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
-  if (error instanceof InviteServiceError || error instanceof LedgerVaultError || error instanceof TrezorVaultError) throw error;
+  if (error instanceof InviteServiceError || isVaultDeviceError(error)) throw error;
   if (error instanceof OwnAccountKeyError) {
     if (error.code === 'wrong-password' || error.code === 'cancelled') return fail('WRONG_PASSWORD');
     if (error.code === 'throttled') return fail('THROTTLED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);

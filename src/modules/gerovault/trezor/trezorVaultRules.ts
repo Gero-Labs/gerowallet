@@ -64,6 +64,8 @@ export function trezorFirmwareMeetsVaultMinimum(version: Partial<TrezorFirmwareV
  *   which the firmware cannot sign; nothing was asked of the device.
  * - `TREZOR_UNSIGNABLE`: any other vault transaction the Trezor cannot sign (`isTrezorSignable`); nothing was asked of it.
  * - `TREZOR_UNSIGNABLE_BUILD`: the same, found while a Trezor owner builds a request: it is not proposed.
+ * - `TREZOR_GOVERNANCE_BUILD`: `TREZOR_GOVERNANCE`, found while a Trezor owner builds a request: it is
+ *   not proposed (an owner who signs with something else can propose it).
  * - `TREZOR_HASH_MISMATCH`: the device computed another transaction id than the request's; no witness is kept.
  * - `TREZOR_WRONG_PATH`: the device returned a witness for a key that was not asked; none is kept.
  * - `TREZOR_EXPIRED`: the worker's allowance for this transaction is gone (used, or older than 5 minutes).
@@ -79,6 +81,7 @@ export type TrezorVaultErrorCode =
   | 'TREZOR_GOVERNANCE'
   | 'TREZOR_UNSIGNABLE'
   | 'TREZOR_UNSIGNABLE_BUILD'
+  | 'TREZOR_GOVERNANCE_BUILD'
   | 'TREZOR_HASH_MISMATCH'
   | 'TREZOR_WRONG_PATH'
   | 'TREZOR_EXPIRED';
@@ -94,6 +97,7 @@ export const TREZOR_VAULT_ERROR_CODES: readonly TrezorVaultErrorCode[] = Object.
   'TREZOR_GOVERNANCE',
   'TREZOR_UNSIGNABLE',
   'TREZOR_UNSIGNABLE_BUILD',
+  'TREZOR_GOVERNANCE_BUILD',
   'TREZOR_HASH_MISMATCH',
   'TREZOR_WRONG_PATH',
   'TREZOR_EXPIRED',

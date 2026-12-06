@@ -3050,6 +3050,7 @@ export default {
   'gerovault.trezor.error.governance': 'Un Trezor no puede firmar esta solicitud: actúa como el DRep de la bóveda o vota, y el firmware de Trezor no puede hacer ninguna de las dos cosas. Otro propietario puede firmarla en su dispositivo, o puedes compartirle el archivo de firma.',
   'gerovault.trezor.error.unsignable': 'Esta solicitud no se puede firmar en un Trezor: el dispositivo la leería de otra forma. Pide al propietario que la propuso que la cree de nuevo en Gero.',
   'gerovault.trezor.error.unsignableBuild': 'Tu Trezor no puede firmar esta solicitud tal como Gero la creó, así que no se propuso. Avísale al soporte de Gero.',
+  'gerovault.trezor.error.governanceBuild': 'Un Trezor no puede firmar esta solicitud: actúa como el DRep de la bóveda o vota, y el firmware de Trezor no puede hacer ninguna de las dos cosas. No se propuso. Otro propietario que no firme con un Trezor puede proponerla.',
   'gerovault.trezor.error.hashMismatch': 'Tu Trezor calculó una transacción distinta de esta solicitud, así que no se guardó su firma.',
   'gerovault.trezor.error.wrongPath': 'Tu Trezor firmó con una clave que no se pidió, así que no se guardó nada. Inténtalo de nuevo.',
   'gerovault.trezor.error.expired': 'Esta solicitud de firma esperó demasiado. Empieza a firmar de nuevo.',

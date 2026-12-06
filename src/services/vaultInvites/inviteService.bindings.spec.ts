@@ -27,6 +27,7 @@ import { vaultStore } from '@/db/vaultStore';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { TrezorVaultError, type TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
@@ -305,6 +306,50 @@ describe('a vault key held on a Ledger: the own binding only from a click (GV-10
     expect(ledger.asked.bindings).toBe(2);
     expect(again.relay).toMatchObject({ status: 'final' });
   });
+});
+
+describe('a vault key held on a Trezor: a refusal on the device reaches the page (GV-107)', () => {
+  /** A Trezor-held key that fails its first binding request with `code`, then signs. */
+  function trezorKey(code: TrezorVaultErrorCode) {
+    const asked = { bindings: 0 };
+    const wrap = (m: VaultKeyMaterial): VaultKeyMaterial => ({
+      ...m,
+      live: () => true,
+      attest: async subject => {
+        if (subject.kind === 'binding' && ++asked.bindings === 1) throw new TrezorVaultError(code);
+        return m.attest(subject);
+      },
+    });
+    return { asked, wrap };
+  }
+
+  for (const code of ['TREZOR_REJECTED', 'TREZOR_UNREACHABLE'] as const) {
+    it(`three owners, ${code} on the binding: the click fails with that code, the key closes, nothing is sent`, async () => {
+      const trezor = trezorKey(code);
+      const adam = device(ADAM, [], trezor.wrap);
+      const dana = device(DANA);
+      const yuval = device(YUVAL);
+      const setup = await start(adam, 3);
+      await joinByName(adam, dana, setup.setupId, 0);
+      await joinByName(adam, yuval, setup.setupId, 1);
+      await adam.service.refreshSetup({ setupId: setup.setupId });
+      expect(trezor.asked.bindings).toBe(0);
+
+      // Before the fix the refusal was logged and the page got a success with no progress.
+      const refused = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }).catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(TrezorVaultError);
+      expect((refused as TrezorVaultError).code).toBe(code);
+      expect(sync.calls.filter(c => c.method === 'PUT' && /\/state\//.test(c.path))).toHaveLength(0);
+      const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+      expect(after.signerReady).toBe(false);
+      expect(trezor.asked.bindings).toBe(1);
+
+      // The owner tries again and approves: the round starts.
+      const { setup: again } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+      expect(trezor.asked.bindings).toBe(2);
+      expect(again.relay).toMatchObject({ status: 'bindings' });
+    });
+  }
 });
 
 describe('an invitation from a co-owner of a vault held here (GV-110)', () => {

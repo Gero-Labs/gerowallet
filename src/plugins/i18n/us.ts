@@ -3114,6 +3114,7 @@ export default {
   'gerovault.trezor.error.governance': 'A Trezor can\'t sign this request: it acts as the vault\'s DRep or votes, and Trezor firmware can\'t do either. Another owner can sign it on their device, or you can share the signing file with them.',
   'gerovault.trezor.error.unsignable': 'This request can\'t be signed on a Trezor: the device would read it differently. Ask the owner who proposed it to build it again in Gero.',
   'gerovault.trezor.error.unsignableBuild': 'Your Trezor can\'t sign this request as Gero built it, so it was not proposed. Please tell Gero support.',
+  'gerovault.trezor.error.governanceBuild': 'A Trezor can\'t sign this request: it acts as the vault\'s DRep or votes, and Trezor firmware can\'t do either. It was not proposed. Another owner who doesn\'t sign with a Trezor can propose it.',
   'gerovault.trezor.error.hashMismatch': 'Your Trezor computed a different transaction than this request, so its signature was not kept.',
   'gerovault.trezor.error.wrongPath': 'Your Trezor signed with a key that was not asked for, so nothing was kept. Try again.',
   'gerovault.trezor.error.expired': 'This signing request waited too long. Start signing again.',

@@ -20,6 +20,7 @@ export const TREZOR_VAULT_ERROR_KEYS: Readonly<Record<TrezorVaultErrorCode, stri
   TREZOR_GOVERNANCE: 'gerovault.trezor.error.governance',
   TREZOR_UNSIGNABLE: 'gerovault.trezor.error.unsignable',
   TREZOR_UNSIGNABLE_BUILD: 'gerovault.trezor.error.unsignableBuild',
+  TREZOR_GOVERNANCE_BUILD: 'gerovault.trezor.error.governanceBuild',
   TREZOR_HASH_MISMATCH: 'gerovault.trezor.error.hashMismatch',
   TREZOR_WRONG_PATH: 'gerovault.trezor.error.wrongPath',
   TREZOR_EXPIRED: 'gerovault.trezor.error.expired',

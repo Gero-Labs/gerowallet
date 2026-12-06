@@ -1,10 +1,14 @@
 // A Ledger owner's own request is checked against their device before it is proposed; any other
 // wallet's is not (a co-owner's Ledger is checked when they sign).
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Bip32PrivateKey } from '@cardano-sdk/crypto';
+import { DREP_ROLE } from '@/shared/gerovault';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
+import { buildVaultStake } from '@/modules/gerovault/spend/buildStake';
 import { WalletType } from '@/models/types';
 import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
 import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
-import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
+import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRandom, testOwner, testVaultRecord, type TestOwner } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { assertOwnLedgerCanSign, ownLedgerCanSign, unsignableBuildKey } from './proposerCheck';
 import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
 
@@ -54,6 +58,21 @@ describe("a Ledger owner's own request", () => {
     await expect(assertOwnLedgerCanSign(TREZOR, context, [unsignable])).rejects.toMatchObject({ code: 'TREZOR', detail: 'TREZOR_UNSIGNABLE_BUILD' });
     expect(unsignableBuildKey(TREZOR)).toBe('gerovault.trezor.error.unsignableBuild');
     expect(unsignableBuildKey(LEDGER)).toBe('gerovault.ledger.error.unsignableBuild');
+  });
+
+  it('a vote or DRep act on a Trezor is not proposed, with its own text: another owner proposes it', async () => {
+    const H = 0x80000000;
+    const owners = [await testOwner(1), await testOwner(2)];
+    const drepKey = (o: TestOwner) => Bip32PrivateKey.fromBytes(o.rootKey).derive([H + 1854, H + 1815, H, DREP_ROLE, o.index]).toPublic().toRawKey().hex();
+    const record: VaultRecord = { ...(await testVaultRecord(owners, 2, 0)), drep: { keys: Object.fromEntries(owners.map(o => [o.credential, drepKey(o)])) } };
+    const withDRep = await spendContextOf(record);
+    const funding = fundingTransaction([lovelaceOutput(withDRep.baseAddress, 600_000_000n), lovelaceOutput(withDRep.baseAddress, 4_000_000n)]);
+    const vote = await buildVaultStake({
+      context: withDRep, utxos: funding.utxos, action: { kind: 'vote', actionTxId: 'ab'.repeat(32), actionIndex: 0, vote: 'yes' },
+      protocolParameters: TEST_PARAMS, currentSlot: 60_000_000, random: seededRandom(3),
+    });
+    expect(await ownLedgerCanSign(TREZOR, withDRep, [vote])).toBe(false);
+    await expect(assertOwnLedgerCanSign(TREZOR, withDRep, [vote])).rejects.toMatchObject({ code: 'TREZOR', detail: 'TREZOR_GOVERNANCE_BUILD' });
   });
 
   it('is not checked for any other wallet', async () => {

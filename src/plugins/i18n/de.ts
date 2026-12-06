@@ -3371,6 +3371,7 @@ export default {
   'gerovault.trezor.error.governance': 'Ein Trezor kann diese Anfrage nicht signieren: Sie handelt als DRep des Tresors oder stimmt ab, und die Trezor-Firmware kann beides nicht. Ein anderer Eigentümer kann sie auf seinem Gerät signieren, oder Sie teilen die Signaturdatei mit ihm.',
   'gerovault.trezor.error.unsignable': 'Diese Anfrage kann nicht auf einem Trezor signiert werden: Das Gerät würde sie anders lesen. Bitten Sie den Eigentümer, der sie vorgeschlagen hat, sie in Gero neu zu erstellen.',
   'gerovault.trezor.error.unsignableBuild': 'Ihr Trezor kann diese Anfrage so, wie Gero sie erstellt hat, nicht signieren, daher wurde sie nicht vorgeschlagen. Bitte wenden Sie sich an den Gero-Support.',
+  'gerovault.trezor.error.governanceBuild': 'Ein Trezor kann diese Anfrage nicht signieren: Sie handelt als DRep des Tresors oder stimmt ab, und die Trezor-Firmware kann beides nicht. Sie wurde nicht vorgeschlagen. Ein anderer Eigentümer, der nicht mit einem Trezor signiert, kann sie vorschlagen.',
   'gerovault.trezor.error.hashMismatch': 'Ihr Trezor hat eine andere Transaktion als diese Anfrage berechnet, daher wurde seine Signatur nicht übernommen.',
   'gerovault.trezor.error.wrongPath': 'Ihr Trezor hat mit einem Schlüssel signiert, der nicht angefragt war, daher wurde nichts übernommen. Versuchen Sie es erneut.',
   'gerovault.trezor.error.expired': 'Diese Signaturanfrage hat zu lange gewartet. Beginnen Sie das Signieren erneut.',
