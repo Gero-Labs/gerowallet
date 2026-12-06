@@ -83,6 +83,15 @@
             </div>
           </div>
 
+          <!-- Status only: the vote delegate is a separate choice, made in Governance. Withdrawing depends on it. -->
+          <div class="stk-vote glass-tier" data-test="staking-vote">
+            <div class="stk-vote-text">
+              <span class="stk-vote-title">{{ voteLabel }}</span>
+              <span class="t-caption">{{ $t(account?.drep_id ? 'staking.voteSeparate' : 'staking.voteMissing') }}</span>
+            </div>
+            <router-link class="stk-vote-link" :to="{ name: 'governanceMe' }">{{ $t(account?.drep_id ? 'staking.voteChange' : 'staking.voteSet') }}</router-link>
+          </div>
+
           <!-- Actions -->
           <div class="stk-acts">
             <v-btn
@@ -120,7 +129,10 @@
           <div class="stk-chartwrap" v-if="Object.keys(rewardsChartData).length">
             <RewardsChart :chart-data="rewardsChartData" />
           </div>
-          <div v-else class="stk-empty">{{ $t('staking.noRewardsYet') }}</div>
+          <div v-else class="stk-empty">
+            <span>{{ $t('staking.noRewardsYet') }}</span>
+            <span class="t-caption">{{ $t('staking.timelineDesc') }}</span>
+          </div>
         </div>
       </v-col>
     </v-row>
@@ -198,6 +210,18 @@ const nextRewards = computed(() => {
     payEpoch: tip.epoch + 1,
     earnedEpoch: tip.epoch - 1,
   };
+});
+
+// The vote delegate, as status: a DRep id, or one of the two predefined options.
+const voteLabel = computed(() => {
+  const drep = walletStore.account?.drep_id;
+  if (!drep) return t('staking.voteNone');
+  const name = drep === 'drep_always_abstain'
+    ? t('governance.status.abstaining.title')
+    : drep === 'drep_always_no_confidence'
+      ? t('governance.status.noConfidence.title')
+      : `${drep.slice(0, 10)}…${drep.slice(-6)}`;
+  return t('staking.voteIs', { name });
 });
 
 const hideZero = ref<boolean>(false);
@@ -488,6 +512,16 @@ onMounted(async () => {
 
 /* ── Actions ── */
 /* Pinned to the card's bottom edge, level with the rewards card beside it. */
+.stk-vote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+  padding: var(--g-s-3) var(--g-s-4);
+}
+.stk-vote-text { display: flex; flex-direction: column; gap: var(--g-s-1); min-width: 0; }
+.stk-vote-title { font-size: 14px; color: var(--g-text-1); }
+.stk-vote-link { flex: none; font-size: 13px; font-weight: 600; color: var(--g-accent); text-decoration: underline; }
 .stk-acts {
   display: flex;
   gap: 8px;
@@ -581,6 +615,9 @@ onMounted(async () => {
 }
 
 .stk-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
   padding: 28px 0;
   text-align: center;
   font-size: 13px;
