@@ -131,6 +131,10 @@ import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/u
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
+import { createOwnershipProofPort } from '@/chrome/ownershipProof';
+import { runOwnershipProof } from '@/chrome/ownershipRunner';
+import { isOwnershipEnabled, onOwnershipEnabledChange } from '@/chains/cardano/ownership/preference';
+import { decryptPrivateKey as decryptOwnershipRoot } from '@/shared/utils/crypto';
 import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
 import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
@@ -601,6 +605,24 @@ function syncDappRequestBadge(): void {
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
+
+// Dedicated, one-shot dashboard channel. Never route a spending password or a
+// master key through a dApp handler, the generic message bus or the store.
+addWorkerConnectHandler(createOwnershipProofPort({
+  own: ownExtension(),
+  booted,
+  store: walletStore,
+  current: () => walletManager.getWallet(),
+  wallets: async () => (await import('@/db/gero-db')).getAllWallets(),
+  enabled: isOwnershipEnabled,
+  watchEnabled: onOwnershipEnabledChange,
+  secondFactor: async (groupId, code, password) => {
+    const { getDb } = await import('@/db/wallet-db');
+    return verifySecondFactor((await getDb(groupId)).table('config'), code, password);
+  },
+  decryptRootKey: decryptOwnershipRoot,
+  prove: runOwnershipProof,
+}));
 
 addWorkerConnectHandler((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative

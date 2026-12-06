@@ -102,6 +102,13 @@
         </v-col>
       </v-row>
       <SubmitApiSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
+      <OwnershipProofSettingsRow
+        v-if="active && !walletStore.isLocked && isOwnershipWallet(loggedWallet)"
+        :key="loggedWallet.id"
+        :wallet-id="loggedWallet.id"
+        :secrets-id="secretsWalletId(loggedWallet)"
+        :wallet-name="walletDisplayName(loggedWallet, geroStore.wallets)"
+      />
 
       <!-- Midnight proof server. Full setup/details live on their own page
            (src/modules/midnight/ProofServerPage.vue, left-nav entry) - this
@@ -185,18 +192,23 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import SubmitApiSettingsRow from '@/modules/dashboard/components/SubmitApiSettingsRow.vue';
+import OwnershipProofSettingsRow from './OwnershipProofSettingsRow.vue';
+import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { Blockchain, type Wallet } from '@/models/types';
 import { isFeatureNew, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
 import GeroStore, { geroStore } from '@/stores/geroStore';
-import { childAccounts, isHardwareWallet, parentWallet, walletDisplayName } from '@/shared/utils/walletAccount';
+import { childAccounts, isHardwareWallet, parentWallet, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 import { agentDockPrefsStore } from '@/stores/agentDockPrefsStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { geroProverOfferedHere, threadedProvingOfferedHere } from '@/chains/midnight/geroProverFlag';
 import { setWalletConfiguration } from '@/db/wallet-db';
 import cardStore from '@/stores/modules/card';
 import { clearCachedValues } from '@/services/walletLibrary/walletValues';
+
+// VWindow retains visited tabs. Unmount the proof session when Settings closes or the tab changes.
+defineProps<{ active?: boolean }>();
 
 // Define emits
 const emit = defineEmits(['loading']);

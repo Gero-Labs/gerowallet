@@ -1,0 +1,182 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestVuetify } from '@test/helpers/vuetify';
+import { OWNERSHIP_PORT, type OwnershipReply } from '@/chains/cardano/ownership/protocol';
+import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
+import OwnershipProofSettingsRow from './OwnershipProofSettingsRow.vue';
+
+const env = vi.hoisted(() => ({
+  load: vi.fn(async () => false),
+  save: vi.fn(async (_id: number, _enabled: boolean) => undefined),
+  unsubscribe: vi.fn(),
+  getDb: vi.fn(),
+  onChange: (_enabled: boolean): void => {},
+}));
+vi.mock('@/chains/cardano/ownership/preference', () => ({
+  isOwnershipEnabled: env.load,
+  setOwnershipEnabled: env.save,
+  onOwnershipEnabledChange: (_id: number, notify: typeof env.onChange) => {
+    env.onChange = notify;
+    return env.unsubscribe;
+  },
+}));
+vi.mock('@/db/wallet-db', () => ({ getDb: env.getDb }));
+vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
+  default: { template: '<section><slot /></section>' },
+}));
+
+function mockPort() {
+  let reply: (message: OwnershipReply) => void;
+  let disconnected: () => void;
+  return {
+    postMessage: vi.fn(),
+    disconnect: vi.fn(),
+    onMessage: { addListener: (cb: typeof reply) => { reply = cb; } },
+    onDisconnect: { addListener: (cb: typeof disconnected) => { disconnected = cb; } },
+    receive: (message: OwnershipReply) => reply(message),
+    loseConnection: () => disconnected(),
+  };
+}
+const connect = vi.fn(mockPort);
+let enabled2FA = false;
+function render() {
+  return mount(OwnershipProofSettingsRow, {
+    attachTo: document.body,
+    props: { walletId: 9, secretsId: 3, walletName: 'Example' },
+    global: { plugins: [createTestVuetify()] },
+  });
+}
+type View = ReturnType<typeof render>;
+let view: View;
+
+async function open(): Promise<void> {
+  await flushPromises();
+  await view.get('button').trigger('click');
+  await flushPromises();
+}
+
+async function start() {
+  await open();
+  await view.get('input[type="password"]').setValue('test-password');
+  await view.get('button[type="submit"]').trigger('click');
+  return connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  enabled2FA = false;
+  env.load.mockResolvedValue(true);
+  env.getDb.mockResolvedValue({
+    table: () => ({ where: () => ({ first: async () => ({ value: enabled2FA }) }) }),
+  });
+  vi.stubGlobal('chrome', { runtime: { connect } });
+});
+
+afterEach(() => {
+  if (view?.exists()) view.unmount();
+  vi.unstubAllGlobals();
+  document.body.innerHTML = '';
+});
+
+describe('optional Cardano ownership proof', () => {
+  it('only saves the account setting on opt-in and does not prompt or connect automatically', async () => {
+    env.load.mockResolvedValue(false);
+    view = render();
+    await flushPromises();
+    expect(env.load).toHaveBeenCalledWith(9);
+    expect(view.find('button').exists()).toBe(false);
+    view.getComponent(ToggleSwitch).vm.$emit('update:modelValue', true);
+    await flushPromises();
+    expect(env.save).toHaveBeenCalledExactlyOnceWith(9, true);
+    expect(view.text()).toContain('settings.ownership.open');
+    expect(env.getDb).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+    view.getComponent(ToggleSwitch).vm.$emit('update:modelValue', false);
+    await flushPromises();
+    expect(env.save).toHaveBeenLastCalledWith(9, false);
+    expect(view.find('button').exists()).toBe(false);
+  });
+
+  it('refuses to start when opt-in cannot be saved', async () => {
+    env.load.mockResolvedValue(false);
+    env.save.mockRejectedValueOnce(new Error('private diagnostic'));
+    view = render();
+    await flushPromises();
+    view.getComponent(ToggleSwitch).vm.$emit('update:modelValue', true);
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.preference');
+    expect(view.find('button').exists()).toBe(false);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('uses the group’s 2FA, sends only the selected account and credentials, and clears inputs on rejection', async () => {
+    enabled2FA = true;
+    view = render();
+    await open();
+    expect(env.getDb).toHaveBeenCalledWith(3);
+    expect(view.text()).toContain('settings.ownership.download');
+    await view.get('input[type="password"]').setValue('test-password');
+    await view.get('form').trigger('submit');
+    expect(connect).not.toHaveBeenCalled();
+    await view.get('input[inputmode="numeric"]').setValue('024680');
+    await view.get('form').trigger('submit');
+    expect(connect).toHaveBeenCalledExactlyOnceWith({ name: OWNERSHIP_PORT });
+    const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
+    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: 'prove', walletId: 9, password: 'test-password', code: '024680',
+    });
+    expect(view.find('form').exists()).toBe(false);
+    port.receive({ type: 'result', ok: false, error: 'unauthorized' });
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.unauthorized');
+    expect(view.findAll('form input').map((el) => (el.element as HTMLInputElement).value)).toEqual(['', '']);
+    expect(port.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the result local and reports success only after a completed proof', async () => {
+    view = render();
+    const port = await start();
+    port.receive({ type: 'progress', stage: 'prove', fraction: 0.45 });
+    await flushPromises();
+    expect(view.text()).toContain('settings.ownership.stage.prove');
+    expect(view.text()).not.toContain('settings.ownership.success');
+    port.receive({ type: 'result', ok: true, credential: 'fe'.repeat(28) });
+    await flushPromises();
+    expect(view.text()).toContain('settings.ownership.success');
+    expect(view.get('code').text()).toBe('fe'.repeat(28));
+    expect(port.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it.each(['cancel', 'disable', 'unmount'])('stops on %s and ignores late completion', async (reason) => {
+    view = render();
+    const port = await start();
+    if (reason === 'disable') env.onChange(false);
+    else if (reason === 'unmount') view.unmount();
+    else await view.findAll('button').find((b) => b.text() === 'common.cancel')!.trigger('click');
+    await flushPromises();
+    expect(port.disconnect).toHaveBeenCalledOnce();
+    port.receive({ type: 'result', ok: true, credential: 'fe'.repeat(28) });
+    await flushPromises();
+    expect(document.body.textContent).not.toContain('settings.ownership.success');
+    if (reason === 'unmount') expect(env.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('does not leave a disconnected proof running or retain the password', async () => {
+    view = render();
+    const port = await start();
+    port.loseConnection();
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.failed');
+    expect((view.get('input[type="password"]').element as HTMLInputElement).value).toBe('');
+  });
+
+  it('rejects a malformed success without rendering the payload', async () => {
+    view = render();
+    const port = await start();
+    port.receive({ type: 'result', ok: true, credential: 'untrusted diagnostic' });
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.failed');
+    expect(view.text()).not.toContain('untrusted diagnostic');
+  });
+});

@@ -290,7 +290,7 @@ async function createProverDocument(): Promise<void> {
     await chrome.offscreen.createDocument({
       url: MIDNIGHT_PROVER_DOCUMENT,
       reasons: [chrome.offscreen.Reason.WORKERS],
-      justification: 'Generates Midnight zero-knowledge proofs in a worker, so wallet secrets never leave this device.',
+      justification: 'Generates local Midnight and Cardano zero-knowledge proofs in isolated workers.',
     });
   }
 }
@@ -479,6 +479,39 @@ function exchange(
 
 function beginRun(): void {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined; }
+}
+
+/**
+ * Chrome allows one offscreen document. Share its authenticated connection and scheduling
+ * with the Cardano worker. Never queue an unlocked root behind a long-running Midnight job.
+ */
+export function withIdleProverDocument(
+  signal: AbortSignal,
+  job: (port: chrome.runtime.Port, id: number) => Promise<void>,
+): Promise<void> {
+  if (running || !chrome.offscreen?.createDocument) return Promise.reject(new Error('unavailable'));
+  return enqueue('wallet', async () => {
+    beginRun();
+    try {
+      // Bound the browser APIs themselves. Losing the race must never post a
+      // delayed job or keep the unlocked wallet waiting for a hung document.
+      const port = await new Promise<chrome.runtime.Port>((resolve, reject) => {
+        if (signal.aborted) return reject(new Error('unavailable'));
+        const timer = setTimeout(cancel, CONNECT_TIMEOUT_MS * 2);
+        const cleanup = () => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', cancel);
+        };
+        function cancel() { cleanup(); reject(new Error('unavailable')); }
+        signal.addEventListener('abort', cancel, { once: true });
+        ensurePort().then(port => { cleanup(); resolve(port); }, cancel);
+      });
+      if (signal.aborted) throw new Error('unavailable');
+      await job(port, nextId++);
+    } finally {
+      scheduleIdleClose();
+    }
+  });
 }
 
 /** A built-in circuit with the pinned keys. `lane` is whose proof it is: the wallet's or a DApp's. */

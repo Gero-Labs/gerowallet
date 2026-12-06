@@ -1,0 +1,84 @@
+// Run after npm run build. Default is offline. Pass --full to exercise the real
+// bundled Groth16 prover with ~1.2 GB of public parameters in a fresh profile.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const full = process.argv.includes('--full');
+const extension = fileURLToPath(new URL('../extension', import.meta.url));
+const browser = await chromium.launchPersistentContext('', {
+  headless: true,
+  ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
+  viewport: { width: 1380, height: 1020 },
+  args: [
+    '--disable-extensions-except=' + extension, '--load-extension=' + extension,
+    '--host-resolver-rules=MAP * ~NOTFOUND' + (full ? ', EXCLUDE proof-assets.reclaim-proof.com' : ''),
+  ],
+});
+
+try {
+  const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
+  const page = await browser.newPage();
+  const origin = worker.url().split('/').slice(0, 3).join('/');
+  await page.goto(origin + '/index.html#/help');
+  await page.locator('header.help-header').waitFor();
+  const password = randomUUID() + '!sG8';
+  // Public proof-tool circuit_test.go vector. Never read an existing browser profile or a user's phrase.
+  await page.evaluate(async secret => {
+    const { GeroStore, geroStore } = await import('./js/geroStore.js');
+    const { walletStore } = await import('./js/walletStore.js');
+    const fixture = await GeroStore.createNewWallet('Ownership Test', 'gero', 'gero',
+      'eight country switch draw meat scout mystery blade tip drift useless good keep usage title',
+      secret, 'Cardano', 'Mainnet');
+    // A restored wallet normally waits for network sync. Use a local fixture checkpoint.
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('wallet-' + fixture.id);
+      request.onerror = reject;
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction('sync', 'readwrite');
+        tx.objectStore('sync').put({ id: 1, hash: '00'.repeat(32), height: 1, slot: 1, time: 1, epoch: 1, epoch_slot: 1 });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = reject;
+      };
+    });
+    const reply = await chrome.runtime.sendMessage({
+      sender: 'options', target: 'gerowallet', method: 'LOGIN', data: { wallet: JSON.parse(JSON.stringify(fixture)) },
+    });
+    if (!reply?.data?.success) throw new Error('Fixture login failed');
+    geroStore.config.welcomeDone = true;
+    walletStore.isSyncing = false;
+    location.hash = '#/';
+  }, password);
+  await page.waitForURL(origin + '/index.html#/');
+  await page.evaluate(() => chrome.storage.session.set({ openSettingsOnLoad: { tab: 'advanced' } }));
+  const toggle = page.getByRole('switch', { name: 'Wallet ownership proof' });
+  const open = page.getByRole('button', { name: 'Check ownership' });
+  await toggle.waitFor();
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await open.count(), 0);
+  await toggle.check({ force: true });
+  await open.click();
+  const submit = page.getByRole('button', { name: 'Generate proof' });
+  const passwordInput = page.locator('.proof-body input[type=password]');
+  await passwordInput.fill('wrong password');
+  await submit.click();
+  await page.getByText(/Authentication failed\. Check your details/).waitFor();
+  assert.equal(await passwordInput.inputValue(), '');
+  if (full) {
+    await passwordInput.fill(password);
+    await submit.click();
+    const status = page.locator('.proof-hash, .proof-body .proof-error');
+    await status.waitFor({ timeout: 16 * 60_000 });
+    assert.equal(await status.textContent(), '19e07fbcc7577359d6c51f1e49cf1b0bf4c943b48ba4e4905a8702e4');
+    await page.locator('.proof-body').getByRole('button', { name: 'Done' }).click();
+  } else {
+    await page.locator('.proof-body').getByRole('button', { name: 'Cancel' }).click();
+  }
+  await toggle.uncheck({ force: true });
+  await open.waitFor({ state: 'detached' });
+  console.log('Ownership proof settings, authentication and opt-out passed' + (full ? ' with a verified proof.' : '.'));
+} finally {
+  await browser.close();
+}

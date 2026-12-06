@@ -16,6 +16,7 @@ import { localeMessagesPlugin } from './scripts/i18n-compiler.mjs';
 import { bringSdkPatch } from './scripts/bring-sdk-patch.mjs';
 import { envDefaults } from './scripts/env-defaults.mjs';
 import { assetFileName, assetNameGuard } from './scripts/asset-names.mjs';
+import { ownershipAssets } from './scripts/ownership-assets.mjs';
 
 // Absolute POSIX path: sass `@import` does not reliably resolve vite's `@/`
 // alias on Windows (r() yields backslashes), so we hand it a literal path.
@@ -445,6 +446,7 @@ export default defineConfig(({ command }) => {
           },
         },
         plugins: [
+          ownershipAssets(r('.')),
           copy({
             targets: [
               { src: 'src/assets/public/*', dest: 'extension/public', flatten: true },

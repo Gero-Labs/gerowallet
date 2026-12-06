@@ -1,0 +1,217 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { proveOwnership, type OwnershipProofInput } from './prover';
+
+const credentialHex = 'ab'.repeat(28);
+const destinationHex = 'ff4765726f57616c6c65742f6c6f63616c2d636865636b2f7631' + '11'.repeat(32);
+const publicInputDigestHex = 'c40fde2a1ca3bfcd0d1b5555431025699c81ea1944f2d0a614118cc648b510cd';
+const vkHash = 'blake2b256:6eff516979c0563834254a14640ca9206d28bc53118f599d9bbbd5695ea040a2';
+const preflight = {
+  ok: true, vk_hash: vkHash, chunk_manifest: true, chunks: 64, constraints: 1444667,
+  signature_key_id: 'mainnet-8471106-6eff',
+  deployment_id: 'mainnet:963e7ccb6af75e957ed1a56b8b5fd4927b0177ace9ddfd045175fa83:963360f6e4cf71046d40be50b1b923fc7f22c991',
+};
+const artifact = {
+  schema: 'root-ownership-proof-artifact-v1', circuit_id: 'root-ownership-destination-v3/bls12-381/groth16',
+  vk_hash: vkHash, target_credential: credentialHex, destination_address: destinationHex,
+  destination_address_encoding: 'destination-address-v1', public_input_encoding: 'single-credential-destination-v1',
+  public_input: '0x59230df59cee93cc73971a3c1048a99715676c405556bf0ecdbfa31d2ade0fc3',
+  cardano: { format: 'groth16-bls12-381-bsb22', proof_hex: 'fe'.repeat(336), public_input_digest_hex: publicInputDigestHex },
+};
+
+function input(): OwnershipProofInput {
+  return {
+    masterXPrv: new Uint8Array(96).fill(23), credentialHex, destinationHex,
+    path: { account: 1, role: 0, index: 0 }, onProgress: vi.fn(),
+  };
+}
+
+type Packet = { type: string; id: string; requestJson?: string; request?: object; masterXPrv?: Uint8Array };
+let messages: Packet[];
+let onRequest: (message: Packet) => object | null;
+const terminate = vi.fn();
+class ProverWorker {
+  constructor(url: string) { expect(new URL(url).pathname).toBe('/ownership/runtime/guard.js'); }
+  terminate = terminate;
+  onmessage!: (event: { data: object }) => void;
+  postMessage(packet: Packet, transfer: Transferable[]) {
+    const copy = structuredClone(packet, { transfer });
+    messages.push(copy);
+    const response = onRequest(copy);
+    if (copy.type === 'prove') {
+      for (const frac of [-1, 0.43, 1, Infinity]) this.onmessage({ data: { id: copy.id, type: 'progress', frac } });
+    }
+    if (response) this.onmessage({ data: { id: copy.id, ...response } });
+  }
+}
+
+function success(message: Packet) {
+  if (message.type === 'init') return { type: 'ready' };
+  if (message.type === 'preflight') return { type: 'preflight-result', result: preflight };
+  return { type: 'prove-result', result: { verified_locally: true, artifact, trace: { ignored: true } } };
+}
+
+describe('ownership proof worker bridge', () => {
+  beforeEach(() => {
+    messages = [];
+    onRequest = success;
+    terminate.mockClear();
+    vi.stubGlobal('Worker', ProverWorker);
+    vi.stubGlobal('navigator', { hardwareConcurrency: 8 });
+    // Authenticate the real packaged binaries without starting Go or using the network.
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = new URL(url).pathname;
+      if (!path.startsWith('/ownership/runtime/')) throw new Error();
+      const bytes = readFileSync('src/vendor' + path);
+      return { ok: true, arrayBuffer: () => Uint8Array.from(bytes).buffer };
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the root out of preflight and returns only the checked public fields', async () => {
+    vi.stubGlobal('crossOriginIsolated', false);
+    const job = input();
+    const result = await proveOwnership(job);
+    expect(result).toEqual({
+      credentialHex, destinationHex, publicInputDigestHex, proofHex: artifact.cardano.proof_hex,
+      circuitId: artifact.circuit_id, vkHash,
+    });
+    expect(messages.map(msg => msg.type)).toEqual(['init', 'preflight', 'prove']);
+    expect(messages[0]).not.toHaveProperty('masterXPrv');
+    expect(messages[1]).not.toHaveProperty('masterXPrv');
+    expect(messages[1].requestJson).not.toContain(credentialHex);
+    expect(JSON.parse(messages[1].requestJson!).tuning.opt_w1).toBe(false);
+    expect(messages[2].masterXPrv).toEqual(new Uint8Array(96).fill(23));
+    expect(messages[2].request).toEqual({
+      ...JSON.parse(messages[1].requestJson!), target_credential_hex: credentialHex,
+      destination_address_hex: destinationHex, path: job.path, include_debug_path: false,
+    });
+    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
+    expect(job.onProgress).toHaveBeenCalledWith('prove', 0.43);
+    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1);
+    expect(job.onProgress).toHaveBeenCalledTimes(5);
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it('rejects unpinned executables before worker execution', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: () => new ArrayBuffer(1) }));
+    const job = input();
+    await expect(proveOwnership(job)).rejects.toThrow('Ownership proof failed.');
+    expect(messages).toEqual([]);
+    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
+  });
+
+  it('does not transfer the key to a deployment with the wrong verifier', async () => {
+    onRequest = msg => msg.type === 'preflight'
+      ? { type: 'preflight-result', result: { ...preflight, vk_hash: 'other' } } : success(msg);
+    await expect(proveOwnership(input())).rejects.toThrow('Ownership proof failed.');
+    expect(messages.map(msg => msg.type)).toEqual(['init', 'preflight']);
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { verified_locally: false, artifact },
+    { verified_locally: true, artifact: { ...artifact, path: {} } },
+    { verified_locally: true, artifact: { ...artifact, destination_address: 'ff'.repeat(58) } },
+    { verified_locally: true, artifact: { ...artifact, public_input: '0x1' } },
+    { verified_locally: true, artifact: { ...artifact, cardano: { ...artifact.cardano, public_input_digest_hex: '01'.repeat(32) } } },
+    { verified_locally: true, artifact: { ...artifact, cardano: { ...artifact.cardano, proof_hex: 'aa' } } },
+  ])('fails closed on a mismatched or unverified artifact %#', async result => {
+    onRequest = msg => msg.type === 'prove' ? { type: 'prove-result', result } : success(msg);
+    await expect(proveOwnership(input())).rejects.toThrow('Ownership proof failed.');
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it('does not expose worker errors or raw inputs', async () => {
+    onRequest = () => ({ type: 'error', message: 'sensitive details' });
+    const job = input();
+    await expect(proveOwnership(job)).rejects.toThrow(/^Ownership proof failed\.$/);
+    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it('aborts pending work and destroys its worker', async () => {
+    const controller = new AbortController();
+    onRequest = msg => {
+      if (msg.type !== 'prove') return success(msg);
+      queueMicrotask(() => controller.abort());
+      return null;
+    };
+    await expect(proveOwnership({ ...input(), signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it('rejects real payout destinations and out-of-range path indices', async () => {
+    const job = input();
+    await expect(proveOwnership({ ...job, destinationHex: '01'.repeat(58) })).rejects.toThrow();
+    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
+    await expect(proveOwnership({ ...input(), path: { account: 0x80000000, role: 0, index: 0 } })).rejects.toThrow();
+    expect(messages).toEqual([]);
+  });
+});
+
+describe('classic worker transport guard', () => {
+  const script = readFileSync('src/chains/cardano/ownership/guard.js', 'utf8');
+  const cdn = 'https://proof-assets.reclaim-proof.com/proof-assets/mainnet-8471106-6eff/';
+  function install(query = '') {
+    const get = vi.fn();
+    const load = vi.fn();
+    const upstream = vi.fn();
+    const scope = {
+      location: new URL('chrome-extension://test/ownership/runtime/guard.js' + query),
+      Worker: class { constructor(readonly url: string) {} }, console: {}, postMessage: vi.fn(),
+      fetch: get as typeof fetch, importScripts: load, onmessage: upstream,
+    };
+    runInNewContext(script, { self: scope, URL, Request, Response, Headers, Uint8Array, TransformStream });
+    return { get, load, scope, upstream };
+  }
+
+  it.each(['', '?msm=1'])('allows only fixed public GETs for worker %s', async query => {
+    const { scope, get, load } = install(query);
+    expect(load).toHaveBeenCalledWith('chrome-extension://test/ownership/runtime/' + (query ? 'msm-worker.js' : 'prover-worker.js'));
+    const url = cdn + 'ownership.pk.part0063';
+    get.mockResolvedValueOnce(new Response(new Uint8Array(8998123)));
+    const data = await scope.fetch(url, { headers: { 'X-Secret': 'ignored' } });
+    expect((await data.arrayBuffer()).byteLength).toBe(8998123);
+    expect(get).toHaveBeenCalledWith(url, expect.objectContaining({
+      method: 'GET', credentials: 'omit', redirect: 'error', headers: {}, referrerPolicy: 'no-referrer',
+    }));
+    await expect(scope.fetch(url + '?data=1')).rejects.toThrow();
+    await expect(scope.fetch(url, { method: 'POST', body: 'denied' })).rejects.toThrow();
+    await expect(scope.fetch(cdn + 'ownership.pk.part0064')).rejects.toThrow();
+    await expect(scope.fetch('https://other.example/')).rejects.toThrow();
+    await expect(scope.fetch(cdn + 'ownership.pk')).rejects.toThrow();
+    expect(get).toHaveBeenCalledOnce();
+    expect(() => scope.importScripts(url)).toThrow();
+    expect(() => new scope.Worker(url)).toThrow();
+  });
+
+  it('bounds responses before decoding, even with a missing or dishonest content length', async () => {
+    const { scope, get } = install();
+    const url = cdn + 'ownership.pk.part0063';
+    get.mockResolvedValueOnce(new Response(new Uint8Array(1), { headers: { 'content-length': '9999999999' } }));
+    await expect(scope.fetch(url)).rejects.toThrow();
+    get.mockResolvedValueOnce(new Response(new Uint8Array(8998124), { headers: { 'content-length': '8998123' } }));
+    await expect((await scope.fetch(url)).arrayBuffer()).rejects.toThrow();
+    get.mockResolvedValueOnce(new Response(new Uint8Array(4)));
+    await expect((await scope.fetch(url)).arrayBuffer()).rejects.toThrow();
+  });
+
+  it('selects the signed chunk reader without making any arbitrary remote range requests', async () => {
+    const { scope, get } = install();
+    const key = cdn + 'ownership.pk';
+    expect((await scope.fetch(key, { headers: { Range: 'bytes=0-63' } })).status).toBe(200);
+    await expect(scope.fetch(key, { headers: { Range: 'bytes=0-1065962731' } })).rejects.toThrow();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('routes nested workers through the guard and wipes transferred bytes after encoding', () => {
+    const { scope, upstream } = install();
+    expect(new scope.Worker('msm-worker.js').url).toBe('chrome-extension://test/ownership/runtime/guard.js?msm=1');
+    const key = new Uint8Array(96).fill(21);
+    scope.onmessage({ data: { type: 'prove', id: 'prove', request: { path: {} }, masterXPrv: key } });
+    expect(key.every(b => b === 0)).toBe(true);
+    expect(JSON.parse(upstream.mock.calls[0][0].data.requestJson)).toEqual({ path: {}, master_xprv_hex: '15'.repeat(96) });
+  });
+});

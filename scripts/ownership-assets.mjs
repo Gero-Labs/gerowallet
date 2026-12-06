@@ -1,0 +1,34 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+// https://github.com/Anastasia-Labs/proof-tool/tree/b73a225fa0e1f717182709be02c7573edd87bcfa
+// Copy LICENSE, NOTICE and the runtime/ and assets/ trees from apps/ownership-proof-web/public/
+// proof-releases/proof-assets-ownership-v3-mainnet-8471106-6eff. Pin the complete set of files,
+// including the JS wrappers, so replacing a manifest alongside the code cannot change the pin.
+// GO-LICENSE is golang/go@go1.26.5/LICENSE for the bundled wasm_exec.js and Go runtime.
+const RELEASE = 'd489bb56442dadeef50ab8dabd491eb7c6bd2c43a64c120dd77ad9449cfdf376';
+
+export function ownershipAssets(root) {
+  return {
+    name: 'gero-ownership-assets',
+    apply: 'build',
+    generateBundle() {
+      const dir = join(root, 'src/vendor/ownership');
+      const hash = createHash('sha256');
+      const files = readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter(entry => entry.isFile())
+        .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1).replaceAll('\\', '/')).sort();
+      for (const path of files) {
+        const source = readFileSync(join(dir, path));
+        hash.update(path + ' ' + createHash('sha256').update(source).digest('hex') + '\n');
+        this.emitFile({ type: 'asset', fileName: 'ownership/' + path, source });
+      }
+      if (hash.digest('hex') !== RELEASE) this.error('Unexpected ownership proof runtime or public parameters.');
+      this.emitFile({
+        type: 'asset', fileName: 'ownership/runtime/guard.js',
+        source: readFileSync(join(root, 'src/chains/cardano/ownership/guard.js'), 'utf8'),
+      });
+    },
+  };
+}

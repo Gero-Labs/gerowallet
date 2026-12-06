@@ -44,6 +44,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('offscreen prover: Cardano ownership', () => {
+  const job = () => ({ type: 'ownership-prove', id: 20, account: 1, credential: 'ab'.repeat(28), root: Array(96).fill(3) });
+  it('uses an isolated, single-use worker and returns only the verified credential', () => {
+    const request = job();
+    requestListener(request);
+    const [worker] = FakeWorker.all;
+    expect(worker.url.href).toContain('ownershipWorker');
+    expect(request.root).toEqual(Array(96).fill(0));
+    expect(worker.posted[0]).toMatchObject({ root: new Uint8Array(96).fill(3) });
+    worker.reply({ type: 'ownership-result', id: 20, ok: true, credential: request.credential, extra: 'never forward' });
+    expect(worker.terminated).toBe(true);
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: true, credential: request.credential }]);
+  });
+  it('terminates on cancellation, drops late results and stops busy pings', () => {
+    requestListener(job());
+    const [worker] = FakeWorker.all;
+    requestListener({ type: 'ownership-cancel', id: 20 });
+    expect(worker.terminated).toBe(true);
+    worker.reply({ type: 'ownership-result', id: 20, ok: true, credential: job().credential });
+    vi.advanceTimersByTime(20_000);
+    expect(sent).toEqual([]);
+  });
+});
+
 describe('offscreen prover: DApp jobs', () => {
   it('starts a new DApp worker, never the pinned-key worker', () => {
     requestListener(dappProve(1));
