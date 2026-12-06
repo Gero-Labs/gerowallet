@@ -222,4 +222,34 @@ describe('geroStore private copy of the wallet list', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(geroStore.wallets[2]?.publicKey).toBe('xpub-hw');
   });
+
+  it('a private list that answers late never replaces what the port delivered in the meantime', async () => {
+    const worker = await load('background');
+    worker.default.setWallets({ 2: { ...HARDWARE } } as never);
+    await vi.advanceTimersByTimeAsync(0);
+
+    env.hangPrivateReads = true;
+    const { geroStore, hydrateGeroStore, OWN_WALLETS_READ_TIMEOUT_MS } = await load('browser');
+    vi.useRealTimers();
+    // The handler this page's store gave the port. The mock is shared by every page this file
+    // loads, so it is the newest subscription: the only one when this test runs alone, the last
+    // one after any others, in whatever order they ran.
+    const { default: storeMessaging } = await import('@/services/storeMessaging.service');
+    const subscribed = vi.mocked(storeMessaging.subscribe).mock.calls.filter(([name]) => name === 'geroStore').at(-1);
+    const deliver = subscribed![1] as (updates: Record<string, unknown>) => void;
+
+    await new Promise((resolve) => setTimeout(resolve, OWN_WALLETS_READ_TIMEOUT_MS + 50));
+    await hydrateGeroStore();
+    expect(Object.keys(geroStore.wallets)).toEqual(['2']);
+
+    // The worker's current list arrives: the hardware wallet was removed, a software one added.
+    deliver({ wallets: { 1: { ...SOFTWARE } } });
+    expect(Object.keys(geroStore.wallets)).toEqual(['1']);
+
+    // The stale private read lands after it and changes nothing.
+    env.hungReads.splice(0).forEach((answer) => answer());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(Object.keys(geroStore.wallets)).toEqual(['1']);
+    expect(geroStore.wallets[1]?.publicKey).toBe('xpub-real');
+  });
 });
