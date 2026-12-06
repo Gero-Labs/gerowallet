@@ -35,7 +35,7 @@
             <span class="bab-provider__text">
               <span class="bab-provider__name">{{ props.selectedProvider.description.moniker || $t('babylon.unknownProvider') }}</span>
               <span class="t-caption">
-                {{ $t('babylon.commission') }}:
+                {{ $t('common.labelColon', { label: $t('babylon.commission') }) }}
                 <span class="g-num" :style="{ color: commissionColor(props.selectedProvider.commission) }">
                   {{ formatCommission(props.selectedProvider.commission) }}
                 </span>

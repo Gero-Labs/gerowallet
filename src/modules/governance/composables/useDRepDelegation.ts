@@ -148,7 +148,7 @@ export function useDRepDelegation(): UseDRepDelegation {
     } catch (error) {
       console.error('Error building DRep delegation transaction:', error);
       snackbar.setError(
-        `${t('errors.buildTransactionFailed')}: ${error instanceof Error ? error.message : t('errors.unknownError')}`,
+        t('errors.buildTransactionFailedReason', { reason: error instanceof Error ? error.message : t('errors.unknownError') }),
       );
     } finally {
       building.value = null;

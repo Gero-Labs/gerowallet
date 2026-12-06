@@ -47,8 +47,8 @@
             </span>
           </template>
           <div class="kyc-status__help">
-            <p class="t-caption"><strong>{{ t('card.kycRegistered') }}:</strong> {{ t('card.kycRegisteredDesc') }}</p>
-            <p class="t-caption"><strong>{{ t('card.kycVerificationStarted') }}:</strong> {{ t('card.kycVerificationStartedDesc') }}</p>
+            <p class="t-caption"><strong>{{ t('common.labelColon', { label: t('card.kycRegistered') }) }}</strong> {{ t('card.kycRegisteredDesc') }}</p>
+            <p class="t-caption"><strong>{{ t('common.labelColon', { label: t('card.kycVerificationStarted') }) }}</strong> {{ t('card.kycVerificationStartedDesc') }}</p>
           </div>
         </v-tooltip>
       </div>

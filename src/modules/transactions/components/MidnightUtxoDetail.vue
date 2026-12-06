@@ -7,13 +7,13 @@
   <v-card-text class="px-0 justify-center text-center" style="z-index: 1">
     <div class="mn-utxo-detail text-left pb-4">
       <div class="mn-utxo-detail__row">
-        {{ $t('transactions.address') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.address') }) }}
         <span class="mn-utxo-detail__mono ml-1">{{ utxo.owner }}</span>
         <CopyButton x-small :value="utxo.owner" class="ml-1 flex-shrink-0" />
       </div>
 
       <div class="mn-utxo-detail__row mt-2">
-        {{ $t('transactions.amount') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.amount') }) }}
         <span class="mn-utxo-detail__amount ml-1">
           {{ utxo.amountFormatted }}
           <v-tooltip location="top" v-if="utxo.isUnscaledAmount"  content-class="custom-tooltip">
@@ -26,18 +26,18 @@
       </div>
 
       <div class="mn-utxo-detail__row mt-2">
-        {{ $t('midnight.intentHash') }}:
+        {{ $t('common.labelColon', { label: $t('midnight.intentHash') }) }}
         <span class="mn-utxo-detail__mono ml-1">{{ shortHash(utxo.intentHash) }}</span>
         <CopyButton x-small :value="utxo.intentHash" class="ml-1" />
       </div>
 
       <div class="mn-utxo-detail__row mt-1">
-        {{ $t('transactions.outputIndex') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.outputIndex') }) }}
         <span class="mn-utxo-detail__value ml-1">{{ utxo.outputIndex }}</span>
       </div>
 
       <div v-if="utxo.ctime" class="mn-utxo-detail__row mt-1">
-        {{ $t('common.time') }}:
+        {{ $t('common.labelColon', { label: $t('common.time') }) }}
         <span class="mn-utxo-detail__value ml-1">{{ formatTime(utxo.ctime) }}</span>
       </div>
 

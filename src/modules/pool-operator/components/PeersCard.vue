@@ -65,7 +65,7 @@
 
       <!-- Sort controls -->
       <div class="sort-row">
-        <span class="sort-label">{{ $t('common.sortBy') }}:</span>
+        <span class="sort-label">{{ $t('common.labelColon', { label: $t('common.sortBy') }) }}</span>
         <span v-for="opt in sortOptions" :key="opt.key" class="sort-opt" :class="{ 'sort-active': sortBy === opt.key }" @click="toggleSort(opt.key)">
           {{ opt.label }}
           <v-icon v-if="sortBy === opt.key" size="x-small" :style="{ transform: sortAsc ? '' : 'rotate(180deg)' }">mdi-arrow-up</v-icon>

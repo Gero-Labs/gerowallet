@@ -123,7 +123,7 @@
             <span class="hs-value">{{ formatAda(registeredParams?.pledge) }}</span>
             <span class="hs-label">{{ $t('poolOperator.pledge') }}</span>
             <span v-if="poolInfo?.live_pledge != null" class="hs-sub" :class="pledgeMet ? 'hs-ok' : 'hs-err'">
-              {{ $t('poolOperator.live') }}: {{ formatAda(poolInfo.live_pledge) }}
+              {{ $t('common.labelValue', { label: $t('poolOperator.live'), value: formatAda(poolInfo.live_pledge) }) }}
             </span>
           </div>
           <div class="hs-divider" />
@@ -221,7 +221,7 @@
               <span class="kes-row-text">
                 KES {{ bpNode.data.kesPeriod }}
               </span>
-              <span class="kes-badge" :class="kesTextClass">{{ bpNode.data.kesRemaining }} {{ $t('poolOperator.periodsRemaining') }}</span>
+              <span class="kes-badge" :class="kesTextClass">{{ $t('poolOperator.periodsRemainingCount', { count: bpNode.data.kesRemaining }, bpNode.data.kesRemaining) }}</span>
               <span class="kes-days">{{ kesDaysLeft }}</span>
             </div>
             <v-btn
@@ -584,7 +584,7 @@ const statusClass = computed(() => {
 });
 
 const statusText = computed(() => {
-  if (isRetiring.value) return `${t('poolOperator.retiring')} ${t('poolOperator.epoch')} ${retirementEpoch.value}`;
+  if (isRetiring.value) return t('poolOperator.retiringInEpoch', { epoch: retirementEpoch.value });
   if (isRegistered.value) return t('poolOperator.registered');
   return t('poolOperator.notRegistered');
 });

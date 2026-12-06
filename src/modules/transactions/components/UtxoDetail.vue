@@ -3,7 +3,7 @@
     <div class="utxo-info text-left pb-4">
       <!-- UTxO Reference -->
       <div style="display: flex; align-items: center">
-        {{ $t('transactions.transactionId') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.transactionId') }) }}
         <a
           class="ml-1"
           style="color: #00c7f3; align-items: center"
@@ -14,12 +14,12 @@
       </div>
 
       <div>
-        {{ $t('transactions.outputIndex') }}: <span class="value-text">{{ utxo.outputIndex }}</span>
+        {{ $t('common.labelColon', { label: $t('transactions.outputIndex') }) }} <span class="value-text">{{ utxo.outputIndex }}</span>
       </div>
 
       <!-- Address -->
       <div class="mt-2" style="display: flex; align-items: center">
-        {{ $t('transactions.address') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.address') }) }}
         <span class="ml-1 value-text" style="font-family: monospace; font-size: 11px; word-break: break-all">
           {{ utxo.address }}
         </span>
@@ -29,7 +29,7 @@
 
       <!-- ADA Amount -->
       <div class="mt-2">
-        {{ $t('transactions.amount') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.amount') }) }}
         <span style="color: #00c7f3; font-size: 14px">
           {{ formatAda(utxo.lovelace) }} ADA
         </span>
@@ -76,12 +76,12 @@
       <div v-if="utxo.datumHash || utxo.datum" class="mt-3">
         <div style="font-weight: 500; margin-bottom: 4px">{{ $t('transactions.datum') }}</div>
         <div v-if="utxo.datumHash" style="font-size: 11px">
-          <span style="opacity: 0.6">{{ $t('transactions.datumHash') }}:</span>
+          <span style="opacity: 0.6">{{ $t('common.labelColon', { label: $t('transactions.datumHash') }) }}</span>
           <span class="ml-1" style="font-family: monospace; word-break: break-all">{{ utxo.datumHash }}</span>
           <CopyButton x-small :value="utxo.datumHash" class="ml-1" />
         </div>
         <div v-if="utxo.datum" style="font-size: 11px" class="mt-1">
-          <span style="opacity: 0.6">{{ $t('transactions.inlineDatum') }}:</span>
+          <span style="opacity: 0.6">{{ $t('common.labelColon', { label: $t('transactions.inlineDatum') }) }}</span>
           <div style="font-family: monospace; word-break: break-all; max-height: 120px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 4px; padding: 4px 6px; margin-top: 2px; font-size: 10px">
             {{ JSON.stringify(utxo.datum, null, 2) }}
           </div>

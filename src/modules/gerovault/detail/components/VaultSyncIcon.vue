@@ -67,7 +67,7 @@ const sync = computed(() => vaultSyncState({
 /** "Your sync: Fresh, read 40s ago". */
 const label = computed(() => {
   const ago = sync.value.agoSeconds !== undefined ? t('gerovault.detail.sync.ago', { time: secondsText(sync.value.agoSeconds, t) }) : t('gerovault.detail.sync.never');
-  return `${t('gerovault.detail.sync.title')}: ${t(`gerovault.detail.sync.${sync.value.state}`)}, ${ago}`;
+  return t('gerovault.detail.sync.summary', { state: t(`gerovault.detail.sync.${sync.value.state}`), read: ago });
 });
 </script>
 

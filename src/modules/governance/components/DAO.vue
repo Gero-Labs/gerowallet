@@ -43,7 +43,7 @@
                               </span>
                             </div>
                             <div v-if="vpc.timeBonusMultiplier > 1" style="font-size: 11px; opacity: 0.7; margin-top: 2px">
-                              {{ $t('governance.timeBonus') }}: {{ vpc.timeBonusMultiplier }}x {{ $t('governance.after') }} {{ vpc.timeBonusEpochs }} {{ $t('governance.epochs') }}
+                              {{ $t('governance.timeBonusAfterEpochs', { multiplier: vpc.timeBonusMultiplier, epochs: vpc.timeBonusEpochs }) }}
                             </div>
                           </div>
                         </div>
@@ -416,7 +416,7 @@ const workflowInfo = computed(() => {
   }
   if ('minimumStake' in wf && wf.minimumStake) {
     items.push({
-      label: `${String(t('governance.minimumStake'))}: ${Number(wf.minimumStake).toLocaleString()} $GERO`,
+      label: t('common.labelValue', { label: t('governance.minimumStake'), value: `${Number(wf.minimumStake).toLocaleString()} $GERO` }),
       icon: 'mdi-currency-usd',
       color: 'primary',
     });
@@ -487,7 +487,7 @@ const requirements = computed(() => {
     const min = Number(wf.minimumStake);
     const userPower = userVotingPower.value ?? 0;
     reqs.push({
-      text: `${String(t('governance.minimumVotingPower'))}: ${min.toLocaleString()} (${String(t('governance.yours'))}: ${userPower.toLocaleString()})`,
+      text: t('governance.minimumVotingPowerYours', { min: min.toLocaleString(), yours: userPower.toLocaleString() }),
       met: userPower >= min,
     });
   }
@@ -568,7 +568,7 @@ const chartOptions = computed((): Highcharts.Options => {
       borderColor: 'rgba(0, 199, 243, 0.3)',
       borderRadius: 8,
       style: { color: 'white', fontSize: '11px' },
-      formatter() { return `<b>${this.x}</b><br/>${String(t('governance.members'))}: <b>${this.y}</b>`; },
+      formatter() { return `<b>${this.x}</b><br/>${t('common.labelColon', { label: t('governance.members') })} <b>${this.y}</b>`; },
     },
     series: [{ type: 'area', name: String(t('governance.members')), data }],
     credits: { enabled: false },

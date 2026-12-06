@@ -380,7 +380,7 @@ watch(ready, current => {
 }, { immediate: true });
 watch(isDRep, registered => { if (registered) void readActions(); });
 /** What "Make the vault a DRep" holds, while it is folded: the deposit and the vault's DRep id. */
-const makeSummary = computed(() => `${t('governance.drepDepositTitle')}: ${drepDepositText.value} ADA · ${drepId.value ? shortId(drepId.value) : t('gerovault.gov.make.idWaiting')}`);
+const makeSummary = computed(() => `${t('common.labelValue', { label: t('governance.drepDepositTitle'), value: `${drepDepositText.value} ADA` })} · ${drepId.value ? shortId(drepId.value) : t('gerovault.gov.make.idWaiting')}`);
 
 /** A key was shared or added: the vault may have its DRep script now. */
 async function onKeysChanged(): Promise<void> {

@@ -2,7 +2,7 @@
   <v-card variant="outlined" class="pa-4 d-flex flex-column justify-space-between fill-height transparent" :disabled="disabled">
     <v-card-title class="justify-center text-center py-0" style="font-size: 20px; font-weight: bold; color: white; word-break: break-word">{{ title }}</v-card-title>
     <v-card-title class="justify-center py-0" style="font-size: 16px;" v-if="showWebsite">
-      <span style="color: #ccc">{{ $t('navigation.websiteLabel') }}:&nbsp;</span>
+      <span style="color: #ccc">{{ $t('common.labelColon', { label: $t('navigation.websiteLabel') }) }}&nbsp;</span>
       <div v-if="domain" style="display: contents;">
         <v-avatar size="16">
           <img :src="favicon" :alt="t('common.dappWebsiteFavicon')" @error="faviconFailed = true" />

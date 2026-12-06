@@ -132,7 +132,7 @@
             <v-card class="spo-dialog">
               <v-card-title class="spo-dialog-title">
                 <v-icon color="info" class="mr-2">mdi-lan</v-icon>
-                {{ $t('poolOperator.networkPeers') }}: {{ peersNode?.name }}
+                {{ $t('common.labelValue', { label: $t('poolOperator.networkPeers'), value: peersNode?.name ?? '' }) }}
                 <v-spacer />
                 <v-btn icon variant="text" size="small" @click="showPeersDialog = false"><v-icon size="small">mdi-close</v-icon></v-btn>
               </v-card-title>
@@ -303,7 +303,7 @@ const statusClass = computed(() => {
 });
 
 const statusText = computed(() => {
-  if (isRetiring.value) return `${t('poolOperator.retiring')} ${t('poolOperator.epoch')} ${retirementEpoch.value}`;
+  if (isRetiring.value) return t('poolOperator.retiringInEpoch', { epoch: retirementEpoch.value });
   if (isRegistered.value) return t('poolOperator.registered');
   return t('poolOperator.notRegistered');
 });

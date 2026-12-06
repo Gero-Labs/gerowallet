@@ -11,7 +11,7 @@
         <span class="pp-val">{{ formatAda(pledge) }}</span>
         <span class="pp-lbl">{{ $t('poolOperator.pledge') }}</span>
         <span v-if="livePledge != null" class="pp-sub" :class="pledgeMet ? 'pp-ok' : 'pp-err'">
-          {{ $t('poolOperator.live') }}: {{ formatAda(livePledge) }}
+          {{ $t('common.labelValue', { label: $t('poolOperator.live'), value: formatAda(livePledge) }) }}
         </span>
       </div>
       <div class="pp-item">

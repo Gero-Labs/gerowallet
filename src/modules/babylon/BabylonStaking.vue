@@ -257,7 +257,7 @@
                   <template #activator="{ props: activatorProps }">
                     <v-icon v-bind="activatorProps" size="14" class="bab-fp__verified">mdi-check-decagram</v-icon>
                   </template>
-                  {{ $t('babylon.identityVerified') }}: {{ provider.description.identity }}
+                  {{ $t('babylon.identityValue', { identity: provider.description.identity }) }}
                 </v-tooltip>
               </span>
               <span class="t-caption g-mono bab-fp__pk">{{ provider.btc_pk.slice(0, 12) }}…{{ provider.btc_pk.slice(-8) }}</span>

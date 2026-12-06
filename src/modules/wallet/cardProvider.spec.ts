@@ -73,10 +73,11 @@ describe('provider copy, legal facts and promotion date', () => {
   });
 
   it('runs the zero-fees promotion until May 1st, 2027 in every locale', () => {
-    const promo = /'card\.(enjoyZeroFeesUntil|startingMayFirst)': '([^']*)'/g;
+    // `geroHoldersIncentives` is the sentence the pages show; `startingMayFirst` is its superseded first half.
+    const promo = /'card\.(enjoyZeroFeesUntil|startingMayFirst|geroHoldersIncentives)': '([^']*)'/g;
     for (const text of locales) {
       const values = [...text.matchAll(promo)].map(m => m[2]);
-      expect(values).toHaveLength(2);
+      expect(values).toHaveLength(3);
       for (const value of values) expect(value).toMatch(/2027/);
     }
   });

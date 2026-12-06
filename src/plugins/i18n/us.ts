@@ -38,6 +38,7 @@ export default {
   "help.updatesPage.staleOne": "{source} is showing its last available snapshot, checked {date}.",
   "help.updatesPage.unavailableOne": "{source} is unavailable right now.",
   "help.updatesPage.staleSome": "Some sources are showing their last available snapshot.",
+  // deprecated: superseded by help.updatesPage.staleOneOthersFresh and help.updatesPage.unavailableOneOthersFresh (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "help.updatesPage.othersFresh": "The other source is up to date. | The other {count} sources are up to date.",
   "help.dateUnknown": "Date unknown",
   "help.postDate": "Published on X",
@@ -420,6 +421,7 @@ export default {
   'card.monthlyFee': 'Monthly Fee',
   'card.nameWithAsterisk': 'Name *',
   'card.needHelpContactSupport': 'Need help? To replace your card, contact Zione support:',
+  // deprecated: superseded by card.newToProvider (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.newToKaiserex': 'New to',
   'card.next': 'Next',
   'card.noMonthlyFee': 'No Monthly Fee',
@@ -488,6 +490,7 @@ export default {
   'card.spendCryptoAnywhere': 'Spend your crypto anywhere with your Gero Card.',
   'card.standardFees': 'Standard Fees (After Promotional Period)',
   'card.startKYCProcess': 'Start KYC Process',
+  // deprecated: superseded by card.geroHoldersIncentives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.startingMayFirst': 'Starting May 1st, 2027',
   'card.stateProvinceWithAsterisk': 'State / Province *',
   'card.step1CreateKaiserex': 'Step 1: Create your Zione account (our card program partner)',
@@ -528,6 +531,7 @@ export default {
   'card.viewCardDetails': 'View Card Details',
   'card.viewCardDetailsSubtitle': 'View the details of your card. This action cannot be undone.',
   'card.viewCardDetailsTab': 'View Card Details',
+  // deprecated: superseded by card.geroHoldersIncentives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.willEnjoyTokenIncentives': 'will enjoy token incentives in the form of fee waivers',
   'card.writeDeliveryDetails': 'Write your delivery details, we will ship the card in 10-20 days.',
   'card.yourAdaBalance': 'Your ADA Balance:',
@@ -1020,6 +1024,7 @@ export default {
   'common.ok': 'OK',
   'common.onceSignedIrreversible': 'Once signed, this action is irreversible.',
   'common.oneOrMoreNumbersRequired': 'One or more numbers are required',
+  // deprecated: superseded by receive.specifyAmountOptional (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'common.optional': 'Optional',
   'common.or': 'or',
   'common.other': 'Other',
@@ -2068,6 +2073,7 @@ export default {
   'governance.limitOneVote': 'Limit to one vote per member',
   'governance.submitProposal': 'Submit Proposal',
   'governance.proposalCreated': 'Proposal created successfully!',
+  // deprecated: superseded by governance.minimumVotingPowerYours (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.minimumVotingPower': 'Minimum voting power required',
   'governance.yours': 'yours',
   'governance.mustHaveStakeAddress': 'Must have a registered stake address',
@@ -2099,8 +2105,11 @@ export default {
   'governance.yourStakeAddress': 'Your Stake Address',
   'governance.confirmJoin': 'Confirm & Join',
   'governance.treasuryAddresses': 'Treasury Addresses',
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.timeBonus': 'Time bonus',
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.after': 'after',
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.epochs': 'epochs',
   'governance.autoApproved': 'Membership is automatically approved',
   'governance.requiresApproval': 'Membership requires admin approval',
@@ -2212,8 +2221,10 @@ export default {
   'navigation.backToSafety': 'Back to Safety',
   'navigation.becomeDRep': 'Become a DRep',
   'navigation.betaVersion': 'This is a **Beta Version**. For the Official Release visit',
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.betaVersionNoticePrefix': 'This is a',
   'navigation.betaVersionNoticeBold': 'Beta Version',
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.betaVersionNoticeSuffix': '. For the Official Release visit',
   'navigation.blog': 'Blog',
   'navigation.buyOrSellDescription': 'Buy or sell ADA with credit card or bank transfer',
@@ -2262,11 +2273,13 @@ export default {
   'navigation.governanceMe': 'My governance',
   'navigation.governmentIdOnly': 'Government-issued ID only',
   'navigation.hdPath': 'HD Path',
+  // deprecated: superseded by navigation.improveCardanoShieldWebsite and navigation.improveCardanoShieldTransaction (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.improveCardanoShield': 'Improve Cardano Shield by letting us know if a {type} is fraudulent or trustworthy.',
   'navigation.improvedPerformanceAndUX': 'Improved Performance and UX',
   'navigation.improvedPerformanceDesc1': 'We\'ve supercharged both backend and frontend performance, making Gero Dashboard faster, smoother, and ready for the future.',
   'navigation.improvedPerformanceDesc2': 'This upgrade lays the foundation for upcoming features like the Gero Crypto Card, Enterprise Multisig Wallet, and the Bitcoin DeFi Portal.',
   'navigation.improvedUx': 'Improved UX',
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.inChromeStore': 'in Chrome Store.',
   'navigation.interactingWithHardware': ' interacting with your hardware wallet ',
   // deprecated: superseded by errors.wrongPassword (kept as a tombstone; deleting i18n keys is riskier than leaving them)
@@ -3441,6 +3454,7 @@ export default {
   'gerovault.notes.pending': 'sending',
   'gerovault.proposals.send.action': 'Send to co-owners',
   'gerovault.detail.balance.nativeAssets': '+{count} native assets',
+  // deprecated: superseded by gerovault.detail.sync.summary (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.sync.title': 'Your sync',
   'gerovault.detail.sync.fresh': 'Fresh',
   'gerovault.detail.sync.stale': 'Stale',
@@ -5823,6 +5837,7 @@ export default {
   'wallet.stayTuned': 'Stay tuned for updates.',
   'welcome.adLabs': 'A.D. Labs',
   'welcome.adjustDistance': 'Adjust the distance and, if needed, tap on the Keystone QR code to enhance scanning',
+  // deprecated: superseded by welcome.agreeToTermsLink (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'welcome.agreeToTerms': 'I have read and agree to the',
   'welcome.approveOnKeystone': 'Approve on the Keystone, then select Continue to scan its QR code with Gero.',
   'welcome.reviewFirmware': 'Firmware',
@@ -5846,6 +5861,7 @@ export default {
   'welcome.glass': 'Glass',
   'welcome.hardwareWalletDescription': 'Hardware wallets, a type of cold wallet, provide one of the most secure ways to keep cryptocurrencies. They work by storing your private keys in an external, physical device (usually a USB or Bluetooth device)',
   'welcome.hardwareWalletType': 'What Type of Hardware Wallet Would You Like to Connect With?',
+  // deprecated: superseded by welcome.agreeToTermsLink (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'welcome.iHaveReadTerms': 'I have read and agree to the',
   'welcome.installBitcoinApp': 'Install the Bitcoin app on your {walletType} if you haven\'t already.',
   'welcome.installCardanoApp': 'Install the Cardano app on your {walletType} if you haven\'t already.',
@@ -6073,6 +6089,7 @@ export default {
   'security.lockSettingsDescription': 'Configure wallet security preferences',
   'security.unlockMethod': 'Wallet Unlock Method',
   'security.twoFactorAuth': 'Two-Factor Authentication',
+  // deprecated: superseded by security.lockSummary (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'security.autoLock': 'Auto-Lock',
 
   // Security - Unlock Methods
@@ -6760,7 +6777,9 @@ export default {
   'receive.addressType': 'Address Type',
   'receive.yourAddress': 'Your Address',
   'receive.amountIncluded': 'Amount Included',
+  // deprecated: superseded by receive.specifyAmountOptional (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'receive.specifyAmount': 'Specify Amount',
+  // deprecated: superseded by receive.amountBtc (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'receive.amount': 'Amount',
   'receive.addLabel': 'Add Label',
   'receive.label': 'Label',
@@ -6917,6 +6936,7 @@ export default {
   'bitcoin.signedPsbt': 'Signed PSBT',
   'bitcoin.hardwareMessageSigningNotSupported': 'Message signing is not yet supported for hardware wallets.',
   'bitcoin.walletTypeUnsupportedInPanel': 'This wallet type is not yet supported for signing here.',
+  // deprecated: superseded by bitcoin.psbtReview.walletReceives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'bitcoin.psbtReview.entersWallet': 'Your wallet receives',
   'bitcoin.psbtReview.youSign': 'Inputs you sign',
   'bitcoin.psbtReview.othersSign': 'Inputs from others: {count}',
@@ -7090,6 +7110,7 @@ export default {
   // Provider detail panel
   'babylon.stakeWith': 'Stake with {name}',
   'babylon.noDescription': 'No description provided',
+  // deprecated: superseded by babylon.identityValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.identityVerified': 'Identity',
   'babylon.totalTvl': 'Total TVL',
   'babylon.activeStakers': 'Active',
@@ -7191,6 +7212,7 @@ export default {
   'lightning.amount': 'Amount',
   'lightning.network': 'Network',
   'lightning.expiry': 'Expires in',
+  // deprecated: superseded by lightning.expiryMinutes (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'lightning.minutes': 'min',
   'lightning.payViaBoltz': 'Pay via Boltz',
   'lightning.paymentRequest': 'Payment Request (BOLT11)',
@@ -7444,6 +7466,7 @@ export default {
   'poolOperator.kesWarningTitle': 'KES Expiring - {remaining} periods left',
   'poolOperator.kesWarningSubtitle': 'Rotate your KES keys to keep producing blocks.',
   'poolOperator.deposit': 'Deposit',
+  // deprecated: superseded by poolOperator.retiringInEpoch (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'poolOperator.retiring': 'Retiring',
   'poolOperator.epoch': 'Epoch',
   'poolOperator.live': 'Live',
@@ -9085,4 +9108,32 @@ export default {
   'midnight.swap.error.private.contract': 'This offer calls a contract, so Gero won\'t take it.',
   'midnight.swap.error.private.dust': 'This offer moves DUST, so Gero won\'t take it.',
   'midnight.swap.error.private.expiry': 'This offer expires too soon or too far ahead to take.',
+  // One message per sentence, where a template or script used to join fragments or append punctuation:
+  // each language orders the sentence and picks its punctuation itself. {slots} of <i18n-t> messages are filled with markup.
+  'common.labelColon': '{label}:',
+  'common.labelValue': '{label}: {value}',
+  'governance.timeBonusAfterEpochs': 'Time bonus: {multiplier}x after {epochs} epochs',
+  'governance.minimumVotingPowerYours': 'Minimum voting power required: {min} (yours: {yours})',
+  'card.newToProvider': 'New to {provider}?',
+  'card.geroHoldersIncentives': 'Starting May 1st, 2027 {holders} will enjoy token incentives in the form of fee waivers',
+  'navigation.betaVersionNotice': 'This is a {beta}. For the Official Release visit {link} in Chrome Store.',
+  'navigation.improveCardanoShieldWebsite': 'Improve Cardano Shield by letting us know if a website is fraudulent or trustworthy.',
+  'navigation.improveCardanoShieldTransaction': 'Improve Cardano Shield by letting us know if a transaction ID is fraudulent or trustworthy.',
+  'security.lockSummary': 'Wallet Unlock Method: {method} • Auto-Lock: {autoLock}',
+  'security.lockSummaryWithPassKey': 'Wallet Unlock Method: {method} • Auto-Lock: {autoLock} • PassKey: {passKey}',
+  'midnight.sponsor.feePaidByName': 'Fee paid by: {name}',
+  'babylon.identityValue': 'Identity: {identity}',
+  'bitcoin.psbtReview.walletReceives': 'Your wallet receives: {amount} {ticker}',
+  'bitcoin.networkFeeSats': 'Network Fee {value} sats',
+  'gerovault.detail.sync.summary': 'Your sync: {state}, {read}',
+  'gerovault.payout.rowProblem': '{row} {problem}',
+  'welcome.agreeToTermsLink': 'I have read and agree to the {terms}.',
+  'help.updatesPage.staleOneOthersFresh': '{source} is showing its last available snapshot, checked {date}. The other source is up to date. | {source} is showing its last available snapshot, checked {date}. The other {count} sources are up to date.',
+  'help.updatesPage.unavailableOneOthersFresh': '{source} is unavailable right now. The other source is up to date. | {source} is unavailable right now. The other {count} sources are up to date.',
+  'lightning.expiryMinutes': '{minutes} min',
+  'poolOperator.periodsRemainingCount': '{count} period remaining | {count} periods remaining',
+  'poolOperator.retiringInEpoch': 'Retiring Epoch {epoch}',
+  'receive.specifyAmountOptional': 'Specify Amount (Optional)',
+  'receive.amountBtc': 'Amount (BTC)',
+  'errors.buildTransactionFailedReason': 'Failed to build transaction: {reason}',
 }

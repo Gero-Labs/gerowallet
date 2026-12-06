@@ -345,9 +345,9 @@
           </span>
         </template>
         <div v-if="!hideBalances">
-          <div>{{ $t('market.totalPnl') }}: {{ formatPnl(item.totalPnl, 4) }} {{ nativeSymbol }}</div>
-          <div>{{ $t('market.unrealizedPnl') }}: {{ item.unrealizedPnl != null ? formatPnl(item.unrealizedPnl, 4) + ' ' + nativeSymbol : '—' }}</div>
-          <div>{{ $t('market.realizedPnl') }}: {{ item.realizedPnl != null ? formatPnl(item.realizedPnl, 4) + ' ' + nativeSymbol : '—' }}</div>
+          <div>{{ $t('common.labelValue', { label: $t('market.totalPnl'), value: formatPnl(item.totalPnl, 4) + ' ' + nativeSymbol }) }}</div>
+          <div>{{ $t('common.labelValue', { label: $t('market.unrealizedPnl'), value: item.unrealizedPnl != null ? formatPnl(item.unrealizedPnl, 4) + ' ' + nativeSymbol : '—' }) }}</div>
+          <div>{{ $t('common.labelValue', { label: $t('market.realizedPnl'), value: item.realizedPnl != null ? formatPnl(item.realizedPnl, 4) + ' ' + nativeSymbol : '—' }) }}</div>
         </div>
         <div v-else>••••••</div>
       </v-tooltip>

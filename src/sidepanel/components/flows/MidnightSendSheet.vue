@@ -11,7 +11,7 @@
         <div class="text-h6 white--text mt-3">{{ $t('miniGero.txSubmitted') }}</div>
         <div v-if="sponsorWallet" class="success-sponsor">
           <span class="success-sponsor__av">{{ sponsorInitials }}</span>
-          {{ $t('midnight.sponsor.feePaidByLabel') }}: {{ sponsorWallet.name }}
+          {{ $t('midnight.sponsor.feePaidByName', { name: sponsorWallet.name }) }}
         </div>
         <div class="text-caption grey--text mt-1 text-center">{{ $t('miniGero.txSubmittedDesc') }}</div>
         <button v-if="txId" type="button" class="tx-id-box mt-4" @click="copyTxId">
@@ -131,7 +131,7 @@
                     <span class="white--text text-body-2 font-weight-bold">{{ selectedTicker }}</span>
                   </template>
                   <v-spacer />
-                  <span class="grey--text text-caption">{{ $t('miniGero.available') }}: {{ formattedAvailable }}</span>
+                  <span class="grey--text text-caption">{{ $t('common.labelValue', { label: $t('miniGero.available'), value: formattedAvailable }) }}</span>
                 </div>
                 <div v-if="rawUnits" class="grey--text text-caption mb-2">
                   {{ $t('midnight.send.rawUnitsNote') }}
@@ -382,7 +382,7 @@
               <div v-if="submitting" class="mini-tl mt-3">
                 <div v-if="sponsorWallet" class="mini-tl__who">
                   <span class="success-sponsor__av">{{ sponsorInitials }}</span>
-                  {{ $t('midnight.sponsor.feePaidByLabel') }}: {{ sponsorWallet.name }}
+                  {{ $t('midnight.sponsor.feePaidByName', { name: sponsorWallet.name }) }}
                 </div>
                 <MidnightSendTimeline compact :nodes="timelineNodes" />
                 <!-- Gero Cloud stayed busy after the automatic resubmits: the transaction is

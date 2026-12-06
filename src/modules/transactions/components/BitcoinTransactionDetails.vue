@@ -156,7 +156,7 @@
           <div class="tx-flow">
             <span class="tx-flow__rule"></span>
             <v-icon size="x-small" class="tx-flow__icon">mdi-arrow-down</v-icon>
-            <span v-if="tx.fee !== undefined">{{ $t('signTx.networkFee') }} {{ $t('bitcoin.satsValue', { value: formatSats(tx.fee) }) }}</span>
+            <span v-if="tx.fee !== undefined">{{ $t('bitcoin.networkFeeSats', { value: formatSats(tx.fee) }) }}</span>
             <span class="tx-flow__rule"></span>
           </div>
 

@@ -140,7 +140,7 @@
                   </v-avatar>
                   <span class="white--text text-body-1 font-weight-bold">ADA</span>
                   <v-spacer />
-                  <span class="grey--text text-caption">{{ $t('miniGero.available') }}: {{ formatBalance(adaBalance) }}</span>
+                  <span class="grey--text text-caption">{{ $t('common.labelValue', { label: $t('miniGero.available'), value: formatBalance(adaBalance) }) }}</span>
                 </div>
                 <div class="amount-row">
                   <v-text-field
