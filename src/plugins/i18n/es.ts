@@ -3880,6 +3880,7 @@ export default {
   'gerovault.create.unavailable.network': 'Multisig no está disponible en esta red. Funciona en Preprod y se abre en mainnet por etapas.',
   'gerovault.create.unavailable.staged': 'Multisig se abre en mainnet por etapas. Aún no está abierto para esta billetera.',
   'gerovault.create.unavailable.wallet': 'Esta billetera aún no puede tener claves de bóveda. Usa la primera cuenta de una billetera con frase de recuperación, PassKey o Google.',
+  'gerovault.create.unavailable.device': 'Las bóvedas aún no están disponibles para esta billetera de hardware. Por ahora, usa la primera cuenta de una billetera con frase de recuperación, PassKey o Google.',
   'gerovault.create.unavailable.walletChanged': 'Cambiaste de billetera. Vuelve a empezar desde Multisig para crear una bóveda con esta.',
   'gerovault.create.labelRule': 'Usa hasta 64 bytes de texto visible, sin caracteres de control ni invisibles.',
   'gerovault.create.template.title': 'Plantilla de la bóveda',
