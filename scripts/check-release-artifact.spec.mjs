@@ -54,7 +54,7 @@ describe('release artifact gate', () => {
     ].map(name => 'runtime/' + name).concat([
       'manifest.json', 'manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
       'reclaim-deployment.json', 'ownership.pk.idx.json', 'ownership.vk',
-    ].map(name => 'assets/' + name));
+    ].map(name => 'assets/' + name), ['LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt']);
     const nativeFiles = ['runtime/native-verify.wasm', 'runtime/nativeVerifyWorker.js'];
     const packageFiles = files => files.forEach(file => write('ownership/' + file, 'fixture'));
     const inspect = env => inspectReleaseArtifact(directory, { ...options, env }).problems;

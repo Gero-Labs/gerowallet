@@ -6,6 +6,20 @@ wallet starts with the feature off. Users can turn it on under **Settings →
 Security** after setup. Wallet creation, recovery phrase backup and restore
 never require a proof or a download.
 
+## Where the proof comes from
+
+GeroWallet uses the destination-v3 circuit and browser runtime from
+[Midgard Labs' proof-tool release](https://github.com/Anastasia-Labs/proof-tool/tree/b73a225fa0e1f717182709be02c7573edd87bcfa).
+The [upstream credits](https://github.com/Anastasia-Labs/proof-tool/blob/b73a225fa0e1f717182709be02c7573edd87bcfa/docs/README.md#credit)
+recognize Charles Hoskinson and the contributors to
+[proof-zk-recovery](https://github.com/CharlesHoskinson/proof-zk-recovery)
+for the earlier proof and Cardano recovery work. GeroWallet uses a fresh
+local challenge so the check cannot authorize a recovery payment.
+
+Keep the original license and notice files with the pinned release.
+When updating the proof engine, update the source revision and release in
+`src/chains/cardano/ownership/THIRD-PARTY-NOTICES.txt` as well.
+
 ## Choose a build
 
 Set the same environment variables for the build and the release artifact
@@ -51,8 +65,11 @@ and embedding policies for all features.
    Include the matching GPU library for NVIDIA. Run
    `node scripts/ownership-prf-smoke.mjs --full --method=native --headed`.
    Confirm Chrome requests permission only on **Pair** and the checks start
-   only after fresh consent and authentication. This test uses a temporary
-   browser profile and refuses to replace an existing host registration.
+   only after fresh consent and authentication. If Chrome grants permission
+   without exposing native messaging to the open wallet, the wallet clears
+   the code and asks you to restart the browser and pair again. Record this
+   as an incomplete first-run test. Browser proving remains available.
+   The test uses a temporary profile and preserves existing host registrations.
    The headless `--pregrant-test-only` fixture can test the proof engine in
    isolation. It cannot validate the permission prompt.
 4. Test a low-powered device before broad rollout. Record the processor,

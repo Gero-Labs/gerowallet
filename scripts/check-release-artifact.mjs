@@ -16,6 +16,7 @@ export function extensionIdForKey(key) {
 // The release checker also runs on extracted ZIPs, without a source checkout.
 // Check the actual files the browser loads, independently of the Vite plugin.
 const ownershipFiles = [
+  'LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt',
   'runtime/guard.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js',
   'runtime/proof-destination.wasm', 'runtime/msm-worker.js', 'runtime/msmworker.wasm',
   'assets/manifest.json', 'assets/manifest.sig', 'assets/chunk-manifest.json',

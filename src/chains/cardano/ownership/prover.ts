@@ -25,7 +25,10 @@ export interface OwnershipProofResult {
   circuitId: string;
 }
 
-// Anastasia-Labs/proof-tool, proof-assets-ownership-v3-mainnet-8471106-6eff.
+// The circuit and browser prover come from Midgard Labs' Anastasia-Labs/proof-tool.
+// Its README credits Charles Hoskinson and the proof-zk-recovery contributors
+// for the earlier design and implementation. See THIRD-PARTY-NOTICES.txt.
+// GeroWallet binds this check to a local challenge instead of a recovery address.
 // These are application pins. Never accept a URL, key, or deployment from the caller.
 const CIRCUIT = 'root-ownership-destination-v3/bls12-381/groth16';
 const VK = 'blake2b256:6eff516979c0563834254a14640ca9206d28bc53118f599d9bbbd5695ea040a2';

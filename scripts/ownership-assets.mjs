@@ -35,6 +35,11 @@ export function ownershipAssets(root) {
         this.emitFile({ type: 'asset', fileName: 'ownership/' + path, source });
       }
       if (hash.digest('hex') !== RELEASE) this.error('Unexpected ownership proof runtime or public parameters.');
+      // Keep GeroWallet's credits separate from Midgard Labs' pinned release and original NOTICE.
+      this.emitFile({
+        type: 'asset', fileName: 'ownership/THIRD-PARTY-NOTICES.txt',
+        source: readFileSync(join(root, 'src/chains/cardano/ownership/THIRD-PARTY-NOTICES.txt')),
+      });
       this.emitFile({
         type: 'asset', fileName: 'ownership/runtime/guard.js',
         source: readFileSync(join(root, 'src/chains/cardano/ownership/guard.js'), 'utf8'),
