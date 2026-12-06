@@ -20,6 +20,9 @@
           <dt class="t-label">{{ $t('gerovault.ledger.confirm.message') }}</dt>
           <dd class="g-mono t-body-sm ledger-prompt__digest" data-test="ledger-prompt-digest">{{ grouped(prompt.digest) }}</dd>
         </dl>
+        <p v-if="prompt.signer === 'drep' && (prompt.index ?? 0) > 0" class="t-caption ledger-prompt__muted" data-test="ledger-prompt-drep-path">
+          {{ $t('gerovault.ledger.sign.drepPath') }}
+        </p>
       </template>
       <template v-else-if="prompt?.step === 'sign' && prompt.sign">
         <p class="t-body-sm ledger-prompt__muted">{{ $t('gerovault.ledger.sign.body') }}</p>
@@ -52,7 +55,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import { LEDGER_ATTEST_KIND_KEYS } from './messages';
+import { LEDGER_ATTEST_KIND_KEYS, LEDGER_DREP_POSSESSION_KEY } from './messages';
 import { ledgerPrompt, type LedgerPrompt } from './ledgerPrompt';
 import DeviceTxPreview from './DeviceTxPreview.vue';
 
@@ -65,7 +68,8 @@ import DeviceTxPreview from './DeviceTxPreview.vue';
 const dismissed = ref<LedgerPrompt | null>(null);
 const prompt = computed(() => ledgerPrompt.current);
 const open = computed(() => prompt.value !== null && prompt.value !== dismissed.value);
-const kindKey = computed(() => LEDGER_ATTEST_KIND_KEYS[prompt.value?.kind ?? 'binding']);
+/** The DRep key's own signature (a DRep key announcement's possession proof) has its own line. */
+const kindKey = computed(() => (prompt.value?.signer === 'drep' ? LEDGER_DREP_POSSESSION_KEY : LEDGER_ATTEST_KIND_KEYS[prompt.value?.kind ?? 'binding']));
 const TITLE_KEYS: Readonly<Record<LedgerPrompt['step'], string>> = {
   export: 'gerovault.ledger.export.title',
   attest: 'gerovault.ledger.confirm.title',

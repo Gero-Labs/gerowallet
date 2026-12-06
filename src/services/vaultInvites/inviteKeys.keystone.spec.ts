@@ -123,6 +123,12 @@ describe('a Keystone wallet\'s vault key', () => {
     await swapped.exportOwnKeys(keystoneWallet() as never);
     const request = { type: 'attest' as const, reqId: 1, index: 0, kind: 'invite' as const, digest: subject.digest, network: 'preprod' as const };
     expect(await codeOf(swapped.attest(request))).toBe('KEYSTONE_WRONG_KEY');
+    // A DRep signer is a Ledger's: the page asks the Keystone nothing for it.
+    const asked: string[] = [];
+    const drepVault = createKeystoneVault({ ask: async prompt => { asked.push(prompt.step); return device.answer(prompt.request); } });
+    await drepVault.exportOwnKeys(keystoneWallet() as never);
+    expect(await codeOf(drepVault.attest({ ...request, kind: 'drepKey', signer: 'drep' }))).toBe('KEYSTONE_WRONG_KEY');
+    expect(asked).toEqual(['export']);
     // A page that relays another key's witness anyway: the worker refuses it for this participant.
     const twinPage = page(twin);
     await twinPage.vault.exportOwnKeys({ publicKey: twin.walletPublicKey, xfp: twin.xfp });
@@ -142,7 +148,8 @@ describe('a Keystone wallet\'s vault key', () => {
     let connected = true;
     const p = page(device);
     const material = await openVaultKey(11, await keystoneAuth(p), 1, deps(keystoneWallet(), attester(p, () => connected)));
-    expect(() => material.signWithDRepKey('00'.repeat(32))).toThrow();
+    // No DRep key signature from a Keystone (GV-109 is the Ledger's): refused before the page is asked.
+    expect(await codeOf(material.proveDRepKey({ kind: 'drepKey', digest: subject.digest, network: 'preprod' }))).toBe('not-supported');
     connected = false;
     expect(material.live?.()).toBe(false);
     expect(await codeOf(material.attest(subject))).toBe('locked');

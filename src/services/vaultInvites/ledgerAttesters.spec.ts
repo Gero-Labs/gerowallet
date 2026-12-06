@@ -74,6 +74,17 @@ describe('asking for a signature', () => {
     await expect(pending).resolves.toEqual(signed);
   });
 
+  it('names the DRep key as signer only when asked to', async () => {
+    const r = registry();
+    const page = fakePort();
+    r.accept(page.port);
+    const drepSubject = { ...subject, kind: 'drepKey' as const };
+    const pending = r.get(idOf(page.posted))!.attest(4, drepSubject, 'drep');
+    expect(page.posted[1]).toEqual({ type: 'attest', reqId: 1, index: 4, kind: 'drepKey', digest: subject.digest, network: subject.network, signer: 'drep' });
+    page.reply({ type: 'result', reqId: 1, ok: true, signed });
+    await expect(pending).resolves.toEqual(signed);
+  });
+
   it('passes the device\'s refusal on, and reads a malformed answer as a bad signature', async () => {
     const r = registry();
     const page = fakePort();

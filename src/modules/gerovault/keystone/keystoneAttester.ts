@@ -80,6 +80,8 @@ export function createKeystoneVault(deps: KeystoneAttesterDeps = defaultDeps) {
   async function attest(request: AttestRequest): Promise<KeystoneSignedTx> {
     // The worker asks only after this page sent the keys, so they are here unless the page reloaded.
     if (!exported) throw new KeystoneVaultError('KEYSTONE_UNREACHABLE');
+    // The vault payment key only: a DRep key announcement's own signature is a Ledger's (GV-109).
+    if (request.signer !== undefined) throw new KeystoneVaultError('KEYSTONE_WRONG_KEY');
     const { vkey, keyHash } = await paymentKeyAt(exported.keys.multisigAccountKey, request.index);
     const subject = { kind: request.kind, digest: request.digest, network: request.network };
     const txCbor = keystoneAttestationTx(keyHash, subject);

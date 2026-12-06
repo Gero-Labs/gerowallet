@@ -64,6 +64,22 @@ describe('the Ledger sheet for a vault transaction', () => {
     expect(byTest(w, 'ledger-prompt-more').exists()).toBe(true);
   });
 
+  it('names the two signatures of a DRep key announcement, and explains the unusual path above index 0', () => {
+    const digest = 'ab'.repeat(32);
+    ledgerPrompt.current = { step: 'attest', kind: 'drepKey', signer: 'payment', index: 2, path: "m/1854'/1815'/0'/0/2", digest };
+    let w = render();
+    expect(w.text()).toContain('gerovault.ledger.confirm.kind.drepKey');
+    expect(byTest(w, 'ledger-prompt-drep-path').exists()).toBe(false);
+    ledgerPrompt.current = { step: 'attest', kind: 'drepKey', signer: 'drep', index: 2, path: "m/1854'/1815'/0'/3/2", digest };
+    w = render();
+    expect(w.text()).toContain('gerovault.ledger.confirm.kind.drepPossession');
+    expect(byTest(w, 'ledger-prompt-path').text()).toBe("m/1854'/1815'/0'/3/2");
+    expect(byTest(w, 'ledger-prompt-drep-path').text()).toBe('gerovault.ledger.sign.drepPath');
+    // At index 0 the device shows no warning, so neither does the sheet.
+    ledgerPrompt.current = { step: 'attest', kind: 'drepKey', signer: 'drep', index: 0, path: "m/1854'/1815'/0'/3/0", digest };
+    expect(byTest(render(), 'ledger-prompt-drep-path').exists()).toBe(false);
+  });
+
   it('shows no empty sections for a plain payment', () => {
     ledgerPrompt.current = { step: 'sign', sign: { ...SIGN, certificates: [], withdrawals: [], votes: [], more: false } };
     const w = render();

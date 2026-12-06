@@ -10,7 +10,10 @@ export interface LedgerPrompt {
   /** `export`: the account public keys; `attest`: a digest to sign; `script`: a vault script's hash; `sign`: a vault transaction. */
   readonly step: 'export' | 'attest' | 'script' | 'sign';
   readonly kind?: AttestedDigest['kind'];
-  /** `m/1854'/1815'/0'/0/i`. */
+  /** For `attest`: the vault key that signs (the payment key, or the DRep key for an announcement's possession proof) and its index. */
+  readonly signer?: 'payment' | 'drep';
+  readonly index?: number;
+  /** `m/1854'/1815'/0'/0/i`, or `…/3/i` for the DRep key. */
   readonly path?: string;
   /** The 32-byte digest in hex, as the device shows it. */
   readonly digest?: string;

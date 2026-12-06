@@ -75,7 +75,7 @@ async function material(walletId: number, chooseOrIndex: number | VaultIndexChoo
     },
     // The DRep key (GV-93) is not used by invitations.
     drepKey: '00'.repeat(32),
-    signWithDRepKey: () => '00'.repeat(64),
+    proveDRepKey: async () => ({ v: 1, possession: '00'.repeat(64) }),
     wipe: () => { wiped = true; },
   };
 }

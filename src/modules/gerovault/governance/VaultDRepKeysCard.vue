@@ -41,12 +41,15 @@
           {{ $t('gerovault.drepKeys.sendRoom') }}
         </GButton>
       </template>
-      <!-- A Ledger holds the key on the device: an announcement signed there is its own issue, so no
-           password field is offered that could only fail. -->
-      <GNote v-else-if="onLedger" icon="mdi-usb-flash-drive-outline" role="status" data-test="drep-keys-ledger-later">
-        {{ $t('gerovault.drepKeys.ledgerLater') }}
-      </GNote>
-      <!-- The same for a Keystone (GV-108). -->
+      <!-- A Ledger holds the key on the device: it signs the announcement there (GV-109), twice, while
+           the vault screen's Ledger sheet shows what it asks. No password field. -->
+      <template v-else-if="onLedger">
+        <span class="t-caption" data-test="drep-keys-ledger-hint">{{ $t('gerovault.drepKeys.ledgerHint') }}</span>
+        <GButton tier="primary" :disabled="busy" :loading="busy" data-test="drep-keys-ledger-share" @click="shareFromLedger()">
+          {{ $t('gerovault.drepKeys.ledgerShare') }}
+        </GButton>
+      </template>
+      <!-- A Keystone shares no DRep key from the device yet (GV-108). -->
       <GNote v-else-if="onKeystone" icon="mdi-qrcode-scan" role="status" data-test="drep-keys-keystone-later">
         {{ $t('gerovault.drepKeys.keystoneLater') }}
       </GNote>
@@ -105,7 +108,8 @@ import type { VaultStore } from '@/modules/gerovault/contracts';
 import { errorText, ownLabelOf, participantName } from '@/modules/gerovault/spend/display';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
-import { requestDRepKeyAnnouncement, type SendToBackground } from './drepKeyClient';
+import { VaultSpendError } from '@/modules/gerovault/spend/errors';
+import { requestDRepKeyAnnouncement, type DRepKeyLedgerAuth, type SendToBackground } from './drepKeyClient';
 
 defineOptions({ name: 'VaultDRepKeysCard' });
 
@@ -116,9 +120,10 @@ const emit = defineEmits<{
 
 const props = defineProps<{
   vaultId: string;
-  /** A test passes its own store and background. */
+  /** A test passes its own store, background and Ledger. */
   store?: VaultStore;
   send?: SendToBackground;
+  ledgerAuth?: () => Promise<DRepKeyLedgerAuth>;
 }>();
 
 const { t } = useTranslation();
@@ -164,15 +169,47 @@ const STORE_ERRORS: Readonly<Record<string, string>> = {
   DREP_KEY_CONFLICT: 'gerovault.drepKeys.conflict',
 };
 
-async function share(): Promise<void> {
+/** The Ledger's account keys and this page's port to it, checked as this wallet's device. Throws `VaultSpendError`. */
+async function deviceAuth(): Promise<DRepKeyLedgerAuth> {
+  if (props.ledgerAuth) return props.ledgerAuth();
+  // The device code loads only when a Ledger is used.
+  const [{ ledgerKeyAuth }, { ledgerVaultFailure }] = await Promise.all([
+    import('@/modules/gerovault/ledger/ledgerAttester'),
+    import('@/modules/gerovault/ledger/ledgerVaultDevice'),
+  ]);
+  const logged = wallet?.value;
+  if (!logged) throw new VaultSpendError('UNSUPPORTED_WALLET', 'No wallet');
+  try {
+    return await ledgerKeyAuth(logged);
+  } catch (error) {
+    throw new VaultSpendError('LEDGER', 'The Ledger did not answer', ledgerVaultFailure(error).code);
+  }
+}
+
+function share(): Promise<void> {
+  return announce(async (id, vault) => {
+    await requestDRepKeyAnnouncement({ walletId: id, vaultId: vault, password: password.value }, props.send);
+    password.value = '';
+  });
+}
+
+function shareFromLedger(): Promise<void> {
+  return announce(async (id, vault) => {
+    // The device first: Chrome shows its USB picker only shortly after the click.
+    const ledger = await deviceAuth();
+    await requestDRepKeyAnnouncement({ walletId: id, vaultId: vault, ledger }, props.send);
+  });
+}
+
+/** Makes this owner's announcement (`make`), then reloads and sends it to the vault's room. */
+async function announce(make: (walletId: number, vaultId: string) => Promise<void>): Promise<void> {
   const current = ready.value;
   const id = walletId.value;
   if (!current || id === null || busy.value) return;
   busy.value = true;
   message.value = '';
   try {
-    await requestDRepKeyAnnouncement({ walletId: id, vaultId: current.context.vaultId, password: password.value }, props.send);
-    password.value = '';
+    await make(id, current.context.vaultId);
     await reload();
     emit('changed');
     // Also to the vault's room; without one (or when it cannot be reached) the text is still there to copy.
