@@ -133,7 +133,8 @@ import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
 import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
-import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
 import { keylessVaultStore } from '@/db/keylessVaultStore';
@@ -3117,6 +3118,15 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
   };
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
+
+// GeroVault on a Ledger (GV-106): the vault owner's device signs only through these three steps, for
+// the one transaction the worker checked and allowed (ledgerSignFlow.ts). The generic Ledger signer
+// keeps refusing every vault key (vaultSignGuard.ts).
+const ledgerVaultAllowances = createLedgerVaultAllowances();
+const ledgerVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: ledgerVaultAllowances });
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await ledgerVaultSignDeps())));
 
 // GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
 // key's attestation, from the same key material as invitations. Never log request.data.

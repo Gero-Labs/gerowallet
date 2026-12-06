@@ -462,7 +462,7 @@ export interface ProposalService {
   get(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
   propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; reference?: unknown; hints?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail>;
   /** `txId` is the transaction the user reviewed: it must be the one this device holds for the proposal. */
-  sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail>;
+  sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
   addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
   reject(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; reason?: unknown }): Promise<ProposalDetail>;
   cancel(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
@@ -509,6 +509,8 @@ export interface ProposalService {
    * read (the row stays as it is).
    */
   inboxNeedsMe(vaultId: unknown, proposalId: unknown, governance: boolean): Promise<boolean | null>;
+  /** The vault a room belongs to on this device, or null: where a push that named only the room leads. */
+  vaultOfRoom(roomId: unknown): Promise<string | null>;
   /**
    * The open requests that ask something of this device's owner, from what this device holds (no
    * pull). Never throws: null when a vault or the records cannot be read (not "nothing waits",
@@ -1867,7 +1869,14 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     return detail;
   }
 
-  async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail> {
+  /**
+   * This owner's signature, posted to the room as a `sign`. Made here from the spending password
+   * (or a PassKey wallet's root key bytes), or, for a hardware wallet that signs in the page (a
+   * Ledger, GV-106), its `witnessFile` over this device's own bundle: held to the same checks
+   * (the transaction the sheet showed, not cancelled or expired, this owner's own key) and posted
+   * the same way, never as an imported file.
+   */
+  async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown; witnessFile?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
     noKeyless(t);
     const p = await loaded(t, input.proposalId);
@@ -1879,18 +1888,26 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     notExpired(p);
     const self = t.context.self.credential;
     if (p.witnesses.some(w => w.credential === self)) return detailOf(p, t.manifest);
-    // A spending password, or a PassKey wallet's root key bytes: one of them, and the flow says which it needs.
-    if ((typeof input.password !== 'string' || !input.password) && input.privateKeyBytes === undefined) return fail('INVALID_INPUT', { field: 'password' });
     const bundle = await storedBundle(p);
-    // The wallet's own signing flow checks the credential, the vault, the sheet and the key again.
-    const file = await deps.signBundle({
-      walletId: t.walletId,
-      vaultId: t.room.vaultId,
-      bundle,
-      ...(input.password !== undefined ? { password: input.password } : {}),
-      ...(input.privateKeyBytes !== undefined ? { privateKeyBytes: input.privateKeyBytes } : {}),
-    });
-    const read = await readProposalWitness(signingFileText(file), bundle, t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
+    let text: string;
+    if (input.witnessFile !== undefined) {
+      // Signed in the page by the wallet's hardware: no credential travels with it.
+      if (input.password !== undefined || input.privateKeyBytes !== undefined) return fail('INVALID_INPUT', { field: 'witnessFile' });
+      if (typeof input.witnessFile !== 'string' || input.witnessFile.length > MAX_WITNESS_FILE_BYTES) return fail('WITNESS_INVALID', { reason: 'malformed' });
+      text = input.witnessFile;
+    } else {
+      // A spending password, or a PassKey wallet's root key bytes: one of them, and the flow says which it needs.
+      if ((typeof input.password !== 'string' || !input.password) && input.privateKeyBytes === undefined) return fail('INVALID_INPUT', { field: 'password' });
+      // The wallet's own signing flow checks the credential, the vault, the sheet and the key again.
+      text = signingFileText(await deps.signBundle({
+        walletId: t.walletId,
+        vaultId: t.room.vaultId,
+        bundle,
+        ...(input.password !== undefined ? { password: input.password } : {}),
+        ...(input.privateKeyBytes !== undefined ? { privateKeyBytes: input.privateKeyBytes } : {}),
+      }));
+    }
+    const read = await readProposalWitness(text, bundle, t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
     if (read.file.signerKeyHash !== self) return fail('WITNESS_INVALID', { reason: 'key_not_signer' });
     p.witnesses.push({ credential: self, file: read.text, via: 'own', deviceId: bytesToHex(t.own.deviceId), at: now() });
     // A device posts only its own owner's witness; another owner's stays here, for a signature file.
@@ -2531,7 +2548,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       const { targets } = await holdings();
       room ??= targets.find(t => t.room.roomId === roomId)?.room;
       const t = room ? targets.find(x => x.room.vaultId === (room as StoredRoom).vaultId) : undefined;
-      if (!t) return null;
+      if (!t) {
+        log(`vault proposal push: ${room ? 'vault not readable here' : 'room not held here'}`);
+        return null;
+      }
       // Whoever pulled first (a worker start, an open tab's timer) kept what moved with the room:
       // the push tells it. A pull that fails now still leaves what an earlier one kept.
       await pull(t).catch(error => { log(`vault proposal push pull: ${apiCode(error)}`); });
@@ -2564,7 +2584,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           needsMe: false,
         };
       }
-      if (!event) return null;
+      if (!event) {
+        // Another push (or a pull) already reported what moved: the notification links to the vault.
+        log('vault proposal push: nothing new in the room');
+        return null;
+      }
       if (event.type === 'note') {
         // A co-owner's note on a transaction: a quiet line that opens the vault's History.
         return {
@@ -2591,7 +2615,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         };
       }
       const p = await records.proposal(t.room.vaultId, event.proposalId);
-      if (!p || !shown(p)) return null;
+      if (!p || !shown(p)) {
+        log(`vault proposal push: proposal ${p ? 'not complete yet' : 'not held'}`);
+        return null;
+      }
       // A proposer's request over its limit waits unseen: no push for it either.
       if (waitingProposerRequests(await records.proposals(t.room.vaultId)).has(p.proposalId)) return null;
       const byProposer = p.freeze?.proposerRole === 'proposer' && (event.type === 'freeze' || event.type === 'cancel');
@@ -2649,6 +2676,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
     inboxNeedsMe: (vaultId, proposalId, governance) => serial(() => inboxNeedsMe(vaultId, proposalId, governance)),
+    vaultOfRoom: async roomId => {
+      if (typeof roomId !== 'string' || !HEX16.test(roomId)) return null;
+      return (await records.rooms()).find(r => r.roomId === roomId)?.vaultId ?? null;
+    },
     waiting: () => serial(waitingRequests),
     reminders: () => serial(reminders),
   };

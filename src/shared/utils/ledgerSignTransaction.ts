@@ -97,7 +97,7 @@ const agentError = (error: unknown): Error => {
     : new errors.TransportError('Ledger transport failed', error);
 };
 
-const outputFormat = (output: Serialization.TransactionOutput | undefined): TxOutputFormat =>
+export const outputFormat = (output: Serialization.TransactionOutput | undefined): TxOutputFormat =>
   output?.isBabbageOutput() ? TxOutputFormat.MAP_BABBAGE : TxOutputFormat.ARRAY_LEGACY;
 
 /**
@@ -115,7 +115,7 @@ const agentReencodes = (output: Serialization.TransactionOutput): boolean => {
 };
 
 /** The agent's device output, over the inline datum and reference script bytes of `output`. */
-const withOriginalBytes = (ledgerOutput: TxOutput, output: Serialization.TransactionOutput): TxOutput => {
+export const withOriginalBytes = (ledgerOutput: TxOutput, output: Serialization.TransactionOutput): TxOutput => {
   if (ledgerOutput.format !== TxOutputFormat.MAP_BABBAGE) return ledgerOutput;
   const inlineDatum = output.datum()?.asInlineData();
   const script = output.scriptRef();
