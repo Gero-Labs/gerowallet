@@ -32,7 +32,7 @@ const DREP_CERTIFICATE_KINDS: readonly CertificateView['kind'][] = ['drep_regist
 import type { UnsignedTxBundle, VaultRecord } from '@/modules/gerovault/contracts';
 import { MAX_VALIDITY_SLOTS, NATIVE_FEE_MAX_LOVELACE, NATIVE_FEE_WARN_LOVELACE, VALIDITY_START_TOLERANCE_SLOTS } from './constants';
 import { bundleTxSource, unsignedTransaction } from './bundle';
-import { vaultBaseAddress, type VaultSpendContext } from './vaultSpendContext';
+import { vaultBaseAddress, type VaultReadContext } from './vaultSpendContext';
 
 /** Refusals of the vault rules, added to the decoder's own. */
 export type VaultSpendRefusalCode =
@@ -204,7 +204,7 @@ class TokenSum {
   }
 }
 
-function classify(output: OutputView, context: VaultSpendContext, known: readonly KnownVault[]): Pick<ReviewOutput, 'kind' | 'vault'> {
+function classify(output: OutputView, context: VaultReadContext, known: readonly KnownVault[]): Pick<ReviewOutput, 'kind' | 'vault'> {
   if (output.address.hex === context.baseAddressHex) return { kind: 'change' };
   const other = known.find(vault => vault.vaultId !== context.vaultId && vault.baseAddressHex === output.address.hex);
   if (other) return { kind: 'other_vault', vault: { vaultId: other.vaultId, ...(other.name !== undefined ? { name: other.name } : {}) } };
@@ -213,7 +213,7 @@ function classify(output: OutputView, context: VaultSpendContext, known: readonl
 }
 
 /** Applies the vault rules to a decoded summary. Exported for tests; the sheet calls `reviewBundle`. */
-export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContext, options: ReviewOptions): SpendReview {
+export function reviewSummary(summary: VaultTxSummary, context: VaultReadContext, options: ReviewOptions): SpendReview {
   const refusals: SpendRefusal[] = [];
   const warnings: SpendWarning[] = [];
   const refuse = (code: SpendRefusalCode, path: string, detail?: string) => refusals.push(detail === undefined ? { code, path } : { code, path, detail });
@@ -343,7 +343,7 @@ function fromDecoder(refusal: Refusal): SpendRefusal {
  * then held to the vault rules. Call `parseUnsignedBundle` first; this also refuses a bundle for
  * another vault.
  */
-export async function reviewBundle(bundle: UnsignedTxBundle, context: VaultSpendContext, options: ReviewOptions): Promise<SpendReview> {
+export async function reviewBundle(bundle: UnsignedTxBundle, context: VaultReadContext, options: ReviewOptions): Promise<SpendReview> {
   if (bundle.vaultId !== context.vaultId || bundle.network !== context.network) {
     return { status: 'refused', txId: bundle.txId, refusals: [{ code: 'bundle_other_vault', path: 'bundle' }] };
   }

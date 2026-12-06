@@ -14,7 +14,7 @@ import type { ActivityEntryView, AddressBookView, NoteView, LeaveResult, Proposa
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
 
-export type { ActivityEntryView, AddressBookView, NoteView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
+export type { ActivityEntryView, AddressBookView, NoteView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable, SealedRequestView } from '@/services/vaultProposals/proposalService';
 
 /**
  * A background code (`ProposalErrorCode`), a code of the wallet's signing flow (`wrong-password`,
