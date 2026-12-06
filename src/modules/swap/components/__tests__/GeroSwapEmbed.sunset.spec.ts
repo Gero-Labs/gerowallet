@@ -84,6 +84,13 @@ describe('GeroSwapEmbed and a token being wound down (issue 1780)', () => {
     expect(wrapper.find('[data-test="token-sunset-notice"]').exists()).toBe(true);
   });
 
+  it('leaves its notice out when the host already shows one', async () => {
+    market.tokens = { [DJED]: djed(true) };
+    const wrapper = mountEmbed({ tokenIn: DJED, tokenOut: 'lovelace', hideSunsetNotice: true });
+    await flushPromises();
+    expect(wrapper.find('[data-test="token-sunset-notice"]').exists()).toBe(false);
+  });
+
   it('once buying is over, offers to sell it for ADA and turns the pair around', async () => {
     market.tokens = { [DJED]: djed(true) };
     const wrapper = mountEmbed();

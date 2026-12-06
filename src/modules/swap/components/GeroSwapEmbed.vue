@@ -35,7 +35,7 @@
       <!-- A token on either side that its issuer is winding down (issue 1780). Once buying it
            is over the swap API refuses the swap, so the notice offers the way out instead. -->
       <TokenSunsetNotice
-        v-for="side in sunsetSides"
+        v-for="side in (hideSunsetNotice ? [] : sunsetSides)"
         :key="side.unit"
         :sunset="side.sunset"
         class="gero-swap-embed__sunset"
@@ -194,6 +194,8 @@ interface Props {
   tokenIn?: string;
   tokenOut?: string;
   context?: 'page' | 'dialog' | 'sidepanel';
+  /** The host already shows the wind-down notice (issue 1780), so the widget leaves its own out. */
+  hideSunsetNotice?: boolean;
 }
 const props = defineProps<Props>();
 

@@ -218,11 +218,13 @@
                routing cannot supply, so the swap could only fail. -->
           <div v-if="token.unit !== 'lovelace' && !isProgrammableRow(token)" class="swap-shell">
             <!-- Once a token is wound down it can only be sold (issue 1780): the swap opens
-                 with it as the token to send, not to receive. -->
+                 with it as the token to send, not to receive. The panel's own notice is above
+                 every tab, so the swap leaves its copy out. -->
             <GeroSwapEmbed
               :token-in="tokenWoundDown ? token.unit : undefined"
               :token-out="tokenWoundDown ? 'lovelace' : token.unit"
               context="dialog"
+              hide-sunset-notice
               @swap-submitted="onSwapComplete"
             />
           </div>
