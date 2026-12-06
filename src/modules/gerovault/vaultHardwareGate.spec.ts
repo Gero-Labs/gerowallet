@@ -19,7 +19,7 @@ import { createEligibility, linkEligibility, vaultKeyEligibility } from './creat
 import { newVaultKeyOpenNow } from './release/releaseGate';
 import { VAULT_HARDWARE_FLAGS, mayAddVaultKey } from './vaultHardware';
 
-const wallet = (type: WalletType) => ({ id: 7, chain: 'Cardano', network: 'preprod', type, encryptionMethod: 'password' }) as never;
+const wallet = (type: string) => ({ id: 7, chain: 'Cardano', network: 'preprod', type, encryptionMethod: 'password' }) as never;
 
 describe('a new vault key on a hardware wallet', () => {
   it('opens only on the build list AND its flag, exactly true', () => {
