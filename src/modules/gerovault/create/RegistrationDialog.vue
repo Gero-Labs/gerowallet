@@ -2,6 +2,7 @@
   <BaseDialog
     persistent
     size="md"
+    :min-height="0"
     :is-open="isOpen"
     :title="$t('gerovault.create.registration.title')"
     :subtitle="$t('gerovault.create.registration.info')"
@@ -29,8 +30,11 @@
           :submit-text="$t('common.submit')"
           submit-color="primary"
           :submit-elevation="0"
-          :show-bt-toggle="false"
-          :is-b-t="false"
+          :show-bt-toggle="isBTSupported"
+          :is-b-t="isBT"
+          :usb-text="$t('wallet.usb')"
+          :bluetooth-text="$t('wallet.bluetooth')"
+          @update:isBT="isBT = $event"
           @update:password="spendingPassword = $event"
           @passkey-success="handlePassKeyAuthSuccess"
           @passkey-error="handlePassKeyAuthError"
@@ -40,7 +44,7 @@
           @enter="sign()"
           @password-field-ref="setPasswordFieldRef"
         />
-        <!-- PassKey wallets submit from TransactionAuthSection; password and Google wallets use this button. -->
+        <!-- PassKey wallets submit from TransactionAuthSection; password, Google and hardware wallets use this button. -->
         <GButton v-if="!isPrfWallet" tier="primary" :disabled="loading || !valid" :loading="loading" data-test="create-registration-sign" @click="sign()">
           {{ isSubmit ? $t('common.submit') : $t('wallet.signAndConfirm') }}
         </GButton>
@@ -78,7 +82,6 @@ const { loggedWallet } = toRefs(walletStore);
 const tx = shallowRef<Cardano.Tx | undefined>();
 const building = ref(false);
 const buildError = ref('');
-const valid = ref(false);
 const form = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null);
 const txRef = computed(() => tx.value);
 
@@ -88,6 +91,11 @@ const {
   isSubmit,
   passwordRules,
   isPrfWallet,
+  // A hardware or Google wallet has no field to validate: the form starts valid, as in the other
+  // signing dialogs (a local `false` here kept Sign & Confirm off for a Ledger).
+  valid,
+  isBT,
+  isBTSupported,
   handleSign,
   resetState,
   handlePassKeySuccess,

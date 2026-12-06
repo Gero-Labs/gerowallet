@@ -54,6 +54,7 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'NOTIFY_WALLET_REMOVED',
   'NOTIFY_INBOX_READ',
   'NOTIFY_INBOX_CLEAR',
+  'NOTIFY_INBOX_SETTLE',
   'NOTIFY_WATCH_ORDERS',
   // Registers a Gero market listing of the logged wallet for sale alerts (market dialogs).
   'NOTIFY_WATCH_LISTINGS',

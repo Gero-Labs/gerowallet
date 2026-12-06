@@ -31,7 +31,7 @@
           data-test="create-unlock"
           @click="submit()"
         >
-          {{ keySource === 'passkey' ? $t('gerovault.create.own.unlockPassKey') : $t('gerovault.create.own.unlock') }}
+          {{ keySource === 'passkey' ? $t('gerovault.create.own.unlockPassKey') : keySource === 'ledger' ? $t('gerovault.ledger.unlock') : $t('gerovault.create.own.unlock') }}
         </GButton>
       </div>
       <GNote v-if="unlockProblem" tone="error" icon="mdi-alert-circle-outline" role="alert">{{ $t(UNLOCK_PROBLEM_KEYS[unlockProblem]) }}</GNote>

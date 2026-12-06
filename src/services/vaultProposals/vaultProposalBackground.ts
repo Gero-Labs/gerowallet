@@ -89,6 +89,10 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
     if (!(await vaultProposalsAvailable())) return;
     await (await get()).syncAll();
   };
+  vaultProposalHooks.inboxNeedsMe = async (vaultId, proposalId, governance) => {
+    if (!(await vaultProposalsAvailable())) return null;
+    return (await get()).inboxNeedsMe(vaultId, proposalId, governance);
+  };
   vaultProposalHooks.waiting = async () => {
     if (!(await vaultProposalsAvailable())) return null;
     return (await get()).waiting();

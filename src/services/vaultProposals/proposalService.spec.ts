@@ -655,6 +655,23 @@ describe('what a push tells, whoever pulled first', () => {
   });
 });
 
+describe('a bell row of a proposal', () => {
+  it('asks this owner while the proposal waits for them, and stops once it is cancelled', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    expect(await dana.service.inboxNeedsMe(two.id, proposalId, false)).toBe(true);
+    // A proposal this device does not hold asks nothing; a vault it does not hold is unknown.
+    expect(await dana.service.inboxNeedsMe(two.id, `${proposalId}x`, false)).toBe(false);
+    expect(await dana.service.inboxNeedsMe('ab'.repeat(32), proposalId, false)).toBeNull();
+    expect(await dana.service.inboxNeedsMe(two.id, undefined, false)).toBeNull();
+
+    await adam.service.cancel({ ...ids(adam, two), proposalId });
+    await dana.service.sync(ids(dana, two));
+    expect(await dana.service.inboxNeedsMe(two.id, proposalId, false)).toBe(false);
+  });
+});
+
 describe('a `submitted` is a hint', () => {
   it('does not stop the others from signing and sending, and a push never says it asks for this owner', async () => {
     const [adam, dana, yuval] = await devices(three);

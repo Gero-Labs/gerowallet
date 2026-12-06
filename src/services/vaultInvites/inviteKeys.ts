@@ -9,7 +9,10 @@
  * - A PassKey wallet's page decrypts the root key where WebAuthn runs (the documented PRF
  *   exception) and hands the bytes over, as notifications and signing already do; they are
  *   checked against the wallet's own account #0 key before anything is derived.
- * Hardware wallets are refused here (`canHoldVaultKeys`): no vault flow signs on a device yet.
+ * - A Ledger wallet's keys stay on the device (GV-105): its page exports the account keys and
+ *   hands over the public halves with the id of a port to the device (`ledgerAttesters.ts`); each
+ *   attestation is signed there and checked here (`openLedgerVaultKey`).
+ * Trezor and Keystone are refused here (`canHoldVaultKeys`).
  *
  * The attestation is CIP-8 (method 0) in the stored form of `attestation.ts`, built here without
  * the serialization library, and verified before it is returned: a key that is not the vault
@@ -18,9 +21,9 @@
  * Kept free of page-only imports: the background imports this file.
  */
 import { Cardano } from '@cardano-sdk/core';
-import { Bip32PrivateKey, Ed25519PrivateKey, Hash28ByteBase16, ready } from '@cardano-sdk/crypto';
+import { Bip32PrivateKey, Bip32PublicKey, Bip32PublicKeyHex, Ed25519PrivateKey, Hash28ByteBase16, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
-import type { Wallet } from '@/models/types';
+import { Blockchain, WalletType, type Wallet } from '@/models/types';
 import {
   ATTESTATION_METHOD,
   CIP1854_ACCOUNT_PATH,
@@ -43,12 +46,28 @@ import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
 import { DREP_ROLE } from '@/shared/gerovault/drep';
 import { OwnAccountKeyError, canHoldVaultKeys, multisigAccountKeyOfRoot, openStoredRootKey, type DeriveMultisigAccountKeyDeps } from '@/modules/gerovault/create/ownAccountKeyFlow';
-import { secretsWallet } from '@/shared/utils/walletAccount';
+import { accountXpub, cardanoAccountPath, secretsWallet } from '@/shared/utils/walletAccount';
+import { isSameWalletKey } from '@/db/walletIdentity';
+import { LedgerVaultError, ledgerAttestationOf } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import type { LedgerAttester } from './ledgerAttesters';
+
+/**
+ * A Ledger wallet's credential for one request: the account public keys its page exported from the
+ * device (128 hex each: key and chain code) and the attester the device answers through.
+ */
+export interface LedgerKeyAuth {
+  /** `m/1852'/1815'/0'`: must be the wallet's own account #0 key, so another Ledger is refused. */
+  readonly cardanoAccountKey: string;
+  /** `m/1854'/1815'/0'`: the vault keys of every index derive from it. */
+  readonly multisigAccountKey: string;
+  readonly attesterId: string;
+}
 
 /** The credential a page may send: the spending password, or a PassKey wallet's root key bytes. */
 export interface VaultKeyAuth {
   readonly password?: string;
   readonly privateKeyBytes?: Uint8Array;
+  readonly ledger?: LedgerKeyAuth;
 }
 
 /** What a page may learn: public keys only. */
@@ -72,9 +91,14 @@ export interface VaultKeyMaterial extends VaultKeyPublic {
   signWithDRepKey(digest: string): string;
   /** Overwrites the signing key. Every later `attest` throws. */
   wipe(): void;
+  /** False once the key can no longer attest (a Ledger whose page went away). Absent: always live. */
+  live?(): boolean;
 }
 
-export type VaultKeyDeps = DeriveMultisigAccountKeyDeps;
+export type VaultKeyDeps = DeriveMultisigAccountKeyDeps & {
+  /** The page that reaches a Ledger wallet's device (`ledgerAttesters.ts`), by the id it was given. */
+  ledgerAttester?(attesterId: unknown): LedgerAttester | null;
+};
 
 const hexOf = (bytes: Uint8Array): string => bytesToHex(bytes);
 function bytesOf(hex: string): Uint8Array {
@@ -143,6 +167,7 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
   const record = wallets[walletId];
   if (!record) throw new OwnAccountKeyError('not-found');
   if (!canHoldVaultKeys(record)) throw new OwnAccountKeyError('not-supported');
+  if (record.type === WalletType.Ledger) return openLedgerVaultKey(record, auth?.ledger, index, deps);
   const { bytes: rootBytes, wallet } = await rootKeyOf(record, wallets, auth ?? {}, deps);
   let signing: Uint8Array;
   let drepSigning: Uint8Array;
@@ -221,5 +246,79 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
       signing.fill(0);
       drepSigning.fill(0);
     },
+  };
+}
+
+const ACCOUNT_KEY = /^[0-9a-f]{128}$/;
+
+/**
+ * A Ledger wallet's vault key at `index`, or at the index a chooser picks (GV-105). The keys come
+ * from the account public key the page exported. The page checked that device answer (`assertOwnLedger`: its CIP-1852 account #0
+ * key is the wallet's own). Here the two keys arrive in one message from the page, so the check
+ * below is one of shape and consistency only (`LEDGER_WRONG_DEVICE`), not proof that they came
+ * from one device: the account #0 key is public. The proof is the attestation: each `attest` asks
+ * the device through the page's port and keeps only an attestation that verifies against this
+ * participant's credential, derived from the 1854' key. Anything else is discarded and nothing is
+ * sent.
+ */
+export async function openLedgerVaultKey(
+  wallet: Wallet,
+  ledger: LedgerKeyAuth | undefined,
+  index: number | VaultIndexChooser,
+  deps: Pick<VaultKeyDeps, 'ledgerAttester'>,
+): Promise<VaultKeyMaterial> {
+  const cardanoAccountKey = typeof ledger?.cardanoAccountKey === 'string' ? ledger.cardanoAccountKey.toLowerCase() : '';
+  const accountKey = typeof ledger?.multisigAccountKey === 'string' ? ledger.multisigAccountKey.toLowerCase() : '';
+  if (!ACCOUNT_KEY.test(cardanoAccountKey) || !ACCOUNT_KEY.test(accountKey)) throw new OwnAccountKeyError('not-supported');
+  let own: string;
+  try {
+    own = accountXpub(cardanoAccountKey.slice(0, 64), cardanoAccountKey.slice(64), cardanoAccountPath(0)).publicKey;
+  } catch {
+    throw new OwnAccountKeyError('not-supported');
+  }
+  if (!isSameWalletKey(Blockchain.CARDANO, own, wallet.publicKey)) throw new LedgerVaultError('LEDGER_WRONG_DEVICE');
+  const attester = deps.ledgerAttester?.(ledger?.attesterId) ?? null;
+  if (!attester) throw new LedgerVaultError('LEDGER_UNREACHABLE');
+
+  let account: MultisigAccountPublicKey;
+  let roleKeys;
+  try {
+    account = multisigAccountPublicKey(accountKey);
+    roleKeys = await deriveRoleKeys(account);
+  } catch {
+    throw new OwnAccountKeyError('not-supported');
+  }
+  // The chain check of a new vault's index reads the device's account key, as for a software key.
+  const chosen = typeof index === 'function' ? await index(account) : index;
+  const keys = await deriveVaultPublicKeys(roleKeys, chosen);
+  // The DRep key (`3/index`) from the same account key: role 3 is not a `Role` of `keys.ts`.
+  await ready();
+  const drepKey = Bip32PublicKey.fromHex(Bip32PublicKeyHex(accountKey)).derive([DREP_ROLE, chosen]).toRawKey().hex();
+  const credential = (await vaultKeyHashes(keys)).payment;
+  let wiped = false;
+  return {
+    index: chosen,
+    accountKey,
+    payment: keys.payment,
+    stake: keys.stake,
+    credential,
+    async attest(subject) {
+      if (wiped || !attester.live()) throw new OwnAccountKeyError('locked');
+      const signed = await attester.attest(chosen, subject);
+      const stored = canonicalAttestation(ledgerAttestationOf(signed, subject));
+      if (stored.ok === false) throw new LedgerVaultError('LEDGER_BAD_SIGNATURE');
+      const check = await verifyAttestation(stored.attestation, credential, subject);
+      if (check.ok === false) throw new LedgerVaultError(check.code === 'WRONG_KEY' ? 'LEDGER_WRONG_DEVICE' : 'LEDGER_BAD_SIGNATURE');
+      return stored.attestation;
+    },
+    drepKey,
+    signWithDRepKey() {
+      // A DRep key announcement signed on the device is its own issue; nothing signs it here.
+      throw new OwnAccountKeyError('not-supported');
+    },
+    wipe() {
+      wiped = true;
+    },
+    live: () => !wiped && attester.live(),
   };
 }

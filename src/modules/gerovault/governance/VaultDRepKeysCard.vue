@@ -41,6 +41,11 @@
           {{ $t('gerovault.drepKeys.sendRoom') }}
         </GButton>
       </template>
+      <!-- A Ledger holds the key on the device: an announcement signed there is its own issue, so no
+           password field is offered that could only fail. -->
+      <GNote v-else-if="onLedger" icon="mdi-usb-flash-drive-outline" role="status" data-test="drep-keys-ledger-later">
+        {{ $t('gerovault.drepKeys.ledgerLater') }}
+      </GNote>
       <template v-else>
         <v-text-field
           v-model="password"
@@ -84,6 +89,7 @@ import CollapsibleCard from '@/shared/components/CollapsibleCard.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import { WalletType } from '@/models/types';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { drepKeyFromText, drepKeyText } from '@/shared/gerovault/drepKeys';
 import { vaultStore as defaultVaultStore } from '@/db/vaultStore';
@@ -110,7 +116,8 @@ const props = defineProps<{
 const { t } = useTranslation();
 const vaultId = computed(() => props.vaultId);
 const store = props.store ?? defaultVaultStore;
-const { load, walletId, reload } = useVaultSpend(vaultId, store);
+const { load, wallet, walletId, reload } = useVaultSpend(vaultId, store);
+const onLedger = computed(() => (wallet?.value as { type?: unknown } | null | undefined)?.type === WalletType.Ledger);
 const proposals = useProposalClient();
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 
