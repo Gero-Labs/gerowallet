@@ -137,7 +137,7 @@ describe('who may create a vault here', () => {
   it.each([
     ['a mainnet wallet the staged release has not reached', { network: Network.MAINNET }, 'gerovault.create.unavailable.staged'],
     ['a preview wallet', { network: Network.PREVIEW }, 'gerovault.create.unavailable.network'],
-    ['a hardware wallet', { type: WalletType.Ledger }, 'gerovault.create.unavailable.wallet'],
+    ['a Trezor wallet', { type: WalletType.Trezor }, 'gerovault.create.unavailable.wallet'],
     ['an added account', { accountIndex: 1 }, 'gerovault.create.unavailable.wallet'],
   ])('refuses %s and says why', async (_name, overrides, key) => {
     Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, overrides);
@@ -228,15 +228,22 @@ describe('creating a vault', () => {
     await fillCosigners(wrapper);
     await click(wrapper, 'create-continue');
 
-    const groups = byTest(wrapper, 'create-verify-number').findAll('li');
+    // The check of the first cosigner is open by itself: the eight groups are shown once, in it.
+    const check = byTest(wrapper, 'verify-together-initiator');
+    const groups = check.findAll('.g-num').map(group => group.text());
     expect(groups).toHaveLength(8);
-    for (const group of groups) expect(group.text()).toMatch(/^[0-9]{5}$/);
-    expect(wrapper.text()).toContain('gerovault.create.verify.notRecoveryWords');
+    for (const group of groups) expect(group).toMatch(/^[0-9]{5}$/);
+    expect(byTest(wrapper, 'create-verify-number').exists()).toBe(false);
+    expect(wrapper.text()).toContain('gerovault.invite.verify.notRecoveryWords');
     expect(byTest(wrapper, 'create-verify-qr').exists()).toBe(true);
     await vi.waitFor(() => expect(byTest(wrapper, 'create-address-used').exists()).toBe(true));
 
-    // Dana read the same number: read in turns, this side ticks groups 5 to 8, then confirms.
+    // Closed, it stays closed until opened again from the cosigner's row.
+    await click(wrapper, 'create-number-close');
+    expect(byTest(wrapper, 'verify-together-initiator').exists()).toBe(false);
     await click(wrapper, 'create-number-match');
+
+    // Dana read the same number: read in turns, this side ticks groups 5 to 8, then confirms.
     expect(byTest(wrapper, 'create-number-yes').attributes('disabled')).toBeDefined();
     for (const n of [5, 6, 7, 8]) await click(wrapper, `verify-tick-${n}`);
     await click(wrapper, 'create-number-yes');

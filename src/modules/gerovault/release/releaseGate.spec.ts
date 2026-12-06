@@ -16,10 +16,18 @@ import { depositGuard } from '@/modules/gerovault/detail/depositGuard';
 import { neverUsedOnChain } from '@/modules/gerovault/recovery/useRecoveryImport';
 
 const mocks = vi.hoisted(() => ({ mainnet: undefined as unknown, flagReads: 0 }));
+// GV-105: Ledger as a reviewed vault-key type (`vaultHardware.ts`).
+const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
     isVaultsMainnetEnabled: () => { mocks.flagReads++; return mocks.mainnet === true; },
     isVaultsEnabled: () => true,
+    // The device flags (vaultHardware.ts) are their own gate, tested in vaultHardwareGate.spec.ts: open here.
+    vaultHardwareFlags: () => ({ isVaultsLedgerEnabled: true, isVaultsTrezorEnabled: true, isVaultsKeystoneEnabled: true }),
   },
 }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: null as unknown }) }));
@@ -113,7 +121,9 @@ describe('creating a vault, and joining one by invitation (both read createEligi
     expect(vaultKeyEligibility(wallet(Network.MAINNET))).toEqual({ ok: true, walletId: 7, network: 'mainnet', keySource: 'password' });
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { encryptionMethod: 'prf' }))).toMatchObject({ ok: true, keySource: 'passkey' });
     expect(vaultKeyEligibility(wallet(Network.PREVIEW))).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
-    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Ledger }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
+    // GV-105: a Ledger holds its vault key on the device; Trezor does not yet.
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Ledger }))).toMatchObject({ ok: true, keySource: 'ledger' });
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Trezor }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
     expect(mocks.flagReads).toBe(before);
   });
 });

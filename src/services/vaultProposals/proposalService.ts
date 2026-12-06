@@ -504,6 +504,12 @@ export interface ProposalService {
   /** A `vault_proposal` push: pull the room it names and say what changed, or null. Never throws. */
   forPush(roomId: string, seq: number): Promise<ProposalPushLookup | null>;
   /**
+   * Whether a bell row (a proposal, or the DRep key a co-owner asked for: `governance`) still waits
+   * for this device's owner, from what this device holds; null when the vault is not one it can
+   * read (the row stays as it is).
+   */
+  inboxNeedsMe(vaultId: unknown, proposalId: unknown, governance: boolean): Promise<boolean | null>;
+  /**
    * The open requests that ask something of this device's owner, from what this device holds (no
    * pull). Never throws: null when a vault or the records cannot be read (not "nothing waits",
    * which would clear its "Needs you" rows).
@@ -2503,6 +2509,20 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 6, submitted: 5, sign: 4, reject: 3, cancel: 2, note: 1, announce: 0, chunk: 0 };
 
+  async function inboxNeedsMe(vaultId: unknown, proposalId: unknown, governance: boolean): Promise<boolean | null> {
+    if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return null;
+    const t = (await holdings()).targets.find(x => x.room.vaultId === vaultId);
+    if (!t) return null;
+    if (governance) {
+      const record = await deps.vaults.get(t.walletId, vaultId);
+      return record?.drep?.keys[t.binding.credential as string] === undefined;
+    }
+    if (typeof proposalId !== 'string') return null;
+    const p = await records.proposal(vaultId, proposalId);
+    // The same rule as the push and the GV-30 settle (`needOf`), so the two never disagree.
+    return !!p && shown(p) && needOf(t, p) !== null;
+  }
+
   async function forPush(roomId: string, _seq: number): Promise<ProposalPushLookup | null> {
     try {
       if (typeof roomId !== 'string' || !HEX16.test(roomId)) return null;
@@ -2628,6 +2648,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     removeAddressBookEntry: input => serial(() => writeAddressBook(input, true)),
     syncAll: () => serial(syncAll),
     forPush: (roomId, seq) => serial(() => forPush(roomId, seq)),
+    inboxNeedsMe: (vaultId, proposalId, governance) => serial(() => inboxNeedsMe(vaultId, proposalId, governance)),
     waiting: () => serial(waitingRequests),
     reminders: () => serial(reminders),
   };

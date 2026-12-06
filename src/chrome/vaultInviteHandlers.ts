@@ -10,7 +10,7 @@
  */
 import { SENDER, TARGET } from '@/chrome/config';
 import type { InviteService } from '@/services/vaultInvites/inviteService';
-import type { VaultKeyAuth } from '@/services/vaultInvites/inviteKeys';
+import type { LedgerKeyAuth, VaultKeyAuth } from '@/services/vaultInvites/inviteKeys';
 import type { VaultInviteMessage } from './vaultInviteMessages';
 
 interface Request {
@@ -21,14 +21,27 @@ interface Request {
 type SendResponse = (response: { id: unknown; data: Record<string, unknown>; target: string; sender: string }) => void;
 type Data = Record<string, unknown>;
 
-/** The credential in a request: a password string, or a PassKey wallet's root key as a byte array. */
+/** A Ledger wallet's public account keys and attester id (GV-105); the service checks each. */
+function ledgerAuthOf(value: unknown): LedgerKeyAuth | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const v = value as Data;
+  const [cardanoAccountKey, multisigAccountKey, attesterId] = [v['cardanoAccountKey'], v['multisigAccountKey'], v['attesterId']];
+  if (typeof cardanoAccountKey !== 'string' || typeof multisigAccountKey !== 'string' || typeof attesterId !== 'string') return undefined;
+  return { cardanoAccountKey, multisigAccountKey, attesterId };
+}
+
+/**
+ * The credential in a request: a password string, a PassKey wallet's root key as a byte array, or
+ * a Ledger wallet's public account keys with the id of the page that reaches the device.
+ */
 export function authOf(data: Data): VaultKeyAuth {
   const password = typeof data['password'] === 'string' ? data['password'] : undefined;
   const raw = data['privateKeyBytes'];
   const privateKeyBytes = Array.isArray(raw) && raw.length <= 128 && raw.every(b => Number.isInteger(b) && b >= 0 && b <= 255)
     ? Uint8Array.from(raw as number[])
     : undefined;
-  return { ...(password ? { password } : {}), ...(privateKeyBytes ? { privateKeyBytes } : {}) };
+  const ledger = ledgerAuthOf(data['ledger']);
+  return { ...(password ? { password } : {}), ...(privateKeyBytes ? { privateKeyBytes } : {}), ...(ledger ? { ledger } : {}) };
 }
 
 export const VAULT_INVITE_ROUTES: Readonly<Record<VaultInviteMessage, (service: InviteService, data: Data) => Promise<unknown>>> = {

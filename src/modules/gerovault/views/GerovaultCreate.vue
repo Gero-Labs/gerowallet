@@ -7,13 +7,13 @@
         </GButton>
         <h1 class="t-title">{{ $t('gerovault.createVault') }}</h1>
       </div>
-      <div v-if="flow && !walletChanged" class="gerovault-create__tools">
+      <div v-if="flow && !walletChanged && !deviceClosed" class="gerovault-create__tools">
         <CreateSteps :step="flow.step.value" :saved="flow.saved.value !== null" :steps="flow.steps.value" />
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
       </div>
     </header>
 
-    <section v-if="!flow || walletChanged" class="glass-panel gerovault-create__unavailable" data-test="create-unavailable">
+    <section v-if="!flow || walletChanged || deviceClosed" class="glass-panel gerovault-create__unavailable" data-test="create-unavailable">
       <EmptyState icon="mdi-shield-plus-outline" :message="$t('gerovault.createUnavailable')" />
       <p class="t-body-sm gvc-muted">{{ $t(unavailableKey) }}</p>
     </section>
@@ -43,6 +43,15 @@
               :details="detailsVisible"
               :invite="inviteProps"
               @show-qr="qrOpen = true"
+            />
+            <InviteSetupStatus
+              v-if="setupStarted"
+              :slots="flow.setup.value?.slots ?? []"
+              :ready="flow.cosignersReady.value"
+              :building="flow.building.value"
+              :rate-limited="flow.busyUntil.value !== null"
+              :refresh="flow.refreshSetup"
+              @continue="flow.goToVerify()"
             />
             <!-- Viewers and proposers (GV-153): once the setup is on gero-sync, by QR or link. -->
             <KeylessInvitesCard
@@ -162,6 +171,7 @@
         @close="keylessQr = null"
       />
     </template>
+    <LedgerPromptSheet v-if="keySource === 'ledger'" />
   </div>
 </template>
 
@@ -192,6 +202,7 @@ import TemplateStep from '@/modules/gerovault/create/TemplateStep.vue';
 import VaultSummary from '@/modules/gerovault/create/VaultSummary.vue';
 import VerifyStep from '@/modules/gerovault/create/VerifyStep.vue';
 import { createEligibility, type KeySource } from '@/modules/gerovault/create/eligibility';
+import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 import { RESTART_SAVE_PROBLEMS, UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
@@ -201,10 +212,12 @@ import { sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup'
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import { walletRegisteredKeyHashes } from '@/modules/gerovault/chain/registrationScan';
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
+import InviteSetupStatus from '@/modules/gerovault/invites/InviteSetupStatus.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
 import KeylessInvitesCard from '@/modules/gerovault/invites/KeylessInvitesCard.vue';
 import KeylessQrDialog from '@/modules/gerovault/invites/KeylessQrDialog.vue';
-import { inviteClient, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import { inviteClient, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import { inviteProblemMessage } from '@/modules/gerovault/invites/messages';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
 import { displayLabel } from '@/shared/gerovault';
@@ -223,7 +236,10 @@ const fillHeight = useFillScroller(root);
  * and each cosigner's, the vault every cosigner builds from the same keys, the verification
  * ceremony, and the save. The logic is in `create/`; this page only lays the steps out.
  */
-const eligibility = createEligibility(walletStore.loggedWallet);
+// The flow is the wallet's; a hardware wallet's flag arrives with the flags, after this page may
+// have opened, so it holds the page back reactively (`deviceClosed`), as on the Vaults overview.
+const eligibility = createEligibility(walletStore.loggedWallet, vaultNetworkOpenNow, () => true);
+const deviceClosed = computed(() => { const e = createEligibility(walletStore.loggedWallet); return 'reason' in e && e.reason === 'DEVICE_NOT_OPEN'; });
 const keySource: KeySource = eligibility.ok ? eligibility.keySource : 'password';
 const { t } = useTranslation();
 const route = useRoute();
@@ -237,6 +253,7 @@ async function inviteAuth(password: string): Promise<InviteAuth> {
   const wallet = walletStore.loggedWallet;
   if (!wallet || !eligibility.ok || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
   if (keySource === 'passkey') return passKeyAuth(wallet);
+  if (keySource === 'ledger') return ledgerAuth(wallet);
   return keySource === 'password' ? { password } : {};
 }
 
@@ -252,6 +269,7 @@ const flow = eligibility.ok
       const wallet = walletStore.loggedWallet;
       if (!wallet || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
       if (keySource === 'passkey') return passKeyMultisigAccountKey(wallet);
+      if (keySource === 'ledger') return (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(wallet);
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },
     registeredKeyHashes: walletRegisteredKeyHashes,
@@ -448,6 +466,7 @@ const walletChanged = computed(() => eligibility.ok && walletStore.loggedWallet?
 
 const unavailableKey = computed(() => {
   if (walletChanged.value) return 'gerovault.create.unavailable.walletChanged';
+  if (deviceClosed.value) return UNAVAILABLE_KEYS.DEVICE_NOT_OPEN;
   return eligibility.ok === false ? UNAVAILABLE_KEYS[eligibility.reason] : UNAVAILABLE_KEYS.NO_WALLET;
 });
 

@@ -13,9 +13,9 @@ import { GEROVAULT_PROPOSAL_CLIENT, ProposalClientError, type ProposalClient } f
 
 const WALLET_ID = 7;
 
-const spend = vi.hoisted(() => ({ load: null as unknown }));
+const spend = vi.hoisted(() => ({ load: null as unknown, walletType: 'Normal' }));
 vi.mock('@/modules/gerovault/spend/useVaultSpend', () => ({
-  useVaultSpend: () => ({ load: spend.load, walletId: computed(() => WALLET_ID), reload: async () => undefined }),
+  useVaultSpend: () => ({ load: spend.load, wallet: computed(() => ({ type: spend.walletType })), walletId: computed(() => WALLET_ID), reload: async () => undefined }),
 }));
 
 import VaultDRepKeysCard from './VaultDRepKeysCard.vue';
@@ -51,6 +51,19 @@ function mountCard(options: { shared?: boolean; announce: ProposalClient['announ
 const message = (wrapper: ReturnType<typeof mountCard>['wrapper']) => wrapper.get('[data-test="drep-keys-message"]').text();
 
 describe('the DRep keys card', () => {
+  it('offers a Ledger owner no password field: sharing from the device comes later', async () => {
+    spend.walletType = 'Ledger';
+    try {
+      const { wrapper } = mountCard({ announce: async () => ({ posted: true }) });
+      await flushPromises();
+      expect(wrapper.get('[data-test="drep-keys-ledger-later"]').text()).toContain('gerovault.drepKeys.ledgerLater');
+      expect(wrapper.find('[data-test="drep-keys-password"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="drep-keys-share"]').exists()).toBe(false);
+    } finally {
+      spend.walletType = 'Normal';
+    }
+  });
+
   it('shares this owner’s key and sends it to the other owners’ devices', async () => {
     const { wrapper, announceDRepKey, send } = mountCard({ announce: async () => ({ posted: true }) });
     await flushPromises();
