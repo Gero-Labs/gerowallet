@@ -317,7 +317,7 @@ export function useGlobalSearch() {
           type: 'nft',
           id: browsePolicy,
           title: t('nftMarket.browse.notHeldTitle'),
-          subtitle: `${t('transactions.policyId')} ${browsePolicy.slice(0, 12)}...${browsePolicy.slice(-6)}`,
+          subtitle: t('search.policyIdValue', { id: `${browsePolicy.slice(0, 12)}...${browsePolicy.slice(-6)}` }),
           icon: 'mdi-storefront-outline',
           data: { policyId: browsePolicy },
           _score: 100,

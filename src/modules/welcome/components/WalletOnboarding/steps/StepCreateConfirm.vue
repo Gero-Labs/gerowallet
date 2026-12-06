@@ -67,8 +67,9 @@
         >
           <template v-slot:label>
             <span class="t-body">
-              {{ $t('welcome.iHaveReadTerms') }}
-              <a class="terms-link" @click.stop="openTerms()">{{ $t('navigation.termsOfService') }}</a>.
+              <i18n-t keypath="welcome.agreeToTermsLink">
+                <template #terms><a class="terms-link" @click.stop="openTerms()">{{ $t('navigation.termsOfService') }}</a></template>
+              </i18n-t>
             </span>
           </template>
         </v-checkbox>
@@ -147,8 +148,9 @@
         >
           <template v-slot:label>
             <span class="t-body">
-              {{ $t('welcome.iHaveReadTerms') }}
-              <a class="terms-link" @click.stop="openTerms()">{{ $t('navigation.termsOfService') }}</a>.
+              <i18n-t keypath="welcome.agreeToTermsLink">
+                <template #terms><a class="terms-link" @click.stop="openTerms()">{{ $t('navigation.termsOfService') }}</a></template>
+              </i18n-t>
             </span>
           </template>
         </v-checkbox>

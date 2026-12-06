@@ -28,7 +28,7 @@
         </div>
       </template>
       <p v-if="review.netSats < 0n" class="t-caption g-num btc-psbt-review__note" data-testid="bitcoin-psbt-net">
-        {{ $t('bitcoin.psbtReview.entersWallet') }}: {{ formatBtc(-review.netSats) }} {{ ticker }}
+        {{ $t('bitcoin.psbtReview.walletReceives', { amount: formatBtc(-review.netSats), ticker }) }}
       </p>
       <dl class="btc-psbt-review__meta">
         <div class="btc-psbt-review__fact">

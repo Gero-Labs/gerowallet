@@ -245,7 +245,7 @@
           >{{ lv }}x</button>
         </div>
         <v-btn block variant="flat" class="lev-confirm-btn" @click="confirmLeverage()">
-          {{ $t('perpetuals.leverage') }}: {{ localLeverage }}x
+          {{ $t('common.labelValue', { label: $t('perpetuals.leverage'), value: localLeverage + 'x' }) }}
         </v-btn>
       </div>
     </v-dialog>

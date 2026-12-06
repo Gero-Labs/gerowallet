@@ -97,10 +97,10 @@
     </section>
 
     <!-- Staking parameters -->
-    <section v-if="currentParams" class="glass-panel bab-params" :aria-label="$t('babylon.stakingParams') + currentParams.version">
+    <section v-if="currentParams" class="glass-panel bab-params" :aria-label="$t('babylon.stakingParamsVersion', { version: currentParams.version })">
       <span class="t-label bab-params__title">
         <v-icon size="14">mdi-tune-variant</v-icon>
-        {{ $t('babylon.stakingParams') }}{{ currentParams.version }}
+        {{ $t('babylon.stakingParamsVersion', { version: currentParams.version }) }}
       </span>
       <dl class="bab-params__items">
         <div v-for="p in paramItems" :key="p.key" class="bab-params__item">
@@ -257,7 +257,7 @@
                   <template #activator="{ props: activatorProps }">
                     <v-icon v-bind="activatorProps" size="14" class="bab-fp__verified">mdi-check-decagram</v-icon>
                   </template>
-                  {{ $t('babylon.identityVerified') }}: {{ provider.description.identity }}
+                  {{ $t('babylon.identityValue', { identity: provider.description.identity }) }}
                 </v-tooltip>
               </span>
               <span class="t-caption g-mono bab-fp__pk">{{ provider.btc_pk.slice(0, 12) }}…{{ provider.btc_pk.slice(-8) }}</span>
@@ -480,7 +480,7 @@ const paramItems = computed(() => {
       key: 'duration',
       label: t('babylon.duration'),
       tooltip: t('babylon.tooltip.duration'),
-      value: `${formatInt(p.min_staking_time ?? 0)}–${formatInt(p.max_staking_time ?? 0)} ${t('babylon.blocks')}`,
+      value: t('babylon.blocksCount', { count: `${formatInt(p.min_staking_time ?? 0)}–${formatInt(p.max_staking_time ?? 0)}` }),
     },
     { key: 'unbonding', label: t('babylon.unbondingTime'), tooltip: t('babylon.tooltip.unbondingTime'), value: formatUnbonding(p.unbonding_time) },
   ];

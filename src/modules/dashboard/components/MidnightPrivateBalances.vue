@@ -16,7 +16,7 @@
     </p>
     <p v-else-if="!tokens.length" class="t-caption">{{ t('midnight.privateBalances.empty') }}</p>
     <div v-for="token in tokens" :key="token.color" class="d-flex justify-space-between t-caption g-num">
-      <span>{{ token.label }}</span><span>{{ walletStore.config?.hideBalances ? '••••' : token.amount }} {{ t('midnight.privateBalances.baseUnits') }}</span>
+      <span>{{ token.label }}</span><span>{{ t('gerovault.assets.baseUnits', { quantity: walletStore.config?.hideBalances ? '••••' : token.amount }) }}</span>
     </div>
     <BaseDialog :isOpen="open" :title="t('midnight.privateBalances.refresh')" :loading="busy" @close="close">
       <p class="t-body">{{ t('midnight.privateBalances.unlock') }}</p>

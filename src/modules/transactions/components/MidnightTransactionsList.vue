@@ -8,7 +8,7 @@
   <v-card flat class="glass-panel mn-tx-list">
     <div class="mn-tx-list__head">
       <span class="mn-tx-list__title">
-        {{ $t('transactions.history') }} ({{ sorted.length }})
+        {{ $t('common.labelParens', { label: $t('transactions.history'), value: sorted.length }) }}
       </span>
 
       <div class="mn-tx-list__toolbar">

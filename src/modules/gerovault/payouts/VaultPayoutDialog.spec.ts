@@ -9,6 +9,7 @@ import { Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import { GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { GEROVAULT_PROPOSAL_CLIENT, type ProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
@@ -77,6 +78,7 @@ async function mountDialog(vaultReader: VaultChainReader = reader) {
       plugins: [createTestVuetify(), router],
       provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient },
       config: { globalProperties: mockGlobalProperties({ $t }) },
+      components: { 'i18n-t': I18nTStub },
     },
     attachTo: document.body,
   });
@@ -98,7 +100,10 @@ describe('paying contributors from a vault', () => {
     const { wrapper } = await mountDialog();
     await setField('payout-list', `${payeeAddress('a1')}, 10\nnot an address, 5`);
     await settle();
-    expect(byTest('payout-problem')?.textContent).toContain('2');
+    // The row and what is wrong with it are the two slots of one message.
+    expect(byTest('payout-problem')?.textContent).toContain('gerovault.payout.rowProblem');
+    expect(byTest('payout-problem')?.textContent).toContain('gerovault.payout.rowCant {"line":2}');
+    expect(byTest('payout-problem')?.textContent).toContain('that isn\'t an address this vault can pay.');
     expect(byTest('payout-receipt')).toBeNull();
     expect(byTest('payout-sheets')).toBeNull();
     // Only the row to fix is listed, never a payable row with a shortened address.

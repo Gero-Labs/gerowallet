@@ -38,6 +38,7 @@ export default {
   "help.updatesPage.staleOne": "{source}は、最後に取得したスナップショット（{date}確認）を表示しています。",
   "help.updatesPage.unavailableOne": "{source}は現在利用できません。",
   "help.updatesPage.staleSome": "一部の情報源は、最後に取得したスナップショットを表示しています。",
+  // deprecated: superseded by help.updatesPage.staleOneOthersFresh and help.updatesPage.unavailableOneOthersFresh (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "help.updatesPage.othersFresh": "ほかの情報源は最新です。 | ほかの{count}件の情報源は最新です。",
   "help.dateUnknown": "日付不明",
   "help.postDate": "Xに投稿",
@@ -221,6 +222,7 @@ export default {
   "assets.hideScamCollectibles": "詐欺コレクティブルを非表示",
   "assets.hideScamTokens": "詐欺トークンを非表示",
   "assets.hideUnverifiedTokens": "未検証トークンを非表示",
+  // deprecated: superseded by assets.itemsCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "assets.items": "件",
   "assets.metadata": "メタデータ",
   "assets.myAssets": "保有資産",
@@ -253,6 +255,7 @@ export default {
   "assets.noCollectibles": "利用可能なコレクティブルはありません",
   "blog.loadFailed": "ブログ記事の読み込みに失敗しました",
   "blog.loadFailedConnection": "ブログに接続できませんでした。インターネット接続をご確認ください。",
+  // deprecated: superseded by blog.minReadCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "blog.minRead": "分で読めます",
   "blog.search": "検索",
   "blog.noMorePosts": "これ以上記事はありません",
@@ -387,6 +390,7 @@ export default {
   "card.globalAcceptance": "世界中で利用可能",
   "card.globalAcceptanceDesc": "従来のデビットカードやクレジットカードと同じように、世界中のオンラインショップや実店舗で支払えます。",
   "card.groceries": "食料品",
+  // deprecated: superseded by card.priceInGero (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "card.inGero": "相当の$GERO",
   "card.inactive": "無効",
   "card.kaiserExchangeInternational": "Digi Ex Pro (Pty) Ltd（Zioneの名称で営業）",
@@ -419,6 +423,7 @@ export default {
   "card.monthlyFee": "月額手数料",
   "card.nameWithAsterisk": "名前 *",
   "card.needHelpContactSupport": "サポートが必要ですか？カードを再発行するには、Zioneサポートに連絡してください：",
+  // deprecated: superseded by card.newToProvider (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "card.newToKaiserex": "はじめての",
   "card.next": "次へ",
   "card.noMonthlyFee": "月額手数料なし",
@@ -487,6 +492,7 @@ export default {
   "card.spendCryptoAnywhere": "Gero Cardなら、暗号資産をどこでも使えます。",
   "card.standardFees": "標準手数料（キャンペーン期間終了後）",
   "card.startKYCProcess": "KYC手続きを開始",
+  // deprecated: superseded by card.geroHoldersIncentives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "card.startingMayFirst": "2027年5月1日から、",
   "card.stateProvinceWithAsterisk": "州/都道府県 *",
   "card.step1CreateKaiserex": "ステップ1：Zione（Geroのカードプログラム提携先）のアカウントを作成",
@@ -527,6 +533,7 @@ export default {
   "card.viewCardDetails": "カードの詳細を表示",
   "card.viewCardDetailsSubtitle": "カードの詳細を表示します。この操作は取り消せません。",
   "card.viewCardDetailsTab": "カードの詳細を表示",
+  // deprecated: superseded by card.geroHoldersIncentives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "card.willEnjoyTokenIncentives": "は、手数料免除の形でトークン特典を受けられます。",
   "card.writeDeliveryDetails": "配送先の情報を入力してください。カードは10〜20日で発送されます。",
   "card.yourAdaBalance": "ADA残高：",
@@ -844,6 +851,7 @@ export default {
   "common.drop": "ここに画像をドロップ",
   "common.noResults": "結果が見つかりません",
   "common.connect": "接続",
+  // deprecated: superseded by common.connectToSite (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "common.connectTo": "接続先：",
   "common.connecting": "接続中…",
   "common.contacts": "連絡先",
@@ -922,6 +930,7 @@ export default {
   "common.ok": "OK",
   "common.onceSignedIrreversible": "署名すると、この操作は取り消せません。",
   "common.oneOrMoreNumbersRequired": "数字が1つ以上必要です",
+  // deprecated: superseded by receive.specifyAmountOptional (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "common.optional": "任意",
   "common.or": "または",
   "common.other": "その他",
@@ -1232,6 +1241,7 @@ export default {
   "dashboard.bluetooth": "Bluetooth",
   "dashboard.browseDeals": "特典を見る",
   "dashboard.browseStakePools": "ステークプールを探す",
+  // deprecated: superseded by emptyState.buyCurrency (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "dashboard.buy": "購入",
   "dashboard.buyCurrency": "{currency}を購入",
   "dashboard.buying": "購入",
@@ -1951,6 +1961,7 @@ export default {
   "governance.limitOneVote": "メンバー1人につき1票に制限",
   "governance.submitProposal": "提案を提出",
   "governance.proposalCreated": "提案を作成しました",
+  // deprecated: superseded by governance.minimumVotingPowerYours (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "governance.minimumVotingPower": "必要な最低投票力",
   "governance.yours": "自分",
   "governance.mustHaveStakeAddress": "登録済みのステークアドレスが必要です",
@@ -1982,8 +1993,11 @@ export default {
   "governance.yourStakeAddress": "ステークアドレス",
   "governance.confirmJoin": "確認して参加",
   "governance.treasuryAddresses": "トレジャリーアドレス",
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "governance.timeBonus": "期間ボーナス",
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "governance.after": "必要期間：",
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "governance.epochs": "エポック",
   "governance.autoApproved": "メンバー登録は自動的に承認されます",
   "governance.requiresApproval": "メンバー登録には管理者の承認が必要です",
@@ -2094,8 +2108,10 @@ export default {
   "navigation.backToSafety": "安全なページに戻る",
   "navigation.becomeDRep": "DRepになる",
   "navigation.betaVersion": "これは**ベータ版**です。正式版はこちら：",
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "navigation.betaVersionNoticePrefix": "これは",
   "navigation.betaVersionNoticeBold": "ベータ版",
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "navigation.betaVersionNoticeSuffix": "です。正式版は",
   "navigation.blog": "ブログ",
   "navigation.buyOrSellDescription": "クレジットカードまたは銀行振込でADAを購入/売却",
@@ -2144,11 +2160,13 @@ export default {
   "navigation.governanceMe": "マイガバナンス",
   "navigation.governmentIdOnly": "政府発行の本人確認書類のみ",
   "navigation.hdPath": "HDパス",
+  // deprecated: superseded by navigation.improveCardanoShieldWebsite and navigation.improveCardanoShieldTransaction (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "navigation.improveCardanoShield": "{type}が不正なものか信頼できるものかを報告すると、Cardano Shieldの改善に役立ちます。",
   "navigation.improvedPerformanceAndUX": "パフォーマンスとUXの向上",
   "navigation.improvedPerformanceDesc1": "バックエンドとフロントエンドの両方でパフォーマンスを大幅に改善しました。Geroダッシュボードはより速く、よりスムーズになり、今後の機能拡張にも対応できるようになりました。",
   "navigation.improvedPerformanceDesc2": "このアップグレードは、Gero Crypto Card、エンタープライズマルチシグウォレット、Bitcoin DeFiポータルなど、今後の機能の土台になります。",
   "navigation.improvedUx": "UXの向上",
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "navigation.inChromeStore": "（Chromeウェブストア）から入手できます。",
   "navigation.interactingWithHardware": "ハードウェアウォレットでの操作",
   "navigation.invalidPassword": "パスワードが無効です",
@@ -2197,6 +2215,7 @@ export default {
   "navigation.reportWebsite": "ウェブサイトを報告",
   "navigation.retakePhoto": "写真を撮り直す",
   "navigation.seedPhraseStep": "復元フレーズ",
+  // deprecated: superseded by navigation.selectedFileName (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "navigation.selectedFile": "選択したファイル：",
   "navigation.send": "送信",
   "navigation.sendDescription": "ADAやその他の資産を任意のウォレットアドレスに送信",
@@ -2534,6 +2553,7 @@ export default {
   "perpetuals.withdrawAmount": "出金額",
   "perpetuals.estimatedCredit": "推定反映額（USD）",
   "perpetuals.estimatedReceived": "推定受取額",
+  // deprecated: superseded by perpetuals.quoteExpiresIn (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "perpetuals.quoteExpires": "見積もりの残り時間",
   "perpetuals.stablecoinWarning": "価格変動のある資産は、入金時に自動でステーブルコインに変換されます。",
   "perpetuals.marginSafetyWarning": "この出金により、証拠金が安全な水準を下回る可能性があります。",
@@ -3281,6 +3301,7 @@ export default {
   "gerovault.notes.pending": "送信中",
   "gerovault.proposals.send.action": "共同所有者に送信",
   "gerovault.detail.balance.nativeAssets": "+ネイティブアセット{count}件",
+  // deprecated: superseded by gerovault.detail.sync.summary (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "gerovault.detail.sync.title": "同期状況",
   "gerovault.detail.sync.fresh": "最新",
   "gerovault.detail.sync.stale": "古い",
@@ -3991,6 +4012,7 @@ export default {
   "gerovault.detail.balance.unnamedAsset": "名前のないアセット",
   "gerovault.detail.balance.policy": "ポリシー",
   "gerovault.detail.balance.locked": "このウォレットが把握していないデータムでロックされたアウトプットの{amount} ADA（アウトプット：{count}件）は、合計に含まれていません。",
+  // deprecated: superseded by gerovault.detail.balance.datumHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "gerovault.detail.balance.datumHash": "データムハッシュ",
   "gerovault.detail.balance.failed": "残高を読み込めませんでした。",
   "gerovault.detail.balance.unknown": "残高を取得できません",
@@ -4035,6 +4057,7 @@ export default {
   "gerovault.history.unknown": "このトランザクションのインプットの1つをこのデバイスで確認できなかったため、誰が支払ったかは表示されません。",
   "gerovault.history.outputs": "アウトプット",
   "gerovault.history.from": "送信元",
+  // deprecated: superseded by gerovault.history.signedByNames (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "gerovault.history.signedBy": "署名者：",
   "gerovault.history.thisWallet": "このウォレット",
   "gerovault.history.viewInHistory": "履歴で表示",
@@ -4093,6 +4116,7 @@ export default {
   "gerovault.detail.participants.you": "（自分）",
   "gerovault.detail.participants.roleOwner": "所有者",
   "gerovault.detail.participants.roleBackup": "バックアップ保持者",
+  // deprecated: superseded by gerovault.detail.participants.keyHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "gerovault.detail.participants.keyHash": "鍵ハッシュ",
   "gerovault.detail.participants.checkNote": "検証の記録は、このデバイスにのみ保存されます。",
   "gerovault.detail.check.unchecked": "未検証",
@@ -5310,6 +5334,7 @@ export default {
   "transactions.address": "アドレス",
   "transactions.tokens": "トークン",
   "transactions.utxoDetails": "UTxOの詳細",
+  // deprecated: superseded by transactions.lovelaceAmount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "transactions.lovelace": "Lovelace",
   "transactions.nativeTokens": "ネイティブトークン",
   "transactions.datum": "データム",
@@ -5543,6 +5568,7 @@ export default {
   "wallet.duplicateRecipient": "受取人を複製",
   "wallet.removeRecipient": "受取人を削除",
   "wallet.noContacts": "保存済みの連絡先はまだありません",
+  // deprecated: superseded by wallet.amountLockedForTokens (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "wallet.lockedForTokens": "はウォレット内のネイティブトークン用にロック中",
   "wallet.sendEntireWallet": "ウォレット全体を送信",
   "wallet.adaRequiredForTokens": "Cardanoでは、トークンの送信にADAを添える必要があります。",
@@ -5645,6 +5671,7 @@ export default {
   "wallet.stayTuned": "最新情報は追ってお知らせします。",
   "welcome.adLabs": "A.D. Labs",
   "welcome.adjustDistance": "スキャンしやすくするには、距離を調整し、必要に応じてKeystoneのQRコードをタップしてください",
+  // deprecated: superseded by welcome.agreeToTermsLink (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "welcome.agreeToTerms": "次の内容を読み、同意します：",
   "welcome.approveOnKeystone": "Keystoneで承認してから「続ける」を選択し、KeystoneのQRコードをGeroでスキャンしてください。",
   "welcome.reviewFirmware": "ファームウェア",
@@ -5668,6 +5695,7 @@ export default {
   "welcome.glass": "画面",
   "welcome.hardwareWalletDescription": "ハードウェアウォレットはコールドウォレットの一種で、暗号資産を保持する方法として特に安全性の高いものの1つです。秘密鍵を外部の物理デバイス（通常はUSBまたはBluetoothデバイス）に保存する仕組みです。",
   "welcome.hardwareWalletType": "どの種類のハードウェアウォレットを接続しますか？",
+  // deprecated: superseded by welcome.agreeToTermsLink (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "welcome.iHaveReadTerms": "次の内容を読み、同意します：",
   "welcome.installBitcoinApp": "まだの場合は、{walletType}にBitcoinアプリをインストールしてください。",
   "welcome.installCardanoApp": "まだの場合は、{walletType}にCardanoアプリをインストールしてください。",
@@ -5885,6 +5913,7 @@ export default {
   "security.lockSettingsDescription": "ウォレットのセキュリティを設定",
   "security.unlockMethod": "ウォレットのロック解除方法",
   "security.twoFactorAuth": "2要素認証",
+  // deprecated: superseded by security.lockSummary (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "security.autoLock": "自動ロック",
   "security.selectUnlockMethod": "ロック解除方法を選択",
   "security.selectHowToUnlock": "ウォレットのロック解除方法を選択してください",
@@ -6520,6 +6549,7 @@ export default {
   "miniGero.gainers": "値上がり",
   "miniGero.losers": "値下がり",
   "miniGero.new": "新規",
+  // deprecated: superseded by miniGero.volValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "miniGero.vol": "出来高",
   "miniGero.marketCap": "時価総額",
   "miniGero.volume24h": "24時間出来高",
@@ -6533,7 +6563,9 @@ export default {
   "receive.addressType": "アドレスタイプ",
   "receive.yourAddress": "自分のアドレス",
   "receive.amountIncluded": "数量を含む",
+  // deprecated: superseded by receive.specifyAmountOptional (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "receive.specifyAmount": "数量を指定",
+  // deprecated: superseded by receive.amountBtc (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "receive.amount": "数量",
   "receive.addLabel": "ラベルを追加",
   "receive.label": "ラベル",
@@ -6678,6 +6710,7 @@ export default {
   "bitcoin.signedPsbt": "署名済みPSBT",
   "bitcoin.hardwareMessageSigningNotSupported": "ハードウェアウォレットでのメッセージ署名には、まだ対応していません。",
   "bitcoin.walletTypeUnsupportedInPanel": "この種類のウォレットは、ここでの署名にまだ対応していません。",
+  // deprecated: superseded by bitcoin.psbtReview.walletReceives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "bitcoin.psbtReview.entersWallet": "ウォレットの受取額",
   "bitcoin.psbtReview.youSign": "自分が署名するインプット",
   "bitcoin.psbtReview.othersSign": "自分以外のインプット：{count}件",
@@ -6786,12 +6819,14 @@ export default {
   "babylon.stakeDialog.totalLocked": "合計ロック量",
   "babylon.stakeDialog.willBeLockedFor": "ロック期間：",
   "babylon.stakeDialog.stakeNow": "署名してステーク",
+  // deprecated: superseded by babylon.stakeDialog.stakeSuccessTx (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "babylon.stakeDialog.stakeSuccess": "ステーキングトランザクションを送信しました",
   "babylon.stakeDialog.viewOnExplorer": "Mempoolで表示",
   "babylon.yourPosition": "ステーク中のポジション",
   "babylon.delegation": "件の委任",
   "babylon.delegations": "件の委任",
   "babylon.noPositionYet": "アクティブなポジションはまだありません",
+  // deprecated: superseded by babylon.stakingParamsVersion (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "babylon.stakingParams": "パラメーターv",
   "babylon.duration": "期間",
   "babylon.noProviders": "ファイナリティプロバイダーが見つかりません",
@@ -6817,6 +6852,7 @@ export default {
   "babylon.tooltip.unbondingTime": "ロック期間の終了前に解除する場合に、BTCが解放されるまで待つ必要がある期間です。",
   "babylon.stakeWith": "「{name}」でステーク",
   "babylon.noDescription": "説明はありません",
+  // deprecated: superseded by babylon.identityValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "babylon.identityVerified": "識別情報",
   "babylon.totalTvl": "合計TVL",
   "babylon.activeStakers": "アクティブ",
@@ -6906,6 +6942,7 @@ export default {
   "lightning.amount": "数量",
   "lightning.network": "ネットワーク",
   "lightning.expiry": "有効期間",
+  // deprecated: superseded by lightning.expiryMinutes (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "lightning.minutes": "分",
   "lightning.payViaBoltz": "Boltzで支払う",
   "lightning.paymentRequest": "支払いリクエスト（BOLT11）",
@@ -7147,6 +7184,7 @@ export default {
   "poolOperator.kesWarningTitle": "KESの期限切れ間近（残り{remaining}期間）",
   "poolOperator.kesWarningSubtitle": "ブロック生成を続けるには、KES鍵をローテーションしてください。",
   "poolOperator.deposit": "デポジット",
+  // deprecated: superseded by poolOperator.retiringInEpoch (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "poolOperator.retiring": "廃止予定",
   "poolOperator.epoch": "エポック",
   "poolOperator.live": "ライブ",
@@ -7572,6 +7610,7 @@ export default {
   "midnight.privateBalances.progress": "{applied} / {highest}件のイベントを適用済み",
   "midnight.privateBalances.locked": "プライベートトークンを同期するには、ロックを解除してください。",
   "midnight.privateBalances.empty": "プライベートトークンは見つかりませんでした。",
+  // deprecated: superseded by gerovault.assets.baseUnits (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "midnight.privateBalances.baseUnits": "最小単位",
   "midnight.privateBalances.unlock": "プライベートトークンの残高を読み取るには、ウォレットのロックを解除してください。ウォレットをロックするか切り替えると、同期は停止します。",
   "midnight.privateBalances.failed": "プライベート残高の同期を開始できませんでした。",
@@ -8457,6 +8496,7 @@ export default {
   "solana.dapp.changesUnknown": "Geroでは、このトランザクションによる変化を表示できません。",
   "solana.dapp.feePaidBySite": "サイトが負担",
   "solana.dapp.programs": "プログラム",
+  // deprecated: superseded by solana.dapp.unknownProgramId (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "solana.dapp.unknownProgram": "不明なプログラム",
   "solana.dapp.sendNote": "署名するとすぐにGeroが送信します。",
   "solana.dapp.acknowledge": "リスクを理解したうえで署名する",
@@ -8741,4 +8781,61 @@ export default {
   "midnight.swap.error.private.contract": "このオファーはコントラクトを呼び出すため、Geroでは受けられません。",
   "midnight.swap.error.private.dust": "このオファーはDUSTを移動させるため、Geroでは受けられません。",
   "midnight.swap.error.private.expiry": "このオファーは有効期限が近すぎるか遠すぎるため、受けられません。",
+  // One message per sentence, where a template or script used to join fragments or append punctuation:
+  // each language orders the sentence and picks its punctuation itself. {slots} of <i18n-t> messages are filled with markup.
+  "common.labelColon": "{label}：",
+  "common.labelValue": "{label}：{value}",
+  "governance.timeBonusAfterEpochs": "期間ボーナス：{epochs}エポック経過後に{multiplier}倍",
+  "governance.minimumVotingPowerYours": "必要な最低投票力：{min}（自分：{yours}）",
+  "card.newToProvider": "{provider}は初めてですか？",
+  "card.geroHoldersIncentives": "2027年5月1日から、{holders}は手数料免除の形でトークン特典を受けられます。",
+  "navigation.betaVersionNotice": "これは{beta}です。正式版は{link}（Chromeウェブストア）から入手できます。",
+  "navigation.improveCardanoShieldWebsite": "ウェブサイトが不正なものか信頼できるものかを報告すると、Cardano Shieldの改善に役立ちます。",
+  "navigation.improveCardanoShieldTransaction": "トランザクションIDが不正なものか信頼できるものかを報告すると、Cardano Shieldの改善に役立ちます。",
+  "security.lockSummary": "ウォレットのロック解除方法：{method} • 自動ロック：{autoLock}",
+  "security.lockSummaryWithPassKey": "ウォレットのロック解除方法：{method} • 自動ロック：{autoLock} • PassKey：{passKey}",
+  "midnight.sponsor.feePaidByName": "手数料の支払い元：{name}",
+  "babylon.identityValue": "識別情報：{identity}",
+  "bitcoin.psbtReview.walletReceives": "ウォレットの受取額：{amount} {ticker}",
+  "bitcoin.networkFeeSats": "ネットワーク手数料：{value} sats",
+  "gerovault.detail.sync.summary": "同期状況：{state}、{read}",
+  "gerovault.payout.rowProblem": "{row}{problem}",
+  "welcome.agreeToTermsLink": "{terms}を読み、同意します。",
+  "help.updatesPage.staleOneOthersFresh": "{source}は、最後に取得したスナップショット（{date}確認）を表示しています。ほかの情報源は最新です。 | {source}は、最後に取得したスナップショット（{date}確認）を表示しています。ほかの{count}件の情報源は最新です。",
+  "help.updatesPage.unavailableOneOthersFresh": "{source}は現在利用できません。ほかの情報源は最新です。 | {source}は現在利用できません。ほかの{count}件の情報源は最新です。",
+  "lightning.expiryMinutes": "{minutes}分",
+  "poolOperator.periodsRemainingCount": "残り{count}期間 | 残り{count}期間",
+  "poolOperator.retiringInEpoch": "エポック{epoch}で廃止予定",
+  "receive.specifyAmountOptional": "数量を指定（任意）",
+  "receive.amountBtc": "数量（BTC）",
+  "errors.buildTransactionFailedReason": "トランザクションの作成に失敗しました：{reason}",
+  // A number and its unit or label are one message too: Japanese writes {count}件, and puts a label before its count.
+  "miniGero.volValue": "出来高：{value}",
+  "babylon.blocksCount": "{count}ブロック",
+  "gerovault.assets.change24hValue": "{change}（24時間）",
+  "blog.minReadCount": "{minutes}分で読めます",
+  "wallet.amountLockedForTokens": "{amount} {ticker}はウォレット内のネイティブトークン用にロック中",
+  "assets.itemsCount": "{count}件 | {count}件",
+  "poolOperator.countLabel": "{label}：{count}",
+  "poolOperator.allPeersCount": "すべて：{count}",
+  "transactions.lovelaceAmount": "（{amount} lovelace）",
+  "card.priceInGero": "{price}相当の$GERO",
+  "transactions.plusTokens": "+{count}トークン | +{count}トークン",
+  // A label and its value are one message as well: Japanese joins them with a full-width colon and no space.
+  "perpetuals.quoteExpiresIn": "見積もりの残り時間：{time}",
+  "signTx.networkFeeAmount": "ネットワーク手数料：{fee}",
+  "navigation.selectedFileName": "選択したファイル：{name}",
+  "babylon.stakingParamsVersion": "パラメーターv{version}",
+  "babylon.stakeAmountRange": "最小ステーク：{min} · 最大ステーク：{max} BTC",
+  "babylon.stakeDialog.stakeSuccessTx": "ステーキングトランザクションを送信しました：{txId}",
+  "common.connectToSite": "接続先：{site}",
+  "solana.dapp.unknownProgramId": "不明なプログラム（{id}）",
+  "midnight.common.publicPrivateAmounts": "パブリック：{public} / プライベート：{private}",
+  "search.policyIdValue": "ポリシーID：{id}",
+  "gerovault.history.signedByNames": "署名者：{names}",
+  "gerovault.vault.idValue": "Vault ID：{id}",
+  "gerovault.detail.participants.keyHashValue": "鍵ハッシュ：{hash}",
+  "gerovault.detail.balance.datumHashValue": "データムハッシュ：{hash}",
+  // A value in brackets after a label: Japanese writes full-width brackets and no space.
+  "common.labelParens": "{label}（{value}）",
 };

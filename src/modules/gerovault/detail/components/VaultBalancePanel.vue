@@ -31,7 +31,11 @@
         <ul v-if="detailsVisible" class="vault-balance__locked-list">
           <li v-for="u in balance.locked" :key="`${u.txId}#${u.index}`" class="t-caption">
             <ChunkedValue :value="`${u.txId}#${u.index}`" />
-            <span class="vault-balance__datum">{{ $t('gerovault.detail.balance.datumHash') }} <ChunkedValue :value="u.datumHash" /></span>
+            <span class="vault-balance__datum">
+              <i18n-t keypath="gerovault.detail.balance.datumHashValue">
+                <template #hash><ChunkedValue :value="u.datumHash" /></template>
+              </i18n-t>
+            </span>
           </li>
         </ul>
       </GNote>

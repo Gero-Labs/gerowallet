@@ -4,11 +4,11 @@
       {{ asset.name }}
     </v-card-title>
     <v-card-subtitle class="pb-0">
-      {{ $t('assets.unit') }}: {{ filters.truncate(asset.unit) }}
+      {{ $t('common.labelValue', { label: $t('assets.unit'), value: filters.truncate(asset.unit) }) }}
       <CopyButton class="ml-1" :value="asset.unit" x-small></CopyButton>
     </v-card-subtitle>
     <v-card-subtitle class="py-0 pb-3">
-      {{ $t('assets.fingerprint') }}: {{  filters.truncate(asset.fingerprint) }}
+      {{ $t('common.labelValue', { label: $t('assets.fingerprint'), value: filters.truncate(asset.fingerprint) }) }}
       <CopyButton class="ml-1" :value="asset.fingerprint" x-small></CopyButton>
       <ExplorerLink type="asset" :id="asset.fingerprint" x-small />
     </v-card-subtitle>

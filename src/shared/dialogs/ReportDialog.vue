@@ -4,7 +4,7 @@
     :isOpen="isOpen"
     @close="$emit('close')"
     :title="reportSite ? $t('navigation.reportWebsite') : $t('navigation.reportTransaction')"
-    :subtitle="$t('navigation.improveCardanoShield', { type: reportSite ? $t('navigation.website').toLowerCase() : $t('navigation.transactionId').toLowerCase() })"
+    :subtitle="reportSite ? $t('navigation.improveCardanoShieldWebsite') : $t('navigation.improveCardanoShieldTransaction')"
     :min-height="0"
     :persistent="false"
   >
@@ -47,11 +47,11 @@
         <v-stepper-window-item :value="1">
           <v-form ref="form" v-model="valid" >
             <div class="d-flex mb-1" v-if="reportSite">
-              <v-label size="small" class="white--text pr-1" style="align-content: center;">{{ $t('navigation.website') }}:</v-label>
+              <v-label size="small" class="white--text pr-1" style="align-content: center;">{{ $t('common.labelColon', { label: $t('navigation.website') }) }}</v-label>
               {{ reportSite }}
             </div>
             <div class="d-flex mb-3" v-if="reportTx">
-              <v-label size="small" class="white--text" style="align-content: center;">{{ $t('navigation.transactionId') }}:</v-label>
+              <v-label size="small" class="white--text" style="align-content: center;">{{ $t('common.labelColon', { label: $t('navigation.transactionId') }) }}</v-label>
               <div>
                 <a class="ml-1" style="color: var(--g-accent); align-items: center;" :href="reportTxUrl" target="_blank" rel="noopener noreferrer">{{ truncate(reportTx) }}</a>
                 <CopyButton x-small :value="reportTx" class="ml-1"></CopyButton>
@@ -143,7 +143,7 @@
           <p>{{ description }}</p>
           <v-label size="small" class="grey--text mb-2">{{ $t('navigation.evidence') }}</v-label>
           <p>{{ evidence }}</p>
-          <p v-if="uploadFile" class="mb-0">{{ $t('navigation.selectedFile') }} {{ uploadFile.name }}</p>
+          <p v-if="uploadFile" class="mb-0">{{ $t('navigation.selectedFileName', { name: uploadFile.name }) }}</p>
           <div class="d-flex justify-center">
             <v-img v-if="imageUrl" :src="imageUrl" max-width="300" class="mt-4"></v-img>
           </div>

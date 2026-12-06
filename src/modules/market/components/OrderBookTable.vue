@@ -28,9 +28,9 @@
     <template v-else>
       <!-- Column headers -->
       <div class="ob-header t-label">
-        <span>{{ $t('market.price') }} ({{ currencySymbol }})</span>
-        <span class="text-right">{{ $t('market.size') }} ({{ currencySymbol }})</span>
-        <span class="text-right">{{ $t('market.total') }} ({{ currencySymbol }})</span>
+        <span>{{ $t('common.labelParens', { label: $t('market.price'), value: currencySymbol }) }}</span>
+        <span class="text-right">{{ $t('common.labelParens', { label: $t('market.size'), value: currencySymbol }) }}</span>
+        <span class="text-right">{{ $t('common.labelParens', { label: $t('market.total'), value: currencySymbol }) }}</span>
       </div>
 
       <!-- Asks (sell side) — highest ask at top, lowest ask near spread -->

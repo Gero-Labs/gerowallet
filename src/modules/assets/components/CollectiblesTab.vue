@@ -27,7 +27,7 @@
               <!-- Overlay badges -->
               <div class="card-badges">
                 <v-chip size="small" variant="outlined" class="quantity-chip">
-                  {{ Number(collection.quantity || 1).toLocaleString('en-US') }} {{ $t('assets.items') }}
+                  {{ $t('assets.itemsCount', { count: Number(collection.quantity || 1).toLocaleString('en-US') }, Number(collection.quantity || 1)) }}
                 </v-chip>
                 <v-chip v-if="collection.isScam" size="small" color="error">
                   <v-icon start size="x-small">mdi-alert-decagram</v-icon>

@@ -157,7 +157,7 @@
         </div>
         <div v-if="bolt11.expiry" class="t-body-sm lnl-facts__row">
           <dt>{{ $t('lightning.expiry') }}</dt>
-          <dd class="g-num">{{ bolt11.expiry / 60 }} {{ $t('lightning.minutes') }}</dd>
+          <dd class="g-num">{{ $t('lightning.expiryMinutes', { minutes: bolt11.expiry / 60 }) }}</dd>
         </div>
       </dl>
 

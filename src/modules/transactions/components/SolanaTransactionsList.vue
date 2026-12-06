@@ -5,7 +5,10 @@
   <v-card flat class="glass-panel sol-tx-list">
     <div class="sol-tx-list__head">
       <span class="sol-tx-list__title">
-        {{ $t('transactions.history') }} (<span class="g-num">{{ history.length }}</span>)
+        <i18n-t keypath="common.labelParens">
+          <template #label>{{ $t('transactions.history') }}</template>
+          <template #value><span class="g-num">{{ history.length }}</span></template>
+        </i18n-t>
       </span>
       <v-text-field
         v-model="searchInput"
@@ -138,7 +141,7 @@ function kindOf(tx: SolanaHistoryRow): TxKind {
 /** Its time; for a landed row with no block time, its slot; otherwise still confirming. */
 function whenOf(tx: SolanaHistoryRow): string {
   if (tx.blockTime) return formatTime(tx.blockTime);
-  return isConfirmedSolanaTx(tx) ? `${t('poolOperator.slot')} ${formatInt(tx.slot)}` : t('solana.pending');
+  return isConfirmedSolanaTx(tx) ? t('gerovault.spend.sheet.slot', { slot: formatInt(tx.slot) }) : t('solana.pending');
 }
 
 function shortSignature(signature: string): string {

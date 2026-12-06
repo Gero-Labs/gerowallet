@@ -8,6 +8,7 @@ import { defineComponent, h, nextTick, ref } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type RouteLocationNormalized } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import { displayLabel, numberVerification } from '@/shared/gerovault';
 import type { VaultChainReader, VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import GerovaultOverview from '@/modules/gerovault/views/GerovaultOverview.vue';
@@ -76,6 +77,7 @@ async function mountAt(path: string, options: { store: VaultStore; reader?: Vaul
     attachTo: document.body,
     global: {
       plugins: [createTestVuetify(), router],
+      components: { 'i18n-t': I18nTStub },
       config: { globalProperties: mockGlobalProperties({ $t }) },
       provide: {
         [GEROVAULT_STORE as symbol]: options.store,

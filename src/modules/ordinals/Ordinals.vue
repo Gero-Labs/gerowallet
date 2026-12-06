@@ -154,7 +154,7 @@
           <span class="ord-rune__text">
             <span class="t-body-sm ord-rune__name">{{ rune.rune.spaced_name }}</span>
             <span class="t-caption">
-              {{ $t('ordinals.balance') }}:
+              {{ $t('common.labelColon', { label: $t('ordinals.balance') }) }}
               <span class="g-num ord-rune__balance">{{ formatRuneBalance(rune.balance) }}</span>
             </span>
           </span>
