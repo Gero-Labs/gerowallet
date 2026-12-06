@@ -5,8 +5,7 @@
       <InfoTooltip
         :label="t('settings.ownership.method.timingLabel')"
         :text="t('settings.ownership.method.timing', { hardware: benchmark.hardware })"
-        :open-delay="160"
-        :open-on-click="true"
+        open-on-tap
       />
     </legend>
     <label class="method" :class="{ selected: modelValue === 'browser', single: !NATIVE_OWNERSHIP_ENABLED }">
@@ -85,8 +84,7 @@
               v-if="option.id === 'cuda'"
               :label="t('settings.ownership.method.gpuLabel')"
               :text="t('settings.ownership.method.gpu')"
-              :open-delay="160"
-              :open-on-click="true"
+              open-on-tap
             />
             <span v-if="faster === option.id" class="t-caption faster">
               {{ t('settings.ownership.method.faster') }}

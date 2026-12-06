@@ -266,6 +266,7 @@ describe('optional Cardano ownership proof', () => {
     await advanced();
     const help = view.get('button[aria-label="settings.ownership.method.gpuLabel"]');
     expect(help.element.closest('label')).toBeNull();
+    await help.trigger('pointerenter', { pointerType: 'touch' });
     await help.trigger('click');
     await flushPromises();
     expect(document.getElementById(help.attributes('aria-describedby')!)?.textContent).toContain('settings.ownership.method.gpu');
