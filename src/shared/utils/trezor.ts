@@ -553,12 +553,16 @@ export default {
    * @param payload - Data to sign (hex)
    * @param networkId - Network Id
    * @param keys - The wallet's keys; the signing path is the matched key's
+   * @param rewardHeader - Only for a stake key: put the reward address in the COSE `address`
+   *   header (the device's REWARD address parameters), as software and Ledger signers do. Without
+   *   it the device puts the key's hash there. Opt-in, so dApp signing is unchanged.
    */
   async signData(
     address: string,
     payload: string,
     networkId: number,
     keys: Keys,
+    rewardHeader?: { readonly protocolMagic: number },
   ): Promise<{
     signatureHex: string;
     signingPublicKeyHex: string;
@@ -592,6 +596,10 @@ export default {
         throw new Error('Address not found in wallet keys');
       }
       const derivationPath: string = matchingKey.path;
+      const isStakeKey = keys.stake.some(key => key.address === normalizedAddress && key.path === derivationPath);
+      if (rewardHeader && !isStakeKey) {
+        throw new Error('A reward address header needs a stake key');
+      }
 
       // Sign the message with Trezor using the correct parameter structure
       const result = await TrezorConnect.cardanoSignMessage({
@@ -599,6 +607,10 @@ export default {
         payload,  // Required: hex-encoded payload
         networkId,
         hashPayload: false,  // Don't hash, the payload is already in correct format
+        ...(rewardHeader ? {
+          protocolMagic: rewardHeader.protocolMagic,
+          addressParameters: { addressType: PROTO.CardanoAddressType.REWARD, stakingPath: derivationPath },
+        } : {}),
       } as Trezor.CardanoSignMessage);
 
       if (!result.success) {

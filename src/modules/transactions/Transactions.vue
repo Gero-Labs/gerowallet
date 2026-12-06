@@ -1,35 +1,48 @@
 <template>
   <div class="tx-page">
-    <!-- Solana has no UTxOs: only the history tab. -->
-    <div v-if="!isSolana" class="tx-tabs" role="tablist" :aria-label="$t('transactions.title')">
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeTab === 0 ? 'true' : 'false'"
-        :class="['tx-tab', { 'tx-tab--active': activeTab === 0 }]"
-        @click="activeTab = 0"
-      >
-        <v-icon size="small">mdi-history</v-icon>
-        {{ $t('transactions.history') }}
-        <span class="tx-tab__count g-num">{{ txCount }}</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeTab === 1 ? 'true' : 'false'"
-        :class="['tx-tab', { 'tx-tab--active': activeTab === 1 }]"
-        @click="selectUtxosTab()"
-      >
-        <NotificationDot :show="isFeatureNew('transactions.utxos')" color="error" overlap bordered>
-          <v-icon size="small">mdi-cube-outline</v-icon>
-        </NotificationDot>
-        {{ $t('transactions.utxos') }}
-        <span class="tx-tab__count g-num">{{ utxoCount }}</span>
-      </button>
+    <!-- Solana has no UTxOs: only the history tab, and no Tax view. -->
+    <div v-if="!isSolana" class="tx-head">
+      <div class="tx-tabs" role="tablist" :aria-label="$t('transactions.title')">
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 0 ? 'true' : 'false'"
+          :class="['tx-tab', { 'tx-tab--active': activeTab === 0 }]"
+          @click="activeTab = 0"
+        >
+          <v-icon size="small">mdi-history</v-icon>
+          {{ $t('transactions.history') }}
+          <span class="tx-tab__count g-num">{{ txCount }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 1 ? 'true' : 'false'"
+          :class="['tx-tab', { 'tx-tab--active': activeTab === 1 }]"
+          @click="selectUtxosTab()"
+        >
+          <NotificationDot :show="isFeatureNew('transactions.utxos')" color="error" overlap bordered>
+            <v-icon size="small">mdi-cube-outline</v-icon>
+          </NotificationDot>
+          {{ $t('transactions.utxos') }}
+          <span class="tx-tab__count g-num">{{ utxoCount }}</span>
+        </button>
+      </div>
+      <!-- History's Ledger / Tax switch (`?view=tax`); in the Tax view the panel carries its own. -->
+      <HistoryViewSwitch
+        v-if="taxAvailable && activeTab === 0 && historyView === 'ledger'"
+        :model-value="'ledger'"
+        @update:model-value="setHistoryView"
+      />
+    </div>
+
+    <!-- History › Tax: Nexus's tax data for this account. -->
+    <div v-if="activeTab === 0 && historyView === 'tax'" class="tx-tax">
+      <AccountTaxPanel @view="setHistoryView" />
     </div>
 
     <!-- History. v-show keeps the list (scroll position, search, filters) alive across tab switches. -->
-    <div v-show="activeTab === 0" class="tx-split" role="tabpanel">
+    <div v-show="activeTab === 0 && historyView === 'ledger'" class="tx-split" role="tabpanel">
       <MidnightTransactionsList
         v-if="isMidnight"
         ref="transactionsCard"
@@ -121,6 +134,9 @@ import { liveMidnightRow } from '@/modules/transactions/components/midnightTxSel
 import { bitcoinUtxoRows } from '@/modules/transactions/components/bitcoinUtxoRows';
 import { Blockchain } from '@/models/types';
 import { isFeatureNew, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import HistoryViewSwitch, { type HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
+import AccountTaxPanel from '@/modules/tax/AccountTaxPanel.vue';
 
 const vmProxy = getCurrentInstance()!.proxy;
 const route = vmProxy.$route;
@@ -128,6 +144,14 @@ const route = vmProxy.$route;
 const isMidnight = computed(() => walletStore.loggedWallet?.chain === Blockchain.MIDNIGHT);
 const isBitcoin = computed(() => walletStore.loggedWallet?.chain === Blockchain.BITCOIN);
 const isSolana = computed(() => walletStore.loggedWallet?.chain === Blockchain.SOLANA);
+/** History › Tax: a Cardano account, while `isTaxViewEnabled` is on. */
+const taxAvailable = computed(() => walletStore.loggedWallet?.chain === Blockchain.CARDANO && featureFlagsStore.isTaxViewEnabled());
+/** History's view, as the route names it (`?view=tax`); the ledger otherwise, and always with the flag off. */
+const historyView = computed<HistoryView>(() => (taxAvailable.value && vmProxy.$route.query?.['view'] === 'tax' ? 'tax' : 'ledger'));
+function setHistoryView(next: HistoryView): void {
+  const { view: _view, ...rest } = vmProxy.$route.query ?? {};
+  void vmProxy.$router.replace({ query: next === 'tax' ? { ...rest, view: 'tax' } : rest }).catch(() => undefined);
+}
 
 const activeTab = ref(route.query?.['tab'] === 'utxos' && !isSolana.value ? 1 : 0);
 const utxosVisited = ref(activeTab.value === 1);
@@ -303,6 +327,23 @@ onMounted(() => {
   gap: var(--g-s-4);
   height: calc(100vh - 80px);
   padding: 0 var(--g-s-2) var(--g-s-2);
+}
+
+/* The tabs, and History's Ledger / Tax switch on the right. */
+.tx-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+}
+
+/* History › Tax scrolls on its own within the page's height. */
+.tx-tax {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* ─── Segmented History / UTxOs control ──────────────────────── */
