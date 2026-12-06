@@ -79,6 +79,13 @@ describe('a Trezor wallet\'s vault key', () => {
     expect(await verifyAttestation(attestation, material.credential, subject)).toEqual({ ok: true });
   });
 
+  it('never asks the device for a DRep key proof: a Trezor never signs as a vault DRep (GV-107)', async () => {
+    const a = attester(device);
+    const material = await openVaultKey(9, auth(), 3, deps(trezorWallet(), a));
+    expect(await codeOf(material.proveDRepKey({ kind: 'drepKey', digest: subject.digest, network: 'preprod' }))).toBe('not-supported');
+    expect(a.asked).toEqual([]);
+  });
+
   it('refuses another Trezor\'s keys, keys without a reachable device, and a Ledger\'s credential', async () => {
     expect(await codeOf(openVaultKey(9, auth(other), 0, deps(trezorWallet(), attester(other))))).toBe('TREZOR_WRONG_DEVICE');
     expect(await codeOf(openVaultKey(9, auth(), 0, deps(trezorWallet(), null)))).toBe('TREZOR_UNREACHABLE');

@@ -59,7 +59,7 @@ describe('the Trezor attester', () => {
     const id = a.id();
     p.send({ type: 'hello', attesterId: ID });
     await id;
-    p.send({ ...request, signer: { role: 3, index: 2 } });
+    p.send({ ...request, kind: 'drepKey', signer: 'drep' });
     await flush();
     await flush();
     expect(sign).not.toHaveBeenCalled();
