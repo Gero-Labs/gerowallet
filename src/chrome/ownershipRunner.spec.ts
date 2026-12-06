@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptMidnightProverPort, resetDeviceProverForTests } from '@/chains/midnight/midnightDeviceProver';
 import { MIDNIGHT_PROVER_DOCUMENT, MIDNIGHT_PROVER_PORT } from '@/chains/midnight/midnightDeviceProverProtocol';
 import { runOwnershipProof } from './ownershipRunner';
+import { nativeProof } from '@/chains/cardano/ownership/nativeClient';
+
+vi.mock('@/chains/cardano/ownership/nativeClient', () => ({ nativeProof: vi.fn() }));
 
 function event() {
   const listeners = new Set<(...args: unknown[]) => void>();
@@ -29,6 +32,28 @@ function fixture() {
 }
 
 describe('local ownership worker transport', () => {
+  it.each(['cpu', 'cuda'] as const)('requires independent verification of the %s proof and never forwards the key', async method => {
+    const { input, onMessage, postMessage } = fixture();
+    const result = { challenge: 'ff'.repeat(58), proof: '01'.repeat(292) };
+    vi.mocked(nativeProof).mockImplementationOnce(async (_, job) => {
+      job.root.fill(0);
+      return result;
+    });
+    const run = runOwnershipProof({ ...input, method });
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
+    const job = postMessage.mock.calls[0][0];
+    expect(job).toEqual({ type: 'ownership-verify', id: expect.any(Number), credential, ...result });
+    expect(input.root.every(byte => !byte)).toBe(true);
+    onMessage.fire({ type: 'ownership-result', id: job.id, ok: false, error: 'failed' });
+    await expect(run).rejects.toThrow('failed');
+  });
+  it('stops before browser proving when pairing fails', async () => {
+    const { input, postMessage } = fixture();
+    vi.mocked(nativeProof).mockRejectedValueOnce(new Error('nativeUnavailable'));
+    await expect(runOwnershipProof({ ...input, method: 'cpu' })).rejects.toThrow('nativeUnavailable');
+    expect(input.root.every(byte => !byte)).toBe(true);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
   beforeEach(resetDeviceProverForTests);
   afterEach(() => { resetDeviceProverForTests(); vi.unstubAllGlobals(); });
   it('uses the authenticated document, releases the root immediately and accepts only its own request', async () => {

@@ -25,6 +25,15 @@ export function ownershipAssets(root) {
         this.emitFile({ type: 'asset', fileName: 'ownership/' + path, source });
       }
       if (hash.digest('hex') !== RELEASE) this.error('Unexpected ownership proof runtime or public parameters.');
+      const verifier = readFileSync(join(root, 'src/vendor/native-verify.wasm'));
+      if (createHash('sha256').update(verifier).digest('hex') !== 'd32315dde9f5c92588a9df8f293cf03789a8260570843f5a765ba588b1dfad6e') {
+        this.error('Unexpected Gero Prover ownership verifier.');
+      }
+      this.emitFile({ type: 'asset', fileName: 'ownership/runtime/native-verify.wasm', source: verifier });
+      this.emitFile({
+        type: 'asset', fileName: 'ownership/runtime/nativeVerifyWorker.js',
+        source: readFileSync(join(root, 'src/chains/cardano/ownership/nativeVerifyWorker.js'), 'utf8'),
+      });
       this.emitFile({
         type: 'asset', fileName: 'ownership/runtime/guard.js',
         source: readFileSync(join(root, 'src/chains/cardano/ownership/guard.js'), 'utf8'),

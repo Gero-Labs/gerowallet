@@ -101,6 +101,27 @@ async function setupPassKey(index = 3) {
 }
 
 describe('PassKey ownership authorization', () => {
+  it.each(['cpu', 'cuda'] as const)('passes only an authenticated account to %s and refuses silent retry', async method => {
+    const { open, input, deps } = await setupPassKey(3);
+    const message = input();
+    const prf = message.passKeyPrf;
+    deps.prove = vi.fn(async job => {
+      expect(prf.every(byte => byte === 0)).toBe(true);
+      expect(job).toMatchObject({ account: 3, credential: hash(3), method });
+      expect(job).not.toHaveProperty('passKeyPrf');
+      job.onProgress('native', 0.05);
+      throw new Error('nativeUnavailable');
+    });
+    const port = open();
+    port.send({ ...message, method });
+    await vi.waitFor(() => expect(port.replies).toEqual([
+      { type: 'progress', stage: 'native', fraction: 0.05 },
+      { type: 'result', ok: false, error: 'nativeUnavailable' },
+    ]));
+    expect(deps.prove).toHaveBeenCalledOnce();
+    expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => byte === 0)).toBe(true);
+  });
+
   it.each([0, 3])('opens the group key for account %i with only its PassKey and clears both buffers', async (index) => {
     const { open, input, deps, group, selected } = await setupPassKey(index);
     if (index) expect(selected.encryptionMethod).toBeUndefined();
@@ -332,7 +353,8 @@ describe('dashboard-only ownership port', () => {
     expect(port.replies).toEqual([]);
   });
 
-  it.each([{ password: '' }, { walletId: '2' }, { account: 4 }, { root: [0] }, { code: 'bad' }, { type: 'sign' }])(
+  it.each([{ password: '' }, { walletId: '2' }, { account: 4 }, { root: [0] }, { code: 'bad' }, { type: 'sign' },
+    { method: 'unknown' }, { method: ['cpu'] }, { method: null }, { host: 'attacker' }])(
     'does not accept an untrusted request field %o', (extra) => {
       const { open, deps } = setup();
       const port = open();

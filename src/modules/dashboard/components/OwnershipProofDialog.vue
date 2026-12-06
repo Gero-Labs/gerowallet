@@ -5,10 +5,17 @@
     :title-lines="2"
     :subtitle="walletName"
     :min-height="0"
+    height="min(960px, calc(100dvh - 48px))"
     icon="mdi-shield-key-outline"
     @close="close"
   >
-    <v-card-text class="proof-body pt-3 px-3">
+    <v-card-text class="proof-body pt-3 px-5">
+      <div v-if="running || credential" class="proof-method t-body-sm">
+        <span>{{ t('settings.ownership.method.' + method) }}</span>
+        <time v-if="elapsed > 0" class="g-num" :datetime="'PT' + elapsed + 'S'">
+          {{ t('midnight.send.provingElapsed', { n: elapsed }) }}
+        </time>
+      </div>
       <div v-if="credential" role="status">
         <h3 class="proof-success">
           <v-icon size="20" color="var(--g-accent)" aria-hidden="true">mdi-check-circle-outline</v-icon>
@@ -33,14 +40,13 @@
       </div>
       <template v-else>
         <p class="t-body mb-3">{{ t('settings.ownership.scope') }}</p>
-        <div class="proof-info t-body mb-5">
-          <v-icon aria-hidden="true" size="20" color="var(--g-accent)">mdi-download-outline</v-icon>
-          <div>
-            <p class="mb-1">{{ t('settings.ownership.download') }}</p>
-            <p class="t-caption mb-0">{{ t('settings.ownership.privacy') }}</p>
-          </div>
-        </div>
-        <form v-if="twoFactor !== null" id="ownership-auth" autocomplete="off" @submit.prevent="prove">
+        <OwnershipProofMethods
+          v-if="twoFactor !== null"
+          :model-value="method"
+          @update:model-value="choose"
+          @ready="setReady"
+        />
+        <form v-if="twoFactor !== null && methodReady" id="ownership-auth" autocomplete="off" @submit.prevent="prove">
           <p v-if="prf" class="t-body d-flex align-center ga-2 mb-3">
             <v-icon aria-hidden="true" size="20" color="var(--g-accent)">mdi-fingerprint</v-icon>
             {{ t('settings.ownership.passKey') }}
@@ -74,7 +80,14 @@
         <GButton v-if="credential" tier="primary" @click="close">{{ t('common.done') }}</GButton>
         <template v-else>
           <GButton tier="secondary" @click="close">{{ t('common.cancel') }}</GButton>
-          <GButton v-if="!running" tier="primary" type="submit" form="ownership-auth" :disabled="!canSubmit">
+          <GButton
+            v-if="!running && method !== 'browser' && (!methodReady || error)"
+            tier="tertiary"
+            @click="choose('browser')"
+          >
+            {{ t('settings.ownership.method.useBrowser') }}
+          </GButton>
+          <GButton v-if="!running && methodReady" tier="primary" type="submit" form="ownership-auth" :disabled="!canSubmit">
             {{ t('settings.ownership.run') }}
           </GButton>
         </template>
@@ -85,13 +98,17 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
-import { OWNERSHIP_PORT, type OwnershipReply, type OwnershipRequest, type OwnershipStage } from '@/chains/cardano/ownership/protocol';
+import { useIntervalFn } from '@vueuse/core';
+import {
+  OWNERSHIP_PORT, type OwnershipMethod, type OwnershipReply, type OwnershipRequest, type OwnershipStage,
+} from '@/chains/cardano/ownership/protocol';
 import { getDb } from '@/db/wallet-db';
 import type { Wallet } from '@/models/types';
 import { evaluateWalletPrf, type PrfWalletRef } from '@/shared/utils/passkeyPrf';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import OwnershipProofMethods from './OwnershipProofMethods.vue';
 
 const props = defineProps<{ walletId: number; secretsId: number; walletName: string; prf?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -102,13 +119,23 @@ const hasSpendingPassword = ref(false);
 const needsPassword = computed(() => !props.prf || hasSpendingPassword.value || twoFactor.value === true);
 const password = ref('');
 const code = ref('');
+// Opening the dialog always starts in the browser, even on a paired device.
+const method = ref<OwnershipMethod>('browser');
+const nativeReady = ref(false);
+const methodReady = computed(() => method.value === 'browser' || nativeReady.value);
 const running = ref(false);
 const stage = ref<OwnershipStage | 'passKey'>('init');
 const fraction = ref(0);
+// The native helper reports stage changes only. A fixed percentage would
+// appear stalled through the whole computation.
 const showProgress = computed(() => stage.value === 'prove' && fraction.value > 0);
+const elapsed = ref(0);
+let started = 0;
+function tick() { elapsed.value = Math.floor((performance.now() - started) / 1000); }
+const timer = useIntervalFn(tick, 1000, { immediate: false });
 const credential = ref('');
 const error = ref('');
-const canSubmit = computed(() => !running.value && !credential.value && twoFactor.value !== null &&
+const canSubmit = computed(() => !running.value && !credential.value && methodReady.value && twoFactor.value !== null &&
   (!props.prf || !!passKey.value) && (!needsPassword.value || !!password.value) &&
   (!twoFactor.value || /^\d{6}$/.test(code.value)));
 let port: chrome.runtime.Port | undefined;
@@ -140,7 +167,21 @@ function clearInputs(): void {
   code.value = '';
 }
 
+function choose(next: OwnershipMethod): void {
+  if (running.value || next === method.value) return;
+  clearInputs();
+  error.value = '';
+  nativeReady.value = false;
+  method.value = next;
+}
+
+function setReady(ready: boolean): void {
+  nativeReady.value = ready;
+  if (!ready) clearInputs();
+}
+
 function stop(): void {
+  timer.pause();
   prompt?.abort();
   prompt = undefined;
   const current = port;
@@ -161,7 +202,9 @@ async function prove(): Promise<void> {
   if (!canSubmit.value) return;
   error.value = '';
   running.value = true;
+  nativeReady.value = false;
   stage.value = props.prf ? 'passKey' : 'init';
+  elapsed.value = 0;
   fraction.value = 0;
   let result: Uint8Array | undefined;
   let passKeyPrf: number[] | undefined;
@@ -190,8 +233,8 @@ async function prove(): Promise<void> {
     current.onDisconnect.addListener(() => {
       if (port !== current) return;
       port = undefined;
-      running.value = false;
-      error.value = 'failed';
+      stop();
+      error.value = method.value === 'browser' ? 'failed' : 'nativeFailed';
     });
     current.onMessage.addListener((reply: OwnershipReply) => {
       if (port !== current) return;
@@ -200,6 +243,7 @@ async function prove(): Promise<void> {
         fraction.value = Math.max(0, Math.min(1, reply.fraction));
         return;
       }
+      tick();
       stop();
       if (reply.type !== 'result') error.value = 'failed';
       else if (reply.ok === false) error.value = reply.error;
@@ -209,15 +253,18 @@ async function prove(): Promise<void> {
     const auth = passKeyPrf
       ? { passKeyPrf, ...(needsPassword.value ? { password: password.value } : {}) }
       : { password: password.value };
+    started = performance.now();
+    timer.resume();
     current.postMessage({
       type: 'prove',
       walletId: props.walletId,
+      ...(method.value !== 'browser' && { method: method.value }),
       ...auth,
       ...(twoFactor.value ? { code: code.value } : {}),
     } satisfies OwnershipRequest);
   } catch {
     stop();
-    error.value = 'unavailable';
+    error.value = method.value === 'browser' ? 'unavailable' : 'nativeUnavailable';
   } finally {
     result?.fill(0);
     passKeyPrf?.fill(0);
@@ -228,8 +275,9 @@ async function prove(): Promise<void> {
 
 <style scoped>
 .proof-body { text-align: left; color: var(--g-text-1); }
-.proof-info, .proof-success, .proof-actions { display: flex; gap: var(--g-s-2); }
-.proof-info { align-items: flex-start; padding: var(--g-s-3); border-radius: var(--g-r-control); background: var(--g-raised); }
+.proof-success, .proof-actions { display: flex; gap: var(--g-s-2); }
+.proof-method { display: flex; justify-content: space-between; gap: var(--g-s-2); margin-bottom: var(--g-s-2); }
+.proof-method time { color: var(--g-accent); }
 .proof-success { align-items: center; margin-bottom: var(--g-s-2); }
 .proof-actions { justify-content: flex-end; flex-wrap: wrap; }
 .proof-hash { overflow-wrap: anywhere; user-select: all; }

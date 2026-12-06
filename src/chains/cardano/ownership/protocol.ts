@@ -1,13 +1,14 @@
 /** One request per dashboard port. No destination, path or secret key is accepted from the UI. */
 export const OWNERSHIP_PORT = 'gero-ownership-proof-v1';
-export type OwnershipRequest = { type: 'prove'; walletId: number; code?: string } & (
+export type OwnershipMethod = 'browser' | 'cpu' | 'cuda';
+export type OwnershipRequest = { type: 'prove'; walletId: number; code?: string; method?: OwnershipMethod } & (
   | { password: string; passKeyPrf?: never }
   // Some older PassKey wallets also require a spending password or password-sealed TOTP.
   | { passKeyPrf: number[]; password?: string }
 );
 export type OwnershipError = 'disabled' | 'locked' | 'unsupported' | 'changed' | 'unauthorized'
-  | 'throttled' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable';
-export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified';
+  | 'throttled' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'nativeUnavailable' | 'nativeFailed';
+export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified' | 'native' | 'verify';
 export type OwnershipProgress = { type: 'progress'; stage: OwnershipStage; fraction: number };
 export type OwnershipReply =
   | OwnershipProgress
@@ -21,6 +22,13 @@ export interface OwnershipJob {
   account: number;
   credential: string;
   root: number[];
+}
+export interface OwnershipVerifyJob {
+  type: 'ownership-verify';
+  id: number;
+  credential: string;
+  challenge: string;
+  proof: string;
 }
 export type OwnershipJobReply =
   | (OwnershipProgress & { id: number })

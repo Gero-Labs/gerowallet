@@ -1,0 +1,138 @@
+import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
+import { localChallenge } from './challenge';
+
+export type NativeStatus = { paired: boolean; available: boolean; cuda: boolean; device?: string };
+type Method = 'status' | 'cpu' | 'cuda';
+type Packet = { type: string; data: string; nonce?: string };
+const HOST = 'io.gerowallet.ownership';
+const KEY = HOST + '.pairing.v1';
+const unavailable = () => new Error('nativeUnavailable');
+const failed = () => new Error('nativeFailed');
+const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+function decode(value: string, size?: number) {
+  if (typeof value !== 'string' || value.length > 4096 || value.length % 2 || !/^[0-9a-f]+$/.test(value)
+    || (size !== undefined && value.length !== size * 2)) throw failed();
+  return Uint8Array.from(value.match(/../g)!, pair => parseInt(pair, 16));
+}
+
+function exchange(port: chrome.runtime.Port, signal: AbortSignal, message: object, timeout: number) {
+  return new Promise<Packet>((resolve, reject) => {
+    if (signal.aborted) return reject(failed());
+    const finish = (packet?: Packet) => {
+      clearTimeout(timer);
+      port.onMessage.removeListener(received);
+      port.onDisconnect.removeListener(disconnected);
+      signal.removeEventListener('abort', abort);
+      if (packet) resolve(packet);
+      else reject(unavailable());
+    };
+    const abort = () => finish();
+    const disconnected = () => { void chrome.runtime.lastError; finish(); };
+    const received = (value: Packet) => finish(value);
+    const timer = setTimeout(abort, timeout);
+    signal.addEventListener('abort', abort, { once: true });
+    port.onMessage.addListener(received);
+    port.onDisconnect.addListener(disconnected);
+    try { port.postMessage(message); } catch { finish(); }
+  });
+}
+
+// Authenticate the native host before sending any wallet data. Fresh ephemeral
+// ECDH keys also keep recorded traffic private if a pairing key leaks later.
+async function connect(key: CryptoKey, method: Method, signal: AbortSignal) {
+  const ec = { name: 'ECDH', namedCurve: 'P-256' };
+  const pair = await crypto.subtle.generateKey(ec, false, ['deriveBits']);
+  const client = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const port = chrome.runtime.connectNative(HOST);
+  try {
+    const ready = await exchange(port, signal, { type: 'hello', v: 1, method, nonce: hex(client) }, 20_000);
+    if (ready.type !== 'ready') throw unavailable();
+    const server = decode(ready.nonce!, 65);
+    const pub = await crypto.subtle.importKey('raw', server, ec, false, []);
+    const secret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, pair.privateKey, 256));
+    const salt = new Uint8Array(162);
+    salt.set(client);
+    salt.set(server, 65);
+    salt.set(secret, 130);
+    secret.fill(0);
+    const derive = (step: string, usage: KeyUsage) => crypto.subtle.deriveKey({
+      name: 'HKDF', hash: 'SHA-256', salt,
+      info: new TextEncoder().encode(`GeroOwnership-v1/${chrome.runtime.id}/${method}/${step}`),
+    }, key, { name: 'AES-GCM', length: 256 }, false, [usage]);
+    const keys = await Promise.all([derive('ready', 'decrypt'), derive('prove', 'encrypt'), derive('result', 'decrypt')])
+      .finally(() => salt.fill(0));
+    const open = async (packet: Packet, index: 0 | 2) => {
+      const raw = decode(packet.data);
+      const clear = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12) }, keys[index], raw.subarray(12));
+      return JSON.parse(new TextDecoder().decode(clear));
+    };
+    const status = await open(ready, 0);
+    if (typeof status.available !== 'boolean' || typeof status.cuda !== 'boolean') throw unavailable();
+    const info: NativeStatus = { paired: true, available: status.available, cuda: status.cuda,
+      device: typeof status.device === 'string' ? status.device.slice(0, 100) : undefined };
+    return { info, close: () => port.disconnect(), async prove(body: Uint8Array<ArrayBuffer>) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, keys[1], body).finally(() => body.fill(0));
+      const result = await exchange(port, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, 15 * 60_000);
+      if (result.type !== 'result') throw failed();
+      const answer = await open(result, 2);
+      if (answer.method !== method || (method === 'cuda' && !(Number.isSafeInteger(answer.gpuCalls) && answer.gpuCalls > 0))) throw failed();
+      decode(answer.proof, 292);
+      return answer.proof as string;
+    } };
+  } catch {
+    port.disconnect();
+    throw unavailable();
+  }
+}
+
+async function probe(key: CryptoKey, signal: AbortSignal) {
+  const session = await connect(key, 'status', signal);
+  try { return session.info; } finally { session.close(); }
+}
+
+export async function getNativeStatus(signal = new AbortController().signal): Promise<NativeStatus> {
+  const key = await getPrivate<CryptoKey>(KEY);
+  if (key) {
+    try { return await probe(key, signal); } catch { /* helper absent, outdated or unpaired */ }
+  }
+  return { paired: !!key, available: false, cuda: false };
+}
+
+export async function pairNative(code: Uint8Array, signal = new AbortController().signal): Promise<NativeStatus> {
+  try {
+    if (code.byteLength !== 32) throw unavailable();
+    const raw = Uint8Array.from(code);
+    const key = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey']).finally(() => raw.fill(0));
+    code.fill(0);
+    const info = await probe(key, signal);
+    if (signal.aborted) throw unavailable();
+    await setPrivate(KEY, key);
+    return info;
+  } finally { code.fill(0); }
+}
+
+export const forgetNative = () => removePrivate(KEY);
+
+export async function nativeProof(method: 'cpu' | 'cuda', input: {
+  account: number; credential: string; root: Uint8Array; signal: AbortSignal;
+}) {
+  const key = await getPrivate<CryptoKey>(KEY);
+  if (!key || input.signal.aborted) throw unavailable();
+  const session = await connect(key, method, input.signal);
+  const body = new Uint8Array(186);
+  try {
+    if (!session.info.available || (method === 'cuda' && !session.info.cuda) || input.signal.aborted) throw unavailable();
+    const challenge = localChallenge();
+    new DataView(body.buffer).setUint32(0, input.account, true);
+    body.set(decode(input.credential, 28), 4);
+    body.set(decode(challenge, 58), 32);
+    body.set(input.root, 90);
+    input.root.fill(0);
+    const proof = await session.prove(body).catch(() => { throw failed(); });
+    return { challenge, proof };
+  } finally {
+    body.fill(0);
+    session.close();
+  }
+}

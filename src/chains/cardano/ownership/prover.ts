@@ -40,6 +40,9 @@ const runtime = (file: string) => new URL('/ownership/runtime/' + file, self.loc
 const asset = (file: string) => new URL('/ownership/assets/' + file, self.location.href).href;
 
 function configuration() {
+  const threads = navigator.hardwareConcurrency || 4;
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
+  const workers = self.crossOriginIsolated && memory >= 8 ? Math.min(16, Math.max(2, threads - 2)) : 8;
   return {
     artifacts: {
       manifest_url: asset('manifest.json'), manifest_sig_url: asset('manifest.sig'),
@@ -54,7 +57,7 @@ function configuration() {
       msm_worker_wasm_url: runtime('msmworker.wasm'),
     },
     tuning: {
-      worker_count: 8, shard_count: 8, range_fetch_concurrency: 2, chunk_prefetch_window: 2,
+      worker_count: workers, shard_count: workers, range_fetch_concurrency: 2, chunk_prefetch_window: 2,
       // In an extension SharedArrayBuffer can exist without cross-origin isolation. Go
       // selects its CPU engine in that case, which cannot dispatch W1 asynchronously.
       chunk_readahead: 2, pinned_decode: true, opt_w1: self.crossOriginIsolated === true, opt_w2: true, opt_w3: true,

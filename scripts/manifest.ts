@@ -192,6 +192,12 @@ async function getManifest() {
   // can also be conditional based on your need
   const manifest: ManifestWithOAuth2 = {
     manifest_version: 3,
+    // Isolation affects every extension page. Opt in only for builds that
+    // have been tested with cross-origin embeds and sign-in popups.
+    ...(process.env.VITE_OWNERSHIP_PARALLEL === '1' ? {
+      cross_origin_embedder_policy: { value: 'require-corp' as const },
+      cross_origin_opener_policy: { value: 'same-origin' as const },
+    } : {}),
     name: (pkg.displayName || pkg.name) + (isBeta ? ' (Beta)' : '') ,
     version: pkg.version,
     description: pkg.description,

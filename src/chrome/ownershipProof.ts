@@ -20,6 +20,7 @@ export interface OwnershipProofDeps {
   secondFactor(groupId: number, code: string | undefined, password?: string): Promise<boolean>;
   decryptRootKey(blob: string, password: string): Uint8Array;
   prove(input: {
+    method?: OwnershipRequest['method'];
     root: Uint8Array;
     account: number;
     credential: string;
@@ -49,7 +50,8 @@ function isRequest(input: unknown): input is OwnershipRequest {
     if (!Array.isArray(prf) || prf.length !== 32) return false;
     for (const byte of prf) if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
   }
-  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf'].includes(key))
+  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf', 'method'].includes(key))
+    && (request.method === undefined || ['browser', 'cpu', 'cuda'].includes(request.method))
     && request.type === 'prove' && Number.isSafeInteger(request.walletId) && request.walletId > 0
     && ((prf !== undefined && request.password === undefined)
       || (typeof request.password === 'string' && request.password.length > 0 && request.password.length <= 4096))
@@ -178,14 +180,18 @@ async function proveForAccount(
     checkAccount();
     try {
       await deps.prove({
+        ...(request.method && { method: request.method }),
         root, account: resolveAccountIndex(account), credential, signal,
         onProgress(stage, fraction) {
-          if (signal.aborted || !['init', 'preflight', 'prove', 'verified'].includes(stage)
+          if (signal.aborted || !['init', 'preflight', 'prove', 'verified', 'native', 'verify'].includes(stage)
             || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
           send({ type: 'progress', stage, fraction });
         },
       });
     } catch (error) {
+      if (request.method === 'cpu' || request.method === 'cuda') {
+        throw new Refusal(error instanceof Error && error.message === 'nativeUnavailable' ? 'nativeUnavailable' : 'nativeFailed');
+      }
       if (error === 'unavailable' || (error instanceof Error && error.message === 'unavailable')) throw new Refusal('unavailable');
       throw new Refusal('failed');
     } finally {

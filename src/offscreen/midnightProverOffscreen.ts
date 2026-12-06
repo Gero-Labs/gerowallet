@@ -14,7 +14,7 @@ import {
   type MidnightProverReply,
   type MidnightProverRequest,
 } from '@/chains/midnight/midnightDeviceProverProtocol';
-import type { OwnershipJob, OwnershipJobReply } from '@/chains/cardano/ownership/protocol';
+import type { OwnershipJob, OwnershipJobReply, OwnershipVerifyJob } from '@/chains/cardano/ownership/protocol';
 
 const BUSY_PING_MS = 10_000;
 
@@ -107,12 +107,15 @@ function stopOwnership(id: number): void {
   updateBusy();
 }
 
-function startOwnership(request: OwnershipJob): void {
-  const { id, root, account, credential } = request;
+function startOwnership(request: OwnershipJob | OwnershipVerifyJob): void {
+  const { id, credential } = request;
+  const root = 'root' in request ? request.root : undefined;
   let bytes: Uint8Array | undefined;
   try {
-    if (ownership || !Array.isArray(root) || root.length !== 96) throw new Error();
-    const started = new Worker(new URL('../chains/cardano/ownership/ownershipWorker.ts', import.meta.url), { type: 'module' });
+    if (ownership || (request.type === 'ownership-prove' && (!Array.isArray(root) || root.length !== 96))) throw new Error();
+    const started = request.type === 'ownership-verify'
+      ? new Worker(chrome.runtime.getURL('ownership/runtime/nativeVerifyWorker.js'))
+      : new Worker(new URL('../chains/cardano/ownership/ownershipWorker.ts', import.meta.url), { type: 'module' });
     ownership = { id, worker: started };
     inflight.add(id);
     updateBusy();
@@ -132,8 +135,12 @@ function startOwnership(request: OwnershipJob): void {
       stopOwnership(id);
       send({ type: 'ownership-result', id, ok: false, error: 'failed' });
     };
-    bytes = new Uint8Array(root);
-    started.postMessage({ type: 'ownership-prove', id, root: bytes, account, credential }, [bytes.buffer]);
+    if (request.type === 'ownership-verify') {
+      started.postMessage(request);
+    } else {
+      bytes = new Uint8Array(request.root);
+      started.postMessage({ type: 'ownership-prove', id, root: bytes, account: request.account, credential }, [bytes.buffer]);
+    }
   } catch {
     if (bytes?.byteLength) bytes.fill(0);
     stopOwnership(id);
@@ -143,8 +150,8 @@ function startOwnership(request: OwnershipJob): void {
   }
 }
 
-function onRequest(request: MidnightProverRequest | OwnershipJob | { type: 'ownership-cancel'; id: number }): void {
-  if (request?.type === 'ownership-prove') return startOwnership(request);
+function onRequest(request: MidnightProverRequest | OwnershipJob | OwnershipVerifyJob | { type: 'ownership-cancel'; id: number }): void {
+  if (request?.type === 'ownership-prove' || request?.type === 'ownership-verify') return startOwnership(request);
   if (request?.type === 'ownership-cancel') return stopOwnership(request.id);
   if (request?.type === 'release') {
     stopWorker('released');

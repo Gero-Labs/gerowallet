@@ -1,7 +1,9 @@
 import { withIdleProverDocument } from '@/chains/midnight/midnightDeviceProver';
-import type { OwnershipJob, OwnershipJobReply, OwnershipStage } from '@/chains/cardano/ownership/protocol';
+import type { OwnershipJob, OwnershipJobReply, OwnershipMethod, OwnershipStage, OwnershipVerifyJob } from '@/chains/cardano/ownership/protocol';
+import { nativeProof } from '@/chains/cardano/ownership/nativeClient';
 
 interface OwnershipInput {
+  method?: OwnershipMethod;
   root: Uint8Array;
   account: number;
   credential: string;
@@ -19,6 +21,13 @@ export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
   try {
     if (signal.aborted || root.byteLength !== 96 || !/^[0-9a-f]{56}$/.test(credential)
       || !Number.isInteger(account) || account < 0 || account >= 0x80000000) throw new Error('invalid');
+    let result: Pick<OwnershipVerifyJob, 'proof' | 'challenge'> | undefined;
+    if (input.method === 'cpu' || input.method === 'cuda') {
+      input.onProgress('native', 0.05);
+      result = await nativeProof(input.method, input);
+      if (signal.aborted) throw new Error('cancelled');
+      input.onProgress('verify', 0.96);
+    }
     await withIdleProverDocument(signal, (port, id) => new Promise<void>((resolve, reject) => {
       if (signal.aborted) return reject(new Error('cancelled'));
       const finish = (error?: string) => {
@@ -50,13 +59,15 @@ export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
       port.onDisconnect.addListener(disconnected);
       port.onMessage.addListener(reply);
       signal.addEventListener('abort', cancel, { once: true });
-      const request: OwnershipJob = { type: 'ownership-prove', id, root: Array.from(root), account, credential };
+      const request: OwnershipJob | OwnershipVerifyJob = result
+        ? { type: 'ownership-verify', id, credential, ...result }
+        : { type: 'ownership-prove', id, root: Array.from(root), account, credential };
       try {
         port.postMessage(request);
       } catch {
         finish('unavailable');
       } finally {
-        request.root.fill(0);
+        if ('root' in request) request.root.fill(0);
         wipe();
       }
     }));
