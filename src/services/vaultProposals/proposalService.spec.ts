@@ -245,6 +245,40 @@ describe('two owners, 2 of 2', () => {
     expect(await code(adam.service.addWitness({ ...ids(adam, two), proposalId, witnessFile: signingFileText(witnessBy(two, 1, other)) }))).toBe('WITNESS_INVALID:witness:other_body');
   });
 
+  it('posts a hardware wallet\'s own signature, made in the page, to the room as a signature (GV-106)', async () => {
+    const [adam, dana] = await devices(two);
+    const { proposalId } = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    const own = signingFileText(witnessBy(two, 1, spend2.bundle));
+    // Another owner's file, or a credential sent along, is not this owner's signature from the device.
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, txId: spend2.bundle.txId, witnessFile: signingFileText(witnessBy(two, 0, spend2.bundle)) }))).toBe('WITNESS_INVALID:key_not_signer');
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, txId: spend2.bundle.txId, witnessFile: own, password: RIGHT }))).toBe('INVALID_INPUT');
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId, txId: 'ab'.repeat(32), witnessFile: own }))).toBe('INVALID_INPUT');
+
+    const signed = await dana.service.sign({ ...ids(dana, two), proposalId, txId: spend2.bundle.txId, witnessFile: own });
+    expect(signed.signed).toHaveLength(2);
+    expect(signed.witnessFiles.find(w => w.credential === two.people[1].credential)).toMatchObject({ via: 'own' });
+    // No password, no signing flow: the device signed.
+    expect(dana.signs).toBe(0);
+    expect(rooms.rooms.get(roomIdOf(two))?.items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign', 'sign']);
+    // The co-owner's device sees it, and either owner can submit.
+    const seen = (await adam.service.sync(ids(adam, two))).proposals[0];
+    expect(seen.signed).toEqual(expect.arrayContaining([two.people[0].credential, two.people[1].credential]));
+  });
+
+  it('refuses a hardware wallet\'s signature once the proposal is cancelled or expired', async () => {
+    const [adam, dana] = await devices(two);
+    const own = signingFileText(witnessBy(two, 1, spend2.bundle));
+    const first = await proposeBy(adam, two, spend2);
+    await adam.service.cancel({ ...ids(adam, two), proposalId: first.proposalId });
+    await dana.service.sync(ids(dana, two));
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId: first.proposalId, txId: spend2.bundle.txId, witnessFile: own }))).toBe('CLOSED:cancelled');
+    const second = await proposeBy(adam, two, spend2);
+    await dana.service.sync(ids(dana, two));
+    clock = (second.expiresAt as number) * 1000;
+    expect(await code(dana.service.sign({ ...ids(dana, two), proposalId: second.proposalId, txId: spend2.bundle.txId, witnessFile: own }))).toBe('EXPIRED');
+  });
+
   it('keeps a proposal to send while gero-sync cannot take it, and sends it later', async () => {
     const [adam, dana] = await devices(two);
     rooms.enabled = false;

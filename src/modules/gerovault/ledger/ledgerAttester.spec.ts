@@ -78,6 +78,23 @@ describe('the page attester', () => {
     expect(p.posted).toEqual([{ type: 'result', reqId: 4, ok: false, code: 'LEDGER_REJECTED' }]);
   });
 
+  it('answers a request whose path cannot be written with a failure, and still answers the next one', async () => {
+    const p = fakePort();
+    const sign = vi.fn(async (index: number, digest: string) => device.signMessage({ messageHex: digest, signingPath: [0x80000000 + 1854, 0x80000000 + 1815, 0x80000000, 0, index] }));
+    const a = createLedgerAttester({ connect: () => p.port, sign: request => signOnLedger(request, sign) });
+    const id = a.id();
+    p.send({ type: 'hello', attesterId: ID });
+    await id;
+    // An index past the unhardened range: no path for the prompt, nothing asked of the device.
+    p.send({ type: 'attest', reqId: 1, index: 2 ** 31, kind: 'invite', digest: 'ef'.repeat(32), network: 'preprod' });
+    p.send({ type: 'attest', reqId: 2, index: 0, kind: 'invite', digest: 'ef'.repeat(32), network: 'preprod' });
+    await vi.waitFor(() => expect(p.posted).toHaveLength(2));
+    expect(p.posted[0]).toMatchObject({ type: 'result', reqId: 1, ok: false });
+    expect(p.posted[1]).toMatchObject({ type: 'result', reqId: 2, ok: true });
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(ledgerPrompt.current).toBeNull();
+  });
+
   it('reconnects after the worker went away', async () => {
     const first = fakePort();
     const second = fakePort();

@@ -604,13 +604,13 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     try {
       if (support.value === 'ledger' || support.value === 'trezor') {
         // A Ledger or Trezor signs the bundle this sheet read (GV-106, GV-107), through the worker's
-        // device entry; the witness file then reaches the room as an imported one does, checked by
-        // the worker again.
+        // device entry; the worker checks the witness as this owner's own again and posts it to the room
+        // as a signature.
         const active = bundle.value;
         // The proposal changed under the sheet: said, not signed (the sheet reads it again).
         if (!active || active.txId !== review.value.txId) throw new VaultSpendError('BUNDLE_INVALID', 'The sheet no longer shows this proposal');
         const file = await requestVaultWitnessFile({ walletId: id, vaultId: current.context.vaultId, bundle: active });
-        detail.value = await client.addWitness(id, current.context.vaultId, proposalId.value, signingFileText(file));
+        detail.value = await client.sign(id, current.context.vaultId, proposalId.value, review.value.txId, { witnessFile: signingFileText(file) });
         return;
       }
       // Signed in the background worker, which posts the signature to the room. The request names

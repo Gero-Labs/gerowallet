@@ -148,6 +148,33 @@ describe('who may create a vault here', () => {
   });
 });
 
+describe('a Ledger wallet and its gero-sync flag', () => {
+  it('opens Create when the flag arrives after the page did, and closes it again with the flag', async () => {
+    const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
+    const flags = featureFlagsStore.state.flags as unknown as Record<string, unknown>;
+    const before = flags['isVaultsLedgerEnabled'];
+    try {
+      flags['isVaultsLedgerEnabled'] = false;
+      Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { type: WalletType.Ledger, encryptionMethod: undefined });
+      const { wrapper } = await mountCreate();
+      expect(byTest(wrapper, 'create-unavailable').exists()).toBe(true);
+      expect(wrapper.text()).toContain('gerovault.create.unavailable.device');
+
+      // The flags load: the same page opens, without a reload.
+      flags['isVaultsLedgerEnabled'] = true;
+      await flushPromises();
+      expect(byTest(wrapper, 'create-unavailable').exists()).toBe(false);
+      expect(wrapper.text()).toContain('gerovault.create.template.title');
+
+      flags['isVaultsLedgerEnabled'] = false;
+      await flushPromises();
+      expect(wrapper.text()).toContain('gerovault.create.unavailable.device');
+    } finally {
+      flags['isVaultsLedgerEnabled'] = before;
+    }
+  });
+});
+
 describe('creating a vault on mainnet (Stage 0)', () => {
   it('opens for a mainnet wallet only while isVaultsMainnetEnabled is on', async () => {
     const { featureFlagsStore } = await import('@/stores/featureFlagsStore');

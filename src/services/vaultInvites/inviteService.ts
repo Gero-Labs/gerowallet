@@ -552,6 +552,40 @@ export function createInviteService(deps: InviteServiceDeps) {
     return run;
   }
 
+  // A hardware device waiting on its owner (a Ledger signature: up to LEDGER_ATTEST_TIMEOUT_MS)
+  // holds the queue. A lookup (a poll, another tab, a push) never waits behind it: once a device
+  // waits, the lookup answers from what is stored, and its queued refresh still runs afterwards.
+  let deviceWaits = 0;
+  const deviceWaitListeners = new Set<() => void>();
+
+  /** A key held on a device (`live` set) counts its signatures as device waits. */
+  function trackDevice(material: VaultKeyMaterial): VaultKeyMaterial {
+    if (material.live === undefined) return material;
+    const attest = material.attest.bind(material);
+    return {
+      ...material,
+      async attest(subject) {
+        deviceWaits++;
+        for (const notify of [...deviceWaitListeners]) notify();
+        try {
+          return await attest(subject);
+        } finally {
+          deviceWaits--;
+        }
+      },
+    };
+  }
+
+  /** `serial(fn)`, or `stored()` as soon as a device waits (now or while this is queued). */
+  function lookup<T>(fn: () => Promise<T>, stored: () => Promise<T>): Promise<T> {
+    if (deviceWaits > 0) return stored();
+    let notify = () => undefined as void;
+    const waiting = new Promise<void>(resolve => { notify = resolve; });
+    deviceWaitListeners.add(notify);
+    const queued = serial(fn);
+    return Promise.race([queued, waiting.then(stored)]).finally(() => deviceWaitListeners.delete(notify));
+  }
+
   // ---- device key --------------------------------------------------------------------------
 
   async function deviceKey(create: boolean): Promise<{ secret: Uint8Array; publicKey: Uint8Array } | null> {
@@ -676,7 +710,7 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   async function openKey(walletId: number, auth: VaultKeyAuth, index: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
     try {
-      return await deps.keys.open(walletId, auth, index);
+      return trackDevice(await deps.keys.open(walletId, auth, index));
     } catch (error) {
       return apiFailure(error);
     }
@@ -1429,7 +1463,7 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   /** Reads the answers gero-sync holds for a setup and fills the slots (fail closed). */
   async function refreshSetup(input: { setupId?: unknown }) {
-    return serial(async () => {
+    return lookup(async () => {
       let s = await loadSetup(input.setupId);
       if (s.state === 'open' && nowMs() >= s.expiresAt) {
         s = { ...s, state: 'expired' };
@@ -1497,7 +1531,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       // Every cosigner joined: this device's binding, the manifest, and the setup state for each of them.
       next = await advanceRelay(next);
       return setupView(next);
-    });
+    }, async () => setupView(await loadSetup(input.setupId)));
   }
 
   /**
@@ -1700,7 +1734,7 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   /** `GET /vault-invites`: opens every new invitation with this device's secret (fail closed). */
   async function refreshInvites(): Promise<{ invites: ReceivedView[]; refused: number; busy?: { retryAfterMs: number } }> {
-    return serial(async () => {
+    return lookup(async () => {
       // A device that reads its mailbox has a key and publishes it: without one it is in no
       // directory, and an invitation sent to this wallet would reach only decoys.
       const device = await deviceKey(true).catch(() => null);
@@ -1774,10 +1808,15 @@ export function createInviteService(deps: InviteServiceDeps) {
       }
       // The setup states of the vaults this device joined come through the same mailbox.
       if (device && !busy) refused += await syncStatesNow().catch(() => 0);
-      const all = (await records.receivedAll()).filter(r => r.state !== 'completed' || nowMs() - (r.endedAt ?? r.receivedAt) < DELETE_AFTER_MS);
-      all.sort((a, b) => b.receivedAt - a.receivedAt);
-      return { invites: await Promise.all(all.map(receivedView)), refused, ...(busy ? { busy } : {}) };
-    });
+      return { invites: await storedInvites(), refused, ...(busy ? { busy } : {}) };
+    }, async () => ({ invites: await storedInvites(), refused: 0 }));
+  }
+
+  /** The invitations this device holds, newest first (completed ones for a while). */
+  async function storedInvites(): Promise<ReceivedView[]> {
+    const all = (await records.receivedAll()).filter(r => r.state !== 'completed' || nowMs() - (r.endedAt ?? r.receivedAt) < DELETE_AFTER_MS);
+    all.sort((a, b) => b.receivedAt - a.receivedAt);
+    return Promise.all(all.map(receivedView));
   }
 
   async function plaintextOf(setupId: string, delivery: WireDelivery, secret: Uint8Array): Promise<string> {
@@ -2970,7 +3009,7 @@ export function createInviteService(deps: InviteServiceDeps) {
   }
 
   function syncStates(): Promise<number> {
-    return serial(syncStatesNow);
+    return lookup(syncStatesNow, async () => 0);
   }
 
   /**

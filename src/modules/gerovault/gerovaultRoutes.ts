@@ -42,6 +42,12 @@ export const GEROVAULT_PROPOSAL_ROUTE = 'gerovaultProposal';
  */
 export const GEROVAULT_VOTE_ROUTE = 'gerovaultVote';
 
+/**
+ * `/vaults/following/:vaultId`: a vault this wallet holds no key of (GV-153), as a viewer or a
+ * proposer. A page of its own: none of the keyed vault screen's tabs, signing or deposits.
+ */
+export const GEROVAULT_KEYLESS_ROUTE = 'gerovaultKeyless';
+
 /** Every GeroVault route name: all of them share one gate. */
 export const GEROVAULT_ROUTE_NAMES: readonly string[] = [
   GEROVAULT_OVERVIEW_ROUTE,
@@ -52,6 +58,7 @@ export const GEROVAULT_ROUTE_NAMES: readonly string[] = [
   GEROVAULT_IMPORT_SIGNATURES_ROUTE,
   GEROVAULT_PROPOSAL_ROUTE,
   GEROVAULT_VOTE_ROUTE,
+  GEROVAULT_KEYLESS_ROUTE,
 ];
 
 /** The tab a GeroVault tab route shows, or null for any other route. */

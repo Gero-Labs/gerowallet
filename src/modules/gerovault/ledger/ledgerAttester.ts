@@ -129,8 +129,8 @@ export function createLedgerAttester(deps: LedgerAttesterDeps = defaultDeps) {
         clearTimeout(timer);
         named(m.attesterId);
       } else if (isAttestRequest(message)) {
-        // One device, one request at a time.
-        queue = queue.then(() => answer(port, message));
+        // One device, one request at a time; a request that fails never stops the ones after it.
+        queue = queue.then(() => answer(port, message)).catch(() => undefined);
       }
     });
     port.onDisconnect.addListener(() => {

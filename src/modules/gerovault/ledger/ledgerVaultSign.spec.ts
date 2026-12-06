@@ -19,7 +19,17 @@ import { withLedgerVaultDevice, type LedgerVaultDevice } from './ledgerVaultDevi
 
 // The real device wrapper (`withLedgerVaultDevice`) runs, over a stand-in transport and device: what
 // it does with an error thrown inside it is part of what is tested.
-const hoisted = vi.hoisted(() => ({ fake: null as unknown }));
+const hoisted = vi.hoisted(() => ({ fake: null as unknown, previewThrows: false }));
+vi.mock('./devicePreview', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./devicePreview')>();
+  return {
+    ...actual,
+    devicePreview: (...args: Parameters<typeof actual.devicePreview>) => {
+      if (hoisted.previewThrows) throw new TypeError('no preview');
+      return actual.devicePreview(...args);
+    },
+  };
+});
 vi.mock('@/shared/utils/ledger', () => ({
   default: {
     whileInUse: <T>(run: () => Promise<T>) => run(),
@@ -107,6 +117,19 @@ describe('signing a vault transaction on the Ledger, page side', () => {
     const h = harness({ plan: { bodyCbor: indefinite } });
     expect(await ledgerCode(signVaultBundleOnLedger({ walletId: 9, vaultId: 'ab'.repeat(32), bundle: { ...bundle, bodyCbor: indefinite }, wallet: { publicKey: device.walletPublicKey } }, h.deps as never))).toBe('LEDGER_UNSIGNABLE');
     expect(h.deviceRun).not.toHaveBeenCalled();
+  });
+
+  it('says a body it cannot preview is unsignable, before the device or the worker’s allowance', async () => {
+    const h = harness();
+    hoisted.previewThrows = true;
+    try {
+      expect(await ledgerCode(run(h))).toBe('LEDGER_UNSIGNABLE');
+    } finally {
+      hoisted.previewThrows = false;
+    }
+    expect(h.deviceRun).not.toHaveBeenCalled();
+    expect(h.calls).toEqual([MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE]);
+    expect(ledgerPrompt.current).toBeNull();
   });
 
   it('refuses another Ledger before the worker allows anything', async () => {

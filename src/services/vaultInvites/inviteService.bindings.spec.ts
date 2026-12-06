@@ -5,7 +5,7 @@
 // Test keys only.
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bip32PrivateKey, ready } from '@cardano-sdk/crypto';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex } from '@/shared/gerovault/cbor';
@@ -305,6 +305,46 @@ describe('a vault key held on a Ledger: the own binding only from a click (GV-10
     const { setup: again } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
     expect(ledger.asked.bindings).toBe(2);
     expect(again.relay).toMatchObject({ status: 'final' });
+  });
+
+  it('keeps polls and push lookups answering while the owner sits on the device screen', async () => {
+    let approve = () => undefined as void;
+    const onScreen = new Promise<void>(resolve => { approve = resolve; });
+    const asked = { bindings: 0 };
+    const adam = device(ADAM, [], m => ({
+      ...m,
+      live: () => true,
+      attest: async subject => {
+        if (subject.kind === 'binding') {
+          asked.bindings++;
+          await onScreen;
+        }
+        return m.attest(subject);
+      },
+    }));
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    await joinByName(adam, dana, setup.setupId, 0);
+    await adam.service.refreshSetup({ setupId: setup.setupId });
+
+    // "Continue with Ledger": the device asks, and the owner has not answered yet.
+    const clicked = adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+    // A lookup asked in the same moment, queued before or after the click's own step, returns too.
+    const early = adam.service.refreshSetup({ setupId: setup.setupId });
+    await vi.waitFor(() => expect(asked.bindings).toBe(1));
+    expect((await early).setupId).toBe(setup.setupId);
+
+    // A poll, another tab and a push lookup answer from what is stored instead of waiting.
+    const polled = await adam.service.refreshSetup({ setupId: setup.setupId });
+    expect(polled.relay).toMatchObject({ status: 'locked' });
+    expect((await adam.service.refreshInvites()).invites).toEqual([]);
+    expect(await adam.service.forPush('vault_response', setup.setupId)).toBeNull();
+
+    // The owner approves on the device: the binding goes out.
+    approve();
+    const { setup: done } = await clicked;
+    expect(done.relay).toMatchObject({ status: 'final', unsent: [] });
+    expect((await adam.service.refreshSetup({ setupId: setup.setupId })).relay).toMatchObject({ status: 'final' });
   });
 });
 

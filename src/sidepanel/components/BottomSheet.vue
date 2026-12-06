@@ -37,7 +37,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { createSpring, projectMomentum, rubberBand } from '../composables/sheetPhysics';
-import { useSheetVisibility } from '../composables/useSheetVisibility';
+import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 
 const props = withDefaults(defineProps<{
   modelValue: boolean;
