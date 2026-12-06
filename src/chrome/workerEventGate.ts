@@ -2,7 +2,8 @@
  * The worker's wake-up listeners, added in its FIRST evaluation.
  *
  * Chrome wakes a stopped MV3 worker for a push, a notification click, a push
- * subscription change or a page's `chrome.runtime.connect()`, and dispatches
+ * subscription change, a page's `chrome.runtime.connect()` or its
+ * `chrome.runtime.sendMessage()`, and dispatches
  * the event once the script's first evaluation is over. Only listeners added
  * by then receive it.
  *
@@ -14,7 +15,9 @@
  *   must be added on the initial evaluation of worker script");
  * - a page that connected while the worker was starting got a port that never
  *   reached its handler (`store-sync` left pages without store updates until a
- *   reload, issue seen on preprod and worked around page-side in #1802).
+ *   reload, issue seen on preprod and worked around page-side in #1802);
+ * - a request that woke the worker failed with "Could not establish connection.
+ *   Receiving end does not exist." (only unlock retried, unlockTransport.ts).
  *
  * This module imports nothing and is imported first by `background.ts`, so
  * Rollup emits it ahead of every wasm await. In the worker it adds the
@@ -23,11 +26,16 @@
  *   handler (`setWorkerEventHandler`);
  * - a port, with its messages buffered, until `background.ts` has registered
  *   every connect handler (`addWorkerConnectHandler`) and calls
- *   `openWorkerConnectGate()` at the end of its body. Each handler then gets the
+ *   `openWorkerGates()` at the end of its body. Each handler then gets the
  *   port, and the buffered messages are replayed, in order, to the listeners the
- *   handlers added to `port.onMessage`.
+ *   handlers added to `port.onMessage`;
+ * - a request for the worker (`sender` webpage or options, with a `method`),
+ *   its channel kept open, until the same point (`addWorkerMessageListener`,
+ *   `openWorkerGates()`). It then goes to the listeners with its own
+ *   `sendResponse`, as Chrome would have delivered it.
  * Nothing is held longer than `HOLD_LIMIT_MS`: if start-up never gets that far,
- * a held push is let go and a held port is disconnected (the page reconnects).
+ * a held push is let go, a held port is disconnected (the page reconnects) and a
+ * held request is answered with an error.
  *
  * `scripts/worker-listener-guard.mjs` fails the build if any of these
  * listeners is added later.
@@ -195,6 +203,113 @@ export function createWorkerConnectGate(holdLimitMs = HOLD_LIMIT_MS): WorkerConn
   };
 }
 
+// ------------------------------------------------------------------ messages
+
+/** Chrome's own onMessage callback type: return true to answer later through sendResponse. */
+export type WorkerMessageListener = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
+
+/**
+ * Requests only the worker answers: what `BackgroundController` dispatches
+ * (messaging.ts: `sender` is SENDER.webpage or SENDER.options and there is a
+ * `method`). Anything else (Bring's `from: 'bringweb3'`, a broadcast meant for
+ * pages) is never held, so the gate never answers in another listener's place.
+ */
+export function isWorkerRequest(message: unknown): boolean {
+  if (typeof message !== 'object' || message === null) return false;
+  const m = message as { sender?: unknown; method?: unknown };
+  return (m.sender === 'webpage' || m.sender === 'options') && typeof m.method === 'string' && m.method.length > 0;
+}
+
+/** What a request still held after `HOLD_LIMIT_MS` is answered (the `{ error }` shape senders already handle). */
+export const WORKER_NOT_READY = 'The wallet did not finish starting. Try again.';
+
+/**
+ * What a released request no listener answers gets: the text of Chrome's own
+ * lastError in that case, in the `{ error }` shape `Messaging.sendTo*` resolve with,
+ * so the sender sees what it would have seen from an awake worker.
+ */
+export const NO_RESPONSE = 'The message port closed before a response was received.';
+
+/** At most this many requests are held while the worker starts; the next ones get WORKER_NOT_READY at once. */
+export const MAX_HELD_MESSAGES = 500;
+
+export interface WorkerMessageGate {
+  /** The `chrome.runtime.onMessage` listener. */
+  listener: WorkerMessageListener;
+  /** Adds a message listener; returns its removal. */
+  addListener(listener: WorkerMessageListener): () => void;
+  /** Every listener is registered: answer the held requests, and pass the next ones straight on. */
+  open(): void;
+}
+
+interface HeldMessage {
+  message: unknown;
+  sender: chrome.runtime.MessageSender;
+  sendResponse: (response?: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export function createWorkerMessageGate(holdLimitMs = HOLD_LIMIT_MS): WorkerMessageGate {
+  const listeners = new Set<WorkerMessageListener>();
+  const held: HeldMessage[] = [];
+  let opened = false;
+
+  /** Chrome's rule over every listener: the channel stays open when one returns true. */
+  const dispatch = (message: unknown, sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void): boolean => {
+    let keepOpen = false;
+    for (const l of [...listeners]) {
+      try {
+        // Chrome's type says void, but its contract is `return true` to answer later.
+        const result: unknown = l(message, sender, sendResponse);
+        if (result === true) keepOpen = true;
+      } catch (e) { console.error('[workerEventGate] message listener failed', e); }
+    }
+    return keepOpen;
+  };
+
+  return {
+    listener: (message, sender, sendResponse) => {
+      if (opened) return dispatch(message, sender, sendResponse) || undefined;
+      if (!isWorkerRequest(message)) return undefined;
+      if (held.length >= MAX_HELD_MESSAGES) {
+        sendResponse({ error: WORKER_NOT_READY });
+        return undefined;
+      }
+      const entry: HeldMessage = {
+        message,
+        sender,
+        sendResponse,
+        timer: setTimeout(() => {
+          const i = held.indexOf(entry);
+          if (i >= 0) held.splice(i, 1);
+          console.warn(`[workerEventGate] request not handled after ${holdLimitMs} ms; answered with an error`);
+          try { sendResponse({ error: WORKER_NOT_READY }); } catch { /* the sender is gone */ }
+        }, holdLimitMs),
+      };
+      held.push(entry);
+      return true; // keeps the channel open until the request is released
+    },
+    addListener: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    open: () => {
+      if (opened) return;
+      opened = true;
+      for (const entry of held.splice(0)) {
+        clearTimeout(entry.timer);
+        let answered = false;
+        const sendResponse = (response?: unknown) => { answered = true; entry.sendResponse(response); };
+        // This gate returned true for it, so the channel is open whatever the
+        // listeners do: close it if none answers, with what Chrome would have said.
+        if (!dispatch(entry.message, entry.sender, sendResponse) && !answered) {
+          try { entry.sendResponse({ error: NO_RESPONSE }); } catch { /* the sender is gone */ }
+        }
+      }
+    },
+  };
+}
+
 // ------------------------------------------------------------------- install
 
 const isServiceWorker = (() => {
@@ -204,6 +319,7 @@ const isServiceWorker = (() => {
 
 const gate = createWorkerEventGate();
 const connectGate = createWorkerConnectGate();
+const messageGate = createWorkerMessageGate();
 
 export const setWorkerEventHandler: WorkerEventGate['setHandler'] = gate.setHandler;
 
@@ -221,9 +337,25 @@ export function addWorkerConnectHandler(handler: WorkerConnectHandler): () => vo
   return () => onConnect.removeListener(handler);
 }
 
-/** Called once by `background.ts`, after its last connect handler is registered. */
-export function openWorkerConnectGate(): void {
+/**
+ * Registers a `chrome.runtime.onMessage` listener of the worker, with Chrome's
+ * contract: answer through `sendResponse`, and return `true` (the boolean, not a
+ * Promise) to answer later. The gate treats only `true` as a claim, so an async
+ * listener must still return `true` itself. In the worker it goes through the
+ * gate; anywhere else it is a plain listener, as for addWorkerConnectHandler.
+ */
+export function addWorkerMessageListener(listener: WorkerMessageListener): () => void {
+  if (isServiceWorker) return messageGate.addListener(listener);
+  // Not the worker: the guard only looks for `….runtime.onMessage.addListener(` calls.
+  const onMessage = chrome.runtime.onMessage;
+  onMessage.addListener(listener);
+  return () => onMessage.removeListener(listener);
+}
+
+/** Called once, last, by `background.ts`: every connect handler and message listener is registered. */
+export function openWorkerGates(): void {
   connectGate.open();
+  messageGate.open();
 }
 
 // Literal event names, at module top level: the build guard looks for exactly these calls.
@@ -233,4 +365,5 @@ if (isServiceWorker) {
   worker.addEventListener('notificationclick', gate.listener('notificationclick') as (event: never) => void);
   worker.addEventListener('pushsubscriptionchange', gate.listener('pushsubscriptionchange') as (event: never) => void);
   chrome.runtime.onConnect.addListener(connectGate.listener);
+  chrome.runtime.onMessage.addListener(messageGate.listener);
 }

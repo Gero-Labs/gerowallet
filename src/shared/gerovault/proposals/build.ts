@@ -14,7 +14,7 @@ import {
 } from './constants';
 import type { FrameBase, UnsignedFrame } from './frame';
 import { compareBytes } from './frame';
-import { encodeHead, encodeReject, encodeSubmitted, plaintextHash, recipientSetHash, splitPlaintext, type ProposalHead } from './payloads';
+import { encodeHead, encodeNote, encodeReject, encodeSubmitted, plaintextHash, recipientSetHash, splitPlaintext, type NotePayload, type ProposalHead } from './payloads';
 import { sealPart, wrapContentKey, type ProposalRef } from './seal';
 
 export type Random = (bytes: number) => Uint8Array;
@@ -28,9 +28,14 @@ export interface WrapRecipient {
   readonly x25519Pub: Uint8Array;
 }
 
-/** The key-wrap recipients of a manifest as bytes, sorted by device id: who a freeze wraps `K` to. */
-export function wrapRecipientsOf(manifest: VaultManifest): WrapRecipient[] {
-  return keyWrapRecipients(manifest)
+/**
+ * The key-wrap recipients of a manifest as bytes, sorted by device id: who a freeze wraps `K` to.
+ * A proposer device (`fromProposer`, its device id) adds itself: it is no key-wrap recipient of
+ * anyone else's request (PROTOCOL 4.8).
+ */
+export function wrapRecipientsOf(manifest: VaultManifest, fromProposer?: string): WrapRecipient[] {
+  const own = fromProposer ? (manifest.roles.proposers ?? []).flatMap(e => e.devices).filter(b => b.deviceId === fromProposer) : [];
+  return [...keyWrapRecipients(manifest), ...own]
     .map(b => ({ deviceId: hexToBytes(b.deviceId) as Uint8Array, x25519Pub: hexToBytes(b.x25519Pub) as Uint8Array }))
     .sort((a, b) => compareBytes(a.deviceId, b.deviceId));
 }
@@ -126,4 +131,23 @@ export function announceFrameOf(origin: FrameOrigin, announcement: Uint8Array, r
 /** A `cancel`: an empty body. Only a device of the proposer's owner sends one. */
 export function cancelFrameOf(origin: FrameOrigin, random: Random): UnsignedFrame {
   return { ...origin, nonce: random(FRAME_NONCE_BYTES), type: 'cancel', body: {} };
+}
+
+/**
+ * A `note` (GV-114, PROTOCOL 4.9): `origin.proposalId` is fresh and random (the note's id), the
+ * recipients are `keyWrapRecipients(manifest)` (the owners' devices, the sender's included), and the
+ * note is sealed under a fresh content key. Throws `TypeError` for a caller error.
+ */
+export function noteFrameOf(origin: FrameOrigin, recipients: readonly WrapRecipient[], note: NotePayload, contentKey: Uint8Array, random: Random): UnsignedFrame {
+  if (contentKey.length !== KEY_BYTES) throw new TypeError('A content key is 32 bytes');
+  if (recipients.length === 0) throw new TypeError('A note has at least one recipient');
+  const ref = refOf(origin);
+  const sorted = [...recipients].sort((a, b) => compareBytes(a.deviceId, b.deviceId));
+  const wraps = sorted.map(r => wrapContentKey({ ref, from: origin.from, to: r.deviceId, recipientKey: r.x25519Pub, contentKey, ephemeralSecret: random(KEY_BYTES), nonce: random(SEAL_NONCE_BYTES) }));
+  return {
+    ...origin,
+    nonce: random(FRAME_NONCE_BYTES),
+    type: 'note',
+    body: { wraps, recipientSetHash: recipientSetHash(sorted.map(r => r.deviceId)), part: sealPart('note', ref, contentKey, random(SEAL_NONCE_BYTES), encodeNote(note)) },
+  };
 }

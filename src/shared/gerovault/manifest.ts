@@ -16,6 +16,8 @@
  *     roles {           all six slots, always written; an unused one is an empty list
  *       owners, backupHolders, guardians, delegates, viewers: [RoleEntry]
  *       external: [ExternalEntry]
+ *       proposers: [ProposerEntry]   ONLY when non-empty (GV-111): a manifest without proposers
+ *                                    encodes exactly as before, so its hash and room do not change
  *     }
  *     viewersSeeProposalContents  bool
  *     policiesDisplay   map
@@ -29,6 +31,7 @@
  *     removedDevices    [DeviceTombstone], one per device id
  *   }                   (a viewer: credential bytes 0, vaultKeys {}, removedDevices [])
  *   ExternalEntry   { credential, vaultKeys, label, role: "owner" | "backupHolder", importSig: attestation }
+ *   ProposerEntry   { devices: [OwnerDeviceBinding] }, exactly one device (a proposer is one device)
  *   DeviceTombstone {
  *     deviceId: bytes 16, ed25519Pub: bytes 32, bindingVersion: uint, removal: attestation
  *     removedIn         uint, the manifest version in which the device went
@@ -45,6 +48,9 @@
  *                       signing the binding digest (`attestation.ts`); {} for a viewer
  *     admittedBy        a viewer's: { deviceId: bytes 16, signature: bytes 64 }, an owner device's
  *                       signature over the viewer admission digest; {} for anyone else
+ *     admissions        a proposer's only, and only on its binding: [{ deviceId: bytes 16,
+ *                       signature: bytes 64 }], sorted by deviceId, owner devices' signatures over
+ *                       the proposer admission digest, from at least `threshold` distinct owners
  *   }
  *
  * The binding body is every field of the binding except `deviceSig`, `attestation` and
@@ -53,6 +59,7 @@
  * - binding digest     "gero-vault/v1|binding|", the binding body: what the attestation signs
  * - device digest      "gero-vault/v1|binding-device|", the binding body: what `deviceSig` signs
  * - viewer admission   "gero-vault/v1|viewer-admission|", the binding digest's 32 bytes
+ * - proposer admission "gero-vault/v1|proposer-admission|", the binding digest's 32 bytes
  * - device removal     "gero-vault/v1|device-removal|", `{ vaultId, deviceId, bindingVersion }`:
  *                      what a tombstone's `removal` signs
  * - external import    "gero-vault/v1|external-import|", `{ vaultId, credential, vaultKeys, role,
@@ -88,6 +95,13 @@
  * themselves (spec 4.0). Lists are sorted and proofs are in their one stored form, so one manifest
  * has exactly one encoding; every hex string in or out of this module is lowercase. Stored labels
  * follow the read rule of `labels.ts`; builders apply its write rule.
+ *
+ * A proposer (GV-111, `PROTOCOL.md` 4.8 of the proposals) prepares requests and holds no vault key:
+ * a binding with no script key, admitted by owner devices of at least `threshold` distinct owners. Who
+ * may propose is a rule of the Gero clients, not of the chain. Its admission lapses (`deviceStanding`)
+ * once fewer than `threshold` owners still have a bound admitting device; the owners remove it by
+ * dropping its entry. A client written before the role refuses a manifest that has one: `roles` and
+ * a binding are read with exact key sets.
  *
  * Phase 1 (native vaults) fixes some fields: no guardians or delegates (they arrive with Plutus
  * vaults), `viewersSeeProposalContents` false, `policiesDisplay` empty.
@@ -135,6 +149,7 @@ export const MANIFEST_HASH_TAG = 'gero-vault/v1|manifest|';
 export const BINDING_DIGEST_TAG = 'gero-vault/v1|binding|';
 export const BINDING_DEVICE_TAG = 'gero-vault/v1|binding-device|';
 export const VIEWER_ADMISSION_TAG = 'gero-vault/v1|viewer-admission|';
+export const PROPOSER_ADMISSION_TAG = 'gero-vault/v1|proposer-admission|';
 export const DEVICE_REMOVAL_TAG = 'gero-vault/v1|device-removal|';
 export const EXTERNAL_IMPORT_TAG = 'gero-vault/v1|external-import|';
 
@@ -149,6 +164,10 @@ export const WIRE_NETWORK: Readonly<Record<VaultNetwork, string>> = Object.freez
 export const MAX_MANIFEST_BYTES = 262144;
 export const MAX_DEVICES_PER_ENTRY = 5;
 export const MAX_VIEWERS = 20;
+/** Proposers of one vault (GV-111), each one device. */
+export const MAX_PROPOSERS = 10;
+/** Admissions one proposer binding may carry: one per owner device at most. */
+const MAX_ADMISSIONS = 64;
 export const MAX_BINDINGS = 64;
 /** Tombstones in one manifest, all participants together; past it, the oldest are dropped. */
 export const MAX_REMOVED_DEVICES = 1024;
@@ -160,8 +179,10 @@ const MAX_VERSION = 0xffffffff;
 const MAX_REVISED_AT = 99_999_999_999;
 const CBOR_LIMITS = { maxDepth: 10, maxItems: 16384, booleans: true } as const;
 
-export type ManifestRole = 'owner' | 'backupHolder' | 'guardian' | 'delegate' | 'viewer';
-const ROLES: readonly ManifestRole[] = ['owner', 'backupHolder', 'guardian', 'delegate', 'viewer'];
+export type ManifestRole = 'owner' | 'backupHolder' | 'guardian' | 'delegate' | 'viewer' | 'proposer';
+const ROLES: readonly ManifestRole[] = ['owner', 'backupHolder', 'guardian', 'delegate', 'viewer', 'proposer'];
+/** Roles that hold no script key: their bindings carry no credential, vault keys or attestation. */
+const keyless = (role: ManifestRole): boolean => role === 'viewer' || role === 'proposer';
 /** The script branch of an external cosigner (phase 1). */
 export type ExternalRole = 'owner' | 'backupHolder';
 
@@ -180,7 +201,7 @@ export interface DeviceBindingBody {
   readonly bindingVersion: number;
 }
 
-/** An owner device's admission of a viewer's binding. */
+/** An owner device's admission of a viewer's (one) or a proposer's (several) binding. */
 export interface ViewerAdmission {
   /** The admitting owner device. */
   readonly deviceId: string;
@@ -195,6 +216,8 @@ export interface OwnerDeviceBinding extends DeviceBindingBody {
   readonly attestation?: OwnerAttestation;
   /** Required for a viewer; absent for anyone else. */
   readonly admittedBy?: ViewerAdmission;
+  /** Required for a proposer (GV-111), sorted by device id: owner devices of at least `threshold` owners. Absent for anyone else. */
+  readonly admissions?: readonly ViewerAdmission[];
 }
 
 /** What is kept of a removed device: enough to refuse it, and its participant's removal attestation. */
@@ -220,6 +243,11 @@ export interface ParticipantEntry {
 
 /** A viewer has no script key, only devices (at least one). */
 export interface ViewerEntry {
+  readonly devices: readonly OwnerDeviceBinding[];
+}
+
+/** A proposer (GV-111): no script key, exactly one device, admitted by the owner threshold. */
+export interface ProposerEntry {
   readonly devices: readonly OwnerDeviceBinding[];
 }
 
@@ -252,6 +280,8 @@ export interface ManifestRoles {
   readonly delegates: readonly ParticipantEntry[];
   readonly viewers: readonly ViewerEntry[];
   readonly external: readonly ExternalEntry[];
+  /** GV-111. Absent or empty: none. A normalized manifest has the key only when it has a proposer. */
+  readonly proposers?: readonly ProposerEntry[];
 }
 
 export interface VaultManifest {
@@ -418,10 +448,10 @@ function checkBindingBody(b: DeviceBindingBody): DeviceBindingBody {
   if (!b || typeof b !== 'object') return fault('SCHEMA_INVALID', 'binding');
   if (!isHex(b.vaultId, 32)) fault('FIELD_INVALID', 'binding vaultId');
   if (!ROLES.includes(b.role)) fault('FIELD_INVALID', 'binding role');
-  const viewer = b.role === 'viewer';
+  const viewer = keyless(b.role);
   let vaultKeys: VaultPublicKeys | undefined;
   if (viewer) {
-    if (b.credential || b.vaultKeys) fault('FIELD_INVALID', 'a viewer binding has no script key');
+    if (b.credential || b.vaultKeys) fault('FIELD_INVALID', `a ${b.role} binding has no script key`);
   } else {
     vaultKeys = checkVaultKeys(b.vaultKeys, 'binding vaultKeys');
     if (b.credential !== keyHashOf(vaultKeys.payment)) fault('CREDENTIAL_MISMATCH', 'binding credential');
@@ -457,8 +487,8 @@ function checkProof(a: OwnerAttestation | undefined, code: ManifestRefusalCode, 
 }
 
 function checkAttestation(role: ManifestRole, a: OwnerAttestation | undefined): OwnerAttestation | undefined {
-  if (role === 'viewer') {
-    if (a !== undefined && a !== null) fault('ATTESTATION_INVALID', 'a viewer binding carries no attestation');
+  if (keyless(role)) {
+    if (a !== undefined && a !== null) fault('ATTESTATION_INVALID', `a ${role} binding carries no attestation`);
     return undefined;
   }
   return checkProof(a, 'ATTESTATION_INVALID', 'attestation');
@@ -472,6 +502,26 @@ function checkAdmission(role: ManifestRole, a: ViewerAdmission | undefined, admi
   if (!a || !isHex(a.deviceId, 16) || !isHex(a.signature, 64)) return fault('ADMISSION_INVALID', 'a viewer binding carries admittedBy');
   if (!admitters.has(a.deviceId)) fault('ADMISSION_INVALID', 'admittedBy names an owner device of the manifest');
   return Object.freeze({ deviceId: a.deviceId, signature: a.signature });
+}
+
+/**
+ * A proposer binding's admissions (GV-111): sorted by device id, once each, each by an owner device of
+ * the manifest (bound, or removed since). Who they belong to and how many owners that is are checked
+ * with the scripts (`checkProposerAdmissions`). Any other binding carries none.
+ */
+function checkAdmissionList(role: ManifestRole, list: readonly ViewerAdmission[] | undefined, admitters: ReadonlySet<string>): readonly ViewerAdmission[] | undefined {
+  if (role !== 'proposer') {
+    if (list !== undefined && list !== null) fault('ADMISSION_INVALID', 'only a proposer binding carries admissions');
+    return undefined;
+  }
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_ADMISSIONS) return fault('ADMISSION_INVALID', 'a proposer binding carries admissions');
+  const out = list.map(a => {
+    if (!a || !isHex(a.deviceId, 16) || !isHex(a.signature, 64)) return fault('ADMISSION_INVALID', 'admission');
+    if (!admitters.has(a.deviceId)) fault('ADMISSION_INVALID', 'an admission names an owner device of the manifest');
+    return Object.freeze({ deviceId: a.deviceId, signature: a.signature });
+  });
+  if (out.some((a, i) => i > 0 && byText(out[i - 1].deviceId, a.deviceId) >= 0)) fault('ADMISSION_INVALID', 'admissions are sorted by device id, once each');
+  return Object.freeze(out);
 }
 
 interface BindingContext {
@@ -489,7 +539,7 @@ function checkDevices(
 ): readonly OwnerDeviceBinding[] {
   if (!Array.isArray(list)) return fault('SCHEMA_INVALID', 'devices');
   if (list.length > MAX_DEVICES_PER_ENTRY) fault('TOO_MANY_ENTRIES', 'devices of one participant');
-  if (list.length < min) fault('FIELD_INVALID', 'a viewer has at least one device');
+  if (list.length < min) fault('FIELD_INVALID', `a ${ctx.role} has at least one device`);
   const out = list.map(b => {
     const body = checkBindingBody(b);
     const sameKeys = body.vaultKeys?.payment === ctx.vaultKeys?.payment && body.vaultKeys?.stake === ctx.vaultKeys?.stake;
@@ -499,7 +549,8 @@ function checkDevices(
     if (!isHex(b.deviceSig, 64)) fault('FIELD_INVALID', 'deviceSig');
     const attestation = checkAttestation(body.role, b.attestation);
     const admittedBy = checkAdmission(body.role, b.admittedBy, admitters);
-    return Object.freeze({ ...body, deviceSig: b.deviceSig, ...(attestation ? { attestation } : {}), ...(admittedBy ? { admittedBy } : {}) });
+    const admissions = checkAdmissionList(body.role, b.admissions, admitters);
+    return Object.freeze({ ...body, deviceSig: b.deviceSig, ...(attestation ? { attestation } : {}), ...(admittedBy ? { admittedBy } : {}), ...(admissions ? { admissions } : {}) });
   });
   return Object.freeze(out.sort((a, b) => byText(a.deviceId, b.deviceId)));
 }
@@ -543,6 +594,34 @@ function checkViewer(e: ViewerEntry, vaultId: string, admitters: ReadonlySet<str
   if (keyed.credential || keyed.vaultKeys) fault('FIELD_INVALID', 'a viewer has no script key');
   if (keyed.removedDevices?.length) fault('FIELD_INVALID', 'a viewer device is removed by the owners, with no tombstone');
   return Object.freeze({ devices: checkDevices(e.devices, { vaultId, role: 'viewer' }, 1, admitters) });
+}
+
+function checkProposer(e: ProposerEntry, vaultId: string, admitters: ReadonlySet<string>): ProposerEntry {
+  if (!e || typeof e !== 'object') return fault('SCHEMA_INVALID', 'proposer');
+  const keyed = e as { credential?: unknown; vaultKeys?: unknown; removedDevices?: unknown };
+  if (keyed.credential || keyed.vaultKeys || keyed.removedDevices) fault('FIELD_INVALID', 'a proposer has no script key and no tombstone');
+  const devices = checkDevices(e.devices, { vaultId, role: 'proposer' }, 1, admitters);
+  if (devices.length !== 1) fault('FIELD_INVALID', 'a proposer is one device');
+  return Object.freeze({ devices });
+}
+
+/**
+ * Each proposer's admissions come from owner devices of at least `threshold` distinct owners, and in a
+ * first manifest every admitting device is bound (GV-111).
+ */
+function checkProposerAdmissions(proposers: readonly ProposerEntry[], owners: readonly ParticipantEntry[], threshold: number, version: number): void {
+  const ownerOf = ownerOfDevices(owners);
+  const live = new Set(owners.flatMap(e => e.devices.map(d => d.deviceId)));
+  for (const binding of proposers.flatMap(e => e.devices)) {
+    const admissions = binding.admissions ?? [];
+    if (version === 1 && admissions.some(a => !live.has(a.deviceId))) fault('ADMISSION_INVALID', 'a first manifest has no lapsed admission');
+    if (new Set(admissions.map(a => ownerOf.get(a.deviceId))).size < threshold) fault('ADMISSION_INVALID', 'a proposer is admitted by the owner threshold');
+  }
+}
+
+/** The owner each owner device (bound, or removed and kept in a tombstone) belongs to. */
+function ownerOfDevices(owners: readonly ParticipantEntry[]): Map<string, string> {
+  return new Map(owners.flatMap(e => [...e.devices.map(d => d.deviceId), ...e.removedDevices.map(t => t.deviceId)].map(id => [id, e.credential] as const)));
 }
 
 function checkExternalBody(e: ExternalEntryBody): ExternalEntryBody {
@@ -597,7 +676,8 @@ interface Placed {
 }
 
 /** Checks the scripts are exactly the participants' keys, each in the branch of their role. */
-function checkScripts(m: VaultManifest, placed: readonly Placed[]): void {
+/** Returns the payment script's owner threshold. */
+function checkScripts(m: VaultManifest, placed: readonly Placed[]): number {
   if (!HEX_BYTES.test(m.paymentScript ?? '') || !HEX_BYTES.test(m.stakeScript ?? '')
     || m.paymentScript.length > MAX_SCRIPT_BYTES * 2 || m.stakeScript.length > MAX_SCRIPT_BYTES * 2) {
     fault('SCRIPT_INVALID', 'scripts are CBOR hex');
@@ -635,6 +715,7 @@ function checkScripts(m: VaultManifest, placed: readonly Placed[]): void {
     throw e;
   }
   if (rebuilt.payment.hash !== scripts.payment.hash || rebuilt.stake.hash !== scripts.stake.hash) fault('SCRIPT_INVALID', 'rebuild');
+  return template.threshold;
 }
 
 /** Validates a manifest and returns it normalized: sorted lists, frozen. Throws `Fault`. */
@@ -673,12 +754,17 @@ function normalize(m: VaultManifest): VaultManifest {
     fault('ADMISSION_INVALID', 'a first manifest has no lapsed admission');
   }
   const external = r.external.map(e => checkExternal(e, new Set(owners.map(o => o.credential)))).sort(byCredential);
+  const proposerList = r.proposers ?? [];
+  if (!Array.isArray(proposerList)) fault('SCHEMA_INVALID', 'proposers');
+  if (proposerList.length > MAX_PROPOSERS) fault('TOO_MANY_ENTRIES', 'proposers');
+  const proposers = proposerList.map(e => checkProposer(e, m.vaultId, admitters))
+    .sort((a, b) => byText(a.devices[0].deviceId, b.devices[0].deviceId));
 
   if (!unique([...owners, ...backupHolders, ...external].map(e => e.credential))) fault('DUPLICATE_PARTICIPANT', 'credential');
   if (!unique([...owners, ...backupHolders, ...external].flatMap(e => [e.vaultKeys.payment, e.vaultKeys.stake]))) {
     fault('DUPLICATE_PARTICIPANT', 'vault key');
   }
-  const bindings = [...owners, ...backupHolders, ...viewers].flatMap(e => e.devices);
+  const bindings = [...owners, ...backupHolders, ...viewers, ...proposers].flatMap(e => e.devices);
   if (bindings.length > MAX_BINDINGS) fault('TOO_MANY_ENTRIES', 'devices');
   if (!unique(bindings.map(b => b.deviceId)) || !unique(bindings.flatMap(b => [b.ed25519Pub, b.x25519Pub]))) {
     fault('DUPLICATE_DEVICE');
@@ -696,7 +782,8 @@ function normalize(m: VaultManifest): VaultManifest {
     ...backupHolders.map(e => ({ role: 'backupHolder' as const, payment: e.credential, stake: keyHashOf(e.vaultKeys.stake) })),
     ...external.map(e => ({ role: e.role, payment: e.credential, stake: keyHashOf(e.vaultKeys.stake) })),
   ];
-  checkScripts(m, placed);
+  const threshold = checkScripts(m, placed);
+  checkProposerAdmissions(proposers, owners, threshold, m.version);
 
   return Object.freeze({
     protocol: MANIFEST_PROTOCOL,
@@ -712,6 +799,7 @@ function normalize(m: VaultManifest): VaultManifest {
       delegates: Object.freeze([]),
       viewers: Object.freeze(viewers),
       external: Object.freeze(external),
+      ...(proposers.length > 0 ? { proposers: Object.freeze(proposers) } : {}),
     }),
     viewersSeeProposalContents: false,
     policiesDisplay: Object.freeze({}),
@@ -766,6 +854,8 @@ function bindingWritable(d: OwnerDeviceBinding): CborWritableMap {
     deviceSig: bytes(d.deviceSig),
     attestation: proofWritable(d.attestation),
     admittedBy: d.admittedBy ? { deviceId: bytes(d.admittedBy.deviceId), signature: bytes(d.admittedBy.signature) } : {},
+    // Only a proposer's binding has the key: every other binding encodes as before.
+    ...(d.role === 'proposer' ? { admissions: (d.admissions ?? []).map(a => ({ deviceId: bytes(a.deviceId), signature: bytes(a.signature) })) } : {}),
   };
 }
 
@@ -804,6 +894,8 @@ function manifestWritable(m: VaultManifest): CborWritableMap {
       delegates: m.roles.delegates.map(participant),
       viewers: m.roles.viewers.map(e => ({ credential: EMPTY, vaultKeys: {}, devices: e.devices.map(bindingWritable), removedDevices: [] })),
       external: m.roles.external.map(e => ({ ...externalBodyWritable(e), importSig: proofWritable(e.importSig) })),
+      // Only when there is one: a manifest without proposers keeps its bytes, its hash and its room.
+      ...((m.roles.proposers ?? []).length > 0 ? { proposers: (m.roles.proposers ?? []).map(e => ({ devices: e.devices.map(bindingWritable) })) } : {}),
     },
     viewersSeeProposalContents: m.viewersSeeProposalContents,
     policiesDisplay: {},
@@ -934,6 +1026,11 @@ export function viewerAdmissionDigest(binding: DeviceBindingBody): string {
   return taggedHash(VIEWER_ADMISSION_TAG, hexToBytes(bindingDigest(binding)));
 }
 
+/** What an owner device signs to admit a proposer (GV-111): `blake2b-256( "gero-vault/v1|proposer-admission|" || binding digest )`, hex. */
+export function proposerAdmissionDigest(binding: DeviceBindingBody): string {
+  return taggedHash(PROPOSER_ADMISSION_TAG, hexToBytes(bindingDigest(binding)));
+}
+
 /** Whether `deviceSig` is the device key's signature over the device digest. Never throws. */
 export async function verifyDeviceSignature(binding: OwnerDeviceBinding): Promise<boolean> {
   try {
@@ -1017,15 +1114,35 @@ export function externalImportDigest(vaultId: string, entry: ExternalEntryBody):
 // Standing of a device
 
 function allBindings(m: VaultManifest): OwnerDeviceBinding[] {
-  return [...m.roles.owners, ...m.roles.backupHolders, ...m.roles.viewers].flatMap(e => e.devices);
+  return [...m.roles.owners, ...m.roles.backupHolders, ...m.roles.viewers, ...(m.roles.proposers ?? [])].flatMap(e => e.devices);
 }
 
+/** The payment script's owner threshold. Throws for scripts that do not read. */
+function thresholdOf(m: VaultManifest): number {
+  const parsed = parseVaultScript(decodeScripts(m.paymentScript, m.stakeScript).payment.script);
+  return parsed ? parsed.threshold : fault('UNKNOWN_TEMPLATE');
+}
+
+/**
+ * Viewer devices whose admitting owner device was removed, and proposer devices whose bound admitting
+ * owner devices belong to fewer than `threshold` owners: neither counts until admitted again.
+ */
 function lapsedIn(m: VaultManifest): Set<string> {
   const live = new Set(m.roles.owners.flatMap(e => e.devices.map(d => d.deviceId)));
-  return new Set(m.roles.viewers.flatMap(v => v.devices).filter(d => !live.has(d.admittedBy.deviceId)).map(d => d.deviceId));
+  const lapsed = new Set(m.roles.viewers.flatMap(v => v.devices).filter(d => !live.has(d.admittedBy.deviceId)).map(d => d.deviceId));
+  const proposers = (m.roles.proposers ?? []).flatMap(e => e.devices);
+  if (proposers.length > 0) {
+    const ownerOf = ownerOfDevices(m.roles.owners);
+    const threshold = thresholdOf(m);
+    for (const d of proposers) {
+      const owners = new Set((d.admissions ?? []).filter(a => live.has(a.deviceId)).map(a => ownerOf.get(a.deviceId)));
+      if (owners.size < threshold) lapsed.add(d.deviceId);
+    }
+  }
+  return lapsed;
 }
 
-/** The viewer devices whose admission lapsed: the owner device that admitted them was removed. Throws for an invalid manifest. */
+/** The viewer and proposer devices whose admission lapsed (`lapsedIn`). Throws for an invalid manifest. */
 export function lapsedAdmissions(manifest: VaultManifest): readonly string[] {
   return Object.freeze([...lapsedIn(normalizeOrThrow(manifest))].sort());
 }
@@ -1078,6 +1195,8 @@ export interface NewManifestInput {
   readonly owners: readonly ManifestParticipantInput[];
   readonly backupHolders?: readonly ManifestParticipantInput[];
   readonly viewers?: readonly ViewerEntry[];
+  /** Proposers (GV-111), each one admitted device binding. */
+  readonly proposers?: readonly ProposerEntry[];
   /** Signed external entries (`externalEntry`, then `importSig` over `externalImportDigest`). */
   readonly external?: readonly ExternalEntry[];
   /** Unix seconds. */
@@ -1115,6 +1234,7 @@ export function newManifest(input: NewManifestInput): VaultManifest {
       delegates: [],
       viewers: input.viewers ?? [],
       external: input.external ?? [],
+      ...(input.proposers?.length ? { proposers: input.proposers } : {}),
     },
     viewersSeeProposalContents: false,
     policiesDisplay: {},
@@ -1147,7 +1267,7 @@ function scriptParticipants(m: VaultManifest): string {
 
 const tombstoneKey = (t: DeviceTombstone) => JSON.stringify([t.deviceId, t.ed25519Pub, t.bindingVersion, t.removedIn, t.removal.method, t.removal.proof]);
 const authorisationOf = (d: OwnerDeviceBinding) =>
-  JSON.stringify([d.deviceSig, d.attestation?.method, d.attestation?.proof, d.admittedBy?.deviceId, d.admittedBy?.signature]);
+  JSON.stringify([d.deviceSig, d.attestation?.method, d.attestation?.proof, d.admittedBy?.deviceId, d.admittedBy?.signature, d.admissions ?? null]);
 const externalBodyKey = (e: ExternalEntryBody) => JSON.stringify([e.credential, e.vaultKeys.payment, e.vaultKeys.stake, e.role, e.label]);
 
 const KEYED_SLOTS = ['owners', 'backupHolders'] as const;
@@ -1163,9 +1283,11 @@ function tombstonesIn(m: VaultManifest): HeldTombstone[] {
   return KEYED_SLOTS.flatMap(slot => m.roles[slot].flatMap(e => e.removedDevices.map(t => ({ slot, credential: e.credential, t }))));
 }
 
-/** Device ids a viewer admission names: their tombstones stay, so the admission still verifies. */
-function admitterIds(viewers: readonly ViewerEntry[]): Set<string> {
-  return new Set(viewers.flatMap(v => (v?.devices ?? []).map(d => d?.admittedBy?.deviceId)));
+/** Device ids a viewer or proposer admission names: their tombstones stay, so the admission still verifies. */
+function admitterIds(roles: ManifestRoles): Set<string> {
+  const viewers = (roles.viewers ?? []).flatMap(v => (v?.devices ?? []).map(d => d?.admittedBy?.deviceId));
+  const proposers = (roles.proposers ?? []).flatMap(e => (e?.devices ?? []).flatMap(d => (d?.admissions ?? []).map(a => a?.deviceId)));
+  return new Set([...viewers, ...proposers]);
 }
 
 const encodedSize = (m: VaultManifest): number => encodeCanonicalCbor(manifestWritable(m)).length;
@@ -1217,7 +1339,7 @@ function latestTombstones(m: VaultManifest): VaultManifest {
     const latest = new Map<string, DeviceTombstone>();
     for (const { t } of all) if (!latest.has(t.deviceId) || t.bindingVersion > latest.get(t.deviceId).bindingVersion) latest.set(t.deviceId, t);
     const keep = new Set(latest.values());
-    const order = dropOrder(all.filter(x => keep.has(x.t)), admitterIds(m.roles.viewers));
+    const order = dropOrder(all.filter(x => keep.has(x.t)), admitterIds(m.roles));
     for (const { t } of order.slice(0, Math.max(0, keep.size - MAX_REMOVED_DEVICES))) keep.delete(t);
     return keep.size === all.length ? m : withTombstones(m, t => keep.has(t));
   } catch {
@@ -1229,7 +1351,7 @@ function latestTombstones(m: VaultManifest): VaultManifest {
 function fitTombstones(m: VaultManifest): VaultManifest {
   let excess = encodedSize(m) - MAX_MANIFEST_BYTES;
   if (excess <= 0) return m;
-  const order = dropOrder(tombstonesIn(m), admitterIds(m.roles.viewers)).map(x => x.t);
+  const order = dropOrder(tombstonesIn(m), admitterIds(m.roles)).map(x => x.t);
   const without = (n: number) => {
     const dropped = new Set(order.slice(0, n));
     return withTombstones(m, t => !dropped.has(t));
@@ -1270,7 +1392,7 @@ function removalRefusal(a: VaultManifest, b: VaultManifest): ManifestRevisionRef
   const remaining = before.filter(x => !replaced.has(x.t.deviceId));
   const dropped = remaining.filter(x => !kept.has(held(x)));
   if (dropped.length === 0) return undefined;
-  const order = dropOrder([...remaining, ...added], admitterIds(b.roles.viewers));
+  const order = dropOrder([...remaining, ...added], admitterIds(b.roles));
   const first = new Set(order.slice(0, dropped.length).map(held));
   if (dropped.some(x => !first.has(held(x)))) return 'TOMBSTONE_DROPPED';
   // And no more than needed: with the newest of them back, a bound would be passed.
@@ -1287,12 +1409,14 @@ function authorisationRefusal(a: VaultManifest, b: VaultManifest): ManifestRevis
     const p = before.get(d.deviceId);
     const unchangedBody = p !== undefined && bindingDigest(p) === bindingDigest(d);
     // A removed device admits nothing new: a lapsed admission is only ever carried forward.
-    if (d.role === 'viewer' && !live.has(d.admittedBy.deviceId) && !(unchangedBody && authorisationOf(p) === authorisationOf(d))) {
-      return 'ADMITTED_BY_REMOVED_DEVICE';
-    }
-    if (!unchangedBody || authorisationOf(p) === authorisationOf(d)) continue;
-    // The one exception: a viewer whose admission lapsed, admitted again by a bound owner device.
-    const readmitted = d.role === 'viewer' && d.deviceSig === p.deviceSig && !live.has(p.admittedBy.deviceId);
+    const carried = unchangedBody && authorisationOf(p) === authorisationOf(d);
+    if (d.role === 'viewer' && !live.has(d.admittedBy.deviceId) && !carried) return 'ADMITTED_BY_REMOVED_DEVICE';
+    // A proposer's admissions are carried forward whole, or made again by bound owner devices only.
+    if (d.role === 'proposer' && (d.admissions ?? []).some(x => !live.has(x.deviceId)) && !carried) return 'ADMITTED_BY_REMOVED_DEVICE';
+    if (!unchangedBody || carried) continue;
+    // The exception: a viewer or proposer whose admission lapsed, admitted again by bound owner devices.
+    const readmitted = d.deviceSig === p.deviceSig
+      && ((d.role === 'viewer' && !live.has(p.admittedBy.deviceId)) || (d.role === 'proposer' && lapsedIn(a).has(d.deviceId)));
     if (!readmitted) return 'AUTHORISATION_CHANGED';
   }
   const owners = new Set<string>(b.roles.owners.map(e => e.credential));
@@ -1435,15 +1559,15 @@ const BINDING_KEYS = [
 
 type Fields = Readonly<Record<string, Value>>;
 
-/** The fields of a map that has exactly `keys`, all text. */
-function fields(v: Value, keys: readonly string[], what: string): Fields {
+/** The fields of a map that has exactly `keys` and any of `optional`, all text. */
+function fields(v: Value, keys: readonly string[], what: string, optional: readonly string[] = []): Fields {
   if (v.type !== 'map') return fault('SCHEMA_INVALID', `${what} is not a map`);
   const out: Record<string, Value> = {};
   for (const [k, value] of v.value) {
-    if (k.value.type !== 'text' || !keys.includes(k.value.value)) fault('SCHEMA_INVALID', `${what} has an unknown field`);
+    if (k.value.type !== 'text' || !(keys.includes(k.value.value) || optional.includes(k.value.value))) fault('SCHEMA_INVALID', `${what} has an unknown field`);
     out[(k.value as { value: string }).value] = value.value;
   }
-  if (Object.keys(out).length !== keys.length) fault('SCHEMA_INVALID', `${what} misses a field`);
+  if (keys.some(k => !(k in out))) fault('SCHEMA_INVALID', `${what} misses a field`);
   return out;
 }
 
@@ -1492,7 +1616,11 @@ function attestationFrom(v: Value, what: string, code: ManifestRefusalCode): Own
 }
 
 function bindingFrom(v: Value): OwnerDeviceBinding {
-  const f = fields(v, BINDING_KEYS, 'binding');
+  const f = fields(v, BINDING_KEYS, 'binding', ['admissions']);
+  const admissions = f['admissions'] === undefined ? undefined : list(f['admissions'], MAX_ADMISSIONS, 'admissions').map(i => {
+    const a = fields(i.value, ['deviceId', 'signature'], 'admission');
+    return { deviceId: byteString(a['deviceId'], [16], 'admission deviceId'), signature: byteString(a['signature'], [64], 'admission signature') };
+  });
   const attestation = emptyMap(f['attestation'], 'attestation') ? undefined : attestationFrom(f['attestation'], 'attestation', 'ATTESTATION_INVALID');
   let admittedBy: ViewerAdmission | undefined;
   if (!emptyMap(f['admittedBy'], 'admittedBy')) {
@@ -1514,6 +1642,7 @@ function bindingFrom(v: Value): OwnerDeviceBinding {
     deviceSig: byteString(f['deviceSig'], [64], 'deviceSig'),
     ...(attestation ? { attestation } : {}),
     ...(admittedBy ? { admittedBy } : {}),
+    ...(admissions ? { admissions } : {}),
   };
 }
 
@@ -1571,7 +1700,8 @@ function manifestFrom(root: Value): VaultManifest {
   if (text(f['protocol'], 'protocol') !== MANIFEST_PROTOCOL) fault('UNSUPPORTED_PROTOCOL');
   if (uint(f['schema'], 'schema') !== MANIFEST_SCHEMA) fault('UNSUPPORTED_SCHEMA');
   const network = networkFromWire(text(f['network'], 'network'));
-  const r = fields(f['roles'], SLOTS, 'roles');
+  const r = fields(f['roles'], SLOTS, 'roles', ['proposers']);
+  const proposers = r['proposers'] === undefined ? [] : list(r['proposers'], MAX_PROPOSERS, 'proposers').map(i => ({ devices: devicesFrom(fields(i.value, ['devices'], 'proposer')['devices']) }));
   if (list(r['guardians'], MAX_SCRIPT_PARTICIPANTS, 'guardians').length > 0
     || list(r['delegates'], MAX_SCRIPT_PARTICIPANTS, 'delegates').length > 0) {
     fault('NOT_IN_PHASE_1', 'guardians and delegates arrive with Plutus vaults');
@@ -1594,6 +1724,8 @@ function manifestFrom(root: Value): VaultManifest {
       delegates: [],
       viewers: list(r['viewers'], MAX_VIEWERS, 'viewers').map(i => viewerFrom(i.value)),
       external: list(r['external'], MAX_SCRIPT_PARTICIPANTS, 'external').map(i => externalFrom(i.value)),
+      // Written only when non-empty: an empty list is not the one encoding of "no proposer" (re-encoding refuses it).
+      ...(r['proposers'] !== undefined ? { proposers } : {}),
     },
     viewersSeeProposalContents: (flag as { value: boolean }).value,
     policiesDisplay: {},
@@ -1650,7 +1782,8 @@ export const MAX_BINDING_BYTES = 3072;
 /** A signed binding of an owner or backup holder, normalised. Throws `Fault`. */
 function checkParticipantBinding(b: OwnerDeviceBinding): OwnerDeviceBinding {
   const body = checkBindingBody(b);
-  if (body.role === 'viewer') fault('FIELD_INVALID', 'a viewer binding is admitted, not exchanged');
+  if (keyless(body.role)) fault('FIELD_INVALID', `a ${body.role} binding is admitted, not exchanged`);
+  if (b.admissions !== undefined && b.admissions !== null) fault('ADMISSION_INVALID', 'only a proposer binding carries admissions');
   if (!isHex(b.deviceSig, 64)) fault('FIELD_INVALID', 'deviceSig');
   if (b.admittedBy !== undefined && b.admittedBy !== null) fault('ADMISSION_INVALID', 'only a viewer binding is admitted');
   const attestation = checkProof(b.attestation, 'ATTESTATION_INVALID', 'attestation');

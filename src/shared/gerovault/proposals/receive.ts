@@ -4,7 +4,8 @@
  *
  * In order, for every frame (`checkSender`): its network, vault and manifest hash are this
  * room's (`WRONG_NETWORK`, `WRONG_VAULT`, `MANIFEST_STALE`); its sender is a device `bound` in the
- * manifest, of an owner (`NOT_BOUND`); its signature is that device's (`BAD_FRAME`).
+ * manifest, of an owner, or of a proposer for a `freeze`, `chunk` or `cancel` only (`NOT_BOUND`, 4.8);
+ * its signature is that device's (`BAD_FRAME`).
  *
  * Then by type: a `freeze` wraps the content key to exactly the manifest's key-wrap recipients
  * (`SUBSET_MISMATCH`), this device's own wrap opens it and the head opens (`DECRYPT_FAILED`); each
@@ -20,7 +21,7 @@ import type { InviteNetwork } from '../invite/constants';
 import { sameBytes } from '../invite/codec';
 import { refuseProposal, type RejectReason } from './constants';
 import { compareBytes, verifyFrameSignature, type Frame, type FrameOf } from './frame';
-import { decodeHead, decodeReject, decodeSubmitted, joinPlaintext, recipientSetHash, type ProposalHead } from './payloads';
+import { decodeHead, decodeNote, decodeReject, decodeSubmitted, joinPlaintext, recipientSetHash, type NotePayload, type ProposalHead } from './payloads';
 import { openPart, openWrap, type ProposalRef } from './seal';
 
 /** What a room's frames are checked against: the manifest this device accepted, and its hashes. */
@@ -44,12 +45,21 @@ export function roomContext(manifest: VaultManifest): RoomContext {
 
 function everyBinding(m: VaultManifest): OwnerDeviceBinding[] {
   const r = m.roles;
-  return [...r.owners, ...r.backupHolders, ...r.guardians, ...r.delegates, ...r.viewers].flatMap(e => e.devices);
+  return [...r.owners, ...r.backupHolders, ...r.guardians, ...r.delegates, ...r.viewers, ...(r.proposers ?? [])].flatMap(e => e.devices);
+}
+
+/** The frames a proposer device may send (PROTOCOL 4.8): it prepares requests and withdraws its own, and signs nothing. */
+const PROPOSER_FRAMES: ReadonlySet<Frame['type']> = new Set(['freeze', 'chunk', 'cancel']);
+
+/** The proposer binding a device id names in the manifest, if any. */
+export function proposerBinding(manifest: VaultManifest, deviceId: string): OwnerDeviceBinding | undefined {
+  return (manifest.roles.proposers ?? []).flatMap(e => e.devices).find(b => b.deviceId === deviceId);
 }
 
 /**
- * The sender of a frame: a device `bound` in the manifest, under an owner, whose key signed the
- * frame. Phase 1 takes frames from owner devices only (a backup holder or a viewer sends none).
+ * The sender of a frame: a device `bound` in the manifest whose key signed the frame: an owner's,
+ * or a proposer's for a `freeze`, `chunk` or `cancel` (GV-111; a proposer binding has no
+ * `credential`). Phase 1 takes nothing from a backup holder or a viewer.
  */
 export async function checkSender(frame: Frame, ctx: RoomContext): Promise<OwnerDeviceBinding> {
   if (frame.network !== ctx.network) return refuseProposal('WRONG_NETWORK');
@@ -61,7 +71,11 @@ export async function checkSender(frame: Frame, ctx: RoomContext): Promise<Owner
   if (!named) return refuseProposal('NOT_BOUND', 'unknown');
   const standing = deviceStanding(ctx.manifest, named.ed25519Pub);
   if (standing.status !== 'bound') return refuseProposal('NOT_BOUND', standing.status);
-  if (standing.binding.role !== 'owner' || !standing.binding.credential) return refuseProposal('NOT_BOUND', 'role');
+  if (standing.binding.role === 'proposer') {
+    if (!PROPOSER_FRAMES.has(frame.type)) return refuseProposal('NOT_BOUND', 'proposer');
+  } else if (standing.binding.role !== 'owner' || !standing.binding.credential) {
+    return refuseProposal('NOT_BOUND', 'role');
+  }
   if (!(await verifyFrameSignature(frame, standing.binding.ed25519Pub))) return refuseProposal('BAD_FRAME', 'sig');
   return standing.binding;
 }
@@ -83,15 +97,28 @@ export interface OpenedFreeze {
 }
 
 /**
+ * The wraps of a `freeze` whose sender `checkSender` accepted: exactly the manifest's key-wrap
+ * recipients, plus the proposer itself for a proposer's freeze (4.8), and a `recipientSetHash` that
+ * recomputes (`SUBSET_MISMATCH`). Opens nothing: a viewer device (GV-153), which has no wrap, checks
+ * this much of a request before it shows that one was made.
+ */
+export function checkFreezeWraps(frame: FrameOf<'freeze'>, ctx: RoomContext): void {
+  // A proposer's freeze also wraps to the proposer's own device, so it can show its own request (4.8).
+  const sender = proposerBinding(ctx.manifest, bytesToHex(frame.from));
+  const expected = [...keyWrapRecipients(ctx.manifest), ...(sender ? [sender] : [])].map(b => hexToBytes(b.deviceId) as Uint8Array).sort(compareBytes);
+  const wraps = frame.body.wraps;
+  if (wraps.length !== expected.length || wraps.some((w, i) => !sameBytes(w.to, expected[i]))) return refuseProposal('SUBSET_MISMATCH', 'wraps');
+  if (!sameBytes(frame.body.recipientSetHash, recipientSetHash(expected))) return refuseProposal('SUBSET_MISMATCH', 'recipientSetHash');
+}
+
+/**
  * Opens a `freeze` whose sender `checkSender` accepted: the wraps cover exactly the manifest's
  * key-wrap recipients and `recipientSetHash` recomputes (`SUBSET_MISMATCH`), this device's wrap
  * opens the content key and the head opens under it (`DECRYPT_FAILED`), the head reads (`BAD_FRAME`).
  */
 export function openFreeze(frame: FrameOf<'freeze'>, ctx: RoomContext, own: OwnDevice): OpenedFreeze {
-  const expected = keyWrapRecipients(ctx.manifest).map(b => hexToBytes(b.deviceId) as Uint8Array).sort(compareBytes);
+  checkFreezeWraps(frame, ctx);
   const wraps = frame.body.wraps;
-  if (wraps.length !== expected.length || wraps.some((w, i) => !sameBytes(w.to, expected[i]))) return refuseProposal('SUBSET_MISMATCH', 'wraps');
-  if (!sameBytes(frame.body.recipientSetHash, recipientSetHash(expected))) return refuseProposal('SUBSET_MISMATCH', 'recipientSetHash');
   const mine = wraps.find(w => sameBytes(w.to, own.deviceId));
   if (!mine) return refuseProposal('SUBSET_MISMATCH', 'own');
   const ref = refOf(frame);
@@ -143,4 +170,20 @@ export function manifestHasRoom(manifest: VaultManifest): boolean {
   const m = normalizeManifest(manifest);
   if (m.roles.external.some(e => e.role === 'owner')) return false;
   return m.roles.owners.length > 0 && m.roles.owners.every(o => o.devices.length > 0);
+}
+
+/**
+ * Opens a `note` (GV-114, PROTOCOL 4.9) whose sender `checkSender` accepted as an owner device: the
+ * wraps cover exactly the manifest's key-wrap recipients (`SUBSET_MISMATCH`), this device's wrap
+ * opens the key and the note opens under it (`DECRYPT_FAILED`), the note reads (`BAD_FRAME`).
+ */
+export function openNote(frame: FrameOf<'note'>, ctx: RoomContext, own: OwnDevice): NotePayload {
+  const expected = keyWrapRecipients(ctx.manifest).map(b => hexToBytes(b.deviceId) as Uint8Array).sort(compareBytes);
+  const wraps = frame.body.wraps;
+  if (wraps.length !== expected.length || wraps.some((w, i) => !sameBytes(w.to, expected[i]))) return refuseProposal('SUBSET_MISMATCH', 'wraps');
+  if (!sameBytes(frame.body.recipientSetHash, recipientSetHash(expected))) return refuseProposal('SUBSET_MISMATCH', 'recipientSetHash');
+  const mine = wraps.find(w => sameBytes(w.to, own.deviceId));
+  if (!mine) return refuseProposal('SUBSET_MISMATCH', 'own');
+  const ref = refOf(frame);
+  return decodeNote(openPart('note', ref, openWrap(ref, frame.from, mine, own.x25519Secret), frame.body.part));
 }

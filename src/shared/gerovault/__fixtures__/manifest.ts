@@ -27,6 +27,7 @@ import {
   externalImportDigest,
   newManifest,
   viewerAdmissionDigest,
+  proposerAdmissionDigest,
 } from '../manifest';
 import { ExternalEndorsement, externalEndorsementBody, externalEndorsementDigest } from '../verificationNumber';
 import { buildVaultFromParticipants } from '../scripts';
@@ -144,6 +145,8 @@ export async function signedBinding(input: {
   readonly label?: string;
   readonly method?: TestMethod;
   readonly admitter?: number;
+  /** A proposer's admitting owner devices (test device numbers); every owner device 1 and 2 by default. */
+  readonly admitters?: readonly number[];
   readonly bindingVersion?: number;
   readonly x25519Pub?: string;
   /** The vault's network, which an expired transaction names; preprod by default. */
@@ -160,6 +163,13 @@ export async function signedBinding(input: {
     ...(input.bindingVersion ? { bindingVersion: input.bindingVersion } : {}),
   });
   const deviceSig = device.key.sign(HexBlob(bindingDeviceDigest(body))).hex();
+  if (input.role === 'proposer') {
+    const admissions = await Promise.all((input.admitters ?? [1, 2]).map(async n => {
+      const admitter = await testDevice(n);
+      return { deviceId: deviceIdOf(admitter.ed25519Pub), signature: admitter.key.sign(HexBlob(proposerAdmissionDigest(body))).hex() };
+    }));
+    return { ...body, deviceSig, admissions: admissions.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0)) };
+  }
   if (input.role === 'viewer') {
     const admitter = await testDevice(input.admitter ?? 1);
     const signature = admitter.key.sign(HexBlob(viewerAdmissionDigest(body))).hex();

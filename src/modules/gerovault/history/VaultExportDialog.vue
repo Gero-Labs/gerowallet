@@ -131,6 +131,8 @@ const props = defineProps<{
   history: readonly VaultHistoryEntry[];
   entries: ReadonlyMap<string, LedgerEntry>;
   proposals: ReadonlyMap<string, HistoryProposal>;
+  /** The owners' notes by transaction id (GV-114). */
+  notes?: ReadonlyMap<string, readonly { readonly credential: string; readonly text: string; readonly reference?: string }[]>;
   /** More history pages to read. */
   more: boolean;
   /** Reads every remaining page and waits for this device to read their transactions. */
@@ -169,7 +171,7 @@ const participantOf = computed(() => {
   }
   return (keyHash: string) => byKey.get(keyHash);
 });
-const rows = computed(() => exportRows(props.history, props.entries, props.proposals, props.tipHeight, options.value, props.ownerName, participantOf.value));
+const rows = computed(() => exportRows(props.history, props.entries, props.proposals, props.tipHeight, options.value, props.ownerName, participantOf.value, props.notes ?? new Map()));
 const summary = computed(() => exportSummary(rows.value));
 const subtitle = computed(() => t('gerovault.export.subtitle', {
   vault: props.vaultName ? displayLabel(props.vaultName) : t('gerovault.vault.title'),

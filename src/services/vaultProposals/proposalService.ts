@@ -18,12 +18,14 @@
  * Runs in the background worker only. Every dependency is injected, so the whole service runs in
  * a test against a fake gero-sync.
  */
-import type { UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
+import type { KeylessVaultRecord, UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { SIGNING_FILE_VERSION, UNSIGNED_BUNDLE_TYPE, signingBundleHash } from '@/modules/gerovault/contracts';
 import { parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
-import { spendContextOf, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
-import { decodeManifest, deviceStanding, type OwnerDeviceBinding, type VaultManifest } from '@/shared/gerovault';
+import { actsAsScriptDRep } from '@/modules/gerovault/spend/stakeWitness';
+import { keylessReadContextOf, spendContextOf, type VaultReadContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import { keylessManifestVerified } from '@/modules/gerovault/keyless/keylessAck';
+import { WIRE_NETWORK, decodeManifest, deviceStanding, lapsedAdmissions, type OwnerDeviceBinding, type VaultManifest } from '@/shared/gerovault';
 import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { decodeDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import { fromBase64Url, toBase64Url } from '@/shared/gerovault/invite/codec';
@@ -32,6 +34,7 @@ import {
   MAX_HELD_CHUNKS,
   MAX_HELD_SIGNS,
   MAX_MEMO_CHARS,
+  MAX_OPEN_PER_PROPOSER,
   MAX_PLAINTEXT_BYTES,
   PROPOSAL_ID_BYTES,
   ProposalRefusal,
@@ -39,6 +42,7 @@ import {
   announceFrameOf,
   assemblePlaintext,
   cancelFrameOf,
+  checkFreezeWraps,
   checkSender,
   decodeFrame,
   encodeFrame,
@@ -49,6 +53,19 @@ import {
   openReject,
   openSign,
   openSubmitted,
+  openNote,
+  noteFrameOf,
+  isReference,
+  isNoteText,
+  proposerBinding,
+  ACTIVITY_FORMAT,
+  FRAME_OF_KIND,
+  checkEvidence,
+  checkNoteEvidence,
+  knownDevices,
+  type ActivityExport,
+  type ActivityKind,
+  type KnownDevice,
   rejectFrameOf,
   roomContext,
   roomOfFirstManifest,
@@ -75,7 +92,7 @@ import {
 import type { InviteKv } from '@/services/vaultInvites/inviteRecords';
 import { ProposalApiError, type ProposalApi, type RoomItem } from './proposalApi';
 import { bundleExpiresAt, readProposalBundle, readProposalWitness } from './proposalChecks';
-import { createProposalRecords, type HeldFrame, type PendingEvent, type RequestClosedAs, type RequestRecord, type StoredProposal, type StoredRoom } from './proposalRecords';
+import { MAX_SEALED_PER_PROPOSER, createProposalRecords, type StoredSealed, type StoredNote, type EvidenceFrame, type HeldFrame, type PendingEvent, type RequestClosedAs, type RequestRecord, type StoredProposal, type StoredRoom } from './proposalRecords';
 import { createAddressBookRecords } from './addressBookRecords';
 import {
   MAX_ADDRESS_BOOK_ENTRIES,
@@ -96,9 +113,10 @@ import { createReminderRecords, reminderDue, type ReminderKind } from './proposa
  * - `no_vault`, `not_accepted`: this wallet does not hold the vault, or holds it as a candidate;
  * - `no_manifest`: the vault was made from pasted keys, or its manifest does not read;
  * - `no_device`, `device_not_bound`: this device has no vault device key, or the manifest does not
- *   bind it under an owner;
+ *   bind it under an owner (or, for a keyless record, as the viewer or proposer it joined as);
  * - `owners_without_device`: an owner has no bound device (or is an external cosigner);
- * - `not_verified`: this device has not checked the manifest (the funding gate);
+ * - `not_verified`: this device has not checked the manifest (the funding gate; for a keyless record,
+ *   its own acknowledgement and the verification number compared, `keylessManifestVerified`);
  * - `unsupported`: a later manifest revision whose first room this device never kept, or a record
  *   that does not read back.
  */
@@ -114,7 +132,10 @@ export type RoomUnavailable = 'no_vault' | 'not_accepted' | 'no_manifest' | 'no_
  * - `NOT_OWN_DEVICE`: this device is bound under another owner than the open wallet;
  * - `NOT_PROPOSER`: a cancel from an owner who did not propose;
  * - `NOT_AT_THRESHOLD`: fewer valid signatures than the vault needs;
- * - `BUNDLE_INVALID`, `WITNESS_INVALID`: what the page handed over does not check out (`details`).
+ * - `BUNDLE_INVALID`, `WITNESS_INVALID`: what the page handed over does not check out (`details`);
+ * - `PROPOSER_DEVICE`: this device is bound as a proposer (GV-111): it signs, rejects and submits nothing;
+ * - `VIEWER_DEVICE`: this device is bound as a viewer (GV-153): it only follows the vault, and sends nothing;
+ * - `RATE_LIMITED`: this proposer device has as many requests open as owner devices show (`MAX_OPEN_PER_PROPOSER`).
  */
 export type ProposalErrorCode =
   | 'INVALID_INPUT'
@@ -128,7 +149,10 @@ export type ProposalErrorCode =
   | 'NOT_AT_THRESHOLD'
   | 'BUNDLE_INVALID'
   | 'WITNESS_INVALID'
-  | 'UNSENT';
+  | 'UNSENT'
+  | 'PROPOSER_DEVICE'
+  | 'VIEWER_DEVICE'
+  | 'RATE_LIMITED';
 
 export class ProposalServiceError extends Error {
   constructor(readonly code: ProposalErrorCode, readonly details?: Record<string, unknown>) {
@@ -167,6 +191,15 @@ export interface ProposalServiceDeps {
     update(walletId: number, vaultId: string, patch: { readonly drepKey: string }): Promise<unknown>;
     /** Removes the vault from the wallet (`vaultStore.remove`): a tombstone that keeps the signing guard and the index. */
     remove(walletId: number, vaultId: string): Promise<unknown>;
+    /**
+     * The wallet's keyless participations (GV-153, `keylessVaultStore`): vaults this device follows
+     * as a viewer or prepares requests for as a proposer, with no vault key. Absent: none.
+     */
+    readonly keyless?: {
+      list(walletId: number): Promise<readonly KeylessVaultRecord[]>;
+      get(walletId: number, vaultId: string): Promise<KeylessVaultRecord | undefined>;
+      remove(walletId: number, vaultId: string): Promise<unknown>;
+    };
   };
   /** This device's own check of the stored manifest (the funding gate). False on any doubt. */
   manifestVerified(walletId: number, vaultId: string): Promise<boolean>;
@@ -183,6 +216,10 @@ export interface ProposalServiceDeps {
 export interface RoomView {
   readonly available: boolean;
   readonly reason?: RoomUnavailable;
+  /** This device is bound as a proposer (GV-111): it prepares requests and signs nothing. */
+  readonly proposerDevice?: true;
+  /** This device is bound as a viewer (GV-153): it sees who acted on each request, never what one contains. */
+  readonly viewerDevice?: true;
   /** The owner this device is bound under. */
   readonly deviceCredential?: string;
   /** This device can post the open wallet's own signature (it is bound under that wallet's owner). */
@@ -211,11 +248,19 @@ export interface ProposalView {
   readonly expiresAt?: number;
   /** The proposer's note: a claim. Show it only through `displayLabel`. */
   readonly memo: string;
+  /** The proposer's reference (GV-114): an invoice or order number, a claim shown as the proposer's text. */
+  readonly reference?: string;
   /** Handles the proposer typed, by output (GV-102): hints this device looks up again, never proof. */
   readonly hints?: readonly RecipientHint[];
   readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
-  /** The proposer's owner, by payment key hash. */
+  /** The proposer's owner, by payment key hash. Absent for a request a proposer device prepared (`preparedBy`). */
   readonly proposer?: string;
+  /**
+   * A proposer device prepared it (GV-111): it holds no vault key and signed nothing. Its label is a
+   * claim (show it through `displayLabel`). `standing`: still a proposer of the vault, its admission
+   * lapsed, or removed by the owners; what it sent before stays signable either way.
+   */
+  readonly preparedBy?: { readonly deviceId: string; readonly label: string; readonly standing: 'bound' | 'lapsed' | 'removed' };
   readonly proposedHere: boolean;
   /** Owners whose valid witness this device holds. */
   readonly signed: readonly string[];
@@ -258,6 +303,82 @@ export interface ProposalListing {
    * export and the inbox's closed requests; every other reader of `proposals` is unaffected.
    */
   readonly records: readonly ProposalView[];
+  /** On a viewer device only (GV-153): the requests it can see were made, newest first, without contents. */
+  readonly sealed?: readonly SealedRequestView[];
+}
+
+/**
+ * A request as a viewer device sees it (GV-153, decision (i)): it holds no content key, so it knows
+ * who made the request and which owners' devices said they signed, rejected, cancelled or sent it,
+ * and when this device saw each, never what the request pays, to whom, its memo or its reference.
+ * A signature here is a device's frame, not a witness this device checked against the transaction.
+ * - `collecting`: fewer owners signed than the vault needs;
+ * - `ready`: as many owners as the vault needs signed;
+ * - `sent`: an owner's device said it submitted it (its word, not the chain's);
+ * - `cancelled`: its proposer withdrew it;
+ * - `conflict`: two different requests under one id; owners' devices refuse both.
+ */
+export interface SealedRequestView {
+  readonly vaultId: string;
+  readonly proposalId: string;
+  readonly state: 'collecting' | 'ready' | 'sent' | 'cancelled' | 'conflict';
+  /** The owner who made it, by payment key hash. Absent for a proposer device's request (`preparedBy`). */
+  readonly proposer?: string;
+  readonly preparedBy?: { readonly deviceId: string; readonly label: string; readonly standing: 'bound' | 'lapsed' | 'removed' };
+  /** Owners who signed, by payment key hash, with when this device saw each (ms). */
+  readonly signed: readonly { readonly credential: string; readonly at: number }[];
+  readonly rejected: readonly { readonly credential: string; readonly at: number }[];
+  readonly cancelledAt?: number;
+  readonly sentAt?: number;
+  readonly threshold: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/**
+ * One act of the vault's activity log (GV-113): who did what to a request, from which device, and
+ * when this device saw it. `proof`: `signed` (the frame it came in is kept, and its signature is a
+ * device of the manifest's), `file` (a signature imported by file: its device is not known), `none`
+ * (no frame kept, or the act names no device: an older record, or this wallet's own signature never
+ * posted), `removed_device` (the frame's device is no longer in the manifest, with no tombstone: a
+ * proposer or viewer the owners removed), `invalid` (the kept frame does not check out). Only `signed`
+ * is ever shown as proven.
+ */
+export interface ActivityEntryView {
+  readonly proposalId: string;
+  readonly txId?: string;
+  /** The request's memo: a claim, shown only through `displayLabel`. */
+  readonly memo: string;
+  readonly kind: ActivityKind;
+  /** The owner who acted; absent for a proposer device. */
+  readonly credential?: string;
+  /** A proposer device's label (a claim), for an act of a proposer (GV-111). */
+  readonly proposerLabel?: string;
+  readonly device?: { readonly deviceId: string; readonly label?: string; readonly removed: boolean };
+  readonly via?: 'own' | 'room' | 'file';
+  readonly reason?: RejectReason;
+  /** When this device accepted or sent it (ms): this device's clock, not the actor's. */
+  readonly at: number;
+  readonly proof: 'signed' | 'file' | 'none' | 'removed_device' | 'invalid';
+}
+
+/** A note an owner put on a vault transaction (GV-114). Its text and reference are the author's: show them only through `displayLabel`. */
+export interface NoteView {
+  readonly noteId: string;
+  readonly txId: string;
+  readonly text: string;
+  readonly reference?: string;
+  /** The author, by payment key hash, and the device it came from. */
+  readonly credential: string;
+  readonly deviceId: string;
+  /** When this device accepted or sent it (ms). */
+  readonly at: number;
+  /** Written on this device. */
+  readonly mine: boolean;
+  /** Its kept frame checked against the manifest now: only `signed` is shown as the author's. */
+  readonly proof: 'signed' | 'removed_device' | 'invalid';
+  /** This device's own note that gero-sync has not taken yet: it goes with the next pull. */
+  readonly pending?: true;
 }
 
 /** A vault's shared address book as a page sees it (GV-33): labels the owners gave addresses, never a rule. */
@@ -283,13 +404,16 @@ export interface LeaveResult {
 export interface ProposalPushLookup {
   /**
    * `drepKey`: a co-owner shared their DRep key; `addressBook`: a co-owner changed the vault's
-   * address book (GV-33), or shared it again. Neither names a proposal: `proposalId` is empty.
+   * address book (GV-33), or shared it again; `note`: a co-owner commented on a transaction (GV-114).
+   * None names a proposal: `proposalId` is empty for the first two and the note's id for a note.
    */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook';
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook' | 'note';
   /** `addressBook` only: the pull changed nothing a person would notice (an entry shared again): a silent line, no row. */
   readonly quiet?: boolean;
   /** This owner switched this kind of event off for this vault (GV-35): shown quietly, as a generic line. */
   readonly muted?: boolean;
+  /** `who` is a proposer device's label (GV-111), not an owner's: the line says its role. */
+  readonly byProposer?: true;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -323,8 +447,10 @@ export interface ProposalReminder {
   readonly proposalId: string;
   /** The vault's local name, or empty. */
   readonly vault: string;
-  /** The label of the owner who proposed (a claim), or empty. */
+  /** The label of the owner who proposed, or of the proposer device that prepared it (a claim), or empty. */
   readonly who: string;
+  /** A proposer device prepared it (GV-111): `who` is that device's label. */
+  readonly byProposer?: true;
   /** Unix seconds. */
   readonly expiresAt: number;
 }
@@ -334,7 +460,7 @@ export interface ProposalService {
   /** Pulls the room first; a pull that fails is reported in `room.syncError`, never thrown. */
   sync(input: { walletId?: unknown; vaultId?: unknown }): Promise<ProposalListing>;
   get(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail>;
-  propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; hints?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail>;
+  propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; reference?: unknown; hints?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail>;
   /** `txId` is the transaction the user reviewed: it must be the one this device holds for the proposal. */
   sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail>;
   addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail>;
@@ -352,6 +478,21 @@ export interface ProposalService {
    * here has nothing to cancel.
    */
   leave(input: { walletId?: unknown; vaultId?: unknown; keepRecords?: unknown }): Promise<LeaveResult>;
+  /** The vault's activity log (GV-113): every act of every request this device holds or recorded, newest request first. */
+  activity(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly entries: readonly ActivityEntryView[] }>;
+  /**
+   * The activity log as a file an auditor verifies offline (`verifyActivityExport`): the manifest,
+   * and per act its signed frame where this device holds one. Memos only when `memos` is true.
+   */
+  exportActivity(input: { walletId?: unknown; vaultId?: unknown; memos?: unknown }): Promise<{ readonly text: string }>;
+  /** The notes on the vault's transactions (GV-114), oldest first. No room is needed to read them. */
+  notes(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly notes: readonly NoteView[] }>;
+  /**
+   * Puts this owner's note on a vault transaction, a deposit included (GV-114): sealed to the devices
+   * of the vault's key holders and posted to the room. Never changes a request's memo. Kept at once:
+   * when gero-sync does not take it now, it is `pending` and goes with the next pull, under its own id.
+   */
+  addNote(input: { walletId?: unknown; vaultId?: unknown; txId?: unknown; text?: unknown; reference?: unknown }): Promise<NoteView>;
   /** The vault's shared address book (GV-33); `sync` reads the room first (a failure is not thrown). */
   addressBook(input: { walletId?: unknown; vaultId?: unknown; sync?: unknown }): Promise<AddressBookView>;
   /** Adds or renames an entry, for every owner: posted to the room first, kept here once taken. */
@@ -384,15 +525,21 @@ export interface ProposalService {
   reminders(): Promise<ProposalReminder[]>;
 }
 
+/** What a room's target reads of the vault's record: a keyed `VaultRecord` or a keyless one (GV-153). */
+type TargetRecord = Pick<VaultRecord, 'vaultId' | 'network' | 'name'> & Partial<Pick<VaultRecord, 'notifications' | 'drep'>>;
+
 interface Target {
   readonly walletId: number;
-  readonly record: VaultRecord;
+  readonly record: TargetRecord;
+  /** The record is a keyless one (GV-153): leaving removes it from `keylessVaultStore`. */
+  readonly keyless: boolean;
   readonly manifest: VaultManifest;
   readonly ctx: RoomContext;
   readonly binding: OwnerDeviceBinding;
   readonly deviceKey: DeviceKeyPair;
   readonly own: OwnDevice;
-  readonly context: VaultSpendContext;
+  /** A spend context for an owner's device; for a keyless device the vault without this wallet's entry. */
+  readonly context: VaultReadContext;
   readonly canPost: boolean;
   /** The room's envelope key (hex, `envelope.ts`): every frame is sealed under it, so gero-sync reads none. */
   readonly envelopeKey: string;
@@ -470,29 +617,88 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // ---------------------------------------------------------------------------------------------
   // Which vault, and whether it has a room here
 
+  /** Keyless acknowledgements that passed in this worker (`gatherKeyless`). */
+  const keylessAcks = new Set<string>();
+
+  /** What a vault's record gives a room target before the room itself: keyed or keyless. */
+  interface Gathered {
+    readonly record: TargetRecord;
+    readonly keyless: boolean;
+    readonly manifest: VaultManifest;
+    readonly binding: OwnerDeviceBinding;
+    readonly deviceKey: DeviceKeyPair;
+    readonly inviteKey: DeviceKeyPair;
+    readonly context: VaultReadContext;
+  }
+
+  /** The manifest a record stores, if it reads and is this vault's. */
+  function storedManifest(stored: { readonly cbor: string } | null | undefined, vaultId: string, network: string): VaultManifest | undefined {
+    if (!stored) return undefined;
+    const decoded = decodeManifest(stored.cbor);
+    if (decoded.ok === false || decoded.manifest.vaultId !== vaultId || decoded.manifest.network !== network) return undefined;
+    return decoded.manifest;
+  }
+
+  /** A vault this wallet holds with its own keys: this device must be its owner's, or a proposer (GV-111). */
+  async function gatherKeyed(walletId: number, record: VaultRecord): Promise<Gathered | RoomUnavailable> {
+    if (record.status !== 'accepted') return 'not_accepted';
+    const manifest = storedManifest(record.manifest, record.vaultId, record.network);
+    if (!manifest) return 'no_manifest';
+    const [deviceKey, inviteKey] = await Promise.all([deps.device.vaultKey(), deps.device.inviteKey()]);
+    if (!deviceKey || !inviteKey) return 'no_device';
+    const standing = deviceStanding(manifest, bytesToHex(deviceKey.publicKey));
+    // An owner's device, or a proposer device (GV-111), which prepares requests and signs nothing.
+    const role = standing.status === 'bound' ? standing.binding.role : undefined;
+    if (standing.status !== 'bound' || !((role === 'owner' && standing.binding.credential) || role === 'proposer')) return 'device_not_bound';
+    // The wraps are sealed to the binding's X25519 key: this device must still hold its secret.
+    if (standing.binding.x25519Pub !== bytesToHex(inviteKey.publicKey)) return 'device_not_bound';
+    if (!manifestHasRoom(manifest)) return 'owners_without_device';
+    if (!(await deps.manifestVerified(walletId, record.vaultId))) return 'not_verified';
+    try {
+      return { record, keyless: false, manifest, binding: standing.binding, deviceKey, inviteKey, context: await spendContextOf(record) };
+    } catch {
+      return 'unsupported';
+    }
+  }
+
+  /**
+   * A vault this device follows as a viewer or prepares requests for as a proposer, holding no key
+   * of it (GV-153): the manifest must bind this very device in the record's role, standing, and the
+   * device must have acknowledged it and compared its verification number (`keylessManifestVerified`).
+   */
+  async function gatherKeyless(record: KeylessVaultRecord): Promise<Gathered | RoomUnavailable> {
+    const manifest = storedManifest(record.manifest, record.vaultId, record.network);
+    if (!manifest) return 'no_manifest';
+    const [deviceKey, inviteKey] = await Promise.all([deps.device.vaultKey(), deps.device.inviteKey()]);
+    if (!deviceKey || !inviteKey) return 'no_device';
+    const standing = deviceStanding(manifest, bytesToHex(deviceKey.publicKey));
+    if (standing.status !== 'bound' || standing.binding.role !== record.role || standing.binding.deviceId !== record.deviceId) return 'device_not_bound';
+    if (standing.binding.x25519Pub !== bytesToHex(inviteKey.publicKey)) return 'device_not_bound';
+    if (!manifestHasRoom(manifest)) return 'owners_without_device';
+    const device = { ed25519Pub: bytesToHex(deviceKey.publicKey), x25519Pub: bytesToHex(inviteKey.publicKey) };
+    // The acknowledgement verifies every signature of the manifest: made once per manifest, device
+    // and compared number in this worker, not on every list, sync and push.
+    const ackKey = `${record.vaultId}|${record.role}|${record.manifest.hash}|${device.ed25519Pub}|${device.x25519Pub}|${record.verified?.digest ?? ''}`;
+    if (!keylessAcks.has(ackKey)) {
+      if (!(await keylessManifestVerified(record, device))) return 'not_verified';
+      keylessAcks.add(ackKey);
+    }
+    try {
+      return { record, keyless: true, manifest, binding: standing.binding, deviceKey, inviteKey, context: await keylessReadContextOf(record) };
+    } catch {
+      return 'unsupported';
+    }
+  }
+
   async function resolve(walletId: number, vaultId: string): Promise<Resolved> {
     const no = (reason: RoomUnavailable): Resolved => ({ ok: false, reason });
+    // A wallet holds a vault keyed or keyless, never both (the stores refuse the second).
     const record = await deps.vaults.get(walletId, vaultId);
-    if (!record) return no('no_vault');
-    if (record.status !== 'accepted') return no('not_accepted');
-    if (!record.manifest) return no('no_manifest');
-    const decoded = decodeManifest(record.manifest.cbor);
-    if (decoded.ok === false || decoded.manifest.vaultId !== vaultId || decoded.manifest.network !== record.network) return no('no_manifest');
-    const manifest = decoded.manifest;
-    const [deviceKey, inviteKey] = await Promise.all([deps.device.vaultKey(), deps.device.inviteKey()]);
-    if (!deviceKey || !inviteKey) return no('no_device');
-    const standing = deviceStanding(manifest, bytesToHex(deviceKey.publicKey));
-    if (standing.status !== 'bound' || standing.binding.role !== 'owner' || !standing.binding.credential) return no('device_not_bound');
-    // The wraps are sealed to the binding's X25519 key: this device must still hold its secret.
-    if (standing.binding.x25519Pub !== bytesToHex(inviteKey.publicKey)) return no('device_not_bound');
-    if (!manifestHasRoom(manifest)) return no('owners_without_device');
-    if (!(await deps.manifestVerified(walletId, vaultId))) return no('not_verified');
-    let context: VaultSpendContext;
-    try {
-      context = await spendContextOf(record);
-    } catch {
-      return no('unsupported');
-    }
+    const keylessRecord = record ? undefined : await deps.vaults.keyless?.get(walletId, vaultId);
+    if (!record && !keylessRecord) return no('no_vault');
+    const gathered = record ? await gatherKeyed(walletId, record) : await gatherKeyless(keylessRecord as KeylessVaultRecord);
+    if (typeof gathered === 'string') return no(gathered);
+    const { manifest, binding, deviceKey, inviteKey, context } = gathered;
     let room = await records.room(vaultId);
     // Phase 1 manifests have version 1 only, and the room is that manifest's. A vault deleted and
     // set up again with the same owners keeps its vault id but has another manifest, so another
@@ -513,7 +719,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (!room) {
       // A later revision keeps the first manifest's room, which this device must have kept.
       if (!first) return no('unsupported');
-      room = { vaultId, network: record.network, ...first, envelopeKey: envelopeKeyOfFirstManifest(manifest), cursor: 0 };
+      room = { vaultId, network: gathered.record.network, ...first, envelopeKey: envelopeKeyOfFirstManifest(manifest), cursor: 0 };
       await records.setRoom(room);
     }
     // From the first manifest like the room; a room stored before envelopes existed gets it now.
@@ -527,14 +733,16 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       ok: true,
       target: {
         walletId,
-        record,
+        record: gathered.record,
+        keyless: gathered.keyless,
         manifest,
         ctx: roomContext(manifest),
-        binding: standing.binding,
+        binding,
         deviceKey,
-        own: { deviceId: hexToBytes(standing.binding.deviceId) as Uint8Array, x25519Secret: inviteKey.secret },
+        own: { deviceId: hexToBytes(binding.deviceId) as Uint8Array, x25519Secret: inviteKey.secret },
         context,
-        canPost: standing.binding.credential === context.self.credential,
+        // A proposer or viewer device speaks for no owner: it posts no signature, rejection, submit or DRep key.
+        canPost: binding.role === 'owner' && !!context.self && binding.credential === context.self.credential,
         envelopeKey,
         room,
       },
@@ -625,7 +833,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       ...(p.expiresAt !== undefined ? { expiresAt: p.expiresAt } : {}),
       ...(p.inputs ? { inputs: p.inputs.map(ref => ({ txId: ref.txId, index: ref.index })) } : {}),
       memo: freeze.head.memo,
-      proposer: { credential: freeze.proposerCredential, deviceId: freeze.from },
+      ...(freeze.head.ref !== undefined ? { reference: freeze.head.ref } : {}),
+      proposer: freeze.proposerRole === 'proposer'
+        ? { deviceId: freeze.from, role: 'proposer', label: freeze.proposerLabel ?? '' }
+        : { credential: freeze.proposerCredential, deviceId: freeze.from },
       proposedHere: p.proposedHere,
       signers: p.witnesses.map(w => ({ ...act(w), via: w.via })),
       rejects: p.rejects.map(r => ({ ...act(r), reason: r.reason })),
@@ -677,6 +888,54 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   // ---------------------------------------------------------------------------------------------
   // Receiving (PROTOCOL 4.2 to 4.5)
+
+  /** A proposer's request that still counts against its limit: not cancelled, sent, in conflict, invalid or past its validity. */
+  const countsOpen = (p: StoredProposal): boolean => !p.cancelled && !p.submitted && !p.conflict && !p.invalid
+    && !(p.expiresAt !== undefined && now() >= p.expiresAt * 1000);
+
+  /** This proposer device already has `MAX_OPEN_PER_PROPOSER` requests open: it sends no more (PROTOCOL 4.8). */
+  async function proposerLimitReached(vaultId: string, deviceId: string): Promise<boolean> {
+    return (await records.proposals(vaultId)).filter(p => p.freeze?.from === deviceId && countsOpen(p)).length >= MAX_OPEN_PER_PROPOSER;
+  }
+
+  /**
+   * The proposer requests an owner device does not show yet (PROTOCOL 4.8): per proposer device, the
+   * open ones beyond the oldest `MAX_OPEN_PER_PROPOSER` by room order. They are kept, and show as the
+   * earlier ones close. Decided from the log alone, so devices holding the same log agree.
+   */
+  function waitingProposerRequests(live: readonly StoredProposal[]): Set<string> {
+    const byDevice = new Map<string, StoredProposal[]>();
+    for (const p of live) {
+      if (p.freeze?.proposerRole !== 'proposer' || !countsOpen(p)) continue;
+      byDevice.set(p.freeze.from, [...(byDevice.get(p.freeze.from) ?? []), p]);
+    }
+    const waiting = new Set<string>();
+    for (const list of byDevice.values()) {
+      list.sort((a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) || a.firstSeenAt - b.firstSeenAt || (a.proposalId < b.proposalId ? -1 : 1));
+      for (const p of list.slice(MAX_OPEN_PER_PROPOSER)) waiting.add(p.proposalId);
+    }
+    return waiting;
+  }
+
+  /**
+   * A viewer's rows of a proposer device beyond its oldest `MAX_OPEN_PER_PROPOSER` open ones, by room
+   * `seq`, as owners' devices hold them back (PROTOCOL 4.8). A viewer cannot read expiry, so it counts
+   * a request open until it is cancelled, reported sent or in conflict: it shows no more, and at
+   * times fewer, of a proposer's requests than an owner's device does.
+   */
+  function waitingSealed(rows: readonly StoredSealed[]): Set<string> {
+    const byDevice = new Map<string, StoredSealed[]>();
+    for (const r of rows) {
+      if (r.role !== 'proposer' || r.cancelled || r.submitted || r.conflict) continue;
+      byDevice.set(r.from, [...(byDevice.get(r.from) ?? []), r]);
+    }
+    const waiting = new Set<string>();
+    for (const list of byDevice.values()) {
+      list.sort((a, b) => a.seq - b.seq || (a.proposalId < b.proposalId ? -1 : 1));
+      for (const r of list.slice(MAX_OPEN_PER_PROPOSER)) waiting.add(r.proposalId);
+    }
+    return waiting;
+  }
 
   function hold(p: Draft, frame: Frame, encoded: string): Outcome {
     const same = p.held.filter(h => h.type === frame.type).length;
@@ -739,7 +998,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     // More frames than a proposal can have: nothing further is taken for it.
     if (p.nonces.length >= MAX_PROPOSAL_NONCES) return { code: 'dropped', detail: 'nonces_full' };
     const sender = await checkSender(frame, t.ctx);
-    const credential = sender.credential as string;
+    // A proposer device (GV-111) has no owner credential: its frames are its device's own.
+    const fromProposer = sender.role === 'proposer';
+    const credential = sender.credential ?? '';
     const accept = () => { p.nonces.push(nonce); };
 
     if (frame.type === 'freeze') {
@@ -747,6 +1008,15 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       // from the room's log or posted again by a device, never opens it again or shadows the record.
       // Nothing is kept for it: the draft stays unsaved.
       if (!p.freeze && !p.conflict && !p.invalid && await records.record(p.vaultId, p.proposalId)) return { code: 'REPLAY', detail: 'recorded' };
+      // A proposer device gets no wrap for anyone else's request (PROTOCOL 4.8): it is not shown here,
+      // never as "not verified". Its nonce is kept, so its frames are not taken again.
+      if (t.binding.role === 'proposer' && bytesToHex(frame.from) !== t.binding.deviceId) {
+        accept();
+        return { code: 'dropped', detail: 'not_for_proposer' };
+      }
+      // A proposer device never makes someone else's request a conflict (review finding): a second
+      // freeze from it under an id another device froze is refused, and the request is untouched.
+      if (fromProposer && (p.freeze ? p.freeze.from !== sender.deviceId : p.conflict || !!p.invalid)) return { code: 'NOT_BOUND', detail: 'proposer_conflict' };
       // One freeze per proposal id: a second, different one refuses both.
       if (p.freeze || p.conflict || p.invalid) {
         accept();
@@ -760,6 +1030,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         p.freeze = {
           from: bytesToHex(frame.from),
           proposerCredential: credential,
+          ...(fromProposer ? { proposerRole: 'proposer' as const, proposerLabel: sender.label } : {}),
           contentKey: bytesToHex(opened.contentKey),
           head: opened.head,
           chunks: opened.chunks,
@@ -769,10 +1040,14 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         // Until the bundle is whole the head's expiry is shown; the body's own then replaces it.
         p.txId = opened.head.txId;
         p.expiresAt = opened.head.expiresAt;
+        await keep(p, 'freeze', bytesToHex(frame.from), encoded);
       } catch (error) {
         const refusal = refusalOf(error);
-        p.invalid = { code: refusal.code as ProposalRefusalCode, ...(refusal.detail ? { detail: refusal.detail } : {}) };
         p.held = [];
+        // A proposer's freeze that does not open is not kept or shown (review finding): it would list
+        // as an unattributed "not verified" row that no limit counts. Its nonce alone stays.
+        if (fromProposer) return refusal;
+        p.invalid = { code: refusal.code as ProposalRefusalCode, ...(refusal.detail ? { detail: refusal.detail } : {}) };
         return refusal;
       }
       await drain(t, p, events);
@@ -807,6 +1082,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         // A later valid signature of the same owner changes nothing: the first counts.
         if (!p.witnesses.some(w => w.credential === credential)) {
           p.witnesses.push({ credential, file: read.text, via: 'room', deviceId: bytesToHex(frame.from), at: now() });
+          await keep(p, 'sign', bytesToHex(frame.from), encoded);
           events.push({ proposalId: p.proposalId, type: 'sign', credential });
         }
         return { code: 'ok' };
@@ -816,6 +1092,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         accept();
         if (!p.rejects.some(r => r.credential === credential)) {
           p.rejects.push({ credential, reason, deviceId: bytesToHex(frame.from), at: now() });
+          await keep(p, 'reject', bytesToHex(frame.from), encoded);
           events.push({ proposalId: p.proposalId, type: 'reject', credential });
         }
         return { code: 'ok' };
@@ -825,16 +1102,20 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         accept();
         if (!p.submitted) {
           p.submitted = { here: false, deviceId: bytesToHex(frame.from), at: now() };
+          await keep(p, 'submitted', bytesToHex(frame.from), encoded);
           events.push({ proposalId: p.proposalId, type: 'submitted', credential });
         }
         return { code: 'ok' };
       }
       default: {
-        // cancel: only from a device of the owner whose device sent the freeze.
-        if (credential !== freeze.proposerCredential) return { code: 'NOT_BOUND', detail: 'not_proposer' };
+        // cancel: only from a device of the owner whose device sent the freeze, or from the proposer
+        // device that sent it (GV-111).
+        const proposerMade = freeze.proposerRole === 'proposer';
+        if (proposerMade ? bytesToHex(frame.from) !== freeze.from : fromProposer || credential !== freeze.proposerCredential) return { code: 'NOT_BOUND', detail: 'not_proposer' };
         accept();
         if (!p.cancelled) {
           p.cancelled = { credential, deviceId: bytesToHex(frame.from), at: now() };
+          await keep(p, 'cancel', bytesToHex(frame.from), encoded);
           events.push({ proposalId: p.proposalId, type: 'cancel', credential });
         }
         return { code: 'ok' };
@@ -849,6 +1130,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
    * owner's announcement relayed by it is refused. A repeat changes nothing and tells nobody.
    */
   async function announced(t: Target, frame: FrameOf<'announce'>, events: RoomEvent[]): Promise<Outcome> {
+    // A keyless device (GV-153) keeps no DRep keys: its record has nowhere to put them, and it signs no vote.
+    if (t.keyless) return { code: 'dropped', detail: 'keyless' };
     const sender = await checkSender(frame, t.ctx);
     const credential = sender.credential as string;
     if (!t.context.owners.includes(credential)) return { code: 'NOT_BOUND', detail: 'announce_not_owner' };
@@ -872,6 +1155,125 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       return { code: 'dropped', detail: typeof code === 'string' ? code : 'store' };
     }
     if (credential !== t.binding.credential) events.push({ proposalId: bytesToHex(frame.proposalId), type: 'announce', credential });
+    return { code: 'ok' };
+  }
+
+  /**
+   * A `note` (PROTOCOL 4.9): from an owner's device only, sealed to exactly the owners' devices. It
+   * belongs to no proposal and keeps its frame as its evidence. A note under an id already held is
+   * ignored, so a repeat or a second note under the same id changes nothing.
+   */
+  async function noted(t: Target, frame: FrameOf<'note'>, encoded: string, events: RoomEvent[]): Promise<Outcome> {
+    // A proposer or viewer device gets no wrap for a note: it is not for it (review finding: no refusal logged per note).
+    if (t.binding.role === 'proposer') return { code: 'dropped', detail: 'not_for_proposer' };
+    if (t.binding.role === 'viewer') return { code: 'dropped', detail: 'not_for_viewer' };
+    const sender = await checkSender(frame, t.ctx);
+    if (sender.role !== 'owner' || !sender.credential) return { code: 'NOT_BOUND', detail: 'note_not_owner' };
+    const note = openNote(frame, t.ctx, t.own);
+    const kept = await records.addNote({
+      vaultId: t.room.vaultId, noteId: bytesToHex(frame.proposalId), txId: note.txId, text: note.text, ...(note.ref !== undefined ? { ref: note.ref } : {}),
+      credential: sender.credential, deviceId: sender.deviceId, at: now(), frame: encoded,
+    });
+    // A push says a co-owner added a note (review finding: it fell back to the generic request line).
+    if (kept && sender.credential !== t.binding.credential) events.push({ proposalId: bytesToHex(frame.proposalId), type: 'note', credential: sender.credential });
+    return kept ? { code: 'ok' } : { code: 'dropped', detail: 'note_kept' };
+  }
+
+  /** Sends this device's own notes gero-sync has not taken (a lost answer, a room that was away). Never twice under two ids. */
+  async function flushNotes(t: Target): Promise<void> {
+    for (const note of await records.notes(t.room.vaultId)) {
+      if (!note.pending) continue;
+      try {
+        await deps.api.post(t.room.roomId, { proposalId: note.noteId, kind: 'announce', frame: note.pending });
+      } catch (error) {
+        // gero-sync took it before (its answer was lost): one announce item per id, so a repeat is refused.
+        if (!(error instanceof ProposalApiError && (error.code === 'limit_exceeded' || error.code === 'freeze_exists'))) throw error;
+      }
+      await records.noteSent(note.vaultId, note.noteId);
+    }
+  }
+
+  /**
+   * A frame on a viewer device (GV-153, decision (i)). Its sender and signature are checked as on
+   * any device (`checkSender`), but nothing is opened: a viewer gets no wrap. A freeze whose wraps
+   * are exactly the manifest's (`checkFreezeWraps`) makes a row; every later act of an owner's device
+   * on that request is kept on it, one per owner and kind, with when this device saw it. An act
+   * before its freeze is not kept: a request's freeze comes first in the room (its other frames need
+   * what it carries), and a viewer holds nothing it could open later. Chunks carry nothing it can read.
+   */
+  async function viewed(t: Target, item: RoomItem, frame: Frame): Promise<Outcome> {
+    const sender = await checkSender(frame, t.ctx);
+    if (frame.type === 'chunk') return { code: 'ok' };
+    const proposalId = bytesToHex(frame.proposalId);
+    const from = bytesToHex(frame.from);
+    const row = await records.sealed(t.room.vaultId, proposalId);
+    if (frame.type === 'freeze') {
+      const nonce = bytesToHex(frame.nonce);
+      if (row) {
+        if (row.freezeNonce === nonce) return { code: 'REPLAY' };
+        // A proposer device never makes someone else's request a conflict, as on an owner's device.
+        if (sender.role === 'proposer' && row.from !== sender.deviceId) return { code: 'NOT_BOUND', detail: 'proposer_conflict' };
+        if (!row.conflict) await records.setSealed({ ...row, conflict: true, updatedAt: now() });
+        return { code: 'CONFLICT' };
+      }
+      // A request this device let go (pruned or evicted) is never made new again by a room read again.
+      if ((await records.sealedGone(t.room.vaultId)).includes(proposalId)) return { code: 'REPLAY', detail: 'gone' };
+      const byProposer = sender.role === 'proposer';
+      if (byProposer) {
+        const fromIt = (await records.sealedAll(t.room.vaultId)).filter(r => r.role === 'proposer' && r.from === from).length;
+        if (fromIt >= MAX_SEALED_PER_PROPOSER) return { code: 'dropped', detail: 'proposer_limit' };
+      }
+      // Wraps that are not the manifest's make the request invalid on every owner's device: kept
+      // here as invalid (not shown), so a second freeze under the id is a conflict there and here.
+      let invalid = false;
+      let refusal: Outcome | undefined;
+      try {
+        checkFreezeWraps(frame, t.ctx);
+      } catch (error) {
+        // A proposer's freeze that does not check out is not kept by owners' devices either.
+        if (byProposer) throw error;
+        invalid = true;
+        refusal = refusalOf(error);
+      }
+      await records.setSealed({
+        vaultId: t.room.vaultId,
+        proposalId,
+        seq: item.seq,
+        from,
+        freezeNonce: nonce,
+        credential: sender.credential ?? '',
+        role: byProposer ? 'proposer' : 'owner',
+        ...(byProposer ? { label: sender.label } : {}),
+        signed: [],
+        rejected: [],
+        ...(invalid ? { invalid: true as const } : {}),
+        firstSeenAt: now(),
+        updatedAt: now(),
+      });
+      return refusal ?? { code: 'ok' };
+    }
+    if (!row) return { code: 'dropped', detail: 'before_freeze' };
+    if (row.conflict) return { code: 'CONFLICT' };
+    if (row.invalid) return { code: 'dropped', detail: 'invalid' };
+    // checkSender takes nothing but a freeze, chunk or cancel from a proposer: every other act is an owner's.
+    const credential = sender.credential ?? '';
+    const act = { credential, deviceId: from, at: now() };
+    let next: StoredSealed | undefined;
+    if (frame.type === 'sign') {
+      if (!row.signed.some(a => a.credential === credential)) next = { ...row, signed: [...row.signed, act] };
+    } else if (frame.type === 'reject') {
+      if (!row.rejected.some(a => a.credential === credential)) next = { ...row, rejected: [...row.rejected, act] };
+    } else if (frame.type === 'submitted') {
+      if (!row.submitted) next = { ...row, submitted: act };
+    } else if (frame.type === 'cancel') {
+      // Only from whoever made it: the proposer device itself, or a device of the owner who froze it.
+      const allowed = row.role === 'proposer' ? from === row.from : sender.role !== 'proposer' && credential === row.credential;
+      if (!allowed) return { code: 'NOT_BOUND', detail: 'not_proposer' };
+      if (!row.cancelled) next = { ...row, cancelled: act };
+    } else {
+      return { code: 'dropped', detail: 'not_for_viewer' };
+    }
+    if (next) await records.setSealed({ ...next, updatedAt: now() });
     return { code: 'ok' };
   }
 
@@ -941,12 +1343,19 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (decoded.ok === false) return decoded;
     const frame = decoded.value;
     // What the relay says beside the frame is a routing hint; a hint that disagrees is refused.
-    if (bytesToHex(frame.proposalId) !== item.proposalId || frame.type !== item.kind) return { code: 'BAD_FRAME', detail: 'item' };
+    // A note travels under the kind `announce` (PROTOCOL 5.4: every frame that belongs to no proposal),
+    // so gero-sync takes it as it is; the signed frame says what it is.
+    const kindMatches = frame.type === item.kind || (frame.type === 'note' && item.kind === 'announce');
+    if (bytesToHex(frame.proposalId) !== item.proposalId || !kindMatches) return { code: 'BAD_FRAME', detail: 'item' };
     if (frame.type === 'announce') return announced(t, frame, events).catch(refusalOf);
+    if (frame.type === 'note') return noted(t, frame, toBase64Url(opened.value), events).catch(refusalOf);
+    if (t.binding.role === 'viewer') return viewed(t, item, frame).catch(refusalOf);
     const p = draftOf((await records.proposal(t.room.vaultId, item.proposalId)) ?? blank(t.room.vaultId, item.proposalId));
     const before = JSON.stringify(p);
     // Held frames keep the frame itself (opened), as the drain reads them.
     const outcome = await take(t, p, frame, toBase64Url(opened.value), events).catch(refusalOf);
+    // Where its freeze sits in the room's log: the order a proposer's requests are shown in.
+    if (frame.type === 'freeze' && p.freeze && p.seq === undefined) p.seq = item.seq;
     if (JSON.stringify(p) !== before) await save(p);
     return outcome;
   }
@@ -976,6 +1385,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   /** Posts what this device still owes the room, in order. Stops at the first frame gero-sync cannot take now. */
   async function flush(t: Target): Promise<void> {
+    await flushNotes(t);
     for (const stored of await records.proposals(t.room.vaultId)) {
       if (stored.outbox.length === 0) continue;
       const p = draftOf(stored);
@@ -1053,7 +1463,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         let more = false;
         for (let pages = 0; pages < MAX_PAGES_PER_PULL; pages++) {
           const page = await deps.api.after(t.room.roomId, t.room.cursor);
-          for (const item of page.items) {
+          // In room order: the relay may serve a page in any order, and an act read before its
+          // request's freeze would be held (owners) or not kept at all (a viewer).
+          for (const item of [...page.items].sort((a, b) => a.seq - b.seq)) {
             const outcome = await applyItem(t, item, events);
             if (outcome.code !== 'ok' && outcome.code !== 'held' && outcome.code !== 'REPLAY') log(`room item refused: ${outcome.code}${outcome.detail ? ` (${outcome.detail})` : ''}`);
           }
@@ -1089,7 +1501,24 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   // ---------------------------------------------------------------------------------------------
   // Views
 
-  function viewOf(p: StoredProposal): ProposalView {
+  /** How a proposer device stands in the manifest now (GV-111). */
+  // Lapsed admissions need the scripts parsed: worked out once per manifest, not per row.
+  const lapsedCache = new WeakMap<VaultManifest, readonly string[]>();
+  function proposerStanding(manifest: VaultManifest, deviceId: string): 'bound' | 'lapsed' | 'removed' {
+    if (!proposerBinding(manifest, deviceId)) return 'removed';
+    let lapsed = lapsedCache.get(manifest);
+    if (!lapsed) {
+      lapsed = lapsedAdmissions(manifest);
+      lapsedCache.set(manifest, lapsed);
+    }
+    return lapsed.includes(deviceId) ? 'lapsed' : 'bound';
+  }
+
+  function preparedByOf(manifest: VaultManifest, deviceId: string, label: string): NonNullable<ProposalView['preparedBy']> {
+    return { deviceId, label, standing: proposerStanding(manifest, deviceId) };
+  }
+
+  function viewOf(p: StoredProposal, manifest: VaultManifest): ProposalView {
     const status = p.conflict ? 'conflict' : p.invalid ? 'invalid' : p.complete ? 'open' : 'incomplete';
     return {
       vaultId: p.vaultId,
@@ -1099,9 +1528,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       ...(p.txId ? { txId: p.txId } : {}),
       ...(p.expiresAt !== undefined ? { expiresAt: p.expiresAt } : {}),
       memo: p.freeze?.head.memo ?? '',
+      ...(p.freeze?.head.ref !== undefined ? { reference: p.freeze.head.ref } : {}),
       ...(p.freeze?.head.hints?.length ? { hints: p.freeze.head.hints } : {}),
       ...(p.inputs ? { inputs: p.inputs } : {}),
-      ...(p.freeze ? { proposer: p.freeze.proposerCredential } : {}),
+      ...(p.freeze && p.freeze.proposerRole !== 'proposer' ? { proposer: p.freeze.proposerCredential } : {}),
+      ...(p.freeze?.proposerRole === 'proposer' ? { preparedBy: preparedByOf(manifest, p.freeze.from, p.freeze.proposerLabel ?? '') } : {}),
       proposedHere: p.proposedHere,
       signed: p.witnesses.map(w => w.credential),
       rejects: p.rejects.map(r => ({ credential: r.credential, reason: r.reason })),
@@ -1120,7 +1551,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   }
 
   /** A record as the pages read a proposal: closed, without a bundle, chunks or frames to send. */
-  function recordView(r: RequestRecord): ProposalView {
+  function recordView(r: RequestRecord, manifest: VaultManifest): ProposalView {
     const status = r.closedAs === 'conflict' ? 'conflict' : r.closedAs === 'invalid' ? 'invalid' : r.closedAs === 'incomplete' ? 'incomplete' : 'open';
     return {
       vaultId: r.vaultId,
@@ -1130,8 +1561,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       ...(r.txId ? { txId: r.txId } : {}),
       ...(r.expiresAt !== undefined ? { expiresAt: r.expiresAt } : {}),
       memo: r.memo,
+      ...(r.reference !== undefined ? { reference: r.reference } : {}),
       ...(r.inputs ? { inputs: r.inputs } : {}),
-      proposer: r.proposer.credential,
+      ...(r.proposer.role === 'proposer'
+        ? { preparedBy: preparedByOf(manifest, r.proposer.deviceId, r.proposer.label ?? '') }
+        : r.proposer.credential ? { proposer: r.proposer.credential } : {}),
       proposedHere: r.proposedHere,
       signed: r.signers.map(w => w.credential),
       rejects: r.rejects.map(x => ({ credential: x.credential, reason: x.reason })),
@@ -1149,19 +1583,39 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   }
 
   /** The vault's records whose proposal this device no longer holds, newest first. */
-  async function recordViews(vaultId: string, live: readonly StoredProposal[]): Promise<ProposalView[]> {
+  async function recordViews(vaultId: string, live: readonly StoredProposal[], manifest: VaultManifest): Promise<ProposalView[]> {
     // A frame held without its freeze (a late sign for a retired id) is no proposal yet: it hides nothing.
     const held = new Set(live.filter(shown).map(p => p.proposalId));
-    return (await records.records(vaultId)).filter(r => !held.has(r.proposalId)).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(recordView);
+    return (await records.records(vaultId)).filter(r => !held.has(r.proposalId)).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(r => recordView(r, manifest));
+  }
+
+  /** A request as a viewer device keeps it (GV-153), as the pages read it. */
+  function sealedView(r: StoredSealed, t: Target): SealedRequestView {
+    const owners = new Set(r.signed.map(a => a.credential).filter(c => t.context.owners.includes(c)));
+    const state: SealedRequestView['state'] = r.conflict ? 'conflict' : r.cancelled ? 'cancelled' : r.submitted ? 'sent'
+      : owners.size >= t.context.threshold ? 'ready' : 'collecting';
+    return {
+      vaultId: r.vaultId,
+      proposalId: r.proposalId,
+      state,
+      ...(r.role === 'proposer' ? { preparedBy: preparedByOf(t.manifest, r.from, r.label ?? '') } : { proposer: r.credential }),
+      signed: r.signed.map(a => ({ credential: a.credential, at: a.at })),
+      rejected: r.rejected.map(a => ({ credential: a.credential, at: a.at })),
+      ...(r.cancelled ? { cancelledAt: r.cancelled.at } : {}),
+      ...(r.submitted ? { sentAt: r.submitted.at } : {}),
+      threshold: t.context.threshold,
+      createdAt: r.firstSeenAt,
+      updatedAt: r.updatedAt,
+    };
   }
 
   /** A proposal a page is shown: one whose freeze arrived (held frames alone are nothing yet). */
   const shown = (p: StoredProposal): boolean => !!p.freeze || !!p.invalid || p.conflict;
 
-  async function detailOf(p: StoredProposal): Promise<ProposalDetail> {
+  async function detailOf(p: StoredProposal, manifest: VaultManifest): Promise<ProposalDetail> {
     const bundleText = p.complete ? await records.bundle(p.vaultId, p.proposalId) : undefined;
     return {
-      ...viewOf(p),
+      ...viewOf(p, manifest),
       ...(bundleText ? { bundleText } : {}),
       witnessFiles: p.witnesses.map(w => ({ credential: w.credential, text: w.file, via: w.via })),
     };
@@ -1170,7 +1624,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   function roomView(t: Target, syncError?: string): RoomView {
     return {
       available: true,
-      deviceCredential: t.binding.credential as string,
+      ...(t.binding.credential ? { deviceCredential: t.binding.credential } : {}),
+      ...(t.binding.role === 'proposer' ? { proposerDevice: true as const } : {}),
+      ...(t.binding.role === 'viewer' ? { viewerDevice: true as const } : {}),
       canPost: t.canPost,
       ...(t.room.syncedAt !== undefined ? { syncedAt: t.room.syncedAt } : {}),
       ...(syncError ? { syncError } : {}),
@@ -1194,9 +1650,17 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         resumeLater(t, error);
       }
     }
+    if (t.binding.role === 'viewer') {
+      const rows = (await records.sealedAll(vaultId)).filter(r => !r.invalid || r.conflict);
+      const waiting = waitingSealed(rows);
+      const sealed = rows.filter(r => !waiting.has(r.proposalId)).sort((a, b) => b.seq - a.seq || b.firstSeenAt - a.firstSeenAt).map(r => sealedView(r, t));
+      return { room: { ...roomView(t, syncError), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) }, proposals: [], records: [], sealed };
+    }
     const live = await records.proposals(vaultId);
-    const proposals = live.filter(shown).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(viewOf);
-    return { room: { ...roomView(t, syncError), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) }, proposals, records: await recordViews(vaultId, live) };
+    // A proposer's requests beyond its limit wait (PROTOCOL 4.8): kept, not shown until earlier ones close.
+    const waiting = waitingProposerRequests(live);
+    const proposals = live.filter(p => shown(p) && !waiting.has(p.proposalId)).sort((a, b) => b.firstSeenAt - a.firstSeenAt).map(p => viewOf(p, t.manifest));
+    return { room: { ...roomView(t, syncError), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) }, proposals, records: await recordViews(vaultId, live, t.manifest) };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1213,13 +1677,28 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   async function getDetail(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
     try {
-      return await detailOf(await loaded(t, input.proposalId));
+      return await detailOf(await loaded(t, input.proposalId), t.manifest);
     } catch (error) {
       if (!(error instanceof ProposalServiceError) || error.code !== 'NOT_FOUND') throw error;
       const record = await records.record(t.room.vaultId, input.proposalId as string);
       if (!record) throw error;
-      return { ...recordView(record), witnessFiles: [] };
+      return { ...recordView(record, t.manifest), witnessFiles: [] };
     }
+  }
+
+  /**
+   * A proposer device (GV-111) or a viewer device (GV-153) holds no vault key and has no signing
+   * path: everything that would sign, count a signature, reject or submit is refused before anything
+   * else is read.
+   */
+  function noKeyless(t: Target): void {
+    noViewer(t);
+    if (t.binding.role === 'proposer') fail('PROPOSER_DEVICE');
+  }
+
+  /** A viewer device (GV-153) only follows the vault: it proposes, cancels and posts nothing. */
+  function noViewer(t: Target): void {
+    if (t.binding.role === 'viewer') fail('VIEWER_DEVICE');
   }
 
   /** A proposal this device may still act on: whole, verified, not in conflict. */
@@ -1233,9 +1712,19 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (p.expiresAt !== undefined && now() >= p.expiresAt * 1000) fail('EXPIRED');
   }
 
-  function queue(t: Target, p: Draft, frame: UnsignedFrame): void {
+  /** Keeps a frame this device accepted or sent as evidence (GV-113); a chunk proves nothing of its own and is not kept. */
+  async function keep(p: Pick<StoredProposal, 'vaultId' | 'proposalId'>, type: FrameType, from: string, encoded: string): Promise<void> {
+    if (type === 'chunk' || type === 'announce') return;
+    // One frame per sender and kind, the first, as the act it backs counts once (review finding: a
+    // worker stopped before saving would otherwise keep a second, never-posted frame of its own).
+    if ((await records.evidence(p.vaultId, p.proposalId)).some(e => e.type === type && e.from === from)) return;
+    await records.addEvidence(p.vaultId, p.proposalId, { type, from, frame: encoded, at: now() });
+  }
+
+  async function queue(t: Target, p: Draft, frame: UnsignedFrame): Promise<void> {
     const done = signed(t, frame);
     p.nonces.push(bytesToHex(done.nonce));
+    await keep(p, done.type, bytesToHex(done.from), toBase64Url(encodeFrame(done)));
     // Sealed whole for the room: gero-sync keeps the envelope, never the frame's fields.
     p.outbox.push({ kind: done.type, frame: toBase64Url(sealEnvelope(encodeFrame(done), t.envelopeKey, t.room.roomId, deps.random(SEAL_NONCE_BYTES))) });
   }
@@ -1283,15 +1772,20 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   async function answer(t: Target, p: Draft): Promise<ProposalDetail> {
     await save(p);
     await send(t);
-    return detailOf((await records.proposal(p.vaultId, p.proposalId)) ?? p);
+    return detailOf((await records.proposal(p.vaultId, p.proposalId)) ?? p, t.manifest);
   }
 
-  async function propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; hints?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail> {
+  async function propose(input: { walletId?: unknown; vaultId?: unknown; bundle?: unknown; memo?: unknown; reference?: unknown; hints?: unknown; witnessFile?: unknown; rebuiltFrom?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
+    noViewer(t);
     const rebuiltFrom = input.rebuiltFrom;
     if (rebuiltFrom !== undefined && (typeof rebuiltFrom !== 'string' || !/^[0-9a-f]{32}$/.test(rebuiltFrom))) return fail('INVALID_INPUT', { field: 'rebuiltFrom' });
     const memo = input.memo === undefined ? '' : input.memo;
     if (typeof memo !== 'string' || memo.length > MAX_MEMO_CHARS) return fail('INVALID_INPUT', { field: 'memo' });
+    // The reference (GV-114): only what a head may carry.
+    const rawReference = input.reference === '' ? undefined : input.reference;
+    if (rawReference !== undefined && !isReference(rawReference)) return fail('INVALID_INPUT', { field: 'reference' });
+    const reference = rawReference as string | undefined;
     // Handle hints (GV-102): only what a head may carry, rebuilt from plain values.
     let hints: RecipientHint[] = [];
     if (input.hints !== undefined) {
@@ -1315,29 +1809,40 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       return fail('BUNDLE_INVALID', { reason: (error as { detail?: string } | null)?.detail ?? 'unreadable' });
     }
     if (bundle.vaultId !== t.room.vaultId || bundle.network !== t.record.network) return fail('BUNDLE_INVALID', { reason: 'other_vault' });
+    // A keyless proposer (GV-153) knows no DRep keys of the owners, so it could never read their
+    // witnesses of a DRep act: such a request would show no signature here forever. Not prepared.
+    if (t.keyless && actsAsScriptDRep(bundle.bodyCbor)) return fail('BUNDLE_INVALID', { reason: 'drep_keyless' });
     const plaintext = utf8.encode(text);
     if (plaintext.length > MAX_PLAINTEXT_BYTES) return fail('BUNDLE_INVALID', { reason: 'size' });
     const expiresAt = bundleExpiresAt(bundle);
     if (expiresAt === undefined) return fail('BUNDLE_INVALID', { reason: 'no_expiry' });
     if (now() >= expiresAt * 1000) return fail('EXPIRED');
 
+    const asProposer = t.binding.role === 'proposer';
+    // A proposer's request starts at 0 signatures: it has no witness to add (PROTOCOL 4.8). And it is
+    // held to the owners' limit here too, so an upload nobody will accept is not sent.
+    if (asProposer && input.witnessFile !== undefined) return fail('PROPOSER_DEVICE');
+    if (asProposer && await proposerLimitReached(t.room.vaultId, t.binding.deviceId)) return fail('RATE_LIMITED');
     const proposalId = bytesToHex(deps.random(PROPOSAL_ID_BYTES));
     const p = blank(t.room.vaultId, proposalId);
     if (input.witnessFile !== undefined) {
       if (typeof input.witnessFile !== 'string' || input.witnessFile.length > MAX_WITNESS_FILE_BYTES) return fail('WITNESS_INVALID', { reason: 'malformed' });
       const read = await readProposalWitness(input.witnessFile, bundle, t.context).catch(error => fail('WITNESS_INVALID', { reason: refusalOf(error).detail }));
+      // The proposer's own signature only: it is recorded as made on this device (review finding).
+      if (read.file.signerKeyHash !== t.context.self.credential) return fail('WITNESS_INVALID', { reason: 'key_not_signer' });
       p.witnesses.push({ credential: read.file.signerKeyHash, file: read.text, via: 'own', deviceId: bytesToHex(t.own.deviceId), at: now() });
     }
 
     const contentKey = deps.random(32);
-    const head = { txId: bundle.txId, bundleHash: signingBundleHash(bundle.vaultId, bundle.bodyCbor), expiresAt, memo, ...(hints.length > 0 ? { hints } : {}) };
+    const head = { txId: bundle.txId, bundleHash: signingBundleHash(bundle.vaultId, bundle.bodyCbor), expiresAt, memo, ...(hints.length > 0 ? { hints } : {}), ...(reference !== undefined ? { ref: reference } : {}) };
     const origin = originOf(t, proposalId);
-    const frames = newProposalFrames({ origin, recipients: wrapRecipientsOf(t.manifest), plaintext, head, contentKey, random: deps.random });
+    const frames = newProposalFrames({ origin, recipients: wrapRecipientsOf(t.manifest, asProposer ? t.binding.deviceId : undefined), plaintext, head, contentKey, random: deps.random });
     const [freeze] = frames;
     if (freeze.type !== 'freeze') throw new TypeError('The first frame of a proposal is its freeze');
     p.freeze = {
       from: bytesToHex(t.own.deviceId),
-      proposerCredential: t.binding.credential as string,
+      proposerCredential: t.binding.credential ?? '',
+      ...(asProposer ? { proposerRole: 'proposer' as const, proposerLabel: t.binding.label } : {}),
       contentKey: bytesToHex(contentKey),
       head,
       chunks: freeze.body.chunks,
@@ -1349,10 +1854,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     p.expiresAt = expiresAt;
     p.inputs = bundle.inputs.map(ref => ({ txId: ref.txId, index: ref.index }));
     p.proposedHere = true;
-    for (const frame of frames) queue(t, p, frame);
+    for (const frame of frames) await queue(t, p, frame);
     // The proposer's own witness follows as a `sign`, when this device speaks for that owner.
-    const own = p.witnesses.find(w => w.credential === t.binding.credential);
-    if (own) queue(t, p, signFrameOf(origin, contentKey, utf8.encode(own.file), deps.random));
+    const own = asProposer ? undefined : p.witnesses.find(w => w.credential === t.binding.credential);
+    if (own) await queue(t, p, signFrameOf(origin, contentKey, utf8.encode(own.file), deps.random));
     await records.setBundle(p.vaultId, p.proposalId, text);
     const detail = await answer(t, p);
     // The proposal this one replaces, when this device holds it: marked here only, so its row stops
@@ -1366,6 +1871,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   async function sign(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; txId?: unknown; password?: unknown; privateKeyBytes?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
+    noKeyless(t);
     const p = await loaded(t, input.proposalId);
     const freeze = usable(p);
     // The page names the transaction its sheet showed: it is the one this device holds, or nothing is signed.
@@ -1374,7 +1880,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (p.cancelled) return fail('CLOSED', { reason: 'cancelled' });
     notExpired(p);
     const self = t.context.self.credential;
-    if (p.witnesses.some(w => w.credential === self)) return detailOf(p);
+    if (p.witnesses.some(w => w.credential === self)) return detailOf(p, t.manifest);
     // A spending password, or a PassKey wallet's root key bytes: one of them, and the flow says which it needs.
     if ((typeof input.password !== 'string' || !input.password) && input.privateKeyBytes === undefined) return fail('INVALID_INPUT', { field: 'password' });
     const bundle = await storedBundle(p);
@@ -1390,12 +1896,13 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     if (read.file.signerKeyHash !== self) return fail('WITNESS_INVALID', { reason: 'key_not_signer' });
     p.witnesses.push({ credential: self, file: read.text, via: 'own', deviceId: bytesToHex(t.own.deviceId), at: now() });
     // A device posts only its own owner's witness; another owner's stays here, for a signature file.
-    if (t.canPost) queue(t, p, signFrameOf(originOf(t, p.proposalId), hexToBytes(freeze.contentKey) as Uint8Array, utf8.encode(read.text), deps.random));
+    if (t.canPost) await queue(t, p, signFrameOf(originOf(t, p.proposalId), hexToBytes(freeze.contentKey) as Uint8Array, utf8.encode(read.text), deps.random));
     return answer(t, p);
   }
 
   async function addWitness(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; witnessFile?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
+    noKeyless(t);
     const p = await loaded(t, input.proposalId);
     usable(p);
     if (typeof input.witnessFile !== 'string' || input.witnessFile.length > MAX_WITNESS_FILE_BYTES) return fail('WITNESS_INVALID', { reason: 'malformed' });
@@ -1405,11 +1912,12 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       p.witnesses.push({ credential: read.file.signerKeyHash, file: read.text, via: 'file', at: now() });
       await save(p);
     }
-    return detailOf(p);
+    return detailOf(p, t.manifest);
   }
 
   async function reject(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown; reason?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
+    noKeyless(t);
     const p = await loaded(t, input.proposalId);
     if (p.conflict || !p.freeze || p.invalid) return fail('NOT_READY');
     const reason = input.reason;
@@ -1417,22 +1925,25 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     // The frame speaks for the owner this device is bound under: only that owner's wallet rejects here.
     if (!t.canPost) return fail('NOT_OWN_DEVICE');
     const credential = t.binding.credential as string;
-    if (p.rejects.some(r => r.credential === credential)) return detailOf(p);
+    if (p.rejects.some(r => r.credential === credential)) return detailOf(p, t.manifest);
     p.rejects.push({ credential, reason: reason as RejectReason, deviceId: bytesToHex(t.own.deviceId), at: now() });
-    queue(t, p, rejectFrameOf(originOf(t, p.proposalId), hexToBytes(p.freeze.contentKey) as Uint8Array, reason as RejectReason, deps.random));
+    await queue(t, p, rejectFrameOf(originOf(t, p.proposalId), hexToBytes(p.freeze.contentKey) as Uint8Array, reason as RejectReason, deps.random));
     return answer(t, p);
   }
 
   async function cancel(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
+    noViewer(t);
     const p = await loaded(t, input.proposalId);
     if (p.conflict || !p.freeze || p.invalid) return fail('NOT_READY');
-    if (!t.canPost) return fail('NOT_OWN_DEVICE');
-    const credential = t.binding.credential as string;
-    if (credential !== p.freeze.proposerCredential) return fail('NOT_PROPOSER');
-    if (p.cancelled) return detailOf(p);
+    // A proposer device withdraws only what it froze itself (GV-111); an owner's device, its owner's.
+    const asProposer = t.binding.role === 'proposer';
+    if (!asProposer && !t.canPost) return fail('NOT_OWN_DEVICE');
+    const credential = t.binding.credential ?? '';
+    if (asProposer ? p.freeze.from !== t.binding.deviceId : p.freeze.proposerRole === 'proposer' || credential !== p.freeze.proposerCredential) return fail('NOT_PROPOSER');
+    if (p.cancelled) return detailOf(p, t.manifest);
     p.cancelled = { credential, deviceId: bytesToHex(t.own.deviceId), at: now() };
-    queue(t, p, cancelFrameOf(originOf(t, p.proposalId), deps.random));
+    await queue(t, p, cancelFrameOf(originOf(t, p.proposalId), deps.random));
     return answer(t, p);
   }
 
@@ -1442,6 +1953,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
    */
   async function announceDRepKey(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly posted: true }> {
     const t = await need(input);
+    noKeyless(t);
     if (!t.canPost) return fail('NOT_OWN_DEVICE');
     const announcement = t.record.drep?.announcements?.[t.context.self.credential];
     const bytes = typeof announcement === 'string' ? hexToBytes(announcement) : undefined;
@@ -1481,6 +1993,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   /** Makes, posts and keeps this owner's operation for `address` (a label, or none to remove it). */
   async function writeAddressBook(input: { walletId?: unknown; vaultId?: unknown; address?: unknown; label?: unknown }, remove: boolean): Promise<AddressBookView> {
     const t = await need(input);
+    // A proposer (GV-111) or viewer (GV-153) device names no address for the owners: receivers refuse its announcements.
+    noKeyless(t);
     if (!t.canPost) return fail('NOT_OWN_DEVICE');
     const address = canonicalAddressBookAddress(input.address, t.record.network);
     if (!address) return fail('INVALID_INPUT', { field: 'address' });
@@ -1537,15 +2051,196 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
 
   async function markSubmitted(input: { walletId?: unknown; vaultId?: unknown; proposalId?: unknown }): Promise<ProposalDetail> {
     const t = await need(input);
+    noKeyless(t);
     const p = await loaded(t, input.proposalId);
     const freeze = usable(p);
     const owners = new Set(p.witnesses.map(w => w.credential).filter(c => t.context.owners.includes(c)));
     if (owners.size < t.context.threshold) return fail('NOT_AT_THRESHOLD');
-    if (p.submitted?.here) return detailOf(p);
+    if (p.submitted?.here) return detailOf(p, t.manifest);
     // This device's own submission starts the wait for the chain again.
     p.submitted = { here: true, deviceId: bytesToHex(t.own.deviceId), at: now() };
-    queue(t, p, submittedFrameOf(originOf(t, p.proposalId), hexToBytes(freeze.contentKey) as Uint8Array, freeze.head.txId, deps.random));
+    await queue(t, p, submittedFrameOf(originOf(t, p.proposalId), hexToBytes(freeze.contentKey) as Uint8Array, freeze.head.txId, deps.random));
     return answer(t, p);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Notes on transactions (GV-114)
+
+  /** A note as pages read it: whether its kept frame still checks out against the manifest (review finding), and whether it still waits to be sent. */
+  async function noteView(n: StoredNote, ownDevice: string | undefined, devices: readonly KnownDevice[], network: string): Promise<NoteView> {
+    const bytes = fromBase64Url(n.frame);
+    const verdict = bytes ? await checkNoteEvidence(bytes, devices, { vaultId: n.vaultId, network, noteId: n.noteId, deviceId: n.deviceId, credential: n.credential }) : 'not_a_frame';
+    return {
+      noteId: n.noteId, txId: n.txId, text: n.text, ...(n.ref !== undefined ? { reference: n.ref } : {}),
+      credential: n.credential, deviceId: n.deviceId, at: n.at, mine: n.deviceId === ownDevice,
+      proof: verdict === 'ok' ? 'signed' : verdict === 'unknown_device' ? 'removed_device' : 'invalid',
+      ...(n.pending ? { pending: true } : {}),
+    };
+  }
+
+  async function notes(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly notes: readonly NoteView[] }> {
+    const v = await logVault(input);
+    const key = await deps.device.vaultKey();
+    const own = key ? deviceStanding(v.manifest, bytesToHex(key.publicKey)) : undefined;
+    const ownDevice = own?.status === 'bound' ? own.binding.deviceId : undefined;
+    const devices = knownDevices(v.manifest);
+    const out: NoteView[] = [];
+    for (const n of (await records.notes(v.vaultId)).sort((a, b) => a.at - b.at)) out.push(await noteView(n, ownDevice, devices, v.network));
+    return { notes: out };
+  }
+
+  async function addNote(input: { walletId?: unknown; vaultId?: unknown; txId?: unknown; text?: unknown; reference?: unknown }): Promise<NoteView> {
+    const t = await need(input);
+    noKeyless(t);
+    if (!t.canPost) return fail('NOT_OWN_DEVICE');
+    if (typeof input.txId !== 'string' || !HEX32.test(input.txId)) return fail('INVALID_INPUT', { field: 'txId' });
+    if (!isNoteText(input.text)) return fail('INVALID_INPUT', { field: 'text' });
+    const rawReference = input.reference === '' ? undefined : input.reference;
+    if (rawReference !== undefined && !isReference(rawReference)) return fail('INVALID_INPUT', { field: 'reference' });
+    const reference = rawReference as string | undefined;
+    const noteId = bytesToHex(deps.random(PROPOSAL_ID_BYTES));
+    const payload = { txId: input.txId, text: input.text, ...(reference !== undefined ? { ref: reference } : {}) };
+    const frame = signed(t, noteFrameOf(originOf(t, noteId), wrapRecipientsOf(t.manifest), payload, deps.random(32), deps.random));
+    const sealed = sealEnvelope(encodeFrame(frame), t.envelopeKey, t.room.roomId, deps.random(SEAL_NONCE_BYTES));
+    // Kept first, as pending: a send that fails, or whose answer is lost, goes again under the same id
+    // with the next pull (review finding), and never becomes a second note.
+    const note: StoredNote = {
+      vaultId: t.room.vaultId, noteId, txId: input.txId, text: input.text, ...(reference !== undefined ? { ref: reference } : {}),
+      credential: t.binding.credential as string, deviceId: t.binding.deviceId, at: now(), frame: toBase64Url(encodeFrame(frame)), pending: toBase64Url(sealed),
+    };
+    if (!(await records.addNote(note))) return fail('INVALID_INPUT', { field: 'notes_full' });
+    try {
+      await join(t);
+      await flushNotes(t);
+    } catch (error) {
+      log(`vault note send: ${apiCode(error)}`);
+    }
+    const kept = (await records.notes(t.room.vaultId)).find(n => n.noteId === noteId) ?? note;
+    return noteView(kept, t.binding.deviceId, knownDevices(t.manifest), WIRE_NETWORK[t.manifest.network]);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The activity log (GV-113)
+
+  interface Act {
+    readonly kind: ActivityKind;
+    readonly deviceId?: string;
+    readonly credential?: string;
+    readonly proposerLabel?: string;
+    readonly via?: 'own' | 'room' | 'file';
+    readonly reason?: RejectReason;
+    readonly at: number;
+  }
+
+  /** The acts of one request, from its record (or the record it would get): proposed, then each signature, rejection, cancel and submit. */
+  function actsOf(r: RequestRecord): Act[] {
+    const byProposer = r.proposer.role === 'proposer';
+    return [
+      { kind: 'proposed', deviceId: r.proposer.deviceId, ...(byProposer ? { proposerLabel: r.proposer.label ?? '' } : { credential: r.proposer.credential }), at: r.firstSeenAt },
+      ...r.signers.map(s => ({ kind: 'signed' as const, ...(s.deviceId ? { deviceId: s.deviceId } : {}), credential: s.credential, via: s.via, at: s.at })),
+      ...r.rejects.map(x => ({ kind: 'rejected' as const, ...(x.deviceId ? { deviceId: x.deviceId } : {}), credential: x.credential, reason: x.reason, at: x.at })),
+      ...(r.cancelled ? [{ kind: 'cancelled' as const, ...(r.cancelled.deviceId ? { deviceId: r.cancelled.deviceId } : {}), ...(r.cancelled.credential ? { credential: r.cancelled.credential } : byProposer ? { proposerLabel: r.proposer.label ?? '' } : {}), at: r.cancelled.at }] : []),
+      ...(r.submitted ? [{ kind: 'submitted' as const, ...(r.submitted.deviceId ? { deviceId: r.submitted.deviceId } : {}), at: r.submitted.at }] : []),
+    ];
+  }
+
+  /** Every request of the vault this device holds or recorded, as a record, newest first. */
+  async function requestsOf(vaultId: string): Promise<RequestRecord[]> {
+    const live = (await records.proposals(vaultId)).filter(p => p.freeze);
+    const fromLive = live.map(p => recordOf(p, closedAsOf(p, 'past_validity'))).filter((r): r is RequestRecord => r !== undefined);
+    const held = new Set(fromLive.map(r => r.proposalId));
+    const kept = (await records.records(vaultId)).filter(r => !held.has(r.proposalId));
+    return [...fromLive, ...kept].sort((a, b) => b.firstSeenAt - a.firstSeenAt);
+  }
+
+  /**
+   * The frame kept for an act, and what it proves (`checkEvidence`). A file signature has none by
+   * nature, and an act that names no device (recorded before devices were) borrows none: a frame
+   * backs only the act of its own device (review finding). The frame is returned whatever its
+   * verdict, so an export carries it and its verifier names what is wrong.
+   */
+  async function proofOf(v: { vaultId: string; network: string }, proposalId: string, act: Act, evidence: readonly EvidenceFrame[], devices: readonly KnownDevice[]): Promise<{ proof: ActivityEntryView['proof']; frame?: EvidenceFrame }> {
+    if (act.via === 'file' || act.deviceId === undefined) return { proof: act.via === 'file' ? 'file' : 'none' };
+    const frame = evidence.find(e => e.type === FRAME_OF_KIND[act.kind] && e.from === act.deviceId);
+    if (!frame) return { proof: 'none' };
+    const bytes = fromBase64Url(frame.frame);
+    const verdict = bytes ? await checkEvidence(bytes, devices, { ...v, proposalId, kind: act.kind, deviceId: act.deviceId, ...(act.credential ? { credential: act.credential } : {}) }) : 'not_a_frame';
+    return { proof: verdict === 'ok' ? 'signed' : verdict === 'unknown_device' ? 'removed_device' : 'invalid', frame };
+  }
+
+  /** An act with the owner its device belongs to filled in (a `submitted` names none of its own). */
+  function withOwner(act: Act, devices: readonly KnownDevice[]): Act {
+    if (act.credential || act.proposerLabel !== undefined || !act.deviceId) return act;
+    const credential = devices.find(d => d.deviceId === act.deviceId)?.credential;
+    return credential ? { ...act, credential } : act;
+  }
+
+  /**
+   * The vault the log is read for: the wallet's record and its manifest. No room is needed (review
+   * finding): the log of a vault this device can no longer reach is still its own to read and export.
+   */
+  async function logVault(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ vaultId: string; network: string; manifest: VaultManifest; cbor: string }> {
+    const { walletId, vaultId } = ids(input);
+    const record = await deps.vaults.get(walletId, vaultId);
+    if (!record) return fail('NO_ROOM', { reason: 'no_vault' });
+    const decoded = record.manifest ? decodeManifest(record.manifest.cbor) : undefined;
+    if (!decoded || decoded.ok === false || decoded.manifest.vaultId !== vaultId) return fail('NO_ROOM', { reason: 'no_manifest' });
+    return { vaultId, network: WIRE_NETWORK[decoded.manifest.network], manifest: decoded.manifest, cbor: decoded.cbor };
+  }
+
+  async function activity(input: { walletId?: unknown; vaultId?: unknown }): Promise<{ readonly entries: readonly ActivityEntryView[] }> {
+    const v = await logVault(input);
+    const devices = knownDevices(v.manifest);
+    const entries: ActivityEntryView[] = [];
+    for (const r of await requestsOf(v.vaultId)) {
+      const evidence = await records.evidence(r.vaultId, r.proposalId);
+      for (const act of actsOf(r).map(a => withOwner(a, devices)).sort((a, b) => a.at - b.at)) {
+        const { proof } = await proofOf(v, r.proposalId, act, evidence, devices);
+        const device = act.deviceId ? devices.find(d => d.deviceId === act.deviceId) : undefined;
+        entries.push({
+          proposalId: r.proposalId,
+          ...(r.txId ? { txId: r.txId } : {}),
+          memo: r.memo,
+          kind: act.kind,
+          ...(act.credential ? { credential: act.credential } : {}),
+          ...(act.proposerLabel !== undefined ? { proposerLabel: act.proposerLabel } : {}),
+          ...(act.deviceId ? { device: { deviceId: act.deviceId, ...(device?.label !== undefined ? { label: device.label } : {}), removed: !device || device.removed } } : {}),
+          ...(act.via ? { via: act.via } : {}),
+          ...(act.reason ? { reason: act.reason } : {}),
+          at: act.at,
+          proof,
+        });
+      }
+    }
+    return { entries };
+  }
+
+  async function exportActivity(input: { walletId?: unknown; vaultId?: unknown; memos?: unknown }): Promise<{ readonly text: string }> {
+    if (input.memos !== undefined && typeof input.memos !== 'boolean') return fail('INVALID_INPUT', { field: 'memos' });
+    const v = await logVault(input);
+    const devices = knownDevices(v.manifest);
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const requests = [];
+    for (const r of await requestsOf(v.vaultId)) {
+      const evidence = await records.evidence(r.vaultId, r.proposalId);
+      const entries = [];
+      for (const act of actsOf(r).map(a => withOwner(a, devices)).sort((a, b) => a.at - b.at)) {
+        const { frame } = await proofOf(v, r.proposalId, act, evidence, devices);
+        const bytes = frame ? fromBase64Url(frame.frame) : undefined;
+        entries.push({
+          kind: act.kind,
+          ...(act.deviceId ? { deviceId: act.deviceId } : {}),
+          ...(act.credential ? { credential: act.credential } : {}),
+          ...(act.via ? { via: act.via } : {}),
+          ...(act.reason ? { reason: act.reason } : {}),
+          seenAt: iso(act.at),
+          ...(bytes ? { frame: bytesToHex(bytes) } : {}),
+        });
+      }
+      requests.push({ proposalId: r.proposalId, ...(r.txId ? { txId: r.txId } : {}), ...(input.memos === true ? { memo: r.memo } : {}), entries });
+    }
+    const file: ActivityExport = { format: ACTIVITY_FORMAT, vaultId: v.vaultId, network: v.manifest.network, exportedAt: iso(now()), manifest: v.cbor, requests };
+    return { text: `${JSON.stringify(file, null, 2)}\n` };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1564,6 +2259,14 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         const found = await resolve(walletId, record.vaultId).catch(() => { unread = true; return undefined; });
         if (found?.ok) targets.set(record.vaultId, found.target);
       }
+      // Vaults followed without a key (GV-153). A wallet holding the vault keyed as well is refused
+      // by the stores; if it ever were, the keyed record wins in `resolve`.
+      for (const record of (await deps.vaults.keyless?.list(walletId)) ?? []) {
+        held.add(record.vaultId);
+        if (targets.has(record.vaultId)) continue;
+        const found = await resolve(walletId, record.vaultId).catch(() => undefined);
+        if (found?.ok) targets.set(record.vaultId, found.target);
+      }
     }
     return { held, targets: [...targets.values()], unread };
   }
@@ -1576,6 +2279,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       if (heldOnly && age > HELD_TTL_MS) await records.removeProposal(p.vaultId, p.proposalId);
       // A closed proposal's working data goes; its record stays (GV-112).
       else if (age > PROPOSAL_RETENTION_MS && (over || p.conflict || !!p.invalid || !p.complete)) await retire(p, 'past_validity');
+    }
+    // A viewer's rows (GV-153) have no expiry it can read: they go 45 days after their last change.
+    for (const r of await records.sealedAll(vaultId)) {
+      if (now() - r.updatedAt > PROPOSAL_RETENTION_MS) await records.removeSealed(vaultId, r.proposalId);
     }
   }
 
@@ -1596,8 +2303,12 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       for (const p of await records.proposals(vaultId)) await retire(p, 'vault_removed');
     } else {
       await records.removeRecords(vaultId);
+      await records.removeEvidence(vaultId);
+      await records.removeNotes(vaultId);
       for (const p of await records.proposals(vaultId)) await records.removeProposal(p.vaultId, p.proposalId);
     }
+    // A viewer's rows (GV-153) are no records: they go either way.
+    await records.removeSealed(vaultId);
     // The shared address book is the room's working data: it goes with the room, records kept or not.
     await books.removeBook(vaultId);
     if (!room) return true;
@@ -1631,7 +2342,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       for (const stored of open) {
         const p = draftOf(stored);
         p.cancelled = { credential, deviceId: bytesToHex(t.own.deviceId), at: now() };
-        queue(t, p, cancelFrameOf(originOf(t, p.proposalId), deps.random));
+        await queue(t, p, cancelFrameOf(originOf(t, p.proposalId), deps.random));
         await save(p);
       }
       // Every cancel still owed goes out now, a retry's included: forgetting the room drops the outbox.
@@ -1650,8 +2361,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       const room = await records.room(vaultId);
       if (room && !room.keepRecords) await records.setRoom({ ...room, keepRecords: true });
     }
-    // The tombstone first, so no sync joins the room again while it is being left.
-    await deps.vaults.remove(walletId, vaultId);
+    // The tombstone first, so no sync joins the room again while it is being left. A keyless record
+    // (GV-153) is deleted instead: it holds no index or key for the signing guard to keep refusing.
+    const keylessRecord = (await deps.vaults.get(walletId, vaultId)) ? undefined : await deps.vaults.keyless?.get(walletId, vaultId);
+    if (keylessRecord && deps.vaults.keyless) await deps.vaults.keyless.remove(walletId, vaultId);
+    else await deps.vaults.remove(walletId, vaultId);
     // Another wallet of this device may hold the vault too: the room is then still that wallet's.
     const { held } = await holdings();
     const left = held.has(vaultId) ? false : await forget(vaultId, keepRecords);
@@ -1705,6 +2419,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   function needOf(t: Target, p: StoredProposal): OwnerNeed | null {
     if (!p.freeze || !p.complete || p.conflict || p.invalid || p.cancelled || p.submitted || p.uploadFailed) return null;
     if (p.expiresAt === undefined || now() >= p.expiresAt * 1000 || p.rebuiltAs !== undefined) return null;
+    // A proposer device (GV-111) signs and submits nothing: nothing ever waits for it.
+    if (t.binding.role === 'proposer') return null;
     const me = t.binding.credential as string;
     if (!t.context.owners.includes(me)) return null;
     if (signedOwners(t, p).size >= t.context.threshold) return 'submit';
@@ -1719,7 +2435,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
       if (unread) return null;
       const out: WaitingProposal[] = [];
       for (const t of targets) {
-        for (const p of await records.proposals(t.record.vaultId)) {
+        const proposals = await records.proposals(t.record.vaultId);
+        // A proposer's requests over its limit wait unseen (PROTOCOL 4.8): the bell does not ask for them.
+        const waiting = waitingProposerRequests(proposals);
+        for (const p of proposals) {
+          if (waiting.has(p.proposalId)) continue;
           const need = needOf(t, p);
           if (need) out.push({ vaultId: p.vaultId, proposalId: p.proposalId, need });
         }
@@ -1742,8 +2462,11 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     const { targets } = await holdings();
     const out: DueReminder[] = [];
     for (const t of targets) {
-      for (const p of await records.proposals(t.record.vaultId)) {
-        if (needOf(t, p) !== 'sign' || p.expiresAt === undefined) continue;
+      const proposals = await records.proposals(t.record.vaultId);
+      // A proposer's requests over its limit wait unseen (PROTOCOL 4.8): no reminder for them either.
+      const waiting = waitingProposerRequests(proposals);
+      for (const p of proposals) {
+        if (waiting.has(p.proposalId) || needOf(t, p) !== 'sign' || p.expiresAt === undefined) continue;
         const due = reminderDue(p.firstSeenAt, p.expiresAt, now(), await reminderRecords.told(p.vaultId, p.proposalId));
         if (due) out.push({ t, p, ...due });
       }
@@ -1773,7 +2496,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
           vaultId: p.vaultId,
           proposalId: p.proposalId,
           vault: t.record.name ?? '',
-          who: t.context.participants.find(x => x.credential === p.freeze?.proposerCredential)?.label ?? '',
+          // A proposer device (GV-111) is named by its own label: it is no participant.
+          who: t.context.participants.find(x => x.credential === p.freeze?.proposerCredential)?.label ?? (p.freeze?.proposerRole === 'proposer' ? p.freeze.proposerLabel ?? '' : ''),
+          ...(p.freeze?.proposerRole === 'proposer' ? { byProposer: true as const } : {}),
           expiresAt: p.expiresAt as number,
         });
       }
@@ -1784,7 +2509,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     }
   }
 
-  const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 5, submitted: 4, sign: 3, reject: 2, cancel: 1, announce: 0, chunk: 0 };
+  const EVENT_RANK: Readonly<Record<FrameType, number>> = { freeze: 6, submitted: 5, sign: 4, reject: 3, cancel: 2, note: 1, announce: 0, chunk: 0 };
 
   async function inboxNeedsMe(vaultId: unknown, proposalId: unknown, governance: boolean): Promise<boolean | null> {
     if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return null;
@@ -1822,6 +2547,8 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         t.room = rest;
         await records.setRoom(rest);
       }
+      // A viewer device (GV-153) is told nothing it would act on: the fixed line, quietly, no inbox row.
+      if (t.binding.role === 'viewer') return { muted: true, kind: 'proposed', vaultId: t.room.vaultId, proposalId: '', vault: t.record.name ?? '', who: '', needsMe: false };
       // Only frames of other devices make events: this device's own come back as repeats.
       const event = [...pending].sort((a, b) => EVENT_RANK[b.type] - EVENT_RANK[a.type])[0];
       // An address book change pulled with it (GV-33): told when nothing else is, taken either way.
@@ -1847,6 +2574,18 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         log('vault proposal push: nothing new in the room');
         return null;
       }
+      if (event.type === 'note') {
+        // A co-owner's note on a transaction: a quiet line that opens the vault's History.
+        return {
+          ...(t.record.notifications?.signed === false ? { muted: true } : {}),
+          kind: 'note',
+          vaultId: t.room.vaultId,
+          proposalId: '',
+          vault: t.record.name ?? '',
+          who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
+          needsMe: false,
+        };
+      }
       if (event.type === 'announce') {
         // A co-owner's DRep key: this owner is asked for theirs until it is in.
         const record = await deps.vaults.get(t.walletId, t.room.vaultId);
@@ -1865,6 +2604,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         log(`vault proposal push: proposal ${p ? 'not complete yet' : 'not held'}`);
         return null;
       }
+      // A proposer's request over its limit waits unseen: no push for it either.
+      if (waitingProposerRequests(await records.proposals(t.room.vaultId)).has(p.proposalId)) return null;
+      const byProposer = p.freeze?.proposerRole === 'proposer' && (event.type === 'freeze' || event.type === 'cancel');
       const owners = signedOwners(t, p);
       const ready = owners.size >= t.context.threshold;
       // A `submitted` is another owner's word, not the chain's: it never asks for this owner.
@@ -1880,7 +2622,9 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
         vaultId: t.room.vaultId,
         proposalId: p.proposalId,
         vault: t.record.name ?? '',
-        who: t.context.participants.find(x => x.credential === event.credential)?.label ?? '',
+        // A proposer device (GV-111) is named by its own label: it is no participant.
+        who: t.context.participants.find(x => x.credential === event.credential)?.label ?? (event.type === 'freeze' || event.type === 'cancel' ? p.freeze?.proposerLabel ?? '' : ''),
+        ...(byProposer ? { byProposer: true as const } : {}),
         needsMe: need !== null,
         ...(need ? { need } : {}),
         ...(event.type === 'sign' && need === 'sign' && owners.size === t.context.threshold - 1 ? { completes: true } : {}),
@@ -1907,6 +2651,10 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
     markSubmitted: input => serial(() => markSubmitted(input)),
     announceDRepKey: input => serial(() => announceDRepKey(input)),
     leave: input => serial(() => leave(input)),
+    activity: input => serial(() => activity(input)),
+    notes: input => serial(() => notes(input)),
+    addNote: input => serial(() => addNote(input)),
+    exportActivity: input => serial(() => exportActivity(input)),
     addressBook: input => serial(() => addressBook(input)),
     setAddressBookEntry: input => serial(() => writeAddressBook(input, false)),
     removeAddressBookEntry: input => serial(() => writeAddressBook(input, true)),

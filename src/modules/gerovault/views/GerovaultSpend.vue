@@ -239,6 +239,20 @@
               :disabled="proposing"
               data-test="proposal-memo-input"
             />
+            <!-- A reference (GV-114): an invoice or order number, shown to the co-owners as the proposer's text. -->
+            <v-text-field
+              v-model="reference"
+              :label="$t('gerovault.proposals.send.referenceLabel')"
+              :hint="$t('gerovault.proposals.send.referenceHint')"
+              persistent-hint
+              :maxlength="MAX_REFERENCE_CHARS"
+              :error-messages="referenceError"
+              variant="outlined"
+              density="compact"
+              autocomplete="off"
+              :disabled="proposing"
+              data-test="proposal-reference-input"
+            />
             <GNote v-if="proposeError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="propose-error">{{ proposeError }}</GNote>
           </template>
           <p v-else class="t-body gerovault-spend__hint">{{ $t('gerovault.spend.share.text') }}</p>
@@ -249,7 +263,7 @@
             <GButton :tier="roomAvailable ? 'secondary' : 'primary'" :disabled="proposing" :to="{ name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, params: { vaultId } }" data-test="collect">
               {{ $t('gerovault.spend.share.collect') }}
             </GButton>
-            <GButton v-if="roomAvailable" tier="primary" :loading="proposing" data-test="send-to-cosigners" @click="sendToCosigners()">
+            <GButton v-if="roomAvailable" tier="primary" :loading="proposing" :disabled="!!referenceError" data-test="send-to-cosigners" @click="sendToCosigners()">
               <v-icon size="small" start aria-hidden="true">mdi-send-outline</v-icon>{{ $t('gerovault.proposals.send.action') }}
             </GButton>
           </div>
@@ -279,7 +293,8 @@ import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
-import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
+import { MAX_MEMO_CHARS, MAX_REFERENCE_CHARS } from '@/shared/gerovault/proposals/constants';
+import { isReference } from '@/shared/gerovault/proposals/payloads';
 import { HINT_HANDLE, type RecipientHint } from '@/shared/gerovault/proposals/payloads';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient, type ProposalView } from '@/modules/gerovault/proposals/proposalClient';
@@ -805,6 +820,9 @@ function saveBundle(): void {
 // The vault's room on gero-sync, when every owner has a linked device: the proposal goes to their devices.
 const roomAvailable = ref(false);
 const memo = ref('');
+/** The request's reference (GV-114), sent only when it reads as one. */
+const reference = ref('');
+const referenceError = computed(() => (reference.value.trim() === '' || isReference(reference.value.trim()) ? '' : t('gerovault.proposals.send.referenceInvalid')));
 const proposing = ref(false);
 const proposeError = ref<string | null>(null);
 
@@ -829,9 +847,9 @@ const rebuilt = ref(false);
 /** The proposal the form was filled from: named when the new one is sent, so the old row stops offering Rebuild. */
 const rebuiltFrom = ref<string | null>(null);
 /** What an earlier proposal would fill in, held back because the form was already typed into. */
-const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string } | null>(null);
+const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string; reference: string } | null>(null);
 
-function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string): void {
+function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string, ref = ''): void {
   recipients.splice(0, recipients.length, ...drafts.map(draft => ({
     id: nextId++,
     recipient: rebuiltRecipient(draft.address),
@@ -841,6 +859,8 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
     tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity, decimals: 0, base: true })),
   })));
   memo.value = note;
+  // The reference goes with the rebuilt request too (review finding).
+  reference.value = ref;
   fieldErrors.value = {};
   rebuilt.value = true;
   rebuiltFrom.value = from;
@@ -848,7 +868,7 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
 }
 function useRebuildOffer(): void {
   const offer = rebuildOffer.value;
-  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo);
+  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo, offer.reference);
 }
 function dismissRebuildOffer(): void {
   rebuildOffer.value = null;
@@ -869,8 +889,8 @@ async function prefillFromProposal(): Promise<void> {
     if (!drafts) return;
     // Only a form nobody typed into is filled by itself (the read above takes a moment, and the
     // form is usable meanwhile); otherwise the earlier proposal is offered and the owner decides.
-    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo);
-    else rebuildOffer.value = { from, drafts, memo: old.memo };
+    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo, old.reference ?? '');
+    else rebuildOffer.value = { from, drafts, memo: old.memo, reference: old.reference ?? '' };
   } catch {
     // The form stays empty: the proposal is not on this device, or no longer reads.
   }
@@ -888,9 +908,11 @@ async function sendToCosigners(): Promise<void> {
     // This wallet's signature goes with the proposal, as the witness file a co-owner would import.
     const own = active.collection.signatures.find(s => s.signer.credential === current.context.self.credential);
     const witnessFile = own ? signingFileText(createWitnessFile(active.bundle, own.signer, witnessesOf(own))) : undefined;
-    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), hints: ownHints.value, ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
+    if (referenceError.value) return;
+    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(reference.value.trim() ? { reference: reference.value.trim() } : {}), hints: ownHints.value, ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
     clearSpendSession(key);
     memo.value = '';
+    reference.value = '';
     await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: current.context.vaultId, proposalId: proposed.proposalId } });
   } catch (error) {
     proposeError.value = proposalErrorText(error, t);

@@ -16,6 +16,13 @@
  *   pruned, and kept after it, so History and the ledger export still name who proposed and signed
  *   a transaction years later. It holds no content key, room token, envelope key, bundle or witness
  *   file: only what the page was already shown.
+ * - `vaultRequestEvidence:<vaultId>:<proposalId>`: the signed frames of a proposal this device
+ *   accepted or sent (GV-113): `freeze`, `sign`, `reject`, `cancel` and `submitted`, never a chunk.
+ *   Each proves which bound device sent what for the proposal, checked again against the manifest
+ *   whenever it is shown or exported. Their sealed parts stay sealed: no key to open them is kept.
+ *   Kept and removed with the records.
+ * - `vaultSealedRequest:<vaultId>:<proposalId>`: on a viewer device only (GV-153): who proposed and
+ *   acted on a request it cannot open, and when (`StoredSealed`). No contents.
  *
  * Pages never read these keys: they get views through the background (`proposalService.ts`).
  * Storage is injected (`InviteKv`), so the service runs in a test without IndexedDB.
@@ -29,6 +36,102 @@ export const PROPOSAL_PREFIX = 'vaultProposal:';
 export const CHUNK_PREFIX = 'vaultProposalChunk:';
 export const BUNDLE_PREFIX = 'vaultProposalBundle:';
 export const RECORD_PREFIX = 'vaultRequestRecord:';
+export const EVIDENCE_PREFIX = 'vaultRequestEvidence:';
+export const NOTE_PREFIX = 'vaultNote:';
+export const SEALED_PREFIX = 'vaultSealedRequest:';
+export const SEALED_GONE_PREFIX = 'vaultSealedGone:';
+
+/** One owner's act on a request a viewer device saw (GV-153): who, from which device, when this device saw it. */
+export interface SealedAct {
+  readonly credential: string;
+  readonly deviceId: string;
+  readonly at: number;
+}
+
+/**
+ * A request as a viewer device (GV-153, decision (i)) keeps it: `vaultSealedRequest:<vaultId>:<proposalId>`.
+ * A viewer gets no content key, so it keeps only what a checked frame says outside its sealed parts:
+ * the device that froze it (and its owner, or its label for a proposer device), and which owner's
+ * device signed, rejected, cancelled or reported it sent, with when this device saw each. Never an
+ * amount, an address, a memo or a reference, and never a frame. Dropped 45 days after its last change.
+ */
+export interface StoredSealed {
+  readonly vaultId: string;
+  readonly proposalId: string;
+  /** Where its freeze sits in the room's log. */
+  readonly seq: number;
+  /** The freeze's sender device, and that frame's nonce (a second, different freeze is a conflict). */
+  readonly from: string;
+  readonly freezeNonce: string;
+  /** The sender's owner; empty for a proposer device. */
+  readonly credential: string;
+  readonly role: 'owner' | 'proposer';
+  /** A proposer device's own label (a claim). */
+  readonly label?: string;
+  readonly signed: readonly SealedAct[];
+  readonly rejected: readonly SealedAct[];
+  readonly cancelled?: SealedAct;
+  readonly submitted?: SealedAct;
+  readonly conflict?: true;
+  /** Its first freeze did not carry the manifest's wraps: not shown; a second freeze makes it a conflict, as on owners' devices. */
+  readonly invalid?: true;
+  readonly firstSeenAt: number;
+  readonly updatedAt: number;
+}
+
+/** Requests a viewer device keeps per vault; past it a proposer device's go first, then the least recently changed. */
+export const MAX_SEALED_PER_VAULT = 500;
+/** Requests a viewer device keeps from one proposer device; a further freeze from it is not kept. */
+export const MAX_SEALED_PER_PROPOSER = 50;
+/**
+ * Ids of requests a viewer device let go (pruned or evicted), kept per vault as
+ * `vaultSealedGone:<vaultId>` so a room read again from the start never brings them back as new.
+ */
+export const MAX_SEALED_GONE = 4000;
+
+/**
+ * A note an owner put on a vault transaction (GV-114): `vaultNote:<vaultId>:<noteId>`. Its text is the
+ * author's, shown as theirs; the frame it came in is kept as its evidence (GV-113). Kept and removed
+ * with the request records. Never a key.
+ */
+export interface StoredNote {
+  readonly vaultId: string;
+  /** The note frame's `proposalId`: random, names the note. */
+  readonly noteId: string;
+  readonly txId: string;
+  readonly text: string;
+  readonly ref?: string;
+  /** The author: an owner's payment key hash, and the device that sent it. */
+  readonly credential: string;
+  readonly deviceId: string;
+  /** When this device accepted or sent it (ms). */
+  readonly at: number;
+  /** The signed frame, base64url. */
+  readonly frame: string;
+  /**
+   * This device's own note that gero-sync has not taken yet (review finding: an answer lost on the
+   * way back must not make a second note): the sealed envelope, sent again under the same id until
+   * it is taken. Absent once sent, and on every note from another device.
+   */
+  readonly pending?: string;
+}
+
+/** Notes kept per vault, and per transaction: one owner device cannot fill every device's storage. */
+export const MAX_NOTES_PER_VAULT = 2000;
+export const MAX_NOTES_PER_TX = 50;
+
+/** Frames kept per proposal: one per frame a proposal can have that is not a chunk (PROTOCOL 4.5). */
+export const MAX_EVIDENCE_FRAMES = 1 + 64 + 64 + 8 + 8;
+
+/** A frame kept as evidence (GV-113): as signed, base64url, and when this device accepted or sent it (ms). */
+export interface EvidenceFrame {
+  readonly type: FrameType;
+  /** The sender's device id, hex. */
+  readonly from: string;
+  /** The frame's canonical CBOR, signature included, base64url: never the envelope. */
+  readonly frame: string;
+  readonly at: number;
+}
 
 export interface StoredRoom {
   readonly vaultId: string;
@@ -69,8 +172,12 @@ export interface PendingEvent {
 export interface StoredFreeze {
   /** The sender device id, hex. */
   readonly from: string;
-  /** The owner that device is bound under: the proposer's owner. */
+  /** The owner that device is bound under: the proposer's owner. Empty for a proposer device (GV-111). */
   readonly proposerCredential: string;
+  /** The freeze came from a proposer device (GV-111): no owner credential, and it signed nothing. */
+  readonly proposerRole?: 'proposer';
+  /** That proposer device's label in the manifest: a claim. */
+  readonly proposerLabel?: string;
   /** The content key, hex. Never leaves the worker. */
   readonly contentKey: string;
   readonly head: ProposalHead;
@@ -155,6 +262,8 @@ export interface StoredProposal {
   /** Why the last frame gero-sync refused was dropped (its code). */
   readonly sendError?: string;
   readonly proposedHere: boolean;
+  /** The room item `seq` its freeze came in (absent for this device's own): the order a proposer's requests are shown in (GV-111). */
+  readonly seq?: number;
   readonly firstSeenAt: number;
   readonly updatedAt: number;
 }
@@ -179,8 +288,13 @@ export interface RequestRecord {
   readonly inputs?: readonly { readonly txId: string; readonly index: number }[];
   /** The proposer's note: a claim, shown only through `displayLabel`. */
   readonly memo: string;
-  /** The proposer's owner and the device that sent the freeze. */
-  readonly proposer: { readonly credential: string; readonly deviceId: string };
+  /** The proposer's reference (GV-114): a claim. */
+  readonly reference?: string;
+  /**
+   * The proposer's owner and the device that sent the freeze; for a proposer device (GV-111), its
+   * role and label instead of a credential.
+   */
+  readonly proposer: { readonly credential?: string; readonly deviceId: string; readonly role?: 'proposer'; readonly label?: string };
   readonly proposedHere: boolean;
   /** Owners whose valid witness this device held, the first per owner, and how each came. */
   readonly signers: readonly (StoredAct & { readonly via: 'own' | 'room' | 'file' })[];
@@ -214,10 +328,35 @@ export interface ProposalRecords {
   records(vaultId: string): Promise<RequestRecord[]>;
   setRecord(record: RequestRecord): Promise<void>;
   removeRecords(vaultId: string): Promise<void>;
+  evidence(vaultId: string, proposalId: string): Promise<EvidenceFrame[]>;
+  /** Adds a frame once (the same bytes twice are kept once), up to `MAX_EVIDENCE_FRAMES`. */
+  addEvidence(vaultId: string, proposalId: string, item: EvidenceFrame): Promise<void>;
+  /** The evidence of every proposal of a vault. */
+  removeEvidence(vaultId: string): Promise<void>;
+  notes(vaultId: string): Promise<StoredNote[]>;
+  /** Keeps a note once (a second note under the same id is ignored), within the caps. False when not kept. */
+  addNote(note: StoredNote): Promise<boolean>;
+  /** Marks this device's own note as taken by gero-sync. */
+  noteSent(vaultId: string, noteId: string): Promise<void>;
+  removeNotes(vaultId: string): Promise<void>;
+  sealed(vaultId: string, proposalId: string): Promise<StoredSealed | undefined>;
+  sealedAll(vaultId: string): Promise<StoredSealed[]>;
+  /** Keeps a viewer's row; a new one past `MAX_SEALED_PER_VAULT` drops a proposer device's first, then the least recently changed. */
+  setSealed(row: StoredSealed): Promise<void>;
+  /** One row (its id is remembered as gone), or with no id every row of the vault and the ids remembered. */
+  removeSealed(vaultId: string, proposalId?: string): Promise<void>;
+  /** The ids of requests this viewer device let go (`MAX_SEALED_GONE`). */
+  sealedGone(vaultId: string): Promise<readonly string[]>;
 }
 
 export function createProposalRecords(kv: InviteKv): ProposalRecords {
   const id = (vaultId: string, proposalId: string) => `${vaultId}:${proposalId}`;
+  async function gone(vaultId: string, ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const key = `${SEALED_GONE_PREFIX}${vaultId}`;
+    const held = (await kv.get<string[]>(key)) ?? [];
+    await kv.set(key, [...held.filter(x => !ids.includes(x)), ...ids].slice(-MAX_SEALED_GONE));
+  }
   return {
     room: vaultId => kv.get<StoredRoom>(`${ROOM_PREFIX}${vaultId}`),
     rooms: async () => (await kv.entries(ROOM_PREFIX)).map(([, v]) => v as StoredRoom),
@@ -244,5 +383,61 @@ export function createProposalRecords(kv: InviteKv): ProposalRecords {
     async removeRecords(vaultId) {
       for (const [key] of await kv.entries(`${RECORD_PREFIX}${vaultId}:`)) await kv.remove(key);
     },
+    evidence: async (vaultId, proposalId) => (await kv.get<EvidenceFrame[]>(`${EVIDENCE_PREFIX}${id(vaultId, proposalId)}`)) ?? [],
+    async addEvidence(vaultId, proposalId, item) {
+      const key = `${EVIDENCE_PREFIX}${id(vaultId, proposalId)}`;
+      const held = (await kv.get<EvidenceFrame[]>(key)) ?? [];
+      if (held.length >= MAX_EVIDENCE_FRAMES || held.some(e => e.frame === item.frame)) return;
+      await kv.set(key, [...held, item]);
+    },
+    async removeEvidence(vaultId) {
+      for (const [key] of await kv.entries(`${EVIDENCE_PREFIX}${vaultId}:`)) await kv.remove(key);
+    },
+    notes: async vaultId => (await kv.entries(`${NOTE_PREFIX}${vaultId}:`)).map(([, v]) => v as StoredNote),
+    async addNote(note) {
+      const key = `${NOTE_PREFIX}${id(note.vaultId, note.noteId)}`;
+      if (await kv.get(key)) return false;
+      const held = (await kv.entries(`${NOTE_PREFIX}${note.vaultId}:`)).map(([, v]) => v as StoredNote);
+      if (held.length >= MAX_NOTES_PER_VAULT || held.filter(n => n.txId === note.txId).length >= MAX_NOTES_PER_TX) return false;
+      await kv.set(key, note);
+      return true;
+    },
+    async noteSent(vaultId, noteId) {
+      const key = `${NOTE_PREFIX}${id(vaultId, noteId)}`;
+      const note = await kv.get<StoredNote>(key);
+      if (!note?.pending) return;
+      const { pending: _pending, ...sent } = note;
+      await kv.set(key, sent);
+    },
+    async removeNotes(vaultId) {
+      for (const [key] of await kv.entries(`${NOTE_PREFIX}${vaultId}:`)) await kv.remove(key);
+    },
+    sealed: (vaultId, proposalId) => kv.get<StoredSealed>(`${SEALED_PREFIX}${id(vaultId, proposalId)}`),
+    sealedAll: async vaultId => (await kv.entries(`${SEALED_PREFIX}${vaultId}:`)).map(([, v]) => v as StoredSealed),
+    async setSealed(row) {
+      const key = `${SEALED_PREFIX}${id(row.vaultId, row.proposalId)}`;
+      if (!(await kv.get(key))) {
+        const held = (await kv.entries(`${SEALED_PREFIX}${row.vaultId}:`)).map(([, v]) => v as StoredSealed);
+        const over = held.length - MAX_SEALED_PER_VAULT + 1;
+        if (over > 0) {
+          // A proposer device's rows go first: a flood of its requests never pushes the owners' out.
+          const order = [...held].sort((a, b) => Number(a.role !== 'proposer') - Number(b.role !== 'proposer') || a.updatedAt - b.updatedAt);
+          const out = order.slice(0, over);
+          for (const old of out) await kv.remove(`${SEALED_PREFIX}${id(old.vaultId, old.proposalId)}`);
+          await gone(row.vaultId, out.map(o => o.proposalId));
+        }
+      }
+      await kv.set(key, row);
+    },
+    async removeSealed(vaultId, proposalId) {
+      if (proposalId !== undefined) {
+        await kv.remove(`${SEALED_PREFIX}${id(vaultId, proposalId)}`);
+        await gone(vaultId, [proposalId]);
+        return;
+      }
+      for (const [key] of await kv.entries(`${SEALED_PREFIX}${vaultId}:`)) await kv.remove(key);
+      await kv.remove(`${SEALED_GONE_PREFIX}${vaultId}`);
+    },
+    sealedGone: async vaultId => (await kv.get<string[]>(`${SEALED_GONE_PREFIX}${vaultId}`)) ?? [],
   };
 }

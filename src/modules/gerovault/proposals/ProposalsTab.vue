@@ -60,7 +60,8 @@ const wallet = computed(() => walletStore.loggedWallet as (Pick<Wallet, 'type' |
 /** A recovery-phrase, PassKey or Ledger wallet signs for a vault here; Trezor, Keystone, Google or watch wallets do not yet. */
 const canSignHere = computed(() => {
   const support = signerSupport(wallet.value);
-  return support === 'software' || support === 'passkey' || support === 'ledger';
+  // A device bound as a proposer (GV-111) signs nothing: the worker refuses it too.
+  return (support === 'software' || support === 'passkey' || support === 'ledger') && room.value?.proposerDevice !== true;
 });
 
 /** The proposal the route names, opened as a dialog over the vault screen. */
