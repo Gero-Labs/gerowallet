@@ -52,6 +52,21 @@ describe('the Trezor attester', () => {
     expect(p.posted).toEqual([expect.objectContaining({ type: 'result', reqId: 5, ok: true, signed: expect.objectContaining({ signatureHex: expect.stringMatching(/^[0-9a-f]{128}$/) }) })]);
   });
 
+  it('refuses a request for another key (a DRep key proof) before the device is asked', async () => {
+    const p = fakePort();
+    const sign = vi.fn(async (index: number, digest: string) => signVaultDigest(device, index, digest));
+    const a = createTrezorAttester({ connect: () => p.port, sign: r => signOnTrezor(r, sign) });
+    const id = a.id();
+    p.send({ type: 'hello', attesterId: ID });
+    await id;
+    p.send({ ...request, signer: { role: 3, index: 2 } });
+    await flush();
+    await flush();
+    expect(sign).not.toHaveBeenCalled();
+    expect(trezorPrompt.current).toBeNull();
+    expect(p.posted).toEqual([{ type: 'result', reqId: 5, ok: false, code: 'TREZOR_GOVERNANCE' }]);
+  });
+
   it('answers a failure with the Trezor\'s own code', async () => {
     const p = fakePort();
     const a = createTrezorAttester({ connect: () => p.port, sign: async () => { throw { code: 'Failure_ActionCancelled' }; } });

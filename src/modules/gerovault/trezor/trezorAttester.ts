@@ -27,6 +27,10 @@ export async function signOnTrezor(
   request: AttestRequest,
   sign: (index: number, digest: string) => Promise<LedgerSignedDigest> = (index, digest) => withTrezorVaultDevice(device => signVaultDigest(device, index, digest)),
 ): Promise<LedgerSignedDigest> {
+  // A request for any other key than the vault payment key (a DRep key proof names its `signer`,
+  // #1931) is refused before the device is asked: a Trezor never signs as a vault's DRep, and
+  // signing it with the payment key instead would answer something else than what was asked.
+  if ((request as { readonly signer?: unknown }).signer !== undefined) throw new TrezorVaultError('TREZOR_GOVERNANCE');
   trezorPrompt.current = {
     step: 'attest',
     kind: request.kind,
