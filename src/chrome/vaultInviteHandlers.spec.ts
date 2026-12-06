@@ -40,6 +40,10 @@ describe('vault invite handlers', () => {
     expect(authOf({ ledger })).toEqual({ ledger });
     expect(authOf({ ledger: { ...ledger, attesterId: 4 } })).toEqual({});
     expect(authOf({ ledger: 'nope' })).toEqual({});
+    // GV-108: a Keystone's credential has the same shape and rides under its own name, never as a Ledger's.
+    expect(authOf({ keystone: ledger })).toEqual({ keystone: ledger });
+    expect(authOf({ keystone: { ...ledger, multisigAccountKey: null } })).toEqual({});
+    expect(authOf({ keystone: 7 })).toEqual({});
   });
 
   it('has a route for every message, all extension-page-only and registered in the worker', () => {

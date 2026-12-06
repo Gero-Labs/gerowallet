@@ -27,6 +27,7 @@ import { vaultStore } from '@/db/vaultStore';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KeystoneVaultError, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
 import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
@@ -345,6 +346,53 @@ describe('a vault key held on a Ledger: the own binding only from a click (GV-10
     expect(done.relay).toMatchObject({ status: 'final', unsent: [] });
     expect((await adam.service.refreshSetup({ setupId: setup.setupId })).relay).toMatchObject({ status: 'final' });
   });
+});
+
+describe('a vault key held on a Keystone: a refusal at the binding is a device failure (GV-108)', () => {
+  /** A device-held key (`live` set) whose binding requests fail with `codes`, one per request, then sign. */
+  function keystoneKey(codes: KeystoneVaultErrorCode[]) {
+    const asked = { bindings: 0 };
+    const wrap = (m: VaultKeyMaterial): VaultKeyMaterial => ({
+      ...m,
+      live: () => true,
+      attest: async subject => {
+        if (subject.kind === 'binding') {
+          const code = codes[asked.bindings++];
+          if (code) throw new KeystoneVaultError(code);
+        }
+        return m.attest(subject);
+      },
+    });
+    return { asked, wrap };
+  }
+
+  it.each<KeystoneVaultErrorCode>(['KEYSTONE_CANCELLED', 'KEYSTONE_WRONG_KEY', 'KEYSTONE_BAD_SIGNATURE'])(
+    'throws %s to the click and forgets the key, so the page offers the Keystone again',
+    async code => {
+      const keystone = keystoneKey([code]);
+      const adam = device(ADAM, [], keystone.wrap);
+      const dana = device(DANA);
+      const setup = await start(adam, 2);
+      await joinByName(adam, dana, setup.setupId, 0);
+      // The poll learns that Dana joined and does not ask the device.
+      await adam.service.refreshSetup({ setupId: setup.setupId });
+      expect(keystone.asked.bindings).toBe(0);
+
+      const refused = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }).catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(KeystoneVaultError);
+      expect((refused as KeystoneVaultError).code).toBe(code);
+      expect(keystone.asked.bindings).toBe(1);
+      // Forgotten: the poll does not ask again, and the page shows "Continue with Keystone".
+      const after = await adam.service.refreshSetup({ setupId: setup.setupId });
+      expect(after.signerReady).toBe(false);
+      expect(after.relay).toMatchObject({ status: 'locked' });
+      expect(keystone.asked.bindings).toBe(1);
+
+      const { setup: again } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
+      expect(keystone.asked.bindings).toBe(2);
+      expect(again.relay).toMatchObject({ status: 'final' });
+    },
+  );
 });
 
 describe('an invitation from a co-owner of a vault held here (GV-110)', () => {

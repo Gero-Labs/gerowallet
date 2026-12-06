@@ -1872,7 +1872,7 @@ export function createProposalService(deps: ProposalServiceDeps): ProposalServic
   /**
    * This owner's signature, posted to the room as a `sign`. Made here from the spending password
    * (or a PassKey wallet's root key bytes), or, for a hardware wallet that signs in the page (a
-   * Ledger, GV-106), its `witnessFile` over this device's own bundle: held to the same checks
+   * Ledger, GV-106, or a Keystone, GV-108), its `witnessFile` over this device's own bundle: held to the same checks
    * (the transaction the sheet showed, not cancelled or expired, this owner's own key) and posted
    * the same way, never as an imported file.
    */

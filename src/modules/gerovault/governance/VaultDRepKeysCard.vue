@@ -49,6 +49,10 @@
           {{ $t('gerovault.drepKeys.ledgerShare') }}
         </GButton>
       </template>
+      <!-- A Keystone shares no DRep key from the device yet (GV-108). -->
+      <GNote v-else-if="onKeystone" icon="mdi-qrcode-scan" role="status" data-test="drep-keys-keystone-later">
+        {{ $t('gerovault.drepKeys.keystoneLater') }}
+      </GNote>
       <template v-else>
         <v-text-field
           v-model="password"
@@ -123,6 +127,7 @@ const vaultId = computed(() => props.vaultId);
 const store = props.store ?? defaultVaultStore;
 const { load, wallet, walletId, reload } = useVaultSpend(vaultId, store);
 const onLedger = computed(() => (wallet?.value as { type?: unknown } | null | undefined)?.type === WalletType.Ledger);
+const onKeystone = computed(() => (wallet?.value as { type?: unknown } | null | undefined)?.type === WalletType.Keystone);
 const proposals = useProposalClient();
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 

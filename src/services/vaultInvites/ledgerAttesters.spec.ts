@@ -63,12 +63,12 @@ describe('taking a port', () => {
 });
 
 describe('asking for a signature', () => {
-  it('sends the index, kind and digest and takes the signature back', async () => {
+  it('sends the index, kind, digest and network and takes the signature back', async () => {
     const r = registry();
     const page = fakePort();
     r.accept(page.port);
     const pending = r.get(idOf(page.posted))!.attest(4, subject);
-    expect(page.posted[1]).toEqual({ type: 'attest', reqId: 1, index: 4, kind: 'inviteAccept', digest: subject.digest });
+    expect(page.posted[1]).toEqual({ type: 'attest', reqId: 1, index: 4, kind: 'inviteAccept', digest: subject.digest, network: 'preprod' });
     page.reply({ type: 'busy', reqId: 1 });
     page.reply({ type: 'result', reqId: 1, ok: true, signed });
     await expect(pending).resolves.toEqual(signed);
@@ -80,7 +80,7 @@ describe('asking for a signature', () => {
     r.accept(page.port);
     const drepSubject = { ...subject, kind: 'drepKey' as const };
     const pending = r.get(idOf(page.posted))!.attest(4, drepSubject, 'drep');
-    expect(page.posted[1]).toEqual({ type: 'attest', reqId: 1, index: 4, kind: 'drepKey', digest: subject.digest, signer: 'drep' });
+    expect(page.posted[1]).toEqual({ type: 'attest', reqId: 1, index: 4, kind: 'drepKey', digest: subject.digest, network: subject.network, signer: 'drep' });
     page.reply({ type: 'result', reqId: 1, ok: true, signed });
     await expect(pending).resolves.toEqual(signed);
   });
@@ -99,6 +99,23 @@ describe('asking for a signature', () => {
     const unknown = attester.attest(0, subject);
     page.reply({ type: 'result', reqId: 3, ok: false, code: 'SOMETHING_ELSE' });
     await expect(unknown).rejects.toMatchObject({ code: 'LEDGER_UNREACHABLE' });
+  });
+
+  it('takes a Keystone expired-transaction witness, and its own codes (GV-108)', async () => {
+    const r = registry();
+    const page = fakePort();
+    r.accept(page.port);
+    const attester = r.get(idOf(page.posted))!;
+    const keystone = { method: 'expiredTx', vkeyHex: 'AA'.repeat(32), signatureHex: 'bb'.repeat(64) };
+    const ok = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 1, ok: true, signed: keystone });
+    await expect(ok).resolves.toEqual({ method: 'expiredTx', vkeyHex: 'aa'.repeat(32), signatureHex: 'bb'.repeat(64) });
+    const malformed = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 2, ok: true, signed: { ...keystone, vkeyHex: 'aa' } });
+    await expect(malformed).rejects.toMatchObject({ code: 'KEYSTONE_BAD_SIGNATURE' });
+    const cancelled = attester.attest(0, subject);
+    page.reply({ type: 'result', reqId: 3, ok: false, code: 'KEYSTONE_CANCELLED' });
+    await expect(cancelled).rejects.toMatchObject({ code: 'KEYSTONE_CANCELLED' });
   });
 
   it('fails what is pending when the page goes away, and forgets the page', async () => {

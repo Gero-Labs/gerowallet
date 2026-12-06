@@ -4,6 +4,9 @@
  * the fee, each certificate, each withdrawal and each vote, in the body's own order, plus a line when
  * the body holds anything else the device shows (minting, a governance proposal, a donation, required
  * signers, collateral, auxiliary data). Pure: no device, no page.
+ *
+ * The Keystone (GV-108) shows the same body in its own words: a token as `<policy id>#<asset name>`
+ * in hex (`id`), and the TTL and validity start as slot numbers (`ttl`, `validityStart`).
  */
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
@@ -30,7 +33,8 @@ export interface DevicePreview {
   readonly outputs: readonly {
     readonly address: string;
     readonly ada: string;
-    readonly tokens: readonly { readonly fingerprint: string; readonly quantity: string }[];
+    /** `fingerprint`: CIP-14, as the Ledger shows it; `id`: `<policy id>#<asset name>` in hex, as the Keystone does. */
+    readonly tokens: readonly { readonly fingerprint: string; readonly id: string; readonly quantity: string }[];
     readonly change: boolean;
   }[];
   readonly fee: string;
@@ -42,6 +46,9 @@ export interface DevicePreview {
   readonly paths: readonly (readonly number[])[];
   /** The transaction has a validity start (a backup holder's claim): the device shows it in expert mode only. */
   readonly validFrom: boolean;
+  /** The TTL and the validity start as slot numbers, as the Keystone shows them; absent when unset. */
+  readonly ttl?: string;
+  readonly validityStart?: string;
 }
 
 function drepOf(drep: Cardano.DelegateRepresentative): PreviewDRep {
@@ -94,6 +101,7 @@ export function devicePreview(plan: { readonly bodyCbor: string; readonly vaultA
       ada: ada(output.value.coins),
       tokens: [...(output.value.assets ?? new Map<Cardano.AssetId, bigint>()).entries()].map(([assetId, quantity]) => ({
         fingerprint: Cardano.AssetFingerprint.fromParts(Cardano.AssetId.getPolicyId(assetId), Cardano.AssetId.getAssetName(assetId)),
+        id: `${Cardano.AssetId.getPolicyId(assetId)}#${Cardano.AssetId.getAssetName(assetId)}`,
         quantity: quantity.toString(),
       })),
       change: output.address === plan.vaultAddress,
@@ -115,5 +123,7 @@ export function devicePreview(plan: { readonly bodyCbor: string; readonly vaultA
     ),
     paths: plan.paths,
     validFrom: body.validityInterval?.invalidBefore !== undefined,
+    ...(body.validityInterval?.invalidHereafter !== undefined ? { ttl: String(body.validityInterval.invalidHereafter) } : {}),
+    ...(body.validityInterval?.invalidBefore !== undefined ? { validityStart: String(body.validityInterval.invalidBefore) } : {}),
   };
 }

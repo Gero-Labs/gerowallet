@@ -1,7 +1,9 @@
 /**
- * The worker's side of a vault key held on a Ledger (GV-105): the pages that can reach the device.
+ * The worker's side of a vault key held on a Ledger (GV-105) or a Keystone (GV-108): the pages that
+ * can reach the device.
  *
- * A Ledger is reached over WebUSB, which only a page has (the vault key steps use USB only). A vault page that unlocks a
+ * A Ledger is reached over WebUSB (the vault key steps use USB only), and a Keystone through QR
+ * codes and the camera, which only a page has. A vault page that unlocks a
  * Ledger wallet's vault key opens a port (`LEDGER_ATTEST_PORT`); the worker names it with an id of
  * its own choosing and the page sends that id with its request. When the invitation service then
  * needs an attestation, the key material asks that port to have the device sign the digest, and
@@ -25,6 +27,12 @@ import {
   type LedgerDigestSigner,
   type LedgerSignedDigest,
 } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import {
+  KeystoneVaultError,
+  isKeystoneVaultErrorCode,
+  readKeystoneSignedTx,
+  type KeystoneSignedTx,
+} from '@/modules/gerovault/keystone/keystoneVaultRules';
 import type { AttestedDigest } from '@/shared/gerovault';
 
 /**
@@ -43,15 +51,17 @@ export interface AttesterPort {
   readonly onDisconnect: { addListener(listener: () => void): void };
 }
 
-/** One page that can reach the wallet's Ledger. */
+/** One page that can reach the wallet's device (a Ledger, or a Keystone through its QR codes). */
 export interface LedgerAttester {
   /** Whether the page is still connected. */
   live(): boolean;
   /**
-   * Has the device sign `subject.digest` with the vault payment key at `index`, or with the DRep key
-   * there (`signer: 'drep'`, a DRep key announcement's possession proof). Throws `LedgerVaultError`.
+   * Has the device sign `subject.digest` with the vault payment key at `index`: a Ledger's CIP-8
+   * signature or a Keystone's expired-transaction witness, as the page relayed it, shape-checked
+   * only. With `signer: 'drep'` a Ledger signs with the DRep key there instead (a DRep key
+   * announcement's possession proof). Throws `LedgerVaultError` or `KeystoneVaultError`.
    */
-  attest(index: number, subject: AttestedDigest, signer?: LedgerDigestSigner): Promise<LedgerSignedDigest>;
+  attest(index: number, subject: AttestedDigest, signer?: LedgerDigestSigner): Promise<LedgerSignedDigest | KeystoneSignedTx>;
 }
 
 export interface LedgerAttesterRegistry {
@@ -62,7 +72,7 @@ export interface LedgerAttesterRegistry {
 }
 
 interface Pending {
-  resolve(signed: LedgerSignedDigest): void;
+  resolve(signed: LedgerSignedDigest | KeystoneSignedTx): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -95,12 +105,13 @@ export function createLedgerAttesterRegistry(deps: {
       const entry = settle(reply.reqId);
       if (!entry) return;
       if (reply.ok === true) {
-        const signed = readSignedDigest(reply.signed);
+        const signed = readSignedDigest(reply.signed) ?? readKeystoneSignedTx(reply.signed);
         if (signed) entry.resolve(signed);
+        else if ((reply.signed as { method?: unknown } | null)?.method === 'expiredTx') entry.reject(new KeystoneVaultError('KEYSTONE_BAD_SIGNATURE'));
         else entry.reject(new LedgerVaultError('LEDGER_BAD_SIGNATURE'));
       } else {
         const code = (reply as { code?: unknown }).code;
-        entry.reject(new LedgerVaultError(isLedgerVaultErrorCode(code) ? code : 'LEDGER_UNREACHABLE'));
+        entry.reject(isKeystoneVaultErrorCode(code) ? new KeystoneVaultError(code) : new LedgerVaultError(isLedgerVaultErrorCode(code) ? code : 'LEDGER_UNREACHABLE'));
       }
     });
     port.onDisconnect.addListener(() => {
@@ -114,11 +125,11 @@ export function createLedgerAttesterRegistry(deps: {
       attest(index, subject, signer = 'payment') {
         if (!connected) return Promise.reject(new LedgerVaultError('LEDGER_UNREACHABLE'));
         const reqId = nextId++;
-        return new Promise<LedgerSignedDigest>((resolve, reject) => {
+        return new Promise<LedgerSignedDigest | KeystoneSignedTx>((resolve, reject) => {
           const timer = setTimeout(() => settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE')), timeoutMs);
           pending.set(reqId, { resolve, reject, timer });
           try {
-            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest, ...(signer === 'drep' ? { signer } : {}) });
+            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest, network: subject.network, ...(signer === 'drep' ? { signer } : {}) });
           } catch {
             settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE'));
           }

@@ -93,6 +93,7 @@ import type { KeylessVaultStore, VaultStore } from '@/modules/gerovault/contract
 import type { Wallet } from '@/models/types';
 import { OwnAccountKeyError, canHoldVaultKeys } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { LedgerVaultError, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KeystoneVaultError, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
 import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, readDeviceVaultKey, signWithDeviceKey, type DeviceVaultKey } from './deviceVaultKey';
@@ -154,7 +155,9 @@ export type InviteErrorCode =
   /** The answer does not fit the invitation (GV-153): an owner's to a viewer's or proposer's, or a keyless one to an owner's. */
   | 'WRONG_ROLE'
   /** A Ledger wallet's device refused, could not be reached or answered something unusable (GV-105). */
-  | LedgerVaultErrorCode;
+  | LedgerVaultErrorCode
+  /** The same for a Keystone wallet's device (GV-108). */
+  | KeystoneVaultErrorCode;
 
 export class InviteServiceError extends Error {
   constructor(
@@ -442,13 +445,25 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
   return n === 'mainnet' || n === 'preprod' || n === 'preview' ? n : null;
 }
 
-/** The device refused, timed out or went away while the vault key signed (a Ledger). */
-function isDeviceFailure(error: unknown): error is LedgerVaultError | OwnAccountKeyError {
-  return error instanceof LedgerVaultError || error instanceof OwnAccountKeyError;
+/**
+ * The error of each device that can hold a vault key, passed to the page with its own code. One list,
+ * read by `isDeviceFailure` and `apiFailure`: a device left out of one of them fails silently (a
+ * refusal on the device during the binding logged and dropped, the page told nothing happened).
+ */
+const VAULT_DEVICE_ERRORS = [LedgerVaultError, KeystoneVaultError] as const;
+type VaultDeviceError = InstanceType<typeof VAULT_DEVICE_ERRORS[number]>;
+
+function isVaultDeviceError(error: unknown): error is VaultDeviceError {
+  return VAULT_DEVICE_ERRORS.some(type => error instanceof type);
+}
+
+/** The device refused, timed out or went away while the vault key signed, or the key closed. */
+function isDeviceFailure(error: unknown): error is VaultDeviceError | OwnAccountKeyError {
+  return isVaultDeviceError(error) || error instanceof OwnAccountKeyError;
 }
 
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
-  if (error instanceof InviteServiceError || error instanceof LedgerVaultError) throw error;
+  if (error instanceof InviteServiceError || isVaultDeviceError(error)) throw error;
   if (error instanceof OwnAccountKeyError) {
     if (error.code === 'wrong-password' || error.code === 'cancelled') return fail('WRONG_PASSWORD');
     if (error.code === 'throttled') return fail('THROTTLED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);
