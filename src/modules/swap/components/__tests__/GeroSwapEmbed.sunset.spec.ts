@@ -3,8 +3,9 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 
 // Issue 1780: a token its issuer winds down (DJED, SHEN). The swap screen shows the server's notice
-// when it is on either side, offers to sell it for ADA once buying it is over, and shows the swap
-// API's own refusal text. Same module stand-ins as GeroSwapEmbed.pickedTokenOut.spec.ts.
+// in a tooltip on that token's button when it is on either side, offers to sell it for ADA once
+// buying it is over, and shows the swap API's own refusal text. Same module stand-ins as
+// GeroSwapEmbed.pickedTokenOut.spec.ts.
 const market = vi.hoisted(() => ({ tokens: {} as Record<string, unknown> }));
 vi.mock('@/modules/market/composables/useMarketData', () => ({
   getTokenByUnit: (unit: string) => market.tokens[unit],
@@ -52,6 +53,12 @@ beforeAll(() => {
     _endPatch() { /* no-op */ }
     tokenIn: unknown = undefined;
     tokenOut: unknown = undefined;
+    // The widget's two token buttons, sell side first, as the real widget draws them.
+    connectedCallback() {
+      if (this.querySelector('.gs-pill')) return;
+      this.innerHTML = '<button class="gs-pill" data-side="in"><span class="gs-pill-ticker">ADA</span></button>'
+        + '<button class="gs-pill" data-side="out"><span class="gs-pill-ticker">Select</span></button>';
+    }
   }
   customElements.define('gero-swap', GeroSwapStub);
 });
@@ -62,32 +69,77 @@ beforeEach(() => {
   snack.setError.mockReset();
 });
 
+// The tooltip itself is covered by TokenSunsetTooltip.spec.ts; here it renders in place, only while
+// open, and says which widget button it hangs on.
+const TooltipStub = {
+  props: ['sunset', 'activator', 'modelValue'],
+  template: `<div v-if="sunset && activator && modelValue" data-test="token-sunset-tooltip" :data-anchor="activator.dataset.side">
+    <span data-test="token-sunset-notice">{{ sunset.notice }}</span>
+    <span v-if="sunset.woundDown" data-test="token-sunset-wound-down" />
+    <a data-test="token-sunset-link" :href="sunset.url" />
+    <slot />
+  </div>`,
+};
 const mountEmbed = (props: Record<string, unknown> = {}) => mount(GeroSwapEmbed, {
   props,
-  global: { mocks: { $t: (key: string) => key }, stubs: { 'v-icon': true } },
+  // Attached, so the widget stand-in draws its buttons (connectedCallback).
+  attachTo: document.body,
+  global: { mocks: { $t: (key: string) => key }, stubs: { 'v-icon': true, TokenSunsetTooltip: TooltipStub } },
 });
+// The embed looks for the widget's buttons a frame after the pair changes.
+const settle = async () => {
+  await flushPromises();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  await flushPromises();
+};
 const pick = async (wrapper: ReturnType<typeof mount>, tokenIn: string, tokenOut: string) => {
   wrapper.find('gero-swap').element.dispatchEvent(widgetEvent('token-change', { tokenIn, tokenOut }));
-  await flushPromises();
+  await settle();
 };
 
 describe('GeroSwapEmbed and a token being wound down (issue 1780)', () => {
-  it('shows the notice when the token is on either side before the deadline, and offers no flip', async () => {
+  it('opens a tooltip on the token\'s button when it is picked on either side, and offers no flip before the deadline', async () => {
     market.tokens = { [DJED]: djed(false) };
     const wrapper = mountEmbed();
     await pick(wrapper, 'lovelace', DJED);
+    expect(wrapper.find('[data-test="token-sunset-tooltip"]').attributes('data-anchor')).toBe('out');
     expect(wrapper.find('[data-test="token-sunset-notice"]').text()).toBe(NOTICE);
     expect(wrapper.find('[data-test="token-sunset-link"]').attributes('href')).toBe('https://djed.xyz/');
     expect(wrapper.find('[data-test="token-sunset-sell-instead"]').exists()).toBe(false);
 
     await pick(wrapper, DJED, 'lovelace');
-    expect(wrapper.find('[data-test="token-sunset-notice"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="token-sunset-tooltip"]').attributes('data-anchor')).toBe('in');
+  });
+
+  it('hangs the tooltip on the button that shows the token\'s ticker', async () => {
+    market.tokens = { [DJED]: djed(false) };
+    const wrapper = mountEmbed();
+    await flushPromises();
+    wrapper.find('gero-swap').element.querySelector('[data-side="out"] .gs-pill-ticker')!.textContent = 'DJED';
+    await pick(wrapper, 'lovelace', DJED);
+    expect(wrapper.find('[data-test="token-sunset-tooltip"]').attributes('data-anchor')).toBe('out');
+  });
+
+  it('closes the tooltip by itself a few seconds after the token is picked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      market.tokens = { [DJED]: djed(false) };
+      const wrapper = mountEmbed();
+      await pick(wrapper, 'lovelace', DJED);
+      expect(wrapper.find('[data-test="token-sunset-tooltip"]').exists()).toBe(true);
+      await vi.advanceTimersByTimeAsync(7900);
+      expect(wrapper.find('[data-test="token-sunset-tooltip"]').exists()).toBe(true);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(wrapper.find('[data-test="token-sunset-tooltip"]').exists()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves its notice out when the host already shows one', async () => {
     market.tokens = { [DJED]: djed(true) };
     const wrapper = mountEmbed({ tokenIn: DJED, tokenOut: 'lovelace', hideSunsetNotice: true });
-    await flushPromises();
+    await settle();
     expect(wrapper.find('[data-test="token-sunset-notice"]').exists()).toBe(false);
   });
 
@@ -115,7 +167,7 @@ describe('GeroSwapEmbed and a token being wound down (issue 1780)', () => {
   it('does not flip a pair whose token to receive the host fixed', async () => {
     market.tokens = { [DJED]: djed(true) };
     const wrapper = mountEmbed({ tokenOut: DJED });
-    await flushPromises();
+    await settle();
     expect(wrapper.find('[data-test="token-sunset-notice"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="token-sunset-sell-instead"]').exists()).toBe(false);
   });

@@ -32,20 +32,23 @@
         </section>
       </DialogDrawer>
 
-      <!-- A token on either side that its issuer is winding down (issue 1780). Once buying it
-           is over the swap API refuses the swap, so the notice offers the way out instead. -->
-      <TokenSunsetNotice
+      <!-- A token on either side that its issuer is winding down (issue 1780), said in a tooltip
+           on that token's button in the widget: it opens when the token is picked and on hover,
+           and floats over the widget, so the dialog around it keeps its size. Once buying it is
+           over the swap API refuses the swap, so the tooltip offers the way out instead. -->
+      <TokenSunsetTooltip
         v-for="side in (hideSunsetNotice ? [] : sunsetSides)"
         :key="side.unit"
+        v-model="sunsetTipOpen[side.unit]"
         :sunset="side.sunset"
-        class="gero-swap-embed__sunset"
+        :activator="sunsetAnchors[side.unit] ?? null"
       >
         <div v-if="side.unit === buyingWoundDownUnit && canFlipToSell" class="mt-2">
           <GButton tier="secondary" compact data-test="token-sunset-sell-instead" @click="sellWoundDownInstead(side.unit)">
             {{ $t('tokenSunset.sellInstead', { ticker: side.ticker }) }}
           </GButton>
         </div>
-      </TokenSunsetNotice>
+      </TokenSunsetTooltip>
 
       <gero-swap
         ref="geroSwapEl"
@@ -187,7 +190,7 @@ import snackbar from '@/plugins/snackbar';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import i18n from '@/plugins/i18n';
-import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
+import TokenSunsetTooltip from '@/shared/components/TokenSunsetTooltip.vue';
 import { isWoundDown, TOKEN_WOUND_DOWN } from '@/shared/utils/tokenSunset';
 
 interface Props {
@@ -283,6 +286,50 @@ function sellWoundDownInstead(unit: string) {
   userPickedTokens.value = true;
   sellingUnit.value = unit;
 }
+
+// The tooltip hangs on the widget's own button for the token (`.gs-pill`, sell side first),
+// found by its ticker and, failing that, by side. It opens by itself when the token comes into
+// the pair and closes after SUNSET_TIP_MS; hovering the button shows it again.
+const SUNSET_TIP_MS = 8000;
+const sunsetAnchors = ref<Record<string, Element>>({});
+const sunsetTipOpen = ref<Record<string, boolean>>({});
+const sunsetTipTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function sunsetAnchorFor(unit: string, ticker: string): Element | undefined {
+  const pills = Array.from(geroSwapEl.value?.querySelectorAll('.gs-pill') ?? []);
+  const byTicker = pills.find(pill => pill.querySelector('.gs-pill-ticker')?.textContent?.trim() === ticker);
+  if (byTicker) return byTicker;
+  if (unit === pairIn.value) return pills[0];
+  return unit === pairOut.value ? pills[1] : undefined;
+}
+async function showSunsetTips(units: string[]) {
+  // The widget re-renders its buttons after its props change: wait for that frame.
+  await nextTick();
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  const anchors: Record<string, Element> = {};
+  for (const side of sunsetSides.value) {
+    const anchor = sunsetAnchorFor(side.unit, side.ticker);
+    if (anchor) anchors[side.unit] = anchor;
+  }
+  sunsetAnchors.value = anchors;
+  for (const unit of units) {
+    if (!anchors[unit]) continue;
+    sunsetTipOpen.value = { ...sunsetTipOpen.value, [unit]: true };
+    clearTimeout(sunsetTipTimers.get(unit));
+    sunsetTipTimers.set(unit, setTimeout(() => {
+      sunsetTipOpen.value = { ...sunsetTipOpen.value, [unit]: false };
+      sunsetTipTimers.delete(unit);
+    }, SUNSET_TIP_MS));
+  }
+}
+watch(() => sunsetSides.value.map(side => side.unit), (units, previous = []) => {
+  const added = units.filter(unit => !previous.includes(unit));
+  if (props.hideSunsetNotice || !units.length) {
+    sunsetAnchors.value = {};
+    return;
+  }
+  void showSunsetTips(added);
+}, { immediate: true });
+onBeforeUnmount(() => { for (const timer of sunsetTipTimers.values()) clearTimeout(timer); });
 
 function resolveGeroUnit(): string | undefined {
   const stored = Object.values(TokenMetadataStore.state.tokens || {}) as StoredCatalogToken[];
@@ -950,10 +997,6 @@ watch(network, async (value) => {
   margin: 0;
   color: var(--g-text-1);
   font-weight: 550;
-}
-
-.gero-swap-embed__sunset {
-  margin-bottom: var(--g-s-2);
 }
 
 .gero-swap-embed__merge-text {
