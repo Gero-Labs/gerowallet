@@ -249,7 +249,7 @@
               <div v-if="collectiblesList.length > 0" class="nft-section mt-3">
                 <v-btn size="small" variant="text" :color="primaryColor" @click="showNfts = !showNfts">
                   <v-icon size="small" class="mr-1">{{ showNfts ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-                  {{ $t('assets.chooseCollectibles') }} ({{ collectiblesList.length }})
+                  {{ $t('common.labelParens', { label: $t('assets.chooseCollectibles'), value: collectiblesList.length }) }}
                   <span v-if="selectedNfts.length > 0" class="ml-1 nft-badge">{{ selectedNfts.length }}</span>
                 </v-btn>
                 <v-expand-transition>

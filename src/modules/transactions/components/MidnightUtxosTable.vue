@@ -7,7 +7,7 @@
   <v-card flat class="glass-panel mn-utxos-table">
     <div class="mn-utxos-table__head">
       <span class="mn-utxos-table__title">
-        {{ $t('transactions.utxos') }} ({{ sorted.length }})
+        {{ $t('common.labelParens', { label: $t('transactions.utxos'), value: sorted.length }) }}
       </span>
 
       <div class="mn-utxos-table__toolbar">

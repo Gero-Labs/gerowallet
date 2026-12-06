@@ -23,8 +23,11 @@ const MidnightTxUtxos = MidnightTxUtxosSfc;
 
 const UTXOS = { txHash: 'abc', createdOutputs: [], spentOutputs: [] };
 
+/** The key, then the values the message was given: a label and its count are one message. */
+const $t = (key: string, values?: Record<string, unknown>): string => (values ? `${key} ${Object.values(values).join(' ')}` : key);
+
 function mountUtxos(txStatus: 'pending' | 'confirmed', txHash = 'abc') {
-  return mount(MidnightTxUtxos, { props: { txHash, txStatus, txType: 'send', txToken: 'NIGHT', txCounterparty: 'mn_addr1other' }, global: { config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) }, stubs: { 'v-progress-circular': true } } });
+  return mount(MidnightTxUtxos, { props: { txHash, txStatus, txType: 'send', txToken: 'NIGHT', txCounterparty: 'mn_addr1other' }, global: { config: { globalProperties: mockGlobalProperties({ $t }) }, stubs: { 'v-progress-circular': true } } });
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));

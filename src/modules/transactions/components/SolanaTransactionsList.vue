@@ -5,7 +5,10 @@
   <v-card flat class="glass-panel sol-tx-list">
     <div class="sol-tx-list__head">
       <span class="sol-tx-list__title">
-        {{ $t('transactions.history') }} (<span class="g-num">{{ history.length }}</span>)
+        <i18n-t keypath="common.labelParens">
+          <template #label>{{ $t('transactions.history') }}</template>
+          <template #value><span class="g-num">{{ history.length }}</span></template>
+        </i18n-t>
       </span>
       <v-text-field
         v-model="searchInput"

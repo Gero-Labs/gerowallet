@@ -9073,4 +9073,6 @@ export default {
   'gerovault.vault.idValue': 'Tresor-ID {id}',
   'gerovault.detail.participants.keyHashValue': 'Schlüssel-Hash {hash}',
   'gerovault.detail.balance.datumHashValue': 'Datum-Hash {hash}',
+  // A value in brackets after a label: Japanese writes full-width brackets and no space.
+  'common.labelParens': '{label} ({value})',
 }

@@ -8948,4 +8948,6 @@ export default {
   'gerovault.vault.idValue': 'ID de la bóveda {id}',
   'gerovault.detail.participants.keyHashValue': 'Hash de la clave {hash}',
   'gerovault.detail.balance.datumHashValue': 'Hash del datum {hash}',
+  // A value in brackets after a label: Japanese writes full-width brackets and no space.
+  'common.labelParens': '{label} ({value})',
 }

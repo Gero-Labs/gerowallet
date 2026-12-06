@@ -8836,4 +8836,6 @@ export default {
   "gerovault.vault.idValue": "Vault ID：{id}",
   "gerovault.detail.participants.keyHashValue": "鍵ハッシュ：{hash}",
   "gerovault.detail.balance.datumHashValue": "データムハッシュ：{hash}",
+  // A value in brackets after a label: Japanese writes full-width brackets and no space.
+  "common.labelParens": "{label}（{value}）",
 };

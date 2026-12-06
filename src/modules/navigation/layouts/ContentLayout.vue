@@ -51,7 +51,7 @@
                           </template>
                         </div>
                       </template>
-                      <span>{{ t('search.globalPlaceholder') }} (Ctrl+K)</span>
+                      <span>{{ t('common.labelParens', { label: t('search.globalPlaceholder'), value: 'Ctrl+K' }) }}</span>
                     </v-tooltip>
 
                     <v-spacer />

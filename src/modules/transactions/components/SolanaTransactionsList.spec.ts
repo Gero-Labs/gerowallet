@@ -1,6 +1,7 @@
 // The Transactions page's Solana history: Gero Sync's rows, search, and older pages read
 // from Nexus only when Gero Sync held some back.
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import * as Vue from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +62,7 @@ function mountList() {
   return mount(List, {
     global: {
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
+      components: { 'i18n-t': I18nTStub },
       stubs: { 'v-card': { template: '<div><slot /></div>' }, 'v-text-field': VTextField, 'v-icon': true, GButton, TxGlyph: true },
     },
   });
@@ -85,6 +87,8 @@ describe('SolanaTransactionsList', () => {
     store.solanaTransactions = [row('a', 1, { success: false }), row('b', 2)];
     const wrapper = mountList();
     expect(signatures(wrapper)).toEqual(['b', 'a']);
+    // The heading is one message: the label, and the count in its own slot.
+    expect(wrapper.get('.sol-tx-list__title').text()).toBe('common.labelParens transactions.history2');
     expect(wrapper.findAll('.sol-tx-row')[1].text()).toContain('transactions.failed');
     await wrapper.findAll('.sol-tx-row')[0].trigger('click');
     expect(wrapper.emitted('row-click')?.[0]?.[0]).toMatchObject({ signature: sig('b') });

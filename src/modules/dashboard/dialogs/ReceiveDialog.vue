@@ -250,7 +250,7 @@
               class="receive-link receive-used__more"
               @click="showAllUsed = !showAllUsed"
             >
-              {{ showAllUsed ? t('governance.showLess') : `${t('common.showAll')} (${usedAddresses.length})` }}
+              {{ showAllUsed ? t('governance.showLess') : t('common.labelParens', { label: t('common.showAll'), value: usedAddresses.length }) }}
             </button>
           </div>
         </v-expand-transition>

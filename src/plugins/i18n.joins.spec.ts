@@ -145,6 +145,16 @@ describe('a label and its value', () => {
   });
 });
 
+// `{{ $t('transactions.utxos') }} ({{ n }})` writes half-width brackets and a space in every language.
+describe('a label with a value in brackets', () => {
+  it('reads in English as the template did, and takes full-width brackets in Japanese', () => {
+    expect(en('common.labelParens', { label: 'UTxOs', value: 12 })).toBe('UTxOs (12)');
+    expect(en('common.labelParens', { label: 'Price', value: 'ADA' })).toBe('Price (ADA)');
+    expect(ja('common.labelParens', { label: 'UTxO', value: 12 })).toBe('UTxO（12）');
+    expect(ja('common.labelParens', { label: '価格', value: 'ADA' })).toBe('価格（ADA）');
+  });
+});
+
 describe('templates', () => {
   const root = join(__dirname, '..');
   const sources = (readdirSync(root, { recursive: true }) as string[]).filter((path) => !path.startsWith('plugins/i18n/') && !path.includes('.spec.'));
@@ -181,6 +191,19 @@ describe('templates', () => {
     const offenders = templates.filter((path) => !known.includes(path))
       .flatMap((path) => readFileSync(join(root, path), 'utf8').split('\n')
         .map((line, index) => (joined.test(line) ? `${path}:${index + 1}` : ''))
+        .filter(Boolean));
+    expect(offenders).toEqual([]);
+  });
+
+  // `{{ $t('transactions.utxos') }} ({{ n }})` is `common.labelParens`. The file left writes its
+  // column headings with no space before the bracket.
+  it('never open a bracket right after a translation', () => {
+    const inTemplate = /\bt\((['"`])[\w.]+\1(?:, ?[^)]*)?\) ?\}\} ?\(/;
+    const inLiteral = /\$\{(?:i18n\.)?\$?t\((['"])[\w.]+\1\)\} ?\(/;
+    const known = ['modules/dashboard/components/perps/PerpsOrderBook.vue'];
+    const offenders = scripts.filter((path) => !known.includes(path))
+      .flatMap((path) => readFileSync(join(root, path), 'utf8').split('\n')
+        .map((line, index) => (inLiteral.test(line) || (path.endsWith('.vue') && inTemplate.test(line)) ? `${path}:${index + 1}` : ''))
         .filter(Boolean));
     expect(offenders).toEqual([]);
   });

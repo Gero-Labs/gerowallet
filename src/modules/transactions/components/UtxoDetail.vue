@@ -49,7 +49,7 @@
       <!-- Native Tokens -->
       <div v-if="utxo.tokenCount > 0" class="mt-3">
         <div style="font-weight: 500; margin-bottom: 4px">
-          {{ $t('transactions.nativeTokens') }} ({{ utxo.tokenCount }})
+          {{ $t('common.labelParens', { label: $t('transactions.nativeTokens'), value: utxo.tokenCount }) }}
         </div>
         <div class="token-list">
           <div
