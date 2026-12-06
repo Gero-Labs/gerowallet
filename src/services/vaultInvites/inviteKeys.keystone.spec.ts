@@ -2,7 +2,7 @@
 // exports the account keys by QR code and has the device sign an expired transaction; the worker
 // rebuilds the method 1 attestation and keeps it only when it verifies against this participant's
 // credential. Another Keystone, a Ledger-form answer and a witness by any other key are refused, and
-// so is every Keystone while it is not listed for vault keys (VAULT_KEY_HARDWARE_WALLET_TYPES).
+// so is every Keystone in a build that does not list it for vault keys (VAULT_KEY_HARDWARE_WALLET_TYPES).
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { ATTESTATION_METHOD, deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, verifyAttestation, type AttestedDigest } from '@/shared/gerovault';
@@ -149,10 +149,10 @@ describe('a Keystone wallet\'s vault key', () => {
     expect(await codeOf(openVaultKey(11, await keystoneAuth(page(device)), 0, deps(keystoneWallet({ accountIndex: 1 }), attester(p))))).toBe('not-supported');
   });
 
-  it('opens no Keystone vault key in the worker while the Keystone is not listed', async () => {
+  it('opens no Keystone vault key in the worker in a build that does not list the Keystone', async () => {
     const p = page(device);
     const auth = await keystoneAuth(p);
-    vaultHardwareList.types = null;
+    vaultHardwareList.types = [WalletType.Ledger];
     try {
       expect(await codeOf(openVaultKey(11, auth, 0, deps(keystoneWallet(), attester(p))))).toBe('not-supported');
     } finally {

@@ -404,7 +404,9 @@ describe('GeroVault spend screens', () => {
     expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
   });
 
-  it('tells a Keystone wallet that vault signing is not available yet while it is not listed', async () => {
+  it('tells a Keystone wallet that vault signing is not available in a build that does not list it', async () => {
+    vaultHardwareList.types = ['Ledger'];
+    onTestFinished(() => { vaultHardwareList.types = null; });
     const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
     walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Keystone' };
     await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());

@@ -3,7 +3,7 @@
 // holding one owner's vault key. The device is shown the full transaction only after the worker's
 // allowance, signs for the vault keys asked alone (payment, and stake for a delegation), and its
 // witnesses become a file the proposer accepts. A closed sheet, another seed, a used allowance, an
-// unasked witness or a Keystone not yet listed for vault keys keeps nothing. (A body too large for the
+// unasked witness or a build that does not list the Keystone for vault keys keeps nothing. (A body too large for the
 // firmware is refused before the QR code: keystoneVaultDevice.spec.)
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
@@ -197,8 +197,8 @@ describe('signing a vault transaction on the Keystone', () => {
     }
   });
 
-  it('signs nothing while the Keystone is not listed for vault keys: the worker refuses before the QR code', async () => {
-    vaultHardwareList.types = null;
+  it('signs nothing in a build that does not list the Keystone for vault keys: the worker refuses before the QR code', async () => {
+    vaultHardwareList.types = [WalletType.Ledger];
     try {
       const h = harness();
       expect(await keystoneCode(h.sign())).toBe('UNSUPPORTED_WALLET');
