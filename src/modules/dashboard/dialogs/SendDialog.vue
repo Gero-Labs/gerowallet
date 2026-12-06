@@ -12,7 +12,8 @@
     @close="resetState(); emit('close')"
     :title="t('wallet.quickSend')"
     :loading="txSignLoading"
-    :min-height="0"
+    :min-height="SEND_DIALOG_HEIGHT"
+    :height="SEND_DIALOG_HEIGHT"
     :subtitle="t('wallet.quickSendSubtitle', { currency: nativeTicker })"
     :persistent="false"
     :img="assets.sendSvg"
@@ -80,7 +81,10 @@
       </v-card-title>
 
       <!-- Content area -->
-      <v-card-text class="send-dialog-content pa-0">
+      <v-card-text ref="contentRef" class="send-dialog-content pa-0">
+        <!-- A sweep in flight, or where it stopped: at the top of the content area, which scrolls
+             back to it when it appears, so the summary under it scrolls and the buttons stay put. -->
+        <SweepProgressPanel v-if="currentStep === 2 && (sweepProgress || sweepStop)" class="mb-3" :progress="sweepProgress" :stop="sweepStop" />
         <CustomStepper :currentStep="currentStep" :steps="steps">
           <!-- Step 1: Recipients -->
           <v-stepper-window-item :value="1">
@@ -204,10 +208,19 @@
       </v-card-text>
 
       <!-- Actions -->
-      <v-card-actions class="send-dialog-actions" :style="loggedWallet?.btSupported ? { display: 'block', height: '96px', alignContent: 'end'} : { flexFlow: 'column'}">
-        <!-- A sweep in flight, or where it stopped. The auth section below stays mounted
-             (its field holds the password for a retry) but out of sight while it runs. -->
-        <SweepProgressPanel v-if="currentStep === 2 && (sweepProgress || sweepStop)" :progress="sweepProgress" :stop="sweepStop" />
+      <v-card-actions class="send-dialog-actions" :style="loggedWallet?.btSupported ? { display: 'block', minHeight: '96px', alignContent: 'end'} : { flexFlow: 'column'}">
+        <!-- While a sweep runs, the auth section below stays mounted (its field holds the password
+             for a retry) but out of sight. -->
+        <!-- A destination that is one of this wallet's vaults while its deposits are off, checked
+             again right before signing. On both steps it sits right above the button it holds,
+             where the content area's scroll never hides it. -->
+        <VaultDepositNote
+          v-if="depositBlock"
+          :block="depositBlock"
+          :can-open="canOpenVaults"
+          class="mb-2"
+          @open="openVault"
+        />
         <!-- Under a "require remote" policy, local signing (password AND passkey)
              is disabled; only "Sign on another device" remains. -->
         <div v-if="currentStep === 2 && requiresRemoteForSend" class="text-caption grey--text text-center mb-2">
@@ -308,10 +321,11 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CustomStepper from '@/shared/components/CustomStepper.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
@@ -366,11 +380,23 @@ import assets from '@/utils/assets';
 import { debugLog } from '@/utils/debug';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { loadingState } from '@/stores/loading';
+import { routerKey } from 'vue-router';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import VaultDepositNote from '@/modules/gerovault/detail/components/VaultDepositNote.vue';
+import { depositBlockMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
+import { GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 
 const props = defineProps({
   isOpen: { type: Boolean, required: true },
+  /** The first recipient's address when the dialog opens (a vault's Deposit); empty when absent. */
+  initialAddress: { type: String, default: undefined },
 });
 const emit = defineEmits(['close']);
+
+/** The Summary with a password field is the tallest step (580px in German): Recipients takes its
+ *  height, so the dialog keeps one size and Continue becomes Sign in the same place. More
+ *  recipients or outputs, and a vault deposit note, scroll inside the content area. */
+const SEND_DIALOG_HEIGHT = stepDialogHeight(600);
 
 const { t, tc } = useTranslation();
 
@@ -454,6 +480,14 @@ const sweepProgress = ref<SweepProgress | null>(null);
 const sweepPreparing = ref<{ built: number; total: number; utxoCount: number; waiting: boolean } | null>(null);
 /** Where the last sweep stopped, until the next attempt starts or the dialog resets. */
 const sweepStop = ref<SweepStop | null>(null);
+
+/** The content area: a sweep's panel sits at its top, so bring it into view when one starts or stops. */
+const contentRef = ref<{ $el?: HTMLElement } | null>(null);
+watch([() => !!sweepProgress.value, () => !!sweepStop.value], ([running, stopped], [wasRunning, wasStopped]) => {
+  if ((running && !wasRunning) || (stopped && !wasStopped)) {
+    void nextTick(() => contentRef.value?.$el?.scrollTo?.({ top: 0 }));
+  }
+});
 /** A sweep whose payment went out: the dialog shows this instead of closing. */
 const sweepDone = ref<SweepDoneSummary | null>(null);
 /**
@@ -514,6 +548,32 @@ const steps = ref([
 const tx = ref<Cardano.Tx | undefined>(undefined);
 const summaryRef = ref<InstanceType<typeof SummaryStep>>();
 
+/**
+ * GeroVault's deposit gate on this Send: a recipient that is one of this wallet's vaults, while
+ * that vault's deposits are off on this device, keeps the summary closed (checked again on
+ * Continue) and is refused again right before signing, against the outputs of the built bytes.
+ */
+const recipientAddresses = () => recipients.value.map((r: SendRecipient) => r.resolvedAddress ?? r.address);
+const deposits = useDepositGuard(recipientAddresses);
+const depositBlock = deposits.block;
+// Optional: a test may mount the dialog without a router. The vault screens sit behind their flag.
+const router = inject(routerKey, null);
+const canOpenVaults = computed(() => !!router && featureFlagsStore.isVaultsEnabled());
+
+// The release cap (GV-37) reads the review's built transaction: a deposit past a vault's cap is said on
+// the summary, and refused again right before signing (`beforeSign`).
+watch(tx, (built) => {
+  if (!built || !deposits.mayBlock(built.body.outputs.map((output) => String(output.address)))) return;
+  void deposits.check(built.body.outputs.map((output) => String(output.address)), built.body.outputs);
+});
+
+function openVault(vaultId: string) {
+  if (!router) return;
+  resetState();
+  emit('close');
+  void router.push({ name: GEROVAULT_VAULT_ROUTE, params: { vaultId } });
+}
+
 function isSummaryReady(): boolean {
   return props.isOpen && currentStep.value === 2 && txValid.value &&
     !feePending.value && !walletStore.isLocked &&
@@ -569,6 +629,10 @@ const {
     if (tx.value?.body?.withdrawals?.length) clearWithdrawableAmount();
   },
   onClose: () => emit('close'),
+  beforeSign: async (signed) => {
+    const blocked = await deposits.check(signed.body.outputs.map((output) => String(output.address)), signed.body.outputs);
+    return blocked ? depositBlockMessage(blocked, t) : null;
+  },
 });
 
 /** The wallet's own payment and change addresses: a payment output there is change, not a recipient. */
@@ -629,7 +693,7 @@ const isWalletEmpty = computed(() => {
 
 const isValid = computed(() => {
   if (currentStep.value === 1) {
-    if (!txValid.value || !tx.value || feePending.value) return false;
+    if (!txValid.value || !tx.value || feePending.value || depositBlock.value) return false;
     return recipients.value.every((r: SendRecipient) => {
       const addr = r.resolvedAddress ?? r.address;
       const rule = rules.recipientRules(loggedWallet.value?.chain, loggedWallet.value?.network);
@@ -1125,6 +1189,8 @@ async function buildTx(options?: { selectAll?: boolean }) {
 async function nextStep() {
   if (currentStep.value === 1) {
     if (!isValid.value) return;
+    // A fresh read of the vaults: the recipients may have changed since the last answer.
+    if (deposits.mayBlock(recipientAddresses()) && (await deposits.check() || !isValid.value || currentStep.value !== 1)) return;
     currentStep.value++;
   } else if (currentStep.value === 2) {
     if (!isValid.value) return;
@@ -1529,6 +1595,8 @@ async function sendEntireWallet(recipientId: string) {
 watch(() => props.isOpen, (val) => {
   if (val) {
     resetData();
+    const address = props.initialAddress?.trim();
+    if (address) recipients.value = [{ ...recipients.value[0], address, resolvedAddress: isPaymentAddress(address) ? address : null }];
   }
 })
 
@@ -1819,8 +1887,9 @@ onMounted(() => {
 </script>
 <style scoped>
 /* ─── Content area ───
-   No height of its own: the dialog grows with its content up to the window, and only a
-   window too short for it makes this area scroll. What only some sends need (a sweep's plan,
+   Takes the card's free space (the card has one height, its tallest step's), so the actions
+   stay at the foot on both steps. More recipients, more outputs or a vault deposit note make
+   this area scroll: the dialog's one scroll container. What only some sends need (a sweep's plan,
    the note on what Max leaves behind) sits in a drawer beside the dialog instead. */
 .send-dialog-content {
   z-index: 1;

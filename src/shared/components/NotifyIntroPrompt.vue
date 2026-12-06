@@ -25,6 +25,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { alertsOn } from '@/services/notify/notifyLinks';
 import { NOTIFY_INTRO_KEY, promptWanted, readIntroState, type NotifyIntroState } from '@/services/notify/notifyIntro';
 import { onNotifyKeyChanged, readNotifyKey } from '@/services/notify/notifyStorage';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
@@ -50,7 +51,7 @@ const wanted = computed(() => {
     intro: intro.value,
     pushSupported: s.pushSupported,
     config: s.config,
-    wallet: { id: s.logged.walletId, eligible: s.logged.eligible, network: s.logged.network, registered: s.wallets[String(s.logged.walletId)]?.registeredAt != null },
+    wallet: { id: s.logged.walletId, eligible: s.logged.eligible, network: s.logged.network, registered: alertsOn(s.wallets[String(s.logged.walletId)]) },
   });
 });
 const open = computed(() => !props.suppressed && unlocked.value && settled.value && !answered.value && wanted.value);
@@ -67,7 +68,7 @@ async function loadState(): Promise<void> {
   await store.refresh();
   const s = store.state.state;
   if (!s?.logged?.eligible) return;
-  if (s.wallets[String(s.logged.walletId)]?.registeredAt != null) return;
+  if (alertsOn(s.wallets[String(s.logged.walletId)])) return;
   // /config decides the offer, so ask for it every time: the client serves its copy for an hour
   // and refetches after that, so an `enabled: false` cached before the rollout does not stick.
   await store.refresh({ config: true });

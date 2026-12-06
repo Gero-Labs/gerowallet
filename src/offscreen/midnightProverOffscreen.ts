@@ -21,6 +21,8 @@ let port: chrome.runtime.Port | undefined;
 let worker: Worker | undefined;
 let busyTimer: ReturnType<typeof setInterval> | undefined;
 const inflight = new Set<number>();
+/** One throwaway worker per DApp job, keyed by request id: its keys and heap die with it. */
+const dappWorkers = new Map<number, Worker>();
 
 function send(message: MidnightProverReply): void {
   try { port?.postMessage(message); } catch { /* background gone; its proofs are gone too */ }
@@ -35,13 +37,45 @@ function updateBusy(): void {
   }
 }
 
-/** Fail every running proof and drop the worker (and its wasm heap). */
+/** Fail every running proof and drop the pinned-key worker and every DApp worker (and their wasm heaps). */
 function stopWorker(reason: string): void {
   for (const id of inflight) send({ type: 'result', id, ok: false, error: reason });
   inflight.clear();
   worker?.terminate();
   worker = undefined;
+  for (const dapp of dappWorkers.values()) dapp.terminate();
+  dappWorkers.clear();
   updateBusy();
+}
+
+function startDappWorker(id: number): Worker {
+  const started = new Worker(new URL('../chains/midnight/midnightDappCircuitWorker.ts', import.meta.url), { type: 'module' });
+  const finish = (): void => {
+    // Only this job's worker goes; a stale event after stopWorker finds nothing to do.
+    if (dappWorkers.get(id) === started) dappWorkers.delete(id);
+    started.terminate();
+    updateBusy();
+  };
+  started.onmessage = (event: MessageEvent<MidnightProverReply>) => {
+    const message = event.data;
+    if (message?.type === 'result') {
+      inflight.delete(message.id);
+      send(message);
+      finish();
+      return;
+    }
+    send(message);
+    updateBusy();
+  };
+  started.onerror = (event) => {
+    event.preventDefault();
+    if (dappWorkers.get(id) !== started) return;
+    if (inflight.delete(id)) {
+      send({ type: 'result', id, ok: false, error: `the prover stopped (${event.message || 'worker error'})` });
+    }
+    finish();
+  };
+  return started;
 }
 
 function startWorker(): Worker {
@@ -62,6 +96,14 @@ function startWorker(): Worker {
 function onRequest(request: MidnightProverRequest): void {
   if (request?.type === 'release') {
     stopWorker('released');
+    return;
+  }
+  if (request?.type === 'dapp-prove' || request?.type === 'dapp-check') {
+    inflight.add(request.id);
+    const dapp = startDappWorker(request.id);
+    dappWorkers.set(request.id, dapp);
+    dapp.postMessage(request);
+    updateBusy();
     return;
   }
   if (request?.type !== 'prove' && request?.type !== 'check') return;

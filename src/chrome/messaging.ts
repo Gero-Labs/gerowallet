@@ -5,6 +5,7 @@ import { isOptionsSenderAllowed, isOwnExtensionPageSender, ownExtension } from '
 import { claimedOriginMatchesSender } from './originBinding';
 import { BITCOIN_DAPP_ENABLED, isDappMethodAvailable } from './bitcoinDappGate';
 import { toMidnightConnectorError } from './midnightConnectorError';
+import { addWorkerConnectHandler, addWorkerMessageListener } from './workerEventGate';
 
 interface Message {
   method?: string;
@@ -253,10 +254,12 @@ class BackgroundController {
     this.optionsMethodList[method] = func;
   };
 
-  // listens to events from webpage / options / side panel to background
+  // listens to events from webpage / options / side panel to background. Through the
+  // worker's gate: a request that wakes the worker is held until background.ts has
+  // registered every handler (workerEventGate.ts).
   listen = () => {
     if (chrome?.runtime) {
-      chrome.runtime.onMessage.addListener((msg: unknown, sender: chrome.runtime.MessageSender, sendResponse: MessageSendResponse) => {
+      addWorkerMessageListener((msg: unknown, sender: chrome.runtime.MessageSender, sendResponse: MessageSendResponse) => {
         const request = msg as BackgroundRequest;
         request.send = sender;
         try {
@@ -453,13 +456,14 @@ export const Messaging = {
         void Promise.resolve(chrome.tabs.remove(popupTabId)).catch(() => undefined);
       };
       popupLockDecliners.add(declineOnLock);
+      let removeConnectHandler: () => void = () => {};
       const answer = (response: unknown) => {
         if (answered) return;
         answered = true;
         popupLockDecliners.delete(declineOnLock);
         const entry = popupWaiters.get(popupTabId);
         if (entry && --entry.count <= 0) popupWaiters.delete(popupTabId);
-        chrome.runtime.onConnect.removeListener(connectionHandler);
+        removeConnectHandler();
         chrome.tabs.onRemoved.removeListener(tabsHandler);
         for (const port of [...bound.keys()]) unbind(port);
         resolve(response);
@@ -500,7 +504,7 @@ export const Messaging = {
         port.onDisconnect.addListener(disconnect);
       }
 
-      chrome.runtime.onConnect.addListener(connectionHandler);
+      removeConnectHandler = addWorkerConnectHandler(connectionHandler);
       chrome.tabs.onRemoved.addListener(tabsHandler);
     });
   },
@@ -516,7 +520,8 @@ export const Messaging = {
   createProxyController: () => {
     // listen to events from background
     if (chrome?.runtime) {
-      chrome.runtime.onMessage.addListener(async (response) => {
+      // Page side (never the worker): addWorkerMessageListener is a plain onMessage listener there.
+      addWorkerMessageListener(async (response) => {
         // Bring SDK messages (`from: 'bringweb3'`) are handled by the Bring
         // SDK's own listeners, not by our dApp proxy — skip them cleanly so
         // they don't trigger a whitelist round-trip or log noise.

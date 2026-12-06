@@ -10,6 +10,8 @@ import { WalletBg } from './walletBg';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import { Blockchain, type Wallet } from '@/models/types';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
+import { getPaymentKeyExternal } from '@/chrome/serialization';
+import type { Ed25519PublicKeyHex, Ed25519SignatureHex } from '@cardano-sdk/crypto';
 
 vi.stubGlobal('chrome', {
   alarms: {
@@ -72,6 +74,46 @@ describe('submitted transaction visibility', () => {
     await bg.setAccountTransactions([{ ...stored, pending: false, block_height: 100, tx_timestamp: stored.tx_timestamp + 20 }]);
     await vi.waitFor(() => expect(walletStore.transactions[0].pending).toBe(false));
     expect(walletStore.transactions).toHaveLength(1);
+  });
+
+  const scriptAddress = (hash: string) => Cardano.BaseAddress.fromCredentials(
+    Cardano.NetworkId.Testnet,
+    { type: Cardano.CredentialType.ScriptHash, hash: hash.repeat(56) as Cardano.Credential['hash'] },
+    { type: Cardano.CredentialType.ScriptHash, hash: hash.repeat(56) as Cardano.Credential['hash'] },
+  ).toAddress().toBech32();
+  // A signature the node would refuse is fine here: only the witness's KEY decides the row.
+  const witness = (key: string) => ({ signatures: new Map([[key as Ed25519PublicKeyHex, '00'.repeat(64) as Ed25519SignatureHex]]) });
+
+  it.each([
+    ['witnessed by one of its payment keys, paying someone else', true],
+    ['not the wallet’s own (a vault proposal: another key, the vault’s script)', false],
+  ])('a submitted transaction %s gets a pending row: %s', async (_case, own) => {
+    WalletStore.clearForWalletSwitch();
+    const bg = new WalletBg({ id: ++sequence, name: 'pending-test', chain: Blockchain.CARDANO, network: 'Preprod', publicKey: XPUB } as Wallet);
+    wallets.push(bg);
+    await bg.loadTransactions();
+    const signer = own ? getPaymentKeyExternal(XPUB, 0).hex() : 'c'.repeat(64);
+    const tx = Serialization.Transaction.fromCore({
+      id: Cardano.TransactionId('0'.repeat(64)),
+      body: {
+        inputs: [{ txId: Cardano.TransactionId('2'.repeat(64)), index: 0 }],
+        outputs: [{ address: scriptAddress(own ? 'd' : 'e') as Cardano.PaymentAddress, value: { coins: 5_000_000n } }],
+        fee: 200_000n,
+      },
+      witness: witness(signer), isValid: true,
+    });
+    const hash = tx.body().hash();
+    vi.spyOn(bg.api, 'submitTx').mockResolvedValue(hash);
+    const setTxs = vi.spyOn(bg, 'setAccountTransactions');
+    expect(await bg.submitTx(tx.toCbor(), [])).toBe(hash);
+    if (own) {
+      await vi.waitFor(async () => expect(await (await bg.getDb()).table('transactions').get(hash)).toMatchObject({ pending: true }));
+    } else {
+      // recordSubmittedTx returns before any write; give a stray one the chance to land.
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(setTxs).not.toHaveBeenCalled();
+      expect(await (await bg.getDb()).table('transactions').get(hash)).toBeUndefined();
+    }
   });
 });
 

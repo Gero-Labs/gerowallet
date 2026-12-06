@@ -15,6 +15,7 @@ import type { IUnifiedUtxo, IBalance } from '@/chains/common/interfaces';
 import type { SolanaTransaction } from '@/chains/solana/solanaWireSync';
 import type { SolanaNft } from '@/chains/solana/solanaNfts';
 import { listedLovelace, reviveOwnListings, type OwnListing } from '@/chrome/nftMarket/ownListings';
+import { VAULT_REMINDER_ALARM } from '@/services/vaultProposals/proposalReminders';
 
 interface WhitelistedEntry {
   domain: string;
@@ -66,11 +67,16 @@ export function matchesDappWhitelistEntry(origin: string, entryDomain: string): 
 }
 
 /**
+ * Alarms a logout or a wallet switch keeps. The vault reminders (GV-30) belong to the device, not
+ * to the open wallet: cleared here, they would not come back until the worker restarts.
+ */
+export const SYSTEM_ALARMS: readonly string[] = ['auto-lock-check', 'clearProcessedDomains', VAULT_REMINDER_ALARM];
+
+/**
  * Clear only wallet-specific Chrome alarms
  * Preserves system alarms like 'auto-lock-check' and 'clearProcessedDomains'
  */
 function clearWalletSpecificAlarms() {
-  const SYSTEM_ALARMS = ['auto-lock-check', 'clearProcessedDomains'];
 
   chrome.alarms.getAll((alarms) => {
     alarms.forEach((alarm) => {
@@ -700,11 +706,12 @@ export default {
     broadcastFromBackground({ contacts });
   },
 
-  setBackup(value: boolean) {
+  /** Resolves once the `backup` row is written, so a reader of the wallet DB (the worker) sees it. */
+  async setBackup(value: boolean): Promise<void> {
     if (walletStore.config && walletStore.loggedWallet) {
       walletStore.config.backup = value;
       broadcastFromBackground({ config: walletStore.config });
-      setWalletConfiguration(walletStore.loggedWallet.id, 'backup', value);
+      await setWalletConfiguration(walletStore.loggedWallet.id, 'backup', value);
     }
   },
 

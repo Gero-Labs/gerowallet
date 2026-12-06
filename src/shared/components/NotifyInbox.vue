@@ -12,7 +12,7 @@
 
     <div class="notify-inbox__list">
       <!-- Needs you: critical service notices from Gero, sticky security items, the SPO key warning and items stuck on a closed marketplace -->
-      <template v-if="needsYou.length || kesVisible || legacyVisible || criticalNotices.length">
+      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || vaultBackups.length > 0 || criticalNotices.length">
         <div class="t-label notify-inbox__section">{{ $t('notify.inbox.needsYou') }}</div>
         <!-- First: a network or service issue affects everything below it. -->
         <button v-for="a in criticalNotices" :key="a.document.id" type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': !isUnread(a) }" @click="openAnnouncement(a)">
@@ -35,7 +35,8 @@
           </span>
           <span class="notify-inbox__meta"><span class="notify-inbox__dot notify-inbox__dot--warn" aria-hidden="true"></span></span>
         </button>
-        <button v-for="item in needsYou" :key="item.e" type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': item.readAt !== null }" @click="open(item)">
+        <template v-for="item in needsYou" :key="item.e">
+        <button type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': item.readAt !== null }" @click="open(item)">
           <span class="notify-inbox__tile">
             <NotifyAssetIcons v-if="item.assets && item.assets.length" :assets="item.assets" :wallet-id="item.walletId" />
             <v-icon v-else size="15" color="var(--g-text-1)">{{ iconFor(item) }}</v-icon>
@@ -49,12 +50,43 @@
             <span v-if="item.readAt === null" class="notify-inbox__dot" aria-hidden="true"></span>
           </span>
         </button>
+        <!-- A vault invitation: Review opens its sheet, Decline answers without opening it. -->
+        <div v-if="vaultInviteRef(item)" class="notify-inbox__vault-actions">
+          <button type="button" class="notify-inbox__link" data-test="inbox-vault-review" @click="open(item)">{{ $t('gerovault.invite.overview.review') }}</button>
+          <button type="button" class="notify-inbox__link" data-test="inbox-vault-decline" @click="declineVaultInvite(item)">{{ $t('gerovault.invite.review.decline') }}</button>
+        </div>
+        <!-- A vault request that waits for this owner (GV-30): every action opens the request's own
+             approval sheet, Reject with its reasons on top; nothing is signed or refused from here. -->
+        <div v-else-if="vaultNeed(item)" class="notify-inbox__vault-actions">
+          <button type="button" class="notify-inbox__link" :data-test="`inbox-vault-${vaultNeed(item)}`" @click="open(item)">{{ vaultNeed(item) === 'submit' ? $t('common.submit') : $t('common.sign') }}</button>
+          <button v-if="vaultNeed(item) === 'sign'" type="button" class="notify-inbox__link" data-test="inbox-vault-reject" @click="open(item, 'reject')">{{ $t('gerovault.proposals.reject.action') }}</button>
+        </div>
+        </template>
         <!-- Last: a standing to-do of the wallet, not an event, so it never outranks a security row. -->
         <button v-if="legacyVisible" type="button" class="notify-inbox__row" @click="$emit('legacy')">
           <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-image-multiple-outline</v-icon></span>
           <span class="notify-inbox__text">
             <span class="notify-inbox__row-title">{{ tc('legacyListings.inboxTitle', legacyCount, { count: legacyCount }) }}</span>
             <span class="notify-inbox__row-body">{{ tc('legacyListings.inboxBody', legacyCount) }}</span>
+          </span>
+          <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
+        </button>
+        <!-- Funds that arrived at a closed-out vault (GV-91): a standing to-do too. -->
+        <button v-if="vaultDepositCount > 0" type="button" class="notify-inbox__row" data-test="inbox-vault-deposit" @click="$emit('vaultDeposit')">
+          <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-shield-alert-outline</v-icon></span>
+          <span class="notify-inbox__text">
+            <span class="notify-inbox__row-title">{{ $t('gerovault.closed.inboxTitle', { count: vaultDepositCount }) }}</span>
+            <span class="notify-inbox__row-body">{{ $t('gerovault.closed.inboxBody') }}</span>
+          </span>
+          <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
+        </button>
+        <!-- A vault's dated backup path, 90 days away or less, or open (GV-70): worked out on this
+             device, so it shows with push turned off. -->
+        <button v-for="b in vaultBackups" :key="b.vaultId" type="button" class="notify-inbox__row" data-test="inbox-vault-backup" @click="$emit('vaultBackup', b.vaultId)">
+          <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-calendar-clock</v-icon></span>
+          <span class="notify-inbox__text">
+            <span class="notify-inbox__row-title">{{ b.passed ? $t('gerovault.backup.inboxPassed', { name: backupName(b) }) : $t('gerovault.backup.inboxSoon', { name: backupName(b), n: b.daysLeft }) }}</span>
+            <span class="notify-inbox__row-body">{{ $t(b.passed ? 'gerovault.backup.inboxPassedBody' : 'gerovault.backup.inboxSoonBody', { date: new Date(b.opensAtMs).toLocaleString() }) }}</span>
           </span>
           <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
         </button>
@@ -96,7 +128,7 @@
         </button>
       </template>
 
-      <div v-if="!items.length && !kesVisible && !legacyVisible && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
+      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && !vaultBackups.length && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
         <v-icon size="small" color="var(--g-text-3)" class="mr-1">mdi-bell-check-outline</v-icon>
         {{ $t('navigation.nothingNew') }}
       </div>
@@ -132,14 +164,19 @@ import { requestSettingsTabOnLoad, writeNotifyKey } from '@/services/notify/noti
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { walletStore } from '@/stores/walletStore';
 import { routeFor } from '@/services/notify/notifyRender';
+import { VAULT_INVITE_REF } from '@/services/notify/notifyPayload';
+import { displayLabel } from '@/shared/gerovault';
 import NotifyAssetIcons from '@/shared/components/NotifyAssetIcons.vue';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 
 // `surface`: the dashboard hosts this in the bell menu and routes on its own router; Mini Gero
 // hosts it in a bottom sheet, routes on the side panel's router where a route exists, and
 // opens the full dashboard for everything that has no side-panel equivalent.
-const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0 });
-const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'settings'): void; (e: 'close'): void }>();
+/** A vault's dated backup path near or open (GV-70), as the host worked it out. */
+export interface InboxVaultBackup { readonly vaultId: string; readonly name?: string; readonly daysLeft: number; readonly opensAtMs: number; readonly passed: boolean }
+const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; vaultBackups?: readonly InboxVaultBackup[]; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0, vaultBackups: () => [] });
+const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'vaultBackup', vaultId: string): void; (e: 'settings'): void; (e: 'close'): void }>();
+const backupName = (b: InboxVaultBackup) => (b.name ? displayLabel(b.name) : t('gerovault.vault.title'));
 const { t, tc } = useTranslation();
 const router = getCurrentInstance()?.proxy?.$router;
 const inSheet = computed(() => props.surface === 'sidepanel');
@@ -163,8 +200,36 @@ const pushOn = computed(() => !!notifySettingsStore.device()?.browserEnabled);
 const ICONS: Record<string, string> = {
   funds: 'mdi-arrow-down-circle-outline', staking: 'mdi-chart-timeline-variant', swap: 'mdi-swap-horizontal',
   remoteSigning: 'mdi-cellphone-link', adam: 'mdi-robot-outline', governance: 'mdi-vote-outline', system: 'mdi-bell-outline',
+  vault_invite: 'mdi-shield-account-outline', vault_proposal: 'mdi-file-sign',
 };
+
+/** The opened invitation a vault push led to (`x.ref`, set by the worker after it opened it). */
+function vaultInviteRef(item: NotifyInboxItem): string | null {
+  const ref = item.t === 'vault_invite' && item.d === 'vault' ? item.x?.['ref'] : undefined;
+  return typeof ref === 'string' && VAULT_INVITE_REF.test(ref) ? ref : null;
+}
+
+/** Decline from the bell: the worker sends a DECLINE, which says nothing about the wallet. */
+async function declineVaultInvite(item: NotifyInboxItem): Promise<void> {
+  const ref = vaultInviteRef(item);
+  if (!ref) return;
+  const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
+  try {
+    await inviteClient.decline(ref);
+    void notifyInboxStore.markRead(item.e);
+  } catch {
+    // Already answered or gone: its review says which.
+    open(item);
+  }
+}
 function iconFor(item: NotifyInboxItem): string { return ICONS[item.c] ?? 'mdi-bell-outline'; }
+
+/** What a vault request row asks of this owner (`x.need`, the worker's own reading), or null. */
+function vaultNeed(item: NotifyInboxItem): 'sign' | 'submit' | null {
+  if (item.d !== 'vault' || typeof item.x?.['proposalId'] !== 'string') return null;
+  const need = item.x['need'];
+  return need === 'sign' || need === 'submit' ? need : null;
+}
 
 /** 2m · 3h · 1d, then a short date, as on the artboard. */
 function when(ts: number): string {
@@ -196,8 +261,11 @@ function openAnnouncement(a: StoredAnnouncement) {
 }
 function clearAll() { void notifyInboxStore.clear(); }
 
-/** Same routing as a notification click (B4): another wallet asks before switching. */
-function open(item: NotifyInboxItem) {
+/**
+ * Same routing as a notification click (B4): another wallet asks before switching. `decide` opens a
+ * vault request's sheet with its rejection reasons on top (`?decide=reject`, read by ProposalDialog).
+ */
+function open(item: NotifyInboxItem, decide?: 'reject') {
   void notifyInboxStore.markRead(item.e);
   emit('close');
   const loggedId = (walletStore.loggedWallet as { id?: number } | null)?.id ?? null;
@@ -207,10 +275,12 @@ function open(item: NotifyInboxItem) {
     if (inSheet.value) void openFullDashboard();
     return;
   }
-  const route = routeFor(item.d, item.x as Parameters<typeof routeFor>[1], true);
+  const routed = routeFor(item.d, item.x as Parameters<typeof routeFor>[1], true);
+  const route = decide && vaultNeed(item) === 'sign' && routed.dashboard.includes('/proposal/') ? { ...routed, dashboard: `${routed.dashboard}?decide=${decide}` } : routed;
   if (route.settingsTab) void requestSettingsTabOnLoad({ tab: route.settingsTab });
   if (inSheet.value) {
-    if (route.settingsTab || route.sidepanel === null) { void openFullDashboard(`#${route.dashboard}`); return; }
+    // A vault request's actions are hand-offs to its sheet: an open dashboard tab goes there too.
+    if (route.settingsTab || route.sidepanel === null) { void openFullDashboard(`#${route.dashboard}`, vaultNeed(item) !== null); return; }
     if (router && router.currentRoute.value.fullPath !== route.sidepanel) router.push(route.sidepanel).catch(() => undefined);
     return;
   }
@@ -315,6 +385,13 @@ watch(() => props.open, (isOpen) => {
 .notify-inbox__row-body { font-size: 12px; color: var(--g-text-3); }
 /* An announcement's summary: the row never grows past its title and two lines. */
 .notify-inbox__row-body--clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.notify-inbox__vault-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--g-s-3);
+  padding: 0 14px var(--g-s-2);
+  border-bottom: 1px solid var(--g-hairline-1);
+}
 .notify-inbox__meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
 .notify-inbox__time { font-size: 11px; color: var(--g-text-3); line-height: 1.2; word-break: normal; }
 .notify-inbox__dot {
