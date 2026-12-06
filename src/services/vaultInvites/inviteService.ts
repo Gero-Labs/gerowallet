@@ -101,11 +101,14 @@ import type { VaultIndexChooser, VaultKeyAuth, VaultKeyMaterial } from './invite
 import type { BlockedInviter, InviteRecords, ReceivedState, SetupSlot, StoredInvite, StoredKeyless, StoredLink, StoredReceived, StoredRelay, StoredSetup } from './inviteRecords';
 import { resolveCosignerEntry, type ResolveProblem, type ResolvedCosigner } from './resolveCosigner';
 import { successorOf, type SuccessorMatch } from './successorMatch';
+import { newVaultKeyOpenInWorker } from './vaultHardwareFlags';
 
 // -------------------------------------------------------------------------------------------------
 // Errors and views
 
 export type InviteErrorCode =
+  /** A hardware wallet's device type is not open to new vault keys yet (its flag, `vaultHardware.ts`). */
+  | 'DEVICE_NOT_OPEN'
   | 'NOT_FOUND'
   | 'INVALID_INPUT'
   | 'INVALID_NAME'
@@ -362,6 +365,12 @@ export interface InviteServiceDeps {
    * operation joins the queue, so a slow first scan holds up no other invitation.
    */
   registeredKeyHashes(network: VaultNetwork): Promise<ReadonlySet<string>>;
+  /**
+   * Whether a wallet of this type may put a NEW key into a vault now: a hardware wallet only while
+   * its device flag is on (`vaultHardware.ts`). Asked by Create, Join and Link this device only.
+   * Absent: the private-store flag mirror (`vaultHardwareFlags.ts`).
+   */
+  newVaultKeyOpen?(walletType: string | undefined): Promise<boolean>;
   /**
    * The indexes the wallet's CIP-1854 keys hold in stored vaults, removed ones included: all are
    * taken. The background answers for every record of the same recovery phrase (GV-15,
@@ -639,6 +648,15 @@ export function createInviteService(deps: InviteServiceDeps) {
     if (!wallet) return fail('NOT_FOUND');
     if (!canHoldVaultKeys(wallet)) return fail('NOT_SUPPORTED');
     return wallet;
+  }
+
+  /**
+   * A NEW key into a vault (Create, Join, Link this device): a hardware wallet only while its device
+   * flag is on. Signing and recovery never come here, so a flag switched off strands no vault.
+   */
+  async function assertNewVaultKeyOpen(wallet: Pick<Wallet, 'type'>): Promise<void> {
+    const open = await (deps.newVaultKeyOpen ?? newVaultKeyOpenInWorker)(wallet.type);
+    if (!open) fail('DEVICE_NOT_OPEN');
   }
 
   async function openKey(walletId: number, auth: VaultKeyAuth, index: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
@@ -926,6 +944,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     })();
     return serial(async () => {
       const wallet = await walletOf(input.walletId);
+      await assertNewVaultKeyOpen(wallet);
       const network = walletNetwork(wallet) ?? fail('WRONG_NETWORK');
       const { owners, threshold } = validTerms(input.owners, input.threshold);
       const name = labelOf(input.name, 'INVALID_NAME');
@@ -974,6 +993,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     const loaded = await loadSetup(input.setupId);
     // A saved vault whose bindings are not exchanged yet still takes the key: this device's own binding needs it.
     const s = loaded.state === 'completed' && relayPending(loaded) ? loaded : openSetup(loaded);
+    await assertNewVaultKeyOpen(await walletOf(s.walletId));
     const material = await openKey(s.walletId, input.auth ?? {}, s.ownIndex);
     if (material.payment !== s.ownPayment || material.stake !== s.ownStake) {
       material.wipe();
@@ -1850,6 +1870,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       // A viewer's or proposer's invitation is answered without a vault key (`joinKeyless`).
       if (r.summary.role) return fail('WRONG_ROLE');
       const wallet = await walletOf(input.walletId);
+      await assertNewVaultKeyOpen(wallet);
       if (walletNetwork(wallet) !== vaultNetworkOf(r.network)) return fail('WRONG_NETWORK');
       const credential = deps.wallets.stakeCredential(wallet) ?? fail('NOT_SUPPORTED');
       if (r.source === 'mailbox' && credential !== r.addressedTo) return fail('NOT_ADDRESSED');
@@ -2960,6 +2981,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         if (r !== r0) await records.putReceived(r);
         return receivedView(await advanceJoin(r));
       }
+      // A joining owner's device binding goes into the vault: its device flag must be on.
+      await assertNewVaultKeyOpen(await walletOf(j.walletId));
       const material = await openKey(j.walletId, input.auth ?? {}, j.ownIndex);
       try {
         if (material.payment !== j.payment || material.stake !== j.stake) return fail('NOT_SUPPORTED');

@@ -91,6 +91,9 @@
           {{ $t('gerovault.invite.review.switchWallet', { names: invite.wallets.map(w => w.name).join(', ') }) }}
         </GNote>
         <!-- Known before anything is asked: this wallet, or another one on this device, already holds a place in this vault. -->
+        <GNote v-else-if="deviceClosed && !answering.joined" icon="mdi-lock-outline" role="status" data-test="invite-device-closed">
+          {{ $t('gerovault.create.unavailable.device') }}
+        </GNote>
         <GNote v-else-if="answering.joined" tone="error" icon="mdi-alert-circle-outline" role="status" data-test="invite-already-joined">
           {{ $t(inviteProblemKey(answering.joined === 'device' ? 'DEVICE_ALREADY_JOINED' : 'ALREADY_JOINED')) }}
         </GNote>
@@ -184,6 +187,11 @@ const props = defineProps<{
   /** The logged wallet: the one that answers when the invitation names it or came by link. */
   loggedWalletId: number | null;
   keySource: KeySource | null;
+  /**
+   * A hardware wallet whose device type is not open to new vault keys yet (its flag is off): it
+   * cannot accept. Everything after an accept (storing the vault, verifying) stays open.
+   */
+  deviceClosed?: boolean;
   client: Pick<InviteClient, 'accept' | 'decline' | 'block' | 'getInvite' | 'holds'> & Partial<Pick<InviteClient, 'unblock'>>;
   /** The credential of the accept from what was typed (`passKeyAuth` for a PassKey wallet). */
   auth: (password: string) => Promise<InviteAuth>;
@@ -214,7 +222,7 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 const backupOpen = ref(false);
 
-const canJoin = computed(() => !busy.value && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
+const canJoin = computed(() => !busy.value && !props.deviceClosed && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
 
 /** The header chip: time left while open, else the invitation's state. */
 const stateChip = computed(() => {

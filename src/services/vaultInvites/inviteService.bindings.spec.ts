@@ -104,6 +104,7 @@ function device(walletId: number, more: readonly number[] = [], wrap: (m: VaultK
   const build = (): InviteService => createInviteService({
     api: createInviteApi(sync.transport(name, async () => (await records.deviceKey())?.publicKey ?? null)),
     records,
+    newVaultKeyOpen: async type => deviceGate.open(type),
     keys: {
       open: async (id, auth, index) => {
         if (auth.password !== 'right') throw new OwnAccountKeyError('wrong-password');
@@ -131,7 +132,12 @@ function device(walletId: number, more: readonly number[] = [], wrap: (m: VaultK
 
 const RIGHT = { password: 'right' };
 
+/** The vault hardware flag gate the services ask (vaultHardware.ts); open unless a test closes it. */
+const deviceGate = { asked: [] as (string | undefined)[], closed: false, open(type: string | undefined): boolean { this.asked.push(type); return !this.closed; } };
+
 beforeEach(() => {
+  deviceGate.asked = [];
+  deviceGate.closed = false;
   clock += 60_000;
   sync = new FakeSync(() => clock);
 });
@@ -210,6 +216,31 @@ describe('the vault device key (D1)', () => {
     // No page view carries the secret.
     expect(JSON.stringify(after)).not.toContain(key.secret);
     expect(JSON.stringify((await dana.service.refreshInvites()).invites)).not.toContain(key.secret);
+  });
+});
+
+describe('a closed vault hardware flag (isVaults<Device>Enabled)', () => {
+  const codeOf = async (work: Promise<unknown>) => work.then(() => 'none', (e: unknown) => (e as { code?: string }).code);
+
+  it('refuses a new vault key at Create, Join and Link this device, asking with the wallet\'s type', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    expect(deviceGate.asked).toEqual(['Normal']);
+    await dana.service.status();
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const { invites } = await dana.service.refreshInvites();
+
+    deviceGate.closed = true;
+    expect(await codeOf(adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Another', owners: 2, threshold: 2 }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(0);
+
+    // Open again, the same invitation goes through: nothing was used up.
+    deviceGate.closed = false;
+    await dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT });
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(1);
   });
 });
 
@@ -449,6 +480,10 @@ describe('three owners: bindings, each cosigner\'s approval, final', () => {
     // Each cosigner sees it needs one approval; a wrong password changes nothing.
     const [danaInvite] = (await dana.service.refreshInvites()).invites;
     expect(danaInvite.join?.link).toBe('needsApproval');
+    // A joining owner's device binding is a new key going in: held back while the device flag is off.
+    deviceGate.closed = true;
+    await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_NOT_OPEN' });
+    deviceGate.closed = false;
     await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: { password: 'wrong' } })).rejects.toMatchObject({ code: 'WRONG_PASSWORD' });
     expect((await dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).join?.link).toBe('sent');
     const half = await adam.service.refreshSetup({ setupId: setup.setupId });

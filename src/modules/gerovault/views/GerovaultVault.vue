@@ -119,9 +119,13 @@
           <strong>{{ $t(fundingNote.title) }}</strong>
           {{ $t(fundingNote.text, fundingNote.params) }}
         </GNote>
-        <GButton v-if="fundingNote.action === 'link'" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
+        <GButton v-if="fundingNote.action === 'link' && linkAllowed.ok" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
           {{ $t('gerovault.invite.link.action') }}
         </GButton>
+        <!-- A hardware wallet whose device type is not open to new vault keys yet (its flag is off). -->
+        <p v-else-if="fundingNote.action === 'link' && linkDeviceClosed" class="t-body-sm" data-test="vault-funding-link-closed">
+          {{ $t('gerovault.invite.link.deviceClosed') }}
+        </p>
         <GButton
           v-else-if="fundingNote.action === 'owners'"
           compact
@@ -243,7 +247,7 @@ import {
 } from '@/modules/gerovault/gerovaultRoutes';
 import { walletStore } from '@/stores/walletStore';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
-import { vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
+import { linkEligibility, vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 import { InviteClientError, inviteClient, ledgerAuth, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
@@ -396,12 +400,16 @@ const fundingNote = computed(() => {
 
 // "Link this device" (the vault key closed before this device's binding was made) ----------------
 const linkOpen = ref(false);
+// The wallet's vault keys: what the Ledger script check needs, whatever the device flags say.
 const eligibility = computed(() => vaultKeyEligibility(walletStore.loggedWallet));
 const linkKeySource = computed(() => (eligibility.value.ok ? eligibility.value.keySource : null));
+// Link this device puts a binding into the vault: a hardware wallet needs its device flag on too.
+const linkAllowed = computed(() => linkEligibility(walletStore.loggedWallet));
+const linkDeviceClosed = computed(() => { const e = linkAllowed.value; return 'reason' in e && e.reason === 'DEVICE_NOT_OPEN'; });
 
 /** Opens the vault key in the background for the one attestation; throws an `InviteClientError`. */
 async function linkThisDevice(password: string): Promise<void> {
-  const e = eligibility.value;
+  const e = linkAllowed.value;
   const logged = walletStore.loggedWallet;
   if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
   const auth = e.keySource === 'passkey' ? await passKeyAuth(logged)
