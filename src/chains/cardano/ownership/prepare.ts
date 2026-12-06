@@ -10,7 +10,7 @@ interface PreparationOptions {
 }
 
 // This worker has no proof or wallet inputs. Termination also stops any
-// outstanding network reads, digest work and wait for the download lock.
+// outstanding network reads and digest work.
 export function prepareOwnershipAssets({ signal, onProgress, allowDownload = false }: PreparationOptions = {}): Promise<void> {
   return new Promise((resolve, reject) => {
     let worker: Worker | undefined;
@@ -45,6 +45,7 @@ export function prepareOwnershipAssets({ signal, onProgress, allowDownload = fal
       worker.onmessage = ({ data }) => {
         if (data?.type === 'ready') return finish();
         if (data?.type === 'unsupported') return unsupported();
+        if (data?.type === 'busy') return finish(new DOMException('Another window is preparing proof data.', 'BusyError'));
         if (data?.type === 'missing') return finish(new DOMException('Saved proof data is incomplete.', 'DataError'));
         if (data?.type === 'quota') return finish(new DOMException('Insufficient cache storage.', 'QuotaExceededError'));
         if (data?.type !== 'progress' || !Number.isSafeInteger(data.completed) ||

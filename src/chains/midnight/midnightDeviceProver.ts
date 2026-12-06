@@ -489,7 +489,8 @@ export function withIdleProverDocument(
   signal: AbortSignal,
   job: (port: chrome.runtime.Port, id: number) => Promise<void>,
 ): Promise<void> {
-  if (running || !chrome.offscreen?.createDocument) return Promise.reject(new Error('unavailable'));
+  if (running) return Promise.reject(new Error('busy'));
+  if (!chrome.offscreen?.createDocument) return Promise.reject(new Error('unavailable'));
   return enqueue('wallet', async () => {
     beginRun();
     try {

@@ -1,4 +1,5 @@
 import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
+import { OWNERSHIP_TIMEOUT_MS } from './protocol';
 import { localChallenge } from './challenge';
 
 export type NativeStatus = { paired: boolean; available: boolean; cuda: boolean; device?: string };
@@ -18,23 +19,30 @@ function decode(value: string, size?: number) {
 function exchange(port: chrome.runtime.Port, signal: AbortSignal, message: object, timeout: number) {
   return new Promise<Packet>((resolve, reject) => {
     if (signal.aborted) return reject(failed());
-    const finish = (packet?: Packet) => {
+    const finish = (packet?: Packet, error = unavailable()) => {
       clearTimeout(timer);
       port.onMessage.removeListener(received);
       port.onDisconnect.removeListener(disconnected);
       signal.removeEventListener('abort', abort);
       if (packet) resolve(packet);
-      else reject(unavailable());
+      else reject(error);
     };
     const abort = () => finish();
     const disconnected = () => { void chrome.runtime.lastError; finish(); };
     const received = (value: Packet) => finish(value);
-    const timer = setTimeout(abort, timeout);
+    const timer = setTimeout(() => finish(undefined, new Error('timeout')), timeout);
     signal.addEventListener('abort', abort, { once: true });
     port.onMessage.addListener(received);
     port.onDisconnect.addListener(disconnected);
     try { port.postMessage(message); } catch { finish(); }
   });
+}
+
+async function requirePermission() {
+  try {
+    if (await chrome.permissions.contains({ permissions: ['nativeMessaging'] })) return;
+  } catch { /* Optional permission or API unavailable. */ }
+  throw unavailable();
 }
 
 // Authenticate the native host before sending any wallet data. Fresh ephemeral
@@ -43,9 +51,13 @@ async function connect(key: CryptoKey, method: Method, signal: AbortSignal) {
   const ec = { name: 'ECDH', namedCurve: 'P-256' };
   const pair = await crypto.subtle.generateKey(ec, false, ['deriveBits']);
   const client = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
-  const port = chrome.runtime.connectNative(HOST);
+  let connection: chrome.runtime.Port | undefined;
   try {
-    const ready = await exchange(port, signal, { type: 'hello', v: 1, method, nonce: hex(client) }, 20_000);
+    await requirePermission();
+    if (signal.aborted) throw unavailable();
+    const port = chrome.runtime.connectNative(HOST);
+    connection = port;
+    const ready = await exchange(port, signal, { type: 'hello', v: 1, method, nonce: hex(client) }, method === 'status' ? 20_000 : 120_000);
     if (ready.type !== 'ready') throw unavailable();
     const server = decode(ready.nonce!, 65);
     const pub = await crypto.subtle.importKey('raw', server, ec, false, []);
@@ -73,15 +85,17 @@ async function connect(key: CryptoKey, method: Method, signal: AbortSignal) {
     return { info, close: () => port.disconnect(), async prove(body: Uint8Array<ArrayBuffer>) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, keys[1], body).finally(() => body.fill(0));
-      const result = await exchange(port, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, 15 * 60_000);
+      await requirePermission();
+      const result = await exchange(port, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, OWNERSHIP_TIMEOUT_MS);
       if (result.type !== 'result') throw failed();
       const answer = await open(result, 2);
       if (answer.method !== method || (method === 'cuda' && !(Number.isSafeInteger(answer.gpuCalls) && answer.gpuCalls > 0))) throw failed();
       decode(answer.proof, 292);
       return answer.proof as string;
     } };
-  } catch {
-    port.disconnect();
+  } catch (error) {
+    connection?.disconnect();
+    if (error instanceof Error && error.message === 'timeout') throw error;
     throw unavailable();
   }
 }
@@ -129,7 +143,10 @@ export async function nativeProof(method: 'cpu' | 'cuda', input: {
     body.set(decode(challenge, 58), 32);
     body.set(input.root, 90);
     input.root.fill(0);
-    const proof = await session.prove(body).catch(() => { throw failed(); });
+    const proof = await session.prove(body).catch((error) => {
+      if (error instanceof Error && (error.message === 'nativeUnavailable' || error.message === 'timeout')) throw error;
+      throw failed();
+    });
     return { challenge, proof };
   } finally {
     body.fill(0);

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,7 +6,7 @@ import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artif
 
 let directory;
 const key = Buffer.from('synthetic-public-manifest-key').toString('base64');
-const options = { expectedVersion: '3.0.0', expectedId: extensionIdForKey(key) };
+const options = { expectedVersion: '3.0.0', expectedId: extensionIdForKey(key), env: {} };
 const write = (name, contents) => { mkdirSync(dirname(join(directory, name)), { recursive: true }); writeFileSync(join(directory, name), contents); };
 const updateManifest = change => {
   const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
@@ -39,6 +39,98 @@ describe('release artifact gate', () => {
     expect(report.identityVerified).toBe(true);
     expect(report.checksums['assets/app.js']).toMatch(/^[a-f0-9]{64}$/);
     expect(report.wasmFiles).toEqual(['assets/crypto.wasm']);
+  });
+
+  describe('ownership build opt-ins', () => {
+    const browser = { VITE_OWNERSHIP_ENABLED: 'true' };
+    const native = { ...browser, VITE_OWNERSHIP_NATIVE: 'true' };
+    const parallel = { ...browser, VITE_OWNERSHIP_PARALLEL: '1' };
+    const isolation = {
+      cross_origin_embedder_policy: { value: 'require-corp' },
+      cross_origin_opener_policy: { value: 'same-origin' },
+    };
+    const browserFiles = [
+      'guard.js', 'prover-worker.js', 'wasm_exec.js', 'msm-worker.js', 'msmworker.wasm', 'proof-destination.wasm',
+    ].map(name => 'runtime/' + name).concat([
+      'manifest.json', 'manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
+      'reclaim-deployment.json', 'ownership.pk.idx.json', 'ownership.vk',
+    ].map(name => 'assets/' + name));
+    const nativeFiles = ['runtime/native-verify.wasm', 'runtime/nativeVerifyWorker.js'];
+    const packageFiles = files => files.forEach(file => write('ownership/' + file, 'fixture'));
+    const inspect = env => inspectReleaseArtifact(directory, { ...options, env }).problems;
+
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('reads release flags from the environment when no explicit env is passed', () => {
+      vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'true');
+      const report = inspectReleaseArtifact(directory, { expectedVersion: options.expectedVersion });
+      expect(report.problems).toContainEqual(expect.stringContaining('ownership/runtime/guard.js'));
+    });
+
+    it.each([{}, { VITE_OWNERSHIP_ENABLED: '1' }, { VITE_OWNERSHIP_NATIVE: 'true', VITE_OWNERSHIP_PARALLEL: '1' }])(
+      'keeps ownership off without the exact master opt-in %j', env => {
+        updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+        expect(inspect(env)).toEqual([]);
+        write('ownership/stale.json', '{}');
+        expect(inspect(env)).toContainEqual(expect.stringContaining('VITE_OWNERSHIP_ENABLED=true'));
+      },
+    );
+
+    it('accepts a browser-only release, including unrelated optional Midnight access', () => {
+      packageFiles(browserFiles);
+      expect(inspect(browser)).toEqual([]);
+      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+      expect(inspect({ ...browser, VITE_OWNERSHIP_NATIVE: '1', VITE_OWNERSHIP_PARALLEL: 'true' })).toEqual([]);
+    });
+
+    it.each(browserFiles)('rejects a browser build missing %s', missing => {
+      packageFiles(browserFiles.filter(name => name !== missing));
+      expect(inspect(browser)).toEqual([expect.stringContaining('ownership/' + missing)]);
+    });
+
+    it.each(nativeFiles)('requires both opt-ins for %s, even if misplaced', file => {
+      write('assets/' + file, 'fixture');
+      expect(inspect({ VITE_OWNERSHIP_NATIVE: 'true' })).toContainEqual(expect.stringContaining('VITE_OWNERSHIP_NATIVE=true'));
+      packageFiles(browserFiles);
+      packageFiles([file]);
+      expect(inspect(browser)).toContainEqual(expect.stringContaining('ownership/' + file));
+    });
+
+    it.each(nativeFiles)('requires a nonempty native verifier asset %s', missing => {
+      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+      packageFiles([...browserFiles, ...nativeFiles.filter(name => name !== missing)]);
+      expect(inspect(native)).toEqual([expect.stringContaining(missing)]);
+      write('ownership/' + missing, '');
+      expect(inspect(native)).toEqual([expect.stringContaining(missing)]);
+    });
+
+    it('requires optional native messaging for a native build and never permits mandatory access', () => {
+      packageFiles([...browserFiles, ...nativeFiles]);
+      expect(inspect(native)).toEqual([expect.stringContaining('optional_permissions')]);
+      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+      expect(inspect(native)).toEqual([]);
+      updateManifest(manifest => { manifest.permissions = ['nativeMessaging']; });
+      expect(inspect(native)).toEqual([expect.stringContaining('required permission')]);
+    });
+
+    it.each(Object.keys(isolation))('rejects unexpected, missing or wrong %s', policy => {
+      updateManifest(manifest => { manifest[policy] = isolation[policy]; });
+      expect(inspect({ VITE_OWNERSHIP_PARALLEL: '1' })).toEqual([expect.stringContaining(policy)]);
+      packageFiles(browserFiles);
+      expect(inspect(browser)).toEqual([expect.stringContaining(policy)]);
+      updateManifest(manifest => { Object.assign(manifest, isolation); delete manifest[policy]; });
+      expect(inspect(parallel)).toEqual([expect.stringContaining(policy)]);
+      updateManifest(manifest => { manifest[policy] = { value: 'wrong' }; });
+      expect(inspect(parallel)).toEqual([expect.stringContaining(policy)]);
+    });
+
+    it('accepts the parallel opt-in independently of the native verifier', () => {
+      packageFiles(browserFiles);
+      updateManifest(manifest => Object.assign(manifest, isolation, { optional_permissions: ['nativeMessaging'] }));
+      expect(inspect(parallel)).toEqual([]);
+      packageFiles(nativeFiles);
+      expect(inspect({ ...parallel, ...native })).toEqual([]);
+    });
   });
 
   it.each([

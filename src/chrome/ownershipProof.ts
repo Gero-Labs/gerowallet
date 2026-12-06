@@ -1,3 +1,4 @@
+import { OWNERSHIP_ENABLED, NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import { Bip32PrivateKey, ready } from '@cardano-sdk/crypto';
 import { watch } from 'vue';
 import type { Wallet } from '@/models/types';
@@ -189,10 +190,11 @@ async function proveForAccount(
         },
       });
     } catch (error) {
+      const reason = error instanceof Error ? error.message : error;
+      if (reason === 'busy' || reason === 'timeout' || reason === 'unavailable') throw new Refusal(reason);
       if (request.method === 'cpu' || request.method === 'cuda') {
         throw new Refusal(error instanceof Error && error.message === 'nativeUnavailable' ? 'nativeUnavailable' : 'nativeFailed');
       }
-      if (error === 'unavailable' || (error instanceof Error && error.message === 'unavailable')) throw new Refusal('unavailable');
       throw new Refusal('failed');
     } finally {
       wipe();
@@ -236,6 +238,10 @@ export function createOwnershipProofPort(deps: OwnershipProofDeps) {
       if (!valid || busy) {
         clearRequest(input);
         return send({ type: 'result', ok: false, error: valid ? 'busy' : 'invalid' });
+      }
+      if (!OWNERSHIP_ENABLED || (!NATIVE_OWNERSHIP_ENABLED && (input.method === 'cpu' || input.method === 'cuda'))) {
+        clearRequest(input);
+        return send({ type: 'result', ok: false, error: 'disabled' });
       }
       busy = true;
       void proveForAccount(deps, input, controller, send).catch((error: unknown) => {

@@ -1,0 +1,70 @@
+# Release the Cardano ownership proof beta
+
+The standard wallet build omits the ownership proof controls and runtimes.
+For a browser beta, set `VITE_OWNERSHIP_ENABLED=true` before building. Each
+wallet starts with the feature off. Users can turn it on under **Settings →
+Security** after setup. Wallet creation, recovery phrase backup and restore
+never require a proof or a download.
+
+## Choose a build
+
+Set the same environment variables for the build and the release artifact
+check. Use an explicit shell or CI environment so the manifest, Vite and the
+standalone checker see the same settings. A stored preference cannot enable a
+method excluded at build time.
+
+| Build | Environment | Extra packaged WebAssembly |
+| --- | --- | --- |
+| Standard | Leave all ownership flags unset | None |
+| Browser beta | `VITE_OWNERSHIP_ENABLED=true` | About 34.2 MB |
+| Native development | Browser beta plus `VITE_OWNERSHIP_NATIVE=true` | About 40.5 MB total |
+
+The browser downloads about 1.2 GB of signed public proof data only after the
+user agrees. It checks the files before requesting a password or PassKey.
+The user can remove the data in the wallet. Browser is the initial method
+each time the dialog opens.
+
+Keep native proving disabled in public builds pending an independent security
+review. A paired Windows helper receives the decrypted 96-byte master private
+key for one check. Another process running as the same Windows user could
+replace the registered host and read its pairing key. An attacker can return
+a valid proof while keeping the key. The extension's independent verifier
+checks the proof, but it cannot detect key theft. A browser permission grant
+alone never enables a native method.
+
+Only enable `VITE_OWNERSHIP_PARALLEL=1` in a browser beta after checking
+cross-origin isolation across the entire extension. This option changes page
+and embedding policies for all features.
+
+## Verify a candidate
+
+1. Build with `npm run build`. Run `node scripts/check-release-artifact.mjs
+   extension --expected-version <candidate-version>` with the same flags.
+   Include the expected extension ID when checking the release identity.
+2. Run `node scripts/ownership-creation-smoke.mjs` to check offline onboarding.
+   For a beta, run `node scripts/ownership-prf-smoke.mjs` for offline PassKey
+   setup and the failed-download check. Add `--full --method=browser` to
+   download the public parameters, cancel a prompt, verify the cached files
+   offline and check the resulting payment credential.
+3. For the Windows native development build, set `GERO_TEST_HOST` to a
+   disposable directory containing the built helper and verified parameters.
+   Include the matching GPU library for NVIDIA. Run
+   `node scripts/ownership-prf-smoke.mjs --full --method=native --headed`.
+   Confirm Chrome requests permission only on **Pair** and the checks start
+   only after fresh consent and authentication. This test uses a temporary
+   browser profile and refuses to replace an existing host registration.
+   The headless `--pregrant-test-only` fixture can test the proof engine in
+   isolation. It cannot validate the permission prompt.
+4. Test a low-powered device before broad rollout. Record the processor,
+   memory, browser isolation setting and proof duration separately from the
+   download. The proof and local verification share a 30-minute deadline.
+
+## Publish the guide
+
+Ship the browser beta before publishing setup instructions on the website.
+After the release is available in the store, enable
+`WALLET_RELEASE_HAS_OWNERSHIP_PROOF=true` on the website and redeploy it.
+Check that the Security page links to the guide and the guide loads at
+`https://gerowallet.io/security/wallet-ownership-proof/`. Then set
+`VITE_OWNERSHIP_GUIDE_PUBLISHED=true` for a subsequent wallet build. The
+in-wallet guide remains available offline throughout the rollout.

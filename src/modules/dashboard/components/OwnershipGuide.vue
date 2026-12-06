@@ -17,7 +17,7 @@
           <p class="t-body-sm">{{ t('settings.ownership.guide.scams') }}</p>
         </div>
       </div>
-      <details v-for="item in sections" :key="item.key" :open="item.key === (native ? 'native' : 'data')">
+      <details v-for="item in sections" :key="item.key" :open="item.key === (NATIVE_OWNERSHIP_ENABLED && native ? 'native' : 'data')">
         <summary class="t-body">
           <v-icon size="19" aria-hidden="true">{{ item.icon }}</v-icon>
           {{ t('settings.ownership.guide.' + item.key) }}
@@ -53,6 +53,7 @@
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 defineProps<{ native?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -60,7 +61,9 @@ const { t } = useTranslation();
 const sections = [
   { key: 'data', icon: 'mdi-download-outline', lines: ['files', 'storage'] },
   { key: 'privacy', icon: 'mdi-eye-outline', lines: ['requests', 'device'] },
-  { key: 'native', icon: 'mdi-chip', lines: ['requirements', 'risk', 'pairing'] },
+  ...(NATIVE_OWNERSHIP_ENABLED
+    ? [{ key: 'native', icon: 'mdi-chip', lines: ['requirements', 'risk', 'pairing'] }]
+    : []),
   { key: 'limits', icon: 'mdi-key-outline', lines: ['scope'] },
 ];
 

@@ -304,6 +304,7 @@ export const sharedConfig: UserConfig = {
 export default defineConfig(({ command }) => {
   return {
     ...sharedConfig,
+    plugins: [...(sharedConfig.plugins ?? []), ownershipAssets(r('.'))],
     // Only VITE_* is exposed to client bundles. (Previously also exposed AGENT_*
     // so the Copilot dock could read a Fluxpoint dev key, but that risked baking a
     // secret into the shipped bundle. The dev-only direct-Fluxpoint path is now
@@ -446,7 +447,6 @@ export default defineConfig(({ command }) => {
           },
         },
         plugins: [
-          ownershipAssets(r('.')),
           copy({
             targets: [
               { src: 'src/assets/public/*', dest: 'extension/public', flatten: true },

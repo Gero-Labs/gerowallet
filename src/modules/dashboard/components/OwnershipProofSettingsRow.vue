@@ -1,5 +1,5 @@
 <template>
-  <v-row no-gutters class="proof-setting pa-4">
+  <v-row v-if="OWNERSHIP_ENABLED" no-gutters class="proof-setting pa-4">
     <v-col cols="9" class="text-left">
       <div class="proof-title">
         <h3>{{ t('settings.ownership.title') }}</h3>
@@ -44,6 +44,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import { isOwnershipEnabled, onOwnershipEnabledChange, setOwnershipEnabled } from '@/chains/cardano/ownership/preference';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -71,6 +72,7 @@ function update(value: boolean): void {
 // The parent keys this row by account. Ignore late reads if a newer preference
 // arrived from another extension window, including during the initial load.
 onMounted(async () => {
+  if (!OWNERSHIP_ENABLED) return;
   try {
     unsubscribe = onOwnershipEnabledChange(props.walletId, update);
     const value = await isOwnershipEnabled(props.walletId);

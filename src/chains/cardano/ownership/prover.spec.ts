@@ -74,6 +74,13 @@ describe('ownership proof worker bridge', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each([[4, 2], [6, 4], [16, 8]])('caps non-isolated workers on %i logical processors', async (threads, workers) => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: threads });
+    vi.stubGlobal('crossOriginIsolated', false);
+    await proveOwnership(input());
+    expect(JSON.parse(messages[1].requestJson!).tuning).toMatchObject({ worker_count: workers, shard_count: workers });
+  });
+
   it('keeps the root out of preflight and returns only the checked public fields', async () => {
     vi.stubGlobal('crossOriginIsolated', false);
     const job = input();

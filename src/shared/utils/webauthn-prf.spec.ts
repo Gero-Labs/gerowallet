@@ -11,20 +11,26 @@
 // security key points Chrome at a device the key is not in, and a PRF wallet has
 // no password to fall back on — that is a signing lockout, not a worse prompt.
 import { describe, it, expect, vi } from 'vitest';
-import { allowCredentialFor, readTransports } from './webauthn-prf';
+import { allowCredentialFor, readTransports, registerWebAuthnCredentialWithPrf } from './webauthn-prf';
 import { evaluateWalletPrf } from './passkeyPrf';
 
 /** A base64 credential id; the value is irrelevant, only that it round-trips. */
 const CREDENTIAL_ID = 'Y3JlZGVudGlhbC1pZC1ieXRlcw==';
 
-it('copies and wipes only the PRF view when it shares a backing buffer', async () => {
+it.each(['create', 'get'])('copies and wipes only the PRF view on %s', async operation => {
   const storage = new Uint8Array(34).fill(42);
-  const get = async () => ({
+  const credential = async () => ({
+    rawId: new Uint8Array(16).buffer, response: {},
     getClientExtensionResults: () => ({ prf: { results: { first: storage.subarray(1, 33) } } }),
   });
-  vi.stubGlobal('navigator', { credentials: { get } });
+  const PublicKeyCredential = { getClientCapabilities: async () => ({ 'extension:prf': true }) };
+  vi.stubGlobal('window', { PublicKeyCredential, location: { hostname: 'example.test' } });
+  vi.stubGlobal('PublicKeyCredential', PublicKeyCredential);
+  vi.stubGlobal('navigator', { credentials: { [operation]: credential } });
   try {
-    const output = await evaluateWalletPrf({ id: 3, webAuthnCredentialId: CREDENTIAL_ID });
+    const output = operation === 'create'
+      ? (await registerWebAuthnCredentialWithPrf('3', 'test')).prfOutput!
+      : await evaluateWalletPrf({ id: 3, webAuthnCredentialId: CREDENTIAL_ID });
     expect(new Uint8Array(output)).toEqual(new Uint8Array(32).fill(42));
     expect([...storage]).toEqual([42, ...new Array(32).fill(0), 42]);
   } finally {

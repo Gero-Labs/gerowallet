@@ -112,6 +112,10 @@ function startOwnership(request: OwnershipJob | OwnershipVerifyJob): void {
   const root = 'root' in request ? request.root : undefined;
   let bytes: Uint8Array | undefined;
   try {
+    // This offscreen entry must stay standalone. Importing a shared flags
+    // module can make Rollup pull dashboard stores into the document.
+    if (import.meta.env.VITE_OWNERSHIP_ENABLED !== 'true'
+      || (request.type === 'ownership-verify' && import.meta.env.VITE_OWNERSHIP_NATIVE !== 'true')) throw new Error();
     if (ownership || (request.type === 'ownership-prove' && (!Array.isArray(root) || root.length !== 96))) throw new Error();
     const started = request.type === 'ownership-verify'
       ? new Worker(chrome.runtime.getURL('ownership/runtime/nativeVerifyWorker.js'))
@@ -126,7 +130,7 @@ function startOwnership(request: OwnershipJob | OwnershipVerifyJob): void {
       } else if (data.type === 'ownership-result') {
         stopOwnership(id);
         if (data.ok && data.credential === credential) send({ type: 'ownership-result', id, ok: true, credential });
-        else send({ type: 'ownership-result', id, ok: false, error: data.ok === false && data.error === 'unavailable' ? 'unavailable' : 'failed' });
+        else send({ type: 'ownership-result', id, ok: false, error: data.ok === false && (data.error === 'unavailable' || data.error === 'timeout') ? data.error : 'failed' });
       }
     };
     started.onerror = event => {

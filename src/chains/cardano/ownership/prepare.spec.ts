@@ -171,7 +171,24 @@ describe('preparation worker lifetime', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([['unsupported', 'NotSupportedError'], ['missing', 'DataError'], ['quota', 'QuotaExceededError']])(
+  it('reports a busy cache immediately without waiting or starting another download', async () => {
+    vi.resetModules();
+    const fetch = vi.fn();
+    const scope = { postMessage: vi.fn(), onmessage: null as ((event: { data: string }) => Promise<void>) | null };
+    const request = vi.fn(async (_name, _options, callback) => callback(null));
+    vi.stubGlobal('self', scope);
+    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('Worker', class {});
+    vi.stubGlobal('caches', {});
+    vi.stubGlobal('navigator', { hardwareConcurrency: 4, locks: { request } });
+    await import('./prepareWorker');
+    await scope.onmessage!({ data: 'download' });
+    expect(request).toHaveBeenCalledWith(OWNERSHIP_CACHE, { ifAvailable: true }, expect.any(Function));
+    expect(scope.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'busy' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([['busy', 'BusyError'], ['unsupported', 'NotSupportedError'], ['missing', 'DataError'], ['quota', 'QuotaExceededError']])(
     'returns the fixed error for %s', async (type, name) => {
       const w = worker();
       const pending = prepareOwnershipAssets();

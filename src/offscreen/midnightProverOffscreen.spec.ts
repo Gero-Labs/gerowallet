@@ -42,10 +42,36 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe('offscreen prover: Cardano ownership', () => {
   const job = () => ({ type: 'ownership-prove', id: 20, account: 1, credential: 'ab'.repeat(28), root: Array(96).fill(3) });
+  beforeEach(() => {
+    vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'true');
+    vi.stubEnv('VITE_OWNERSHIP_NATIVE', undefined);
+  });
+  it('wipes an unexpected key and refuses to load the worker in a standard build', () => {
+    vi.stubEnv('VITE_OWNERSHIP_ENABLED', undefined);
+    const request = job();
+    requestListener(request);
+    expect(request.root).toEqual(Array(96).fill(0));
+    expect(FakeWorker.all).toHaveLength(0);
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: false, error: 'unavailable' }]);
+  });
+  it('refuses a native verification job in a browser-only build', () => {
+    const getURL = vi.fn();
+    vi.stubGlobal('chrome', { runtime: { getURL } });
+    requestListener({ type: 'ownership-verify', id: 20, credential: job().credential });
+    expect(getURL).not.toHaveBeenCalled();
+    expect(FakeWorker.all).toHaveLength(0);
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: false, error: 'unavailable' }]);
+  });
+  it('preserves the timeout error and drops private worker details', () => {
+    requestListener(job());
+    FakeWorker.all[0].reply({ type: 'ownership-result', id: 20, ok: false, error: 'timeout', detail: 'private' });
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: false, error: 'timeout' }]);
+  });
   it('uses an isolated, single-use worker and returns only the verified credential', () => {
     const request = job();
     requestListener(request);

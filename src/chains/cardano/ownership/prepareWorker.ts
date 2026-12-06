@@ -15,12 +15,16 @@ self.onmessage = async ({ data }) => {
     }
     const run = () => preparePublicCache(progress => self.postMessage({ type: 'progress', ...progress }), data === 'download');
     // Concurrent dashboard tabs share the same extension origin and cache.
-    if (navigator.locks) await navigator.locks.request(OWNERSHIP_CACHE, run);
-    else await run();
+    if (navigator.locks) {
+      await navigator.locks.request(OWNERSHIP_CACHE, { ifAvailable: true }, lock => {
+        if (!lock) throw new DOMException('Proof data is in use.', 'BusyError');
+        return run();
+      });
+    } else await run();
     self.postMessage({ type: 'ready' });
   } catch (error) {
     const name = error instanceof DOMException ? error.name : '';
-    const type = name === 'DataError' ? 'missing' : name === 'QuotaExceededError' ? 'quota'
+    const type = name === 'BusyError' ? 'busy' : name === 'DataError' ? 'missing' : name === 'QuotaExceededError' ? 'quota'
       : name === 'NotSupportedError' ? 'unsupported' : 'failed';
     self.postMessage({ type });
   }

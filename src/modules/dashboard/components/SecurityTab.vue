@@ -290,7 +290,7 @@
     </v-list>
 
     <OwnershipProofSettingsRow
-      v-if="active && !walletStore.isLocked && !backupWalletDialog && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
+      v-if="OWNERSHIP_ENABLED && active && !walletStore.isLocked && !backupWalletDialog && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
       :key="[loggedWallet.id, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
       :wallet-id="loggedWallet.id"
       :secrets-id="secretsWalletId(loggedWallet)"
@@ -461,7 +461,7 @@
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
-import { ref, computed, onMounted, nextTick, toRefs, watch } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, nextTick, toRefs, watch } from 'vue';
 import BackupWalletDialog from '@/modules/navigation/dialogs/BackupWalletDialog.vue';
 import ChangePasswordDialog from '@/modules/dashboard/dialogs/ChangePasswordDialog.vue';
 import RemoteSigningDialog from '@/modules/dashboard/dialogs/RemoteSigningDialog.vue';
@@ -494,7 +494,7 @@ import { geroStore } from '@/stores/geroStore';
 import { accountGroup, parentWallet, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 
 import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
-import OwnershipProofSettingsRow from './OwnershipProofSettingsRow.vue';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 // The settings window keeps inactive tabs mounted. End the session on exit.
 defineProps<{ active?: boolean }>();
@@ -515,6 +515,8 @@ const twoFactorDialog = ref<boolean>(false);
 // Reload trigger for LockSettingsDialog
 const lockSettingsReloadTrigger = ref<number>(0);
 
+const OwnershipProofSettingsRow = OWNERSHIP_ENABLED
+  ? defineAsyncComponent(() => import('./OwnershipProofSettingsRow.vue')) : undefined;
 const { loggedWallet, config } = toRefs(walletStore);
 
 // Security config from wallet database

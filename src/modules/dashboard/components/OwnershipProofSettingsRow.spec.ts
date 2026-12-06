@@ -5,6 +5,9 @@ import { OWNERSHIP_PORT, type OwnershipReply } from '@/chains/cardano/ownership/
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import OwnershipProofSettingsRow from './OwnershipProofSettingsRow.vue';
 
+const flags = vi.hoisted(() => ({ OWNERSHIP_ENABLED: true, NATIVE_OWNERSHIP_ENABLED: true }));
+vi.mock('@/chains/cardano/ownership/buildFlags', () => flags);
+
 const env = vi.hoisted(() => ({
   load: vi.fn(async () => false),
   save: vi.fn(async (_id: number, _enabled: boolean) => undefined),
@@ -119,6 +122,8 @@ async function start() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  flags.OWNERSHIP_ENABLED = true;
+  flags.NATIVE_OWNERSHIP_ENABLED = true;
   enabled2FA = false;
   env.load.mockResolvedValue(true);
   env.getGroup.mockResolvedValue({ id: 3, encryptionMethod: 'prf', webAuthnCredentialId: 'fixture', webAuthnTransports: ['internal'] });
@@ -134,7 +139,7 @@ beforeEach(() => {
   env.prepare.mockResolvedValue(undefined);
   env.remove.mockResolvedValue(undefined);
   vi.stubGlobal('chrome', {
-    runtime: { connect, getPlatformInfo: env.platform },
+    runtime: { connect, connectNative: vi.fn(), getPlatformInfo: env.platform },
     permissions: { request: env.permission },
   });
 });
@@ -146,6 +151,44 @@ afterEach(() => {
 });
 
 describe('optional Cardano ownership proof', () => {
+  it('renders nothing and never reads a saved opt-in when the bundle is disabled', async () => {
+    flags.OWNERSHIP_ENABLED = false;
+    flags.NATIVE_OWNERSHIP_ENABLED = false;
+    view = render();
+    await flushPromises();
+    expect(view.find('.proof-setting').exists()).toBe(false);
+    expect(view.find('button').exists()).toBe(false);
+    expect(env.load).not.toHaveBeenCalled();
+    expect(env.getDb).not.toHaveBeenCalled();
+    expect(env.status).not.toHaveBeenCalled();
+    expect(env.inventory).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('keeps browser checks usable without showing the native picker or its guide in a browser-only build', async () => {
+    flags.NATIVE_OWNERSHIP_ENABLED = false;
+    view = render();
+    await intro();
+    expect(view.get('.proof-explore').text()).toBe('common.continue');
+    await view.get('.proof-explore').trigger('click');
+    await flushPromises();
+    expect(view.find('.advanced-toggle').exists()).toBe(false);
+    expect(view.find('input[value=cpu], input[value=cuda], .native').exists()).toBe(false);
+    await view.get('.download-guide').trigger('click');
+    expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.native');
+    expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.pairing');
+    await view.get('.proof-guide-close').trigger('click');
+    await prepare();
+    expect(view.get('.proof-change').text()).toBe('settings.ownership.files.back');
+    await view.get('#ownership-auth input').setValue('fixture');
+    await view.get('#ownership-auth').trigger('submit');
+    const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
+    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'prove', walletId: 9, password: 'fixture' });
+    expect(env.platform).not.toHaveBeenCalled();
+    expect(env.status).not.toHaveBeenCalled();
+    expect(env.permission).not.toHaveBeenCalled();
+  });
+
   it('keeps the guide readable with the beta off without loading the account or any proof data', async () => {
     env.load.mockResolvedValueOnce(false);
     view = render();
@@ -276,7 +319,8 @@ describe('optional Cardano ownership proof', () => {
   });
 
   it.each([
-    ['NotSupportedError', 'browserSupport'], ['QuotaExceededError', 'space'], ['Error', 'download'],
+    ['NotSupportedError', 'browserSupport'], ['QuotaExceededError', 'space'], ['BusyError', 'downloadBusy'],
+    ['DataError', 'missingData'], ['Error', 'download'],
   ])('fails closed on %s while preparing public data and permits an explicit retry', async (name, key) => {
     env.prepare.mockRejectedValueOnce(new DOMException('private diagnostic', name));
     view = render();
@@ -450,8 +494,9 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('clears the masked setup code on denied permission and never calls the app', async () => {
-    env.permission.mockResolvedValueOnce(false);
+  it('explains a stale runtime after a first grant and discards the private code', async () => {
+    vi.stubGlobal('chrome', { ...chrome, runtime: { ...chrome.runtime, connectNative: undefined } });
+    env.permission.mockResolvedValueOnce(true);
     view = render();
     await open();
     await select('cpu');
@@ -459,10 +504,56 @@ describe('optional Cardano ownership proof', () => {
     await view.get('.pair input').setValue('cd'.repeat(32));
     await view.get('.pair').trigger('submit');
     await flushPromises();
-    expect(view.get('[role=alert]').text()).toBe('settings.ownership.method.permission');
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.nativeRestart');
     expect((view.get('.pair input').element as HTMLInputElement).value).toBe('');
     expect(env.pair).not.toHaveBeenCalled();
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each(['denied', 'blocked'])('clears the masked setup code when permission is %s and never pairs', async reason => {
+    if (reason === 'denied') env.permission.mockResolvedValueOnce(false);
+    else env.permission.mockRejectedValueOnce(new Error('private browser diagnostic'));
+    view = render();
+    await open();
+    await select('cpu');
+    await view.get('.setup-pair').trigger('click');
+    await view.get('.pair input').setValue('cd'.repeat(32));
+    await view.get('.pair').trigger('submit');
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.nativeUnavailable');
+    expect((view.get('.pair input').element as HTMLInputElement).value).toBe('');
+    expect(env.pair).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['nativeUnavailable', 'error.nativeUnavailable'],
+    ['timeout', 'error.timeout'],
+    ['private application diagnostic', 'method.pairError'],
+  ])('clears the pairing code and reports only a known error for %s', async (message, key) => {
+    env.pair.mockRejectedValueOnce(new Error(message));
+    view = render();
+    await open();
+    await select('cpu');
+    await view.get('.setup-pair').trigger('click');
+    await view.get('.pair input').setValue('cd'.repeat(32));
+    await view.get('.pair').trigger('submit');
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.' + key);
+    expect((view.get('.pair input').element as HTMLInputElement).value).toBe('');
+    expect(env.pair.mock.calls[0]![0]).toEqual(new Uint8Array(32));
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each(['busy', 'timeout'] as const)('reports %s distinctly without keeping the old authentication', async error => {
+    view = render();
+    const port = await start();
+    port.receive({ type: 'result', ok: false, error });
+    await flushPromises();
+    expect(view.get('.proof-error').text()).toBe('settings.ownership.error.' + error);
+    expect((view.get('#ownership-auth input').element as HTMLInputElement).value).toBe('');
+    expect(port.disconnect).toHaveBeenCalledOnce();
   });
 
   it.each(['switch', 'disable', 'close'])('cancels pairing, wipes the secret and ignores a late result on %s', async reason => {

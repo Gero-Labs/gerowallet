@@ -14,6 +14,9 @@ import * as passkey from '@/shared/utils/webauthn-prf';
 import { createOwnershipProofPort, type OwnershipProofDeps } from './ownershipProof';
 import { unlockThrottle, UNLOCK_FREE_ATTEMPTS, verifySecondFactor } from './unlockGuards';
 
+const gates = vi.hoisted(() => ({ OWNERSHIP_ENABLED: true, NATIVE_OWNERSHIP_ENABLED: false }));
+vi.mock('@/chains/cardano/ownership/buildFlags', () => gates);
+
 const own = { id: 'gero', root: 'chrome-extension://gero/' };
 const dashboard = { id: own.id, frameId: 0, origin: 'chrome-extension://gero', url: own.root + 'index.html#/settings', tab: { id: 7 } };
 const request = { type: 'prove', walletId: 2, password: 'test-only', code: '123456' };
@@ -27,6 +30,8 @@ const hash = (index: number) => account(index).derive([0, 0]).toRawKey().toPubli
 
 beforeAll(async () => { await ready(); });
 beforeEach(async () => {
+  gates.OWNERSHIP_ENABLED = true;
+  gates.NATIVE_OWNERSHIP_ENABLED = false;
   vi.stubGlobal('chrome', { storage: { session: {
     get: async () => ({}), set: async () => {}, remove: async () => {},
   } } });
@@ -101,7 +106,34 @@ async function setupPassKey(index = 3) {
 }
 
 describe('PassKey ownership authorization', () => {
+  it.each(['browser', 'cpu', 'cuda'] as const)('rejects a disabled %s build before opening the wallet', async method => {
+    gates.OWNERSHIP_ENABLED = method !== 'browser';
+    const { open, input, deps } = await setupPassKey();
+    const message = { ...input(), method };
+    deps.booted = vi.fn();
+    const port = open();
+    port.send(message);
+    expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'disabled' }]);
+    expect(message.passKeyPrf.every(byte => !byte)).toBe(true);
+    expect(deps.booted).not.toHaveBeenCalled();
+    expect(deps.secondFactor).not.toHaveBeenCalled();
+    expect(deps.prove).not.toHaveBeenCalled();
+  });
+
+  it.each([['browser', 'busy'], ['cuda', 'busy'], ['browser', 'timeout'], ['cpu', 'timeout']])(
+    'reports %s %s without a fallback or a retry', async (method, reason) => {
+      gates.NATIVE_OWNERSHIP_ENABLED = true;
+      const { open, input, deps } = await setupPassKey();
+      vi.mocked(deps.prove).mockRejectedValueOnce(new Error(reason));
+      const port = open();
+      port.send({ ...input(), method });
+      await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: reason }]));
+      expect(deps.prove).toHaveBeenCalledOnce();
+      expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => !byte)).toBe(true);
+    });
+
   it.each(['cpu', 'cuda'] as const)('passes only an authenticated account to %s and refuses silent retry', async method => {
+    gates.NATIVE_OWNERSHIP_ENABLED = true;
     const { open, input, deps } = await setupPassKey(3);
     const message = input();
     const prf = message.passKeyPrf;

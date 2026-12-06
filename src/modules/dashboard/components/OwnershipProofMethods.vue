@@ -1,11 +1,12 @@
 <template>
   <fieldset class="methods">
-    <legend class="t-body">{{ t('settings.ownership.method.title') }}</legend>
-    <label class="method" :class="{ selected: modelValue === 'browser' }">
+    <legend v-if="NATIVE_OWNERSHIP_ENABLED" class="t-body">{{ t('settings.ownership.method.title') }}</legend>
+    <label class="method" :class="{ selected: modelValue === 'browser', single: !NATIVE_OWNERSHIP_ENABLED }">
       <input
         type="radio"
         name="ownership-method"
         value="browser"
+        :disabled="!NATIVE_OWNERSHIP_ENABLED"
         :checked="modelValue === 'browser'"
         @change="emit('update:modelValue', 'browser')"
       />
@@ -37,6 +38,7 @@
     </div>
 
     <button
+      v-if="NATIVE_OWNERSHIP_ENABLED"
       type="button"
       class="advanced-toggle"
       :aria-expanded="advanced"
@@ -48,7 +50,7 @@
       <span class="t-caption">{{ t('settings.ownership.method.desktop') }}</span>
       <v-icon class="arrow" size="19" aria-hidden="true">mdi-chevron-down</v-icon>
     </button>
-    <div v-if="advanced" id="ownership-advanced">
+    <div v-if="NATIVE_OWNERSHIP_ENABLED && advanced" id="ownership-advanced">
       <p class="t-body-sm mb-2" role="status">
         {{ t('settings.ownership.method.platform.' + platform) }}
       </p>
@@ -81,7 +83,7 @@
     </div>
   </fieldset>
 
-  <div v-if="modelValue !== 'browser' && advanced" class="native">
+  <div v-if="NATIVE_OWNERSHIP_ENABLED && modelValue !== 'browser' && advanced" class="native">
     <div class="method-note">
       <v-icon aria-hidden="true" size="19">mdi-key-outline</v-icon>
       <div>
@@ -153,7 +155,9 @@
         <p v-if="setupCode && !validCode" class="t-caption mt-2 mb-0">{{ t('settings.ownership.method.format') }}</p>
       </template>
     </template>
-    <p v-if="problem" role="alert" class="t-body-sm problem mt-2 mb-0">{{ t('settings.ownership.method.' + problem) }}</p>
+    <p v-if="problem" role="alert" class="t-body-sm problem mt-2 mb-0">
+      {{ t('settings.ownership.' + problem) }}
+    </p>
   </div>
 </template>
 
@@ -161,7 +165,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { hexToBytes } from '@noble/hashes/utils.js';
 import { OWNERSHIP_ASSET_BASE } from '@/chains/cardano/ownership/assetInventory';
-import { forgetNative, getNativeStatus, pairNative, type NativeStatus } from '@/chains/cardano/ownership/nativeClient';
+import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+import type { NativeStatus } from '@/chains/cardano/ownership/nativeClient';
 import type { OwnershipMethod } from '@/chains/cardano/ownership/protocol';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -170,7 +175,8 @@ const props = defineProps<{ modelValue: OwnershipMethod }>();
 const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean]; guide: [] }>();
 const { t } = useTranslation();
 const domain = new URL(OWNERSHIP_ASSET_BASE).hostname;
-const advanced = ref(props.modelValue !== 'browser');
+const advanced = ref(NATIVE_OWNERSHIP_ENABLED && props.modelValue !== 'browser');
+const loadNativeClient = NATIVE_OWNERSHIP_ENABLED ? () => import('@/chains/cardano/ownership/nativeClient') : undefined;
 const platform = ref<'checking' | 'supported' | 'unsupported' | 'unknown'>('checking');
 const platformAllowed = computed(() => platform.value === 'supported' || platform.value === 'unknown');
 const consent = ref(false);
@@ -260,7 +266,7 @@ function confirmTrust(event: Event): void {
 // Only a native selection can check the app. Only a click on Pair or Retry
 // can prompt the browser for permission to talk to installed applications.
 async function operate(action: NonNullable<typeof busy.value>, askPermission = false): Promise<void> {
-  if (busy.value || !advanced.value || !platformAllowed.value || props.modelValue === 'browser') return;
+  if (!loadNativeClient || busy.value || !advanced.value || !platformAllowed.value || props.modelValue === 'browser') return;
   const secret = action === 'pair' ? hexToBytes(setupCode.value.trim()) : undefined;
   setupCode.value = '';
   const controller = new AbortController();
@@ -274,13 +280,27 @@ async function operate(action: NonNullable<typeof busy.value>, askPermission = f
   emit('ready', false);
   try {
     if (askPermission) {
-      const allowed = await chrome.permissions.request({ permissions: ['nativeMessaging'] });
+      // Request directly in the click/submit handler so Chrome still sees the
+      // user gesture. The native module can load after the permission prompt.
+      let allowed = false;
+      try {
+        allowed = await chrome.permissions.request({ permissions: ['nativeMessaging'] });
+      } catch { /* The permission may be unavailable or blocked by policy. */ }
       if (signal.aborted) return;
       if (!allowed) {
-        problem.value = 'permission';
+        problem.value = 'error.nativeUnavailable';
+        return;
+      }
+      // Some Chromium versions bind runtime methods only when an extension
+      // context starts. The existing dashboard and service worker can both
+      // lack connectNative after a valid first grant. Never retain the code.
+      if (typeof chrome.runtime.connectNative !== 'function') {
+        problem.value = 'error.nativeRestart';
         return;
       }
     }
+    const { forgetNative, pairNative, getNativeStatus } = await loadNativeClient();
+    if (signal.aborted) return;
     if (action === 'forget') {
       await forgetNative();
       if (!signal.aborted) status.value = undefined;
@@ -289,12 +309,16 @@ async function operate(action: NonNullable<typeof busy.value>, askPermission = f
       if (signal.aborted) return;
       status.value = next;
       if (next.paired) pairing.value = false;
-      if (secret && !next.paired) problem.value = 'pairError';
+      if (secret && !next.paired) problem.value = 'method.pairError';
     }
-  } catch {
+  } catch (cause) {
     if (signal.aborted) return;
     if (action !== 'forget') status.value = undefined;
-    problem.value = action === 'forget' ? 'forgetError' : action === 'pair' ? 'pairError' : 'checkError';
+    if (cause instanceof Error && (cause.message === 'nativeUnavailable' || cause.message === 'timeout')) {
+      problem.value = 'error.' + cause.message;
+    } else {
+      problem.value = action === 'forget' ? 'method.forgetError' : action === 'pair' ? 'method.pairError' : 'method.checkError';
+    }
   } finally {
     wipe();
     signal.removeEventListener('abort', wipe);
@@ -366,6 +390,8 @@ onBeforeUnmount(cancel);
   cursor: pointer;
 }
 .method:not(.unsupported):hover { background: var(--g-raised); }
+.method.single { cursor: default; grid-template-columns: auto minmax(0, 1fr) auto; }
+.method.single input { display: none; }
 .unsupported { cursor: not-allowed; }
 .unsupported .method-name, .unsupported .method-time { color: var(--g-text-3); }
 .method.selected {
@@ -407,5 +433,6 @@ onBeforeUnmount(cancel);
 @media (max-width: 510px) {
   .method { grid-template-columns: auto auto minmax(0, 1fr); row-gap: 0; }
   .method-time { grid-column: 3; }
+  .method.single .method-time { grid-column: auto; }
 }
 </style>

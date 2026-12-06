@@ -20,8 +20,9 @@ function maliciousHost(silent = false) {
     }),
   };
   const connectNative = vi.fn(() => port);
-  vi.stubGlobal('chrome', { runtime: { connectNative, id: 'a'.repeat(32) } });
-  return { port, connectNative, messages };
+  const contains = vi.fn(async () => true);
+  vi.stubGlobal('chrome', { permissions: { contains }, runtime: { connectNative, id: 'a'.repeat(32) } });
+  return { port, connectNative, contains, messages };
 }
 
 describe('Gero Prover pairing', () => {
@@ -33,6 +34,39 @@ describe('Gero Prover pairing', () => {
     await forgetNative();
     expect(removePrivate).toHaveBeenCalledWith('io.gerowallet.ownership.pairing.v1');
     expect(connectNative).not.toHaveBeenCalled();
+  });
+
+  it.each(['revoked', 'missing', 'throws'])('reports nativeUnavailable without sending data when permission is %s', async cause => {
+    const { contains, connectNative, port } = maliciousHost();
+    if (cause === 'revoked') contains.mockResolvedValue(false);
+    if (cause === 'missing') vi.stubGlobal('chrome', { runtime: { connectNative } });
+    if (cause === 'throws') connectNative.mockImplementation(() => { throw new TypeError('not allowed'); });
+    vi.mocked(getPrivate).mockResolvedValue(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
+    const input = { root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1, signal: new AbortController().signal };
+    await expect(nativeProof('cpu', input)).rejects.toThrow('nativeUnavailable');
+    if (cause !== 'missing') expect(contains).toHaveBeenCalledWith({ permissions: ['nativeMessaging'] });
+    if (cause !== 'throws') expect(connectNative).not.toHaveBeenCalled();
+    expect(port.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('stops after hello if the grant is revoked during the handshake', async () => {
+    const { port, contains } = maliciousHost();
+    contains.mockResolvedValueOnce(true).mockResolvedValue(false);
+    vi.mocked(getPrivate).mockResolvedValue(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
+    // Simulate an authenticated ready packet. Even a legitimate host must
+    // receive no prove packet if the permission was revoked in the meantime.
+    const ready = new TextEncoder().encode(JSON.stringify({ available: true, cuda: true }));
+    const decrypt = vi.spyOn(crypto.subtle, 'decrypt').mockResolvedValueOnce(ready.buffer);
+    try {
+      const root = new Uint8Array(96).fill(17);
+      await expect(nativeProof('cpu', {
+        root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal,
+      })).rejects.toThrow('nativeUnavailable');
+      expect(contains).toHaveBeenCalledTimes(2);
+      expect(port.postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'hello' }));
+      expect(root.every(byte => !byte)).toBe(true);
+      expect(port.disconnect).toHaveBeenCalledOnce();
+    } finally { decrypt.mockRestore(); }
   });
 
   it('never persists a code on failed authentication and wipes the supplied bytes', async () => {

@@ -26,7 +26,9 @@
         </GButton>
         <div class="proof-actions mt-5">
           <GButton tier="secondary" @click="close">{{ t('settings.ownership.intro.later') }}</GButton>
-          <GButton tier="primary" class="proof-explore" @click="explore">{{ t('settings.ownership.intro.explore') }}</GButton>
+          <GButton tier="primary" class="proof-explore" @click="explore">
+            {{ t(NATIVE_OWNERSHIP_ENABLED ? 'settings.ownership.intro.explore' : 'common.continue') }}
+          </GButton>
         </div>
       </section>
       <section v-else-if="preparing" class="proof-preparing" role="status" aria-live="polite">
@@ -81,7 +83,7 @@
             </h3>
             <p class="t-body-sm mt-1">{{ t('settings.ownership.files.local') }}</p>
             <GButton compact class="proof-change" tier="tertiary" @click="changeMethod">
-              {{ t('settings.ownership.files.change') }}
+              {{ t(NATIVE_OWNERSHIP_ENABLED ? 'settings.ownership.files.change' : 'settings.ownership.files.back') }}
             </GButton>
           </div>
           <OwnershipProofMethods
@@ -159,6 +161,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { useIntervalFn } from '@vueuse/core';
+import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import {
   OWNERSHIP_PORT, type OwnershipMethod, type OwnershipReply, type OwnershipRequest, type OwnershipStage,
 } from '@/chains/cardano/ownership/protocol';
@@ -204,7 +207,7 @@ const code = ref('');
 const method = ref<OwnershipMethod>('browser');
 const nativeReady = ref(false);
 const methodReady = computed(() => !intro.value && !preparing.value && !clearing.value
-  && (method.value === 'browser' ? prepared.value : nativeReady.value));
+  && (method.value === 'browser' ? prepared.value : NATIVE_OWNERSHIP_ENABLED && nativeReady.value));
 const running = ref(false);
 const stage = ref<OwnershipStage | 'passKey'>('init');
 const fraction = ref(0);
@@ -295,7 +298,8 @@ async function prepare(): Promise<void> {
   } catch (cause) {
     if (controller.signal.aborted) return;
     const name = (cause as { name?: string })?.name;
-    error.value = name === 'NotSupportedError' ? 'browserSupport'
+    error.value = name === 'BusyError' ? 'downloadBusy'
+      : name === 'NotSupportedError' ? 'browserSupport'
       : name === 'QuotaExceededError' ? 'space' : name === 'DataError' ? 'missingData' : 'download';
     void inventory();
   } finally {
@@ -339,7 +343,7 @@ function clearInputs(): void {
 }
 
 function choose(next: OwnershipMethod): void {
-  if (running.value || next === method.value) return;
+  if (running.value || next === method.value || (!NATIVE_OWNERSHIP_ENABLED && next !== 'browser')) return;
   clearInputs();
   error.value = '';
   nativeReady.value = false;

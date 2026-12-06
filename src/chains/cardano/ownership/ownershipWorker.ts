@@ -25,8 +25,8 @@ self.onmessage = async ({ data }: MessageEvent<WorkerJob>) => {
     });
     if (result.credentialHex !== credential || result.destinationHex !== destinationHex) throw new Error();
     send({ type: 'ownership-result', id, ok: true, credential });
-  } catch {
-    send({ type: 'ownership-result', id, ok: false, error: 'failed' });
+  } catch (error) {
+    send({ type: 'ownership-result', id, ok: false, error: error instanceof Error && error.message === 'timeout' ? 'timeout' : 'failed' });
   } finally {
     if (root?.byteLength) root.fill(0);
   }

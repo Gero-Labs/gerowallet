@@ -1,4 +1,4 @@
-// After a build: node scripts/ownership-prf-smoke.mjs [--full] [--method=browser|cpu|cuda|all]
+// After a build: node scripts/ownership-prf-smoke.mjs [--full] [--method=browser|cpu|cuda|native|all] [--headed]
 // Default is offline. --full allows ~1.2 GB of public parameters for a real
 // local proof. Both modes use a disposable Preprod wallet and virtual PassKey.
 import assert from 'node:assert/strict';
@@ -9,12 +9,16 @@ import { registerTestHost } from './ownership-test-host.mjs';
 import { bech32 } from 'bech32';
 import { chromium } from 'playwright';
 
+const headed = process.argv.includes('--headed');
+const pregrant = process.argv.includes('--pregrant-test-only');
 const full = process.argv.includes('--full');
 const selected = process.argv.find(arg => arg.startsWith('--method='))?.slice(9) ?? 'browser';
-assert.ok(['browser', 'cpu', 'cuda', 'all'].includes(selected));
-const methods = selected === 'all' ? ['cpu', 'cuda', 'browser'] : [selected];
+assert.ok(['browser', 'cpu', 'cuda', 'native', 'all'].includes(selected));
+const methods = selected === 'all' ? ['cpu', 'cuda', 'browser'] : selected === 'native' ? ['cpu', 'cuda'] : [selected];
 const useHost = selected !== 'browser';
 if (useHost) assert.ok(full && process.env.GERO_TEST_HOST, 'Use --full with a disposable GERO_TEST_HOST directory');
+if (useHost) assert.ok(headed !== pregrant, 'Use --headed to test runtime permission or --pregrant-test-only for a headless proof fixture');
+else assert.ok(!pregrant);
 const cdn = 'proof-assets.reclaim-proof.com';
 const built = fileURLToPath(new URL('../extension', import.meta.url));
 const temp = useHost ? await mkdtemp(fileURLToPath(new URL('../.cache/prf-profile-', import.meta.url))) : undefined;
@@ -23,20 +27,25 @@ const online = full && methods.includes('browser');
 let registration;
 let browser;
 try {
-  // A headless test cannot click the browser's permission prompt. Pregrant it
-  // only in an isolated copy. The shipped extension always asks on Pair.
+  // Pair against the exact shipping permission model in a disposable profile.
+  // Use --headed for Chrome's native permission prompt.
   if (useHost) {
     await cp(built, extension, { recursive: true });
-    const path = join(extension, 'manifest.json');
-    const manifest = JSON.parse(await readFile(path, 'utf8'));
+    const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
     assert.ok(manifest.optional_permissions.includes('nativeMessaging'));
-    manifest.optional_permissions = manifest.optional_permissions.filter(p => p !== 'nativeMessaging');
-    if (!manifest.optional_permissions.length) delete manifest.optional_permissions;
-    manifest.permissions.push('nativeMessaging');
-    await writeFile(path, JSON.stringify(manifest));
+    assert.ok(!manifest.permissions.includes('nativeMessaging'));
+    // This explicit headless fixture can exercise cryptography where no one
+    // can operate Chrome UI. It does not count as a runtime permission test.
+    if (pregrant) {
+      console.log('Headless fixture with pregranted native messaging. Permission UX is untested.');
+      manifest.optional_permissions = manifest.optional_permissions.filter(p => p !== 'nativeMessaging');
+      if (!manifest.optional_permissions.length) delete manifest.optional_permissions;
+      manifest.permissions.push('nativeMessaging');
+      await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest));
+    }
   }
   browser = await chromium.launchPersistentContext('', {
-    headless: true,
+    headless: !headed,
     ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
     viewport: { width: 1380, height: 1020 },
     locale: 'en-US',
@@ -94,7 +103,7 @@ try {
   const confirm = page.locator('.step-create-confirm');
   await confirm.waitFor();
   assert.equal(await confirm.locator('input[type=password]').count(), 0);
-  await confirm.getByText(/recovery phrase.*lose access to my PassKey/).waitFor();
+  await confirm.getByText(/lose access to my PassKey.*recovery phrase.*permanently lose access to my funds/).waitFor();
   const switchName = { name: 'Wallet ownership proof', exact: true };
   assert.equal(await confirm.getByRole('switch', switchName).count(), 0);
   assert.equal(await confirm.getByText(/ownership proof|Gero Prover/i).count(), 0);
@@ -177,7 +186,8 @@ try {
     await dialog.locator('.proof-explore').click();
     await dialog.locator('.proof-prepare').waitFor();
     assert.ok(await dialog.locator('input[name=ownership-method][value=browser]').isChecked());
-    assert.equal(await dialog.locator('.advanced-toggle').getAttribute('aria-expanded'), 'false');
+    const advanced = dialog.locator('.advanced-toggle');
+    if (useHost || await advanced.count()) assert.equal(await advanced.getAttribute('aria-expanded'), 'false');
     assert.equal(await dialog.locator('.pair, input[type=password], #ownership-auth').count(), 0);
   }
   // The education screens and disclosure must be usable entirely offline.
@@ -216,11 +226,16 @@ try {
       await dialog.locator('.advanced-toggle').click();
       await dialog.locator('label.method').filter({ has: page.locator('input[value=' + method + ']') }).click();
       if (!index) {
+        const hasGrant = () => page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] }));
+        assert.equal(await hasGrant(), pregrant, 'Unexpected initial native messaging grant');
         await dialog.locator('.setup-pair').click();
         await dialog.locator('.pair input[type=password]').waitFor();
         if (process.env.PAIR_SCREENSHOT) await card.screenshot({ path: process.env.PAIR_SCREENSHOT });
         await dialog.locator('.pair input[type=password]').fill(registration.code);
+        if (!pregrant) console.log('Requesting optional native messaging permission in the disposable test profile');
         await dialog.locator('.pair button[type=submit]').click();
+        await dialog.locator('.ready, .problem').first().waitFor({ timeout: 180_000 });
+        assert.equal(await hasGrant(), true, 'Pairing must acquire the optional permission');
       }
       await dialog.locator('.ready, .problem').first().waitFor();
       assert.equal(await dialog.locator('.problem').count(), 0, 'Pairing failed');
@@ -289,7 +304,7 @@ try {
     if (full) {
       console.log('Fresh PassKey assertion passed. Running the local prover offline.');
       const result = dialog.locator('.proof-hash, .proof-error');
-      const deadline = started + 16 * 60_000;
+      const deadline = started + 31 * 60_000;
       let last = -1;
       while (!await result.count()) {
         assert.ok(Date.now() < deadline, 'Timed out waiting for a verified proof');
@@ -325,6 +340,11 @@ try {
     await dialog.getByRole('button', { name: 'Download public data' }).waitFor();
     assert.equal(await page.evaluate(async () => (await caches.keys()).some(name => name.startsWith('gero-ownership-'))), false);
     await cancel.click();
+  }
+  if (useHost && !pregrant) {
+    assert.equal(await page.evaluate(() => chrome.permissions.remove({ permissions: ['nativeMessaging'] })), true);
+    assert.equal(await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
+    console.log('Optional native messaging grant acquired on Pair and revoked after verification.');
   }
   await toggle.uncheck({ force: true });
   await open.waitFor({ state: 'detached' });

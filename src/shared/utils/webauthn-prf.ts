@@ -292,6 +292,22 @@ export function allowCredentialFor(
   return descriptor;
 }
 
+// Registration and unlock must feed the same exact 32 bytes into the KDF.
+// A provider can return a view into a larger buffer with unrelated data.
+function takePrfOutput(result: BufferSource): ArrayBuffer {
+  if (result instanceof ArrayBuffer) {
+    if (result.byteLength !== 32) throw new Error('Invalid PRF output length');
+    return result;
+  }
+  const bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+  try {
+    if (bytes.byteLength !== 32) throw new Error('Invalid PRF output length');
+    return bytes.slice().buffer;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
 export async function evaluatePrfForWallet(
   credentialId: string,
   walletId: string,
@@ -361,19 +377,7 @@ export async function evaluatePrfForWallet(
     }
 
     debugLog('[PRF] ✅ PRF evaluation successful (32 bytes)');
-    // Convert BufferSource to ArrayBuffer
-    const result = prfResults.results.first;
-    if (result instanceof ArrayBuffer) {
-      return result;
-    }
-    // A view can share its backing store with unrelated bytes. Transfer only
-    // its own range into a dedicated buffer that callers can safely wipe.
-    const bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
-    try {
-      return bytes.slice().buffer;
-    } finally {
-      bytes.fill(0);
-    }
+    return takePrfOutput(prfResults.results.first);
   } catch (error) {
     // User cancelled
     if ((error as Error).name === 'NotAllowedError' || (error as Error).name === 'AbortError') {
@@ -497,21 +501,7 @@ export async function registerWebAuthnCredentialWithPrf(
     // Extract PRF output if available
     let prfOutput: ArrayBuffer | null = null;
     if (prfEnabled && prfResults?.results?.first) {
-      const result = prfResults.results.first;
-      if (result instanceof ArrayBuffer) {
-        prfOutput = result;
-      } else {
-        // If it's an ArrayBufferView, get the underlying buffer
-        const buffer = (result as ArrayBufferView).buffer;
-        if (buffer instanceof SharedArrayBuffer) {
-          // Copy SharedArrayBuffer to regular ArrayBuffer
-          const arrayBuffer = new ArrayBuffer(buffer.byteLength);
-          new Uint8Array(arrayBuffer).set(new Uint8Array(buffer));
-          prfOutput = arrayBuffer;
-        } else {
-          prfOutput = buffer;
-        }
-      }
+      prfOutput = takePrfOutput(prfResults.results.first);
       debugLog('[PRF] ✅ PRF evaluation successful during registration (32 bytes)');
     } else {
       debugWarn('[PRF] ⚠️ PRF enabled but no evaluation results returned');

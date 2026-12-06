@@ -1,6 +1,6 @@
 import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
-import type { OwnershipStage } from './protocol';
+import { OWNERSHIP_TIMEOUT_MS, type OwnershipStage } from './protocol';
 import { hasOwnershipAssets, OWNERSHIP_ASSET_BASE as CDN } from './assetInventory';
 import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, MANIFEST_PUBLIC_KEY, runtime } from './runtimeIntegrity';
 
@@ -34,7 +34,7 @@ const DEPLOYMENT = 'mainnet:963e7ccb6af75e957ed1a56b8b5fd4927b0177ace9ddfd045175
 function configuration() {
   const threads = navigator.hardwareConcurrency || 4;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-  const workers = self.crossOriginIsolated && memory >= 8 ? Math.min(16, Math.max(2, threads - 2)) : 8;
+  const workers = Math.min(self.crossOriginIsolated && memory >= 8 ? 16 : 8, Math.max(2, threads - 2));
   return {
     artifacts: {
       manifest_url: asset('manifest.json'), manifest_sig_url: asset('manifest.sig'),
@@ -97,7 +97,8 @@ function request(
 ): Promise<RecordValue> {
   return new Promise((resolve, reject) => {
     const fail = () => { cleanup(); reject(new Error()); };
-    const timer = setTimeout(fail, { init: 120_000, preflight: 300_000, prove: 1_800_000 }[type]);
+    const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')); },
+      { init: 120_000, preflight: 300_000, prove: OWNERSHIP_TIMEOUT_MS }[type]);
     function cleanup() {
       clearTimeout(timer);
       signal.removeEventListener('abort', fail);
@@ -131,7 +132,7 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
   const cancel = () => controller.abort();
   let worker: Worker | undefined;
   let key: Uint8Array<ArrayBuffer> | undefined;
-  const deadline = setTimeout(cancel, 120_000);
+  const deadline = setTimeout(() => controller.abort('timeout'), 120_000);
   try {
     const { account, role, index } = input.path;
     if (signal?.aborted || !(masterXPrv instanceof Uint8Array) || masterXPrv.length !== 96 ||
@@ -174,7 +175,8 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
     const checked = checkedResult(result, credentialHex, destinationHex);
     onProgress?.('verified', 1);
     return checked;
-  } catch {
+  } catch (error) {
+    if (controller.signal.reason === 'timeout' || (error instanceof Error && error.message === 'timeout')) throw new Error('timeout');
     if (signal?.aborted) throw new DOMException('Proof cancelled.', 'AbortError');
     throw new Error('Ownership proof failed.');
   } finally {

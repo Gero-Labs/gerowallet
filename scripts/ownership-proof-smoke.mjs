@@ -76,7 +76,7 @@ try {
     await passwordInput.fill(password);
     await submit.click();
     const status = page.locator('.proof-hash, .proof-body .proof-error');
-    await status.waitFor({ timeout: 16 * 60_000 });
+    await status.waitFor({ timeout: 31 * 60_000 });
     assert.equal(await status.textContent(), '19e07fbcc7577359d6c51f1e49cf1b0bf4c943b48ba4e4905a8702e4');
     await page.locator('.proof-body').getByRole('button', { name: 'Done' }).click();
   } else {

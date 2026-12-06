@@ -132,6 +132,7 @@ import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/u
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import { createOwnershipProofPort } from '@/chrome/ownershipProof';
 import { runOwnershipProof } from '@/chrome/ownershipRunner';
 import { isOwnershipEnabled, onOwnershipEnabledChange } from '@/chains/cardano/ownership/preference';
@@ -609,7 +610,7 @@ addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
 
 // Dedicated, one-shot dashboard channel. Never route a spending password or a
 // master key through a dApp handler, the generic message bus or the store.
-addWorkerConnectHandler(createOwnershipProofPort({
+if (OWNERSHIP_ENABLED) addWorkerConnectHandler(createOwnershipProofPort({
   own: ownExtension(),
   booted,
   store: walletStore,

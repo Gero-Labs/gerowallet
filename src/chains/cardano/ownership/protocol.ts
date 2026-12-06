@@ -1,3 +1,5 @@
+export const OWNERSHIP_TIMEOUT_MS = 30 * 60_000;
+
 /** One request per dashboard port. No destination, path or secret key is accepted from the UI. */
 export const OWNERSHIP_PORT = 'gero-ownership-proof-v1';
 export type OwnershipMethod = 'browser' | 'cpu' | 'cuda';
@@ -7,7 +9,7 @@ export type OwnershipRequest = { type: 'prove'; walletId: number; code?: string;
   | { passKeyPrf: number[]; password?: string }
 );
 export type OwnershipError = 'disabled' | 'locked' | 'unsupported' | 'changed' | 'unauthorized'
-  | 'throttled' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'nativeUnavailable' | 'nativeFailed';
+  | 'throttled' | 'busy' | 'timeout' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'nativeUnavailable' | 'nativeFailed';
 export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified' | 'native' | 'verify';
 export type OwnershipProgress = { type: 'progress'; stage: OwnershipStage; fraction: number };
 export type OwnershipReply =
@@ -33,4 +35,4 @@ export interface OwnershipVerifyJob {
 export type OwnershipJobReply =
   | (OwnershipProgress & { id: number })
   | { type: 'ownership-result'; id: number; ok: true; credential: string }
-  | { type: 'ownership-result'; id: number; ok: false; error: 'failed' | 'unavailable' };
+  | { type: 'ownership-result'; id: number; ok: false; error: 'failed' | 'unavailable' | 'timeout' };
