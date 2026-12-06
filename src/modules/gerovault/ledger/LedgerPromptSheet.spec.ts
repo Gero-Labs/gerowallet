@@ -11,7 +11,7 @@ const vuetify = createVuetify();
 
 const SIGN: DevicePreview = {
   outputs: [
-    { address: 'addr_test1payee', ada: '2', tokens: [{ fingerprint: 'asset1abc', quantity: '42' }], change: false },
+    { address: 'addr_test1payee', ada: '2', tokens: [{ fingerprint: 'asset1abc', id: `${'cd'.repeat(28)}#4142`, quantity: '42' }], change: false },
     { address: 'addr_test1vault', ada: '7.5', tokens: [], change: true },
   ],
   fee: '0.2',
@@ -49,6 +49,7 @@ describe('the Ledger sheet for a vault transaction', () => {
     const w = render();
     const token = byTest(w, 'ledger-prompt-token');
     expect(token.text()).toContain('asset1abc');
+    expect(token.text()).not.toContain('#4142');
     expect(token.text()).toContain('42');
     expect(byTest(w, 'ledger-prompt-change').exists()).toBe(true);
     const certs = byTest(w, 'ledger-prompt-certificates').text();

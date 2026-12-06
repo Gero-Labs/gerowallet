@@ -31,7 +31,7 @@ import type { Wallet } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
-import { signerSupport, type SignerWallet } from '@/modules/gerovault/spend/signer';
+import { signerSupport, signsVaultHere, type SignerWallet } from '@/modules/gerovault/spend/signer';
 import ProposalDialog from './ProposalDialog.vue';
 import ProposalsAside from './ProposalsAside.vue';
 import ProposalsInbox from './ProposalsInbox.vue';
@@ -57,11 +57,10 @@ const { state, syncing, room, rows, summaries, context, nowMs, refresh, reload }
 });
 
 const wallet = computed(() => walletStore.loggedWallet as (Pick<Wallet, 'type' | 'encryptionMethod'> & SignerWallet) | null);
-/** A recovery-phrase, PassKey or Ledger wallet signs for a vault here; Trezor, Keystone, Google or watch wallets do not yet. */
+/** A recovery-phrase, PassKey, Ledger or Keystone wallet signs for a vault here; Trezor, Google or watch wallets do not yet. */
 const canSignHere = computed(() => {
-  const support = signerSupport(wallet.value);
   // A device bound as a proposer (GV-111) signs nothing: the worker refuses it too.
-  return (support === 'software' || support === 'passkey' || support === 'ledger') && room.value?.proposerDevice !== true;
+  return signsVaultHere(signerSupport(wallet.value)) && room.value?.proposerDevice !== true;
 });
 
 /** The proposal the route names, opened as a dialog over the vault screen. */

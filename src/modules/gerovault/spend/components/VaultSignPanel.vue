@@ -14,6 +14,12 @@
         <v-icon size="small" start aria-hidden="true">mdi-usb-flash-drive-outline</v-icon>{{ $t('gerovault.ledger.sign.button') }}
       </GButton>
     </div>
+    <!-- A Keystone signs from a QR code (GV-108): the sheet lists what it will show, then reads its answer. -->
+    <div v-else-if="support === 'keystone'" class="vault-sign__form" data-test="sign-keystone">
+      <GButton class="vault-sign__button" tier="primary" :loading="busy" :disabled="disabled" data-test="sign-keystone-button" @click="emit('sign', '')">
+        <v-icon size="small" start aria-hidden="true">mdi-qrcode-scan</v-icon>{{ $t('gerovault.keystone.sign.button') }}
+      </GButton>
+    </div>
     <GNote v-else-if="support === 'hardware'" icon="mdi-usb-flash-drive-outline" role="status" data-test="sign-not-yet">
       {{ $t('gerovault.spend.sign.hardwareNotYet') }}
     </GNote>
