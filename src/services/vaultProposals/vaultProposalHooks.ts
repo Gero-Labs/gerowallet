@@ -49,3 +49,19 @@ export function joiningRooms<S extends { addCandidate: (...args: never[]) => Pro
   }) as unknown as F;
   return { ...store, addCandidate: then(store.addCandidate), accept: then(store.accept), update: then(store.update) };
 }
+
+/**
+ * The keyless store (GV-153) with the same effect: a viewer's or proposer's vault kept, or its
+ * number confirmed, makes the worker join its room now rather than at the next sync.
+ */
+export function joiningKeylessRooms<S extends { add: (...args: never[]) => Promise<unknown>; update: (...args: never[]) => Promise<unknown> }>(
+  store: S,
+  resume: () => Promise<void> = () => vaultProposalHooks.resume(),
+): S {
+  const then = <F extends (...args: never[]) => Promise<unknown>>(write: F): F => (async (...args: Parameters<F>) => {
+    const result = await write(...args);
+    void resume().catch(() => undefined);
+    return result;
+  }) as unknown as F;
+  return { ...store, add: then(store.add), update: then(store.update) };
+}

@@ -38,12 +38,21 @@ export interface RoomDevice {
   sign(digest: Uint8Array): Uint8Array;
 }
 
-/** Test device `n` with a real X25519 pair, bound as `participant`'s owner device of `id`. */
-export async function roomDevice(n: number, id: string, participant: TestParticipant): Promise<RoomDevice> {
+/**
+ * Test device `n` with a real X25519 pair, bound as `participant`'s owner device of `id`, or (no
+ * participant) as a viewer admitted by the owner device `viewerAdmitter`, or as a proposer admitted
+ * by the owner devices `admitters` (GV-111).
+ */
+export async function roomDevice(n: number, id: string, participant: TestParticipant | undefined, admitters?: readonly number[], viewerAdmitter?: number): Promise<RoomDevice> {
   const device = await testDevice(n);
   const x25519Secret = fixedBytes(`device ${n} x25519`);
   const x25519Pub = x25519Public(x25519Secret);
-  const binding = await signedBinding({ vaultId: id, role: 'owner', participant, device: n, x25519Pub: Buffer.from(x25519Pub).toString('hex') });
+  const x25519Hex = Buffer.from(x25519Pub).toString('hex');
+  const binding = participant
+    ? await signedBinding({ vaultId: id, role: 'owner', participant, device: n, x25519Pub: x25519Hex })
+    : viewerAdmitter !== undefined
+      ? await signedBinding({ vaultId: id, role: 'viewer', device: n, label: `Viewer ${n}`, admitter: viewerAdmitter, x25519Pub: x25519Hex })
+      : await signedBinding({ vaultId: id, role: 'proposer', device: n, label: `Proposer ${n}`, admitters, x25519Pub: x25519Hex });
   const deviceId = hexToBytes(binding.deviceId) as Uint8Array;
   return {
     n,
@@ -65,6 +74,10 @@ export interface TestRoom {
   readonly ctx: RoomContext;
   /** One device per owner, in owner order: device `i + 1` belongs to owner `i`. */
   readonly devices: RoomDevice[];
+  /** Proposer devices (GV-111), in the order asked for. */
+  readonly proposers: RoomDevice[];
+  /** Viewer devices (GV-153), in the order asked for. */
+  readonly viewers: RoomDevice[];
   /** The frame origin of `device` for a proposal id. */
   origin(device: RoomDevice, proposalId: Uint8Array): FrameOrigin;
 }
@@ -73,7 +86,15 @@ export interface TestRoom {
  * A standard `threshold`-of-`owners` vault on preprod, every owner with one bound device. `extra`
  * binds further devices: `{ owner, n }` is test device `n` under owner `owner`, appended to `devices`.
  */
-export async function testRoom(owners = 2, threshold = 2, extra: readonly { readonly owner: number; readonly n: number }[] = []): Promise<TestRoom> {
+export async function testRoom(
+  owners = 2,
+  threshold = 2,
+  extra: readonly { readonly owner: number; readonly n: number }[] = [],
+  /** Proposer devices: test device `n`, admitted by the owner devices `admitters` (every owner's first device by default). */
+  proposerDevices: readonly { readonly n: number; readonly admitters?: readonly number[] }[] = [],
+  /** Viewer devices: test device `n`, admitted by the owner device `admitter` (owner 1's by default). */
+  viewerDevices: readonly { readonly n: number; readonly admitter?: number }[] = [],
+): Promise<TestRoom> {
   const people = (await testParticipants()).slice(0, owners);
   const vault = await buildVaultFromParticipants({
     template: { kind: 'standard', threshold },
@@ -84,10 +105,14 @@ export async function testRoom(owners = 2, threshold = 2, extra: readonly { read
   const first = await Promise.all(people.map((p, i) => roomDevice(i + 1, id, p)));
   const more = await Promise.all(extra.map(e => roomDevice(e.n, id, people[e.owner])));
   const devices = [...first, ...more];
+  const proposers = await Promise.all(proposerDevices.map(p => roomDevice(p.n, id, undefined, p.admitters ?? first.map(d => d.n))));
+  const viewers = await Promise.all(viewerDevices.map(v => roomDevice(v.n, id, undefined, undefined, v.admitter ?? first[0].n)));
   const manifest = newManifest({
     vault,
     network: 'preprod',
     owners: people.map((p, i) => ({ vaultKeys: p.vaultKeys, devices: [first[i].binding, ...more.filter((_, k) => extra[k].owner === i).map(d => d.binding)] })),
+    ...(proposers.length > 0 ? { proposers: proposers.map(p => ({ devices: [p.binding] })) } : {}),
+    ...(viewers.length > 0 ? { viewers: viewers.map(v => ({ devices: [v.binding] })) } : {}),
     revisedAt: VECTOR_REVISED_AT,
   });
   const ctx = roomContext(manifest);
@@ -98,6 +123,8 @@ export async function testRoom(owners = 2, threshold = 2, extra: readonly { read
     manifest,
     ctx,
     devices,
+    proposers,
+    viewers,
     origin: (device, proposalId) => ({ network: ctx.network, vaultId: ctx.vaultId, manifestHash: ctx.manifestHash, proposalId, from: device.deviceId }),
   };
 }

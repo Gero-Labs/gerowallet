@@ -54,6 +54,10 @@ export interface HistoryProposal {
   /** Owners whose valid signature this device holds, by payment key hash. */
   readonly signed: readonly string[];
   readonly proposer?: string;
+  /** The proposer's reference (GV-114): a claim. */
+  readonly reference?: string;
+  /** A proposer device prepared it (GV-111): its label (a claim) and whether it is still a proposer of the vault. */
+  readonly preparedBy?: { readonly label: string; readonly standing: 'bound' | 'lapsed' | 'removed' };
 }
 
 export interface HistoryNames {
