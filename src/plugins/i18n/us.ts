@@ -8553,6 +8553,9 @@ export default {
   // Non-NIGHT token holdings rows (decimals unknown until token metadata lands)
   'midnight.unknownToken': 'Unknown token',
   'midnight.rawBalanceNotice': 'Raw amount, decimals unknown',
+  'tokenSunset.badge': 'Wind-down',
+  'tokenSunset.buyingEnded': 'Buying it has ended. You can still sell it or swap it to ADA.',
+  'tokenSunset.sellInstead': 'Swap {ticker} to ADA instead',
   'programmableTokens.badge': 'CIP-113',
   'programmableTokens.lockedAdaTooltip': 'ADA held inside your CIP-113 token UTxOs. It counts toward your portfolio value, but Gero can\'t spend it, and moving these tokens isn\'t supported yet.',
   'programmableTokens.listFootnote': 'Locked tokens stay in your wallet, but transfers of them aren\'t supported yet.',

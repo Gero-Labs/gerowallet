@@ -8,6 +8,7 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import { isRealFiAsset } from '@/modules/realfi/assets';
 import { launchpadOf } from '@/modules/market/utils/launchpads';
+import { parseTokenSunset, type TokenSunset } from '@/shared/utils/tokenSunset';
 
 export interface MarketToken {
   unit: string;
@@ -71,6 +72,8 @@ export interface MarketToken {
   rowKey?: string;
   // Carried so the programmable exemption cannot override a hide-scam preference.
   isScam?: boolean;
+  /** The issuer is winding this token down (issue 1780). Carry it wherever a row is rebuilt. */
+  sunset?: TokenSunset | null;
 }
 
 export interface CandlestickDataPoint {
@@ -194,6 +197,7 @@ function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<st
     // bonding-curve snapshot survives.
     isSnekFun: launchpad === 'snekfun',
     isSolada: launchpad === 'solada',
+    sunset: parseTokenSunset(apiToken.sunset),
   };
 }
 
