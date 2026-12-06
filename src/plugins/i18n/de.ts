@@ -8351,6 +8351,9 @@ export default {
   // Non-NIGHT-Token-Zeilen (Dezimalstellen unbekannt, bis Token-Metadaten verfügbar sind)
   'midnight.unknownToken': 'Unbekanntes Token',
   'midnight.rawBalanceNotice': 'Rohbetrag, Dezimalstellen unbekannt',
+  'tokenSunset.badge': 'Auslaufend',
+  'tokenSunset.buyingEnded': 'Der Kauf ist beendet. Sie können den Token weiterhin verkaufen oder in ADA tauschen.',
+  'tokenSunset.sellInstead': 'Stattdessen {ticker} in ADA tauschen',
   'programmableTokens.badge': 'CIP-113',
   'programmableTokens.lockedAdaTooltip': 'ADA, das in deinen CIP-113-Token-UTxOs liegt. Es zählt zum Portfoliowert, Gero kann es aber nicht ausgeben, und das Bewegen dieser Token wird noch nicht unterstützt.',
   'programmableTokens.listFootnote': 'Gesperrte Token bleiben in deiner Wallet, Transfers dieser Token werden aber noch nicht unterstützt.',
