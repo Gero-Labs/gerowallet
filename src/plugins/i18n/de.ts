@@ -4229,6 +4229,7 @@ export default {
   'gerovault.create.unavailable.network': 'Multisig ist in diesem Netzwerk nicht verfügbar. Es funktioniert auf Preprod und wird im Mainnet schrittweise geöffnet.',
   'gerovault.create.unavailable.staged': 'Multisig wird im Mainnet schrittweise geöffnet. Für diese Wallet ist es noch nicht geöffnet.',
   'gerovault.create.unavailable.wallet': 'Diese Wallet kann noch keine Tresorschlüssel halten. Verwenden Sie das erste Konto einer Wallet mit Wiederherstellungsphrase, PassKey oder Google.',
+  'gerovault.create.unavailable.device': 'Tresore sind für diese Hardware-Wallet noch nicht freigegeben. Verwenden Sie vorerst das erste Konto einer Wallet mit Wiederherstellungsphrase, PassKey oder Google.',
   'gerovault.create.unavailable.walletChanged': 'Sie haben die Wallet gewechselt. Beginnen Sie unter Multisig neu, um mit dieser Wallet einen Tresor zu erstellen.',
   'gerovault.create.labelRule': 'Verwenden Sie höchstens 64 Byte sichtbaren Text, ohne Steuer- oder unsichtbare Zeichen.',
   'gerovault.create.template.title': 'Tresorvorlage',

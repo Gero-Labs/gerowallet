@@ -3972,6 +3972,7 @@ export default {
   'gerovault.create.unavailable.network': 'Multisig is not available on this network. It works on Preprod, and is opening on mainnet in stages.',
   'gerovault.create.unavailable.staged': 'Multisig opens on mainnet in stages. It is not open for this wallet yet.',
   'gerovault.create.unavailable.wallet': 'This wallet cannot hold vault keys yet. Use the first account of a recovery phrase, PassKey or Google wallet.',
+  'gerovault.create.unavailable.device': 'Vaults are not open to this hardware wallet yet. Use the first account of a recovery phrase, PassKey or Google wallet for now.',
   'gerovault.create.unavailable.walletChanged': 'You switched wallets. Start again from Multisig to create a vault with this one.',
   'gerovault.create.labelRule': 'Use up to 64 bytes of visible text, with no control or invisible characters.',
   'gerovault.create.template.title': 'Vault template',
