@@ -7,13 +7,22 @@ import networks, { type NetworkInfo } from '@/utils/networks';
 import { Blockchain, Network, WalletType } from '@/models/types';
 import { deriveAccountXpubsFromMnemonic } from '@/shared/utils/softwareAccounts';
 
-const { createNewWallet, addAccounts, sendToBackground, setOwnershipEnabled } = vi.hoisted(() => ({
+const { createNewWallet, addAccounts, sendToBackground, setOwnershipEnabled, registerPrf } = vi.hoisted(() => ({
   createNewWallet: vi.fn(),
   addAccounts: vi.fn(async () => []),
   sendToBackground: vi.fn(async () => ({})),
   setOwnershipEnabled: vi.fn(async () => {}),
+  registerPrf: vi.fn(async () => ({
+    credentialId: 'synthetic-credential', prfEnabled: true,
+    prfOutput: new Uint8Array(32).fill(7).buffer, transports: ['internal'],
+  })),
 }));
 
+vi.mock('@/db/gero-db', () => ({ getNextWalletId: async () => 7 }));
+vi.mock('@/shared/utils/webauthn-prf', () => ({
+  registerWebAuthnCredentialWithPrf: registerPrf,
+  PrfUnsupportedError: class extends Error {},
+}));
 vi.mock('@/chains/cardano/ownership/preference', () => ({ setOwnershipEnabled }));
 vi.mock('@/stores/geroStore', () => ({ default: { createNewWallet, addAccounts } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: sendToBackground } }));
@@ -27,7 +36,8 @@ const setError = vi.fn();
 const storedWallet = (publicKey?: string) => async (...args: unknown[]) => {
   const [mnemonic, chain, network] = [args[3] as string | null, args[5] as string, args[6] as string];
   const own = mnemonic ? (await deriveAccountXpubsFromMnemonic(mnemonic, [0], { chain, network }))[0].publicKey : 'xpub-generated-inside';
-  return { id: 7, publicKey: publicKey ?? own, chain, type: WalletType.Normal, encryptionMethod: 'password' };
+  const options = args[8] as { usePrf?: boolean };
+  return { id: 7, publicKey: publicKey ?? own, chain, type: WalletType.Normal, encryptionMethod: options.usePrf ? 'prf' : 'password' };
 };
 
 type CreateProps = { network: NetworkInfo; accountCount?: number };
@@ -41,8 +51,8 @@ const render = (props: CreateProps, securityMethod: 'password' | 'prf' = 'passwo
   });
 
 /** Accept only the required acknowledgments unless the user also opts in. */
-const create = async (props: CreateProps, optIn = false) => {
-  const wrapper = render(props);
+const create = async (props: CreateProps, optIn = false, method: 'password' | 'prf' = 'password') => {
+  const wrapper = render(props, method);
   for (const input of wrapper.findAll('input[type=password]')) await input.setValue('Valid-Pass-123!');
   for (const box of wrapper.findAll('form input[type=checkbox]')) await box.setValue(true);
   if (optIn) await wrapper.get('input[role=switch]').setValue(true);
@@ -60,24 +70,49 @@ beforeEach(() => {
 });
 
 describe('optional ownership proof on wallet creation', () => {
-  it('leaves the beta off and lets the user create without it', async () => {
-    const wrapper = await create({ network: cardano });
+  it.each(['password', 'prf'] as const)('leaves the beta off for a new %s wallet', async (method) => {
+    const wrapper = await create({ network: cardano }, false, method);
     try {
       expect(wrapper.get<HTMLInputElement>('input[role=switch]').element.checked).toBe(false);
+      expect(wrapper.text()).toContain(method === 'prf' ? 'welcome.understandPrfRecovery' : 'welcome.understandPasswordRecovery');
+      if (method === 'prf') expect(wrapper.text()).not.toContain('welcome.understandPasswordRecovery');
       expect(wrapper.text()).not.toContain('welcome.ownershipFirstAccount');
       expect(setOwnershipEnabled).not.toHaveBeenCalled();
       expect(wrapper.emitted('created')).toHaveLength(1);
     } finally { wrapper.unmount(); }
   });
 
-  it('saves only the first account choice before login, without starting a proof', async () => {
-    const wrapper = await create({ network: cardano, accountCount: 2 }, true);
+  it.each(['password', 'prf'] as const)('enables only the first %s account before login, without starting a proof', async (method) => {
+    const wrapper = await create({ network: cardano, accountCount: 2 }, true, method);
     try {
       expect(wrapper.text()).toContain('welcome.ownershipFirstAccount');
       expect(setOwnershipEnabled).toHaveBeenCalledExactlyOnceWith(7, true);
+      expect(createNewWallet.mock.invocationCallOrder[0]).toBeLessThan(setOwnershipEnabled.mock.invocationCallOrder[0]);
       expect(setOwnershipEnabled.mock.invocationCallOrder[0]).toBeLessThan(sendToBackground.mock.invocationCallOrder[0]);
       expect(sendToBackground).toHaveBeenCalledTimes(1);
       expect(addAccounts).toHaveBeenCalledOnce();
+      if (method === 'prf') {
+        expect(registerPrf).toHaveBeenCalledExactlyOnceWith('7', 'Daily');
+        const { prfOutput } = await registerPrf.mock.results[0]!.value;
+        expect(new Uint8Array(prfOutput).every(byte => byte === 0)).toBe(true);
+      }
+    } finally { wrapper.unmount(); }
+  });
+
+  it('does not save a preference when PassKey registration is cancelled', async () => {
+    registerPrf.mockRejectedValueOnce(new DOMException('cancelled', 'NotAllowedError'));
+    const wrapper = render({ network: cardano }, 'prf');
+    try {
+      for (const box of wrapper.findAll('form input[type=checkbox]')) await box.setValue(true);
+      await wrapper.get('input[role=switch]').setValue(true);
+      const button = wrapper.get('button.step-next');
+      await vi.waitFor(() => expect(button.attributes('disabled')).toBeUndefined());
+      await button.trigger('click');
+      await vi.waitFor(() => expect(registerPrf).toHaveBeenCalledOnce());
+      await flushPromises();
+      expect(createNewWallet).not.toHaveBeenCalled();
+      expect(setOwnershipEnabled).not.toHaveBeenCalled();
+      expect(sendToBackground).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); }
   });
 
@@ -92,8 +127,8 @@ describe('optional ownership proof on wallet creation', () => {
     } finally { wrapper.unmount(); }
   });
 
-  it.each([[cardano, 'prf'], [bitcoin, 'password']] as const)('hides the switch for unsupported wallets (%s, %s)', (network, method) => {
-    const wrapper = render({ network }, method);
+  it.each(['password', 'prf'] as const)('hides the switch for non-Cardano %s wallets', (method) => {
+    const wrapper = render({ network: bitcoin }, method);
     try {
       expect(wrapper.find('[role=switch]').exists()).toBe(false);
       expect(wrapper.text()).not.toContain('settings.ownership.title');

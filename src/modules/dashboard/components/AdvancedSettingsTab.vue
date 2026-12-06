@@ -104,9 +104,10 @@
       <SubmitApiSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
       <OwnershipProofSettingsRow
         v-if="active && !walletStore.isLocked && isOwnershipWallet(loggedWallet)"
-        :key="loggedWallet.id"
+        :key="[loggedWallet.id, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
         :wallet-id="loggedWallet.id"
         :secrets-id="secretsWalletId(loggedWallet)"
+        :prf="loggedWallet.encryptionMethod === 'prf'"
         :wallet-name="walletDisplayName(loggedWallet, geroStore.wallets)"
       />
 

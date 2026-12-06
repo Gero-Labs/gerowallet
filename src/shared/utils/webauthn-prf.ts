@@ -302,7 +302,8 @@ export async function evaluatePrfForWallet(
    * its own answer from the one prompt it had to show a picker for, so the next
    * one goes straight to the right authenticator.
    */
-  onLearnedTransports?: (learned: AuthenticatorTransport[]) => void
+  onLearnedTransports?: (learned: AuthenticatorTransport[]) => void,
+  signal?: AbortSignal,
 ): Promise<ArrayBuffer> {
   debugLog('[PRF] Evaluating PRF for wallet:', walletId);
 
@@ -320,6 +321,7 @@ export async function evaluatePrfForWallet(
     // see allowCredentialFor for why omitting them is what produced a phone /
     // security-key picker in front of a Windows Hello credential.
     const assertion = await navigator.credentials.get({
+      ...(signal && { signal }),
       publicKey: {
         challenge,
         allowCredentials: [allowCredentialFor(credentialId, transports)],
@@ -364,16 +366,14 @@ export async function evaluatePrfForWallet(
     if (result instanceof ArrayBuffer) {
       return result;
     }
-    // If it's an ArrayBufferView, get the underlying buffer
-    const buffer = (result as ArrayBufferView).buffer;
-    // Ensure it's an ArrayBuffer, not SharedArrayBuffer
-    if (buffer instanceof SharedArrayBuffer) {
-      // Copy SharedArrayBuffer to regular ArrayBuffer
-      const arrayBuffer = new ArrayBuffer(buffer.byteLength);
-      new Uint8Array(arrayBuffer).set(new Uint8Array(buffer));
-      return arrayBuffer;
+    // A view can share its backing store with unrelated bytes. Transfer only
+    // its own range into a dedicated buffer that callers can safely wipe.
+    const bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+    try {
+      return bytes.slice().buffer;
+    } finally {
+      bytes.fill(0);
     }
-    return buffer;
   } catch (error) {
     // User cancelled
     if ((error as Error).name === 'NotAllowedError' || (error as Error).name === 'AbortError') {

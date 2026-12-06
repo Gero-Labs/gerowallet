@@ -1,6 +1,10 @@
 /** One request per dashboard port. No destination, path or secret key is accepted from the UI. */
 export const OWNERSHIP_PORT = 'gero-ownership-proof-v1';
-export type OwnershipRequest = { type: 'prove'; walletId: number; password: string; code?: string };
+export type OwnershipRequest = { type: 'prove'; walletId: number; code?: string } & (
+  | { password: string; passKeyPrf?: never }
+  // Some older PassKey wallets also require a spending password or password-sealed TOTP.
+  | { passKeyPrf: number[]; password?: string }
+);
 export type OwnershipError = 'disabled' | 'locked' | 'unsupported' | 'changed' | 'unauthorized'
   | 'throttled' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable';
 export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified';

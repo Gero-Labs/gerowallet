@@ -1,0 +1,166 @@
+// After a build: node scripts/ownership-prf-smoke.mjs
+// Use a disposable Chromium profile, a virtual platform PassKey and an offline
+// Preprod wallet. No hardware, existing credentials or proving-key download.
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const extension = fileURLToPath(new URL('../extension', import.meta.url));
+const browser = await chromium.launchPersistentContext('', {
+  headless: true,
+  ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
+  viewport: { width: 1380, height: 1020 },
+  locale: 'en-US',
+  args: [
+    '--disable-extensions-except=' + extension, '--load-extension=' + extension,
+    '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
+  ],
+});
+
+try {
+  let proofRequests = 0;
+  browser.on('request', request => {
+    if (new URL(request.url()).hostname === 'proof-assets.reclaim-proof.com') proofRequests++;
+  });
+  await browser.setOffline(true);
+  await browser.route(/^https?:/, route => route.abort());
+  const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
+  const origin = worker.url().split('/').slice(0, 3).join('/');
+  const page = await browser.newPage();
+  const cdp = await browser.newCDPSession(page);
+  // Attach before visiting the app so even its capability probe uses CDP.
+  await cdp.send('WebAuthn.enable', { enableUI: false });
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal',
+      hasResidentKey: true, hasUserVerification: true, hasPrf: true,
+      isUserVerified: true, automaticPresenceSimulation: true,
+    },
+  });
+  let registrations = 0;
+  let assertions = 0;
+  cdp.on('WebAuthn.credentialAdded', event => { if (event.authenticatorId === authenticatorId) registrations++; });
+  cdp.on('WebAuthn.credentialAsserted', event => { if (event.authenticatorId === authenticatorId) assertions++; });
+
+  await page.goto(origin + '/index.html#/welcome');
+  await page.bringToFront();
+  assert.equal(await page.evaluate(async () => (await PublicKeyCredential.getClientCapabilities())['extension:prf']),
+    true, 'Use a recent Chromium with WebAuthn PRF support');
+  await page.getByRole('button', { name: /Create your first wallet|Get Started/i }).first().click();
+  await page.getByRole('button', { name: 'Cardano', exact: true }).click();
+  const preprod = page.getByRole('button', { name: 'Preprod', exact: true });
+  if (!await preprod.isVisible()) await page.getByText('Testnet Networks', { exact: true }).click();
+  await preprod.click();
+  await page.getByRole('button', { name: /^Create Wallet/ }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).last().click();
+  const name = 'Virtual PRF fixture';
+  const security = page.locator('.step-security');
+  await security.locator('input[type=text]').first().fill(name);
+  await security.locator('.security-tile:not(.security-tile--pending)').filter({ hasText: /PassKey/i }).first().click();
+  await security.getByRole('button', { name: 'Continue', exact: true }).click();
+  const confirm = page.locator('.step-create-confirm');
+  await confirm.waitFor();
+  assert.equal(await confirm.locator('input[type=password]').count(), 0);
+  await confirm.getByText(/recovery phrase.*lose access to my PassKey/).waitFor();
+  const switchName = { name: 'Wallet ownership proof', exact: true };
+  const optIn = confirm.getByRole('switch', switchName);
+  assert.equal(await optIn.isChecked(), false);
+  await optIn.check({ force: true });
+  const acknowledgments = confirm.locator('form input[type=checkbox]');
+  assert.equal(await acknowledgments.count(), 2);
+  for (const checkbox of await acknowledgments.all()) await checkbox.check();
+  await confirm.getByRole('button', { name: /^Create$/i }).click();
+
+  const walletId = await page.evaluate(async expected => {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      const wallet = (await chrome.storage.local.get('walletStore')).walletStore?.loggedWallet;
+      if (wallet?.name === expected && wallet.chain === 'Cardano' && wallet.network === 'Preprod'
+        && wallet.encryptionMethod === 'prf' && wallet.id > 0) return wallet.id;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error('The virtual PassKey wallet did not log in');
+  }, name);
+  assert.equal(registrations, 1);
+  assert.equal(proofRequests, 0);
+
+  // Supply only the missing chain checkpoint. Keep all wallet, authentication
+  // and preference records exactly as the normal creation flow wrote them.
+  await page.evaluate(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open('wallet-' + id);
+    open.onupgradeneeded = () => open.transaction.abort();
+    open.onerror = () => reject(new Error('Missing wallet database'));
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('sync', 'readwrite');
+      tx.objectStore('sync').put({ id: 1, hash: '00'.repeat(32), height: 1, slot: 1, time: 1, epoch: 1, epoch_slot: 1 });
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(new Error('Could not write offline checkpoint')); };
+    };
+  }), walletId);
+  await page.evaluate(async () => {
+    const { walletStore } = await import('./js/walletStore.js');
+    const { geroStore } = await import('./js/geroStore.js');
+    const deadline = Date.now() + 30_000;
+    while (!walletStore.loggedWallet || !geroStore.config.welcomeDone) {
+      if (Date.now() > deadline) throw new Error('The test wallet did not finish onboarding');
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    walletStore.isSyncing = false;
+    location.hash = '#/';
+  });
+  await page.waitForURL(origin + '/index.html#/');
+  await page.evaluate(() => chrome.storage.session.set({ openSettingsOnLoad: { tab: 'advanced' } }));
+  const toggle = page.getByRole('switch', switchName);
+  const open = page.getByRole('button', { name: 'Check ownership', exact: true });
+  await open.waitFor();
+  assert.equal(await toggle.isChecked(), true);
+  const dialog = page.locator('.proof-body');
+  const submit = dialog.getByRole('button', { name: 'Generate proof', exact: true });
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+  const initialAssertions = assertions;
+
+  // Hold the virtual prompt open. Cancelling must not start the prover.
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false });
+  await open.click();
+  await dialog.getByText(/Use your PassKey to authorize/).waitFor();
+  assert.equal(await dialog.locator('input[type=password]').count(), 0);
+  await submit.click();
+  await dialog.getByText(/Confirm with your PassKey/).waitFor();
+  await cancel.click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(assertions, initialAssertions);
+  assert.equal(proofRequests, 0);
+
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true });
+  await open.click();
+  await dialog.getByText(/Use your PassKey to authorize/).waitFor();
+  // The preflight stage comes from the real prover only after the background
+  // has authenticated the PRF output and derived the matching account key.
+  // It can be brief because the offline profile cannot fetch the parameters.
+  const preflight = page.evaluate(() => new Promise((resolve, reject) => {
+    const observer = new MutationObserver(() => {
+      const stage = document.querySelector('.proof-body [role=status] h3')?.textContent;
+      if (stage?.includes('Checking public proof data')) finish(true);
+      else if (document.querySelector('.proof-body .proof-error')) finish(false);
+    });
+    const timeout = setTimeout(() => finish(false), 60_000);
+    function finish(ok) {
+      clearTimeout(timeout);
+      observer.disconnect();
+      if (ok) resolve();
+      else reject(new Error('PassKey authentication did not reach proof preflight'));
+    }
+    observer.observe(document.querySelector('.proof-body'), { childList: true, subtree: true, characterData: true });
+  }));
+  await Promise.all([preflight, submit.click()]);
+  assert.equal(registrations, 1);
+  assert.equal(assertions, initialAssertions + 1, 'Expected one fresh virtual PassKey assertion');
+  await cancel.click();
+  await dialog.waitFor({ state: 'detached' });
+  await toggle.uncheck({ force: true });
+  await open.waitFor({ state: 'detached' });
+  console.log('Offline PassKey creation, ownership opt-in, cancellation, fresh PRF authentication and proof preflight passed.');
+} finally {
+  await browser.close();
+}

@@ -31,6 +31,7 @@
       v-if="enabled && open"
       :wallet-id="walletId"
       :secrets-id="secretsId"
+      :prf="prf"
       :wallet-name="walletName"
       @close="open = false"
     />
@@ -45,7 +46,7 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import OwnershipProofDialog from './OwnershipProofDialog.vue';
 
-const props = defineProps<{ walletId: number; secretsId: number; walletName: string }>();
+const props = defineProps<{ walletId: number; secretsId: number; walletName: string; prf?: boolean }>();
 const { t } = useTranslation();
 const enabled = ref(false);
 const busy = ref(true);

@@ -54,7 +54,7 @@
           class="mb-1 mt-0"
         >
           <template v-slot:label>
-            <span class="t-body">{{ $t('welcome.understandPasswordRecovery') }}</span>
+            <span class="t-body">{{ $t('welcome.understandPrfRecovery') }}</span>
           </template>
         </v-checkbox>
 
@@ -153,30 +153,30 @@
           </template>
         </v-checkbox>
       </v-form>
-
-      <!-- A preference only. Keep it separate from the required acknowledgments. -->
-      <div v-if="network.blockchain === Blockchain.CARDANO" class="ownership-option mt-2 pt-3 pb-2">
-        <div class="d-flex align-center justify-space-between ga-2">
-          <div class="d-flex align-center flex-wrap ga-2">
-            <span class="t-body font-weight-medium">{{ $t('settings.ownership.title') }}</span>
-            <span class="ownership-beta t-caption">{{ $t('settings.ownership.beta') }}</span>
-          </div>
-          <ToggleSwitch
-            v-model="enableOwnership"
-            :disabled="creatingWalletLoader"
-            :label="$t('settings.ownership.title')"
-            describedby="create-ownership-help"
-            :text-left="$t('common.off')"
-            :text-right="$t('common.on')"
-            font-size="10px"
-          />
-        </div>
-        <p id="create-ownership-help" class="t-caption mt-1 mb-0">
-          {{ $t('welcome.ownershipCheck') }}
-          <span v-if="accountCount > 1">{{ $t('welcome.ownershipFirstAccount') }}</span>
-        </p>
-      </div>
     </template>
+
+    <!-- Both security methods can opt in. Keep this out of the required acknowledgments. -->
+    <div v-if="network.blockchain === Blockchain.CARDANO" class="ownership-option mt-2 pt-3 pb-2">
+      <div class="d-flex align-center justify-space-between ga-2">
+        <div class="d-flex align-center flex-wrap ga-2">
+          <span class="t-body font-weight-medium">{{ $t('settings.ownership.title') }}</span>
+          <span class="ownership-beta t-caption">{{ $t('settings.ownership.beta') }}</span>
+        </div>
+        <ToggleSwitch
+          v-model="enableOwnership"
+          :disabled="creatingWalletLoader"
+          :label="$t('settings.ownership.title')"
+          describedby="create-ownership-help"
+          :text-left="$t('common.off')"
+          :text-right="$t('common.on')"
+          font-size="10px"
+        />
+      </div>
+      <p id="create-ownership-help" class="t-caption mt-1 mb-0">
+        {{ $t('welcome.ownershipCheck') }}
+        <span v-if="accountCount > 1">{{ $t('welcome.ownershipFirstAccount') }}</span>
+      </p>
+    </div>
     </div>
 
     <!-- Navigation buttons -->
@@ -407,15 +407,15 @@ const walletCreationStep = async (): Promise<void> => {
         undefined,  // addressType - use default based on chain
         { ...(midnightAddresses ? { midnightAddresses } : {}), ...newPhrase }
       );
+    }
 
-      // The wallet already exists. A preference write must never cause creation
-      // to be retried or opt any additional accounts into the beta.
-      if (enableOwnership.value && isOwnershipWallet(wallet)) {
-        try {
-          await setOwnershipEnabled(wallet.id, true);
-        } catch {
-          vmProxy['$snackbar']?.setError(vmProxy.$t('welcome.ownershipSaveError') as string);
-        }
+    // The wallet already exists and the registration output has been wiped.
+    // A preference write must never retry creation or opt in the additional accounts.
+    if (enableOwnership.value && isOwnershipWallet(wallet)) {
+      try {
+        await setOwnershipEnabled(wallet.id, true);
+      } catch {
+        vmProxy['$snackbar']?.setError(vmProxy.$t('welcome.ownershipSaveError') as string);
       }
     }
 

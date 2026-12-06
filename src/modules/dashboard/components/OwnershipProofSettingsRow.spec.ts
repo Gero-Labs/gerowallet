@@ -10,6 +10,8 @@ const env = vi.hoisted(() => ({
   save: vi.fn(async (_id: number, _enabled: boolean) => undefined),
   unsubscribe: vi.fn(),
   getDb: vi.fn(),
+  getGroup: vi.fn(),
+  evaluate: vi.fn(),
   onChange: (_enabled: boolean): void => {},
 }));
 vi.mock('@/chains/cardano/ownership/preference', () => ({
@@ -21,6 +23,8 @@ vi.mock('@/chains/cardano/ownership/preference', () => ({
   },
 }));
 vi.mock('@/db/wallet-db', () => ({ getDb: env.getDb }));
+vi.mock('@/db/gero-db', () => ({ getDb: async () => ({ table: () => ({ get: env.getGroup }) }) }));
+vi.mock('@/shared/utils/passkeyPrf', () => ({ evaluateWalletPrf: env.evaluate }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
   default: { template: '<section><slot /></section>' },
@@ -40,10 +44,10 @@ function mockPort() {
 }
 const connect = vi.fn(mockPort);
 let enabled2FA = false;
-function render() {
+function render(prf = false) {
   return mount(OwnershipProofSettingsRow, {
     attachTo: document.body,
-    props: { walletId: 9, secretsId: 3, walletName: 'Example' },
+    props: { walletId: 9, secretsId: 3, walletName: 'Example', prf },
     global: { plugins: [createTestVuetify()] },
   });
 }
@@ -67,6 +71,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   enabled2FA = false;
   env.load.mockResolvedValue(true);
+  env.getGroup.mockResolvedValue({ id: 3, encryptionMethod: 'prf', webAuthnCredentialId: 'fixture', webAuthnTransports: ['internal'] });
   env.getDb.mockResolvedValue({
     table: () => ({ where: () => ({ first: async () => ({ value: enabled2FA }) }) }),
   });
@@ -80,6 +85,76 @@ afterEach(() => {
 });
 
 describe('optional Cardano ownership proof', () => {
+  it('prompts once on submit using the parent PassKey and wipes both local copies after posting', async () => {
+    const output = new Uint8Array(32).fill(27);
+    env.evaluate.mockResolvedValueOnce(output.buffer);
+    const port = mockPort();
+    let sent: unknown;
+    port.postMessage.mockImplementation(message => { sent = structuredClone(message); });
+    connect.mockReturnValueOnce(port);
+    view = render(true);
+    await open();
+    expect(env.getGroup).toHaveBeenCalledWith(3);
+    expect(view.text()).toContain('settings.ownership.passKey');
+    expect(view.find('input[type=password]').exists()).toBe(false);
+    expect(env.evaluate).not.toHaveBeenCalled();
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    expect(env.evaluate).toHaveBeenCalledExactlyOnceWith({
+      id: 3, webAuthnCredentialId: 'fixture', webAuthnTransports: ['internal'],
+    }, expect.any(AbortSignal));
+    expect(sent).toEqual({ type: 'prove', walletId: 9, passKeyPrf: new Array(32).fill(27) });
+    expect(output.every(b => b === 0)).toBe(true);
+    expect(port.postMessage.mock.calls[0][0].passKeyPrf).toEqual(new Array(32).fill(0));
+  });
+
+  it.each(['cancel', 'disable', 'unmount'])('aborts a pending PassKey prompt on %s and discards any late result', async reason => {
+    const deferred = Promise.withResolvers<ArrayBuffer>();
+    env.evaluate.mockReturnValueOnce(deferred.promise);
+    view = render(true);
+    await open();
+    await view.get('form').trigger('submit');
+    expect(view.text()).toContain('settings.ownership.stage.passKey');
+    const signal: AbortSignal = env.evaluate.mock.calls[0][1];
+    if (reason === 'disable') env.onChange(false);
+    else if (reason === 'unmount') view.unmount();
+    else await view.findAll('button').find(b => b.text() === 'common.cancel')!.trigger('click');
+    await flushPromises();
+    expect(signal.aborted).toBe(true);
+    const late = new Uint8Array(32).fill(53);
+    deferred.resolve(late.buffer);
+    await flushPromises();
+    expect(late.every(b => b === 0)).toBe(true);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('never falls back to password when the PassKey is missing', async () => {
+    env.getGroup.mockResolvedValueOnce({ id: 3, encryptionMethod: 'prf' });
+    view = render(true);
+    await open();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.unavailable');
+    expect(view.find('form').exists()).toBe(false);
+    expect(env.evaluate).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('keeps the optional group password and TOTP checks and clears them on PassKey rejection', async () => {
+    enabled2FA = true;
+    env.getGroup.mockResolvedValueOnce({ id: 3, encryptionMethod: 'prf', webAuthnCredentialId: 'fixture', prfSpendingPassword: 'sealed' });
+    env.evaluate.mockRejectedValueOnce(new Error('private WebAuthn details'));
+    view = render(true);
+    await open();
+    await view.get('input[type=password]').setValue('test-password');
+    await view.get('form').trigger('submit');
+    expect(env.evaluate).not.toHaveBeenCalled();
+    await view.get('input[inputmode=numeric]').setValue('024680');
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.passKey');
+    expect(view.findAll('form input').map(el => (el.element as HTMLInputElement).value)).toEqual(['', '']);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
   it('only saves the account setting on opt-in and does not prompt or connect automatically', async () => {
     env.load.mockResolvedValue(false);
     view = render();

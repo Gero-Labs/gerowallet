@@ -17,7 +17,7 @@ export interface OwnershipProofDeps {
   wallets(): Promise<Record<number, Wallet>>;
   enabled(walletId: number): Promise<boolean>;
   watchEnabled(walletId: number, callback: (enabled: boolean) => void): () => void;
-  secondFactor(groupId: number, code: string | undefined, password: string): Promise<boolean>;
+  secondFactor(groupId: number, code: string | undefined, password?: string): Promise<boolean>;
   decryptRootKey(blob: string, password: string): Uint8Array;
   prove(input: {
     root: Uint8Array;
@@ -44,10 +44,24 @@ function isDashboard(sender: chrome.runtime.MessageSender | undefined, own: OwnE
 function isRequest(input: unknown): input is OwnershipRequest {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
   const request = input as Partial<OwnershipRequest>;
-  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code'].includes(key))
+  const prf = request.passKeyPrf;
+  if (prf !== undefined) {
+    if (!Array.isArray(prf) || prf.length !== 32) return false;
+    for (const byte of prf) if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
+  }
+  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf'].includes(key))
     && request.type === 'prove' && Number.isSafeInteger(request.walletId) && request.walletId > 0
-    && typeof request.password === 'string' && request.password.length > 0 && request.password.length <= 4096
+    && ((prf !== undefined && request.password === undefined)
+      || (typeof request.password === 'string' && request.password.length > 0 && request.password.length <= 4096))
     && (request.code === undefined || (typeof request.code === 'string' && /^\d{6}$/.test(request.code)));
+}
+
+function clearRequest(input: unknown): void {
+  if (!input || typeof input !== 'object') return;
+  const request = input as Partial<OwnershipRequest>;
+  if (Array.isArray(request.passKeyPrf)) request.passKeyPrf.fill(0);
+  if ('password' in request) request.password = '';
+  delete request.code;
 }
 
 /** Derive the only permitted credential (the account's first external payment key).
@@ -63,10 +77,10 @@ function paymentCredential(root: Uint8Array, group: Wallet, account: Wallet): st
   }
 }
 
-function sameAccount(active: Account | null | undefined, account: Wallet, groupId: number): boolean {
+function sameAccount(active: Account | null | undefined, account: Wallet, group: Wallet): boolean {
   return isOwnershipWallet(active) && active.id === account.id && active.network === account.network
     && active.publicKey === account.publicKey && resolveAccountIndex(active) === resolveAccountIndex(account)
-    && secretsWalletId(active) === groupId;
+    && secretsWalletId(active) === group.id && (active.encryptionMethod ?? 'password') === (group.encryptionMethod ?? 'password');
 }
 
 async function proveForAccount(
@@ -76,9 +90,10 @@ async function proveForAccount(
   const { signal } = controller;
   const { store } = deps;
   let root: Uint8Array | undefined;
+  let prf: Uint8Array<ArrayBuffer> | undefined;
   const clearCredentials = () => {
-    request.password = '';
-    delete request.code;
+    clearRequest(request);
+    prf?.fill(0);
   };
   const wipe = () => {
     clearCredentials();
@@ -109,19 +124,23 @@ async function proveForAccount(
     const account = wallets[walletId];
     if (!isOwnershipWallet(account) || account.id !== walletId) throw new Refusal('unsupported');
     const group = secretsWallet(account, wallets);
-    if (!isOwnershipWallet(group) || !group.encryptedPrivateKey || group.parentWalletId != null
+    const usePassKey = group.encryptionMethod === 'prf';
+    if (!isOwnershipWallet(group) || group.parentWalletId != null
+      || (account.encryptionMethod !== undefined && account.encryptionMethod !== (group.encryptionMethod ?? 'password'))
+      || usePassKey !== (request.passKeyPrf !== undefined)
+      || (usePassKey ? !group.prfEncryptedPrivateKey || !group.webAuthnCredentialId : !group.encryptedPrivateKey)
       || resolveAccountIndex(group) !== 0 || (account.id !== group.id && resolveAccountIndex(account) === 0)) {
       throw new Refusal('unsupported');
     }
     const checkAccount = () => {
       check();
-      if (!sameAccount(store.loggedWallet, account, group.id) || !sameAccount(deps.current(), account, group.id)) {
+      if (!sameAccount(store.loggedWallet, account, group) || !sameAccount(deps.current(), account, group)) {
         throw new Refusal('changed');
       }
     };
     await ready();
     checkAccount();
-    // Count the password and second factor together under the group's existing back-off.
+    // Count all factors together under the group's existing back-off.
     // No authentication exception, prover message or secret is ever forwarded to a page.
     await withUnlockThrottle(group.id, async () => {
       checkAccount();
@@ -129,12 +148,29 @@ async function proveForAccount(
       if (!authorized) throw new Refusal('unauthorized');
       checkAccount();
       try {
-        root = deps.decryptRootKey(group.encryptedPrivateKey, request.password);
-      } catch {
+        if (usePassKey) {
+          // WebAuthn runs in the dashboard. Only opening this group's own sealed
+          // root authenticates its result. Never accept an unlocked root from it.
+          const { decryptPrivateKeyWithPrf, verifySpendingPassword } = await import('@/shared/utils/webauthn-prf');
+          checkAccount();
+          if (group.prfSpendingPassword && (!request.password ||
+            !await verifySpendingPassword(request.password, group.prfSpendingPassword))) throw new Refusal('unauthorized');
+          checkAccount();
+          prf = Uint8Array.from(request.passKeyPrf!);
+          request.passKeyPrf!.fill(0);
+          root = await decryptPrivateKeyWithPrf(group.prfEncryptedPrivateKey!, group.webAuthnCredentialId!, String(group.id), prf.buffer);
+          checkAccount();
+        } else {
+          root = deps.decryptRootKey(group.encryptedPrivateKey, request.password);
+        }
+      } catch (error) {
+        root?.fill(0);
+        if (error instanceof Refusal) throw error;
         throw new Refusal('unauthorized');
+      } finally {
+        clearCredentials();
       }
     }, { rejected: () => false, rejection: (e) => e instanceof Refusal && e.code === 'unauthorized' });
-    clearCredentials();
     checkAccount();
     const credential = paymentCredential(root, group, account);
     if (!/^[0-9a-f]{56}$/.test(credential)) throw new Refusal('failed');
@@ -189,9 +225,12 @@ export function createOwnershipProofPort(deps: OwnershipProofDeps) {
     port.onDisconnect.addListener(disconnect);
     const receive = (input: unknown) => {
       port.onMessage.removeListener(receive);
-      if (!connected) return;
-      if (!isRequest(input)) return send({ type: 'result', ok: false, error: 'invalid' });
-      if (busy) return send({ type: 'result', ok: false, error: 'busy' });
+      if (!connected) return clearRequest(input);
+      const valid = isRequest(input);
+      if (!valid || busy) {
+        clearRequest(input);
+        return send({ type: 'result', ok: false, error: valid ? 'busy' : 'invalid' });
+      }
       busy = true;
       void proveForAccount(deps, input, controller, send).catch((error: unknown) => {
         if (controller.signal.aborted) return send({ type: 'result', ok: false, error: 'cancelled' });

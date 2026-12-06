@@ -10,6 +10,7 @@ import { getDb, setWalletConfiguration } from '@/db/wallet-db';
 import { decryptPrivateKey, SecretPurpose } from '@/shared/utils/crypto';
 import { sealKeySecret, sealTextSecret } from '@/shared/utils/secretWriters';
 import { generateTotpCode } from '@/shared/utils/security';
+import * as passkey from '@/shared/utils/webauthn-prf';
 import { createOwnershipProofPort, type OwnershipProofDeps } from './ownershipProof';
 import { unlockThrottle, UNLOCK_FREE_ATTEMPTS, verifySecondFactor } from './unlockGuards';
 
@@ -80,6 +81,197 @@ function setup(index = 3) {
   }
   return { deps, group, selected, store, current, decrypted, disable: () => notify(false), stop, open };
 }
+
+// A synthetic authenticator output. Exercise the real parent-id HKDF and AES-GCM
+// envelope, including for a child whose stored record contains no credential.
+const prfBytes = () => new Uint8Array(32).fill(19);
+
+async function setupPassKey(index = 3) {
+  const fixture = setup(index);
+  const { group, selected, store, current, deps } = fixture;
+  group.encryptionMethod = store.loggedWallet.encryptionMethod = current.encryptionMethod = 'prf';
+  delete group.encryptedPrivateKey;
+  group.webAuthnCredentialId = 'dGVzdC1jcmVkZW50aWFs';
+  group.prfEncryptedPrivateKey = await passkey.encryptPrivateKeyWithPrf(
+    master.bytes(), group.webAuthnCredentialId, String(group.id), prfBytes().buffer,
+  );
+  deps.secondFactor = vi.fn(async () => true);
+  const input = () => ({ type: 'prove', walletId: selected.id, passKeyPrf: Array.from(prfBytes()) });
+  return { ...fixture, input };
+}
+
+describe('PassKey ownership authorization', () => {
+  it.each([0, 3])('opens the group key for account %i with only its PassKey and clears both buffers', async (index) => {
+    const { open, input, deps, group, selected } = await setupPassKey(index);
+    if (index) expect(selected.encryptionMethod).toBeUndefined();
+    let witness: Uint8Array;
+    deps.prove = vi.fn(async job => {
+      witness = job.root;
+      expect(job.account).toBe(index);
+      expect(Array.from(witness)).toEqual(Array.from(master.bytes()));
+    });
+    const port = open();
+    const message = input();
+    const output = message.passKeyPrf;
+    port.send(message);
+    await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: true, credential: hash(index) }]));
+    expect(deps.secondFactor).toHaveBeenCalledWith(group.id, undefined, undefined);
+    expect(deps.enabled).toHaveBeenCalledWith(selected.id);
+    expect(deps.decryptRootKey).not.toHaveBeenCalled();
+    expect(output).toEqual(Array(32).fill(0));
+    expect(witness.every(byte => byte === 0)).toBe(true);
+  });
+
+  it.each([
+    ['short', new Array(31).fill(1)], ['long', new Array(33).fill(1)], ['sparse', new Array(32)],
+    ...[-1, 256, 1.25, null, '7'].map(bad => ['bad byte ' + String(bad), [...new Array(31).fill(1), bad]]),
+  ] as [string, unknown[]][])('rejects and erases a malformed PRF (%s)', async (_, bytes) => {
+    const { open, deps, input } = await setupPassKey();
+    const port = open();
+    port.send({ ...input(), passKeyPrf: bytes });
+    expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'invalid' }]);
+    expect(bytes).toEqual(new Array(bytes.length).fill(0));
+    expect(deps.secondFactor).not.toHaveBeenCalled();
+    expect(deps.prove).not.toHaveBeenCalled();
+  });
+
+  it.each(['password-wallet', 'missing-prf', 'missing-ciphertext', 'missing-credential', 'child-mode', 'store-mode', 'manager-mode'])(
+    'never substitutes another unlock route for a mismatched %s', async scenario => {
+      const { open, deps, group, selected, store, current, input } = await setupPassKey();
+      // Even a usable fallback blob and the correct password cannot change the selected mode.
+      group.encryptedPrivateKey = 'encrypted';
+      if (scenario === 'password-wallet') group.encryptionMethod = store.loggedWallet.encryptionMethod = current.encryptionMethod = 'password';
+      if (scenario === 'missing-ciphertext') delete group.prfEncryptedPrivateKey;
+      if (scenario === 'missing-credential') delete group.webAuthnCredentialId;
+      if (scenario === 'child-mode') selected.encryptionMethod = 'password';
+      if (scenario === 'store-mode') store.loggedWallet.encryptionMethod = 'password';
+      if (scenario === 'manager-mode') current.encryptionMethod = 'password';
+      const port = open();
+      const message = input();
+      const output = message.passKeyPrf;
+      port.send(scenario === 'missing-prf' ? { ...request } : { ...message, password: request.password });
+      const error = scenario === 'manager-mode' || scenario === 'store-mode' ? 'changed' : 'unsupported';
+      await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error }]));
+      if (scenario !== 'missing-prf') expect(output).toEqual(Array(32).fill(0));
+      expect(deps.secondFactor).not.toHaveBeenCalled();
+      expect(deps.decryptRootKey).not.toHaveBeenCalled();
+      expect(deps.prove).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a wrong PRF under the group throttle and never returns the decryption error', async () => {
+    const { open, input, deps, group } = await setupPassKey();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (let i = 0; i < UNLOCK_FREE_ATTEMPTS; i++) {
+        const port = open();
+        const message = input();
+        const bytes = message.passKeyPrf;
+        bytes[10] ^= 1;
+        port.send(message);
+        await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'unauthorized' }]));
+        expect(bytes).toEqual(Array(32).fill(0));
+      }
+      await expect(unlockThrottle.assertAllowed(group.id)).rejects.toThrow();
+      const port = open();
+      const message = input();
+      const bytes = message.passKeyPrf;
+      port.send(message);
+      await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'throttled', retryAfterMs: expect.any(Number) }]));
+      expect(bytes).toEqual(Array(32).fill(0));
+      expect(deps.prove).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('applies the parent’s real TOTP policy to a child even without an extra PRF spending password', async () => {
+    const { open, input, group, deps } = await setupPassKey();
+    const secret = 'JBSWY3DPEHPK3PXP';
+    const db = await getDb(group.id);
+    try {
+      await setWalletConfiguration(group.id, 'twoFactorEnabled', true);
+      await setWalletConfiguration(group.id, 'encryptedTotpSecret', await sealTextSecret(secret, request.password, SecretPurpose.SecurityData));
+      deps.secondFactor = async (id, code, password) => verifySecondFactor((await getDb(id)).table('config'), code, password);
+      for (const partial of [{ password: request.password }, { code: generateTotpCode(secret) }]) {
+        const port = open();
+        port.send({ ...input(), ...partial });
+        await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'unauthorized' }]));
+      }
+      expect(deps.prove).not.toHaveBeenCalled();
+      const valid = open();
+      valid.send({ ...input(), password: request.password, code: generateTotpCode(secret) });
+      await vi.waitFor(() => expect(valid.replies).toEqual([{ type: 'result', ok: true, credential: hash(3) }]), { timeout: 5000 });
+      expect(deps.prove).toHaveBeenCalledOnce();
+    } finally {
+      await db.delete();
+    }
+  }, 15_000);
+
+  it('requires the configured spending password and second factor in addition to a valid PRF', async () => {
+    const { open, input, deps, group } = await setupPassKey();
+    group.prfSpendingPassword = await passkey.hashSpendingPassword(request.password);
+    deps.secondFactor = vi.fn(async (id, code) => id === group.id && code === request.code);
+    for (const extra of [{ code: request.code }, { code: request.code, password: 'wrong' }, { password: request.password, code: '888888' }]) {
+      const rejected = open();
+      const message = { ...input(), ...extra };
+      const bytes = message.passKeyPrf;
+      rejected.send(message);
+      await vi.waitFor(() => expect(rejected.replies).toEqual([{ type: 'result', ok: false, error: 'unauthorized' }]), { timeout: 10_000 });
+      expect(bytes).toEqual(Array(32).fill(0));
+      expect(deps.prove).not.toHaveBeenCalled();
+    }
+    const port = open();
+    const message = { ...input(), password: request.password, code: request.code };
+    const bytes = message.passKeyPrf;
+    port.send(message);
+    await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: true, credential: hash(3) }]), { timeout: 10_000 });
+    expect(deps.secondFactor).toHaveBeenCalledWith(group.id, request.code, request.password);
+    expect(bytes).toEqual(Array(32).fill(0));
+    expect(message.password).toBe('');
+    expect(message.code).toBeUndefined();
+    expect(deps.decryptRootKey).not.toHaveBeenCalled();
+    expect(deps.prove).toHaveBeenCalledOnce();
+  }, 45_000);
+
+  it('wipes a key that finishes opening after cancellation, and rejects a simultaneous request without retaining its PRF', async () => {
+    const { open, input, deps, disable } = await setupPassKey();
+    const decrypt = passkey.decryptPrivateKeyWithPrf;
+    let release: () => void;
+    let opened: Uint8Array;
+    let prf: Uint8Array;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const spy = vi.spyOn(passkey, 'decryptPrivateKeyWithPrf').mockImplementationOnce(async (...args) => {
+      prf = new Uint8Array(args[3]);
+      opened = await decrypt(...args);
+      await pending;
+      return opened;
+    });
+    try {
+      const first = open();
+      const message = input();
+      const bytes = message.passKeyPrf;
+      first.send(message);
+      await vi.waitFor(() => expect(opened).toBeDefined());
+      const second = open();
+      const other = input();
+      const otherBytes = other.passKeyPrf;
+      second.send(other);
+      expect(second.replies).toEqual([{ type: 'result', ok: false, error: 'busy' }]);
+      expect(otherBytes).toEqual(Array(32).fill(0));
+      disable();
+      expect(bytes).toEqual(Array(32).fill(0));
+      release();
+      await vi.waitFor(() => expect(first.replies).toEqual([{ type: 'result', ok: false, error: 'cancelled' }]));
+      expect(prf.every(byte => byte === 0)).toBe(true);
+      expect(opened.every(byte => byte === 0)).toBe(true);
+      expect(deps.prove).not.toHaveBeenCalled();
+    } finally {
+      release();
+      spy.mockRestore();
+    }
+  });
+});
 
 describe('dashboard-only ownership port', () => {
   it('uses the selected account’s opt-in, the parent’s actual encrypted key and its current TOTP policy', async () => {
