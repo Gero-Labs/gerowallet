@@ -38,7 +38,10 @@ export function isVaultKeyHardware(
 
 /**
  * The flag of each device type in the gero-sync flag service. Default OFF, and only an exact `true`
- * opens it: a flag not loaded yet, or a service that cannot be reached, is closed.
+ * opens it. On a page, a flag not loaded yet or a service that cannot be reached is closed (the
+ * store's fallback). The worker reads the last values a page loaded (`featureFlagMirror.ts`, never
+ * the fallbacks), closed until a page loaded them once; every action it gates starts from a page,
+ * which holds it back on its own reading first.
  */
 export const VAULT_HARDWARE_FLAGS = {
   Ledger: 'isVaultsLedgerEnabled',
