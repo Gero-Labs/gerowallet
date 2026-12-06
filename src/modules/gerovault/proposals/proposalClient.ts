@@ -41,11 +41,14 @@ interface Answer<T> {
 /**
  * How this wallet proves itself for one signature: its spending password, or (a PassKey wallet)
  * the root key bytes its PassKey just opened in this page, with the password too when the wallet
- * set one. The caller wipes the bytes once the request answered or failed.
+ * set one, or (a hardware wallet, which signs in the page) its own witness file, which the worker
+ * checks as made by this owner and posts to the room. The caller wipes the bytes once the request
+ * answered or failed.
  */
 export interface ProposalSignAuth {
   readonly password?: string;
   readonly privateKeyBytes?: number[];
+  readonly witnessFile?: string;
 }
 
 export type SendToBackground = (request: { method: string; data: unknown }) => Promise<unknown>;
@@ -106,6 +109,7 @@ export function createProposalClient(send: SendToBackground = request => Messagi
       txId,
       ...(auth.password ? { password: auth.password } : {}),
       ...(auth.privateKeyBytes ? { privateKeyBytes: auth.privateKeyBytes } : {}),
+      ...(auth.witnessFile ? { witnessFile: auth.witnessFile } : {}),
     }),
     addWitness: (walletId, vaultId, proposalId, witnessFile) => call('GEROVAULT_PROPOSAL_ADD_WITNESS', { walletId, vaultId, proposalId, witnessFile }),
     reject: (walletId, vaultId, proposalId, reason) => call('GEROVAULT_PROPOSAL_REJECT', { walletId, vaultId, proposalId, reason }),

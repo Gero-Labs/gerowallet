@@ -97,9 +97,18 @@ export async function signVaultBundleOnLedger(
   });
   if (!plan || plan.txId !== input.bundle.txId || plan.bodyCbor !== input.bundle.bodyCbor) return fail('LEDGER_UNSIGNABLE');
   if (!(await isLedgerSignable(plan.bodyCbor, plan)).ok) return fail('LEDGER_UNSIGNABLE');
-  const request = await ledgerVaultSignRequest(plan.bodyCbor, plan);
+  // A device request or preview that cannot be built is a body this flow cannot sign: said as
+  // such, before the device is asked, never thrown raw.
+  let request: Awaited<ReturnType<typeof ledgerVaultSignRequest>>;
+  let preview: ReturnType<typeof devicePreview>;
+  try {
+    request = await ledgerVaultSignRequest(plan.bodyCbor, plan);
+    preview = devicePreview({ ...plan, paths: plan.roles.map(role => vaultWitnessPath(role, plan.ownIndex)) });
+  } catch {
+    return fail('LEDGER_UNSIGNABLE');
+  }
 
-  ledgerPrompt.current = { step: 'sign', sign: devicePreview({ ...plan, paths: plan.roles.map(role => vaultWitnessPath(role, plan.ownIndex)) }) };
+  ledgerPrompt.current = { step: 'sign', sign: preview };
   // A device call that fails after BEGIN leaves the worker's allowance used until it expires: the
   // retry prepares again, which replaces it (one allowance per wallet), so it never blocks a retry.
   let witnesses: { role: VaultWitnessRole; vkey: string; signature: string }[];
