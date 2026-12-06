@@ -2,11 +2,14 @@ import TimeAgo from 'javascript-time-ago'
 import en from 'javascript-time-ago/locale/en'
 import de from 'javascript-time-ago/locale/de'
 import es from 'javascript-time-ago/locale/es'
+import ja from 'javascript-time-ago/locale/ja'
 import i18n, { getLocaleCode } from '@/plugins/i18n'
 
 TimeAgo.addDefaultLocale(en)
 TimeAgo.addLocale(de)
 TimeAgo.addLocale(es)
+// A language missing here reads in English: TimeAgo falls back without a warning.
+TimeAgo.addLocale(ja)
 
 const formatters: Record<string, TimeAgo> = {}
 
