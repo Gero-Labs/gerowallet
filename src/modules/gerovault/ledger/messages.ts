@@ -33,11 +33,15 @@ export const LEDGER_ATTEST_KIND_KEYS: Readonly<Record<AttestedDigest['kind'], st
   removal: 'gerovault.ledger.confirm.kind.other',
   import: 'gerovault.ledger.confirm.kind.other',
   endorsement: 'gerovault.ledger.confirm.kind.other',
-  drepKey: 'gerovault.ledger.confirm.kind.other',
+  drepKey: 'gerovault.ledger.confirm.kind.drepKey',
 };
+
+/** The DRep key's own signature of a DRep key announcement (GV-109): step 2 of 2 on the device. */
+export const LEDGER_DREP_POSSESSION_KEY = 'gerovault.ledger.confirm.kind.drepPossession';
 
 /** Every other line of the Ledger screens. */
 export const LEDGER_NOTE_KEYS: readonly string[] = [
+  LEDGER_DREP_POSSESSION_KEY,
   'gerovault.ledger.confirm.title',
   'gerovault.ledger.confirm.body',
   'gerovault.ledger.confirm.path',

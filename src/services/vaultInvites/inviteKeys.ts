@@ -35,7 +35,9 @@ import {
   multisigAccountPublicKey,
   vaultKeyHashes,
   verifyAttestation,
+  verifyKeyPossession,
   type AttestedDigest,
+  type DRepKeyVersion,
   type MultisigAccountPublicKey,
   type OwnerAttestation,
   type VaultNetwork,
@@ -87,12 +89,23 @@ export interface VaultKeyMaterial extends VaultKeyPublic {
   attest(subject: AttestedDigest): Promise<OwnerAttestation>;
   /** The DRep key (role 3) at the same index (GV-93), 32 bytes of lowercase hex. */
   readonly drepKey: string;
-  /** Signs a 32-byte digest (hex) with the DRep key: the possession signature of an announcement. */
-  signWithDRepKey(digest: string): string;
+  /**
+   * The possession proof of a DRep key announcement: the DRep key's own signature over
+   * `subject.digest`, in the form this signer can make (`drepKeys.ts`): v 1 raw (software keys),
+   * v 2 CIP-8 (a Ledger, GV-109), checked before it is returned.
+   */
+  proveDRepKey(subject: AttestedDigest): Promise<DRepPossession>;
   /** Overwrites the signing key. Every later `attest` throws. */
   wipe(): void;
   /** False once the key can no longer attest (a Ledger whose page went away). Absent: always live. */
   live?(): boolean;
+}
+
+/** A DRep key's possession proof and the announcement version that carries it. */
+export interface DRepPossession {
+  readonly v: DRepKeyVersion;
+  /** v 1: 64 bytes; v 2: the stored CIP-8 proof. Lowercase hex. */
+  readonly possession: string;
 }
 
 export type VaultKeyDeps = DeriveMultisigAccountKeyDeps & {
@@ -232,11 +245,11 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
       return stored.attestation;
     },
     drepKey,
-    signWithDRepKey(digest) {
+    async proveDRepKey(subject) {
       if (wiped) throw new OwnAccountKeyError('locked');
       const key = Ed25519PrivateKey.fromExtendedBytes(Uint8Array.from(drepSigning));
       try {
-        return key.sign(HexBlob(digest)).hex();
+        return { v: 1, possession: key.sign(HexBlob(subject.digest)).hex() };
       } finally {
         key.bytes().fill(0);
       }
@@ -312,9 +325,18 @@ export async function openLedgerVaultKey(
       return stored.attestation;
     },
     drepKey,
-    signWithDRepKey() {
-      // A DRep key announcement signed on the device is its own issue; nothing signs it here.
-      throw new OwnAccountKeyError('not-supported');
+    async proveDRepKey(subject) {
+      // The device signs a CIP-8 message with the DRep key `3/index` (Cardano app 8.0.4 and later),
+      // never a bare digest: the v 2 form. Kept only when it is this DRep key's signature.
+      if (wiped || !attester.live()) throw new OwnAccountKeyError('locked');
+      if (subject.kind !== 'drepKey') throw new OwnAccountKeyError('not-supported');
+      const signed = await attester.attest(chosen, subject, 'drep');
+      if (signed.signingPublicKeyHex !== drepKey) throw new LedgerVaultError('LEDGER_WRONG_DEVICE');
+      const stored = canonicalAttestation(ledgerAttestationOf(signed, subject));
+      if (stored.ok === false || !(await verifyKeyPossession(stored.attestation.proof, drepKey, subject.digest))) {
+        throw new LedgerVaultError('LEDGER_BAD_SIGNATURE');
+      }
+      return { v: 2, possession: stored.attestation.proof };
     },
     wipe() {
       wiped = true;

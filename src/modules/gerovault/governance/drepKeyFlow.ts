@@ -5,10 +5,14 @@
  * index attests the digest, and the DRep key (role 3) at that index signs it too. Only the
  * announcement leaves: public keys and signatures. It is also stored on this wallet's own record,
  * since the vault's DRep script needs every owner's key, this one's included.
+ *
+ * A Ledger wallet (GV-109) sends the account keys its page exported and the id of the page's port
+ * to the device (`LedgerKeyAuth`) instead of a password: the device signs both, the attestation
+ * with `0/index` and the possession proof with `3/index` (the v 2 form), and each is verified here.
  */
 import { drepKeyDigest, drepKeyText, encodeDRepKeyAnnouncement, verifyDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
-import type { VaultKeyAuth, VaultKeyMaterial } from '@/services/vaultInvites/inviteKeys';
+import type { LedgerKeyAuth, VaultKeyAuth, VaultKeyMaterial } from '@/services/vaultInvites/inviteKeys';
 
 export interface AnnounceDRepKeyDeps {
   getVault(walletId: number, vaultId: string): Promise<VaultRecord | undefined>;
@@ -32,7 +36,7 @@ export class DRepKeyFlowError extends Error {
 const HEX32 = /^[0-9a-f]{64}$/;
 
 export async function announceDRepKeyFlow(
-  input: { readonly walletId?: unknown; readonly vaultId?: unknown; readonly password?: unknown; readonly privateKeyBytes?: unknown },
+  input: { readonly walletId?: unknown; readonly vaultId?: unknown; readonly password?: unknown; readonly privateKeyBytes?: unknown; readonly ledger?: unknown },
   deps: AnnounceDRepKeyDeps,
 ): Promise<{ readonly announcement: string; readonly text: string }> {
   const { walletId, vaultId } = input ?? {};
@@ -46,6 +50,8 @@ export async function announceDRepKeyFlow(
   const auth: VaultKeyAuth = {
     ...(typeof input.password === 'string' && input.password ? { password: input.password } : {}),
     ...(input.privateKeyBytes instanceof Uint8Array ? { privateKeyBytes: input.privateKeyBytes } : {}),
+    // Checked by `openLedgerVaultKey`, and used only for a Ledger wallet.
+    ...(input.ledger && typeof input.ledger === 'object' ? { ledger: input.ledger as LedgerKeyAuth } : {}),
   };
   const key = await deps.openKey(walletId, auth, record.ownIndex);
   let announcement: string;
@@ -53,8 +59,10 @@ export async function announceDRepKeyFlow(
     if (key.credential !== self.credential) throw new DRepKeyFlowError('key-mismatch');
     const body = { network: record.network, vaultId: record.vaultId, credential: self.credential, drepKey: key.drepKey };
     const digest = drepKeyDigest(body);
-    const attestation = await key.attest({ kind: 'drepKey', digest, network: record.network });
-    announcement = encodeDRepKeyAnnouncement({ ...body, attestation, possession: key.signWithDRepKey(digest) });
+    const subject = { kind: 'drepKey', digest, network: record.network } as const;
+    const attestation = await key.attest(subject);
+    const { v, possession } = await key.proveDRepKey(subject);
+    announcement = encodeDRepKeyAnnouncement({ ...body, v, attestation, possession });
   } finally {
     key.wipe();
   }
