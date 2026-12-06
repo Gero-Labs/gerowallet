@@ -9,6 +9,8 @@
  */
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
+import { WalletType } from '@/models/types';
+import { walletStore } from '@/stores/walletStore';
 import type { UnsignedTxBundle, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { signingFileText } from './bundle';
 import { VaultSpendError, type VaultSpendErrorCode } from './errors';
@@ -36,11 +38,27 @@ const CODES: Readonly<Record<string, VaultSpendErrorCode>> = {
 
 const defaultSend: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request);
 
-/** Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`, and the rest of `CODES`. */
+/** The logged wallet, when it is a Ledger: its signature is made on the device (GV-106). */
+export type LedgerSigner = (input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle }) => Promise<VaultWitnessFile> | null;
+
+const defaultLedger: LedgerSigner = (input) => {
+  const wallet = walletStore.loggedWallet as { id?: unknown; type?: unknown; publicKey?: string } | null;
+  if (wallet?.type !== WalletType.Ledger || wallet.id !== input.walletId) return null;
+  return import('@/modules/gerovault/ledger/ledgerVaultSign').then(m => m.signVaultBundleOnLedger({ ...input, wallet: { publicKey: wallet.publicKey } }));
+};
+
+/**
+ * Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`, and
+ * the rest of `CODES`. For a Ledger wallet, the device signs instead (`signVaultBundleOnLedger`) and
+ * no password is sent: every screen that signs for a vault goes through here.
+ */
 export async function requestVaultWitnessFile(
   input: { readonly walletId: number; readonly vaultId: string; readonly bundle: UnsignedTxBundle; readonly password?: string; readonly privateKeyBytes?: number[] },
   send: SendToBackground = defaultSend,
+  ledger: LedgerSigner = defaultLedger,
 ): Promise<VaultWitnessFile> {
+  const onLedger = ledger({ walletId: input.walletId, vaultId: input.vaultId, bundle: input.bundle });
+  if (onLedger) return onLedger;
   const reply = await send({
     method: MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE,
     data: {

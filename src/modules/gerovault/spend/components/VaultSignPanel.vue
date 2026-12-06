@@ -7,6 +7,13 @@
       <v-icon size="16" aria-hidden="true">mdi-check-circle</v-icon>{{ $t('gerovault.spend.sign.signed') }}
     </p>
 
+    <!-- A Ledger signs on the device (GV-106): the sheet lists what it will show before it is asked. -->
+    <div v-else-if="support === 'ledger'" class="vault-sign__form" data-test="sign-ledger">
+      <p v-if="vaultId && !ledgerChecked" class="t-caption vault-sign__hint" data-test="sign-ledger-check-hint">{{ $t('gerovault.ledger.sign.checkFirst') }}</p>
+      <GButton class="vault-sign__button" tier="primary" :loading="busy" :disabled="disabled" data-test="sign-ledger-button" @click="emit('sign', '')">
+        <v-icon size="small" start aria-hidden="true">mdi-usb-flash-drive-outline</v-icon>{{ $t('gerovault.ledger.sign.button') }}
+      </GButton>
+    </div>
     <GNote v-else-if="support === 'hardware'" icon="mdi-usb-flash-drive-outline" role="status" data-test="sign-not-yet">
       {{ $t('gerovault.spend.sign.hardwareNotYet') }}
     </GNote>
@@ -63,12 +70,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { ledgerCheckedHere } from '@/modules/gerovault/ledger/ledgerCheckMemory';
 import type { VaultSignerSupport } from '../signer';
 
 const props = withDefaults(defineProps<{
@@ -84,7 +92,9 @@ const props = withDefaults(defineProps<{
   passwordToo?: boolean;
   /** The field and the button in one row that never wraps (the foot of the Sign proposal dialog): the field is what shrinks. */
   inline?: boolean;
-}>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false, inline: false });
+  /** The vault being signed for: a Ledger owner is offered the script check until this device ran it. */
+  vaultId?: string;
+}>(), { signed: false, disabled: false, busy: false, error: null, passwordToo: false, inline: false, vaultId: undefined });
 
 /**
  * `sign(password)` for a recovery-phrase wallet; `sign(password, rootKeyBytes)` for a PassKey
@@ -94,6 +104,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ (e: 'sign', password: string, rootKeyBytes?: Uint8Array): void; (e: 'failed', text: string): void }>();
 
 const { t } = useTranslation();
+/** Whether this device's Ledger check of the vault passed once (`LedgerScriptCheck`): a hint, never a gate. */
+const ledgerChecked = computed(() => !!props.vaultId && ledgerCheckedHere(props.vaultId));
 const password = ref('');
 const passKeyError = ref<string | null>(null);
 
@@ -147,6 +159,10 @@ function passKeyFailed(): void {
 }
 .vault-sign--inline .vault-sign__button {
   flex: none;
+}
+.vault-sign__hint {
+  margin: 0;
+  color: var(--g-text-2);
 }
 .vault-sign__done {
   display: flex;

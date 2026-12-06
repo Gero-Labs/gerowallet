@@ -362,6 +362,7 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   announcement: (aid, kind) => announcementHooks.forPush(aid, kind),
   vaultInvite: (t, setupId) => vaultInviteHooks.forPush(t, setupId),
   vaultProposal: (roomId, seq) => vaultProposalHooks.forPush(roomId, seq),
+  vaultOfRoom: (roomId) => vaultProposalHooks.vaultOfRoom(roomId),
   settleVaultRows: () => vaultProposalHooks.settle(),
   locale: storedLocale,
   tokenInfo: storedTokenInfo,

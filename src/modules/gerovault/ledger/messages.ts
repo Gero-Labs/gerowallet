@@ -17,6 +17,11 @@ export const LEDGER_VAULT_ERROR_KEYS: Readonly<Record<LedgerVaultErrorCode, stri
   LEDGER_WRONG_DEVICE: 'gerovault.ledger.error.wrongDevice',
   LEDGER_BAD_SIGNATURE: 'gerovault.ledger.error.badSignature',
   LEDGER_SCRIPT_MISMATCH: 'gerovault.ledger.error.scriptMismatch',
+  LEDGER_UNSIGNABLE: 'gerovault.ledger.error.unsignable',
+  LEDGER_UNSIGNABLE_BUILD: 'gerovault.ledger.error.unsignableBuild',
+  LEDGER_HASH_MISMATCH: 'gerovault.ledger.error.hashMismatch',
+  LEDGER_WRONG_PATH: 'gerovault.ledger.error.wrongPath',
+  LEDGER_EXPIRED: 'gerovault.ledger.error.expired',
 };
 
 /** What the confirmation sheet calls each attestation the device is asked for. */
@@ -54,6 +59,29 @@ export const LEDGER_NOTE_KEYS: readonly string[] = [
   'gerovault.ledger.check.info',
   'gerovault.ledger.check.again',
   'gerovault.ledger.progress',
+  'gerovault.ledger.sign.button',
+  'gerovault.ledger.sign.checkFirst',
+  'gerovault.ledger.sign.title',
+  'gerovault.ledger.sign.body',
+  'gerovault.ledger.sign.ada',
+  'gerovault.ledger.sign.change',
+  'gerovault.ledger.sign.fee',
+  'gerovault.ledger.sign.drepPath',
+  'gerovault.ledger.sign.expertMode',
+  'gerovault.ledger.sign.certificates',
+  'gerovault.ledger.sign.withdrawals',
+  'gerovault.ledger.sign.votes',
+  'gerovault.ledger.sign.deposit',
+  'gerovault.ledger.sign.cert.stakeRegister',
+  'gerovault.ledger.sign.cert.stakeDeregister',
+  'gerovault.ledger.sign.cert.stakeDelegate',
+  'gerovault.ledger.sign.cert.voteDelegate',
+  'gerovault.ledger.sign.cert.stakeVoteDelegate',
+  'gerovault.ledger.sign.cert.drepRegister',
+  'gerovault.ledger.sign.cert.drepRetire',
+  'gerovault.ledger.sign.cert.drepUpdate',
+  'gerovault.ledger.sign.cert.other',
+  'gerovault.ledger.sign.more',
 ];
 
 /** Every key above, for the catalog spec. */

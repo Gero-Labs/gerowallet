@@ -208,6 +208,7 @@
         <section class="glass-panel gerovault-spend__panel">
           <VaultSignPanel
             :support="support"
+            :vault-id="vaultId"
             :signed="ownSigned"
             :disabled="review.status !== 'ready'"
             :busy="signing"
@@ -269,6 +270,7 @@
         </section>
       </div>
     </template>
+    <LedgerPromptSheet v-if="support === 'ledger'" />
   </div>
 </template>
 
@@ -319,6 +321,7 @@ import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
 import { signerSupport } from '@/modules/gerovault/spend/signer';
+import { assertOwnLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
@@ -327,6 +330,7 @@ import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile, witnessesOf } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
 
@@ -756,6 +760,7 @@ async function build(): Promise<void> {
       currentSlot: currentSlot.value,
     });
     const bundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
+    await assertOwnLedgerCanSign(wallet.value, current.context, [bundle]);
     // Held to the cap before the review opens: a send that would take another vault of this wallet
     // past its release cap is not proposed.
     const capped = await spendCap.check(current.record, [await reviewBundle(bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults })]);

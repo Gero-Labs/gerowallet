@@ -65,6 +65,7 @@
           <section class="glass-panel gerovault-import-signatures__panel">
             <VaultSignPanel
               :support="support"
+              :vault-id="vaultId"
               :signed="!!ownSignature"
               :disabled="review.status !== 'ready'"
               :busy="signing"
@@ -124,6 +125,7 @@
         </template>
       </template>
     </template>
+    <LedgerPromptSheet v-if="support === 'ledger'" />
   </div>
 </template>
 
@@ -163,6 +165,7 @@ import {
 } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 
 defineOptions({ name: 'GerovaultImportSignatures' });
