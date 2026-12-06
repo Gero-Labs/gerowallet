@@ -177,6 +177,8 @@ function whoWhen(row: ProposalRow): string {
   const context = props.context;
   const credential = row.view.proposer;
   const age = ageText(row.view.createdAt, props.nowMs, t);
+  // Prepared by a proposer device (GV-111): its label and role, never an owner's name.
+  if (row.view.preparedBy) return `${t('gerovault.proposals.row.proposer', { name: displayLabel(row.view.preparedBy.label) })} · ${age}`;
   if (!context || !credential) return age;
   const participant = participantByCredential(context, credential);
   const fallback = t('gerovault.spend.signers.owner', { n: context.owners.indexOf(credential) + 1 });

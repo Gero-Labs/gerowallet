@@ -24,6 +24,8 @@ import {
 import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from './context';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { historyEntries, memoryStore, mockReader, utxo, vaultFixture, withManifest, type VaultFixture } from './__fixtures__/vaultFixtures';
+import { GEROVAULT_DRILL_INPUTS } from './contextKeys';
+import type { DrillState } from '@/modules/gerovault/release/firstSpendDrill';
 import { Blockchain, Network, WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { askKeystone, cancelKeystone, keystonePrompt } from '@/modules/gerovault/keystone/keystonePrompt';
@@ -48,7 +50,10 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-async function mountAt(path: string, options: { store: VaultStore; reader?: VaultChainReader; wallet?: boolean; fundingVerified?: boolean; tick?: () => string | undefined }) {
+/** Unless a test says otherwise, the vault has made its first spend (GV-21): its drill is over. */
+const DRILL_DONE: DrillState = { kind: 'done', txId: 'cd'.repeat(32) };
+
+async function mountAt(path: string, options: { store: VaultStore; reader?: VaultChainReader; wallet?: boolean; fundingVerified?: boolean; tick?: () => string | undefined; drill?: DrillState }) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -85,6 +90,7 @@ async function mountAt(path: string, options: { store: VaultStore; reader?: Vaul
         [GEROVAULT_CHAIN_READER as symbol]: () => reader,
         ...(options.fundingVerified !== undefined ? { [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => options.fundingVerified } : {}),
         [GEROVAULT_CHAIN_TICK as symbol]: options.tick ?? (() => undefined),
+        [GEROVAULT_DRILL_INPUTS as symbol]: { state: async () => options.drill ?? DRILL_DONE, held: async () => ({ lovelace: 0n, assets: 0 }) },
       },
     },
   });
@@ -269,6 +275,27 @@ describe('vault screen', () => {
     expect(wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="vault-address"]').find('.chunked-value__copy').exists()).toBe(false);
     expect(wrapper.get('[data-test="vault-address-closed"]').text()).toBe('gerovault.detail.address.notOpen');
+  });
+
+  it('hides the address and Receive until the vault has made its first spend, and says what the drill asks (GV-21)', async () => {
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(f.record, f.manifest)]), fundingVerified: true, drill: { kind: 'in_force' } });
+    expect(wrapper.find('[data-test="vault-address-value"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="vault-address-drill"]').text()).toBe('gerovault.drill.addressHidden');
+    expect(wrapper.get('[data-test="vault-drill"]').text()).toContain("Until this vault has sent once with 2 owners' signatures, put at most 100 ADA in it with Deposit");
+    // This wallet is an owner: its own Send is the drill deposit.
+    expect(wrapper.find('[data-test="vault-deposit"]').exists()).toBe(true);
+  });
+
+  it('keeps Receive closed while the drill cannot be read, and offers Deposit only to an owner during it', async () => {
+    const unknown = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(f.record, f.manifest)]), fundingVerified: true, drill: { kind: 'unknown' } });
+    expect(unknown.wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(false);
+    expect(unknown.wrapper.get('[data-test="vault-drill"]').text()).toContain("couldn't check whether the vault has sent its first transaction");
+    unknown.wrapper.unmount();
+    const backup = { ...f.record, participants: f.record.participants.map(p => (p.self ? { ...p, role: 'backupHolder' as const } : p)) };
+    const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(backup, f.manifest)]), fundingVerified: true, drill: { kind: 'in_force' } });
+    expect(wrapper.find('[data-test="vault-deposit"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="vault-drill"]').text()).toContain('only an owner puts money in it: at most 100 ADA');
   });
 
   it('shows the scripts and the vault id only in the Details layer', async () => {

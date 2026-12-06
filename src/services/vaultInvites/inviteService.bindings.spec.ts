@@ -29,7 +29,7 @@ import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow
 import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { FakeSync, FakeSyncError } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
-import { cip8AttestationOf, type VaultKeyMaterial } from './inviteKeys';
+import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
 import { ACK_PREFIX, VAULT_DEVICE_KEY, createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
 import { stakeAddressOf } from '@/modules/gerovault/invites/blockedDisplay';
 import { setupManifest } from './bindingFlow';
@@ -52,9 +52,12 @@ const YUVAL = 642203;
 const ACCOUNT_OF: Record<number, number> = { [ADAM]: 0, [DANA]: 1, [YUVAL]: 2 };
 const NAMES: Record<number, string> = { [ADAM]: 'Adam', [DANA]: 'Dana', [YUVAL]: 'Yuval' };
 
-async function material(walletId: number, index: number): Promise<VaultKeyMaterial> {
+async function material(walletId: number, chooseOrIndex: number | VaultIndexChooser): Promise<VaultKeyMaterial> {
   const account = accounts[ACCOUNT_OF[walletId]];
-  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(account.toPublic().hex())), index);
+  const accountKey = multisigAccountPublicKey(account.toPublic().hex());
+  // The service hands over a chooser for a new index, as the worker's `openVaultKey` takes it.
+  const index = typeof chooseOrIndex === 'function' ? await chooseOrIndex(accountKey) : chooseOrIndex;
+  const keys = await deriveVaultPublicKeys(await deriveRoleKeys(accountKey), index);
   const credential = (await vaultKeyHashes(keys)).payment;
   const signer = account.derive([0, index]).toRawKey();
   let wiped = false;
@@ -101,6 +104,7 @@ function device(walletId: number, more: readonly number[] = [], wrap: (m: VaultK
   const build = (): InviteService => createInviteService({
     api: createInviteApi(sync.transport(name, async () => (await records.deviceKey())?.publicKey ?? null)),
     records,
+    newVaultKeyOpen: async type => deviceGate.open(type),
     keys: {
       open: async (id, auth, index) => {
         if (auth.password !== 'right') throw new OwnAccountKeyError('wrong-password');
@@ -115,6 +119,7 @@ function device(walletId: number, more: readonly number[] = [], wrap: (m: VaultK
     },
     vaultIndexes: id => vaultStore.indexes(id),
     keyGroup: async () => [],
+    registeredKeyHashes: async () => new Set<string>(),
     vaults: vaultStore,
     resolveHandle: async () => null,
     random: n => fixed(`${name} random ${++seed}`, n),
@@ -127,7 +132,12 @@ function device(walletId: number, more: readonly number[] = [], wrap: (m: VaultK
 
 const RIGHT = { password: 'right' };
 
+/** The vault hardware flag gate the services ask (vaultHardware.ts); open unless a test closes it. */
+const deviceGate = { asked: [] as (string | undefined)[], closed: false, open(type: string | undefined): boolean { this.asked.push(type); return !this.closed; } };
+
 beforeEach(() => {
+  deviceGate.asked = [];
+  deviceGate.closed = false;
   clock += 60_000;
   sync = new FakeSync(() => clock);
 });
@@ -209,6 +219,31 @@ describe('the vault device key (D1)', () => {
   });
 });
 
+describe('a closed vault hardware flag (isVaults<Device>Enabled)', () => {
+  const codeOf = async (work: Promise<unknown>) => work.then(() => 'none', (e: unknown) => (e as { code?: string }).code);
+
+  it('refuses a new vault key at Create, Join and Link this device, asking with the wallet\'s type', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const setup = await start(adam, 2);
+    expect(deviceGate.asked).toEqual(['Normal']);
+    await dana.service.status();
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const { invites } = await dana.service.refreshInvites();
+
+    deviceGate.closed = true;
+    expect(await codeOf(adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Another', owners: 2, threshold: 2 }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(0);
+
+    // Open again, the same invitation goes through: nothing was used up.
+    deviceGate.closed = false;
+    await dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT });
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(1);
+  });
+});
+
 describe('a vault key held on a Ledger: the own binding only from a click (GV-105)', () => {
   /** A device-held key (`live` set) that counts its binding requests and refuses the first `refusals`. */
   function ledgerKey(refusals = 0) {
@@ -269,6 +304,35 @@ describe('a vault key held on a Ledger: the own binding only from a click (GV-10
     const { setup: again } = await adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT });
     expect(ledger.asked.bindings).toBe(2);
     expect(again.relay).toMatchObject({ status: 'final' });
+  });
+});
+
+describe('an invitation from a co-owner of a vault held here (GV-110)', () => {
+  it('names that vault as the one it may succeed, decided on the device; anyone else sees an ordinary invitation', async () => {
+    const adam = device(ADAM);
+    const dana = device(DANA);
+    const yuval = device(YUVAL);
+    const first = await start(adam, 2);
+    await joinByName(adam, dana, first.setupId, 0);
+    const done = await adam.service.refreshSetup({ setupId: first.setupId });
+    await dana.service.refreshInvites();
+    const oldVault = await saveInitiatorVault(adam, first);
+    expect((await vaultStore.get(DANA, oldVault))?.status).toBe('accepted');
+    expect(done.relay?.vaultId).toBe(oldVault);
+
+    // Adam's device invites Dana and Yuval to a new vault ("Change owners": one owner added).
+    const next = (await adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Ops petty cash, new owners', owners: 3, threshold: 2 })).setup;
+    await yuval.service.status();
+    await adam.service.invite({ setupId: next.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    await adam.service.invite({ setupId: next.setupId, n: 1, stakeCredential: credentialOf('Yuval') });
+
+    const forDana = (await dana.service.refreshInvites()).invites;
+    expect(forDana.find(i => i.setupId === next.setupId)?.successorOf).toMatchObject([{ vaultId: oldVault, name: 'Ops petty cash' }]);
+    // The invitation she already answered is not a successor of anything.
+    expect(forDana.find(i => i.setupId === first.setupId)?.successorOf).toBeUndefined();
+    // Yuval holds no vault with Adam: an ordinary invitation.
+    const forYuval = (await yuval.service.refreshInvites()).invites;
+    expect(forYuval.find(i => i.setupId === next.setupId)?.successorOf).toBeUndefined();
   });
 });
 
@@ -416,6 +480,10 @@ describe('three owners: bindings, each cosigner\'s approval, final', () => {
     // Each cosigner sees it needs one approval; a wrong password changes nothing.
     const [danaInvite] = (await dana.service.refreshInvites()).invites;
     expect(danaInvite.join?.link).toBe('needsApproval');
+    // A joining owner's device binding is a new key going in: held back while the device flag is off.
+    deviceGate.closed = true;
+    await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_NOT_OPEN' });
+    deviceGate.closed = false;
     await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: { password: 'wrong' } })).rejects.toMatchObject({ code: 'WRONG_PASSWORD' });
     expect((await dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).join?.link).toBe('sent');
     const half = await adam.service.refreshSetup({ setupId: setup.setupId });

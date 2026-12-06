@@ -11,3 +11,4 @@ export * from './payloads';
 export * from './build';
 export * from './receive';
 export * from './lifecycle';
+export * from './activity';

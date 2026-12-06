@@ -52,6 +52,7 @@
         </section>
 
         <SpendApprovalSheet
+          :address-book="addressBook"
           :review="review"
           :network="ready.context.network"
           :payment-script-hash="ready.context.paymentScriptHash"
@@ -131,6 +132,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -177,6 +179,8 @@ const { load, wallet, walletId, currentSlot } = useVaultSpend(vaultId);
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(walletId, computed(() => ready.value?.context ?? null));
 const support = computed(() => signerSupport(wallet.value));
 const sessionKey = computed(() => (ready.value && walletId.value !== null ? spendSessionKey(walletId.value, ready.value.context.vaultId) : null));
 const session = computed(() => (sessionKey.value ? spendSession(sessionKey.value) ?? null : null));

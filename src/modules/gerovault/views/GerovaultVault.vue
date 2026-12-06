@@ -12,9 +12,10 @@
       </div>
       <div class="gerovault-vault__actions" data-test="vault-header-actions">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
-        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
+        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open; during the
+             first-spend drill only from an owner's own wallet (GV-21). -->
         <GButton
-          v-if="canDeposit && !closedOut"
+          v-if="canDeposit && !closedOut && drill.mayDeposit.value"
           tier="secondary"
           data-test="vault-deposit"
           @click="deposit()"
@@ -118,9 +119,13 @@
           <strong>{{ $t(fundingNote.title) }}</strong>
           {{ $t(fundingNote.text, fundingNote.params) }}
         </GNote>
-        <GButton v-if="fundingNote.action === 'link'" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
+        <GButton v-if="fundingNote.action === 'link' && linkAllowed.ok" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
           {{ $t('gerovault.invite.link.action') }}
         </GButton>
+        <!-- A hardware wallet whose device type is not open to new vault keys yet (its flag is off). -->
+        <p v-else-if="fundingNote.action === 'link' && linkDeviceClosed" class="t-body-sm" data-test="vault-funding-link-closed">
+          {{ $t('gerovault.invite.link.deviceClosed') }}
+        </p>
         <GButton
           v-else-if="fundingNote.action === 'owners'"
           compact
@@ -141,6 +146,12 @@
         {{ $t('gerovault.release.closedNote') }}
       </GNote>
 
+      <!-- The first-spend drill (GV-21): what the vault takes until its owners have spent from it once. -->
+      <GNote v-if="drillNote" icon="mdi-shield-check-outline" role="status" data-test="vault-drill">
+        <strong>{{ $t('gerovault.drill.title') }}</strong>
+        {{ drillNote }}
+      </GNote>
+
       <div class="gerovault-vault__summary">
         <VaultBalancePanel
           :state="chain.balanceState.value"
@@ -153,6 +164,7 @@
         <VaultAddressPanel
           :address="facts.addresses.base"
           :receiving="canDeposit && !closedOut"
+          :drill="drill.inDrill.value"
           :arrivals="arrivals"
           :threshold="{ threshold: facts.template.threshold, owners: facts.template.ownerCount }"
         >
@@ -214,7 +226,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, inject, ref, watch } from 'vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
@@ -236,7 +248,7 @@ import {
 } from '@/modules/gerovault/gerovaultRoutes';
 import { walletStore } from '@/stores/walletStore';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
-import { vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
+import { linkEligibility, vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 import { InviteClientError, inviteClient, keystoneAuth, ledgerAuth, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
@@ -260,6 +272,9 @@ import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
 import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
+import { useVaultDrill } from '@/modules/gerovault/release/useVaultDrill';
+import { GEROVAULT_DRILL_INPUTS } from '@/modules/gerovault/detail/contextKeys';
+import { DRILL_MAX_LOVELACE, isOwnerWallet } from '@/modules/gerovault/release/firstSpendDrill';
 
 defineOptions({ name: 'GerovaultVault' });
 
@@ -332,8 +347,28 @@ const backupChip = computed(() => {
 const walletVaults = ref<readonly VaultRecord[]>([]);
 watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async ([id, to]) => {
   if (id === undefined || !to) return;
-  walletVaults.value = await store.list(id).catch(() => []);
+  const own = await store.list(id).catch(() => [] as VaultRecord[]);
+  // A change of owners (GV-110) whose new vault another wallet on this device holds: named from there.
+  // Read from the store: the change's new vault is written on the record from Create.
+  const change = own.find(v => v.vaultId === record.value?.vaultId)?.ownerChange;
+  const elsewhere = change && change.walletId !== id && change.successorVaultId === to && !own.some(v => v.vaultId === to)
+    ? await store.get(change.walletId, to).catch(() => undefined)
+    : undefined;
+  walletVaults.value = elsewhere ? [...own, elsewhere] : own;
 }, { immediate: true });
+/**
+ * The first-spend drill (GV-21), while deposits are open: Receive and the address stay hidden, and
+ * only an owner's own wallet deposits, at most 100 ADA in all and no token, until the owners spend once.
+ */
+const injectedDrill = inject(GEROVAULT_DRILL_INPUTS, null);
+const drill = useVaultDrill(record, chain.reader, chain.history, computed(() => canDeposit.value && !closedOut.value), injectedDrill ? r => injectedDrill.state(r) : undefined);
+const drillNote = computed(() => {
+  const state = drill.state.value;
+  if (!drill.inDrill.value || !state || !record.value || !facts.value) return '';
+  if (state.kind === 'unknown') return t('gerovault.drill.noteUnknown');
+  const params = { threshold: facts.value.template.threshold, max: formatLovelaceAsAda(DRILL_MAX_LOVELACE) };
+  return t(isOwnerWallet(record.value) ? 'gerovault.drill.note' : 'gerovault.drill.noteNotOwner', params);
+});
 const { openSendDialog } = useQuickActionDialogs();
 function deposit(): void {
   const address = facts.value?.addresses.base;
@@ -367,12 +402,16 @@ const fundingNote = computed(() => {
 
 // "Link this device" (the vault key closed before this device's binding was made) ----------------
 const linkOpen = ref(false);
+// The wallet's vault keys: what the Ledger script check needs, whatever the device flags say.
 const eligibility = computed(() => vaultKeyEligibility(walletStore.loggedWallet));
 const linkKeySource = computed(() => (eligibility.value.ok ? eligibility.value.keySource : null));
+// Link this device puts a binding into the vault: a hardware wallet needs its device flag on too.
+const linkAllowed = computed(() => linkEligibility(walletStore.loggedWallet));
+const linkDeviceClosed = computed(() => { const e = linkAllowed.value; return 'reason' in e && e.reason === 'DEVICE_NOT_OPEN'; });
 
 /** Opens the vault key in the background for the one attestation; throws an `InviteClientError`. */
 async function linkThisDevice(password: string): Promise<void> {
-  const e = eligibility.value;
+  const e = linkAllowed.value;
   const logged = walletStore.loggedWallet;
   if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
   const auth = e.keySource === 'passkey' ? await passKeyAuth(logged)

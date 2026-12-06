@@ -202,7 +202,9 @@ InviteBody = {
   vaultKeys: { payment: bstr 32, stake: bstr 32 },   // the initiator's vault keys, raw Ed25519
   revokeHash:   bstr 32,                    // SHA-256(revokeSecret), section 4.4
   issuedAt:     uint,
-  expiresAt:    uint
+  expiresAt:    uint,
+  ? role:       "viewer" | "proposer"       // section 12; absent for an owner, and then
+                                            // invitee may be present; with it, never
 }
 
 Attestation = { method: 0 | 1, proof: bstr (1..2048) }
@@ -797,13 +799,14 @@ Sealed to that cosigner's `device.x25519Pub` (one wrap, slot 0). `manifest` is t
 of the `VaultManifest` (`encodeManifest`), version 1. Plaintext at most 32,768 bytes (a manifest
 of 20 owners with one binding each is about 19 KiB).
 
-- `bindings`: only for three or more owners. The manifest carries the initiator's binding and any
+- `bindings`: only for three or more owners, or when keyless joiners are in the setup (section 12). The manifest carries the initiator's binding and any
   cosigner bindings already received.
 - `final`: every owner entry carries at least one binding.
 
 **Cosigner checks** (`openSetupState`, in this order): the `setupId` is one it accepted
 (`WRONG_SETUP`); `seq` is above the last one applied (`STALE_SEQ`: ignored); the manifest is on
-the invitation's network (`WRONG_NETWORK`), version 1, with owners only, the standard template,
+the invitation's network (`WRONG_NETWORK`), version 1, with owners only (and in `final` the
+viewers and proposers of section 12), the standard template,
 the invitation's threshold and owner count (`BAD_MANIFEST`); its own entry holds exactly the vault
 keys it accepted with, and the inviter's entry the keys the INVITE carried (`BAD_MANIFEST`); the
 scripts and the vault id are the ones these owners' keys give, computed by the cosigner
@@ -920,9 +923,156 @@ them itself, through the same relay:
   revoke hash it opens); `threeOwner` (each owner's binding, the `bindings` state, the cosigner's
   BINDING, the `final` state, each sealed); and its own `negative` list of 23 inputs (targets:
   `accept`, `acceptThree`, `binding`, `setupState`, `setupStateTwo`).
+- `keyless` (section 12): a two-owner vault with a viewer and a proposer invited by link: the four
+  devices' keys, both role invitations, both keyless ACCEPTs (digest, device signature, MAC), the
+  keyless body digests, the `bindings` state to the cosigner (with the proposer to admit) and to the
+  keyless devices, the cosigner's BINDING with its admission (and its size), both keyless BINDINGs,
+  the `final` state; and its own `negative` list of 29 inputs (targets: `keylessAccept`,
+  `keylessBinding`, `admissions`, `keylessState`, `ownerState`, `ownerAccept`, `invite`,
+  `inviteOpen`; a case with a `field` must be refused for that rule). Plaintexts only: the seal
+  is that of section 3, with the kinds named in section 12.
 
 Every secret is `BLAKE2b-256("gero-vault-invite vectors|<label>")`; the vault keys are the manifest
 specs' test participants. The spec also re-derives every sealed object from the file alone with
 libsodium and a hand-written HKDF over HMAC-SHA256, independent of this module's code.
 Regenerate only after a deliberate contract change:
 `WRITE_INVITE_VECTORS=1 npx vitest run src/shared/gerovault/invite/inviteVectors.spec.ts`.
+
+---
+
+## 12. Viewers and proposers at setup (GV-153, added 4 Dec 2026)
+
+Decided 3 Dec 2026 (#1928, decisions A and (i)): a **viewer** (follows the vault) and a **proposer**
+(prepares requests, GV-111) join **at setup only**, by QR or link. Neither holds a vault key, so
+neither signs with one: the vault device key (9.1) signs for them. Nothing here changes an owner's
+bytes: an INVITE without `role`, an ACCEPT, a BINDING without `admissions` and a SETUP_STATE without
+`proposers` are exactly as before.
+
+### 12.1 INVITE
+
+`role: "viewer" | "proposer"` (4.1). An invitation with a role is a link copy: `invitee` absent
+(`BAD_FIELD`). One QR or link per keyless invitee, as for an owner. At most 20 viewers and 10
+proposers per setup (the manifest's bounds, and the size of 12.7); they take no owner slot and the
+relay waits for owners only. One device joins a setup once, in one role: the initiator refuses a
+second ACCEPT from a device key already in the setup.
+
+- **Opening fails closed.** `openSignedInvite` (and `openLinkInvite`) refuse an invitation with a
+  role unless the caller lists that role (`roles`; owner only by default): `BAD_FIELD`, `body.role`.
+  A client without this section therefore never answers a viewer's or proposer's link as an owner.
+- **An owner ACCEPT never answers it.** The initiator opens a response to a role invitation with
+  `inviteRole` set, and `openSignedAccept` then refuses whatever it holds (`BAD_FIELD`, `role`): the
+  holder of a viewer link has its MAC key, and could otherwise seat itself as an owner.
+
+### 12.2 KEYLESS ACCEPT (keyless joiner → initiator; sealed as KIND `ACCEPT`)
+
+```
+SignedKeylessAccept = { body: KeylessAcceptBody, deviceSig: bstr 64, mac: bstr 32 }
+
+KeylessAcceptBody = {
+  v: 1, kind: "accept-keyless",
+  network:    text,
+  setupId:    bstr 16,
+  invite:     bstr 32,                     // the inviteDigest of the invitation it answers
+  role:       "viewer" | "proposer",        // the role that invitation named
+  label:      label,                        // how the joiner names its device
+  device: { ed25519Pub: bstr 32, x25519Pub: bstr 32 },
+  acceptedAt: uint
+}
+```
+
+- `keylessAcceptDigest = BLAKE2b-256("gero-vault-invite/v1|ACCEPT-KEYLESS|" || canonicalCBOR(body))`.
+- `deviceSig` = Ed25519 by `device.ed25519Pub` (the vault device key) over that digest.
+- `mac` = `HMAC-SHA256(macKey, "gero-vault-invite/v1|ACCEPT-MAC|" || digest)`, always (link only).
+- Filed as gero-sync response kind `accept` with the link's `joinToken` (7.5.10), so no relay change.
+- `label` is already in its written form (`writeLabel`: NFC, trimmed, no format, separator,
+  private-use or unassigned character), else `BAD_FIELD` `body.label`: it becomes the binding's
+  label, and a label only the read rule takes would make the body unbuildable for everyone. The
+  same holds for each label in `proposers` (12.4).
+- **Checks** (`openSignedKeylessAccept`): structure; `setupId`, `network`, `invite` (`WRONG_*`);
+  `role` equal to the invitation's (`BAD_FIELD`); `acceptedAt` ≤ now + 300 (`NOT_YET_VALID`) and before the
+  invitation's expiry (`EXPIRED`); the MAC (`BAD_MAC`); `deviceSig` (`BAD_SIGNATURE`).
+
+- **Not taken.** An ACCEPT that comes after the bindings round started, from a device key (Ed25519
+  or X25519) already in the setup, or past the bounds, is not used. Neither is a joiner the initiator
+  removes before the round. Each is sent one `cancelled` state (9.8) proven by its link's revoke
+  secret, at `seq` 2³¹ − 1, so its device stops waiting. The initiator withdraws its open viewer
+  and proposer links when the round starts. A keyless join that hears nothing ends a week after
+  its invitation expired.
+
+### 12.3 The keyless binding body
+
+`keylessBody = deviceBinding({ vaultId, role, ed25519Pub, x25519Pub, label })`, `bindingVersion` 1,
+no credential and no vault keys (`../manifest.ts`). It is fixed by the ACCEPT and the vault id, so
+the initiator and every owner compute it themselves; the keyless device only signs it.
+
+### 12.4 The bindings round with keyless joiners
+
+After the last owner's ACCEPT, the initiator runs a `bindings` round (9.4) whenever a keyless joiner
+is in the setup, **two owners included**:
+
+- To each keyless joiner, `bindings` with the owners-only manifest. It checks the state against
+  the invitation (network, threshold, owner count, the inviter's keys, the scripts and vault id
+  from the owners' keys, every binding) and answers:
+  ```
+  KeylessBinding = { v: 1, kind: "binding-keyless", setupId: bstr 16, seq: uint,
+                     deviceId: bstr 16, deviceSig: bstr 64 }
+  ```
+  sealed as KIND `BINDING`, filed as response kind `binding` (gero-sync takes it: the device filed
+  an `accept`). `deviceSig` is the device key's over `bindingDeviceDigest(keylessBody)`. The
+  initiator checks it against the joiner of that device id (`openKeylessBindingMessage`:
+  `WRONG_SETUP`, `BAD_FIELD` for a `seq` not sent, `BAD_BINDING`).
+- To each cosigner, `bindings` with `proposers: [{ ed25519Pub, x25519Pub, label }]` (sorted by
+  `ed25519Pub`, 1 to 10, `bindings` only, else `BAD_FIELD`) when proposers joined. The cosigner's
+  BINDING then carries
+  `admissions: [{ proposer: bstr 16, signature: bstr 64 }]` (sorted by `proposer`, one each): its
+  device key over `proposerAdmissionDigest(keylessBody)` of each proposer it admits.
+  `openBindingMessage` checks each against a proposer the states named (`BAD_FIELD`) and the
+  sender's device key (`BAD_SIGNATURE`). Admitting is the owner's decision: its client shows who it
+  admits before the BINDING goes, and admits only the proposers the owner named (none by default). A two-owner cosigner, whose binding rode in its ACCEPT, sends it
+  again with its admissions.
+
+### 12.5 Admission and the final manifest
+
+- A **viewer** is admitted by the initiator's device (`admittedBy`, over `viewerAdmissionDigest`);
+  `openSetupState` takes no other admitter (`BAD_BINDING`, `viewer.admittedBy`).
+- A **proposer** needs admissions from owner devices of at least `threshold` distinct owners (the
+  initiator's and the cosigners'), as the manifest requires (GV-111).
+- `final` carries every keyless joiner whose `deviceSig` arrived and whose admissions are complete;
+  one that is not by the time every owner is bound is left out, and the initiator is told.
+
+### 12.6 SETUP_STATE checks, keyless
+
+`openSetupState` takes `viewers` and `proposers` in a `final` manifest (never in `bindings`:
+`BAD_MANIFEST`), and verifies each binding's `deviceSig` and each admission by a device the
+manifest binds to an owner (`BAD_BINDING`). A keyless device checks with `keyless: { role }`
+instead of its own vault keys (both, or neither: `BAD_FIELD`, `expectation`).
+
+- **Owners opt in.** An owner's client takes proposers to admit and keyless entries only with
+  `allowKeyless` (else `BAD_FIELD` `proposers`, `BAD_MANIFEST` `roles`): one that cannot show who
+  else joins never accepts them unseen. The same refusal is what a client written before this
+  section answers, so a setup with keyless joiners finishes only when every owner's client
+  implements it; until clients say so in their ACCEPT (an open question), the initiator offers
+  viewers and proposers only where its owners run such a client, and shows an owner whose client
+  refuses the state as waiting.
+- **Every state names the inviter.** A `bindings` or `final` state must carry the inviter's own
+  attested binding (`BAD_MANIFEST`, `inviter-unbound`), as 9.4 says it does. Without it a state is
+  anybody's: it could ask a keyless device to sign for a vault the inviter never set up, or stall
+  any device with a high `seq`. In `final`, its own binding must be there in that role with exactly
+its device keys (`BAD_MANIFEST`, detail `own-device`: it was left out). After `final` it
+acknowledges the manifest as a keyless participant and keeps it as a keyless record
+(`keylessVaultStore`, #1939). It compares the verification number with the initiator as an owner
+does; the number covers the keyed roles only.
+
+### 12.7 Sizes
+
+- **BINDING.** A CIP-8 binding with one admission is 846 bytes (vectors); ten admissions add about
+  900. That fits the BINDING cap of 3,072 bytes (gero-sync: 3,088 of ciphertext) with the
+  extension's CIP-8 bindings. An expired-transaction binding with ten admissions could exceed it: a
+  client that makes those sends fewer admissions, or the cap is raised with gero-sync first.
+- **SETUP_STATE.** A viewer entry is about 480 bytes and a proposer entry about 460 plus 104 per
+  admission. Twenty owners alone are about 19 KiB (9.4), so the full 20 viewers and 10 proposers do
+  not fit the 32,768-byte cap for a large vault. The initiator checks the final state before it
+  sends it (`fitsSetupState`) and leaves out the keyless joiners that do not fit (last joined
+  first), telling the initiator; it stops offering keyless invitations once the owners and the
+  keyless joiners so far would not leave room for another. The cap is not raised.
+

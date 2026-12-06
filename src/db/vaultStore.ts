@@ -50,6 +50,7 @@ import type {
   VaultCandidateInput,
   VaultCloseOut,
   VaultIndexRow,
+  VaultOwnerChange,
   VaultListFilter,
   VaultParticipantInput,
   VaultRecord,
@@ -57,7 +58,7 @@ import type {
   VaultStore,
   VaultStoreErrorCode,
 } from '@/modules/gerovault/contracts';
-import { VAULT_NOTIFY_GROUPS } from '@/modules/gerovault/contracts';
+import { OWNER_CHANGE_TEXT, VAULT_NOTIFY_GROUPS } from '@/modules/gerovault/contracts';
 import { VaultLookError, readVaultLook, type VaultLook } from '@/modules/gerovault/look/lookRules';
 
 export class VaultStoreError extends Error {
@@ -71,6 +72,7 @@ export class VaultStoreError extends Error {
 }
 
 const TABLE = 'vaults';
+const KEYLESS_TABLE = 'keyless_vaults';
 const HEX32 = /^[0-9a-f]{64}$/;
 const HEX_CBOR = /^(?:[0-9a-f]{2})+$/;
 const NETWORKS: readonly VaultNetwork[] = ['mainnet', 'preprod', 'preview'];
@@ -81,7 +83,28 @@ const VERIFICATION_METHODS: readonly string[] = ['number', 'qr', 'external', 'en
 const MAX_SCRIPT_HEX = 16384;
 const MAX_PARTICIPANTS = MAX_OWNERS + MAX_BACKUP_KEYS;
 const MAX_VERIFICATIONS = 256;
-const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications', 'closeOut', 'look'];
+const PATCH_KEYS: readonly string[] = ['name', 'labels', 'manifest', 'verifications', 'drepKey', 'notifications', 'closeOut', 'look', 'ownerChange'];
+const HEX16 = /^[0-9a-f]{32}$/;
+
+/** A change of owners (GV-110) as it is stored, or null to forget it. Its meaning is the model's to check. */
+function readOwnerChange(value: unknown): VaultOwnerChange | null {
+  if (value === null) return null;
+  const c = value as Record<string, unknown> | undefined;
+  if (!c || typeof c !== 'object' || Object.keys(c).some(k => !['startedAt', 'change', 'walletId', 'setupId', 'successorVaultId'].includes(k))) invalid('A change of owners is a change, a wallet and its times');
+  const { startedAt, change, walletId, setupId, successorVaultId } = c;
+  if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt <= 0) invalid('A change of owners starts at a time');
+  if (typeof change !== 'string' || !OWNER_CHANGE_TEXT.test(change)) invalid('A change of owners says what each owner does');
+  if (typeof walletId !== 'number' || !Number.isSafeInteger(walletId) || walletId <= 0) invalid('A change of owners names the wallet that creates the new vault');
+  if (setupId !== undefined && (typeof setupId !== 'string' || !HEX16.test(setupId))) invalid('A change of owners names its setup');
+  if (successorVaultId !== undefined && (typeof successorVaultId !== 'string' || !HEX32.test(successorVaultId))) invalid('A change of owners names its new vault');
+  return {
+    startedAt,
+    change,
+    walletId,
+    ...(typeof setupId === 'string' ? { setupId } : {}),
+    ...(typeof successorVaultId === 'string' ? { successorVaultId } : {}),
+  };
+}
 /** A close-out of the largest vault is a handful of proposals; a list longer than this is not one. */
 const MAX_CLOSE_OUT_BATCHES = 64;
 /** A Shelley address in bech32, as a close-out destination is kept (checked again where it is used). */
@@ -161,10 +184,11 @@ async function database(walletId: number): Promise<Dexie> {
  * Runs `work` in one transaction on the vaults table. Only Dexie calls and synchronous checks may
  * run inside it: awaiting anything else would end the transaction early.
  */
-async function withVaults<T>(walletId: number, mode: 'r' | 'rw', work: (table: Table<StoredRow, string>) => Promise<T>): Promise<T> {
+async function withVaults<T>(walletId: number, mode: 'r' | 'rw', work: (table: Table<StoredRow, string>, keyless: Table<{ vaultId: string }, string>) => Promise<T>): Promise<T> {
   const db = await database(walletId);
   try {
-    return await db.transaction(mode, TABLE, () => work(db.table<StoredRow, string>(TABLE)));
+    // The keyless table (keylessVaultStore.ts) is in scope so that adding a vault can see it.
+    return await db.transaction(mode, [TABLE, KEYLESS_TABLE], () => work(db.table<StoredRow, string>(TABLE), db.table<{ vaultId: string }, string>(KEYLESS_TABLE)));
   } catch (error) {
     if (error instanceof VaultStoreError) throw error;
     throw new VaultStoreError('STORE_UNAVAILABLE', 'The vaults of this wallet could not be read or written', { cause: error });
@@ -349,9 +373,11 @@ async function addCandidate(walletId: number, input: VaultCandidateInput): Promi
     updatedAt: now,
     acceptedAt: null,
   };
-  return withVaults(walletId, 'rw', async table => {
+  return withVaults(walletId, 'rw', async (table, keyless) => {
     const existing = await table.get(record.vaultId);
     if (existing && !isRemoved(existing)) throw new VaultStoreError('VAULT_EXISTS', 'This wallet already holds this vault');
+    // A wallet holds a vault keyed or keyless (GV-153), never both: the keyless row is removed first.
+    if (await keyless.get(record.vaultId)) throw new VaultStoreError('VAULT_EXISTS', 'This wallet follows this vault without a key');
     // A removed vault comes back as a new one: the tombstone gives way to the full record.
     await table.put(record);
     return record;
@@ -381,8 +407,9 @@ async function accept(walletId: number, vaultId: string, input: VaultAcceptInput
 async function update(walletId: number, vaultId: string, patch: VaultRecordPatch): Promise<VaultRecord> {
   assertVaultId(vaultId);
   if (!patch || typeof patch !== 'object') invalid('A patch is an object');
-  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records, DRep keys, notifications, the close-out and the look change');
+  if (Object.keys(patch).some(key => !PATCH_KEYS.includes(key))) invalid('Only the name, labels, manifest, verification records, DRep keys, notifications, the close-out, the look and a change of owners change');
   const closeOut = patch.closeOut === undefined ? undefined : readCloseOut(patch.closeOut);
+  const ownerChange = patch.ownerChange === undefined ? undefined : readOwnerChange(patch.ownerChange);
   const look = patch.look === undefined ? undefined : readLook(patch.look);
   if (patch.notifications !== undefined) {
     const prefs = patch.notifications as Record<string, unknown> | null;
@@ -436,6 +463,11 @@ async function update(walletId: number, vaultId: string, patch: VaultRecordPatch
     if (patch.notifications !== undefined) next.notifications = { ...(current.notifications ?? {}), ...patch.notifications };
     if (closeOut === null) delete next.closeOut;
     else if (closeOut !== undefined) next.closeOut = closeOut;
+    if (ownerChange === null) delete next.ownerChange;
+    else if (ownerChange !== undefined) {
+      if (current.status !== 'accepted') invalid('Only an accepted vault changes owners');
+      next.ownerChange = ownerChange;
+    }
     if (look === null) delete next.look;
     else if (look !== undefined) {
       // A candidate is not the user's yet: it keeps the plain row until it is accepted.

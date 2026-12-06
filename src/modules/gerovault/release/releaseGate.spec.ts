@@ -26,6 +26,8 @@ vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
     isVaultsMainnetEnabled: () => { mocks.flagReads++; return mocks.mainnet === true; },
     isVaultsEnabled: () => true,
+    // The device flags (vaultHardware.ts) are their own gate, tested in vaultHardwareGate.spec.ts: open here.
+    vaultHardwareFlags: () => ({ isVaultsLedgerEnabled: true, isVaultsTrezorEnabled: true, isVaultsKeystoneEnabled: true }),
   },
 }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: null as unknown }) }));

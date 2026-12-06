@@ -23,6 +23,8 @@ them), a device pulls from its own cursor (replay), and a push wakes it. Spec §
 - Every item is a **frame**: canonical CBOR, signed by the sender's **vault device key** (the
   Ed25519 key in its binding, INVITE-PROTOCOL 9.1). A receiver accepts a frame only from a device
   `bound` in the manifest it accepted (`deviceStanding`), for that manifest, never replayed.
+- A **proposer** device (4.8) may prepare a request too: it holds no vault key, its request starts
+  at 0 signatures, and the owners sign it as any other.
 - Owners sign on their own device after the approval sheet (the existing review and
   `GEROVAULT_SIGN_VAULT_BUNDLE`). The witness travels back as a frame encrypted under `K`.
 - Any owner device that holds `threshold` valid witnesses can submit. It posts `submitted`.
@@ -77,7 +79,7 @@ roomId    = hex( SHA-256("gero-vault/v1|room-id|" || roomToken)[0:16] )
 ```
 Frame = {
   v: 1,
-  type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel" | "announce",
+  type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel" | "announce" | "note",
   network: tstr,              ; WIRE_NETWORK value of the vault
   vaultId: bstr 32,
   manifestHash: bstr 32,      ; of the manifest the sender holds and accepted
@@ -155,7 +157,7 @@ body = {
   head: Sealed                        ; ProposalHead, aad("freeze", 0)
 }
 ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 UTF-16 code units),
-                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32) }
+                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32), ? ref: tstr (1 .. 64 UTF-16 code units) }
 plaintext    = the bundle file bytes exactly as the spend-by-file path writes them (`signingFileText`, UTF-8)
 ```
 
@@ -183,6 +185,13 @@ plaintext    = the bundle file bytes exactly as the spend-by-file path writes th
   waits for the owner to confirm they checked the address; no answer, it says the handle was not
   checked. Contact names never travel. A receiver written before this field refuses a head that
   carries it (`BAD_FRAME`): every client must read it before GV-07 freezes the format.
+- `ref` (GV-114, added 3 Dec 2026; absent when there is none, so a head without it is the same
+  bytes as before): the proposer's reference, an invoice or order number. 1 to 64 UTF-16 code
+  units; no code point of Unicode general category Cc, Cf, Cs, Co, Zl or Zp (controls, format
+  characters such as zero-width and bidi controls, lone surrogates, private use, line and paragraph
+  separators); the first and the last code point not of category Z. Otherwise `BAD_FRAME` (vectors:
+  `reference.refusedHeads`). Unassigned code points are not named, as they differ by Unicode version. A claim, shown as the proposer's text. A
+  receiver written before this field refuses a head that carries it (`BAD_FRAME`).
 - **One freeze per `proposalId`.** A second, different freeze for the same id: both are refused
   and the proposal shows `CONFLICT`.
 
@@ -249,6 +258,185 @@ you" row while this device's owner has not shared theirs, opening the vault's Go
 copy-and-paste text (`gerovault-drep-key:`) remains for an owner whose device has no room or did
 not read it within the room's retention (5.7).
 
+#### 4.7.1 Address book operations (GV-33, added 3 Dec 2026)
+
+The vault's shared address book travels as announcements too: names the owners give the addresses
+the vault pays, shown on the approval sheet. **Advisory only**: a native script checks signatures,
+never destinations, so an entry allows nothing and a missing one blocks nothing; no screen calls it a
+rule or a policy. The announcement is one operation, canonical CBOR (`../addressBook.ts`):
+
+```
+AddressBookOp = { t: "address-book", v: 1, network: tstr, vaultId: bstr 32, author: bstr 28,
+                  address: bstr (a Shelley payment address on the vault's network),
+                  ? label: tstr (1 to 64 bytes, `labels.ts`; absent: the address is removed),
+                  at: uint (ms, the author's clock) }
+```
+
+- **Signed by the owner who made it.** The frame is signed by the sender's bound vault device key
+  (4), and a receiver takes the operation only when `author` is that device's owner (`NOT_BOUND`,
+  detail `announce_other_owner`, otherwise), for this vault and network (`WRONG_VAULT` /
+  `WRONG_NETWORK`). One dated more than 10 minutes ahead of the receiver's clock is held and taken
+  once that clock reaches it (at most 64 held per vault), so a fast clock neither wins every later
+  change nor loses its entry. A DRep key announcement has no `t`, so a reader tells the two apart by
+  it; a client that reads only DRep keys refuses an operation as `BAD_FRAME` and changes nothing.
+- **The address** is keyed by its canonical bech32 (`addr` / `addr_test`, lower case): an address
+  typed in upper case is the same entry, one re-encoded under another prefix is refused.
+- **Any owner may add, rename or remove any entry.** For one address the operation with the larger
+  `at` wins, then the larger `author`, then the larger BLAKE2b-256 digest
+  (`"gero-vault/v1|address-book|" || op`), whatever the arrival order, so every device holding the
+  same operations shows the same book. A removal is kept, so an older entry arriving later does not
+  come back. At most 256 named addresses per vault: a new address beyond that is not taken (no named
+  entry is ever pushed out, which would differ per device), and at most 1,024 removals (the oldest
+  go). An owner's new operation is dated after the one it replaces.
+- **Stored** per vault in the private store (`vaultAddressBook:<vaultId>`, `addressBookRecords.ts`),
+  never in `chrome.storage.local` or the vault record; forgotten with the vault's room.
+- **Shared again.** gero-sync forgets items 30 days after their last one (5.7), so each device posts
+  its own owner's winning operations again every 14 days (the same bytes, under a fresh id): a
+  device that joins later still reads the book while a device of each author is alive.
+- **In the recovery package.** An export pulls the room, then writes the book's live names and
+  addresses, oldest first, into the package's `addressBook`. The package keeps no author, date or
+  operation, so whatever reads them back on a restore treats them as the restoring owner's own;
+  that reading is not done yet.
+- **Push.** An address book item pushes like any `announce` (5.6). A device whose pull found only
+  address book operations shows a silent line (`addressBook`): "{name} changed the address book of
+  {vault}", with a row in Activity, or, when nothing changed (an entry shared again), "The address
+  book of {vault} is up to date", with no row.
+- **The approval sheet** names an external payment from the book, with who added it, and keeps this
+  device's own contact name beside it when the two differ. It warns when no owner named the address,
+  when the name came from the request's proposer or is less than 3 days old, and when another
+  address in the book has the same name.
+- A vault without a room on a device has no shared book there: the sheet falls back to the device's
+  own contacts and does not warn.
+
+### 4.8 Proposers (GV-111, added 3 Dec 2026)
+
+A **proposer** is a device that prepares requests and holds no vault key (Safe's proposers,
+Fireblocks' initiators). Who may propose is **a rule of the Gero clients, not of the chain**: a
+native script names only the keys that must sign, so any owner threshold can still spend without
+any proposer, and a proposer can never move funds. The apps say so wherever the role is shown.
+
+**In the manifest** (`manifest.ts`):
+
+```
+roles.proposers: [ProposerEntry]      ; written ONLY when non-empty: a manifest without proposers
+                                      ; encodes exactly as before, so its hash and its room do not change
+ProposerEntry = { devices: [OwnerDeviceBinding] }      ; exactly one device: a proposer IS one device
+OwnerDeviceBinding (role "proposer") = the binding of a viewer (no credential, vaultKeys {},
+  attestation {}, admittedBy {}) plus
+  admissions: [{ deviceId: bstr 16, signature: bstr 64 }]   ; sorted by deviceId, no duplicates;
+                                      ; written only on a proposer binding
+proposerAdmissionDigest = BLAKE2b-256("gero-vault/v1|proposer-admission|" || bindingDigest)
+```
+
+- **Admitted by the owner threshold**, not by one owner: a proposer can put text in front of every
+  owner. Each admission is an owner device's Ed25519 signature over `proposerAdmissionDigest`; the
+  admitting devices must belong to at least `threshold` distinct owners (the payment script's
+  required count). In a first manifest every admitting device is bound; in a revision one may have
+  been removed since, and its key is read from its tombstone.
+- **Lapsed**: when fewer than `threshold` distinct owners still have a bound admitting device, the
+  proposer's standing is `lapsed` (as a viewer's) and its frames are refused until owners admit it
+  again.
+- **Removed**: an owners' revision drops the entry (no tombstone, as for a viewer). Its standing is
+  then `unknown`: every frame it sends afterwards is refused. Requests it sent before stay where
+  they are and stay signable: every owner reviews every request on their own device anyway. Each
+  is shown as prepared by a proposer that is no longer in the vault.
+- A proposer binding receives **no key wrap** for anyone else's request
+  (`keyWrapRecipients` is unchanged), so it never reads the vault's other requests or memos.
+- **An older client refuses, never misreads**: a client written before this section reads `roles`
+  with exactly six keys, so a manifest that has a `proposers` key is refused whole (`SCHEMA_INVALID`,
+  roles has an unknown field). A client written before the role refuses a binding whose
+  `role` is `"proposer"` (`FIELD_INVALID`).
+
+**Frames from a proposer device** (receiver checks, `checkSender(frame, ctx)`):
+
+| Frame | From a bound proposer device |
+|---|---|
+| `freeze` | accepted, with the checks of 4.2, except that its wraps must cover `keyWrapRecipients(manifest)` **plus the proposer's own device** (so it can show its own request) |
+| `chunk` | accepted, from the device that sent the freeze (4.2) |
+| `cancel` | accepted only for a request that same device froze |
+| `sign`, `reject`, `submitted`, `announce` | refused, `NOT_BOUND` detail `proposer` |
+
+- A request a proposer froze starts at **0 signatures**: the proposer's freeze is never followed by
+  a `sign` of its own (it has no vault key), and the receiver never counts one.
+- **Per-proposer limit** (each owner device, on what it shows): of one proposer's requests that are
+  open (not cancelled, sent, in conflict or past their validity), only the oldest
+  `MAX_OPEN_PER_PROPOSER` = 5 by room order (`seq` of the freeze) are shown and pushed; the rest are
+  kept and wait, and show as earlier ones close. Decided from the log alone, so every owner device
+  that read the same log shows the same requests, and nothing is lost to a device that was offline.
+  A proposer device refuses to send a sixth (`RATE_LIMITED`). Storage is bounded by gero-sync's own
+  per-device limits (5.7).
+- A proposer **never makes someone else's request a conflict**: a freeze from a proposer device
+  under an id another device froze is refused (`NOT_BOUND`, detail `proposer_conflict`) and that
+  request is untouched. A proposer's freeze that does not open is not kept or shown.
+- The worker of a proposer device has no signing path: it never asks the wallet's signing flow,
+  posts no `sign`, `reject`, `submitted` or `announce`, and a page's witness file sent with a
+  proposal is refused.
+
+Not in this revision: how a proposer device is invited and holds a vault without a key (a vault
+record with no `self` key, an invitation for a participant without a vault key, and the proposer's
+Send screen) follows in its own issue; until then no app can set a proposer up.
+
+### 4.9 `note` (any owner → all; GV-114, added 3 Dec 2026)
+
+Any owner's note about a vault transaction, a deposit included: a correction, an explanation, a
+reference added after the fact. It belongs to no proposal (`proposalId` is fresh and random, the note's
+id) and never changes a request's memo.
+
+```
+body = { wraps: [Wrap…], recipientSetHash: bstr 32, part: Sealed }     ; wraps and hash as in 4.2
+NotePayload = { txId: bstr 32, text: tstr (1 .. 280 UTF-16 code units, at least one code point
+                not of category Z or Cc), ? ref: tstr }
+```
+
+- A fresh content key `K` is wrapped to exactly `keyWrapRecipients(manifest)` (the devices of the
+  vault's key holders, owners and backup holders, the sender's included; never a proposer or a viewer), and `part` is the NotePayload sealed under
+  it with `aad("note", 0)`. `ref` follows the rules of 4.2. At most 2,048 bytes of payload.
+- **Receiver checks:** sender `bound` as an owner (a proposer or viewer: `NOT_BOUND`); wraps and
+  `recipientSetHash` as in 4.2 (`SUBSET_MISMATCH`); its own wrap opens `K` and the part opens
+  (`DECRYPT_FAILED`); the payload reads, canonically (`BAD_FRAME`). The first note under an id counts.
+- It travels under the item kind `announce` (5.4): gero-sync never reads the frame and takes one item
+  of that kind per id. The receiver reads the type from the signed frame; an item of kind `announce`
+  may carry an `announce` or a `note`, and an item of any other kind carrying a `note` is `BAD_FRAME`.
+- The sender keeps its note as pending until gero-sync took it, and sends the same sealed item again
+  under the same id with the next pull; `limit_exceeded` for that id means it was taken (an answer lost).
+- A device keeps at most 2,000 notes per vault and 50 per transaction. A device that receives a
+  co-owner's note pushes it as a quiet line that opens the vault's History.
+- A client written before this section refuses the frame type (`BAD_FRAME`, detail `type`).
+
+### 4.10 Viewers in the room (GV-153, added 4 Dec 2026)
+
+A viewer device holds the manifest, so it computes the room token (3) and the envelope key (4.0)
+and joins the room like any bound device (decision (i) of #1928). It gets no wrap (4.2: the
+recipients are the key holders' devices, plus a proposer for its own request), so it opens no
+head, chunk, signature, rejection, submitted note or note. What it can know of a request is what a
+checked frame says outside its sealed parts:
+
+- **Receiver checks:** as for every frame, `checkSender` (2: network, vault, manifest hash, sender
+  `bound`, signature; a proposer only for `freeze`, `chunk`, `cancel`). A `freeze` must also carry
+  exactly the wraps of 4.2 (`SUBSET_MISMATCH`), which a viewer checks without opening any. An
+  owner's freeze that fails it is kept as invalid and not shown, so a second freeze under its id is
+  a conflict, as on an owner's device; a proposer's is not kept. Items of a page are taken in `seq`
+  order (5.5 allows any order on the wire).
+- **What it keeps:** per request, the freeze's sender device (and its owner, or a proposer device's
+  label), the freeze's nonce (a second, different freeze under the id makes the request a
+  conflict; a proposer device never makes someone else's request one), and one act per owner and
+  kind: `sign`, `reject`, and the first `submitted` and `cancel` (a `cancel` only from whoever made
+  the request, as in 4.4 and 4.8), each with the time this device saw it. Nothing before the
+  request's `freeze` is kept, chunks are ignored, and `announce` and `note` items are not for it.
+- **Bounds:** at most 500 requests per vault (past it a proposer device's go first, then the least
+  recently changed), at most 50 from one proposer device (a further freeze is not kept), and a
+  proposer device's requests are shown as owners' devices show them, the oldest 5 open by `seq`
+  (4.8); a viewer cannot read expiry, so it counts a request open until it is cancelled, sent or
+  in conflict. The ids of requests it let go are kept (at most 4,000), so a room read again from
+  the start never shows them as new.
+- **What it never has:** the amount, the outputs, the memo, the reference, the transaction id, the
+  witnesses. A `sign` it counts is an owner's device saying it signed, not a witness it verified;
+  an owner's device may still refuse that witness. Its lifecycle is the frames': `collecting`,
+  `ready` (the threshold's owners sent a `sign`), `sent`, `cancelled`, `conflict`. It cannot see
+  expiry; a request it keeps goes 45 days after its last change.
+- **It posts nothing.** A push to a viewer is shown as the fixed line, quietly (5.6).
+- The 64-member limit of 5.1 counts viewers and proposers too.
+
 ## 5. gero-sync API
 
 All routes under `/api/notify/v1`, signed and checked exactly like INVITE-PROTOCOL 7.1 (relay-key
@@ -284,7 +472,8 @@ Members only (`not_found` otherwise). Body
 `{ "proposalId": hex16, "kind": "freeze"|"chunk"|"sign"|"reject"|"submitted"|"cancel"|"announce", "frame": base64url }`.
 The server checks shapes and sizes only (frame 1 .. 65,536 bytes decoded); it never decodes the
 frame, which is an envelope (4.0) it cannot open. Per proposal: 1 `freeze` (a second is `409 freeze_exists`), at most 96 `chunk`, 64 `sign`,
-64 `reject`, 8 `submitted`, 8 `cancel`, 1 `announce` (each announcement has its own proposal id)
+64 `reject`, 8 `submitted`, 8 `cancel`, 1 `announce` (each announcement, and each `note` of 4.9, which
+travels under this kind, has its own proposal id)
 (`limit_exceeded`, `details.limit = "<kind>PerProposal"`).
 201 `{ seq, serverTime }`; `seq` grows by one per room. Then a push (5.6) to every other member.
 
@@ -324,7 +513,8 @@ proposal").
 ### 5.8 What gero-sync sees
 
 Which relay devices share a room, when items arrive, their kinds and sizes, and how many owners
-sign. Never the vault id, a manifest or its hash, a device id of the vault, a key, an address, an
+sign. Address book operations (4.7.1) are `announce` items too: their number, timing and sizes (a
+label's length, an enterprise or a base address) are visible, as is the fortnightly re-share. Never the vault id, a manifest or its hash, a device id of the vault, a key, an address, an
 amount or a memo: those are inside the envelope (4.0). It can drop, delay,
 reorder or repeat items: a missing chunk leaves a proposal incomplete, a missing sign leaves it
 collecting, a repeat is ignored by nonce. It cannot forge a frame (device signatures), read one
@@ -335,7 +525,7 @@ device sign anything it did not review on its own screen.
 
 `BAD_FRAME`, `NOT_BOUND` (sender removed, lapsed or unknown), `MANIFEST_STALE` (another
 `manifestHash`), `WRONG_VAULT`, `WRONG_NETWORK`, `SUBSET_MISMATCH`, `DECRYPT_FAILED`,
-`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`.
+`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`, `RATE_LIMITED` (a proposer device's own refusal to send over its limit, 4.8).
 
 Which code for the cases the sections above do not name:
 
@@ -351,5 +541,42 @@ Which code for the cases the sections above do not name:
 | The bundle or a witness names another vault / another network | `WRONG_VAULT` / `WRONG_NETWORK` |
 | `recipientSetHash` does not recompute | `SUBSET_MISMATCH` |
 | The sender is bound, but not as an owner (a backup holder, a viewer) | `NOT_BOUND` |
+| A `sign`, `reject`, `submitted` or `announce` from a proposer device (4.8) | `NOT_BOUND` (detail `proposer`) |
+| A `cancel` from a proposer device for a request another device froze | `NOT_BOUND` |
 | A `cancel` from an owner other than the proposer's | `NOT_BOUND` |
 | An `announce` whose announcement names another owner than the sender device's | `NOT_BOUND` |
+
+## 7. Activity export (GV-113, added 3 Dec 2026)
+
+Each device keeps, for every request, the frames it accepted or sent: `freeze`, `sign`, `reject`,
+`cancel` and `submitted`, as signed and never a chunk (at most 145 per request). It keeps them after
+the request's working data is pruned, beside its record, and drops them with the records. These
+frames are evidence: each one shows which device of the manifest sent what, for which vault and
+request. Their sealed parts stay sealed: no key that opens them is kept or exported, so a request's
+transaction id and memo in the export are the exporting device's own reading. Times are when that
+device accepted or sent each frame; a frame carries no time from its sender. There is no hash chain:
+an export proves the acts it lists, not that none was left out.
+
+```
+ActivityExport (JSON) = {
+  format: "gero-vault-activity/v1", vaultId: hex 32, network, exportedAt: ISO 8601,
+  manifest: hex,                       ; the canonical CBOR of the manifest the device holds
+  requests: [{ proposalId: hex 16, txId?: hex 32, memo?: text,   ; memo only when the exporter chose
+               entries: [{ kind: "proposed" | "signed" | "rejected" | "cancelled" | "submitted",
+                           deviceId?: hex 16, credential?: hex 28, via?: "own" | "room" | "file",
+                           reason?: text, seenAt: ISO 8601,
+                           frame?: hex }] }]           ; the frame's canonical CBOR, signature included
+}
+```
+
+**Verification** (`verifyActivityExport`, offline, against only the manifest inside):
+1. The manifest decodes, and its `vaultId` is the export's.
+2. For each entry with a `frame`, the frame decodes. Its `vaultId` is the export's (`wrong_vault`). Its
+   `proposalId`, its type (`freeze` for `proposed` and so on) and its sender match the entry
+   (`mismatch`).
+3. The sender is a device the manifest names, bound or kept in a tombstone (`unknown_device`), and the
+   signature is that device's key over the frame digest of 4 (`bad_signature`).
+
+An entry without a frame (a signature imported by file, whose device is not known, or one this device
+never posted) is counted as unproven and never shown as device-signed.
+

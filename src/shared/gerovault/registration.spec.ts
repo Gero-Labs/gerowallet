@@ -2,7 +2,7 @@
 import { describe, expect, it, beforeAll } from 'vitest';
 import { createDecipheriv, pbkdf2Sync } from 'node:crypto';
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
+import { Bip32PublicKey, Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import {
   DecodedRegistration,
   EncodedRegistration,
@@ -10,6 +10,7 @@ import {
   RegistrationInput,
   decodeRegistration,
   decryptRegistrationFields,
+  dedupeRegistrations,
   encodeRegistration,
   RebuildParticipant,
   rebuildFromRegistration,
@@ -189,7 +190,9 @@ describe('malformed and hostile registrations are refused, never thrown', () => 
     ['TYPES_INVALID', { types: [] }],
     ['TYPES_INVALID', { types: [0, 0] }],
     ['TYPES_INVALID', { types: [0, 1] }],
-    ['TYPES_INVALID', { types: [0, 3] }],
+    ['TYPES_INVALID', { types: [0, 4] }],
+    ['TYPES_INVALID', { types: [0, 2, 3, 3] }],
+    ['TYPES_INVALID', { types: [0, 2, 1] }],
     ['NOT_A_MAP', [0, 2]],
     ['UNSUPPORTED_ENCRYPTION', { enc: 'chacha', types: [0, 2] }],
     ['FIELD_INVALID', { types: [0, 2], name: 7 }],
@@ -199,7 +202,7 @@ describe('malformed and hostile registrations are refused, never thrown', () => 
     ['PARTICIPANT_INVALID', { types: [0, 2], participants: [] }],
     ['PARTICIPANT_INVALID', { types: [0, 2], participants: { 'not-a-key-hash': { name: 'x' } } }],
     ['PARTICIPANT_NOT_IN_SCRIPT', { types: [0, 2], participants: { ['ab'.repeat(28)]: { name: 'x' } } }],
-    ['TOO_MANY_PARTICIPANTS', { types: [0, 2], participants: Object.fromEntries(Array.from({ length: 81 }, (_, i) => [i.toString(16).padStart(56, '0'), { name: 'x' }])) }],
+    ['TOO_MANY_PARTICIPANTS', { types: [0, 2], participants: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [i.toString(16).padStart(56, '0'), { name: 'x' }])) }],
   ])('%s: %j', (code, value) => {
     expect(refusal(json(value))).toBe(code);
     expect(refusal(cbor(metadataCbor(value)))).toBe(code);
@@ -320,7 +323,7 @@ describe('rebuilding the vault from a registration and the participants keys', (
     const reg = decoded(fromOffChain(encodeRegistration(vault)));
     const shuffled = [people[2], people[0], people[1]];
     const result = await rebuildFromRegistration(reg, shuffled.map(external));
-    expect(result).toMatchObject({ ok: true, indexes: [INDEX, INDEX, INDEX], canonicalOrder: true });
+    expect(result).toMatchObject({ ok: true, indexes: [INDEX, INDEX, INDEX], canonicalOrder: true, drep: 'absent' });
     if (result.ok !== true) return;
     expect(result.vault.payment.hash).toBe(vault.payment.hash);
     expect(result.vault.stake.hash).toBe(vault.stake.hash);
@@ -560,5 +563,114 @@ describe('review fixes: labels, empty text, decryption work, released indexes', 
     // Without the released indexes the scan still stops after 20 quiet ones.
     expect(await rebuildFromRegistration(reg, [{ kind: 'own', roleKeys: people[0], history: { onChain: [], held: [] } }, external(people[1])]))
       .toEqual({ ok: false, code: 'PARTICIPANT_NOT_IN_VAULT', participant: 0 });
+  });
+});
+
+describe('registrations that carry a DRep script (role 3)', () => {
+  // The shapes measured on mainnet on 2026-12-03 (174 label-1854 registrations), with test keys:
+  // most write types [0, 2, 3], the DRep script has the payment script's shape over the owners'
+  // `3/i` keys, and in some the DRep slot holds an owner's payment key instead.
+  let drepKeys: Ed25519KeyHashHex[];
+
+  const sig = (keyHash: string): Cardano.NativeScript => ({ __type: native, kind: K.RequireSignature, keyHash: Ed25519KeyHashHex(keyHash) });
+  const nOf = (required: number, keys: readonly string[]): Cardano.NativeScript => ({ __type: native, kind: K.RequireNOf, required, scripts: keys.map(sig) });
+  const allOf = (keys: readonly string[]): Cardano.NativeScript => ({ __type: native, kind: K.RequireAllOf, scripts: keys.map(sig) });
+  const cborOf = (script: Cardano.NativeScript) => Serialization.NativeScript.fromCore(script).toCbor();
+  const hashOf = (script: Cardano.NativeScript) => Serialization.NativeScript.fromCore(script).hash();
+  const keysOf = (script: Cardano.NativeScript): string[] => ('scripts' in script ? script.scripts.flatMap(keysOf) : 'keyHash' in script ? [script.keyHash] : []);
+  /** A registration as the transaction carries it: the metadata map and the scripts array, in `types` order. */
+  const onChain = (types: number[], scripts: Cardano.NativeScript[], extra: Record<string, Plain> = {}): RegistrationInput => ({
+    metadata: { cbor: metadataCbor({ types, ...extra }) },
+    nativeScripts: { cbor: `8${scripts.length}${scripts.map(cborOf).join('')}` },
+  });
+
+  beforeAll(async () => {
+    const accounts = await Promise.all([publishedAccountKey(), testCosignerAccount(21), testCosignerAccount(22)]);
+    drepKeys = accounts.map(a => Ed25519KeyHashHex(Bip32PublicKey.fromHex(a.hex).derive([3, INDEX]).toRawKey().hash().hex()));
+  });
+
+  it('decodes types [0, 2, 3] (an N-of vault): the DRep script is kept apart from payment and stake', async () => {
+    const drep = nOf(2, drepKeys);
+    const reg = decoded(onChain([0, 2, 3], [vault.payment.script, vault.stake.script, drep]));
+    expect(reg.scripts.map(s => s.role)).toEqual([0, 2, 3]);
+    expect(reg.payment.hash).toBe(vault.payment.hash);
+    expect(reg.stake?.hash).toBe(vault.stake.hash);
+    expect(reg.drep).toMatchObject({ role: 3, hash: hashOf(drep), cbor: cborOf(drep) });
+
+    const result = await rebuildFromRegistration(reg, people.map(external));
+    expect(result).toMatchObject({ ok: true, indexes: [INDEX, INDEX, INDEX], drep: 'unverified' });
+    if (result.ok !== true) return;
+    expect(result.vault.payment.hash).toBe(vault.payment.hash);
+    expect(result.vault.stake.hash).toBe(vault.stake.hash);
+  });
+
+  it('reads the DRep script wherever types puts it, and through the JSON form too', async () => {
+    const drep = nOf(2, drepKeys);
+    const reg = decoded(onChain([0, 3, 2], [vault.payment.script, drep, vault.stake.script]));
+    expect(reg.scripts.map(s => s.role)).toEqual([0, 3, 2]);
+    expect(reg.drep?.hash).toBe(hashOf(drep));
+    expect(reg.stake?.hash).toBe(vault.stake.hash);
+    expect(await rebuildFromRegistration(reg, people.map(external))).toMatchObject({ ok: true, drep: 'unverified' });
+
+    const fromJson = decoded({ metadata: { json: { types: [0, 2, 3] } }, nativeScripts: { cbors: [vault.payment.cbor, vault.stake.cbor, cborOf(drep)] } });
+    expect(fromJson.drep?.hash).toBe(hashOf(drep));
+    // Stake first, as three mainnet registrations write it.
+    expect(decoded(onChain([2, 0], [vault.stake.script, vault.payment.script])).payment.hash).toBe(vault.payment.hash);
+  });
+
+  it('accepts a DRep script that reuses payment keys, and participants keyed by a DRep key', () => {
+    const paymentKeys = keysOf(vault.payment.script);
+    const mixed = nOf(2, [paymentKeys[0], drepKeys[1], drepKeys[2]]);
+    const reg = decoded(onChain([0, 2, 3], [vault.payment.script, vault.stake.script, mixed], {
+      participants: { [drepKeys[1]]: { name: 'Bob' } },
+    }));
+    expect(reg.drep?.hash).toBe(hashOf(mixed));
+    expect(reg.participants[drepKeys[1]].name).toEqual({ kind: 'clear', text: 'Bob' });
+    // A key in no script, the DRep one included, is still refused.
+    expect(refusal(onChain([0, 2, 3], [vault.payment.script, vault.stake.script, mixed], { participants: { ['ab'.repeat(28)]: { name: 'x' } } })))
+      .toBe('PARTICIPANT_NOT_IN_SCRIPT');
+  });
+
+  it('decodes an all-of vault, which the rebuild does not read yet', async () => {
+    const pay = allOf(keysOf(vault.payment.script));
+    const stake = allOf(keysOf(vault.stake.script));
+    const reg = decoded(onChain([0, 2, 3], [pay, stake, allOf(drepKeys)]));
+    expect(reg.drep?.role).toBe(3);
+    expect(await rebuildFromRegistration(reg, people.map(external))).toEqual({ ok: false, code: 'UNKNOWN_TEMPLATE' });
+  });
+
+  it('types and scripts still have to line up, and a payment script is required', () => {
+    const drep = nOf(2, drepKeys);
+    expect(refusal(onChain([0, 2, 3], [vault.payment.script, vault.stake.script]))).toBe('TYPES_SCRIPTS_MISMATCH');
+    expect(refusal({ metadata: { json: { types: [0, 2, 3] } }, nativeScripts: { cbors: [] } })).toBe('NO_SCRIPTS');
+    expect(refusal({ metadata: { json: { types: [0, 2, 3] } }, nativeScripts: { cbors: [vault.payment.cbor, vault.stake.cbor, cborOf(drep), cborOf(drep)] } }))
+      .toBe('TYPES_SCRIPTS_MISMATCH');
+    expect(refusal(onChain([3], [drep]))).toBe('NO_PAYMENT_SCRIPT');
+    expect(refusal(onChain([2, 3], [vault.stake.script, drep]))).toBe('NO_PAYMENT_SCRIPT');
+    // Payment and DRep only: decoded, and the rebuild asks for the stake script as before.
+    const noStake = decoded(onChain([0, 3], [vault.payment.script, drep]));
+    expect(noStake.stake).toBeUndefined();
+    expect(noStake.drep?.hash).toBe(hashOf(drep));
+  });
+
+  it('three large scripts decode the same through either input form', () => {
+    // 60 keys each, under the 64-key bound: the scripts array is given each script's item budget.
+    const big = (prefix: string) => nOf(2, Array.from({ length: 60 }, (_, i) => `${prefix}${i.toString(16).padStart(54, '0')}`));
+    const scripts = [big('a0'), big('b0'), big('c0')];
+    const viaArray = decodeRegistration(onChain([0, 2, 3], scripts));
+    const viaItems = decodeRegistration({ metadata: { json: { types: [0, 2, 3] } }, nativeScripts: { cbors: scripts.map(cborOf) } });
+    expect(viaArray).toMatchObject({ ok: true });
+    expect(viaItems).toMatchObject({ ok: true });
+    if (viaArray.ok !== true || viaItems.ok !== true) return;
+    expect(viaArray.registration.scripts.map(s => s.hash)).toEqual(viaItems.registration.scripts.map(s => s.hash));
+    // One key over the bound is still refused, either way.
+    const tooBig = nOf(2, Array.from({ length: 65 }, (_, i) => `d0${i.toString(16).padStart(54, '0')}`));
+    expect(refusal(onChain([0, 2, 3], [scripts[0], scripts[1], tooBig]))).toBe('SCRIPT_TOO_LARGE');
+  });
+
+  it('dedupes by the payment and stake scripts: the oldest registration of a vault is kept', () => {
+    const first = decoded(onChain([0, 2, 3], [vault.payment.script, vault.stake.script, nOf(2, drepKeys)]));
+    const second = decoded(onChain([0, 2, 3], [vault.payment.script, vault.stake.script, nOf(1, drepKeys)]));
+    expect(dedupeRegistrations([first, second])).toEqual([first]);
   });
 });

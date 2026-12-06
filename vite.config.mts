@@ -15,6 +15,7 @@ import { OFFSCREEN_PROVER_PAGE, offscreenProverStandsAlone } from './scripts/off
 import { localeMessagesPlugin } from './scripts/i18n-compiler.mjs';
 import { bringSdkPatch } from './scripts/bring-sdk-patch.mjs';
 import { envDefaults } from './scripts/env-defaults.mjs';
+import { assetFileName, assetNameGuard } from './scripts/asset-names.mjs';
 
 // Absolute POSIX path: sass `@import` does not reliably resolve vite's `@/`
 // alias on Windows (r() yields backslashes), so we hand it a literal path.
@@ -416,7 +417,10 @@ export default defineConfig(({ command }) => {
           // and stale hashed references cause ERR_FILE_NOT_FOUND on every reload
           entryFileNames: 'assets/[name].js',
           chunkFileNames: 'js/[name].js',
-          assetFileNames: 'assets/[name][extname]',
+          // assets/[name][extname], except where two sources share a name (flag-icons' 1x1 and
+          // 4x3 flags): Rollup would number one of them in emit order, which differs between
+          // builds of the same commit. assetNameGuard (below) refuses any other such name.
+          assetFileNames: assetFileName,
           compact: false, // Disable for faster builds
           minifyInternalExports: false, // Disable for faster builds
           // Merge chunks under 20 KB into a neighbour (issue 1596). With tree-shaking on,
@@ -474,6 +478,9 @@ export default defineConfig(({ command }) => {
             hook: 'writeBundle',
             copySync: false, // Async copying
           }) as any,
+          // A release must rebuild to the same files (GV-128): no asset name may depend on
+          // the order assets are emitted in (scripts/asset-names.mjs).
+          assetNameGuard(),
         ]
       },
     },

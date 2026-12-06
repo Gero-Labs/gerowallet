@@ -1,0 +1,136 @@
+# Reproducible build check (GV-128, #1884), without any repository variable or secret.
+#
+# Builds the commit the way a release does (runner image, setup-node, npm ci, write-production-env,
+# npm run build, build-inputs.json, deterministic ZIP), with placeholder values, then rebuilds it
+# from that ZIP alone with the public recipe (scripts/reproduce-release.mjs: Debian image pinned
+# by digest, npm ci without install scripts, git archive of the commit) and fails unless both
+# give the same ZIP. The release itself runs the same rebuild on the real candidate before its
+# upload (chrome-web-store.yml, job "rebuild"); this catches a change that breaks it earlier:
+# on pull requests that touch the build, and weekly on development (a toolchain that drifted, or
+# a pinned image that can no longer be pulled).
+name: Reproducible build
+
+on:
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - 'vite.config*.mts'
+      - 'scripts/**'
+      - 'src/assets/**'
+      - '.github/workflows/ci-cd.yml'
+      - '.github/workflows/chrome-web-store.yml'
+      - '.github/workflows/reproducible-build.yml'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reproducible-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build as a release does
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: "--max-old-space-size=4096 --max-semi-space-size=128"
+      # A throwaway public key (its private half was never kept), so the manifest key takes the
+      # same path as a release's: MANIFEST_KEY → manifest.json → read back by the rebuild.
+      MANIFEST_KEY: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlkoKBP6I2hWTXpQ/+kSv6Xw/oE4zDzq6nzt/tmxqyehqgTQCPpNoV88T1w2o1CcDAUSF8hl/vdTRWG7jyFYDX7lzb4hOYHJFUviScPzcpyyfCPBXwQbRLc3ER8kuFT5CjJAobzaY7w13GpPVkuUKrj20ixMtSIMJRDMPFwQp6RPTFI0mO/OeDPeF3RWfFpKIRWav3fZopO6RtrfEflDafGpwPBD/i9LDlgA6oTaAqhT1EZhnHtBm2vm+t/A77UVHIH5IQzHMYqhjLGL8cr/NlFfC3NoAcMeAOUe7CZhQKrTo71RIi7ZQT6QoTFp1BFU0G2uQIeXQodND0NR3CxNm4wIDAQAB
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+
+      - name: Upgrade npm
+        run: npm install --global npm@11.1.0
+
+      # As ci-cd.yml: lets node-hid build from source if its prebuilt download fails.
+      - name: Install node-hid build dependencies
+        continue-on-error: true
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 libusb-1.0-0-dev libudev-dev
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Placeholders for every input; the MoonPay one has the shape the recipe looks for.
+      - name: Write placeholder production env
+        env:
+          GOOGLE_CLIENT_ID: placeholder.apps.googleusercontent.com
+          VITE_BACKEND_URL: https://api.placeholder.invalid
+          VITE_SYNC_WS_URL: wss://sync.placeholder.invalid
+          VITE_IS_BETA: 'false'
+          VITE_MOONPAY_API_KEY: pk_test_reproduciblebuildcheck
+        run: node scripts/write-production-env.mjs .env.production
+
+      # The release runs the unit suite before its build and this check does not; a test that left
+      # a file in extension/ would show up in the release's own rebuild job.
+      - name: Build
+        run: npm run build
+
+      - name: Record the build inputs and pack
+        run: |
+          node scripts/release-inputs.mjs write --env .env.production --commit "$GITHUB_SHA" --out extension/build-inputs.json
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p out
+          node scripts/release-zip.mjs pack extension "out/Gero-v${version}.zip" --epoch "$(git log -1 --format=%ct)"
+
+      - name: Keep the ZIP
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: reproducible-build-${{ github.run_id }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  rebuild:
+    name: Rebuild from the ZIP with the public recipe
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+
+      - name: Download the ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reproducible-build-${{ github.run_id }}
+          path: out
+
+      - name: Rebuild and compare
+        run: |
+          zip="$(ls out/Gero-v*.zip)"
+          status=0
+          node scripts/reproduce-release.mjs "$zip" --out rebuild > rebuild.log 2>&1 || status=$?
+          cat rebuild.log
+          {
+            echo "### Reproducible build"
+            echo ""
+            echo '```'
+            grep -E '^(Source|SHA-256|Reference|Files|REPRODUCED|NOT REPRODUCED|differs|only in|reproduce-release)' rebuild.log | head -200 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

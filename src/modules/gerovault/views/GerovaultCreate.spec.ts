@@ -28,6 +28,10 @@ vi.mock('@/modules/gerovault/create/ownAccountKey', () => ({
 vi.mock('@/modules/gerovault/chain/vaultChainReader', () => ({
   createVaultChainReader: () => ({ history: mocks.history }),
 }));
+// No vault on chain uses this wallet's keys (the scan itself: registrationScan.spec.ts).
+vi.mock('@/modules/gerovault/chain/registrationScan', () => ({
+  walletRegisteredKeyHashes: async () => new Set<string>(),
+}));
 // The registration dialog signs through the wallet's own signing path, covered by registrationTx.spec.ts.
 // Invitations do not answer on this page (the key-by-paste flow is what is tested); the indexes
 // they hold are this device's own records and are read all the same.
@@ -50,6 +54,9 @@ import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
 import { ownVaultKeys, shareText } from '@/modules/gerovault/create/createVault';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { testOwner, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
+import { currentOwners, encodeOwnerChange } from '@/modules/gerovault/changeOwners/changeOwnersModel';
+import type { VaultRecord } from '@/modules/gerovault/contracts';
 import GerovaultCreate from './GerovaultCreate.vue';
 
 enableAutoUnmount(afterEach);
@@ -86,16 +93,17 @@ afterEach(async () => {
 
 const $t = (key: string, values?: Record<string, unknown>): string => (values ? `${key} ${JSON.stringify(values)}` : key);
 
-async function mountCreate() {
+async function mountCreate(query: Record<string, string> = {}) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/vaults', name: 'gerovault', component: { render: () => null } },
       { path: '/vaults/create', name: 'gerovaultCreate', component: GerovaultCreate },
       { path: '/vaults/:vaultId', name: 'gerovaultVault', component: { render: () => null } },
+      { path: '/vaults/:vaultId/settings', name: 'gerovaultSettings', component: { render: () => null } },
     ],
   });
-  await router.push('/vaults/create');
+  await router.push({ path: '/vaults/create', query });
   await router.isReady();
   const wrapper = mount(defineComponent({ render: () => h(RouterView) }), {
     global: { plugins: [createTestVuetify(), router], config: { globalProperties: mockGlobalProperties({ $t }) } },
@@ -259,5 +267,72 @@ describe('creating a vault', () => {
 
     await click(wrapper, 'create-register');
     expect(byTest(wrapper, 'registration-dialog').exists()).toBe(true);
+  });
+});
+
+describe('the new vault of a change of owners (GV-110)', () => {
+  /** A 2-of-3 vault this wallet holds, stored, with one co-owner's key to be replaced. */
+  async function storeOld(withChange: boolean): Promise<{ old: VaultRecord; change: string }> {
+    const people = await Promise.all([5, 6, 7].map(i => testOwner(i)));
+    const record = await testVaultRecord(people, 2, 0, { name: 'Family' });
+    await vaultStore.addCandidate(WALLET_ID, {
+      vaultId: record.vaultId,
+      network: 'preprod',
+      origin: 'created',
+      name: 'Family',
+      paymentScriptCbor: record.paymentScriptCbor,
+      stakeScriptCbor: record.stakeScriptCbor,
+      participants: people.map((p, i) => ({ role: 'owner' as const, vaultKeys: p.keys, label: `Owner ${i + 1}`, ...(i === 0 ? { self: true } : {}) })),
+      ownIndex: people[0].index,
+    });
+    await vaultStore.accept(WALLET_ID, record.vaultId);
+    const change = encodeOwnerChange({ actions: currentOwners(record)!.map(o => (o.label === 'Owner 3' ? 'replace' : 'keep')), added: 0, threshold: 2 });
+    const old = withChange
+      ? await vaultStore.update(WALLET_ID, record.vaultId, { ownerChange: { startedAt: 1, change, walletId: WALLET_ID } })
+      : (await vaultStore.get(WALLET_ID, record.vaultId))!;
+    return { old, change };
+  }
+
+  it('starts nothing from a link alone: the change must be the one stored on the old vault', async () => {
+    const { old, change } = await storeOld(false);
+    const { wrapper } = await mountCreate({ successor: old.vaultId, change });
+    await flushPromises();
+    expect(byTest(wrapper, 'create-successor').exists()).toBe(false);
+  });
+
+  it('links a setup reopened by "Continue setup", whose link names only the setup, to its change', async () => {
+    const { old } = await storeOld(true);
+    const setupId = 'e'.repeat(32);
+    await vaultStore.update(WALLET_ID, old.vaultId, { ownerChange: { ...old.ownerChange!, setupId } });
+    const { wrapper } = await mountCreate({ setup: setupId });
+    await vi.waitFor(() => expect(byTest(wrapper, 'create-successor').exists()).toBe(true));
+    // Another setup's link names no change.
+    wrapper.unmount();
+    const other = await mountCreate({ setup: 'f'.repeat(32) });
+    await flushPromises();
+    expect(byTest(other.wrapper, 'create-successor').exists()).toBe(false);
+  });
+
+  it('prefills the changed owners, then names the saved vault on the old one and offers the move', async () => {
+    const { old, change } = await storeOld(true);
+    const { wrapper } = await mountCreate({ successor: old.vaultId, change });
+    await vi.waitFor(() => expect(byTest(wrapper, 'create-successor').exists()).toBe(true));
+    expect(byTest(wrapper, 'create-successor').text()).toContain('gerovault.changeOwners.create.replaced');
+    await click(wrapper, 'create-continue');
+    await unlock(wrapper, 'right');
+    const labels = wrapper.findAll('[data-test="create-cosigner-label"] input').map(i => (i.element as HTMLInputElement).value).sort();
+    expect(labels).toEqual(['Owner 2', 'Owner 3']);
+    for (const [n, keys] of [[2, texts[1]], [3, texts[2]]] as const) {
+      await type(wrapper, `[data-test="create-cosigner-${n}"] [data-test="create-cosigner-keys"]`, keys);
+    }
+    await vi.waitFor(() => expect(wrapper.findAll('[data-test="create-cosigner-ready"]')).toHaveLength(2));
+    await click(wrapper, 'create-continue');
+    await click(wrapper, 'create-save');
+    await vi.waitFor(() => expect(byTest(wrapper, 'create-successor-move').exists()).toBe(true));
+    const saved = (await vaultStore.list(WALLET_ID)).find(v => v.vaultId !== old.vaultId)!;
+    await vi.waitFor(async () => expect((await vaultStore.get(WALLET_ID, old.vaultId))?.ownerChange?.successorVaultId).toBe(saved.vaultId));
+    // The old vault is otherwise as it was: no close-out until its owners propose the move.
+    expect((await vaultStore.get(WALLET_ID, old.vaultId))?.closeOut).toBeUndefined();
+    expect(byTest(wrapper, 'create-successor-move-button').attributes('href')).toBe(`/vaults/${old.vaultId}/settings?migrate=1&to=${saved.vaultId}`);
   });
 });

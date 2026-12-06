@@ -10,7 +10,7 @@
  * not opened (the generic line shows), nothing is joined, and no page can reach the requests.
  */
 import { ed25519 } from '@noble/curves/ed25519';
-import type { UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
+import type { KeylessVaultRecord, UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { readDeviceInviteKey } from '@/services/vaultInvites/deviceInviteKey';
 import { readDeviceVaultKey } from '@/services/vaultInvites/deviceVaultKey';
@@ -38,6 +38,12 @@ export interface VaultProposalBackgroundDeps {
     update(walletId: number, vaultId: string, patch: { readonly drepKey: string }): Promise<unknown>;
     remove(walletId: number, vaultId: string): Promise<unknown>;
   };
+  /** The keyless participations of every wallet (`keylessVaultStore`, GV-153): viewers and proposers. */
+  readonly keylessVaults: {
+    list(walletId: number): Promise<readonly KeylessVaultRecord[]>;
+    get(walletId: number, vaultId: string): Promise<KeylessVaultRecord | undefined>;
+    remove(walletId: number, vaultId: string): Promise<unknown>;
+  };
   /** The funding gate of the invitation service: this device's own check of the stored manifest. */
   readonly manifestVerified: (walletId: number, vaultId: string) => Promise<boolean>;
   readonly signBundle: (input: { walletId: number; vaultId: string; bundle: UnsignedTxBundle; password?: unknown; privateKeyBytes?: unknown }) => Promise<VaultWitnessFile>;
@@ -49,7 +55,7 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
   let service: ProposalService | null = null;
 
   const get = async (): Promise<ProposalService> => {
-    service ??= createProposalService({
+    service ??= settling(createProposalService({
       api: createProposalApi(deps.transport),
       kv: deps.kv,
       device: {
@@ -57,14 +63,21 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
         inviteKey: () => readDeviceInviteKey(deps.inviteRecords),
         sign: (key, digest) => ed25519.sign(digest, key.secret),
       },
-      vaults: { walletIds: deps.walletIds, list: deps.vaults.list, get: deps.vaults.get, update: deps.vaults.update, remove: deps.vaults.remove },
+      vaults: {
+        walletIds: deps.walletIds,
+        list: deps.vaults.list,
+        get: deps.vaults.get,
+        update: deps.vaults.update,
+        remove: deps.vaults.remove,
+        keyless: { list: deps.keylessVaults.list, get: deps.keylessVaults.get, remove: deps.keylessVaults.remove },
+      },
       manifestVerified: deps.manifestVerified,
       signBundle: deps.signBundle,
       random: n => globalThis.crypto.getRandomValues(new Uint8Array(n)),
       now: () => Date.now(),
       later: (ms, work) => { setTimeout(work, ms); },
       log: deps.log,
-    });
+    }));
     return service;
   };
 
@@ -84,5 +97,30 @@ export function createVaultProposalBackground(deps: VaultProposalBackgroundDeps)
     if (!(await vaultProposalsAvailable())) return null;
     return (await get()).inboxNeedsMe(vaultId, proposalId, governance);
   };
+  vaultProposalHooks.waiting = async () => {
+    if (!(await vaultProposalsAvailable())) return null;
+    return (await get()).waiting();
+  };
+  vaultProposalHooks.reminders = async () => {
+    if (!(await vaultProposalsAvailable())) return [];
+    return (await get()).reminders();
+  };
   return get;
+}
+
+/** The operations after which what a request asks of this owner may have changed (`propose`: a rebuild closes the old one). */
+const SETTLING: readonly (keyof ProposalService)[] = ['sync', 'syncAll', 'propose', 'sign', 'addWitness', 'reject', 'cancel', 'markSubmitted', 'leave'];
+
+/**
+ * The service, with the bell's vault rows held to it after each operation that can change what a
+ * request asks of this owner (`vaultProposalHooks.settle`). Never awaited: the operation's own
+ * result is what the caller gets, whatever the bell does.
+ */
+export function settling(service: ProposalService, settle: () => Promise<void> = () => vaultProposalHooks.settle()): ProposalService {
+  const wrapped = { ...service } as Record<keyof ProposalService, unknown>;
+  for (const name of SETTLING) {
+    const operation = service[name] as (...args: unknown[]) => Promise<unknown>;
+    wrapped[name] = (...args: unknown[]) => operation(...args).finally(() => { void settle().catch(() => undefined); });
+  }
+  return wrapped as unknown as ProposalService;
 }

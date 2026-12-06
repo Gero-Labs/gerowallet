@@ -38,6 +38,7 @@ import {
   vaultKeyHashes,
   verifyAttestation,
   type AttestedDigest,
+  type MultisigAccountPublicKey,
   type OwnerAttestation,
   type VaultNetwork,
   type VaultPublicKeys,
@@ -154,12 +155,20 @@ export function cip8AttestationOf(key: Ed25519PrivateKey, credential: string, su
 }
 
 /**
- * Opens wallet `walletId`'s root key behind `auth`, derives its vault keys at `index` and keeps
- * only the vault payment key, for `attest`. The root key and every private key derived on the way
- * are overwritten before this returns. Throws `OwnAccountKeyError` (`not-found`, `not-supported`,
- * `wrong-password`, `locked`).
+ * Picks the vault index once the account public key is known (the chain check of
+ * `ownIndexesOnChain` needs it). It runs while the root key is open, so it must only derive and
+ * compare: anything it reads over the network is read before `openVaultKey` is called.
  */
-export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: number, deps: VaultKeyDeps): Promise<VaultKeyMaterial> {
+export type VaultIndexChooser = (account: MultisigAccountPublicKey) => Promise<number>;
+
+/**
+ * Opens wallet `walletId`'s root key behind `auth`, derives its vault keys at `index` (or at the
+ * index `index` chooses from the account key) and keeps only the vault payment key, for `attest`.
+ * The root key and every private key derived on the way are overwritten before this returns.
+ * Throws `OwnAccountKeyError` (`not-found`, `not-supported`, `wrong-password`, `locked`), or what
+ * the chooser throws.
+ */
+export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: number | VaultIndexChooser, deps: VaultKeyDeps): Promise<VaultKeyMaterial> {
   const wallets = await deps.getWallets();
   const record = wallets[walletId];
   if (!record) throw new OwnAccountKeyError('not-found');
@@ -172,6 +181,7 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
   let drepKey: string;
   let accountKey: string;
   let keys: VaultPublicKeys;
+  let chosen: number;
   try {
     try {
       accountKey = await multisigAccountKeyOfRoot(rootBytes, wallet.publicKey);
@@ -180,10 +190,12 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
       if (error instanceof OwnAccountKeyError) throw new OwnAccountKeyError(auth?.privateKeyBytes ? 'wrong-password' : error.code);
       throw new OwnAccountKeyError(auth?.privateKeyBytes ? 'wrong-password' : 'not-supported');
     }
-    keys = await deriveVaultPublicKeys(await deriveRoleKeys(multisigAccountPublicKey(accountKey)), index);
+    const account = multisigAccountPublicKey(accountKey);
+    chosen = typeof index === 'function' ? await index(account) : index;
+    keys = await deriveVaultPublicKeys(await deriveRoleKeys(account), chosen);
     await ready();
     const root = Bip32PrivateKey.fromBytes(rootBytes);
-    signing = withDerivedKey(root, [...CIP1854_ACCOUNT_PATH, ROLE.PAYMENT, index], bip32 => {
+    signing = withDerivedKey(root, [...CIP1854_ACCOUNT_PATH, ROLE.PAYMENT, chosen], bip32 => {
       const raw = bip32.toRawKey();
       try {
         if (raw.toPublic().hex() !== keys.payment) throw new OwnAccountKeyError('not-supported');
@@ -192,7 +204,7 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
         raw.bytes().fill(0);
       }
     });
-    ({ drepSigning, drepKey } = withDerivedKey(root, [...CIP1854_ACCOUNT_PATH, DREP_ROLE, index], bip32 => {
+    ({ drepSigning, drepKey } = withDerivedKey(root, [...CIP1854_ACCOUNT_PATH, DREP_ROLE, chosen], bip32 => {
       const raw = bip32.toRawKey();
       try {
         return { drepSigning: Uint8Array.from(raw.bytes()), drepKey: raw.toPublic().hex() };
@@ -206,7 +218,7 @@ export async function openVaultKey(walletId: number, auth: VaultKeyAuth, index: 
   const credential = (await vaultKeyHashes(keys)).payment;
   let wiped = false;
   return {
-    index,
+    index: chosen,
     accountKey,
     payment: keys.payment,
     stake: keys.stake,
@@ -257,20 +269,21 @@ function asKeystoneFailure(error: unknown): unknown {
 }
 
 /**
- * A device wallet's vault key at `index`: a Ledger (GV-105) or a Keystone (GV-108). The keys come
- * from the account public key the page exported. The page checked that device answer
- * (`assertOwnLedger`, `assertOwnKeystone`: its CIP-1852 account #0 key is the wallet's own). Here
- * the two keys arrive in one message from the page, so the check below is one of shape and
- * consistency only (`*_WRONG_DEVICE`), not proof that they came from one device: the account #0 key
- * is public. The proof is the attestation: each `attest` asks the device through the page's port
- * and keeps only an attestation that verifies against this participant's credential, derived from
- * the 1854' key. Anything else is discarded and nothing is sent. A Ledger answers CIP-8 (method 0),
- * a Keystone an expired transaction (method 1); each device's answer is taken only in its own form.
+ * A device wallet's vault key at `index`, or at the index a chooser picks: a Ledger (GV-105) or a
+ * Keystone (GV-108). The keys come from the account public key the page exported. The page checked
+ * that device answer (`assertOwnLedger`, `assertOwnKeystone`: its CIP-1852 account #0 key is the
+ * wallet's own). Here the two keys arrive in one message from the page, so the check below is one
+ * of shape and consistency only (`*_WRONG_DEVICE`), not proof that they came from one device: the
+ * account #0 key is public. The proof is the attestation: each `attest` asks the device through the
+ * page's port and keeps only an attestation that verifies against this participant's credential,
+ * derived from the 1854' key. Anything else is discarded and nothing is sent. A Ledger answers CIP-8
+ * (method 0), a Keystone an expired transaction (method 1); each device's answer is taken only in
+ * its own form.
  */
 export async function openLedgerVaultKey(
   wallet: Wallet,
   ledger: LedgerKeyAuth | undefined,
-  index: number,
+  index: number | VaultIndexChooser,
   deps: Pick<VaultKeyDeps, 'ledgerAttester'>,
   device: 'ledger' | 'keystone' = 'ledger',
 ): Promise<VaultKeyMaterial> {
@@ -291,27 +304,31 @@ export async function openLedgerVaultKey(
   const attester = deps.ledgerAttester?.(ledger?.attesterId) ?? null;
   if (!attester) throw deviceError('UNREACHABLE');
 
+  let account: MultisigAccountPublicKey;
   let roleKeys;
   try {
-    roleKeys = await deriveRoleKeys(multisigAccountPublicKey(accountKey));
+    account = multisigAccountPublicKey(accountKey);
+    roleKeys = await deriveRoleKeys(account);
   } catch {
     throw new OwnAccountKeyError('not-supported');
   }
-  const keys = await deriveVaultPublicKeys(roleKeys, index);
+  // The chain check of a new vault's index reads the device's account key, as for a software key.
+  const chosen = typeof index === 'function' ? await index(account) : index;
+  const keys = await deriveVaultPublicKeys(roleKeys, chosen);
   // The DRep key (`3/index`) from the same account key: role 3 is not a `Role` of `keys.ts`.
   await ready();
-  const drepKey = Bip32PublicKey.fromHex(Bip32PublicKeyHex(accountKey)).derive([DREP_ROLE, index]).toRawKey().hex();
+  const drepKey = Bip32PublicKey.fromHex(Bip32PublicKeyHex(accountKey)).derive([DREP_ROLE, chosen]).toRawKey().hex();
   const credential = (await vaultKeyHashes(keys)).payment;
   let wiped = false;
   return {
-    index,
+    index: chosen,
     accountKey,
     payment: keys.payment,
     stake: keys.stake,
     credential,
     async attest(subject) {
       if (wiped || !attester.live()) throw new OwnAccountKeyError('locked');
-      const signed = await attester.attest(index, subject).catch((error: unknown) => {
+      const signed = await attester.attest(chosen, subject).catch((error: unknown) => {
         throw onKeystone ? asKeystoneFailure(error) : error;
       });
       let attestation: OwnerAttestation;

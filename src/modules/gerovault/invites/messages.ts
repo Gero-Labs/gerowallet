@@ -9,6 +9,7 @@ import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
 import { KEYSTONE_VAULT_ERROR_KEYS } from '@/modules/gerovault/keystone/messages';
 
 export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
+  DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
   NOT_FOUND: 'gerovault.invite.problem.NOT_FOUND',
   INVALID_INPUT: 'gerovault.invite.problem.INVALID_INPUT',
   INVALID_NAME: 'gerovault.create.labelRule',
@@ -23,6 +24,8 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   TOO_MANY_PENDING: 'gerovault.create.own.problem.tooManyPending',
   INDEX_SPACE_EXHAUSTED: 'gerovault.create.own.problem.indexSpace',
   INVALID_HISTORY: 'gerovault.create.own.problem.history',
+  CHAIN_UNREADABLE: 'gerovault.create.own.problem.chainScan',
+  CHAIN_UNSUPPORTED: 'gerovault.create.own.problem.chainUnsupported',
   EXPIRED: 'gerovault.invite.problem.EXPIRED',
   REVOKED: 'gerovault.invite.problem.REVOKED',
   ALREADY_ANSWERED: 'gerovault.invite.problem.ALREADY_ANSWERED',
@@ -38,6 +41,8 @@ export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   SERVER: 'gerovault.invite.problem.SERVER',
   DEVICE_NOT_READY: 'gerovault.invite.problem.DEVICE_NOT_READY',
   OWNER_UNREACHABLE: 'gerovault.invite.problem.OWNER_UNREACHABLE',
+  KEYLESS_CLOSED: 'gerovault.invite.problem.KEYLESS_CLOSED',
+  WRONG_ROLE: 'gerovault.invite.problem.WRONG_ROLE',
   UNAVAILABLE: 'gerovault.create.own.problem.unavailable',
   CANCELLED: 'gerovault.create.own.problem.cancelled',
   ...LEDGER_VAULT_ERROR_KEYS,

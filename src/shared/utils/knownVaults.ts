@@ -4,7 +4,8 @@
  * signers refuse a transaction that touches one (vaultSignGuard.ts), because a vault transaction is
  * approved on the vault screen and nowhere else.
  *
- * Read from the per-wallet `vaults` tables that src/db/vaultStore.ts writes: the wallet ids come
+ * Read from the per-wallet `vaults` tables that src/db/vaultStore.ts writes, and the
+ * `keyless_vaults` tables of src/db/keylessVaultStore.ts (viewers and proposers): the wallet ids come
  * from the wallet list in `GeroWalletDatabase`, then each wallet's own database is read. This file
  * stays light (no vault library, and the wallet list is read without its upgrade chain) because
  * every signer imports it, the background worker's among them.
@@ -65,7 +66,11 @@ export async function knownVaultScriptHashes(): Promise<KnownVaultScriptHashes> 
   for (const id of ids) {
     const db = await getWalletDb(id);
     if (!db) throw new Error('A wallet database could not be opened to read its vaults');
-    for (const row of await db.table<StoredVaultHashes>('vaults').toArray()) {
+    // Keyless rows (GV-153: a vault this device follows or prepares requests for, with no key) are
+    // vaults too: the generic signers refuse a transaction that touches one. A database opened
+    // before version 13 has no such table yet, and holds no keyless vault.
+    const keyless = db.tables.some(table => table.name === 'keyless_vaults') ? await db.table<StoredVaultHashes>('keyless_vaults').toArray() : [];
+    for (const row of [...await db.table<StoredVaultHashes>('vaults').toArray(), ...keyless]) {
       const { paymentScriptHash, stakeScriptHash, ownIndex } = row ?? {};
       if (typeof paymentScriptHash !== 'string' || !SCRIPT_HASH.test(paymentScriptHash)
         || typeof stakeScriptHash !== 'string' || !SCRIPT_HASH.test(stakeScriptHash)) {

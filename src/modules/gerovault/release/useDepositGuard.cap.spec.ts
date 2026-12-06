@@ -7,8 +7,9 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
-import { GEROVAULT_CAP_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_NETWORK_GATE, GEROVAULT_STORE, GEROVAULT_WALLET, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_NETWORK_GATE, GEROVAULT_STORE, GEROVAULT_WALLET, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
 import { depositBlockMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
+import type { DrillInputs, DrillState } from '@/modules/gerovault/release/firstSpendDrill';
 
 enableAutoUnmount(afterEach);
 
@@ -25,18 +26,23 @@ beforeAll(() => {
   } as unknown as VaultRecord;
 });
 
-function guard(inputs: GerovaultCapInputs, mainnetOpen = true) {
+/** The vault has spent once already (the first-spend drill is over): only the cap is left. */
+const DRILL_DONE: DrillState = { kind: 'done', txId: 'cd'.repeat(32) };
+const drillOf = (state: DrillState, heldLovelace = 0n): DrillInputs => ({ state: async () => state, held: async () => ({ lovelace: heldLovelace, assets: 0 }) });
+
+function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record) {
   let api!: ReturnType<typeof useDepositGuard>;
   const Host = defineComponent({ setup() { api = useDepositGuard(() => []); return () => h('div'); } });
   mount(Host, {
     global: {
       provide: {
-        [GEROVAULT_STORE as symbol]: { list: async () => [record] } as unknown as VaultStore,
+        [GEROVAULT_STORE as symbol]: { list: async () => [vault] } as unknown as VaultStore,
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'mainnet' }),
         [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => true,
         [GEROVAULT_CAP_INPUTS as symbol]: inputs,
         // Stage 0: the mainnet flag is on (the cap binds only then; off, nothing is sent at all).
         [GEROVAULT_NETWORK_GATE as symbol]: () => mainnetOpen,
+        [GEROVAULT_DRILL_INPUTS as symbol]: drill,
       },
     },
   });
@@ -76,5 +82,36 @@ describe('the deposit guard with the release cap', () => {
     expect(depositBlockMessage(block!, t)).toBe('gerovault.release.depositsClosed {"name":"⁨Ops treasury⁩"}');
     expect(await api.check([address])).toMatchObject({ reason: 'RELEASE_CLOSED' });
     expect(read).toBe(0);
+  });
+});
+
+describe('the deposit guard with the first-spend drill (GV-21)', () => {
+  const cap = { held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => 0.5 };
+  // This wallet's own entry is an owner, or a backup holder.
+  const as = (role: 'owner' | 'backupHolder') => ({ ...record, participants: [{ role, self: true }] } as unknown as VaultRecord);
+
+  it('takes at most 100 ADA in all from an owner\'s own wallet, and says how much more fits', async () => {
+    const api = guard(cap, true, drillOf({ kind: 'in_force' }, 60n * ADA), as('owner'));
+    expect(await api.check([address], [out(40n * ADA)])).toBeNull();
+    const block = await api.check([address], [out(30n * ADA), out(20n * ADA)]);
+    expect(block).toMatchObject({ reason: 'DRILL_OVER', vaultId: record.vaultId, roomLovelace: 40n * ADA });
+    expect(depositBlockMessage(block!, t)).toBe('gerovault.drill.over {"name":"⁨Ops treasury⁩","room":"40"}');
+  });
+
+  it('refuses tokens, another wallet than an owner\'s, and a drill it cannot read', async () => {
+    expect(await guard(cap, true, drillOf({ kind: 'in_force' }), as('owner')).check([address], [out(2n * ADA, 1)])).toMatchObject({ reason: 'DRILL_ASSETS' });
+    expect(await guard(cap, true, drillOf({ kind: 'in_force' }), as('backupHolder')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_NOT_OWNER' });
+    expect(await guard(cap, true, drillOf({ kind: 'unknown' }), as('owner')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_UNKNOWN' });
+    const failing: DrillInputs = { state: async () => { throw new Error('offline'); }, held: async () => ({ lovelace: 0n, assets: 0 }) };
+    expect(await guard(cap, true, failing, as('owner')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_UNKNOWN' });
+  });
+
+  it('holds nothing to it once the vault has spent, and never reads it for addresses alone', async () => {
+    let reads = 0;
+    const counting: DrillInputs = { state: async () => { reads++; return DRILL_DONE; }, held: async () => ({ lovelace: 0n, assets: 0 }) };
+    const api = guard(cap, true, counting, as('backupHolder'));
+    expect(await api.check([address], [out(500n * ADA, 2)])).toBeNull();
+    expect(await api.check([address])).toBeNull();
+    expect(reads).toBe(1);
   });
 });
