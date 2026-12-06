@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { NodeTypes, parse, type ElementNode, type TemplateChildNode } from '@vue/compiler-dom';
 
 /**
  * Tripwire: both dApp signTx approval surfaces (side panel and popup fallback)
@@ -9,6 +10,21 @@ import { join } from 'node:path';
  * and fee, hiding certificates, withdrawals, minting, collateral and votes.
  */
 const read = (rel: string) => readFileSync(join(__dirname, '..', '..', rel), 'utf8');
+
+// A template as the compiler parses it, for checks of what an element holds.
+const elementsIn = (node: { children: TemplateChildNode[] }): ElementNode[] =>
+  node.children.filter((child): child is ElementNode => child.type === NodeTypes.ELEMENT);
+const elementsUnder = (node: { children: TemplateChildNode[] }): ElementNode[] =>
+  elementsIn(node).flatMap((child) => [child, ...elementsUnder(child)]);
+const classOf = (node: ElementNode): string => {
+  const attr = node.props.find((prop) => prop.type === NodeTypes.ATTRIBUTE && prop.name === 'class');
+  return attr?.type === NodeTypes.ATTRIBUTE ? attr.value?.content ?? '' : '';
+};
+/** The expression of a directive on the element: 'if' for v-if, 'on' for an event handler. */
+const directive = (node: ElementNode, name: string): string | undefined => {
+  const found = node.props.find((prop) => prop.type === NodeTypes.DIRECTIVE && prop.name === name);
+  return found?.type === NodeTypes.DIRECTIVE && found.exp?.type === NodeTypes.SIMPLE_EXPRESSION ? found.exp.content : undefined;
+};
 
 describe('signTx approval surfaces share one summary', () => {
   for (const file of ['sidepanel/components/DAppOverlay.vue', 'popup/modules/views/SignTx.vue']) {
@@ -72,6 +88,71 @@ describe('signTx approval surfaces share one summary', () => {
     });
   }
 
+  // Layout of the popup: everything between the header and the password is ONE scroll area, and no
+  // part of it may shrink. Its cards are flex items with hidden overflow, so a shrinking one is cut
+  // (recipient, fee and total gone, nothing to scroll) as soon as the parts no longer fit, which the
+  // flow diagram made the normal case. happy-dom lays nothing out, so this cannot measure the
+  // result: it holds the rule and the order in place, and the screen is checked in a real browser.
+  it('the popup scrolls its summary as one area, never shrinks a part of it, and keeps the controls outside it', () => {
+    const src = read('popup/modules/views/SignTx.vue');
+    const template = src.slice(0, src.indexOf('<script'));
+    const body = template.match(/<v-card-text[^>]*? class="([^"]*)" style="([^"]*)"[^>]*>/);
+    expect(body?.[1].split(' ')).toContain('sign-tx-body');
+    expect(body?.[2]).toContain('overflow-y: auto');
+    // It takes keyboard focus itself: it has focusable children, so the browser does not make it focusable.
+    expect(body?.[0]).toContain('tabindex="0"');
+    // `none`, not only no shrinking: an alert's own `flex: 1 1` leaves the decode-failed warning the leftover space.
+    expect(src.slice(src.lastIndexOf('<style'))).toMatch(/\.sign-tx-body > :deep\(\*\) \{\s*flex: none;\s*\}/);
+
+    const start = template.indexOf(body?.[0] ?? '<v-card-text');
+    const end = template.indexOf('</v-card-text>');
+    const at = (part: string) => template.indexOf(part);
+    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk', '<TxApprovalIntents', '<TxApprovalFlow']) {
+      expect(at(part), part).toBeGreaterThan(start);
+      expect(at(part), part).toBeLessThan(end);
+    }
+    // The effects, the warnings and their acknowledgements come straight after the details (as in the
+    // side panel), before the cards and the gauge, which no longer shrink and would push them out of view.
+    for (const warning of ['<TxApprovalIntents', 'signTx.decodeFailedTitle']) {
+      expect(at(warning), warning).toBeGreaterThan(at('<TransactionDetailsCard'));
+      expect(at(warning), warning).toBeLessThan(at('<TransactionCard'));
+    }
+    // Cardano Shield's verdict is on the first screen: in the details card's header, as in the side
+    // panel. The gauge comes after the warnings and the cards, so it starts out of view.
+    const detailsCard = template.slice(at('<TransactionDetailsCard'), template.indexOf('/>', at('<TransactionDetailsCard')));
+    expect(detailsCard).toMatch(/:risk-badge="txRiskBadge"/);
+    expect(detailsCard).toMatch(/:risk-loading="/);
+    expect(at('<TransactionDetailsCard')).toBeLessThan(at('<TransactionRisk'));
+    for (const warning of ['<TxApprovalIntents', 'signTx.decodeFailedTitle']) {
+      expect(at(warning), warning).toBeLessThan(at('<TransactionRisk'));
+    }
+    // The diagram is the last part of the summary, so it can never stand in front of the rest of it.
+    // The last occurrence of each part: there are two TransactionCards.
+    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk']) {
+      expect(template.lastIndexOf(part), part).toBeLessThan(at('<TxApprovalFlow'));
+    }
+    // After it only the cue, which sticks to the bottom of the scroll area: it has to be the last
+    // child for that, and inside the area it never moves the controls below.
+    // Read from the template as the compiler parses it: a comment is a node of its own there, so
+    // none has to be cut out of the source text first.
+    const scrollArea = elementsUnder(parse(template)).find((node) => node.tag === 'v-card-text' && classOf(node).split(' ').includes('sign-tx-body'));
+    const parts = elementsIn(scrollArea!);
+    const cue = parts[parts.length - 1];
+    expect(parts[parts.length - 2]?.tag).toBe('TxApprovalFlow');
+    expect(cue.tag).toBe('div');
+    expect(classOf(cue)).toBe('sign-tx-cue');
+    expect(elementsUnder(cue).map((node) => node.tag).filter((tag) => /^(?:Transaction|TxApproval|DappAddress|v-alert|v-checkbox)/.test(tag))).toEqual([]);
+    expect(src.slice(src.lastIndexOf('<style'))).toMatch(/\.sign-tx-cue \{[^}]*position: sticky;[^}]*bottom: 0;/);
+    // While Sign is held the cue brings the unticked box into view: the only way a hardware or
+    // PassKey wallet, or a click on the disabled button, learns why.
+    const held = elementsIn(cue).find((node) => directive(node, 'if') === 'signBlocked');
+    expect(held && directive(held, 'on')).toBe('showPendingAcknowledgement()');
+    // The password, the device notes and Decline / Sign are below the scroll area, so they never move.
+    for (const control of ['<v-card-actions', '<PassKeyPasswordField', '<PassKeyAuthButton', '@click="decline"', '@click="sign"']) {
+      expect(at(control), control).toBeGreaterThan(end);
+    }
+  });
+
   it('the side panel forgets the market acknowledgement with every other per-request one', () => {
     const src = read('sidepanel/components/DAppOverlay.vue');
     expect(src).toMatch(/foreignValueAck\.value = false;\s*marketAck\.value = false;/);
@@ -108,7 +189,9 @@ describe('signTx approval surfaces share one summary', () => {
     const start = src.indexOf('const sign = () => approval.run(async () => {');
     expect(start).toBeGreaterThan(-1);
     const sign = src.slice(start);
-    const gate = sign.indexOf('if (signBlocked.value) return;');
+    // Blocked: nothing is signed, and the acknowledgement still missing is brought into view (it may
+    // be scrolled out of sight, and Enter would otherwise do nothing with no reason shown).
+    const gate = sign.search(/if \(signBlocked\.value\) \{\s*showPendingAcknowledgement\(\);\s*return;\s*\}/);
     expect(gate).toBeGreaterThan(-1);
     expect(sign.indexOf('approval.run(')).toBeGreaterThan(-1);
     // The gate must still run before any awaited authorization/signing work,

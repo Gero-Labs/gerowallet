@@ -58,7 +58,10 @@ const { state, syncing, room, rows, summaries, context, nowMs, refresh, reload }
 
 const wallet = computed(() => walletStore.loggedWallet as (Pick<Wallet, 'type' | 'encryptionMethod'> & SignerWallet) | null);
 /** A recovery-phrase, PassKey, Ledger or Trezor wallet signs for a vault here; Keystone, Google or watch wallets do not yet. */
-const canSignHere = computed(() => signsVaultHere(signerSupport(wallet.value)));
+const canSignHere = computed(() => {
+  // A device bound as a proposer (GV-111) signs nothing: the worker refuses it too.
+  return signsVaultHere(signerSupport(wallet.value)) && room.value?.proposerDevice !== true;
+});
 
 /** The proposal the route names, opened as a dialog over the vault screen. */
 const openProposalId = computed(() => {

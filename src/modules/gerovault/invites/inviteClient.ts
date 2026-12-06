@@ -17,7 +17,7 @@ import { passKeyRootKeyBytes } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 
 export type { BlockedInviter } from '@/services/vaultInvites/inviteRecords';
-export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet, JoinLink, RelayView } from '@/services/vaultInvites/inviteService';
+export type { ReceivedView, SetupViewModel, SlotView, SlotStatus, AnsweringWallet, JoinLink, RelayView, KeylessJoinerView } from '@/services/vaultInvites/inviteService';
 
 /** A background code, or `UNAVAILABLE` (no handler answered: an older background) or `CANCELLED` (the PassKey prompt). */
 export type InviteClientCode = InviteErrorCode | 'UNAVAILABLE' | 'CANCELLED';
@@ -134,7 +134,19 @@ export const inviteClient = {
   updateTerms: (setupId: string, terms: { name: string; owners: number; threshold: number }) => call<SetupViewModel>('GEROVAULT_SETUP_TERMS', { setupId, ...terms }),
   invite: (setupId: string, n: number, target: { stakeCredential: string; handle?: string; label?: string }) =>
     call<SetupViewModel>('GEROVAULT_SETUP_INVITE', { setupId, n, ...target }),
-  link: (setupId: string, kind: 'qr' | 'link') => call<LinkAnswer>('GEROVAULT_SETUP_LINK', { setupId, kind }),
+  /** `role`: a viewer's or proposer's QR or link (GV-153); absent for an owner's. */
+  link: (setupId: string, kind: 'qr' | 'link', role?: 'viewer' | 'proposer') => call<LinkAnswer>('GEROVAULT_SETUP_LINK', { setupId, kind, ...(role ? { role } : {}) }),
+  /** Finish the setup without the viewers and proposers still to sign or be admitted (GV-153). */
+  finishSetupNow: (setupId: string) => call<SetupViewModel>('GEROVAULT_SETUP_FINISH_NOW', { setupId }),
+  /** Removes a viewer or proposer before the bindings round (GV-153); its device is told. */
+  removeKeyless: (setupId: string, deviceId: string) => call<SetupViewModel>('GEROVAULT_SETUP_REMOVE_KEYLESS', { setupId, deviceId }),
+  /** The initiator admits a viewer or proposer, or takes it back, before the round (GV-153). */
+  admitKeyless: (setupId: string, deviceId: string, admit: boolean) => call<SetupViewModel>('GEROVAULT_SETUP_ADMIT_KEYLESS', { setupId, deviceId, admit }),
+  /**
+   * A two-owner cosigner's answer to a round with proposers (GV-153): its binding is made already, so
+   * no credential is asked; only the proposers named in `admit` are admitted.
+   */
+  admitProposers: (ref: string, admit: readonly string[]) => call<ReceivedView>('GEROVAULT_INVITE_LINK_DEVICE', { ref, admit }),
   withdrawLink: (setupId: string, joinTokenHash: string) => call<SetupViewModel>('GEROVAULT_SETUP_WITHDRAW_LINK', { setupId, joinTokenHash }),
   refreshSetup: (setupId: string) => call<SetupViewModel>('GEROVAULT_SETUP_REFRESH', { setupId }),
   remind: (setupId: string, n: number) => call<SetupViewModel>('GEROVAULT_SETUP_REMIND', { setupId, n }),
@@ -154,8 +166,17 @@ export const inviteClient = {
   decline: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_DECLINE', { ref }),
   block: (ref: string) => call<ReceivedView>('GEROVAULT_INVITE_BLOCK', { ref }),
   markJoined: (ref: string, vaultId?: string) => call<ReceivedView>('GEROVAULT_INVITE_JOINED', { ref, ...(vaultId ? { vaultId } : {}) }),
-  /** The one approval that links this device to a vault with three or more owners (its binding). */
-  linkDevice: (ref: string, auth: InviteAuth) => withAuth(auth, a => call<ReceivedView>('GEROVAULT_INVITE_LINK_DEVICE', { ref, ...a })),
+  /**
+   * The one approval that links this device to a vault with three or more owners (its binding).
+   * `admit`: the proposers this owner admits in the round, by device id (GV-153); absent, every one named.
+   */
+  linkDevice: (ref: string, auth: InviteAuth, admit?: readonly string[]) => withAuth(auth, a => call<ReceivedView>('GEROVAULT_INVITE_LINK_DEVICE', { ref, ...a, ...(admit ? { admit } : {}) })),
+  /** Joins as a viewer or a proposer (GV-153): no vault key, no approval of a key. */
+  joinKeyless: (input: { ref: string; walletId: number; label?: string }) => call<ReceivedView>('GEROVAULT_INVITE_JOIN_KEYLESS', input),
+  /** The verification number of a vault this device follows or prepares requests for (GV-153). */
+  keylessNumber: (walletId: number, vaultId: string) => call<{ groups: readonly string[]; digest: string; verified: boolean }>('GEROVAULT_KEYLESS_NUMBER', { walletId, vaultId }),
+  /** The number matched the inviter's: this device may join the vault's room. */
+  confirmKeylessNumber: (walletId: number, vaultId: string) => call<{ verified: boolean }>('GEROVAULT_KEYLESS_CONFIRM', { walletId, vaultId }),
   /** The addresses this device blocked from inviting it, newest first. */
   listBlocked: () => call<BlockedInviter[]>('GEROVAULT_BLOCKED_LIST'),
   /** Blocks "Name, $handle or address" on the wallet's network (a local entry). */

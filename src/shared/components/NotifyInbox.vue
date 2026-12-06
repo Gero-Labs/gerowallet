@@ -55,6 +55,12 @@
           <button type="button" class="notify-inbox__link" data-test="inbox-vault-review" @click="open(item)">{{ $t('gerovault.invite.overview.review') }}</button>
           <button type="button" class="notify-inbox__link" data-test="inbox-vault-decline" @click="declineVaultInvite(item)">{{ $t('gerovault.invite.review.decline') }}</button>
         </div>
+        <!-- A vault request that waits for this owner (GV-30): every action opens the request's own
+             approval sheet, Reject with its reasons on top; nothing is signed or refused from here. -->
+        <div v-else-if="vaultNeed(item)" class="notify-inbox__vault-actions">
+          <button type="button" class="notify-inbox__link" :data-test="`inbox-vault-${vaultNeed(item)}`" @click="open(item)">{{ vaultNeed(item) === 'submit' ? $t('common.submit') : $t('common.sign') }}</button>
+          <button v-if="vaultNeed(item) === 'sign'" type="button" class="notify-inbox__link" data-test="inbox-vault-reject" @click="open(item, 'reject')">{{ $t('gerovault.proposals.reject.action') }}</button>
+        </div>
         </template>
         <!-- Last: a standing to-do of the wallet, not an event, so it never outranks a security row. -->
         <button v-if="legacyVisible" type="button" class="notify-inbox__row" @click="$emit('legacy')">
@@ -218,6 +224,13 @@ async function declineVaultInvite(item: NotifyInboxItem): Promise<void> {
 }
 function iconFor(item: NotifyInboxItem): string { return ICONS[item.c] ?? 'mdi-bell-outline'; }
 
+/** What a vault request row asks of this owner (`x.need`, the worker's own reading), or null. */
+function vaultNeed(item: NotifyInboxItem): 'sign' | 'submit' | null {
+  if (item.d !== 'vault' || typeof item.x?.['proposalId'] !== 'string') return null;
+  const need = item.x['need'];
+  return need === 'sign' || need === 'submit' ? need : null;
+}
+
 /** 2m · 3h · 1d, then a short date, as on the artboard. */
 function when(ts: number): string {
   const diff = Math.max(0, Date.now() - ts);
@@ -248,8 +261,11 @@ function openAnnouncement(a: StoredAnnouncement) {
 }
 function clearAll() { void notifyInboxStore.clear(); }
 
-/** Same routing as a notification click (B4): another wallet asks before switching. */
-function open(item: NotifyInboxItem) {
+/**
+ * Same routing as a notification click (B4): another wallet asks before switching. `decide` opens a
+ * vault request's sheet with its rejection reasons on top (`?decide=reject`, read by ProposalDialog).
+ */
+function open(item: NotifyInboxItem, decide?: 'reject') {
   void notifyInboxStore.markRead(item.e);
   emit('close');
   const loggedId = (walletStore.loggedWallet as { id?: number } | null)?.id ?? null;
@@ -259,10 +275,12 @@ function open(item: NotifyInboxItem) {
     if (inSheet.value) void openFullDashboard();
     return;
   }
-  const route = routeFor(item.d, item.x as Parameters<typeof routeFor>[1], true);
+  const routed = routeFor(item.d, item.x as Parameters<typeof routeFor>[1], true);
+  const route = decide && vaultNeed(item) === 'sign' && routed.dashboard.includes('/proposal/') ? { ...routed, dashboard: `${routed.dashboard}?decide=${decide}` } : routed;
   if (route.settingsTab) void requestSettingsTabOnLoad({ tab: route.settingsTab });
   if (inSheet.value) {
-    if (route.settingsTab || route.sidepanel === null) { void openFullDashboard(`#${route.dashboard}`); return; }
+    // A vault request's actions are hand-offs to its sheet: an open dashboard tab goes there too.
+    if (route.settingsTab || route.sidepanel === null) { void openFullDashboard(`#${route.dashboard}`, vaultNeed(item) !== null); return; }
     if (router && router.currentRoute.value.fullPath !== route.sidepanel) router.push(route.sidepanel).catch(() => undefined);
     return;
   }

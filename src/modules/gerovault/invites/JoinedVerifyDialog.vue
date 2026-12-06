@@ -3,8 +3,49 @@
     <!-- One size for every state (link, wait, unlock, pick an owner, read in turns, done), and the main action always at the foot. -->
     <div class="joined-verify" data-test="joined-verify">
       <!-- Three or more owners: the manifest arrived, and this device needs one approval to be linked. -->
-      <template v-if="mode === 'approve'">
+      <template v-if="mode === 'admit'">
+        <p class="t-body-sm gvc-muted">{{ $t('gerovault.keyless.admit.twoOwners', { name: inviter, vault: vaultName }) }}</p>
+        <section class="glass-tier joined-verify__admit" data-test="joined-admit">
+          <span class="t-label">{{ $t('gerovault.keyless.admit.title') }}</span>
+          <p class="t-body-sm gvc-muted">{{ $t('gerovault.keyless.admit.lead', { threshold: invite.vault.threshold }) }}</p>
+          <v-checkbox
+            v-for="p in proposers"
+            :key="p.deviceId"
+            v-model="admit"
+            :value="p.deviceId"
+            :label="$t('gerovault.keyless.admit.one', { name: displayLabel(p.label) })"
+            density="compact"
+            hide-details
+            :disabled="busy"
+            :data-test="`joined-admit-${p.deviceId}`"
+          />
+        </section>
+        <GNote v-if="problem" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="joined-verify-problem">{{ $t(problem) }}</GNote>
+        <div class="joined-verify__actions">
+          <GButton tier="primary" :loading="busy" data-test="joined-admit-send" @click="sendAdmissions()">
+            {{ $t('gerovault.keyless.admit.send') }}
+          </GButton>
+        </div>
+      </template>
+
+      <template v-else-if="mode === 'approve'">
         <p class="t-body-sm gvc-muted">{{ $t('gerovault.invite.link.text', { name: inviter, vault: vaultName }) }}</p>
+        <!-- Proposers asking to join (GV-153): admitted only when this owner ticks them; none by default. -->
+        <section v-if="proposers.length" class="glass-tier joined-verify__admit" :aria-label="$t('gerovault.keyless.admit.title')" data-test="joined-admit">
+          <span class="t-label">{{ $t('gerovault.keyless.admit.title') }}</span>
+          <p class="t-body-sm gvc-muted">{{ $t('gerovault.keyless.admit.lead', { threshold: invite.vault.threshold }) }}</p>
+          <v-checkbox
+            v-for="p in proposers"
+            :key="p.deviceId"
+            v-model="admit"
+            :value="p.deviceId"
+            :label="$t('gerovault.keyless.admit.one', { name: displayLabel(p.label) })"
+            density="compact"
+            hide-details
+            :disabled="busy"
+            :data-test="`joined-admit-${p.deviceId}`"
+          />
+        </section>
         <div class="joined-verify__unlock">
           <v-text-field
             v-if="keySource === 'password'"
@@ -163,7 +204,7 @@ const props = defineProps<{
   /** The credential of one request, to link this device (three or more owners). */
   auth?: (password: string) => Promise<InviteAuth>;
   store: VaultStore;
-  client: Pick<InviteClient, 'markJoined'> & Partial<Pick<InviteClient, 'linkDevice'>>;
+  client: Pick<InviteClient, 'markJoined'> & Partial<Pick<InviteClient, 'linkDevice' | 'admitProposers'>>;
 }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void; (e: 'saved', vaultId: string): void }>();
 
@@ -172,9 +213,12 @@ const vaultName = computed(() => displayLabel(props.invite.vault.name));
 const many = computed(() => props.invite.vault.owners > 2);
 const title = computed(() => (many.value
   ? props.invite.join?.link === 'needsApproval' ? 'gerovault.invite.link.title' : 'gerovault.invite.verify.titleOwners'
-  : 'gerovault.invite.verify.title'));
+  : props.invite.join?.link === 'needsApproval' && (props.invite.join?.proposersToAdmit?.length ?? 0) > 0 ? 'gerovault.keyless.admit.dialogTitle' : 'gerovault.invite.verify.title'));
 
 const password = ref('');
+/** The proposers this owner admits in the round (GV-153), by device id: none until ticked. */
+const admit = ref<string[]>([]);
+const proposers = computed(() => props.invite.join?.proposersToAdmit ?? []);
 const busy = ref(false);
 const problem = ref<string | null>(null);
 const joined = shallowRef<JoinedVault | null>(null);
@@ -239,7 +283,10 @@ const selected = shallowRef<OwnerRow | null>(null);
  * - `record`: the stored vault lists every other owner;
  * - `build`: two owners, the number from this wallet's own keys and the invitation.
  */
-const mode = computed<'approve' | 'waiting' | 'record' | 'build'>(() => {
+const mode = computed<'admit' | 'approve' | 'waiting' | 'record' | 'build'>(() => {
+  // Two owners: this device's binding came with its ACCEPT, so a round with proposers asks only who
+  // to admit (GV-153), with no credential and no "link this device".
+  if (props.invite.join?.link === 'needsApproval' && !many.value && proposers.value.length) return 'admit';
   if (props.invite.join?.link === 'needsApproval') return 'approve';
   if (record.value && manifest.value && !saved.value) return 'record';
   return many.value ? 'waiting' : 'build';
@@ -253,7 +300,22 @@ async function link(): Promise<void> {
   const typed = password.value;
   password.value = '';
   try {
-    emit('changed', await linkDevice(props.invite.ref, await props.auth(typed)));
+    emit('changed', await linkDevice(props.invite.ref, await props.auth(typed), admit.value));
+  } catch (error) {
+    problem.value = inviteProblemKey(inviteErrorCode(error));
+  } finally {
+    busy.value = false;
+  }
+}
+
+/** Two owners, a round with proposers: only who this owner admits goes (GV-153), no credential. */
+async function sendAdmissions(): Promise<void> {
+  const send = props.client.admitProposers;
+  if (busy.value || !send) return;
+  busy.value = true;
+  problem.value = null;
+  try {
+    emit('changed', await send(props.invite.ref, admit.value));
   } catch (error) {
     problem.value = inviteProblemKey(inviteErrorCode(error));
   } finally {
@@ -353,6 +415,13 @@ async function confirm(): Promise<void> {
 }
 .joined-verify p {
   margin: 0;
+}
+.joined-verify__admit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+  padding: var(--g-s-3);
+  border-radius: var(--g-r-card);
 }
 .joined-verify__unlock {
   display: flex;

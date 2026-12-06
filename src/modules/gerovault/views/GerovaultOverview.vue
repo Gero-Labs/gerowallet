@@ -18,6 +18,7 @@
       v-if="state !== 'noWallet'"
       :wallet-id="eligibility.ok ? eligibility.walletId : null"
       :key-source="eligibility.ok ? eligibility.keySource : null"
+      :device-closed="deviceClosed"
       :client="inviteClient"
       :auth="inviteAuth"
       :unlock-account-key="unlockAccountKey"
@@ -87,6 +88,7 @@ import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue'
 import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
 import { createEligibility } from '@/modules/gerovault/create/eligibility';
+import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { vaultStore } from '@/db/vaultStore';
@@ -114,7 +116,11 @@ useVaultPush(() => { if (shown) void reload({ quiet: true }); });
 const importOpen = ref(false);
 
 // Invitations answer with the logged wallet, behind its own credential (as the create flow).
-const eligibility = computed(() => createEligibility(walletStore.loggedWallet));
+// The panel and what follows an accept (storing a joined vault, verifying) read the network gate
+// only: a hardware owner whose key is already in a vault never waits on the device flag. Accepting
+// a new invitation also needs the device open (`deviceClosed`).
+const eligibility = computed(() => createEligibility(walletStore.loggedWallet, vaultNetworkOpenNow, () => true));
+const deviceClosed = computed(() => { const e = createEligibility(walletStore.loggedWallet); return 'reason' in e && e.reason === 'DEVICE_NOT_OPEN'; });
 
 async function inviteAuth(password: string): Promise<InviteAuth> {
   const e = eligibility.value;

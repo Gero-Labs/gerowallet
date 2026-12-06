@@ -81,6 +81,7 @@ function start(client: Partial<CreateInviteDeps['client']>, extra: Partial<Creat
     walletId,
     network: 'preprod',
     unlockAccountKey: vi.fn(async () => { throw new Error('the paste path is not used'); }),
+    registeredKeyHashes: async () => new Set<string>(),
     now: () => 1_790_000_000_000,
     invites: { client: full, auth, untitledName: 'Shared vault', pollMs: 3_600_000, ...extra },
   }))!;

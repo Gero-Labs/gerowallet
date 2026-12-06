@@ -44,13 +44,26 @@
             </router-link>
           </GNote>
 
-          <div v-if="proposerName || memoText" class="proposal-dialog__about">
+          <div v-if="proposerName || memoText || detail.preparedBy || detail.reference" class="proposal-dialog__about">
             <p v-if="proposerName" class="t-body-sm proposal-dialog__line" data-test="proposal-about">
               {{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}
             </p>
+            <!-- Prepared by a proposer device (GV-111): it signed nothing, and the role is the apps' rule, not the chain's. -->
+            <template v-if="detail.preparedBy">
+              <p class="t-body-sm proposal-dialog__line" data-test="proposal-prepared-by">
+                {{ $t('gerovault.proposals.preparedBy', { name: displayLabel(detail.preparedBy.label) }) }}
+              </p>
+              <p class="t-caption proposal-dialog__hint" data-test="proposal-proposer-note">
+                {{ $t(detail.preparedBy.standing === 'bound' ? 'gerovault.proposals.proposerNote' : 'gerovault.proposals.proposerGone') }}
+              </p>
+            </template>
             <!-- The proposer's note, whole: a claim by a co-owner, shown as text only. -->
             <p v-if="memoText" class="t-body-sm proposal-dialog__line" data-test="proposal-note">
               <span class="proposal-dialog__label">{{ $t('gerovault.proposals.memoLabel') }}</span> {{ memoText }}
+            </p>
+            <!-- The proposer's reference (GV-114): their text, never a verified fact. -->
+            <p v-if="detail.reference" class="t-body-sm proposal-dialog__line" data-test="proposal-reference">
+              <span class="proposal-dialog__label">{{ $t('gerovault.proposals.referenceLabel') }}</span> {{ displayLabel(detail.reference) }}
             </p>
           </div>
 
@@ -71,6 +84,7 @@
               <span>{{ review.status === 'ready' ? $t('gerovault.spend.sheet.proven', { count: review.inputCount }) : $t('gerovault.proposals.dialog.blocked') }}</span>
             </p>
             <SpendApprovalSheet
+              :address-book="addressBook"
               nested
               :review="review"
               :network="ready.context.network"
@@ -82,6 +96,14 @@
             />
             <SpendSignersCard nested :progress="progress" :details="detailsVisible" :self-label="selfLabel" :self-can-sign="canSignHere" />
           </template>
+
+          <!-- A closed request's record (GV-112): its working data is gone, so who signed is read from the record. -->
+          <section v-if="detail.archived" class="proposal-dialog__record" data-test="proposal-record">
+            <p class="t-body-sm proposal-dialog__line" data-test="proposal-record-signers">
+              {{ detail.signed.length > 0 ? $t('gerovault.proposals.record.signers', { names: detail.signed.map(ownerName).join(', ') }) : $t('gerovault.proposals.record.noSigners') }}
+            </p>
+            <p class="t-caption proposal-dialog__hint">{{ $t('gerovault.proposals.record.note') }}</p>
+          </section>
 
           <!-- This wallet's signature is asked for, and this kind of wallet cannot sign for a vault here yet: said so, no control. -->
           <div v-if="cannotSignHere" data-test="proposal-cannot-sign">
@@ -206,7 +228,8 @@
 
 <script setup lang="ts">
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
+import { useRoute, useRouter } from 'vue-router';
 import { TX_SUBMIT_UNCONFIRMED_MESSAGE } from '@/chrome/config';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -251,6 +274,7 @@ import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersC
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import ProposalDecisionDialog from '@/modules/gerovault/proposals/ProposalDecisionDialog.vue';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import { useDecideQuery } from '@/modules/gerovault/proposals/useDecideQuery';
 import { countdown, countdownText, rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import { canRevoke, liveInputs, liveSharing, movesNothing, proposalLabel, sharingInputs, spentBy } from '@/modules/gerovault/proposals/revokeModel';
 import { ProposalClientError, useProposalClient, type ProposalDetail, type ProposalView, type RoomView } from '@/modules/gerovault/proposals/proposalClient';
@@ -288,7 +312,8 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const support = computed(() => signerSupport(wallet.value));
 /** A recovery-phrase, PassKey, Ledger or Trezor wallet signs for a vault here; Keystone, Google or watch wallets do not yet. */
-const canSignHere = computed(() => signsVaultHere(support.value));
+// A device bound as a proposer (GV-111) signs nothing, whatever the wallet: the worker refuses it too.
+const canSignHere = computed(() => signsVaultHere(support.value) && room.value?.proposerDevice !== true);
 const describe = (error: unknown) => proposalErrorText(error, t);
 
 // What the background holds for this proposal ---------------------------------------------------
@@ -297,6 +322,11 @@ const detail = shallowRef<ProposalDetail | null>(null);
 /** A handle of this proposal points elsewhere now and the owner has not acknowledged it (GV-102). */
 const handlesBlocked = ref(false);
 const room = shallowRef<RoomView | null>(null);
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(walletId, computed(() => ready.value?.context ?? null), {
+  proposer: computed(() => detail.value?.proposer),
+  version: computed(() => room.value?.syncedAt),
+});
 /** Every proposal of the vault this device holds, for what spends the same funds. */
 const others = shallowRef<readonly ProposalView[]>([]);
 const nowMs = ref(Date.now());
@@ -727,6 +757,11 @@ function openDecision(mode: 'reject' | 'cancel'): void {
 function closeDecision(): void {
   if (busy.value !== 'decision') decision.value = null;
 }
+// Reject from the bell (GV-30, `?decide=reject`): the sheet loads, then its reasons open on top,
+// once, and only where Reject is offered here anyway.
+const route = useRoute();
+useDecideQuery(route, query => router.replace({ query }), canReject, () => openDecision('reject'));
+
 async function decide(reason: RejectReason | null): Promise<void> {
   const current = ready.value;
   const id = walletId.value;
@@ -918,7 +953,8 @@ watch(mark, (next, previous) => {
   margin-inline-start: var(--g-s-2);
   color: var(--g-accent);
 }
-.proposal-dialog__rejects {
+.proposal-dialog__rejects,
+.proposal-dialog__record {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);

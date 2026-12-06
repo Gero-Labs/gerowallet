@@ -6,12 +6,16 @@
  *   (`canHoldVaultKeys`) on a network this build has vaults on (`VAULT_NETWORKS`). What an existing
  *   vault's own screens need (linking this device), whatever the release flags say.
  * - `createEligibility`: the same, and the network is open to new value (`releaseGate.ts`: preprod,
- *   and mainnet only while `isVaultsMainnetEnabled` is on). What Create vault and joining by
+ *   and mainnet only while `isVaultsMainnetEnabled` is on), and a hardware wallet's device type is
+ *   open to new vault keys (its flag, `vaultHardware.ts`). What Create vault and joining by
  *   invitation need.
+ * - `linkEligibility`: `vaultKeyEligibility` and the device type open. What Link this device needs:
+ *   it puts this device's binding into a vault, so a closed device flag holds it back. Nothing that
+ *   signs for a vault or recovers one reads it.
  */
 import { WalletType, type Wallet } from '@/models/types';
 import { isVaultNetwork, vaultNetworkOf } from '@/modules/gerovault/contracts';
-import { vaultNetworkOpenNow, type VaultNetworkGate } from '@/modules/gerovault/release/releaseGate';
+import { newVaultKeyOpenNow, vaultNetworkOpenNow, type VaultKeyDeviceGate, type VaultNetworkGate } from '@/modules/gerovault/release/releaseGate';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { canHoldVaultKeys } from './ownAccountKeyFlow';
 
@@ -26,7 +30,7 @@ export type KeySource = 'password' | 'passkey' | 'session' | 'ledger' | 'trezor'
 
 export type CreateEligibility =
   | { readonly ok: true; readonly walletId: number; readonly network: VaultNetwork; readonly keySource: KeySource }
-  | { readonly ok: false; readonly reason: 'NO_WALLET' | 'NETWORK_CLOSED' | 'NETWORK_NOT_OPEN' | 'WALLET_NOT_SUPPORTED' };
+  | { readonly ok: false; readonly reason: 'NO_WALLET' | 'NETWORK_CLOSED' | 'NETWORK_NOT_OPEN' | 'WALLET_NOT_SUPPORTED' | 'DEVICE_NOT_OPEN' };
 
 type EligibilityWallet = Pick<Wallet, 'id' | 'chain' | 'network' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>;
 
@@ -50,8 +54,22 @@ export function vaultKeyEligibility(wallet: EligibilityWallet | null | undefined
  * has them on, not open to this wallet yet (mainnet while the staged release has not reached it, or
  * was switched off): the screen says so, and does not send the user to another network.
  */
-export function createEligibility(wallet: EligibilityWallet | null | undefined, networkOpen: VaultNetworkGate = vaultNetworkOpenNow): CreateEligibility {
-  const keys = vaultKeyEligibility(wallet);
+export function createEligibility(
+  wallet: EligibilityWallet | null | undefined,
+  networkOpen: VaultNetworkGate = vaultNetworkOpenNow,
+  deviceOpen: VaultKeyDeviceGate = newVaultKeyOpenNow,
+): CreateEligibility {
+  const keys = linkEligibility(wallet, deviceOpen);
   if (!keys.ok) return keys;
   return networkOpen(keys.network) ? keys : { ok: false, reason: 'NETWORK_NOT_OPEN' };
+}
+
+/**
+ * The wallet's vault keys, and its device type open to new vault keys (`DEVICE_NOT_OPEN` while a
+ * hardware wallet's flag is off). `deviceOpen` is the flag gate; a test hands in its own.
+ */
+export function linkEligibility(wallet: EligibilityWallet | null | undefined, deviceOpen: VaultKeyDeviceGate = newVaultKeyOpenNow): CreateEligibility {
+  const keys = vaultKeyEligibility(wallet);
+  if (!keys.ok) return keys;
+  return deviceOpen(wallet?.type) ? keys : { ok: false, reason: 'DEVICE_NOT_OPEN' };
 }

@@ -16,6 +16,7 @@ import { isHardwareWallet } from '@/shared/utils/walletAccount';
 import { getDb } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
 import { indexesOfKeyGroup, sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
+import { walletRegisteredKeyHashes } from '@/modules/gerovault/chain/registrationScan';
 import adaHandleApi from '@/api/ada-handle.api';
 import type { VaultNetwork } from '@/shared/gerovault';
 import { publishableInviteKey } from './deviceInviteKey';
@@ -25,7 +26,8 @@ import { createInviteRecords, type InviteKv } from './inviteRecords';
 import { createInviteService, type InviteService } from './inviteService';
 import { stakeCredentialOfAddress } from './resolveCosigner';
 import { vaultInviteHooks } from './vaultInviteHooks';
-import { joiningRooms } from '@/services/vaultProposals/vaultProposalHooks';
+import { joiningKeylessRooms, joiningRooms } from '@/services/vaultProposals/vaultProposalHooks';
+import { keylessVaultStore } from '@/db/keylessVaultStore';
 
 export const privateInviteKv: InviteKv = {
   get: async <T>(key: string) => (await getPrivate<T>(key)) ?? undefined,
@@ -97,6 +99,8 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
       api: createInviteApi(deps.transport),
       records: inviteRecords,
       keys: { open: async (walletId, auth, index) => openVaultKey(walletId, auth, index, await deps.keys()) },
+      // CIP-0146 registrations of the network, matched against this wallet's keys in the chooser.
+      registeredKeyHashes: walletRegisteredKeyHashes,
       wallets: {
         all: allWallets,
         stakeCredential: walletStakeCredential,
@@ -132,6 +136,8 @@ export function createVaultInviteBackground(deps: VaultInviteBackgroundDeps): ()
       keyGroup: async walletId => sameVaultKeyWalletIds(walletId, await allWallets()),
       // Saving, storing or finishing a vault joins its room (services/vaultProposals).
       vaults: joiningRooms(vaultStore),
+      // A viewer's or proposer's vault (GV-153) joins its room once kept, or once its number is confirmed.
+      keylessVaults: joiningKeylessRooms(keylessVaultStore),
       async resolveHandle(handle) {
         try {
           const res = await adaHandleApi.resolve(handle);

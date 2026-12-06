@@ -31,7 +31,7 @@ import { MAX_WITNESS_FILE_BYTES } from './constants';
 import { spendError } from './errors';
 import { transactionIdOf } from './bundle';
 import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
-import { participantByCredential, type VaultSpendContext, type VaultSpendParticipant, signingRole } from './vaultSpendContext';
+import { participantByCredential, type VaultReadContext, type VaultSpendContext, type VaultSpendParticipant, signingRole } from './vaultSpendContext';
 
 const HEX28 = /^[0-9a-f]{56}$/;
 const HEX32 = /^[0-9a-f]{64}$/;
@@ -158,7 +158,7 @@ async function keyHashOf(vkey: string): Promise<string> {
 export async function verifyWitnessFile(
   file: VaultWitnessFile,
   bundle: UnsignedTxBundle,
-  context: VaultSpendContext,
+  context: VaultReadContext,
 ): Promise<VerifiedSignature> {
   if (file.vaultId !== context.vaultId || bundle.vaultId !== context.vaultId) refuse('other_vault');
   if (file.network !== context.network || bundle.network !== context.network) refuse('other_network');
