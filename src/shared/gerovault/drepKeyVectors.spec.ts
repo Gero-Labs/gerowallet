@@ -49,6 +49,8 @@ async function build() {
   const ledger = ledgerAttestationOf(deviceSigned(payment, digest), subject);
   const possession = (by: Ed25519PrivateKey, message = digest) => ledgerAttestationOf(deviceSigned(by, message), { ...subject, digest: message }).proof;
   const announce = (a: Omit<DRepKeyAnnouncement, keyof typeof body>) => encodeDRepKeyAnnouncement({ ...body, ...a });
+  // The same COSE_Sign1 with only its signature changed (its last byte: the signature closes it).
+  const badSignature = (proof: string) => `${proof.slice(0, -2)}${(parseInt(proof.slice(-2), 16) ^ 0x01).toString(16).padStart(2, '0')}`;
 
   const v1 = announce({ v: 1, attestation: software, possession: drep.sign(HexBlob(digest)).hex() });
   const v2 = announce({ v: 2, attestation: ledger, possession: possession(drep) });
@@ -73,6 +75,8 @@ async function build() {
         code: 'BAD_POSSESSION',
       },
       { name: 'v2: a raw 64-byte possession', announcement: announce({ v: 2, attestation: ledger, possession: drep.sign(HexBlob(digest)).hex() }), code: 'BAD_POSSESSION' },
+      { name: 'v2: possession whose signature alone is wrong', announcement: announce({ v: 2, attestation: ledger, possession: badSignature(possession(drep)) }), code: 'BAD_POSSESSION' },
+      { name: 'v2: attestation whose signature alone is wrong', announcement: announce({ v: 2, attestation: { ...ledger, proof: badSignature(ledger.proof) }, possession: possession(drep) }), code: 'BAD_ATTESTATION' },
       { name: 'v2: attestation by the DRep key, not the payment key', announcement: announce({ v: 2, attestation: ledgerAttestationOf(deviceSigned(drep, digest), subject), possession: possession(drep) }), code: 'BAD_ATTESTATION' },
       { name: 'v3: a version no reader knows', announcement: v3, code: 'MALFORMED' },
     ] as Vector[],
