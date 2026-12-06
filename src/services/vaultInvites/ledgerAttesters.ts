@@ -24,6 +24,7 @@ import {
   readSignedDigest,
   type LedgerAttesterReply,
   type LedgerAttesterRequest,
+  type LedgerDigestSigner,
   type LedgerSignedDigest,
 } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import {
@@ -57,9 +58,10 @@ export interface LedgerAttester {
   /**
    * Has the device sign `subject.digest` with the vault payment key at `index`: a Ledger's CIP-8
    * signature or a Keystone's expired-transaction witness, as the page relayed it, shape-checked
-   * only. Throws `LedgerVaultError` or `KeystoneVaultError`.
+   * only. With `signer: 'drep'` a Ledger signs with the DRep key there instead (a DRep key
+   * announcement's possession proof). Throws `LedgerVaultError` or `KeystoneVaultError`.
    */
-  attest(index: number, subject: AttestedDigest): Promise<LedgerSignedDigest | KeystoneSignedTx>;
+  attest(index: number, subject: AttestedDigest, signer?: LedgerDigestSigner): Promise<LedgerSignedDigest | KeystoneSignedTx>;
 }
 
 export interface LedgerAttesterRegistry {
@@ -120,14 +122,14 @@ export function createLedgerAttesterRegistry(deps: {
 
     attesters.set(attesterId, {
       live: () => connected,
-      attest(index, subject) {
+      attest(index, subject, signer = 'payment') {
         if (!connected) return Promise.reject(new LedgerVaultError('LEDGER_UNREACHABLE'));
         const reqId = nextId++;
         return new Promise<LedgerSignedDigest | KeystoneSignedTx>((resolve, reject) => {
           const timer = setTimeout(() => settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE')), timeoutMs);
           pending.set(reqId, { resolve, reject, timer });
           try {
-            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest, network: subject.network });
+            port.postMessage({ type: 'attest', reqId, index, kind: subject.kind, digest: subject.digest, network: subject.network, ...(signer === 'drep' ? { signer } : {}) });
           } catch {
             settle(reqId)?.reject(new LedgerVaultError('LEDGER_UNREACHABLE'));
           }

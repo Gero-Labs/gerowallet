@@ -3148,6 +3148,8 @@ app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRep
       decryptRootKey: decryptPrivateKey,
       // A wrong password counts toward the wallet's unlock back-off, and a wait refuses.
       throttle: (id, attempt, outcome) => withUnlockThrottle(id, attempt, outcome),
+      // A Ledger wallet's device signs through its page (GV-109).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     }),
     storeDRepKey: (walletId, vaultId, announcement) => vaultStore.update(walletId, vaultId, { drepKey: announcement }),
   };
