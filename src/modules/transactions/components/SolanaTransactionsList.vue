@@ -138,7 +138,7 @@ function kindOf(tx: SolanaHistoryRow): TxKind {
 /** Its time; for a landed row with no block time, its slot; otherwise still confirming. */
 function whenOf(tx: SolanaHistoryRow): string {
   if (tx.blockTime) return formatTime(tx.blockTime);
-  return isConfirmedSolanaTx(tx) ? `${t('poolOperator.slot')} ${formatInt(tx.slot)}` : t('solana.pending');
+  return isConfirmedSolanaTx(tx) ? t('gerovault.spend.sheet.slot', { slot: formatInt(tx.slot) }) : t('solana.pending');
 }
 
 function shortSignature(signature: string): string {

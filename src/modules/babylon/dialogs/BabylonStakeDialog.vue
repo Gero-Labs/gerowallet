@@ -60,7 +60,7 @@
             </span>
             <span v-if="amountError" class="bab-field__error">{{ amountError }}</span>
             <span v-else class="t-caption g-num">
-              {{ $t('babylon.minStake') }} {{ formatBtc(props.params?.min_staking_amount ?? 0) }} · {{ $t('babylon.maxStake') }} {{ formatBtc(props.params?.max_staking_amount ?? 0) }} BTC
+              {{ $t('babylon.stakeAmountRange', { min: formatBtc(props.params?.min_staking_amount ?? 0), max: formatBtc(props.params?.max_staking_amount ?? 0) }) }}
             </span>
           </label>
 
@@ -481,7 +481,7 @@ async function confirmStake() {
     successTxId.value = response.data.txId;
     txStatus.value = {
       type: 'success',
-      message: `${t('babylon.stakeDialog.stakeSuccess')} ${response.data.txId.slice(0, 16)}…`,
+      message: t('babylon.stakeDialog.stakeSuccessTx', { txId: `${response.data.txId.slice(0, 16)}…` }),
     };
     emit('staked', response.data.txId);
   } catch (error: unknown) {

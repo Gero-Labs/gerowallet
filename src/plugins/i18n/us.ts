@@ -949,6 +949,7 @@ export default {
   'common.drop': 'Drop image here',
   'common.noResults': 'No results found',
   'common.connect': 'Connect',
+  // deprecated: superseded by common.connectToSite (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'common.connectTo': 'Connect to',
   'common.connecting': 'Connecting...',
   'common.contacts': 'Contacts',
@@ -1350,6 +1351,7 @@ export default {
   'dashboard.bluetooth': 'Bluetooth',
   'dashboard.browseDeals': 'Browse Deals',
   'dashboard.browseStakePools': 'Browse Stake Pools',
+  // deprecated: superseded by emptyState.buyCurrency (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'dashboard.buy': 'Buy',
   'dashboard.buyCurrency': 'Buy {currency}',
   'dashboard.buying': 'Buying',
@@ -2332,6 +2334,7 @@ export default {
   'navigation.reportWebsite': 'Report Website',
   'navigation.retakePhoto': 'Retake Photo',
   'navigation.seedPhraseStep': 'Seed Phrase',
+  // deprecated: superseded by navigation.selectedFileName (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.selectedFile': 'Selected File:',
   'navigation.send': 'Send',
   'navigation.sendDescription': 'Send ADA or other assets to any wallet address',
@@ -2698,6 +2701,7 @@ export default {
   'perpetuals.withdrawAmount': 'Withdraw Amount',
   'perpetuals.estimatedCredit': 'Estimated USD Credit',
   'perpetuals.estimatedReceived': 'Estimated Amount Received',
+  // deprecated: superseded by perpetuals.quoteExpiresIn (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'perpetuals.quoteExpires': 'Quote expires in',
   'perpetuals.stablecoinWarning': 'Volatile assets are automatically converted to stablecoins upon deposit.',
   'perpetuals.marginSafetyWarning': 'This withdrawal may reduce your margin below a safe level.',
@@ -4172,6 +4176,7 @@ export default {
   'gerovault.detail.balance.unnamedAsset': 'Asset with no name',
   'gerovault.detail.balance.policy': 'Policy',
   'gerovault.detail.balance.locked': 'Left out of the totals: {amount} ADA in outputs locked by a datum this wallet does not know (outputs: {count}).',
+  // deprecated: superseded by gerovault.detail.balance.datumHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.balance.datumHash': 'Datum hash',
   'gerovault.detail.balance.failed': 'The balance could not be read.',
   'gerovault.detail.balance.unknown': 'Balance not available',
@@ -4216,6 +4221,7 @@ export default {
   'gerovault.history.unknown': 'An input of this transaction could not be checked on this device, so it does not say who paid.',
   'gerovault.history.outputs': 'Outputs',
   'gerovault.history.from': 'From',
+  // deprecated: superseded by gerovault.history.signedByNames (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.history.signedBy': 'signed by',
   'gerovault.history.thisWallet': 'This wallet',
   'gerovault.history.viewInHistory': 'View in history',
@@ -4274,6 +4280,7 @@ export default {
   'gerovault.detail.participants.you': '(you)',
   'gerovault.detail.participants.roleOwner': 'Owner',
   'gerovault.detail.participants.roleBackup': 'Backup holder',
+  // deprecated: superseded by gerovault.detail.participants.keyHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.participants.keyHash': 'Key hash',
   'gerovault.detail.participants.checkNote': 'Checks are recorded on this device only.',
   'gerovault.detail.check.unchecked': 'Not verified',
@@ -7073,12 +7080,14 @@ export default {
   'babylon.stakeDialog.totalLocked': 'Total Locked',
   'babylon.stakeDialog.willBeLockedFor': 'will be locked for',
   'babylon.stakeDialog.stakeNow': 'Sign & Stake',
+  // deprecated: superseded by babylon.stakeDialog.stakeSuccessTx (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.stakeDialog.stakeSuccess': 'Staking transaction broadcast!',
   'babylon.stakeDialog.viewOnExplorer': 'View on Mempool',
   'babylon.yourPosition': 'Your Staked Position',
   'babylon.delegation': 'delegation',
   'babylon.delegations': 'delegations',
   'babylon.noPositionYet': 'No active position yet',
+  // deprecated: superseded by babylon.stakingParamsVersion (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.stakingParams': 'Parameters v',
   'babylon.duration': 'Duration',
   'babylon.noProviders': 'No finality providers found',
@@ -8830,6 +8839,7 @@ export default {
   'solana.dapp.changesUnknown': "Gero can't show what this transaction changes.",
   'solana.dapp.feePaidBySite': 'Paid by the site',
   'solana.dapp.programs': 'Programs',
+  // deprecated: superseded by solana.dapp.unknownProgramId (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'solana.dapp.unknownProgram': 'Unknown program',
   'solana.dapp.sendNote': 'Gero sends it as soon as you sign.',
   'solana.dapp.acknowledge': 'I understand the risk and want to sign',
@@ -9155,4 +9165,19 @@ export default {
   'transactions.lovelaceAmount': '({amount} lovelace)',
   'card.priceInGero': '{price} in $GERO',
   'transactions.plusTokens': '+{count} token | +{count} tokens',
+  // A label and its value are one message as well: Japanese joins them with a full-width colon and no space.
+  'perpetuals.quoteExpiresIn': 'Quote expires in {time}',
+  'signTx.networkFeeAmount': 'Network Fee {fee}',
+  'navigation.selectedFileName': 'Selected File: {name}',
+  'babylon.stakingParamsVersion': 'Parameters v{version}',
+  'babylon.stakeAmountRange': 'Min Stake {min} · Max Stake {max} BTC',
+  'babylon.stakeDialog.stakeSuccessTx': 'Staking transaction broadcast! {txId}',
+  'common.connectToSite': 'Connect to {site}',
+  'solana.dapp.unknownProgramId': 'Unknown program {id}',
+  'midnight.common.publicPrivateAmounts': 'Public {public} / Private {private}',
+  'search.policyIdValue': 'Policy ID {id}',
+  'gerovault.history.signedByNames': 'signed by {names}',
+  'gerovault.vault.idValue': 'Vault ID {id}',
+  'gerovault.detail.participants.keyHashValue': 'Key hash {hash}',
+  'gerovault.detail.balance.datumHashValue': 'Datum hash {hash}',
 }

@@ -816,7 +816,7 @@ const relativeTime = (item: StoredTransaction): string => time.format(new Date(i
 
 const absoluteTime = (item: StoredTransaction): string => {
   const when = new Date(item.tx_timestamp * 1000).toLocaleString();
-  return item.epoch_no ? `${when} · ${t('transactions.epoch')} ${item.epoch_no}` : when;
+  return item.epoch_no ? `${when} · ${t('gerovault.gov.status.epoch', { n: item.epoch_no })}` : when;
 };
 
 const isSelected = (item: StoredTransaction): boolean => props.selectedTransaction?.id === item.id;

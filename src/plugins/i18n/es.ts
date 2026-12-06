@@ -946,6 +946,7 @@ export default {
   'common.drop': 'Suelta la imagen aquí',
   'common.noResults': 'No se encontraron resultados',
   'common.connect': 'Conectar',
+  // deprecated: superseded by common.connectToSite (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'common.connectTo': 'Conectar a',
   'common.connecting': 'Conectando...',
   'common.contacts': 'Contactos',
@@ -1335,6 +1336,7 @@ export default {
   'dashboard.bluetooth': 'Bluetooth',
   'dashboard.browseDeals': 'Ver ofertas',
   'dashboard.browseStakePools': 'Explorar pools de staking',
+  // deprecated: superseded by emptyState.buyCurrency (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'dashboard.buy': 'Comprar',
   'dashboard.buyCurrency': 'Comprar {currency}',
   'dashboard.buying': 'Compra',
@@ -2308,6 +2310,7 @@ export default {
   'navigation.reportWebsite': 'Reportar sitio web',
   'navigation.retakePhoto': 'Tomar otra foto',
   'navigation.seedPhraseStep': 'Frase de recuperación',
+  // deprecated: superseded by navigation.selectedFileName (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.selectedFile': 'Archivo seleccionado:',
   'navigation.send': 'Enviar',
   'navigation.sendDescription': 'Envía ADA u otros activos a cualquier dirección de billetera',
@@ -2645,6 +2648,7 @@ export default {
   'perpetuals.withdrawAmount': 'Monto del retiro',
   'perpetuals.estimatedCredit': 'Monto estimado a acreditar (USD)',
   'perpetuals.estimatedReceived': 'Monto estimado a recibir',
+  // deprecated: superseded by perpetuals.quoteExpiresIn (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'perpetuals.quoteExpires': 'La cotización vence en',
   'perpetuals.stablecoinWarning': 'Los activos volátiles se convierten automáticamente a stablecoins al depositarlos.',
   'perpetuals.marginSafetyWarning': 'Este retiro podría reducir tu margen por debajo de un nivel seguro.',
@@ -4108,6 +4112,7 @@ export default {
   'gerovault.detail.balance.unnamedAsset': 'Activo sin nombre',
   'gerovault.detail.balance.policy': 'Política',
   'gerovault.detail.balance.locked': 'Fuera de los totales: {amount} ADA en salidas bloqueadas por un datum que esta billetera no conoce (salidas: {count}).',
+  // deprecated: superseded by gerovault.detail.balance.datumHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.balance.datumHash': 'Hash del datum',
   'gerovault.detail.balance.failed': 'No se pudo leer el saldo.',
   'gerovault.detail.balance.unknown': 'Saldo no disponible',
@@ -4152,6 +4157,7 @@ export default {
   'gerovault.history.unknown': 'No se pudo comprobar una entrada de esta transacción en este dispositivo, por eso no dice quién pagó.',
   'gerovault.history.outputs': 'Salidas',
   'gerovault.history.from': 'De',
+  // deprecated: superseded by gerovault.history.signedByNames (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.history.signedBy': 'firmada por',
   'gerovault.history.thisWallet': 'Esta billetera',
   'gerovault.history.viewInHistory': 'Ver en el historial',
@@ -4210,6 +4216,7 @@ export default {
   'gerovault.detail.participants.you': '(tú)',
   'gerovault.detail.participants.roleOwner': 'Propietario',
   'gerovault.detail.participants.roleBackup': 'Titular de respaldo',
+  // deprecated: superseded by gerovault.detail.participants.keyHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.participants.keyHash': 'Hash de la clave',
   'gerovault.detail.participants.checkNote': 'Las verificaciones se guardan solo en este dispositivo.',
   'gerovault.detail.check.unchecked': 'No verificado',
@@ -6919,12 +6926,14 @@ export default {
   'babylon.stakeDialog.totalLocked': 'Total bloqueado',
   'babylon.stakeDialog.willBeLockedFor': 'quedará bloqueado durante',
   'babylon.stakeDialog.stakeNow': 'Firmar y hacer staking',
+  // deprecated: superseded by babylon.stakeDialog.stakeSuccessTx (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.stakeDialog.stakeSuccess': '¡Transacción de staking transmitida!',
   'babylon.stakeDialog.viewOnExplorer': 'Ver en Mempool',
   'babylon.yourPosition': 'Tu posición en staking',
   'babylon.delegation': 'delegación',
   'babylon.delegations': 'delegaciones',
   'babylon.noPositionYet': 'Aún no tienes una posición activa',
+  // deprecated: superseded by babylon.stakingParamsVersion (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.stakingParams': 'Parámetros v',
   'babylon.duration': 'Duración',
   'babylon.noProviders': 'No se encontraron Finality Providers',
@@ -8598,6 +8607,7 @@ export default {
   'solana.dapp.changesUnknown': 'Gero no puede mostrar qué cambia esta transacción.',
   'solana.dapp.feePaidBySite': 'La paga el sitio',
   'solana.dapp.programs': 'Programas',
+  // deprecated: superseded by solana.dapp.unknownProgramId (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'solana.dapp.unknownProgram': 'Programa desconocido',
   'solana.dapp.sendNote': 'Gero la envía en cuanto la firmes.',
   'solana.dapp.acknowledge': 'Entiendo el riesgo y quiero firmar',
@@ -8923,4 +8933,19 @@ export default {
   'transactions.lovelaceAmount': '({amount} lovelace)',
   'card.priceInGero': '{price} en $GERO',
   'transactions.plusTokens': '+{count} token | +{count} tokens',
+  // A label and its value are one message as well: Japanese joins them with a full-width colon and no space.
+  'perpetuals.quoteExpiresIn': 'La cotización vence en {time}',
+  'signTx.networkFeeAmount': 'Comisión de red {fee}',
+  'navigation.selectedFileName': 'Archivo seleccionado: {name}',
+  'babylon.stakingParamsVersion': 'Parámetros v{version}',
+  'babylon.stakeAmountRange': 'Mínimo en staking {min} · Máximo en staking {max} BTC',
+  'babylon.stakeDialog.stakeSuccessTx': '¡Transacción de staking transmitida! {txId}',
+  'common.connectToSite': 'Conectar a {site}',
+  'solana.dapp.unknownProgramId': 'Programa desconocido {id}',
+  'midnight.common.publicPrivateAmounts': 'Público {public} / Privado {private}',
+  'search.policyIdValue': 'ID de política {id}',
+  'gerovault.history.signedByNames': 'firmada por {names}',
+  'gerovault.vault.idValue': 'ID de la bóveda {id}',
+  'gerovault.detail.participants.keyHashValue': 'Hash de la clave {hash}',
+  'gerovault.detail.balance.datumHashValue': 'Hash del datum {hash}',
 }

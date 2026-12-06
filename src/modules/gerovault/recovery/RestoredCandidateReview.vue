@@ -57,7 +57,9 @@
             {{ $t(p.role === 'owner' ? 'gerovault.detail.participants.roleOwner' : 'gerovault.detail.participants.roleBackup') }}
           </span>
           <span class="t-caption restored-review__key">
-            {{ $t('gerovault.detail.participants.keyHash') }} <ChunkedValue :value="keyHashOf(p.payment)" />
+            <i18n-t keypath="gerovault.detail.participants.keyHashValue">
+              <template #hash><ChunkedValue :value="keyHashOf(p.payment)" /></template>
+            </i18n-t>
           </span>
           <span v-if="i === candidate.self.position" class="t-caption" data-test="restored-review-own-key">
             {{ $t('gerovault.detail.recovery.ownKeyChecked') }}
@@ -77,7 +79,11 @@
       <template v-if="detailsVisible">
         <h3 class="t-label">{{ $t('gerovault.detail.recovery.stakeScript') }}</h3>
         <ScriptRule :script="candidate.scripts.stake.script" :own-key-hashes="ownKeyHashes" />
-        <p class="t-caption">{{ $t('gerovault.vault.id') }} <ChunkedValue :value="candidate.vaultId" /></p>
+        <p class="t-caption">
+          <i18n-t keypath="gerovault.vault.idValue">
+            <template #id><ChunkedValue :value="candidate.vaultId" /></template>
+          </i18n-t>
+        </p>
       </template>
     </section>
 

@@ -851,6 +851,7 @@ export default {
   "common.drop": "ここに画像をドロップ",
   "common.noResults": "結果が見つかりません",
   "common.connect": "接続",
+  // deprecated: superseded by common.connectToSite (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "common.connectTo": "接続先：",
   "common.connecting": "接続中…",
   "common.contacts": "連絡先",
@@ -1240,6 +1241,7 @@ export default {
   "dashboard.bluetooth": "Bluetooth",
   "dashboard.browseDeals": "特典を見る",
   "dashboard.browseStakePools": "ステークプールを探す",
+  // deprecated: superseded by emptyState.buyCurrency (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "dashboard.buy": "購入",
   "dashboard.buyCurrency": "{currency}を購入",
   "dashboard.buying": "購入",
@@ -2213,6 +2215,7 @@ export default {
   "navigation.reportWebsite": "ウェブサイトを報告",
   "navigation.retakePhoto": "写真を撮り直す",
   "navigation.seedPhraseStep": "復元フレーズ",
+  // deprecated: superseded by navigation.selectedFileName (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "navigation.selectedFile": "選択したファイル：",
   "navigation.send": "送信",
   "navigation.sendDescription": "ADAやその他の資産を任意のウォレットアドレスに送信",
@@ -2550,6 +2553,7 @@ export default {
   "perpetuals.withdrawAmount": "出金額",
   "perpetuals.estimatedCredit": "推定反映額（USD）",
   "perpetuals.estimatedReceived": "推定受取額",
+  // deprecated: superseded by perpetuals.quoteExpiresIn (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "perpetuals.quoteExpires": "見積もりの残り時間",
   "perpetuals.stablecoinWarning": "価格変動のある資産は、入金時に自動でステーブルコインに変換されます。",
   "perpetuals.marginSafetyWarning": "この出金により、証拠金が安全な水準を下回る可能性があります。",
@@ -4008,6 +4012,7 @@ export default {
   "gerovault.detail.balance.unnamedAsset": "名前のないアセット",
   "gerovault.detail.balance.policy": "ポリシー",
   "gerovault.detail.balance.locked": "このウォレットが把握していないデータムでロックされたアウトプットの{amount} ADA（アウトプット：{count}件）は、合計に含まれていません。",
+  // deprecated: superseded by gerovault.detail.balance.datumHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "gerovault.detail.balance.datumHash": "データムハッシュ",
   "gerovault.detail.balance.failed": "残高を読み込めませんでした。",
   "gerovault.detail.balance.unknown": "残高を取得できません",
@@ -4052,6 +4057,7 @@ export default {
   "gerovault.history.unknown": "このトランザクションのインプットの1つをこのデバイスで確認できなかったため、誰が支払ったかは表示されません。",
   "gerovault.history.outputs": "アウトプット",
   "gerovault.history.from": "送信元",
+  // deprecated: superseded by gerovault.history.signedByNames (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "gerovault.history.signedBy": "署名者：",
   "gerovault.history.thisWallet": "このウォレット",
   "gerovault.history.viewInHistory": "履歴で表示",
@@ -4110,6 +4116,7 @@ export default {
   "gerovault.detail.participants.you": "（自分）",
   "gerovault.detail.participants.roleOwner": "所有者",
   "gerovault.detail.participants.roleBackup": "バックアップ保持者",
+  // deprecated: superseded by gerovault.detail.participants.keyHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "gerovault.detail.participants.keyHash": "鍵ハッシュ",
   "gerovault.detail.participants.checkNote": "検証の記録は、このデバイスにのみ保存されます。",
   "gerovault.detail.check.unchecked": "未検証",
@@ -6812,12 +6819,14 @@ export default {
   "babylon.stakeDialog.totalLocked": "合計ロック量",
   "babylon.stakeDialog.willBeLockedFor": "ロック期間：",
   "babylon.stakeDialog.stakeNow": "署名してステーク",
+  // deprecated: superseded by babylon.stakeDialog.stakeSuccessTx (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "babylon.stakeDialog.stakeSuccess": "ステーキングトランザクションを送信しました",
   "babylon.stakeDialog.viewOnExplorer": "Mempoolで表示",
   "babylon.yourPosition": "ステーク中のポジション",
   "babylon.delegation": "件の委任",
   "babylon.delegations": "件の委任",
   "babylon.noPositionYet": "アクティブなポジションはまだありません",
+  // deprecated: superseded by babylon.stakingParamsVersion (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "babylon.stakingParams": "パラメーターv",
   "babylon.duration": "期間",
   "babylon.noProviders": "ファイナリティプロバイダーが見つかりません",
@@ -8487,6 +8496,7 @@ export default {
   "solana.dapp.changesUnknown": "Geroでは、このトランザクションによる変化を表示できません。",
   "solana.dapp.feePaidBySite": "サイトが負担",
   "solana.dapp.programs": "プログラム",
+  // deprecated: superseded by solana.dapp.unknownProgramId (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "solana.dapp.unknownProgram": "不明なプログラム",
   "solana.dapp.sendNote": "署名するとすぐにGeroが送信します。",
   "solana.dapp.acknowledge": "リスクを理解したうえで署名する",
@@ -8811,4 +8821,19 @@ export default {
   "transactions.lovelaceAmount": "（{amount} lovelace）",
   "card.priceInGero": "{price}相当の$GERO",
   "transactions.plusTokens": "+{count}トークン | +{count}トークン",
+  // A label and its value are one message as well: Japanese joins them with a full-width colon and no space.
+  "perpetuals.quoteExpiresIn": "見積もりの残り時間：{time}",
+  "signTx.networkFeeAmount": "ネットワーク手数料：{fee}",
+  "navigation.selectedFileName": "選択したファイル：{name}",
+  "babylon.stakingParamsVersion": "パラメーターv{version}",
+  "babylon.stakeAmountRange": "最小ステーク：{min} · 最大ステーク：{max} BTC",
+  "babylon.stakeDialog.stakeSuccessTx": "ステーキングトランザクションを送信しました：{txId}",
+  "common.connectToSite": "接続先：{site}",
+  "solana.dapp.unknownProgramId": "不明なプログラム（{id}）",
+  "midnight.common.publicPrivateAmounts": "パブリック：{public} / プライベート：{private}",
+  "search.policyIdValue": "ポリシーID：{id}",
+  "gerovault.history.signedByNames": "署名者：{names}",
+  "gerovault.vault.idValue": "Vault ID：{id}",
+  "gerovault.detail.participants.keyHashValue": "鍵ハッシュ：{hash}",
+  "gerovault.detail.balance.datumHashValue": "データムハッシュ：{hash}",
 };

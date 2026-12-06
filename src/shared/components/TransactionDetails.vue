@@ -185,7 +185,7 @@
             <div class="tx-flow">
               <span class="tx-flow__rule"></span>
               <v-icon size="x-small" class="tx-flow__icon">mdi-arrow-down</v-icon>
-              <span v-if="networkFee">{{ $t('signTx.networkFee') }} {{ networkFee }}</span>
+              <span v-if="networkFee">{{ $t('signTx.networkFeeAmount', { fee: networkFee }) }}</span>
               <span class="tx-flow__rule"></span>
             </div>
 

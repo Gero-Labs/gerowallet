@@ -87,7 +87,9 @@
     <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
          it: the title, the chips and the buttons stay exactly where they are when Details turns on. -->
     <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
-      {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
+      <i18n-t keypath="gerovault.vault.idValue">
+        <template #id><span class="g-mono">{{ vaultId }}</span></template>
+      </i18n-t>
     </p>
 
     <div v-if="state === 'loading'" class="g-skeleton gerovault-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>

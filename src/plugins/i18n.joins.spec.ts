@@ -12,7 +12,7 @@ import i18n, { loadLanguage } from './i18n';
 const en = (key: string, values?: Record<string, unknown>): string => i18n.t(key, 'us', values);
 const ja = (key: string, values?: Record<string, unknown>): string => i18n.t(key, 'jp', values);
 
-beforeAll(async () => { await loadLanguage('jp'); });
+beforeAll(async () => { await Promise.all([loadLanguage('jp'), loadLanguage('de')]); });
 beforeEach(() => { i18n.locale = 'us'; });
 
 describe('sentences that templates used to join', () => {
@@ -99,9 +99,57 @@ describe('a number and its unit or label', () => {
   });
 });
 
+// `{{ $t('poolOperator.epoch') }} {{ n }}` leaves a space between a Japanese label and its value, where
+// Japanese writes エポック512 or a full-width colon, and puts the verb of "Buy ADA" after the coin.
+describe('a label and its value', () => {
+  it('reads in English exactly as the joined fragments did', () => {
+    expect(en('gerovault.gov.status.epoch', { n: 512 })).toBe('Epoch 512');
+    expect(en('gerovault.spend.sheet.slot', { slot: 123 })).toBe('Slot 123');
+    expect(en('emptyState.buyCurrency', { currency: 'ADA' })).toBe('Buy ADA');
+    expect(en('perpetuals.quoteExpiresIn', { time: '0:45' })).toBe('Quote expires in 0:45');
+    expect(en('signTx.networkFeeAmount', { fee: '0.17 ADA' })).toBe('Network Fee 0.17 ADA');
+    expect(en('navigation.selectedFileName', { name: 'shot.png' })).toBe('Selected File: shot.png');
+    expect(en('babylon.stakingParamsVersion', { version: 2 })).toBe('Parameters v2');
+    expect(en('babylon.stakeAmountRange', { min: '0.005', max: '500' })).toBe('Min Stake 0.005 · Max Stake 500 BTC');
+    expect(en('babylon.stakeDialog.stakeSuccessTx', { txId: 'abcdef0123456789…' })).toBe('Staking transaction broadcast! abcdef0123456789…');
+    expect(en('common.connectToSite', { site: 'app.example' })).toBe('Connect to app.example');
+    expect(en('solana.dapp.unknownProgramId', { id: 'Abcd…wxyz' })).toBe('Unknown program Abcd…wxyz');
+    expect(en('midnight.common.publicPrivateAmounts', { public: '1.00', private: '2.00' })).toBe('Public 1.00 / Private 2.00');
+    expect(en('search.policyIdValue', { id: 'abc...def' })).toBe('Policy ID abc...def');
+    expect(en('gerovault.history.signedByNames', { names: 'Adam, Yuval' })).toBe('signed by Adam, Yuval');
+    expect(en('gerovault.vault.idValue', { id: 'v1' })).toBe('Vault ID v1');
+    expect(en('gerovault.detail.participants.keyHashValue', { hash: 'ab12' })).toBe('Key hash ab12');
+    expect(en('gerovault.detail.balance.datumHashValue', { hash: 'ab12' })).toBe('Datum hash ab12');
+  });
+
+  it('lets Japanese join them its own way, with no space after a Japanese label', () => {
+    expect(ja('gerovault.gov.status.epoch', { n: 512 })).toBe('エポック512');
+    expect(ja('gerovault.spend.sheet.slot', { slot: 123 })).toBe('スロット123');
+    expect(ja('emptyState.buyCurrency', { currency: 'ADA' })).toBe('ADAを購入');
+    expect(ja('perpetuals.quoteExpiresIn', { time: '0:45' })).toBe('見積もりの残り時間：0:45');
+    expect(ja('signTx.networkFeeAmount', { fee: '0.17 ADA' })).toBe('ネットワーク手数料：0.17 ADA');
+    expect(ja('navigation.selectedFileName', { name: 'shot.png' })).toBe('選択したファイル：shot.png');
+    expect(ja('babylon.stakeAmountRange', { min: '0.005', max: '500' })).toBe('最小ステーク：0.005 · 最大ステーク：500 BTC');
+    expect(ja('common.connectToSite', { site: 'app.example' })).toBe('接続先：app.example');
+    expect(ja('solana.dapp.unknownProgramId', { id: 'Abcd…wxyz' })).toBe('不明なプログラム（Abcd…wxyz）');
+    expect(ja('midnight.common.publicPrivateAmounts', { public: '1.00', private: '2.00' })).toBe('パブリック：1.00 / プライベート：2.00');
+    expect(ja('search.policyIdValue', { id: 'abc...def' })).toBe('ポリシーID：abc...def');
+    expect(ja('gerovault.history.signedByNames', { names: 'Adam, Yuval' })).toBe('署名者：Adam, Yuval');
+    expect(ja('gerovault.vault.idValue', { id: 'v1' })).toBe('Vault ID：v1');
+    expect(ja('gerovault.detail.participants.keyHashValue', { hash: 'ab12' })).toBe('鍵ハッシュ：ab12');
+  });
+
+  // The joined button read "Kaufen ADA".
+  it('lets German put the verb after the coin', () => {
+    expect(i18n.t('emptyState.buyCurrency', 'de', { currency: 'ADA' })).toBe('ADA kaufen');
+  });
+});
+
 describe('templates', () => {
   const root = join(__dirname, '..');
-  const templates = (readdirSync(root, { recursive: true }) as string[]).filter((path) => path.endsWith('.vue'));
+  const sources = (readdirSync(root, { recursive: true }) as string[]).filter((path) => !path.startsWith('plugins/i18n/') && !path.includes('.spec.'));
+  const templates = sources.filter((path) => path.endsWith('.vue'));
+  const scripts = sources.filter((path) => path.endsWith('.vue') || (path.endsWith('.ts') && !path.endsWith('.d.ts')));
 
   // `{{ $t('wallet.fee') }}: 2 ADA` writes a half-width colon in every language. The colon belongs
   // to the catalog: `common.labelColon`, `common.labelValue`, or a message of the sentence's own.
@@ -119,6 +167,34 @@ describe('templates', () => {
     const joined = /\}\} ?\{\{ ?\$?t\((['"`])[\w.]+\1\)(?:\.to(?:Lower|Upper)Case\(\))? ?\}\}/;
     const known = ['modules/welcome/components/WalletCreation/WalletCreation.vue', 'modules/wallet/components/dashboard/card-order-steps/DeliveryFeePanel.vue'];
     const offenders = templates.filter((path) => !known.includes(path))
+      .flatMap((path) => readFileSync(join(root, path), 'utf8').split('\n')
+        .map((line, index) => (joined.test(line) ? `${path}:${index + 1}` : ''))
+        .filter(Boolean));
+    expect(offenders).toEqual([]);
+  });
+
+  // `{{ $t('poolOperator.epoch') }} {{ n }}` is the label join above, and two translations side by
+  // side are two halves of one sentence. The file left holds two sentences.
+  it('never put a value, or another translation, right after a bare translation', () => {
+    const joined = /\{\{ ?\$?t\((['"`])[\w.]+\1\) ?\}\} ?\{\{/;
+    const known = ['modules/wallet/components/dashboard/card-order-steps/DeliveryFeePanel.vue'];
+    const offenders = templates.filter((path) => !known.includes(path))
+      .flatMap((path) => readFileSync(join(root, path), 'utf8').split('\n')
+        .map((line, index) => (joined.test(line) ? `${path}:${index + 1}` : ''))
+        .filter(Boolean));
+    expect(offenders).toEqual([]);
+  });
+
+  // The same join in a template literal: `${t('poolOperator.slot')} ${n}`. The files left join a
+  // sentence to a reason from the card provider, or to an error code written in English.
+  it('never join a translation to a value in a template literal', () => {
+    const joined = /\$\{(?:i18n\.)?\$?t\((['"])[\w.]+\1\)\} ?\$\{/;
+    const known = [
+      'shared/utils/ledger.ts',
+      'modules/wallet/components/dashboard/OrderCardFlowModal.vue',
+      'modules/wallet/components/dashboard/card-order-steps/CardholderDetailsStep.vue',
+    ];
+    const offenders = scripts.filter((path) => !known.includes(path))
       .flatMap((path) => readFileSync(join(root, path), 'utf8').split('\n')
         .map((line, index) => (joined.test(line) ? `${path}:${index + 1}` : ''))
         .filter(Boolean));

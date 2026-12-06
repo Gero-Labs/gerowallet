@@ -143,7 +143,7 @@
           <p>{{ description }}</p>
           <v-label size="small" class="grey--text mb-2">{{ $t('navigation.evidence') }}</v-label>
           <p>{{ evidence }}</p>
-          <p v-if="uploadFile" class="mb-0">{{ $t('navigation.selectedFile') }} {{ uploadFile.name }}</p>
+          <p v-if="uploadFile" class="mb-0">{{ $t('navigation.selectedFileName', { name: uploadFile.name }) }}</p>
           <div class="d-flex justify-center">
             <v-img v-if="imageUrl" :src="imageUrl" max-width="300" class="mt-4"></v-img>
           </div>

@@ -52,7 +52,9 @@
               <template v-if="p.label && claimsFromPackage"> {{ $t('gerovault.detail.recovery.claim') }}</template>
             </span>
             <span v-if="detailsVisible" class="t-caption vault-policy__credential">
-              {{ $t('gerovault.detail.participants.keyHash') }} <ChunkedValue :value="p.credential" />
+              <i18n-t keypath="gerovault.detail.participants.keyHashValue">
+                <template #hash><ChunkedValue :value="p.credential" /></template>
+              </i18n-t>
             </span>
           </div>
           <v-chip v-if="!p.self" size="small" variant="outlined" :color="toneOf(checkOf(p.credential)?.state)" data-test="vault-participant-check">

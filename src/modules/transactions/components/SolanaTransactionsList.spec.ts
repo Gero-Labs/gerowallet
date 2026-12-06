@@ -20,7 +20,10 @@ vi.mock('@/api/solana-api', () => ({
   },
 }));
 vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
-vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+// The double answers the key, followed by the values the message was given.
+vi.mock('@/shared/composables/useTranslation', () => ({
+  useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => (values ? `${key} ${Object.values(values).join(' ')}` : key) }),
+}));
 
 import ListSfc from './SolanaTransactionsList.vue';
 import { walletStore } from '@/stores/walletStore';
@@ -126,7 +129,7 @@ describe('SolanaTransactionsList', () => {
     await wrapper.find('.load-older').trigger('click');
     await flushPromises();
     const old = wrapper.findAll('.sol-tx-row')[1];
-    expect(old.text()).toContain('poolOperator.slot 10');
+    expect(old.text()).toContain('gerovault.spend.sheet.slot 10');
     expect(old.text()).not.toContain('solana.pending');
   });
 

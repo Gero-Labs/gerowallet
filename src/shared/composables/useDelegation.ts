@@ -180,7 +180,7 @@ export function useDelegation() {
       if (message.includes('UTxO Balance Insufficient')) {
         snackbar.setError(t('errors.insufficientBalance'));
       } else {
-        snackbar.setError(t('errors.buildTransactionFailed') + ': ' + message);
+        snackbar.setError(t('errors.buildTransactionFailedReason', { reason: message }));
       }
     }
   };

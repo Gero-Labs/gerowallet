@@ -97,10 +97,10 @@
     </section>
 
     <!-- Staking parameters -->
-    <section v-if="currentParams" class="glass-panel bab-params" :aria-label="$t('babylon.stakingParams') + currentParams.version">
+    <section v-if="currentParams" class="glass-panel bab-params" :aria-label="$t('babylon.stakingParamsVersion', { version: currentParams.version })">
       <span class="t-label bab-params__title">
         <v-icon size="14">mdi-tune-variant</v-icon>
-        {{ $t('babylon.stakingParams') }}{{ currentParams.version }}
+        {{ $t('babylon.stakingParamsVersion', { version: currentParams.version }) }}
       </span>
       <dl class="bab-params__items">
         <div v-for="p in paramItems" :key="p.key" class="bab-params__item">

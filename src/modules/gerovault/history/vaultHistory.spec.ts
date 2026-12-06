@@ -10,6 +10,7 @@ import { createMemoryHistory, createRouter, RouterView, type RouteLocationNormal
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import { formatLovelaceAsAda2 } from '@/shared/utils/format';
 import { outputRef, type OutputRef } from '@/shared/utils/provenInputs';
 import { displayLabel } from '@/shared/gerovault';
@@ -40,7 +41,7 @@ vi.mock('@/modules/gerovault/assets/vaultAssetMeta', async () => {
 
 /** Keys, with their parameters, so a test can see what a string was given. */
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
-const global = () => ({ plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } });
+const global = () => ({ plugins: [createTestVuetify()], components: { 'i18n-t': I18nTStub }, config: { globalProperties: mockGlobalProperties({ $t }) } });
 
 const OWN_STAKE = 'c3'.repeat(28);
 const POLICY = 'ab'.repeat(28);
@@ -435,7 +436,7 @@ describe('the History list', () => {
     expect(sent.get('[data-test="vault-history-party"]').text()).toContain(shortAddress(payeeAddress('a1')));
     // Who signed: their initials, their names on hover, and how many of the owners.
     const quorum = sent.get('[data-test="vault-history-quorum"]');
-    expect(quorum.attributes('title')).toContain('Adam (you), Dana');
+    expect(quorum.attributes('title')).toBe('signed by Adam (you), Dana');
     expect(quorum.findAll('.vault-history__avatar').map(a => a.text())).toEqual(['AD', 'DA']);
     expect(quorum.text()).toContain('2 of 3 signed');
 
@@ -695,6 +696,7 @@ describe('the vault screen', () => {
       attachTo: document.body,
       global: {
         plugins: [createTestVuetify(), router],
+        components: { 'i18n-t': I18nTStub },
         config: { globalProperties: mockGlobalProperties({ $t }) },
         provide: {
           [GEROVAULT_STORE as symbol]: memoryStore([f.record]),

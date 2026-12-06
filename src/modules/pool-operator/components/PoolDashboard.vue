@@ -73,7 +73,7 @@
             <div class="leader-epoch-card">
               <div class="le-header">
                 <span class="le-label">{{ $t('poolOperator.currentEpoch') }}</span>
-                <span class="le-epoch" v-if="currentSchedule">{{ $t('poolOperator.epoch') }} {{ currentSchedule.epoch }}</span>
+                <span class="le-epoch" v-if="currentSchedule">{{ $t('gerovault.gov.status.epoch', { n: currentSchedule.epoch }) }}</span>
               </div>
               <div v-if="currentSchedule" class="le-body">
                 <div class="le-stat-row">
@@ -102,7 +102,7 @@
             <div class="leader-epoch-card">
               <div class="le-header">
                 <span class="le-label">{{ $t('poolOperator.nextEpoch') }}</span>
-                <span class="le-epoch" v-if="nextSchedule">{{ $t('poolOperator.epoch') }} {{ nextSchedule.epoch }}</span>
+                <span class="le-epoch" v-if="nextSchedule">{{ $t('gerovault.gov.status.epoch', { n: nextSchedule.epoch }) }}</span>
               </div>
               <div v-if="nextSchedule" class="le-body">
                 <div class="le-stat-row">
@@ -288,7 +288,7 @@
 
               <!-- Epoch progress (BP only) -->
               <div v-if="node.data && node.connected && node.type === 'bp'" class="nd-epoch">
-                <span class="nd-epoch-label">{{ $t('poolOperator.epoch') }} {{ node.data.epoch }}</span>
+                <span class="nd-epoch-label">{{ $t('gerovault.gov.status.epoch', { n: node.data.epoch }) }}</span>
                 <div class="nd-epoch-track">
                   <div class="nd-epoch-fill" :style="{ width: epochPct(node.data) + '%' }" />
                 </div>

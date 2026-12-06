@@ -142,7 +142,7 @@ const showNightBreakdown = computed(() =>
 const nightBreakdownText = computed(() => {
   const pub = formatUnits(midnightStore.balances.nightUnshielded ?? 0n, NIGHT_DIVISOR, 2);
   const priv = formatUnits(midnightStore.balances.nightShielded ?? 0n, NIGHT_DIVISOR, 2);
-  return `${t('midnight.common.public')} ${pub} / ${t('midnight.common.private')} ${priv}`;
+  return t('midnight.common.publicPrivateAmounts', { public: pub, private: priv });
 });
 
 // The private-note scan (started by a dApp prompt or the dashboard) is the
