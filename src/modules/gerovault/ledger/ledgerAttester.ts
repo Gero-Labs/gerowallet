@@ -103,8 +103,10 @@ export function createLedgerAttester(deps: LedgerAttesterDeps = defaultDeps) {
     const reply = (message: LedgerAttesterReply) => {
       try { port.postMessage(message); } catch { /* the worker went away */ }
     };
-    const busy = setInterval(() => reply({ type: 'busy', reqId: request.reqId }), BUSY_MS);
+    let busy: ReturnType<typeof setInterval> | undefined;
     try {
+      // The device step (`signOnLedger`, the Keystone's own) shows the owner what it signs.
+      busy = setInterval(() => reply({ type: 'busy', reqId: request.reqId }), BUSY_MS);
       const signed = await deps.sign(request);
       reply({ type: 'result', reqId: request.reqId, ok: true, signed });
     } catch (error) {
@@ -129,8 +131,8 @@ export function createLedgerAttester(deps: LedgerAttesterDeps = defaultDeps) {
         clearTimeout(timer);
         named(m.attesterId);
       } else if (isAttestRequest(message)) {
-        // One device, one request at a time.
-        queue = queue.then(() => answer(port, message));
+        // One device, one request at a time; a request that fails never stops the ones after it.
+        queue = queue.then(() => answer(port, message)).catch(() => undefined);
       }
     });
     port.onDisconnect.addListener(() => {

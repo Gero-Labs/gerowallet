@@ -23,6 +23,7 @@ import {
 } from '@/modules/gerovault/gerovaultRoutes';
 import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from './context';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
+import { GEROVAULT_KEYLESS_STORE } from '@/modules/gerovault/keyless/useKeylessVault';
 import { historyEntries, memoryStore, mockReader, utxo, vaultFixture, withManifest, type VaultFixture } from './__fixtures__/vaultFixtures';
 import { GEROVAULT_DRILL_INPUTS } from './contextKeys';
 import type { DrillState } from '@/modules/gerovault/release/firstSpendDrill';
@@ -86,6 +87,8 @@ async function mountAt(path: string, options: { store: VaultStore; reader?: Vaul
       config: { globalProperties: mockGlobalProperties({ $t }) },
       provide: {
         [GEROVAULT_STORE as symbol]: options.store,
+        // The vaults this wallet follows without a key (GV-153): none here.
+        [GEROVAULT_KEYLESS_STORE as symbol]: { list: async () => [], get: async () => undefined },
         [GEROVAULT_WALLET as symbol]: () => (options.wallet === false ? undefined : { walletId: 7, network: 'preprod' }),
         [GEROVAULT_CHAIN_READER as symbol]: () => reader,
         ...(options.fundingVerified !== undefined ? { [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => options.fundingVerified } : {}),

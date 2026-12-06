@@ -76,6 +76,8 @@ describe('the way out reads no vault hardware flag', () => {
     'src/modules/gerovault/payouts',
     'src/modules/gerovault/history',
     'src/modules/gerovault/recovery',
+    // The Ledger signer and its device calls (GV-106).
+    'src/modules/gerovault/ledger',
     'src/services/vaultProposals',
     'src/shared/gerovault',
   ];

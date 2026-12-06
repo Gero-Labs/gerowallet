@@ -81,6 +81,19 @@ describe('JoinedVerifyDialog', () => {
     expect(w.emitted('changed')).toHaveLength(1);
   });
 
+  it('three owners: while vaults are not open to this hardware wallet, linking asks nothing of the device', async () => {
+    const linkDevice = vi.fn(async () => threeOwners({ link: 'sent' }));
+    const auth = vi.fn(async () => ({ ledger: {} }));
+    const w = mountWith(threeOwners({ link: 'needsApproval' }), { keySource: 'ledger', deviceClosed: true, auth, client: { markJoined: async () => null, linkDevice } });
+    await flushPromises();
+    expect(document.querySelector('[data-test="joined-link-device-closed"]')?.textContent).toContain('gerovault.invite.link.deviceClosed');
+    const button = document.querySelector('[data-test="joined-link"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    await (w.vm as unknown as { link: () => Promise<void> }).link();
+    expect(auth).not.toHaveBeenCalled();
+    expect(linkDevice).not.toHaveBeenCalled();
+  });
+
   it('lists every other owner of the stored vault and records the number for the one verified', async () => {
     const { people, manifest, id } = await vectorFixture();
     const record = {
