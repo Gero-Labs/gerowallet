@@ -72,7 +72,7 @@ import {
   submitTx,
   urlScan,
 } from '@/chrome/serialization';
-import { Blockchain, coin_type, Paginate, purpose } from '@/models/types';
+import { Blockchain, coin_type, Paginate, purpose, WalletType } from '@/models/types';
 import { canReplaceWalletKey } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import { isOnRemovedNetwork } from '@/shared/utils/supportedWallet';
@@ -88,6 +88,7 @@ import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore
 import { walletManager } from '@/services/walletManager.service';
 import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport, vaultReminders } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
+import { createLedgerAttesterRegistry } from '@/services/vaultInvites/ledgerAttesters';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
@@ -132,7 +133,8 @@ import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
 import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
-import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
 import { keylessVaultStore } from '@/db/keylessVaultStore';
@@ -601,6 +603,14 @@ function syncDappRequestBadge(): void {
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
+
+// The vault pages that reach a Ledger wallet's device, for its vault key's attestations (GV-105,
+// services/vaultInvites/ledgerAttesters.ts). Our own extension pages only.
+const ledgerAttesters = createLedgerAttesterRegistry({
+  own: ownExtension,
+  random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+});
+addWorkerConnectHandler((port) => { ledgerAttesters.accept(port); });
 
 addWorkerConnectHandler((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative
@@ -3109,6 +3119,28 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
 
+// GeroVault on a Ledger (GV-106): the vault owner's device signs only through these three steps, for
+// the one transaction the worker checked and allowed (ledgerSignFlow.ts). The generic Ledger signer
+// keeps refusing every vault key (vaultSignGuard.ts).
+const ledgerVaultAllowances = createLedgerVaultAllowances();
+const ledgerVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: ledgerVaultAllowances });
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await ledgerVaultSignDeps())));
+// GeroVault on a Keystone (GV-108): the same three steps, for a Keystone wallet only, with allowances
+// of their own. The generic Keystone signer keeps refusing every vault key (vaultSignGuard.ts).
+const keystoneVaultAllowances = createLedgerVaultAllowances();
+const keystoneVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: keystoneVaultAllowances, walletType: WalletType.Keystone });
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await keystoneVaultSignDeps())));
+// A Trezor signs through the same three steps (GV-107), under its own messages and allowances.
+const trezorVaultAllowances = createLedgerVaultAllowances();
+const trezorVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: trezorVaultAllowances, walletType: WalletType.Trezor });
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await trezorVaultSignDeps())));
+
 // GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
 // key's attestation, from the same key material as invitations. Never log request.data.
 app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRepKeyHandler(async () => {
@@ -3122,6 +3154,8 @@ app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRep
       decryptRootKey: decryptPrivateKey,
       // A wrong password counts toward the wallet's unlock back-off, and a wait refuses.
       throttle: (id, attempt, outcome) => withUnlockThrottle(id, attempt, outcome),
+      // A Ledger wallet's device signs through its page (GV-109).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     }),
     storeDRepKey: (walletId, vaultId, announcement) => vaultStore.update(walletId, vaultId, { drepKey: announcement }),
   };
@@ -3140,6 +3174,8 @@ const vaultInvites = createVaultInviteBackground({
       sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
       decryptRootKey: decryptPrivateKey,
       throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
+      // A Ledger wallet's vault key signs on the device, through the page that reaches it (GV-105).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     };
   },
   publishDevice: () => { void notifyReassert('settings'); },
@@ -3614,6 +3650,17 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
   try {
     const prefs = await announcementActions.setPrefs(request.data?.off);
     sendResponse(crossDeviceReply(request.id, { success: true, result: prefs }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+// The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
+app.addToOptions(MessageTypes.NOTIFY_INBOX_SETTLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    await notifyActions.inboxSettle();
+    sendResponse(crossDeviceReply(request.id, { success: true }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }

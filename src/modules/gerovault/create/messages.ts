@@ -6,6 +6,9 @@ import type { CosignerVerificationState } from '@/shared/gerovault';
 import type { BackupProblem, CosignerProblem, QrRefusal, TemplateProblem } from './createVault';
 import type { CreateEligibility } from './eligibility';
 import type { CreateStep, UnlockProblem } from './useCreateVault';
+import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
+import { KEYSTONE_VAULT_ERROR_KEYS } from '@/modules/gerovault/keystone/messages';
+import { TREZOR_VAULT_ERROR_KEYS } from '@/modules/gerovault/trezor/messages';
 
 export const STEP_KEYS: Readonly<Record<CreateStep, string>> = {
   template: 'gerovault.create.steps.template',
@@ -27,6 +30,7 @@ export const UNAVAILABLE_KEYS: Readonly<Record<Extract<CreateEligibility, { ok: 
   NETWORK_CLOSED: 'gerovault.create.unavailable.network',
   NETWORK_NOT_OPEN: 'gerovault.create.unavailable.staged',
   WALLET_NOT_SUPPORTED: 'gerovault.create.unavailable.wallet',
+  DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
 };
 
 const LABEL_RULE = 'gerovault.create.labelRule';
@@ -52,11 +56,15 @@ export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   INDEX_SPACE_EXHAUSTED: 'gerovault.create.own.problem.indexSpace',
   INVALID_HISTORY: 'gerovault.create.own.problem.history',
   STORE_UNAVAILABLE: 'gerovault.create.own.problem.store',
+  DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
   NETWORK: 'gerovault.invite.problem.NETWORK',
   EXPIRED: 'gerovault.invite.problem.EXPIRED',
   KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
   CHAIN_UNREADABLE: 'gerovault.create.own.problem.chainScan',
   CHAIN_UNSUPPORTED: 'gerovault.create.own.problem.chainUnsupported',
+  ...LEDGER_VAULT_ERROR_KEYS,
+  ...KEYSTONE_VAULT_ERROR_KEYS,
+  ...TREZOR_VAULT_ERROR_KEYS,
 };
 
 export const COSIGNER_PROBLEM_KEYS: Readonly<Record<CosignerProblem, string>> = {

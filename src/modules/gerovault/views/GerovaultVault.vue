@@ -119,9 +119,13 @@
           <strong>{{ $t(fundingNote.title) }}</strong>
           {{ $t(fundingNote.text, fundingNote.params) }}
         </GNote>
-        <GButton v-if="fundingNote.action === 'link'" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
+        <GButton v-if="fundingNote.action === 'link' && linkAllowed.ok" compact tier="secondary" data-test="vault-funding-link" @click="linkOpen = true">
           {{ $t('gerovault.invite.link.action') }}
         </GButton>
+        <!-- A hardware wallet whose device type is not open to new vault keys yet (its flag is off). -->
+        <p v-else-if="fundingNote.action === 'link' && linkDeviceClosed" class="t-body-sm" data-test="vault-funding-link-closed">
+          {{ $t('gerovault.invite.link.deviceClosed') }}
+        </p>
         <GButton
           v-else-if="fundingNote.action === 'owners'"
           compact
@@ -132,6 +136,9 @@
           {{ $t('gerovault.detail.funding.seeOwners') }}
         </GButton>
       </div>
+
+      <!-- A vault key held on a Ledger (GV-105): the device checks the vault's scripts from its own keys. -->
+      <LedgerScriptCheck v-if="linkKeySource === 'ledger' && walletStore.loggedWallet && !closedOut" :wallet="walletStore.loggedWallet" :record="record" />
 
       <!-- The release gate: this network takes no new funds from Gero builds for now (the mainnet flag is
            off, or not known yet). Only paying in is paused: the way out stays open, and is said so. -->
@@ -213,11 +220,14 @@
       @saved="replace"
     />
     <LinkDeviceDialog v-if="linkOpen" :is-open="linkOpen" :key-source="linkKeySource" :link="linkThisDevice" @close="linkOpen = false" />
+    <LedgerPromptSheet v-if="linkKeySource === 'ledger'" />
+    <KeystonePromptSheet v-if="linkKeySource === 'keystone'" />
+    <TrezorPromptSheet v-if="linkKeySource === 'trezor'" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, inject, ref, watch } from 'vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
@@ -239,9 +249,12 @@ import {
 } from '@/modules/gerovault/gerovaultRoutes';
 import { walletStore } from '@/stores/walletStore';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
-import { vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
+import { linkEligibility, vaultKeyEligibility } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
-import { InviteClientError, inviteClient, passKeyAuth } from '@/modules/gerovault/invites/inviteClient';
+import { InviteClientError, inviteClient, keystoneAuth, ledgerAuth, passKeyAuth, trezorAuth } from '@/modules/gerovault/invites/inviteClient';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
+import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import { useGerovaultStore } from '@/modules/gerovault/detail/context';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { provideVaultView } from '@/modules/gerovault/detail/vaultView';
@@ -266,6 +279,9 @@ import { GEROVAULT_DRILL_INPUTS } from '@/modules/gerovault/detail/contextKeys';
 import { DRILL_MAX_LOVELACE, isOwnerWallet } from '@/modules/gerovault/release/firstSpendDrill';
 
 defineOptions({ name: 'GerovaultVault' });
+
+// The device code loads only for a Ledger wallet (GV-105).
+const LedgerScriptCheck = defineAsyncComponent(() => import('@/modules/gerovault/ledger/LedgerScriptCheck.vue'));
 
 const TAB_LABEL_KEYS: Readonly<Record<GerovaultTab, string>> = {
   home: 'gerovault.tabs.home',
@@ -388,15 +404,24 @@ const fundingNote = computed(() => {
 
 // "Link this device" (the vault key closed before this device's binding was made) ----------------
 const linkOpen = ref(false);
+// The wallet's vault keys: what the Ledger script check needs, whatever the device flags say.
 const eligibility = computed(() => vaultKeyEligibility(walletStore.loggedWallet));
 const linkKeySource = computed(() => (eligibility.value.ok ? eligibility.value.keySource : null));
+// Link this device puts a binding into the vault: a hardware wallet needs its device flag on too.
+const linkAllowed = computed(() => linkEligibility(walletStore.loggedWallet));
+const linkDeviceClosed = computed(() => { const e = linkAllowed.value; return 'reason' in e && e.reason === 'DEVICE_NOT_OPEN'; });
 
 /** Opens the vault key in the background for the one attestation; throws an `InviteClientError`. */
 async function linkThisDevice(password: string): Promise<void> {
-  const e = eligibility.value;
+  const e = linkAllowed.value;
   const logged = walletStore.loggedWallet;
   if (!e.ok || !logged || walletId.value !== e.walletId) throw new InviteClientError('NOT_SUPPORTED');
-  const auth = e.keySource === 'passkey' ? await passKeyAuth(logged) : e.keySource === 'password' ? { password } : {};
+  const auth = e.keySource === 'passkey' ? await passKeyAuth(logged)
+    : e.keySource === 'ledger' ? await ledgerAuth(logged)
+      : e.keySource === 'keystone' ? await keystoneAuth(logged)
+      : e.keySource === 'trezor' ? await trezorAuth(logged)
+        : e.keySource === 'password' ? { password } : {};
+  // Throws while the binding is still not made (a refusal on the device, too): the dialog stays.
   await inviteClient.unlockVaultLink(e.walletId, vaultId.value, auth);
   linkOpen.value = false;
   await reload();

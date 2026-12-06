@@ -107,7 +107,9 @@ describe('the vault Staking tab', () => {
     expect(sessionBody()).toBeUndefined();
     const sheet = document.body.querySelector('[data-test="stake-propose"]')?.textContent ?? '';
     expect(sheet).toContain(POOL);
-    expect(sheet).toContain('gerovault.spend.sheet.stake.registerDelegate');
+    // Two lines, the registration and the delegation: one certificate each (GV-107).
+    expect(sheet).toContain('gerovault.spend.sheet.stake.register');
+    expect(sheet).toContain('gerovault.spend.sheet.stake.delegate');
     // The picker closed: the dialog carries the proposal now.
     expect(wrapper.find('[data-test="vault-staking-picker"]').exists()).toBe(false);
   });

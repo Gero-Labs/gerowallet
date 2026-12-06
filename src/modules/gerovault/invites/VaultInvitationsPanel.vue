@@ -85,6 +85,7 @@
       :invite="reviewing"
       :logged-wallet-id="walletId"
       :key-source="keySource"
+      :device-closed="deviceClosed"
       :client="client"
       :auth="auth"
       :store="store"
@@ -99,6 +100,7 @@
       :key-source="keySource"
       :unlock-account-key="unlockAccountKey"
       :auth="auth"
+      :device-closed="deviceClosed"
       :store="store"
       :client="client"
       @close="closeVerify()"
@@ -138,6 +140,8 @@ import SetupCard from './SetupCard.vue';
 const props = defineProps<{
   walletId: number | null;
   keySource: KeySource | null;
+  /** The wallet's device type is not open to new vault keys yet: accepting is held back, nothing else. */
+  deviceClosed?: boolean;
   client: InviteClient;
   auth: (password: string) => Promise<InviteAuth>;
   unlockAccountKey: (password: string) => Promise<MultisigAccountPublicKey>;

@@ -55,6 +55,9 @@ import {
   type VerificationView,
 } from './createVault';
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
+import { LedgerVaultError, isLedgerVaultErrorCode, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KeystoneVaultError, isKeystoneVaultErrorCode, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
+import { TrezorVaultError, isTrezorVaultErrorCode, type TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import type { RenewalTerms } from '@/modules/gerovault/backup/backupCountdown';
 import type { SuccessorCosigner, SuccessorTerms } from '@/modules/gerovault/changeOwners/changeOwnersModel';
 import { VaultKeyGroupError, resolveSameKeyWalletIds, vaultsOfRecords } from './vaultKeyGroup';
@@ -149,10 +152,14 @@ export type AddressActivity = 'unknown' | 'checking' | 'none' | 'used' | 'unread
 /** Why this wallet's keys could not be unlocked. */
 export type UnlockProblem =
   | OwnAccountKeyErrorCode
+  | LedgerVaultErrorCode
+  | KeystoneVaultErrorCode
+  | TrezorVaultErrorCode
   | 'TOO_MANY_PENDING'
   | 'INDEX_SPACE_EXHAUSTED'
   | 'INVALID_HISTORY'
   | 'STORE_UNAVAILABLE'
+  | 'DEVICE_NOT_OPEN'
   | 'KEY_GROUP_UNAVAILABLE'
   /** The chain could not be checked for vaults that already use this wallet's keys. */
   | 'CHAIN_UNREADABLE'
@@ -170,6 +177,7 @@ export interface DraftRow extends CosignerDraft {
 
 /** The unlock problem of an invitation error. */
 function unlockProblemOf(code: InviteClientCode): UnlockProblem {
+  if (isLedgerVaultErrorCode(code) || isKeystoneVaultErrorCode(code) || isTrezorVaultErrorCode(code)) return code;
   switch (code) {
     case 'WRONG_PASSWORD': return 'wrong-password';
     case 'THROTTLED': return 'throttled';
@@ -183,6 +191,7 @@ function unlockProblemOf(code: InviteClientCode): UnlockProblem {
     case 'CHAIN_UNREADABLE':
     case 'CHAIN_UNSUPPORTED':
     case 'EXPIRED':
+    case 'DEVICE_NOT_OPEN':
       return code;
     case 'NETWORK':
     case 'RATE_LIMITED':
@@ -563,7 +572,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
       try {
         account = await deps.unlockAccountKey(password);
       } catch (error) {
-        unlockProblem.value = error instanceof OwnAccountKeyError ? error.code : 'not-supported';
+        unlockProblem.value = error instanceof OwnAccountKeyError || error instanceof LedgerVaultError || error instanceof KeystoneVaultError || error instanceof TrezorVaultError ? error.code : 'not-supported';
         return;
       }
       let registered: ReadonlySet<string>;

@@ -18,6 +18,9 @@
  * - `UNSUPPORTED_WALLET`: this wallet type cannot sign a vault spend yet.
  * - `WRONG_PASSWORD`: the spending password was refused (or is in a back-off wait).
  * - `KEY_MISMATCH`: the key derived at this wallet's index is not the one the vault holds.
+ * - `LEDGER`: signing on the Ledger failed; `detail` is the Ledger code (`LedgerVaultErrorCode`).
+ * - `KEYSTONE`: signing on the Keystone failed; `detail` is the Keystone code (`KeystoneVaultErrorCode`).
+ * - `TREZOR`: signing on the Trezor failed; `detail` is the Trezor code (`TrezorVaultErrorCode`).
  */
 export type VaultSpendErrorCode =
   | 'VAULT_INVALID'
@@ -40,7 +43,10 @@ export type VaultSpendErrorCode =
   | 'NOT_AT_THRESHOLD'
   | 'UNSUPPORTED_WALLET'
   | 'WRONG_PASSWORD'
-  | 'KEY_MISMATCH';
+  | 'KEY_MISMATCH'
+  | 'LEDGER'
+  | 'KEYSTONE'
+  | 'TREZOR';
 
 export class VaultSpendError extends Error {
   readonly code: VaultSpendErrorCode;
