@@ -53,6 +53,18 @@
               :refresh="flow.refreshSetup"
               @continue="flow.goToVerify()"
             />
+            <!-- Viewers and proposers (GV-153): once the setup is on gero-sync, by QR or link. -->
+            <KeylessInvitesCard
+              v-if="flow.setup.value"
+              :setup="flow.setup.value"
+              :busy="flow.inviteBusy.value !== null"
+              :make-link="(kind, role) => flow!.makeLink(kind, role)"
+              :now="now"
+              @show-qr="keylessQr = $event"
+              @remove="flow.removeKeyless($event)"
+              @admit="(deviceId, admit) => flow!.admitKeyless(deviceId, admit)"
+              @finish-now="flow.finishKeylessNow()"
+            />
             <GNote v-if="setupStarted" icon="mdi-information-outline" role="status" data-test="create-can-close">
               {{ $t('gerovault.invite.setup.canClose', { name: displayLabel(flow.setup.value?.name ?? '') }) }}
             </GNote>
@@ -148,6 +160,16 @@
         </span>
       </footer>
       <InviteQrDialog v-if="qrOpen" :is-open="qrOpen" :flow="flow" :network="networkName" @close="qrOpen = false" />
+      <KeylessQrDialog
+        v-if="keylessQr"
+        :is-open="keylessQr !== null"
+        :role="keylessQr"
+        :make-link="(kind, role) => flow!.makeLink(kind, role)"
+        :problem-of="() => flow?.inviteProblem.value?.code ?? null"
+        :setup="flow.setup.value"
+        :withdraw="(hash) => flow!.withdrawLink(hash)"
+        @close="keylessQr = null"
+      />
     </template>
     <LedgerPromptSheet v-if="keySource === 'ledger'" />
   </div>
@@ -191,6 +213,8 @@ import { walletRegisteredKeyHashes } from '@/modules/gerovault/chain/registratio
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
 import InviteSetupStatus from '@/modules/gerovault/invites/InviteSetupStatus.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
+import KeylessInvitesCard from '@/modules/gerovault/invites/KeylessInvitesCard.vue';
+import KeylessQrDialog from '@/modules/gerovault/invites/KeylessQrDialog.vue';
 import { inviteClient, ledgerAuth, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
 import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
 import { inviteProblemMessage } from '@/modules/gerovault/invites/messages';
@@ -411,6 +435,8 @@ const inviteProps = computed(() => (eligibility.ok
 /** Someone was invited or joined: the setup waits in Vaults, and this screen can close. */
 const setupStarted = computed(() => !!flow?.setup.value?.slots.some(s => s.status !== 'empty'));
 const qrOpen = ref(false);
+/** The keyless role whose QR is on screen (GV-153). */
+const keylessQr = ref<'viewer' | 'proposer' | null>(null);
 
 /** For `GerovaultCreatePage`, which decides whether entering the route again rebuilds this page. */
 const emit = defineEmits<{ (e: 'entry', state: CreateEntryState): void; (e: 'restart'): void }>();
