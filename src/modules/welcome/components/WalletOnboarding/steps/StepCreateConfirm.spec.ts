@@ -50,12 +50,10 @@ const render = (props: CreateProps, securityMethod: 'password' | 'prf' = 'passwo
     },
   });
 
-/** Accept only the required acknowledgments unless the user also opts in. */
-const create = async (props: CreateProps, optIn = false, method: 'password' | 'prf' = 'password') => {
+const create = async (props: CreateProps, method: 'password' | 'prf' = 'password') => {
   const wrapper = render(props, method);
   for (const input of wrapper.findAll('input[type=password]')) await input.setValue('Valid-Pass-123!');
   for (const box of wrapper.findAll('form input[type=checkbox]')) await box.setValue(true);
-  if (optIn) await wrapper.get('input[role=switch]').setValue(true);
   const button = wrapper.find('button.step-next');
   await vi.waitFor(() => expect(button.attributes('disabled')).toBeUndefined());
   await button.trigger('click');
@@ -69,26 +67,23 @@ beforeEach(() => {
   createNewWallet.mockImplementation(storedWallet());
 });
 
-describe('optional ownership proof on wallet creation', () => {
-  it.each(['password', 'prf'] as const)('leaves the beta off for a new %s wallet', async (method) => {
-    const wrapper = await create({ network: cardano }, false, method);
+describe('wallet creation is independent of ownership proofs', () => {
+  it.each(['password', 'prf'] as const)('keeps proof setup out of a new %s wallet', async (method) => {
+    const wrapper = await create({ network: cardano }, method);
     try {
-      expect(wrapper.get<HTMLInputElement>('input[role=switch]').element.checked).toBe(false);
+      expect(wrapper.find('[role=switch]').exists()).toBe(false);
       expect(wrapper.text()).toContain(method === 'prf' ? 'welcome.understandPrfRecovery' : 'welcome.understandPasswordRecovery');
       if (method === 'prf') expect(wrapper.text()).not.toContain('welcome.understandPasswordRecovery');
-      expect(wrapper.text()).not.toContain('welcome.ownershipFirstAccount');
+      expect(wrapper.text()).not.toContain('settings.ownership.title');
       expect(setOwnershipEnabled).not.toHaveBeenCalled();
       expect(wrapper.emitted('created')).toHaveLength(1);
     } finally { wrapper.unmount(); }
   });
 
-  it.each(['password', 'prf'] as const)('enables only the first %s account before login, without starting a proof', async (method) => {
-    const wrapper = await create({ network: cardano, accountCount: 2 }, true, method);
+  it.each(['password', 'prf'] as const)('never enables proofs when creating multiple %s accounts', async (method) => {
+    const wrapper = await create({ network: cardano, accountCount: 2 }, method);
     try {
-      expect(wrapper.text()).toContain('welcome.ownershipFirstAccount');
-      expect(setOwnershipEnabled).toHaveBeenCalledExactlyOnceWith(7, true);
-      expect(createNewWallet.mock.invocationCallOrder[0]).toBeLessThan(setOwnershipEnabled.mock.invocationCallOrder[0]);
-      expect(setOwnershipEnabled.mock.invocationCallOrder[0]).toBeLessThan(sendToBackground.mock.invocationCallOrder[0]);
+      expect(setOwnershipEnabled).not.toHaveBeenCalled();
       expect(sendToBackground).toHaveBeenCalledTimes(1);
       expect(addAccounts).toHaveBeenCalledOnce();
       if (method === 'prf') {
@@ -104,7 +99,6 @@ describe('optional ownership proof on wallet creation', () => {
     const wrapper = render({ network: cardano }, 'prf');
     try {
       for (const box of wrapper.findAll('form input[type=checkbox]')) await box.setValue(true);
-      await wrapper.get('input[role=switch]').setValue(true);
       const button = wrapper.get('button.step-next');
       await vi.waitFor(() => expect(button.attributes('disabled')).toBeUndefined());
       await button.trigger('click');
@@ -113,17 +107,6 @@ describe('optional ownership proof on wallet creation', () => {
       expect(createNewWallet).not.toHaveBeenCalled();
       expect(setOwnershipEnabled).not.toHaveBeenCalled();
       expect(sendToBackground).not.toHaveBeenCalled();
-    } finally { wrapper.unmount(); }
-  });
-
-  it('keeps the created wallet and logs in if saving the optional setting fails', async () => {
-    setOwnershipEnabled.mockRejectedValueOnce(new Error('storage unavailable'));
-    const wrapper = await create({ network: cardano }, true);
-    try {
-      expect(setError).toHaveBeenCalledExactlyOnceWith('welcome.ownershipSaveError');
-      expect(createNewWallet).toHaveBeenCalledOnce();
-      expect(wrapper.emitted('created')).toHaveLength(1);
-      expect(sendToBackground).toHaveBeenCalledOnce();
     } finally { wrapper.unmount(); }
   });
 

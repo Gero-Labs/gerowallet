@@ -1,41 +1,87 @@
 <template>
   <fieldset class="methods">
     <legend class="t-body">{{ t('settings.ownership.method.title') }}</legend>
-    <div class="methods-list">
-      <label
-        v-for="option in options"
-        :key="option.id"
-        class="method"
-        :class="{ selected: modelValue === option.id }"
-      >
-        <input
-          type="radio"
-          name="ownership-method"
-          :value="option.id"
-          :checked="modelValue === option.id"
-          @change="emit('update:modelValue', option.id)"
-        />
-        <v-icon class="method-icon" size="19" aria-hidden="true">{{ option.icon }}</v-icon>
-        <span class="method-name t-body">
-          {{ t('settings.ownership.method.' + option.id) }}
-          <span v-if="faster === option.id" class="t-caption faster">
-            {{ t('settings.ownership.method.faster') }}
-          </span>
-        </span>
-        <span class="t-body-sm method-time g-num">{{ estimate(option.id) }}</span>
-      </label>
+    <label class="method" :class="{ selected: modelValue === 'browser' }">
+      <input
+        type="radio"
+        name="ownership-method"
+        value="browser"
+        :checked="modelValue === 'browser'"
+        @change="emit('update:modelValue', 'browser')"
+      />
+      <v-icon class="method-icon" size="19" aria-hidden="true">mdi-web</v-icon>
+      <span class="method-name t-body">{{ t('settings.ownership.method.browser') }}</span>
+      <span class="t-body-sm method-time g-num">{{ estimate('browser') }}</span>
+    </label>
+
+    <div v-if="modelValue === 'browser'" class="browser">
+      <p class="t-body-sm mb-1">{{ t('settings.ownership.download') }}</p>
+      <p class="t-body-sm mb-2">{{ t('settings.ownership.privacy') }}</p>
+      <details class="download-info">
+        <summary class="t-body-sm">
+          <v-icon size="17" aria-hidden="true">mdi-information-outline</v-icon>
+          {{ t('settings.ownership.method.what') }}
+          <v-icon class="arrow" size="18" aria-hidden="true">mdi-chevron-down</v-icon>
+        </summary>
+        <div class="explanation">
+          <p class="t-body-sm">{{ t('settings.ownership.method.data') }}</p>
+          <p class="t-body-sm">{{ t('settings.ownership.method.source', { domain }) }}</p>
+          <p class="t-body-sm">{{ t('settings.ownership.method.integrity') }}</p>
+          <p class="t-body-sm">{{ t('settings.ownership.method.network') }}</p>
+          <GButton type="button" compact tier="tertiary" class="download-guide" @click="guide">
+            {{ t('settings.ownership.method.guide') }}
+            <v-icon end size="16" aria-hidden="true">mdi-arrow-right</v-icon>
+          </GButton>
+        </div>
+      </details>
     </div>
-    <p class="t-caption mt-2 mb-0">{{ t('settings.ownership.method.timing', { hardware: benchmark.hardware }) }}</p>
+
+    <button
+      type="button"
+      class="advanced-toggle"
+      :aria-expanded="advanced"
+      :aria-controls="advanced ? 'ownership-advanced' : undefined"
+      @click="toggleAdvanced"
+    >
+      <v-icon size="18" aria-hidden="true">mdi-tune-variant</v-icon>
+      <span class="t-body">{{ t('settings.ownership.method.advanced') }}</span>
+      <span class="t-caption">{{ t('settings.ownership.method.desktop') }}</span>
+      <v-icon class="arrow" size="19" aria-hidden="true">mdi-chevron-down</v-icon>
+    </button>
+    <div v-if="advanced" id="ownership-advanced">
+      <p class="t-body-sm mb-2" role="status">
+        {{ t('settings.ownership.method.platform.' + platform) }}
+      </p>
+      <div class="methods-list">
+        <label
+          v-for="option in options"
+          :key="option.id"
+          class="method"
+          :class="{ selected: modelValue === option.id, unsupported: !platformAllowed }"
+        >
+          <input
+            type="radio"
+            name="ownership-method"
+            :value="option.id"
+            :checked="modelValue === option.id"
+            :disabled="!platformAllowed"
+            @change="emit('update:modelValue', option.id)"
+          />
+          <v-icon class="method-icon" size="19" aria-hidden="true">{{ option.icon }}</v-icon>
+          <span class="method-name t-body">
+            {{ t('settings.ownership.method.' + option.id) }}
+            <span v-if="faster === option.id" class="t-caption faster">
+              {{ t('settings.ownership.method.faster') }}
+            </span>
+          </span>
+          <span class="t-body-sm method-time g-num">{{ estimate(option.id) }}</span>
+        </label>
+      </div>
+      <p class="t-caption mt-2 mb-0">{{ t('settings.ownership.method.timing', { hardware: benchmark.hardware }) }}</p>
+    </div>
   </fieldset>
 
-  <div v-if="modelValue === 'browser'" class="method-note">
-    <v-icon aria-hidden="true" size="19">mdi-download-outline</v-icon>
-    <div>
-      <p class="t-body-sm">{{ t('settings.ownership.download', browserTimes) }}</p>
-      <p class="t-caption">{{ t('settings.ownership.privacy') }}</p>
-    </div>
-  </div>
-  <div v-else class="native">
+  <div v-if="modelValue !== 'browser' && advanced" class="native">
     <div class="method-note">
       <v-icon aria-hidden="true" size="19">mdi-key-outline</v-icon>
       <div>
@@ -44,7 +90,7 @@
       </div>
     </div>
     <p v-if="modelValue === 'cuda'" class="t-body-sm mb-2">{{ t('settings.ownership.method.gpu') }}</p>
-    <div v-if="busy === 'check'" class="status t-body-sm" role="status">
+    <div v-if="busy === 'check' || platform === 'checking'" class="status t-body-sm" role="status">
       <v-progress-circular indeterminate size="16" width="2" color="var(--g-accent)" />
       {{ t('settings.ownership.method.checking') }}
     </div>
@@ -63,33 +109,49 @@
           {{ t('settings.ownership.method.forget') }}
         </GButton>
       </div>
+      <label v-if="usable && !busy" class="consent t-body-sm">
+        <input
+          type="checkbox"
+          name="ownership-native-consent"
+          :checked="consent"
+          @change="confirmTrust"
+        />
+        {{ t('settings.ownership.method.consent') }}
+      </label>
     </template>
-    <template v-else>
+    <template v-else-if="platformAllowed">
       <h4 class="t-body mb-1">{{ t('settings.ownership.method.setup') }}</h4>
       <p class="t-body-sm mb-2">{{ t('settings.ownership.method.install') }}</p>
-      <div class="command">
-        <code>{{ command }}</code>
-        <CopyButton :value="command" :label="t('settings.ownership.method.copyCommand')" small />
-      </div>
-      <p class="t-body-sm mt-2 mb-3">{{ t('settings.ownership.method.paste') }}</p>
-      <form class="pair" autocomplete="off" @submit.prevent="pair">
-        <v-text-field
-          v-model="setupCode"
-          type="password"
-          :label="t('settings.ownership.method.code')"
-          autocomplete="off"
-          autocapitalize="off"
-          :spellcheck="false"
-          :disabled="!!busy"
-          density="compact"
-          variant="outlined"
-          hide-details
-        />
-        <GButton type="submit" tier="primary" :disabled="!validCode" :loading="busy === 'pair'">
-          {{ t('settings.ownership.method.pair') }}
+      <div class="setup-actions">
+        <GButton type="button" class="setup-guide" compact tier="tertiary" :disabled="!!busy" @click="guide">
+          <v-icon start size="16" aria-hidden="true">mdi-book-open-page-variant-outline</v-icon>
+          {{ t('settings.ownership.method.guide') }}
         </GButton>
-      </form>
-      <p v-if="setupCode && !validCode" class="t-caption mt-2 mb-0">{{ t('settings.ownership.method.format') }}</p>
+        <GButton v-if="!pairing" type="button" class="setup-pair" compact @click="pairing = true">
+          {{ t('settings.ownership.method.enterCode') }}
+        </GButton>
+      </div>
+      <template v-if="pairing">
+        <p class="t-body-sm mt-2 mb-3">{{ t('settings.ownership.method.paste') }}</p>
+        <form class="pair" autocomplete="off" @submit.prevent="pair">
+          <v-text-field
+            v-model="setupCode"
+            type="password"
+            :label="t('settings.ownership.method.code')"
+            autocomplete="off"
+            autocapitalize="off"
+            :spellcheck="false"
+            :disabled="!!busy"
+            density="compact"
+            variant="outlined"
+            hide-details
+          />
+          <GButton type="submit" tier="primary" :disabled="!validCode" :loading="busy === 'pair'">
+            {{ t('settings.ownership.method.pair') }}
+          </GButton>
+        </form>
+        <p v-if="setupCode && !validCode" class="t-caption mt-2 mb-0">{{ t('settings.ownership.method.format') }}</p>
+      </template>
     </template>
     <p v-if="problem" role="alert" class="t-body-sm problem mt-2 mb-0">{{ t('settings.ownership.method.' + problem) }}</p>
   </div>
@@ -98,17 +160,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { hexToBytes } from '@noble/hashes/utils.js';
+import { OWNERSHIP_ASSET_BASE } from '@/chains/cardano/ownership/assetInventory';
 import { forgetNative, getNativeStatus, pairNative, type NativeStatus } from '@/chains/cardano/ownership/nativeClient';
 import type { OwnershipMethod } from '@/chains/cardano/ownership/protocol';
-import CopyButton from '@/shared/components/CopyButton.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const props = defineProps<{ modelValue: OwnershipMethod }>();
-const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean] }>();
+const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean]; guide: [] }>();
 const { t } = useTranslation();
+const domain = new URL(OWNERSHIP_ASSET_BASE).hostname;
+const advanced = ref(props.modelValue !== 'browser');
+const platform = ref<'checking' | 'supported' | 'unsupported' | 'unknown'>('checking');
+const platformAllowed = computed(() => platform.value === 'supported' || platform.value === 'unknown');
+const consent = ref(false);
+const pairing = ref(false);
 const options = [
-  { id: 'browser', icon: 'mdi-web' },
   { id: 'cpu', icon: 'mdi-chip' },
   { id: 'cuda', icon: 'mdi-expansion-card' },
 ] as const;
@@ -131,7 +198,6 @@ function estimate(method: OwnershipMethod): string {
   return t('settings.ownership.method.seconds', { seconds: benchmark[method] });
 }
 
-const command = '.\\Install-Ownership.ps1 -ExtensionId ' + chrome.runtime.id + ' -ShowPairingCode';
 const status = ref<NativeStatus>();
 const busy = ref<'check' | 'pair' | 'forget'>();
 const setupCode = ref('');
@@ -152,14 +218,49 @@ function cancel(): void {
   pending?.abort();
   pending = undefined;
   busy.value = undefined;
+  pairing.value = false;
+  consent.value = false;
   setupCode.value = '';
   problem.value = '';
+}
+
+async function inspectPlatform(): Promise<void> {
+  try {
+    const info = await chrome.runtime.getPlatformInfo();
+    platform.value = info.os === 'win' && info.arch === 'x86-64' ? 'supported' : 'unsupported';
+  } catch {
+    // Older browsers may not identify the platform. The app must still prove
+    // its identity and report a usable device before authentication is shown.
+    platform.value = 'unknown';
+  }
+}
+
+function toggleAdvanced(): void {
+  advanced.value = !advanced.value;
+  if (advanced.value) {
+    if (platform.value === 'checking') void inspectPlatform();
+  } else if (props.modelValue !== 'browser') {
+    cancel();
+    emit('ready', false);
+    emit('update:modelValue', 'browser');
+  }
+}
+
+function guide(): void {
+  setupCode.value = '';
+  pairing.value = false;
+  emit('guide');
+}
+
+function confirmTrust(event: Event): void {
+  consent.value = (event.target as HTMLInputElement).checked && usable.value && !busy.value;
+  emit('ready', consent.value);
 }
 
 // Only a native selection can check the app. Only a click on Pair or Retry
 // can prompt the browser for permission to talk to installed applications.
 async function operate(action: NonNullable<typeof busy.value>, askPermission = false): Promise<void> {
-  if (busy.value || props.modelValue === 'browser') return;
+  if (busy.value || !advanced.value || !platformAllowed.value || props.modelValue === 'browser') return;
   const secret = action === 'pair' ? hexToBytes(setupCode.value.trim()) : undefined;
   setupCode.value = '';
   const controller = new AbortController();
@@ -168,6 +269,7 @@ async function operate(action: NonNullable<typeof busy.value>, askPermission = f
   const wipe = () => secret?.fill(0);
   signal.addEventListener('abort', wipe, { once: true });
   busy.value = action;
+  consent.value = false;
   problem.value = '';
   emit('ready', false);
   try {
@@ -186,6 +288,7 @@ async function operate(action: NonNullable<typeof busy.value>, askPermission = f
       const next = secret ? await pairNative(secret, signal) : await getNativeStatus(signal);
       if (signal.aborted) return;
       status.value = next;
+      if (next.paired) pairing.value = false;
       if (secret && !next.paired) problem.value = 'pairError';
     }
   } catch {
@@ -198,26 +301,57 @@ async function operate(action: NonNullable<typeof busy.value>, askPermission = f
     if (!signal.aborted) {
       pending = undefined;
       busy.value = undefined;
-      emit('ready', usable.value);
     }
   }
 }
 
 function check(retry = false): void { void operate('check', retry); }
-function pair(): void { if (validCode.value) void operate('pair', true); }
+function pair(): void { if (pairing.value && validCode.value) void operate('pair', true); }
 function forget(): void { void operate('forget'); }
 
-watch(() => props.modelValue, method => {
+if (advanced.value) void inspectPlatform();
+watch([() => props.modelValue, platform], ([method]) => {
   cancel();
-  if (method !== 'browser') check();
+  if (method !== 'browser' && platformAllowed.value) check();
 }, { immediate: true });
 onBeforeUnmount(cancel);
 </script>
 
 <style scoped>
-.methods { border: 0; min-width: 0; margin: 0; padding: 0; }
+.methods { border: 0; min-width: 0; margin: 0 0 var(--g-s-3); padding: 0; }
 .methods legend, .native h4 { font-weight: 600; color: var(--g-text-1); }
 .methods legend { margin-bottom: var(--g-s-2); }
+.browser { margin-block: var(--g-s-2); }
+.download-info { background: var(--g-raised); border-radius: var(--g-r-control); }
+.download-info summary, .advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
+  width: 100%;
+  min-height: 40px;
+  text-align: start;
+  cursor: pointer;
+}
+.download-info summary { padding: var(--g-s-2) var(--g-s-3); color: var(--g-accent); }
+.download-info summary::-webkit-details-marker { display: none; }
+.arrow { margin-inline-start: auto; }
+.download-info[open] .arrow, .advanced-toggle[aria-expanded="true"] .arrow { transform: rotate(180deg); }
+.explanation { padding: 0 var(--g-s-3) var(--g-s-2); overflow-wrap: anywhere; }
+.explanation p { margin-bottom: var(--g-s-2); }
+.advanced-toggle {
+  appearance: none;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  color: var(--g-text-2);
+  padding: var(--g-s-2) 0;
+  margin-top: var(--g-s-2);
+  border-top: 1px solid var(--g-hairline-1);
+}
+.advanced-toggle .t-body { color: var(--g-text-1); font-weight: 500; }
+.advanced-toggle .t-caption { color: var(--g-text-2); }
+.advanced-toggle:hover, .advanced-toggle[aria-expanded="true"] { color: var(--g-accent); }
+.download-info summary:focus-visible, .consent:has(input:focus-visible) { outline: 2px solid var(--g-accent); outline-offset: 2px; }
 .methods-list { display: grid; gap: var(--g-s-1); }
 .method {
   display: grid;
@@ -231,20 +365,22 @@ onBeforeUnmount(cancel);
   color: var(--g-text-2);
   cursor: pointer;
 }
-.method:hover { background: var(--g-raised); }
+.method:not(.unsupported):hover { background: var(--g-raised); }
+.unsupported { cursor: not-allowed; }
+.unsupported .method-name, .unsupported .method-time { color: var(--g-text-3); }
 .method.selected {
   background: color-mix(in srgb, var(--g-accent) 8%, transparent);
   border-color: var(--g-accent);
 }
 .method:has(input:focus-visible) { outline: 2px solid var(--g-accent); outline-offset: 2px; }
-.method input:focus-visible { outline: 0; }
-.method input { appearance: auto; width: 15px; height: 15px; accent-color: var(--g-accent); }
+.method input:focus-visible, .consent input:focus-visible { outline: 0; }
+.method input, .consent input { appearance: auto; width: 16px; height: 16px; accent-color: var(--g-accent); }
 .method-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--g-s-1) var(--g-s-2); color: var(--g-text-1); font-weight: 500; }
 .method-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .selected .method-icon, .selected .method-time, .method-note > i { color: var(--g-accent); }
 .faster { color: var(--g-success); padding-inline: var(--g-s-2); border-radius: var(--g-r-pill); background: var(--g-success-fill); }
-.method-note, .command, .pair, .status { display: flex; gap: var(--g-s-2); align-items: center; }
-.method-note, .command {
+.method-note, .setup-actions, .pair, .status { display: flex; gap: var(--g-s-2); align-items: center; }
+.method-note {
   padding: var(--g-s-3);
   border-radius: var(--g-r-control);
   background: var(--g-raised);
@@ -253,9 +389,17 @@ onBeforeUnmount(cancel);
 .method-note p { margin: 0; color: var(--g-text-1); }
 .method-note p + p { margin-top: var(--g-s-1); color: var(--g-text-2); }
 .native { margin-bottom: var(--g-s-3); }
-.command { padding-block: var(--g-s-2); justify-content: space-between; }
-.command code { font: 12px/1.5 var(--g-font-mono); overflow-wrap: anywhere; user-select: all; }
-.status, .pair { flex-wrap: wrap; }
+.status, .pair, .setup-actions { flex-wrap: wrap; }
+.setup-actions { justify-content: space-between; }
+.consent {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--g-s-2);
+  cursor: pointer;
+  padding-block: var(--g-s-2);
+  color: var(--g-text-1);
+}
+.consent input { flex: none; margin-top: 2px; }
 .status > span { flex: 1 1 160px; overflow-wrap: anywhere; }
 .pair > :first-child { flex: 1 1 205px; }
 .ready { color: var(--g-success); }

@@ -96,9 +96,8 @@ try {
   assert.equal(await confirm.locator('input[type=password]').count(), 0);
   await confirm.getByText(/recovery phrase.*lose access to my PassKey/).waitFor();
   const switchName = { name: 'Wallet ownership proof', exact: true };
-  const optIn = confirm.getByRole('switch', switchName);
-  assert.equal(await optIn.isChecked(), false);
-  await optIn.check({ force: true });
+  assert.equal(await confirm.getByRole('switch', switchName).count(), 0);
+  assert.equal(await confirm.getByText(/ownership proof|Gero Prover/i).count(), 0);
   const acknowledgments = confirm.locator('form input[type=checkbox]');
   assert.equal(await acknowledgments.count(), 2);
   for (const checkbox of await acknowledgments.all()) await checkbox.check();
@@ -144,11 +143,14 @@ try {
     location.hash = '#/';
   });
   await page.waitForURL(origin + '/index.html#/');
-  await page.evaluate(() => chrome.storage.session.set({ openSettingsOnLoad: { tab: 'advanced' } }));
+  await page.evaluate(() => chrome.storage.session.set({ openSettingsOnLoad: { tab: 'security' } }));
   const toggle = page.getByRole('switch', switchName);
   const open = page.getByRole('button', { name: 'Check ownership', exact: true });
+  await toggle.waitFor();
+  assert.equal(await toggle.isChecked(), false);
+  await toggle.check({ force: true });
   await open.waitFor();
-  console.log('Ownership setting available');
+  console.log('Opted in through Security after onboarding');
   assert.equal(await toggle.isChecked(), true);
   const dialog = page.locator('.proof-body');
   const card = page.locator('.base-dialog__card').filter({ has: dialog });
@@ -168,32 +170,53 @@ try {
   assert.equal(bytes[0], 0);
   const expected = bytes.subarray(1, 29).toString('hex');
 
-  // Hold the virtual prompt open. Cancelling must not start the prover.
-  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false });
+  async function explore() {
+    await open.click();
+    await dialog.locator('.proof-intro').waitFor();
+    assert.equal(await dialog.locator('input, #ownership-auth').count(), 0);
+    await dialog.locator('.proof-explore').click();
+    await dialog.locator('.proof-prepare').waitFor();
+    assert.ok(await dialog.locator('input[name=ownership-method][value=browser]').isChecked());
+    assert.equal(await dialog.locator('.advanced-toggle').getAttribute('aria-expanded'), 'false');
+    assert.equal(await dialog.locator('.pair, input[type=password], #ownership-auth').count(), 0);
+  }
+  // The education screens and disclosure must be usable entirely offline.
   await open.click();
-  await dialog.getByText(/Use your PassKey to authorize/).waitFor();
-  assert.ok(await dialog.locator('input[name=ownership-method][value=browser]').isChecked());
+  await dialog.locator('.proof-intro').waitFor();
+  if (process.env.INTRO_SCREENSHOT) await card.screenshot({ path: process.env.INTRO_SCREENSHOT });
+  await dialog.locator('.proof-guide-open').click();
+  const guide = page.locator('.guide-body');
+  await guide.waitFor();
+  if (process.env.GUIDE_SCREENSHOT) await page.locator('.base-dialog__card').filter({ has: guide }).screenshot({ path: process.env.GUIDE_SCREENSHOT });
+  await guide.locator('.proof-guide-close').click();
+  await guide.waitFor({ state: 'detached' });
+  await dialog.locator('.proof-explore').click();
+  await dialog.locator('.download-info > summary').click();
   if (process.env.METHOD_SCREENSHOT) await card.screenshot({ path: process.env.METHOD_SCREENSHOT });
-  assert.equal(await dialog.locator('input[type=password]').count(), 0);
-  await submit.click();
-  await dialog.getByText(/Confirm with your PassKey/).waitFor();
-  await cancel.click();
-  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await dialog.locator('#ownership-auth, .pair, input[type=password]').count(), 0);
+  assert.equal(await submit.count(), 0);
   assert.equal(assertions, initialAssertions);
   assert.equal(proofRequests, 0);
-
-  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true });
-  for (const [index, method] of methods.entries()) {
+  if (!full) {
+    await dialog.locator('.proof-prepare').click();
+    await dialog.locator('.proof-error').waitFor();
+    assert.equal(await submit.count(), 0);
+    assert.equal(assertions, initialAssertions, 'Failed download must not authorize a proof');
+  }
+  await cancel.click();
+  await dialog.waitFor({ state: 'detached' });
+  for (const [index, method] of (full ? methods : []).entries()) {
     const native = method !== 'browser';
     if (useHost && !native) {
       await browser.unrouteAll();
       await browser.setOffline(false);
     }
-    await open.click();
-    await dialog.getByText(/Use your PassKey to authorize/).waitFor();
+    await explore();
     if (native) {
+      await dialog.locator('.advanced-toggle').click();
       await dialog.locator('label.method').filter({ has: page.locator('input[value=' + method + ']') }).click();
       if (!index) {
+        await dialog.locator('.setup-pair').click();
         await dialog.locator('.pair input[type=password]').waitFor();
         if (process.env.PAIR_SCREENSHOT) await card.screenshot({ path: process.env.PAIR_SCREENSHOT });
         await dialog.locator('.pair input[type=password]').fill(registration.code);
@@ -201,12 +224,37 @@ try {
       }
       await dialog.locator('.ready, .problem').first().waitFor();
       assert.equal(await dialog.locator('.problem').count(), 0, 'Pairing failed');
+      assert.equal(await submit.count(), 0);
+      await dialog.locator('input[name=ownership-native-consent]').check();
       await submit.waitFor();
       if (process.env.READY_SCREENSHOT) await card.screenshot({ path: process.env.READY_SCREENSHOT });
+    } else {
+      const prepare = dialog.locator('.proof-prepare');
+      const start = Date.now();
+      await prepare.click();
+      await dialog.locator('.proof-prepared, .proof-error').first().waitFor({ timeout: 600_000 });
+      if (await dialog.locator('.proof-error').count()) throw new Error('Public data preparation failed: ' + await dialog.locator('.proof-error').textContent());
+      console.log('Public data verified before authentication in', Date.now() - start, 'ms');
+      assert.equal(assertions, initialAssertions + index);
+      await browser.setOffline(true);
+      await browser.route(/^https?:/, route => route.abort());
+      // Cancelling the virtual prompt must leave the verified public cache reusable offline.
+      await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false });
+      await submit.click();
+      await dialog.getByText(/Confirm with your PassKey/).waitFor();
+      await cancel.click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(assertions, initialAssertions + index);
+      await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true });
+      await explore();
+      await dialog.getByRole('button', { name: 'Verify saved data' }).click();
+      await dialog.locator('.proof-prepared').waitFor({ timeout: 60_000 });
+      if (process.env.VERIFIED_DATA_SCREENSHOT) await card.screenshot({ path: process.env.VERIFIED_DATA_SCREENSHOT });
     }
+    const beforeProof = proofRequests;
+    await dialog.getByText(/Use your PassKey to authorize/).waitFor();
     // The preflight stage comes from the real prover only after the background
     // has authenticated the PRF output and derived the matching account key.
-    // It can be brief because the offline profile cannot fetch the parameters.
     if (native) await dialog.evaluate(body => {
       // The entire independent check may be shorter than one Playwright poll.
       const observer = new MutationObserver(() => {
@@ -239,7 +287,7 @@ try {
     assert.equal(registrations, 1);
     assert.equal(assertions, initialAssertions + index + 1, 'Expected one fresh virtual PassKey assertion');
     if (full) {
-      console.log('PassKey registration, cancellation and fresh assertion passed. Running the local prover.');
+      console.log('Fresh PassKey assertion passed. Running the local prover offline.');
       const result = dialog.locator('.proof-hash, .proof-error');
       const deadline = started + 16 * 60_000;
       let last = -1;
@@ -262,6 +310,7 @@ try {
         assert.equal(proofRequests, 0);
         assert.equal(await dialog.getAttribute('data-observed-verification'), 'true', 'Missing extension verification stage');
       }
+      assert.equal(proofRequests, beforeProof, 'The proof must never re-download public files after authorization');
       console.log(method, 'verified in ' + (Date.now() - started) + 'ms. First payment key hash matches.');
       if (process.env.PROOF_SCREENSHOT) await card.screenshot({ path: process.env.PROOF_SCREENSHOT });
       await dialog.getByRole('button', { name: 'Done', exact: true }).click();
@@ -270,10 +319,17 @@ try {
     }
     await dialog.waitFor({ state: 'detached' });
   }
+  if (full && methods.includes('browser')) {
+    await explore();
+    await dialog.locator('.proof-clear').click();
+    await dialog.getByRole('button', { name: 'Download public data' }).waitFor();
+    assert.equal(await page.evaluate(async () => (await caches.keys()).some(name => name.startsWith('gero-ownership-'))), false);
+    await cancel.click();
+  }
   await toggle.uncheck({ force: true });
   await open.waitFor({ state: 'detached' });
   console.log(full ? 'Full PRF ownership proof, verification and opt-out passed.'
-    : 'Offline PassKey creation, ownership opt-in, cancellation, fresh PRF authentication and proof preflight passed.');
+    : 'Offline creation, opt-in, education and blocked authorization on missing data passed.');
 } finally {
   try { await browser?.close(); } finally {
     try { await registration?.cleanup(); } finally {

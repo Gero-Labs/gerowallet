@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 
 const extension = fileURLToPath(new URL('../extension', import.meta.url));
 
-async function createWallet(optIn) {
+async function createWallet() {
   const browser = await chromium.launchPersistentContext('', {
     headless: true,
     ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
@@ -37,25 +37,22 @@ async function createWallet(optIn) {
     await page.getByRole('button', { name: 'Continue', exact: true }).last().click();
 
     const security = page.locator('.step-security');
-    const name = optIn ? 'Ownership enabled' : 'Ownership default';
+    const name = 'Wallet setup';
     await security.locator('input[type=text]').first().fill(name);
     const passwordTile = security.locator('.security-tile').filter({ hasText: 'Password' });
     if (await passwordTile.count()) await passwordTile.click();
     await security.getByRole('button', { name: 'Continue', exact: true }).click();
     const confirm = page.locator('.step-create-confirm');
-    const toggle = confirm.getByRole('switch', { name: 'Wallet ownership proof', exact: true });
-    await toggle.waitFor();
-    assert.equal(await toggle.isChecked(), false);
+    await confirm.waitFor();
+    assert.equal(await confirm.getByText(/ownership proof|Gero Prover/i).count(), 0);
     const password = randomUUID() + '!sG8';
     const form = confirm.locator('form');
     await form.locator('input[type=password]').nth(0).fill(password);
     await form.locator('input[type=password]').nth(1).fill(password);
-    // Only the two required acknowledgments. The voluntary switch is outside this form.
+    // Only the two required acknowledgments.
     const acknowledgments = form.locator('input[type=checkbox]');
     assert.equal(await acknowledgments.count(), 2);
     for (const checkbox of await acknowledgments.all()) await checkbox.check();
-    if (optIn) await toggle.check({ force: true });
-    assert.equal(await toggle.isChecked(), optIn);
     await confirm.getByRole('button', { name: /^Create$/i }).click();
 
     // Wait for the background's persisted account identity, not network synchronization.
@@ -87,13 +84,12 @@ async function createWallet(optIn) {
         tx.onabort = () => { db.close(); reject(new Error('Could not read wallet preferences')); };
       };
     }), id);
-    assert.deepEqual(settings, { enabled: optIn, backup: false });
+    assert.deepEqual(settings, { enabled: false, backup: false });
     assert.equal(proofRequests, 0, 'Wallet creation must not request public proof data');
   } finally {
     await browser.close();
   }
 }
 
-await createWallet(false);
-await createWallet(true);
-console.log('Offline wallet creation passed with ownership off by default, explicit opt-in, and backup pending in both cases.');
+await createWallet();
+console.log('Offline creation passed with no ownership prompts, preference or proof data requests.');

@@ -16,6 +16,10 @@ const env = vi.hoisted(() => ({
   permission: vi.fn(),
   pair: vi.fn(),
   forget: vi.fn(),
+  platform: vi.fn(),
+  inventory: vi.fn(),
+  prepare: vi.fn(),
+  remove: vi.fn(),
   onChange: (_enabled: boolean): void => {},
 }));
 vi.mock('@/chains/cardano/ownership/preference', () => ({
@@ -29,12 +33,21 @@ vi.mock('@/chains/cardano/ownership/preference', () => ({
 vi.mock('@/db/wallet-db', () => ({ getDb: env.getDb }));
 vi.mock('@/db/gero-db', () => ({ getDb: async () => ({ table: () => ({ get: env.getGroup }) }) }));
 vi.mock('@/shared/utils/passkeyPrf', () => ({ evaluateWalletPrf: env.evaluate }));
+vi.mock('@/chains/cardano/ownership/prepare', () => ({
+  hasOwnershipAssets: env.inventory,
+  prepareOwnershipAssets: env.prepare,
+  clearOwnershipAssets: env.remove,
+}));
 vi.mock('@/chains/cardano/ownership/nativeClient', () => ({
   getNativeStatus: env.status,
   pairNative: env.pair,
   forgetNative: env.forget,
 }));
-vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@/shared/composables/useTranslation', () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: { domain?: string }) => params?.domain ? key + ' ' + params.domain : key,
+  }),
+}));
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
   default: { template: '<section><slot /></section>' },
 }));
@@ -63,19 +76,42 @@ function render(prf = false) {
 type View = ReturnType<typeof render>;
 let view: View;
 
-async function open(): Promise<void> {
+async function intro(): Promise<void> {
   await flushPromises();
-  await view.get('button').trigger('click');
+  await view.findAll('button').find(b => b.text().includes('settings.ownership.open'))!.trigger('click');
+  await flushPromises();
+}
+
+async function open(): Promise<void> {
+  await intro();
+  await view.get('.proof-explore').trigger('click');
+  await flushPromises();
+}
+
+async function prepare(): Promise<void> {
+  await view.get('.proof-prepare').trigger('click');
+  await flushPromises();
+}
+
+async function advanced(): Promise<void> {
+  await view.get('.advanced-toggle').trigger('click');
   await flushPromises();
 }
 
 async function select(method: 'browser' | 'cpu' | 'cuda') {
+  if (method !== 'browser' && !view.find('#ownership-advanced').exists()) await advanced();
   await view.get('input[type=radio][value="' + method + '"]').setValue();
+  await flushPromises();
+}
+
+async function consent(value = true) {
+  await view.get('input[name=ownership-native-consent]').setValue(value);
   await flushPromises();
 }
 
 async function start() {
   await open();
+  await prepare();
   await view.get('input[type="password"]').setValue('test-password');
   await view.get('button[type="submit"]').trigger('click');
   return connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
@@ -93,8 +129,12 @@ beforeEach(() => {
   env.permission.mockResolvedValue(true);
   env.pair.mockResolvedValue({ paired: true, available: true, cuda: true, device: 'Synthetic GPU' });
   env.forget.mockResolvedValue(undefined);
+  env.platform.mockResolvedValue({ os: 'win', arch: 'x86-64' });
+  env.inventory.mockResolvedValue(false);
+  env.prepare.mockResolvedValue(undefined);
+  env.remove.mockResolvedValue(undefined);
   vi.stubGlobal('chrome', {
-    runtime: { connect, id: 'a'.repeat(32) },
+    runtime: { connect, getPlatformInfo: env.platform },
     permissions: { request: env.permission },
   });
 });
@@ -106,18 +146,163 @@ afterEach(() => {
 });
 
 describe('optional Cardano ownership proof', () => {
+  it('keeps the guide readable with the beta off without loading the account or any proof data', async () => {
+    env.load.mockResolvedValueOnce(false);
+    view = render();
+    await flushPromises();
+    await view.get('.proof-guide-open').trigger('click');
+    expect(view.find('.guide-body').exists()).toBe(true);
+    expect(env.save).not.toHaveBeenCalled();
+    expect(env.getDb).not.toHaveBeenCalled();
+    expect(env.inventory).not.toHaveBeenCalled();
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(env.status).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('explains the check before opening the method picker or accessing the wallet', async () => {
+    view = render(true);
+    await intro();
+    expect(view.find('.proof-intro').exists()).toBe(true);
+    expect(view.find('.methods').exists()).toBe(false);
+    expect(view.find('form').exists()).toBe(false);
+    await view.get('.proof-intro .proof-guide-open').trigger('click');
+    expect(view.find('.guide-body').exists()).toBe(true);
+    expect(env.inventory).not.toHaveBeenCalled();
+    expect(env.getDb).not.toHaveBeenCalled();
+    expect(env.status).not.toHaveBeenCalled();
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(env.evaluate).not.toHaveBeenCalled();
+  });
+
   it('opens in the browser without contacting the app or requesting any permissions', async () => {
     vi.stubGlobal('crossOriginIsolated', false);
     view = render();
     await open();
-    expect(view.findAll('input[type=radio]')).toHaveLength(3);
+    expect(view.findAll('input[type=radio]')).toHaveLength(1);
     expect(view.get('input[type=radio]:checked').attributes('value')).toBe('browser');
     expect(view.text()).toContain('settings.ownership.download');
     expect(view.text()).toContain('settings.ownership.method.fallbackTime');
     expect(view.text()).not.toContain('settings.ownership.method.disclosure');
+    expect(view.get('.advanced-toggle').attributes('aria-expanded')).toBe('false');
+    expect(env.platform).not.toHaveBeenCalled();
+    expect(view.get('.download-info').attributes('open')).toBeUndefined();
+    await view.get('.download-info summary').trigger('click');
+    for (const key of ['data', 'source', 'integrity', 'network']) {
+      expect(view.get('.download-info').text()).toContain('settings.ownership.method.' + key);
+    }
+    expect(view.get('.download-info').text()).toContain('proof-assets.reclaim-proof.com');
+    await view.get('.download-guide').trigger('click');
+    expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.data');
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(view.find('#ownership-auth').exists()).toBe(false);
     expect(env.status).not.toHaveBeenCalled();
     expect(env.permission).not.toHaveBeenCalled();
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('opening Advanced checks only the OS and hides native setup on unsupported systems', async () => {
+    env.platform.mockResolvedValueOnce({ os: 'mac', arch: 'arm64' });
+    view = render();
+    await open();
+    await advanced();
+    expect(view.text()).toContain('settings.ownership.method.platform.unsupported');
+    expect(view.get('input[value=cpu]').attributes('disabled')).toBeDefined();
+    expect(view.get('input[value=cuda]').attributes('disabled')).toBeDefined();
+    expect(view.find('.pair').exists()).toBe(false);
+    expect(env.status).not.toHaveBeenCalled();
+    expect(env.permission).not.toHaveBeenCalled();
+    expect(env.prepare).not.toHaveBeenCalled();
+  });
+
+  it('opens the native guide without revealing a code field or requesting native permission', async () => {
+    view = render();
+    await open();
+    await advanced();
+    expect(env.status).not.toHaveBeenCalled();
+    await select('cpu');
+    expect(view.get('.native').text()).not.toContain('PowerShell');
+    expect(view.find('.pair').exists()).toBe(false);
+    await view.get('.setup-guide').trigger('click');
+    expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.native');
+    expect(env.permission).not.toHaveBeenCalled();
+    expect(env.pair).not.toHaveBeenCalled();
+    expect(env.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('requires complete public data verification before any wallet authorization, PRF=%s', async prf => {
+    const pending = Promise.withResolvers<void>();
+    env.prepare.mockReturnValueOnce(pending.promise);
+    view = render(prf);
+    await open();
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(env.prepare).not.toHaveBeenCalled();
+    await prepare();
+    const { onProgress } = env.prepare.mock.calls[0][0];
+    onProgress({ phase: 'downloading', completed: 250000, total: 1000000 });
+    await flushPromises();
+    expect(view.find('.proof-preparing').exists()).toBe(true);
+    expect(view.find('input[type=password]').exists()).toBe(false);
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(env.evaluate).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+    pending.resolve();
+    await flushPromises();
+    expect(view.find('.proof-prepared').exists()).toBe(true);
+    expect(view.find('#ownership-auth').exists()).toBe(true);
+    expect(env.evaluate).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancel', 'disable', 'unmount'])('aborts public data preparation on %s and discards a late completion', async reason => {
+    const pending = Promise.withResolvers<void>();
+    env.prepare.mockReturnValueOnce(pending.promise);
+    view = render(true);
+    await open();
+    await prepare();
+    const { signal, onProgress } = env.prepare.mock.calls[0][0];
+    if (reason === 'disable') env.onChange(false);
+    else if (reason === 'unmount') view.unmount();
+    else await view.get('.proof-cancel-download').trigger('click');
+    await flushPromises();
+    expect(signal.aborted).toBe(true);
+    onProgress({ phase: 'checking', completed: 1, total: 1 });
+    pending.resolve();
+    await flushPromises();
+    expect(document.querySelector('#ownership-auth')).toBeNull();
+    expect(document.querySelector('.proof-prepared')).toBeNull();
+    expect(env.evaluate).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['NotSupportedError', 'browserSupport'], ['QuotaExceededError', 'space'], ['Error', 'download'],
+  ])('fails closed on %s while preparing public data and permits an explicit retry', async (name, key) => {
+    env.prepare.mockRejectedValueOnce(new DOMException('private diagnostic', name));
+    view = render();
+    await open();
+    await prepare();
+    expect(view.get('.proof-error').text()).toBe('settings.ownership.error.' + key);
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(env.evaluate).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+    await prepare();
+    expect(view.find('#ownership-auth').exists()).toBe(true);
+    expect(env.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers to verify or clear saved files without treating the inventory as verification', async () => {
+    env.inventory.mockResolvedValue(true);
+    view = render();
+    await open();
+    expect(view.get('.proof-prepare').text()).toContain('settings.ownership.files.verify');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    await view.get('.proof-clear').trigger('click');
+    await flushPromises();
+    expect(env.remove).toHaveBeenCalledOnce();
+    expect(view.text()).toContain('settings.ownership.files.removed');
+    expect(view.get('.proof-prepare').text()).toContain('settings.ownership.files.download');
+    expect(env.prepare).not.toHaveBeenCalled();
   });
 
   it('shows the parallel estimate only when the browser supports isolation', async () => {
@@ -146,11 +331,15 @@ describe('optional Cardano ownership proof', () => {
   it('pairs only on request, clears both copies of the code and requires a separate password submission', async () => {
     view = render();
     await open();
+    await prepare();
     await view.get('#ownership-auth input').setValue('old-password');
+    await view.get('.proof-change').trigger('click');
+    await flushPromises();
     await select('cuda');
     expect(view.text()).toContain('settings.ownership.method.disclosure');
     expect(view.text()).toContain('settings.ownership.method.gpu');
-    expect(view.get('.command code').text()).toBe('.\\Install-Ownership.ps1 -ExtensionId ' + 'a'.repeat(32) + ' -ShowPairingCode');
+    expect(view.find('.pair').exists()).toBe(false);
+    await view.get('.setup-pair').trigger('click');
     expect(view.find('#ownership-auth').exists()).toBe(false);
     expect(env.permission).not.toHaveBeenCalled();
     const input = view.get('.pair input[type=password]');
@@ -175,6 +364,9 @@ describe('optional Cardano ownership proof', () => {
     expect([...env.pair.mock.calls[0][0]]).toEqual(new Array(32).fill(0));
     expect(view.text()).toContain('Synthetic GPU');
     expect(view.text()).toContain('settings.ownership.method.faster');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(env.evaluate).not.toHaveBeenCalled();
+    await consent();
     expect((view.get('#ownership-auth input').element as HTMLInputElement).value).toBe('');
     expect(connect).not.toHaveBeenCalled();
     await view.get('#ownership-auth input').setValue('fixture');
@@ -201,6 +393,8 @@ describe('optional Cardano ownership proof', () => {
     await select('cpu');
     expect(view.text()).toContain('settings.ownership.method.disclosure');
     expect(env.evaluate).not.toHaveBeenCalled();
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    await consent();
     await view.get('#ownership-auth').trigger('submit');
     await flushPromises();
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
@@ -208,11 +402,37 @@ describe('optional Cardano ownership proof', () => {
     port.receive({ type: 'result', ok: false, error: 'nativeFailed' });
     await flushPromises();
     expect(view.text()).toContain('settings.ownership.error.nativeFailed');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect((view.get('input[name=ownership-native-consent]').element as HTMLInputElement).checked).toBe(false);
     await view.findAll('button').find(b => b.text() === 'settings.ownership.method.useBrowser')!.trigger('click');
     expect(view.get('input[type=radio]:checked').attributes('value')).toBe('browser');
     expect(env.evaluate).toHaveBeenCalledOnce();
     expect(connect).toHaveBeenCalledOnce();
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(view.find('#ownership-auth').exists()).toBe(false);
     expect(view.find('[role=alert]').exists()).toBe(false);
+  });
+
+  it('requires fresh trust after revocation, a different native method or closing Advanced', async () => {
+    env.status.mockResolvedValue({ paired: true, available: true, cuda: true });
+    view = render();
+    await open();
+    await select('cpu');
+    await consent();
+    await view.get('#ownership-auth input').setValue('discard-this');
+    await consent(false);
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    await consent();
+    expect((view.get('#ownership-auth input').element as HTMLInputElement).value).toBe('');
+    await select('cuda');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect((view.get('input[name=ownership-native-consent]').element as HTMLInputElement).checked).toBe(false);
+    await consent();
+    await advanced();
+    expect(view.get('input[type=radio]:checked').attributes('value')).toBe('browser');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it('blocks an unavailable GPU and forgets the app without running a proof', async () => {
@@ -225,7 +445,8 @@ describe('optional Cardano ownership proof', () => {
     await view.findAll('button').find(b => b.text() === 'settings.ownership.method.forget')!.trigger('click');
     await flushPromises();
     expect(env.forget).toHaveBeenCalledOnce();
-    expect(view.find('.pair').exists()).toBe(true);
+    expect(view.find('.setup-pair').exists()).toBe(true);
+    expect(view.find('.pair').exists()).toBe(false);
     expect(connect).not.toHaveBeenCalled();
   });
 
@@ -234,6 +455,7 @@ describe('optional Cardano ownership proof', () => {
     view = render();
     await open();
     await select('cpu');
+    await view.get('.setup-pair').trigger('click');
     await view.get('.pair input').setValue('cd'.repeat(32));
     await view.get('.pair').trigger('submit');
     await flushPromises();
@@ -249,6 +471,7 @@ describe('optional Cardano ownership proof', () => {
     view = render();
     await open();
     await select('cpu');
+    await view.get('.setup-pair').trigger('click');
     await view.get('.pair input').setValue('de'.repeat(32));
     await view.get('.pair').trigger('submit');
     await flushPromises();
@@ -275,6 +498,7 @@ describe('optional Cardano ownership proof', () => {
     connect.mockReturnValueOnce(port);
     view = render(true);
     await open();
+    await prepare();
     expect(env.getGroup).toHaveBeenCalledWith(3);
     expect(view.text()).toContain('settings.ownership.passKey');
     expect(view.find('input[type=password]').exists()).toBe(false);
@@ -294,6 +518,7 @@ describe('optional Cardano ownership proof', () => {
     env.evaluate.mockReturnValueOnce(deferred.promise);
     view = render(true);
     await open();
+    await prepare();
     await view.get('form').trigger('submit');
     expect(view.text()).toContain('settings.ownership.stage.passKey');
     const signal: AbortSignal = env.evaluate.mock.calls[0][1];
@@ -325,6 +550,7 @@ describe('optional Cardano ownership proof', () => {
     env.evaluate.mockRejectedValueOnce(new Error('private WebAuthn details'));
     view = render(true);
     await open();
+    await prepare();
     await view.get('input[type=password]').setValue('test-password');
     await view.get('form').trigger('submit');
     expect(env.evaluate).not.toHaveBeenCalled();
@@ -341,7 +567,8 @@ describe('optional Cardano ownership proof', () => {
     view = render();
     await flushPromises();
     expect(env.load).toHaveBeenCalledWith(9);
-    expect(view.find('button').exists()).toBe(false);
+    expect(view.text()).not.toContain('settings.ownership.open');
+    expect(view.find('.proof-guide-open').exists()).toBe(true);
     view.getComponent(ToggleSwitch).vm.$emit('update:modelValue', true);
     await flushPromises();
     expect(env.save).toHaveBeenCalledExactlyOnceWith(9, true);
@@ -351,7 +578,7 @@ describe('optional Cardano ownership proof', () => {
     view.getComponent(ToggleSwitch).vm.$emit('update:modelValue', false);
     await flushPromises();
     expect(env.save).toHaveBeenLastCalledWith(9, false);
-    expect(view.find('button').exists()).toBe(false);
+    expect(view.text()).not.toContain('settings.ownership.open');
   });
 
   it('refuses to start when opt-in cannot be saved', async () => {
@@ -362,7 +589,7 @@ describe('optional Cardano ownership proof', () => {
     view.getComponent(ToggleSwitch).vm.$emit('update:modelValue', true);
     await flushPromises();
     expect(view.get('[role=alert]').text()).toBe('settings.ownership.preference');
-    expect(view.find('button').exists()).toBe(false);
+    expect(view.text()).not.toContain('settings.ownership.open');
     expect(connect).not.toHaveBeenCalled();
   });
 
@@ -372,6 +599,7 @@ describe('optional Cardano ownership proof', () => {
     await open();
     expect(env.getDb).toHaveBeenCalledWith(3);
     expect(view.text()).toContain('settings.ownership.download');
+    await prepare();
     await view.get('input[type="password"]').setValue('test-password');
     await view.get('form').trigger('submit');
     expect(connect).not.toHaveBeenCalled();

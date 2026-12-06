@@ -1,16 +1,19 @@
 <template>
-  <v-row no-gutters class="py-2">
+  <v-row no-gutters class="proof-setting pa-4">
     <v-col cols="9" class="text-left">
       <div class="proof-title">
         <h3>{{ t('settings.ownership.title') }}</h3>
         <span class="t-caption">{{ t('settings.ownership.beta') }}</span>
       </div>
-      <span id="ownership-help" class="helper my-0">{{ t('settings.ownership.helper') }}</span>
+      <p id="ownership-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.helper') }}</p>
       <p v-if="saveError" class="t-caption mt-1 mb-0 proof-error" role="alert">{{ t('settings.ownership.preference') }}</p>
-      <div v-if="enabled" class="mt-2">
-        <GButton compact :disabled="busy" @click="open = true">
+      <div class="d-flex flex-wrap ga-2 mt-2">
+        <GButton v-if="enabled" compact :disabled="busy" @click="open = true">
           <v-icon start size="small">mdi-shield-key-outline</v-icon>
           {{ t('settings.ownership.open') }}
+        </GButton>
+        <GButton compact tier="tertiary" class="proof-guide-open" @click="guide = true">
+          {{ t('settings.ownership.intro.learn') }}
         </GButton>
       </div>
     </v-col>
@@ -27,6 +30,7 @@
         @update:model-value="save"
       />
     </v-col>
+    <OwnershipGuide v-if="guide" @close="guide = false" />
     <OwnershipProofDialog
       v-if="enabled && open"
       :wallet-id="walletId"
@@ -45,6 +49,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import OwnershipProofDialog from './OwnershipProofDialog.vue';
+import OwnershipGuide from './OwnershipGuide.vue';
 
 const props = defineProps<{ walletId: number; secretsId: number; walletName: string; prf?: boolean }>();
 const { t } = useTranslation();
@@ -52,6 +57,7 @@ const enabled = ref(false);
 const busy = ref(true);
 const saveError = ref(false);
 const open = ref(false);
+const guide = ref(false);
 let unsubscribe: (() => void) | undefined;
 let revision = 0;
 
@@ -94,6 +100,8 @@ async function save(value: boolean): Promise<void> {
 </script>
 
 <style scoped>
+.proof-setting { margin-block: var(--g-s-3); border: 1px solid var(--g-hairline-1); border-radius: var(--g-r-control); background: var(--g-raised); color: var(--g-text-1); }
+.proof-setting .v-col-9 { text-align: left; }
 .proof-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--g-s-2); }
 .proof-title h3 { color: var(--g-text-1); }
 .proof-title span { color: var(--g-accent); font-weight: 600; }

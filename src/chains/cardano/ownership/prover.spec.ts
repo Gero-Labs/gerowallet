@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { proveOwnership, type OwnershipProofInput } from './prover';
+import { OWNERSHIP_ASSET_BASE, OWNERSHIP_CACHE, OWNERSHIP_FILES } from './assetInventory';
 
 const credentialHex = 'ab'.repeat(28);
 const destinationHex = 'ff4765726f57616c6c65742f6c6f63616c2d636865636b2f7631' + '11'.repeat(32);
@@ -59,6 +60,10 @@ describe('ownership proof worker bridge', () => {
     terminate.mockClear();
     vi.stubGlobal('Worker', ProverWorker);
     vi.stubGlobal('navigator', { hardwareConcurrency: 8 });
+    vi.stubGlobal('caches', {
+      has: async () => true,
+      open: async () => ({ keys: async () => OWNERSHIP_FILES.map(file => ({ url: OWNERSHIP_ASSET_BASE + file.path })) }),
+    });
     // Authenticate the real packaged binaries without starting Go or using the network.
     vi.stubGlobal('fetch', async (url: string) => {
       const path = new URL(url).pathname;
@@ -82,6 +87,7 @@ describe('ownership proof worker bridge', () => {
     expect(messages[1]).not.toHaveProperty('masterXPrv');
     expect(messages[1].requestJson).not.toContain(credentialHex);
     expect(JSON.parse(messages[1].requestJson!).tuning.opt_w1).toBe(false);
+    expect(JSON.parse(messages[1].requestJson!).tuning.chunk_readahead).toBe(0);
     expect(messages[2].masterXPrv).toEqual(new Uint8Array(96).fill(23));
     expect(messages[2].request).toEqual({
       ...JSON.parse(messages[1].requestJson!), target_credential_hex: credentialHex,
@@ -98,6 +104,17 @@ describe('ownership proof worker bridge', () => {
     vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: () => new ArrayBuffer(1) }));
     const job = input();
     await expect(proveOwnership(job)).rejects.toThrow('Ownership proof failed.');
+    expect(messages).toEqual([]);
+    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
+  });
+
+  it('wipes the key and fails before execution when the public cache has been cleared', async () => {
+    vi.stubGlobal('caches', { has: async () => false });
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const job = input();
+    await expect(proveOwnership(job)).rejects.toThrow('Ownership proof failed.');
+    expect(fetch).not.toHaveBeenCalled();
     expect(messages).toEqual([]);
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
   });
@@ -156,25 +173,31 @@ describe('classic worker transport guard', () => {
   const cdn = 'https://proof-assets.reclaim-proof.com/proof-assets/mainnet-8471106-6eff/';
   function install(query = '') {
     const get = vi.fn();
+    const match = vi.fn();
     const load = vi.fn();
     const upstream = vi.fn();
     const scope = {
       location: new URL('chrome-extension://test/ownership/runtime/guard.js' + query),
       Worker: class { constructor(readonly url: string) {} }, console: {}, postMessage: vi.fn(),
-      fetch: get as typeof fetch, importScripts: load, onmessage: upstream,
+      fetch: get as typeof fetch, caches: { match }, importScripts: load, onmessage: upstream,
     };
     runInNewContext(script, { self: scope, URL, Request, Response, Headers, Uint8Array, TransformStream });
-    return { get, load, scope, upstream };
+    return { get, match, load, scope, upstream };
   }
 
-  it.each(['', '?msm=1'])('allows only fixed public GETs for worker %s', async query => {
-    const { scope, get, load } = install(query);
+  it.each(['', '?msm=1'])('reads public files offline and only fetches local code for worker %s', async query => {
+    const { scope, get, match, load } = install(query);
     expect(load).toHaveBeenCalledWith('chrome-extension://test/ownership/runtime/' + (query ? 'msm-worker.js' : 'prover-worker.js'));
     const url = cdn + 'ownership.pk.part0063';
-    get.mockResolvedValueOnce(new Response(new Uint8Array(8998123)));
+    match.mockResolvedValueOnce(new Response(new Uint8Array(8998123)));
     const data = await scope.fetch(url, { headers: { 'X-Secret': 'ignored' } });
     expect((await data.arrayBuffer()).byteLength).toBe(8998123);
-    expect(get).toHaveBeenCalledWith(url, expect.objectContaining({
+    expect(match).toHaveBeenCalledWith(url, expect.objectContaining({ cacheName: OWNERSHIP_CACHE }));
+    await expect(scope.fetch(url)).rejects.toThrow();
+    await expect(scope.fetch(cdn + 'ownership-destination.ccs')).rejects.toThrow();
+    expect(get).not.toHaveBeenCalled();
+    await scope.fetch('msmworker.wasm', { headers: { 'X-Secret': 'ignored' } });
+    expect(get).toHaveBeenCalledWith('chrome-extension://test/ownership/runtime/msmworker.wasm', expect.objectContaining({
       method: 'GET', credentials: 'omit', redirect: 'error', headers: {}, referrerPolicy: 'no-referrer',
     }));
     await expect(scope.fetch(url + '?data=1')).rejects.toThrow();
@@ -188,14 +211,15 @@ describe('classic worker transport guard', () => {
   });
 
   it('bounds responses before decoding, even with a missing or dishonest content length', async () => {
-    const { scope, get } = install();
+    const { scope, get, match } = install();
     const url = cdn + 'ownership.pk.part0063';
-    get.mockResolvedValueOnce(new Response(new Uint8Array(1), { headers: { 'content-length': '9999999999' } }));
+    match.mockResolvedValueOnce(new Response(new Uint8Array(1), { headers: { 'content-length': '9999999999' } }));
     await expect(scope.fetch(url)).rejects.toThrow();
-    get.mockResolvedValueOnce(new Response(new Uint8Array(8998124), { headers: { 'content-length': '8998123' } }));
+    match.mockResolvedValueOnce(new Response(new Uint8Array(8998124), { headers: { 'content-length': '8998123' } }));
     await expect((await scope.fetch(url)).arrayBuffer()).rejects.toThrow();
-    get.mockResolvedValueOnce(new Response(new Uint8Array(4)));
+    match.mockResolvedValueOnce(new Response(new Uint8Array(4)));
     await expect((await scope.fetch(url)).arrayBuffer()).rejects.toThrow();
+    expect(get).not.toHaveBeenCalled();
   });
 
   it('selects the signed chunk reader without making any arbitrary remote range requests', async () => {

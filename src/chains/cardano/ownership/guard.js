@@ -8,8 +8,9 @@
   const get = self.fetch.bind(self);
   const load = self.importScripts.bind(self);
   const cdn = 'https://proof-assets.reclaim-proof.com/proof-assets/mainnet-8471106-6eff/';
-  // Signed v3 public parameters. Enforce the byte budget before the upstream
-  // reader buffers the response, even if Content-Length is missing or false.
+  // Only the public preparation worker downloads data. Both prover realms
+  // resolve the signed URLs from the extension cache, with no network fallback.
+  const cacheName = 'gero-ownership-mainnet-8471106-6eff-v1';
   const sizes = new Map([[cdn + 'ownership-destination.ccs', 101185815]]);
   for (let i = 0; i < 64; i++) sizes.set(cdn + 'ownership.pk.part' + String(i).padStart(4, '0'), i === 63 ? 8998123 : 16777216);
   const allowed = new Set([
@@ -19,8 +20,7 @@
     ...sizes.keys(),
   ]);
 
-  // Build a fresh GET. Never forward arbitrary headers, bodies, URL parameters
-  // or credentials, including on a redirect.
+  // Never forward arbitrary headers, bodies, URL parameters or credentials.
   self.fetch = async (input, init = {}) => {
     const req = input instanceof Request ? input : undefined;
     const url = resolve(req ? req.url : String(input));
@@ -40,13 +40,14 @@
     } else if (range) {
       throw new Error('Unexpected proof asset range.');
     }
-    const response = await get(url, {
+    const expected = sizes.get(url);
+    if (!expected) return get(url, {
       method: 'GET', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
       cache: 'force-cache', headers: {},
       signal: init.signal ?? req?.signal,
     });
-    const expected = sizes.get(url);
-    if (!expected) return response;
+    const response = await self.caches.match(url, { cacheName });
+    if (!response) throw new Error('Missing public proof data.');
     const length = response.headers.get('content-length');
     if (response.status !== 200 || !response.body || (length !== null && Number(length) !== expected)) {
       await response.body?.cancel();

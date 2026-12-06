@@ -289,6 +289,15 @@
       </v-list-item>
     </v-list>
 
+    <OwnershipProofSettingsRow
+      v-if="active && !walletStore.isLocked && !backupWalletDialog && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
+      :key="[loggedWallet.id, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
+      :wallet-id="loggedWallet.id"
+      :secrets-id="secretsWalletId(loggedWallet)"
+      :prf="(managedBy ?? loggedWallet).encryptionMethod === 'prf'"
+      :wallet-name="walletDisplayName(loggedWallet, geroStore.wallets)"
+    />
+
     <!-- Verification Overlay -->
     <v-overlay
       :model-value="showVerificationOverlay"
@@ -482,8 +491,13 @@ import NotificationDot from '@/shared/components/NotificationDot.vue';
 import { isFeatureNew } from '@/shared/composables/useFeatureNotifications';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { geroStore } from '@/stores/geroStore';
-import { accountGroup, parentWallet, secretsWalletId } from '@/shared/utils/walletAccount';
+import { accountGroup, parentWallet, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 
+import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
+import OwnershipProofSettingsRow from './OwnershipProofSettingsRow.vue';
+
+// The settings window keeps inactive tabs mounted. End the session on exit.
+defineProps<{ active?: boolean }>();
 const { t } = useTranslation();
 const backupWalletDialog = ref<boolean>(false);
 const changePasswordDialog = ref<boolean>(false);

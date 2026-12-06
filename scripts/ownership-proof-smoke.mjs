@@ -52,7 +52,7 @@ try {
     location.hash = '#/';
   }, password);
   await page.waitForURL(origin + '/index.html#/');
-  await page.evaluate(() => chrome.storage.session.set({ openSettingsOnLoad: { tab: 'advanced' } }));
+  await page.evaluate(() => chrome.storage.session.set({ openSettingsOnLoad: { tab: 'security' } }));
   const toggle = page.getByRole('switch', { name: 'Wallet ownership proof' });
   const open = page.getByRole('button', { name: 'Check ownership' });
   await toggle.waitFor();
@@ -60,13 +60,19 @@ try {
   assert.equal(await open.count(), 0);
   await toggle.check({ force: true });
   await open.click();
+  await page.locator('.proof-explore').click();
+  await page.locator('.proof-prepare').waitFor();
+  assert.equal(await page.locator('#ownership-auth').count(), 0);
+  await page.locator('.proof-prepare').click();
+  await page.locator('.proof-prepared, .proof-error').first().waitFor({ timeout: 600_000 });
   const submit = page.getByRole('button', { name: 'Generate proof' });
   const passwordInput = page.locator('.proof-body input[type=password]');
-  await passwordInput.fill('wrong password');
-  await submit.click();
-  await page.getByText(/Authentication failed\. Check your details/).waitFor();
-  assert.equal(await passwordInput.inputValue(), '');
   if (full) {
+    await browser.setOffline(true);
+    await passwordInput.fill('wrong password');
+    await submit.click();
+    await page.getByText(/Authentication failed\. Check your details/).waitFor();
+    assert.equal(await passwordInput.inputValue(), '');
     await passwordInput.fill(password);
     await submit.click();
     const status = page.locator('.proof-hash, .proof-body .proof-error');
@@ -74,11 +80,13 @@ try {
     assert.equal(await status.textContent(), '19e07fbcc7577359d6c51f1e49cf1b0bf4c943b48ba4e4905a8702e4');
     await page.locator('.proof-body').getByRole('button', { name: 'Done' }).click();
   } else {
+    assert.equal(await passwordInput.count(), 0);
+    assert.equal(await submit.count(), 0);
     await page.locator('.proof-body').getByRole('button', { name: 'Cancel' }).click();
   }
   await toggle.uncheck({ force: true });
   await open.waitFor({ state: 'detached' });
-  console.log('Ownership proof settings, authentication and opt-out passed' + (full ? ' with a verified proof.' : '.'));
+  console.log('Ownership proof setup and opt-out passed' + (full ? ' with a verified proof.' : '.'));
 } finally {
   await browser.close();
 }

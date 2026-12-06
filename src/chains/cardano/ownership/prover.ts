@@ -1,6 +1,8 @@
 import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import type { OwnershipStage } from './protocol';
+import { hasOwnershipAssets, OWNERSHIP_ASSET_BASE as CDN } from './assetInventory';
+import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, MANIFEST_PUBLIC_KEY, runtime } from './runtimeIntegrity';
 
 export type { OwnershipStage } from './protocol';
 
@@ -28,16 +30,6 @@ export interface OwnershipProofResult {
 const CIRCUIT = 'root-ownership-destination-v3/bls12-381/groth16';
 const VK = 'blake2b256:6eff516979c0563834254a14640ca9206d28bc53118f599d9bbbd5695ea040a2';
 const DEPLOYMENT = 'mainnet:963e7ccb6af75e957ed1a56b8b5fd4927b0177ace9ddfd045175fa83:963360f6e4cf71046d40be50b1b923fc7f22c991';
-const CDN = 'https://proof-assets.reclaim-proof.com/proof-assets/mainnet-8471106-6eff/';
-const RUNTIME_SHA256 = {
-  'prover-worker.js': 'c0dc56625cd93191afa3aa18f5205be061d88da1a5100b0f11364e37ff133027',
-  'msm-worker.js': '743e73bfd3a2fa48301c5cd63a7e9e1c3258143041aad00a4d70e1787b78cee0',
-  'wasm_exec.js': '0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14',
-  'proof-destination.wasm': '19179eb5b9a0c69350dc7453a93632dd6ffc3fe1dd74eb6b9ffc109acb56e7b7',
-  'msmworker.wasm': '5500d98529f9a57ba3e5bc8e47c6d4adf1d5dfff2505ea24f8786a7664daf512',
-};
-const runtime = (file: string) => new URL('/ownership/runtime/' + file, self.location.href).href;
-const asset = (file: string) => new URL('/ownership/assets/' + file, self.location.href).href;
 
 function configuration() {
   const threads = navigator.hardwareConcurrency || 4;
@@ -46,9 +38,9 @@ function configuration() {
   return {
     artifacts: {
       manifest_url: asset('manifest.json'), manifest_sig_url: asset('manifest.sig'),
-      manifest_public_key_hex: 'c117a7b62be8efc03f5c1d8c1f691118a80f89d42d3eb77ac28b73a8510a7f05',
+      manifest_public_key_hex: MANIFEST_PUBLIC_KEY,
       chunk_manifest_url: asset('chunk-manifest.json'), chunk_manifest_sig_url: asset('chunk-manifest.sig'),
-      chunk_manifest_public_key_hex: '539513f3006ca5d33b2fbc9e6f1014c49cc8fbca4ad0926534229ae8a583274c',
+      chunk_manifest_public_key_hex: CHUNK_MANIFEST_PUBLIC_KEY,
       deployment_manifest_url: asset('reclaim-deployment.json'),
       vk_url: asset('ownership.vk'), pk_index_url: asset('ownership.pk.idx.json'),
       pk_url: CDN + 'ownership.pk', ccs_url: CDN + 'ownership-destination.ccs',
@@ -60,19 +52,11 @@ function configuration() {
       worker_count: workers, shard_count: workers, range_fetch_concurrency: 2, chunk_prefetch_window: 2,
       // In an extension SharedArrayBuffer can exist without cross-origin isolation. Go
       // selects its CPU engine in that case, which cannot dispatch W1 asynchronously.
-      chunk_readahead: 2, pinned_decode: true, opt_w1: self.crossOriginIsolated === true, opt_w2: true, opt_w3: true,
+      // The entire signed release is already local. HTTP cache warm-up would reread it for no benefit.
+      chunk_readahead: 0, pinned_decode: true, opt_w1: self.crossOriginIsolated === true, opt_w2: true, opt_w3: true,
       opt_w5: true, opt_w6: true, opt_w7: true, opt_w8: true,
     },
   };
-}
-
-async function checkRuntime(signal: AbortSignal) {
-  await Promise.all(Object.entries(RUNTIME_SHA256).map(async ([name, pin]) => {
-    const response = await fetch(runtime(name), { signal, credentials: 'omit', redirect: 'error' });
-    if (!response.ok) throw new Error();
-    const hash = await crypto.subtle.digest('SHA-256', await response.arrayBuffer());
-    if (bytesToHex(new Uint8Array(hash)) !== pin) throw new Error();
-  }));
 }
 
 type RecordValue = Record<string, unknown>;
@@ -162,6 +146,7 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
     key = new Uint8Array(masterXPrv);
     masterXPrv.fill(0);
     onProgress?.('init', 0);
+    if (!await hasOwnershipAssets()) throw new Error();
     await checkRuntime(controller.signal);
     clearTimeout(deadline);
     if (controller.signal.aborted) throw new Error();
