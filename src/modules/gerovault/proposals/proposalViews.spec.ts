@@ -778,6 +778,23 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(true);
   });
 
+  it('posts a Keystone owner’s signature to the room too, not as an imported file (GV-108)', async () => {
+    const adam = await proposeFromSpend('January rent');
+    adam.wrapper.unmount();
+    const dana = await proposalOf(1, adam.proposalId);
+    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Keystone', xfp: 'a1b2c3d4' } as never;
+    signer.ledger = true;
+    await settle();
+    const before = signer.requests.length;
+    await click('[data-test="sign-keystone-button"]');
+    expect(signer.requests.slice(before)).toEqual([{ password: undefined, privateKeyBytes: undefined }]);
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
+    expect(devices[1].signs).toBe(0);
+    // A sign frame, as for any owner: the co-owner's device counts it.
+    expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign', 'sign']);
+    dana.wrapper.unmount();
+  });
+
   it('asks a PassKey wallet for its spending password as well once the background says it has one', async () => {
     const adam = await proposeFromSpend('');
     adam.wrapper.unmount();

@@ -54,13 +54,16 @@ export function ownAccountKeyErrorCode(value: unknown): OwnAccountKeyErrorCode {
  * keys belong to the recovery phrase, not to one CIP-1852 account: two account records of one
  * phrase would hold the same vault keys and allocate indexes on their own. Only account #0's record
  * holds vaults. A hardware wallet holds them only when its type is in the reviewed list
- * (`vaultHardware.ts`): a Ledger keeps its vault keys on the device (GV-105: `ledger/`).
+ * (`vaultHardware.ts`): a Ledger keeps its vault keys on the device (GV-105: `ledger/`), and so
+ * does a Keystone (GV-108: `keystone/`) once listed.
  */
 export function canHoldVaultKeys(wallet: Pick<Wallet, 'chain' | 'type' | 'encryptionMethod' | 'accountIndex' | 'parentWalletId'>): boolean {
   if (wallet.chain !== Blockchain.CARDANO || wallet.type === WalletType.Watch) return false;
-  if (isHardwareWallet(wallet) && (wallet.type !== WalletType.Ledger || !isVaultKeyHardware(wallet.type))) return false;
+  // A device whose vault keys are wired here (Ledger, Keystone), and only once listed.
+  const onDevice = (wallet.type === WalletType.Ledger || wallet.type === WalletType.Keystone) && isVaultKeyHardware(wallet.type);
+  if (isHardwareWallet(wallet) && !onDevice) return false;
   if (wallet.type === WalletType.Google && wallet.encryptionMethod !== 'mpc') return false;
-  if (wallet.type !== WalletType.Normal && wallet.type !== WalletType.Google && wallet.type !== WalletType.Ledger) return false;
+  if (wallet.type !== WalletType.Normal && wallet.type !== WalletType.Google && !onDevice) return false;
   try {
     return resolveAccountIndex(wallet) === 0 && wallet.parentWalletId == null;
   } catch {
@@ -142,8 +145,8 @@ export async function deriveMultisigAccountKeyFlow(
   const record = typeof input?.walletId === 'number' ? wallets[input.walletId] : undefined;
   if (!record) throw new OwnAccountKeyError('not-found');
   if (!canHoldVaultKeys(record)) throw new OwnAccountKeyError('not-supported');
-  // A Ledger's account key comes from the device, in its page (`ledger/ledgerVaultDevice.ts`).
-  if (record.type === WalletType.Ledger) throw new OwnAccountKeyError('not-supported');
+  // A device's account key comes from the device, in its page (`ledger/ledgerVaultDevice.ts`, `keystone/keystoneVaultDevice.ts`).
+  if (record.type === WalletType.Ledger || record.type === WalletType.Keystone) throw new OwnAccountKeyError('not-supported');
   const wallet = secretsWallet(record, wallets);
 
   let rootKeyBytes: Uint8Array;

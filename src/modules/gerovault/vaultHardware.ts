@@ -24,6 +24,10 @@
 export const VAULT_KEY_HARDWARE_WALLET_TYPES: readonly string[] = [
   // Vault keys, invitations and signing on the device (GV-105, GV-106). Device run: #1897.
   'Ledger',
+  // Vault keys, invitations and full-display signing through QR codes (GV-108), built from the
+  // firmware source. Device run: #1904; until it passes, `isVaultsKeystoneEnabled` stays off, so
+  // no Keystone takes a new vault key.
+  'Keystone',
 ];
 
 const HARDWARE_WALLET_TYPES: readonly string[] = ['Ledger', 'Trezor', 'Keystone'];

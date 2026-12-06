@@ -40,49 +40,79 @@ export interface PagePort {
   readonly onDisconnect: { addListener(listener: () => void): void };
 }
 
+/** One attestation the worker asks for. */
+export type AttestRequest = Extract<LedgerAttesterRequest, { type: 'attest' }>;
+
 export interface LedgerAttesterDeps {
   connect(): PagePort;
-  sign(index: number, digest: string): Promise<LedgerSignedDigest>;
+  /**
+   * Has the device sign `request.digest` with the vault payment key at `request.index`, showing the
+   * owner what it shows meanwhile, and answers in the device's own form (`ledgerVaultRules.ts`).
+   * Throws; the page relays the failure's code.
+   */
+  sign(request: AttestRequest): Promise<LedgerAttesterSigned>;
+  /** A failure's code for the worker. */
+  failure?(error: unknown): Extract<LedgerAttesterReply, { ok: false }>['code'];
+}
+
+type LedgerAttesterSigned = Extract<LedgerAttesterReply, { ok: true }>['signed'];
+
+/** The Ledger's attestation: the sheet shows the path and the digest while the device waits. */
+export async function signOnLedger(
+  request: AttestRequest,
+  sign: (index: number, digest: string) => Promise<LedgerSignedDigest> = (index, digest) => withLedgerVaultDevice(device => signVaultDigest(device, index, digest)),
+): Promise<LedgerSignedDigest> {
+  ledgerPrompt.current = {
+    step: 'attest',
+    kind: request.kind,
+    path: formatVaultKeyPath(ROLE.PAYMENT, request.index),
+    digest: request.digest,
+  };
+  try {
+    return await sign(request.index, request.digest);
+  } finally {
+    ledgerPrompt.current = null;
+  }
 }
 
 const defaultDeps: LedgerAttesterDeps = {
   connect: () => chrome.runtime.connect({ name: LEDGER_ATTEST_PORT }) as unknown as PagePort,
-  sign: (index, digest) => withLedgerVaultDevice(device => signVaultDigest(device, index, digest)),
+  sign: request => signOnLedger(request),
 };
 
-function isAttestRequest(value: unknown): value is Extract<LedgerAttesterRequest, { type: 'attest' }> {
+const NETWORKS: readonly string[] = ['mainnet', 'preprod', 'preview'];
+
+function isAttestRequest(value: unknown): value is AttestRequest {
   const v = value as Record<string, unknown> | null;
   return !!v && v['type'] === 'attest' && typeof v['reqId'] === 'number'
     && typeof v['index'] === 'number' && Number.isInteger(v['index']) && (v['index'] as number) >= 0
     && typeof v['digest'] === 'string' && /^[0-9a-f]{64}$/.test(v['digest'] as string)
+    && typeof v['network'] === 'string' && NETWORKS.includes(v['network'] as string)
     && typeof v['kind'] === 'string' && Object.prototype.hasOwnProperty.call(LEDGER_ATTEST_KIND_KEYS, v['kind'] as string);
 }
 
-/** One page's attester: a port opened on first use and kept while the page lives. */
+/**
+ * One page's attester: a port opened on first use and kept while the page lives. The Ledger's by
+ * default; a Keystone page makes its own with its device step (`keystone/keystoneAttester.ts`).
+ */
 export function createLedgerAttester(deps: LedgerAttesterDeps = defaultDeps) {
   let connection: { port: PagePort; id: Promise<string> } | null = null;
   let queue: Promise<void> = Promise.resolve();
 
-  async function answer(port: PagePort, request: Extract<LedgerAttesterRequest, { type: 'attest' }>): Promise<void> {
+  async function answer(port: PagePort, request: AttestRequest): Promise<void> {
     const reply = (message: LedgerAttesterReply) => {
       try { port.postMessage(message); } catch { /* the worker went away */ }
     };
     let busy: ReturnType<typeof setInterval> | undefined;
     try {
-      ledgerPrompt.current = {
-        step: 'attest',
-        kind: request.kind,
-        path: formatVaultKeyPath(ROLE.PAYMENT, request.index),
-        digest: request.digest,
-      };
+      // The device step (`signOnLedger`, the Keystone's own) shows the owner what it signs.
       busy = setInterval(() => reply({ type: 'busy', reqId: request.reqId }), BUSY_MS);
-      const signed = await deps.sign(request.index, request.digest);
+      const signed = await deps.sign(request);
       reply({ type: 'result', reqId: request.reqId, ok: true, signed });
     } catch (error) {
-      reply({ type: 'result', reqId: request.reqId, ok: false, code: ledgerVaultFailure(error).code });
+      reply({ type: 'result', reqId: request.reqId, ok: false, code: deps.failure ? deps.failure(error) : ledgerVaultFailure(error).code });
     } finally {
       clearInterval(busy);
-      ledgerPrompt.current = null;
     }
   }
 

@@ -59,6 +59,10 @@ export enum MessageTypes {
   GEROVAULT_LEDGER_SIGN_PREPARE = 'GEROVAULT_LEDGER_SIGN_PREPARE',
   GEROVAULT_LEDGER_SIGN_BEGIN = 'GEROVAULT_LEDGER_SIGN_BEGIN',
   GEROVAULT_LEDGER_SIGN_FINISH = 'GEROVAULT_LEDGER_SIGN_FINISH',
+  // GV-108: the same three steps for a vault owner's Keystone (ledgerSignFlow.ts, walletType Keystone)
+  GEROVAULT_KEYSTONE_SIGN_PREPARE = 'GEROVAULT_KEYSTONE_SIGN_PREPARE',
+  GEROVAULT_KEYSTONE_SIGN_BEGIN = 'GEROVAULT_KEYSTONE_SIGN_BEGIN',
+  GEROVAULT_KEYSTONE_SIGN_FINISH = 'GEROVAULT_KEYSTONE_SIGN_FINISH',
   /** GeroVault: this wallet's DRep key announcement for a vault (GV-93), signed in the background. */
   GEROVAULT_ANNOUNCE_DREP_KEY = 'GEROVAULT_ANNOUNCE_DREP_KEY',
   // Live support chat: one-time-per-wallet identity handshake. BG asks Nexus for a
