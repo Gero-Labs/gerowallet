@@ -14,6 +14,7 @@
  * not: anyone can send a vault a token, and that must never break the year's read. Nexus's own text (the `note` of an
  * exclusion) is never kept: the screen says it in the wallet's own words.
  */
+import { sameDecimal, scaleQuantity } from './taxDecimal';
 
 export type TaxDirection = 'in' | 'out';
 
@@ -149,14 +150,23 @@ function readLeg(raw: unknown): TaxLeg {
   if (direction !== 'in' && direction !== 'out') throw new TaxPageError('leg.direction');
   const ticker = nullable(raw['ticker'], v => (typeof v === 'string' && TICKER.test(v) ? v : null));
   // A token's own metadata: kept when it reads, else unknown (the quantity is then shown raw).
-  const decimals = nullable(raw['decimals'], v => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_DECIMALS ? v : null));
+  const stated = raw['decimals'] ?? null;
+  const decimals = nullable(stated, v => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_DECIMALS ? v : null));
+  const quantityRaw = stringOf(raw['quantityRaw'], INTEGER, 'leg.quantityRaw');
+  const quantity = stringOf(raw['quantity'], DECIMAL, 'leg.quantity');
+  // Nexus writes both: the quantity is the raw amount scaled by the decimals it sent, or the raw
+  // amount when it sent none. A leg whose two disagree fails (the screen shows one, the files the
+  // other). Decimals dropped above as unreadable leave nothing to check against.
+  if ((stated === null || decimals !== null) && !sameDecimal(quantity, scaleQuantity(BigInt(quantityRaw), decimals))) {
+    throw new TaxPageError('leg.quantity');
+  }
   return {
     direction,
     unit: stringOf(raw['unit'], UNIT, 'leg.unit'),
     ticker,
     decimals,
-    quantityRaw: stringOf(raw['quantityRaw'], INTEGER, 'leg.quantityRaw'),
-    quantity: stringOf(raw['quantity'], DECIMAL, 'leg.quantity'),
+    quantityRaw,
+    quantity,
     valueAda: nullable(raw['valueAda'], v => stringOf(v, DECIMAL, 'leg.valueAda')),
     valueFiat: nullable(raw['valueFiat'], v => stringOf(v, DECIMAL, 'leg.valueFiat')),
     priceQuality: nullable(raw['priceQuality'], v => stringOf(v, ENUM, 'leg.priceQuality')),

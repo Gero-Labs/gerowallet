@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
-import { endsEarly, formatAmount, formatFiat, formatQuantity, shortHash } from '@/modules/tax/taxDisplay';
+import { adaLovelace, endsEarly, formatAmount, formatFiat, formatQuantity, shortHash } from '@/modules/tax/taxDisplay';
 import { otherTaxVaults, vaultStakeAddress } from './taxVaults';
 import HistoryViewSwitch from '@/modules/tax/HistoryViewSwitch.vue';
 
@@ -17,6 +17,27 @@ describe('taxDisplay', () => {
     expect(formatFiat('-25.6', 'GBP')).toMatch(/^−/);
     expect(formatFiat('0', 'GBP', true)).not.toMatch(/^[+−]/);
     expect(digits(formatFiat('12', 'NOPE'))).toBe('1200');
+  });
+
+  it('rounds values half to even, as the CSV does, to the currency’s own decimals', () => {
+    expect(digits(formatFiat('0.125', 'GBP'))).toBe('012');
+    expect(digits(formatFiat('0.135', 'GBP'))).toBe('014');
+    expect(digits(formatFiat('2752.425', 'GBP'))).toBe('275242');
+    expect(formatFiat('-0.125', 'GBP')).toMatch(/^−/);
+    expect(digits(formatFiat('-0.125', 'GBP'))).toBe('−012');
+    // Rounded to nothing: no sign.
+    expect(formatFiat('-0.004', 'GBP', true)).not.toMatch(/^[+−]/);
+    expect(digits(formatFiat('12.5', 'JPY'))).toBe('12');
+    expect(digits(formatFiat('13.5', 'JPY'))).toBe('14');
+  });
+
+  it('turns an ADA value into lovelace, half to even past 6 places', () => {
+    expect(adaLovelace('6.410221')).toBe(6_410_221n);
+    expect(adaLovelace('2')).toBe(2_000_000n);
+    expect(adaLovelace('0.0000005')).toBe(0n);
+    expect(adaLovelace('0.0000015')).toBe(2n);
+    expect(adaLovelace('1.2345678')).toBe(1_234_568n);
+    expect(adaLovelace('-1.5')).toBe(-1_500_000n);
   });
 
   it('writes quantities exactly from their raw amounts', () => {

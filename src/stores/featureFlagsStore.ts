@@ -145,9 +145,10 @@ export interface FeatureFlags {
   // and never stops spending from one, signing, closing out, migrating or a backup claim. Preprod
   // does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
   isVaultsMainnetEnabled: boolean;
-  // History › Tax for a Cardano account (Nexus's tax data, read through gero-backend after a
-  // stake-key proof). Default OFF, ships dark. Gates the UI ONLY: the Ledger / Tax switch in the
-  // account's History and `?view=tax`. The vault's Tax view keeps its own gating.
+  // History › Tax for a Cardano account and a vault (Nexus's tax data, read through gero-backend; an
+  // account after a stake-key proof). Default OFF, ships dark. Gates the UI ONLY: the Ledger / Tax
+  // switch and `?view=tax` in the account's History and in an accepted vault's History (which the
+  // vault screens' own gates hold too).
   isTaxViewEnabled: boolean;
   // Gero Card "Complete your cardholder details" step. Default ON and a remote KILL-SWITCH:
   // false skips Zione's cardholder-details endpoints, and an order refused for missing

@@ -39,6 +39,18 @@ describe('readTaxPage', () => {
     expect(p.events[0].legs[1].priceQuality).toBe('ORACLE_PRICE');
   });
 
+  it('fails a leg whose quantity is not its raw amount scaled by the decimals Nexus sent', () => {
+    const leg = (over: Partial<ReturnType<typeof adaLeg>>) => read(page([event(1, 'RECEIVE', [{ ...adaLeg('in', 2_000_000, '1.00'), ...over }])]));
+    expect(leg({ quantity: '2' }).events[0].legs[0].quantity).toBe('2');
+    expect(() => leg({ quantity: '2.000001' })).toThrow(TaxPageError);
+    expect(() => leg({ quantity: '2000000' })).toThrow(TaxPageError);
+    // No decimals sent: the quantity is the raw amount.
+    expect(() => leg({ decimals: null, quantity: '2' })).toThrow(TaxPageError);
+    expect(leg({ decimals: null, quantity: '2000000' }).events[0].legs[0].decimals).toBeNull();
+    // Decimals dropped as unreadable: nothing to check the quantity against.
+    expect(leg({ decimals: 300, quantity: '2' }).events[0].legs[0].decimals).toBeNull();
+  });
+
   it('reads an empty cursor as the last page', () => {
     expect(read(page([], '')).nextCursor).toBeNull();
   });
@@ -170,6 +182,18 @@ describe('taxClient', () => {
   it('answers failed when nothing came back', async () => {
     const transport = vi.fn(async () => { throw new Error('offline'); });
     expect(await fetchTaxPage({ stakeAddresses: [VAULT_STAKE], window: {} }, null, transport)).toEqual({ kind: 'failed', status: null });
+  });
+
+  it('sends no read of nobody', async () => {
+    const transport = vi.fn(async () => ({ status: 200, headers: {}, data: page([]) }));
+    expect(await fetchTaxPage({ stakeAddresses: [], window: {} }, null, transport)).toEqual({ kind: 'failed', status: null });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('fails a page with an event for a wallet the read did not name', async () => {
+    const answer = (wallet: string) => vi.fn(async () => ({ status: 200, headers: {}, data: page([event(1, 'RECEIVE', [adaLeg('in', 1_000_000, '0.5')], { wallet })]) }));
+    expect((await fetchTaxPage({ stakeAddresses: [VAULT_STAKE, OTHER_STAKE], window: {} }, null, answer(OTHER_STAKE))).kind).toBe('page');
+    expect(await fetchTaxPage({ stakeAddresses: [VAULT_STAKE], window: {} }, null, answer(OTHER_STAKE))).toEqual({ kind: 'failed', status: 200 });
   });
 });
 
@@ -466,7 +490,7 @@ describe('a page as Nexus serialises it', () => {
     const odd = readTaxPage(page([event(1, 'REWARD', [adaLeg('in', 1, '0.01')], {
       reward: { earnedEpoch: 1, spendableEpoch: 3, rewardType: 'mïr reward', poolId: 'pool:bad' },
       role: null,
-    }), event(2, 'TRADE', [{ ...hoskyLeg(), decimals: 300 }, { ...hoskyLeg(), decimals: 31 }], {
+    }), event(2, 'TRADE', [{ ...hoskyLeg(), decimals: 300 }, { ...hoskyLeg(), decimals: 31, quantity: scaleQuantity(120_000n, 31) }], {
       trade: { tradeKind: 'MAYBE SWAP', venues: [42, 'Ok'], tradePriceAda: 'n/a' },
     })]));
     expect(odd.events[0].reward).toMatchObject({ rewardType: 'unknown', poolId: null });

@@ -11,7 +11,7 @@ import type { TaxTransport, TaxTransportRequest, TaxTransportResponse } from '@/
 import { clearTaxCache } from '@/modules/tax/useTax';
 import VaultTaxPanel from './VaultTaxPanel.vue';
 import { vaultStakeAddress } from './taxVaults';
-import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, page, usdmLeg } from '@/modules/tax/__fixtures__/taxFixtures';
+import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, ownedBy, page, usdmLeg } from '@/modules/tax/__fixtures__/taxFixtures';
 import nexusPage from '@/modules/tax/__fixtures__/nexusTaxPage.json';
 
 enableAutoUnmount(afterEach);
@@ -49,7 +49,9 @@ function transportOf(answers: TaxTransportResponse[]) {
   });
   return { transport, requests };
 }
-const ok = (data: unknown): TaxTransportResponse => ({ status: 200, headers: {}, data });
+// The vault this panel reads: the fixtures' own events are answered as its.
+const OWN = vaultStakeAddress({ network: 'mainnet', stakeScriptHash: STAKE_HASH } as Parameters<typeof vaultStakeAddress>[0])!;
+const ok = (data: unknown): TaxTransportResponse => ({ status: 200, headers: {}, data: ownedBy(data, OWN) });
 
 function mountPanel(options: { network?: string; answers?: TaxTransportResponse[]; others?: { vaultId: string; name: string; stakeAddress: string }[]; transport?: TaxTransport; debounceMs?: number; now?: () => number } = {}) {
   const made = transportOf(options.answers ?? fullYear.map(ok));
@@ -95,7 +97,8 @@ describe('VaultTaxPanel', () => {
     expect(wrapper.get('[data-test="tax-tile-events"]').text()).toContain('7');
     expect(wrapper.get('[data-test="tax-tile-received"]').text()).toContain('13,375.00');
     expect(wrapper.get('[data-test="tax-tile-received"]').text()).toContain('Priced: 1 of 2');
-    expect(wrapper.get('[data-test="tax-tile-sent"]').text()).toContain('2,752.43');
+    // 1712.10 + 668.84 + 371.485 = 2752.425, half to even as the file rounds.
+    expect(wrapper.get('[data-test="tax-tile-sent"]').text()).toContain('2,752.42');
     expect(wrapper.get('[data-test="tax-tile-rewards"]').text()).toContain('+22.00 ADA');
     expect(wrapper.get('[data-test="tax-cov-noPrice"]').text()).toContain('HOSKY');
     expect(wrapper.get('[data-test="tax-cov-stale"]').text()).toContain('USDM');
@@ -144,6 +147,26 @@ describe('VaultTaxPanel', () => {
     await flushPromises();
     expect(requests).toHaveLength(2);
     expect(wrapper.find('[data-test="tax-empty"]').exists()).toBe(true);
+  });
+
+  it('explains every wait with text that exists, the chain one in the vault’s own words', async () => {
+    const [{ default: us }, { default: de }, { default: es }] = await Promise.all([import('@/plugins/i18n/us'), import('@/plugins/i18n/de'), import('@/plugins/i18n/es')]);
+    const waits: [string, TaxTransportResponse][] = [
+      ['pending', { status: 202, headers: { 'retry-after': '30' }, data: { status: 'PENDING' } }],
+      ['busy', { status: 429, headers: { 'retry-after': '30' }, data: { errorCode: 'TAX_READ_BUSY' } }],
+      ['timeout', { status: 429, headers: { 'retry-after': '60' }, data: { errorCode: 'TAX_READ_TIMEOUT' } }],
+      ['chainNotReady', { status: 503, headers: { 'retry-after': '60' }, data: { errorCode: 'TAX_CHAIN_NOT_READY' } }],
+    ];
+    for (const [reason, answer] of waits) {
+      clearTaxCache();
+      const { wrapper } = mountPanel({ answers: [answer, ok(page([]))] });
+      await flushPromises();
+      const card = wrapper.get(`[data-test="tax-waiting-${reason}"]`);
+      const key = card.get('[data-test="tax-waiting-body"]').text();
+      if (reason === 'chainNotReady') expect(key).toBe('tax.vault.state.chainNotReady.body');
+      for (const locale of [us, de, es] as Record<string, string>[]) expect(locale[key], `${reason}: ${key}`).toBeTruthy();
+      wrapper.unmount();
+    }
   });
 
   it('says so when the service is unavailable, with no retry, and keeps a failed read to try again', async () => {

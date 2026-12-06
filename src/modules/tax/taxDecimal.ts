@@ -45,6 +45,11 @@ export function subtractDecimals(a: string, b: string): string {
   return format({ units: rescale(pa, scale) - rescale(pb, scale), scale });
 }
 
+/** True when two decimal strings are the same number ("2.000000" and "2"). */
+export function sameDecimal(a: string, b: string): boolean {
+  return subtractDecimals(a, b) === '0';
+}
+
 /** Rounded to `places` decimals, half to even, always with that many decimals ("12.50"). */
 export function roundHalfEven(text: string, places = 2): string {
   const p = parse(text);

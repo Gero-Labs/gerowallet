@@ -189,6 +189,8 @@ export async function fetchTaxPage(
   transport: TaxTransport = axiosTaxTransport,
   signal?: AbortSignal,
 ): Promise<TaxFetchOutcome> {
+  // A read of nobody is never sent: it would only take the page's one slot and fail.
+  if (query.stakeAddresses.length === 0) return { kind: 'failed', status: null };
   if (!(await takeSlot(signal))) return { kind: 'failed', status: null };
   let response: TaxTransportResponse;
   try {
@@ -198,5 +200,10 @@ export async function fetchTaxPage(
   } finally {
     giveSlot();
   }
-  return taxOutcome(response);
+  const outcome = taxOutcome(response);
+  // Every event is one of the wallets asked about: a page that says otherwise is not this read's.
+  if (outcome.kind === 'page' && outcome.page.events.some(e => !query.stakeAddresses.includes(e.wallet))) {
+    return { kind: 'failed', status: response.status };
+  }
+  return outcome;
 }

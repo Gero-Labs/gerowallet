@@ -11,16 +11,19 @@
  *   "Read again" (`reload`) always asks.
  *
  * An account's key stake address is read only with a grant (`taxGrants.ts`). Without one the read
- * does not start (`needsProof`); a grant the backend no longer holds stops it there, keeping the
- * cursor. Once every named address holds a grant the read goes on by itself.
+ * does not start (`needsProof`), and nothing kept is shown either; a grant the backend no longer
+ * holds stops it there, keeping the cursor. Once every named address holds a grant the read goes on
+ * by itself. Grants and kept reads are dropped when the wallet locks or another logs in
+ * (`taxSession.ts`).
  */
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import { fetchTaxPage, type TaxFetchOutcome, type TaxTransport } from './taxClient';
 import { endsEarly } from './taxDisplay';
 import type { TaxPage } from './taxPage';
-import { forgetGrants, grantsFor, needsGrant, readable } from './taxGrants';
+import { clearTaxGrants, forgetGrants, grantsFor, needsGrant, readable } from './taxGrants';
 import { readTaxWindow, type TaxResume, type TaxStopReason, type TaxWaitInfo } from './taxReader';
 import { taxWindowParams } from './taxPresets';
+import { watchTaxSession } from './taxSession';
 
 export type TaxState =
   | { readonly kind: 'mainnetOnly' }
@@ -56,12 +59,19 @@ export function clearTaxCache(): void {
   done.clear();
 }
 
+/** Forgets every grant and every finished read this page holds (`taxSession.ts` calls it). */
+export function resetTaxSession(): void {
+  clearTaxGrants();
+  clearTaxCache();
+}
+
 function fresh(entry: { pages: readonly TaxPage[]; at: number }, now: number): boolean {
   const running = entry.pages.length > 0 && endsEarly(entry.pages[0].window);
   return now - entry.at < (running ? RUNNING_TTL_MS : FINISHED_TTL_MS);
 }
 
 export function useTax(options: TaxOptions) {
+  watchTaxSession(resetTaxSession);
   const now = options.now ?? Date.now;
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
   const state = shallowRef<TaxState>({ kind: 'reading', pages: 0, events: 0 });
@@ -97,10 +107,10 @@ export function useTax(options: TaxOptions) {
       state.value = { kind: 'mainnetOnly' };
       return;
     }
-    const k = key.value;
-    const kept = done.get(k);
-    if (mode === 'cached' && kept && fresh(kept, now())) {
-      state.value = { kind: 'done', pages: kept.pages, readAt: kept.at };
+    // No address yet (the wallet's keys still loading): nothing is asked; the address arriving reads.
+    if (options.stakeAddresses.value.length === 0) {
+      busy.value = false;
+      state.value = { kind: 'reading', pages: 0, events: 0 };
       return;
     }
     if (mode !== 'resume') resume = undefined;
@@ -108,10 +118,17 @@ export function useTax(options: TaxOptions) {
       stakeAddresses: [...options.stakeAddresses.value],
       window: taxWindowParams(options.country.value, options.year.value, options.currency.value),
     };
+    // Before anything kept is shown: a read of an account is shown only to a page that holds its grant.
     const missing = grantsFor(query.stakeAddresses).missing;
     if (missing.length > 0) {
       busy.value = false;
       state.value = { kind: 'needsProof', stakeAddresses: missing, pages: resume?.pages.length ?? 0 };
+      return;
+    }
+    const k = key.value;
+    const kept = done.get(k);
+    if (mode === 'cached' && kept && fresh(kept, now())) {
+      state.value = { kind: 'done', pages: kept.pages, readAt: kept.at };
       return;
     }
     const controller = new AbortController();

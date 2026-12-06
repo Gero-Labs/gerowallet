@@ -67,6 +67,16 @@ export function event(n: number, type: string, legs: RawLeg[], extra: Record<str
   };
 }
 
+/**
+ * The page with its own vault's events (`VAULT_STAKE`) given to `wallet`: a read only takes events of
+ * the wallets it asked for, so a panel that reads a real address is answered as that address.
+ */
+export function ownedBy(data: unknown, wallet: string): unknown {
+  if (typeof data !== 'object' || data === null || !Array.isArray((data as { events?: unknown }).events)) return data;
+  const events = (data as { events: Record<string, unknown>[] }).events.map(e => (e['wallet'] === VAULT_STAKE ? { ...e, wallet } : e));
+  return { ...(data as Record<string, unknown>), events };
+}
+
 export function page(events: Record<string, unknown>[], nextCursor: string | null = null, window = { from: '2025-04-06T00:00:00Z', toExclusive: '2026-04-06T00:00:00Z', timezone: 'Europe/London' }): Record<string, unknown> {
   return {
     events,

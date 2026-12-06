@@ -5,7 +5,7 @@
  */
 import { Cardano } from '@cardano-sdk/core';
 import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
-import { scaleQuantity } from './taxDecimal';
+import { roundHalfEven, scaleQuantity } from './taxDecimal';
 import type { TaxAmount } from './taxSummary';
 import type { TaxWindow } from './taxPage';
 
@@ -19,13 +19,23 @@ function currencyFormat(currency: string): Intl.NumberFormat {
   }
 }
 
-/** A value in the read's currency; a negative one has −, and `signed` puts + on a positive one. */
+/**
+ * A value in the read's currency; a negative one has −, and `signed` puts + on a positive one.
+ * Rounded half to even, exactly, to the currency's decimals, as the CSV's two-decimal cell is, so
+ * the screen and the file agree (0.125 is 0.12 in both); the browser only groups the result.
+ */
 export function formatFiat(value: string, currency: string, signed = false): string {
-  const n = Number(value);
-  const text = currencyFormat(currency).format(Math.abs(n));
+  const format = currencyFormat(currency);
+  const n = Number(roundHalfEven(value, format.resolvedOptions().maximumFractionDigits ?? 2));
+  const text = format.format(Math.abs(n));
   if (n === 0) return text;
   if (n < 0) return `${MINUS}${text}`;
   return signed ? `+${text}` : text;
+}
+
+/** An exact ADA decimal string as lovelace, for `formatQuantity`: rounded half to even past 6 places. */
+export function adaLovelace(value: string): bigint {
+  return BigInt(roundHalfEven(value, 6).replace('.', ''));
 }
 
 function decimalSeparator(): string {

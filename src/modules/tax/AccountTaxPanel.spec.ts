@@ -32,9 +32,9 @@ import AccountTaxPanel from './AccountTaxPanel.vue';
 import { walletStore } from '@/stores/walletStore';
 import { geroStore } from '@/stores/geroStore';
 import type { TaxTransport, TaxTransportRequest, TaxTransportResponse } from './taxClient';
-import { clearTaxGrants, rememberGrant } from './taxGrants';
+import { clearTaxGrants, heldGrant, rememberGrant } from './taxGrants';
 import { clearTaxCache } from './useTax';
-import { accountStake, adaLeg, event, page } from './__fixtures__/taxFixtures';
+import { accountStake, adaLeg, event, ownedBy, page } from './__fixtures__/taxFixtures';
 
 enableAutoUnmount(afterEach);
 const ME = accountStake('11');
@@ -49,7 +49,8 @@ function transportOf(answers: TaxTransportResponse[]) {
     requests.push(request);
     const next = answers.shift();
     if (!next) throw new Error('no answer');
-    return next;
+    // The fixtures' own events are answered as this account's.
+    return { ...next, data: ownedBy(next.data, ME) };
   });
   return { transport, requests };
 }
@@ -76,6 +77,9 @@ function mountPanel(wallet: Record<string, unknown> = {}, answers: TaxTransportR
 }
 
 beforeEach(() => {
+  // The page's tax session follows the logged wallet: start each test on the one `mountPanel` logs in.
+  if ((walletStore.loggedWallet as { id?: number } | null)?.id !== 1) walletStore.loggedWallet = { id: 1 };
+  walletStore.isLocked = false;
   clearTaxGrants();
   clearTaxCache();
   globalThis.localStorage?.clear();
@@ -163,6 +167,32 @@ describe('AccountTaxPanel', () => {
     await flushPromises();
     expect(requests[1]).toMatchObject({ method: 'POST', headers: { 'X-Tax-Grant': `${GRANT},${'ef'.repeat(32)}` } });
     expect((requests[1].body as { stakeAddresses: string[] }).stakeAddresses).toEqual([ME, OTHER]);
+  });
+
+  it('forgets the grants and the kept read when another wallet logs in, or the wallet locks', async () => {
+    rememberGrant(ME, GRANT, 3600);
+    rememberGrant(OTHER, 'ef'.repeat(32), 3600);
+    const first = mountPanel();
+    await flushPromises();
+    expect(first.wrapper.find('[data-test="tax-tiles"]').exists()).toBe(true);
+    first.wrapper.unmount();
+
+    // Account 2 logs in in the same tab: it may not read account 1's year on account 1's proof.
+    walletStore.loggedWallet = { ...geroStore.wallets[2] };
+    expect(heldGrant(ME)).toBeNull();
+    expect(heldGrant(OTHER)).toBeNull();
+
+    // Back on account 1: its read is not shown from memory, and a proof is asked for again.
+    const again = mountPanel();
+    await flushPromises();
+    expect(again.wrapper.find('[data-test="tax-needs-proof"]').exists()).toBe(true);
+    expect(again.wrapper.find('[data-test="tax-tiles"]').exists()).toBe(false);
+    expect(again.requests).toHaveLength(0);
+    again.wrapper.unmount();
+
+    rememberGrant(ME, GRANT, 3600);
+    walletStore.isLocked = true;
+    expect(heldGrant(ME)).toBeNull();
   });
 
   it('shows the mainnet-only state off mainnet, asking nothing', async () => {

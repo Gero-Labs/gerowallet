@@ -10,8 +10,9 @@ import {
   clearTaxGrants, forgetGrants, GRANT_MARGIN_MS, grantsFor, heldGrant, needsGrant, readable, rememberGrant, requestTaxGrant, taxProofPayload, taxProofSubject,
 } from './taxGrants';
 import { readTaxWindow } from './taxReader';
-import { clearTaxCache, useTax } from './useTax';
-import { accountStake, adaLeg, event, page, VAULT_STAKE } from './__fixtures__/taxFixtures';
+import { clearTaxCache, resetTaxSession, useTax } from './useTax';
+import { stopTaxSessionWatch, watchTaxSession } from './taxSession';
+import { accountStake, adaLeg, event, ownedBy, page, VAULT_STAKE } from './__fixtures__/taxFixtures';
 
 const ME = accountStake('11');
 const OTHER = accountStake('22');
@@ -35,7 +36,10 @@ function transportOf(answers: TaxTransportResponse[]) {
     requests.push(request);
     const next = answers.shift();
     if (!next) throw new Error('no answer');
-    return next;
+    // A tax read is answered for the first wallet it named.
+    const named = (request.body as { stakeAddresses?: string[] } | undefined)?.stakeAddresses?.[0]
+      ?? (request.path.startsWith('/api/tax/') ? decodeURIComponent(request.path.split('/')[4]) : undefined);
+    return named ? { ...next, data: ownedBy(next.data, named) } : next;
   });
   return { transport, requests };
 }
@@ -241,5 +245,80 @@ describe('useTax with an account', () => {
     expect(tax.state.value).toEqual({ kind: 'stopped', reason: 'failed', pages: 0 });
     expect(heldGrant(ME)).toBe(GRANT);
     scope.stop();
+  });
+});
+
+describe('the tax session', () => {
+  afterEach(() => { stopTaxSessionWatch(); });
+
+  function read(stakeAddresses: string[], answers: TaxTransportResponse[]) {
+    const { transport, requests } = transportOf(answers);
+    const scope = effectScope();
+    const tax = scope.run(() => useTax({
+      network: ref('mainnet'), stakeAddresses: ref(stakeAddresses), country: ref('GB'), year: ref(2025), currency: ref('GBP'), transport, now: () => NOW, debounceMs: 0,
+    }))!;
+    return { tax, requests, scope };
+  }
+  const one = page([event(1, 'RECEIVE', [adaLeg('in', 5_000_000, '2.00')])]);
+
+  it('shows a kept read of an account only while the page holds its grant', async () => {
+    rememberGrant(ME, GRANT, 3600);
+    const first = read([ME], [answer(200, one)]);
+    await flushPromises();
+    expect(first.tax.state.value.kind).toBe('done');
+    first.scope.stop();
+
+    forgetGrants([ME]);
+    const second = read([ME], []);
+    await flushPromises();
+    expect(second.tax.state.value).toEqual({ kind: 'needsProof', stakeAddresses: [ME], pages: 0 });
+    second.scope.stop();
+  });
+
+  it('forgets every grant and kept read when the wallet locks, logs out or changes', async () => {
+    stopTaxSessionWatch();
+    const id = ref<number | null>(1);
+    const locked = ref(false);
+    watchTaxSession(resetTaxSession, { walletId: () => id.value, locked: () => locked.value });
+
+    const keep = async (): Promise<void> => {
+      rememberGrant(ME, GRANT, 3600);
+      const r = read([VAULT_STAKE], [answer(200, one)]);
+      await flushPromises();
+      expect(r.tax.state.value.kind).toBe('done');
+      r.scope.stop();
+    };
+    const kept = async (): Promise<boolean> => {
+      const r = read([VAULT_STAKE], [answer(200, one)]);
+      await flushPromises();
+      r.scope.stop();
+      return r.requests.length === 0;
+    };
+
+    await keep();
+    expect(await kept()).toBe(true);
+    id.value = 2;
+    expect(heldGrant(ME)).toBeNull();
+    expect(await kept()).toBe(false);
+
+    await keep();
+    locked.value = true;
+    expect(heldGrant(ME)).toBeNull();
+    expect(await kept()).toBe(false);
+
+    locked.value = false;
+    await keep();
+    id.value = null;
+    expect(heldGrant(ME)).toBeNull();
+    expect(await kept()).toBe(false);
+  });
+
+  it('asks nothing while there is no address yet', async () => {
+    const r = read([], [answer(200, one)]);
+    await flushPromises();
+    expect(r.tax.state.value).toEqual({ kind: 'reading', pages: 0, events: 0 });
+    expect(r.tax.busy.value).toBe(false);
+    expect(r.requests).toHaveLength(0);
+    r.scope.stop();
   });
 });

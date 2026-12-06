@@ -111,7 +111,7 @@
       <div v-else-if="state.kind === 'waiting'" class="glass-tier tax-panel__state" :data-test="`tax-waiting-${state.info.reason}`">
         <v-icon size="24" :color="state.info.reason === 'pending' ? 'var(--g-warning)' : 'var(--g-text-2)'" aria-hidden="true">{{ WAIT_ICON[state.info.reason] }}</v-icon>
         <h3 class="t-body tax-panel__strong">{{ $t(`tax.state.${state.info.reason}.title`) }}</h3>
-        <p class="t-body-sm">{{ $t(`tax.state.${state.info.reason}.body`) }}</p>
+        <p class="t-body-sm" data-test="tax-waiting-body">{{ $t(waitBodyKey(state.info.reason)) }}</p>
         <p class="t-caption g-num" role="status" data-test="tax-countdown">{{ countdownText }}</p>
         <div class="tax-panel__actions">
           <GButton tier="secondary" compact data-test="tax-try-now" @click="tax.tryNow()">{{ $t('tax.tryNow') }}</GButton>
@@ -333,7 +333,7 @@ import HistoryViewSwitch, { type HistoryView } from './HistoryViewSwitch.vue';
 import TaxExportDialog from './TaxExportDialog.vue';
 import type { TaxTransport } from './taxClient';
 import { subtractDecimals } from './taxDecimal';
-import { endsEarly, eventDay, formatAmountBothWays, formatFiat, formatQuantity, poolIdText, windowDays, windowEnd } from './taxDisplay';
+import { adaLovelace, endsEarly, eventDay, formatAmountBothWays, formatFiat, formatQuantity, poolIdText, windowDays, windowEnd } from './taxDisplay';
 import type { TaxStopReason, TaxWaitReason } from './taxReader';
 import { OTHER_COUNTRY, TAX_COUNTRIES, TAX_CURRENCIES, currentTaxYear, defaultCurrency, taxCountry, taxYearName, taxYears } from './taxPresets';
 import { TAX_FILTERS, allEvents, assetName, isOneWay, matchesFilter, priceSourceOf, summarize, taxRows, type TaxFilter, type TaxGroup, type TaxGroupSummary, type TaxRow } from './taxSummary';
@@ -476,6 +476,11 @@ const countdownText = computed(() => {
     ? t('tax.state.retryIn', { left, page: s.pages + 1 })
     : t('tax.state.tryOf', { left, n: s.info.attempt, of: s.info.of });
 });
+
+/** A wait's explanation; the chain one names the vault or the account, so it is the subject's own. */
+function waitBodyKey(reason: TaxWaitReason): string {
+  return reason === 'chainNotReady' ? `tax.${props.subject}.state.chainNotReady.body` : `tax.state.${reason}.body`;
+}
 
 function stopKey(reason: TaxStopReason): string {
   return reason === 'pending' || reason === 'busy' || reason === 'timeout' || reason === 'chainNotReady' ? 'stillBusy'
@@ -624,16 +629,11 @@ function rowView(row: TaxRow) {
       direction: leg.direction,
       asset: nameOf(leg),
       quantity: formatQuantity(BigInt(leg.quantityRaw), leg.unit === 'lovelace' ? 6 : leg.decimals, leg.unit === 'lovelace' ? 2 : 0),
-      ada: leg.valueAda === null ? '—' : formatQuantity(adaUnits(leg.valueAda), 6, 2),
+      ada: leg.valueAda === null ? '—' : formatQuantity(adaLovelace(leg.valueAda), 6, 2),
       value: leg.valueFiat === null ? '—' : fiat(leg.valueFiat),
       price: t(`tax.price.${priceSourceOf(leg)}`),
     })),
   };
-}
-/** An exact ADA decimal string as lovelace, for `formatQuantity`. */
-function adaUnits(value: string): bigint {
-  const [whole, frac = ''] = value.split('.');
-  return BigInt(whole) * 1_000_000n + BigInt(frac.slice(0, 6).padEnd(6, '0'));
 }
 const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(rowView));
 
