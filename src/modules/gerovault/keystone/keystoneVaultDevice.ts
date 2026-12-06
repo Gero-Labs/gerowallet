@@ -86,15 +86,6 @@ export function readVaultKeyExport(ur: ScannedUR): KeystoneVaultAccountKeys {
   } catch {
     throw new KeystoneVaultError('KEYSTONE_WRONG_QR');
   }
-  const keyAt = (path: string): string => {
-    const matches = accounts.getKeys().filter(key => `m/${key.getOrigin()?.getPath() ?? ''}` === path);
-    // One key per path asked: anything else is not an answer to this request.
-    if (matches.length !== 1) throw new KeystoneVaultError('KEYSTONE_WRONG_DEVICE');
-    const pk = Buffer.from(matches[0].getKey() ?? []).toString('hex');
-    const cc = Buffer.from(matches[0].getChainCode() ?? []).toString('hex');
-    if (!KEY_HEX.test(pk) || !KEY_HEX.test(cc)) throw new KeystoneVaultError('KEYSTONE_WRONG_DEVICE');
-    return pk + cc;
-  };
   let xfp: string;
   try {
     xfp = keystoneFingerprint({ xfp: Buffer.from(accounts.getMasterFingerprint() ?? []).toString('hex') });
@@ -103,6 +94,20 @@ export function readVaultKeyExport(ur: ScannedUR): KeystoneVaultAccountKeys {
     // encode one, so this is defensive); the wallet record is fine, so not KEYSTONE_NO_FINGERPRINT.
     throw new KeystoneVaultError('KEYSTONE_WRONG_QR');
   }
+  const keyAt = (path: string): string => {
+    const matches = accounts.getKeys().filter(key => `m/${key.getOrigin()?.getPath() ?? ''}` === path);
+    // One key per path asked: anything else is not an answer to this request.
+    if (matches.length !== 1) throw new KeystoneVaultError('KEYSTONE_WRONG_DEVICE');
+    // A key that names its source must name the device that answered. One that names none is taken:
+    // the 1852' key is matched to the wallet (`assertOwnKeystone`), and nothing is signed for a 1854'
+    // key the device does not hold (every attestation and vault witness is checked against it).
+    const source = matches[0].getOrigin()?.getSourceFingerprint();
+    if (source && Buffer.from(source).toString('hex') !== xfp) throw new KeystoneVaultError('KEYSTONE_WRONG_DEVICE');
+    const pk = Buffer.from(matches[0].getKey() ?? []).toString('hex');
+    const cc = Buffer.from(matches[0].getChainCode() ?? []).toString('hex');
+    if (!KEY_HEX.test(pk) || !KEY_HEX.test(cc)) throw new KeystoneVaultError('KEYSTONE_WRONG_DEVICE');
+    return pk + cc;
+  };
   return { cardanoAccountKey: keyAt(CARDANO_ACCOUNT_PATH), multisigAccountKey: keyAt(MULTISIG_ACCOUNT_PATH), xfp };
 }
 

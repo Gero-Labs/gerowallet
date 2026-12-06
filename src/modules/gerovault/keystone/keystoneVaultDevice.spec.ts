@@ -4,7 +4,7 @@
 // this request's and every signature verifies over the transaction id.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Bip32PublicKey, Bip32PublicKeyHex } from '@cardano-sdk/crypto';
-import { QRHardwareCall } from '@keystonehq/bc-ur-registry';
+import { CryptoHDKey, CryptoKeypath, CryptoMultiAccounts, QRHardwareCall } from '@keystonehq/bc-ur-registry';
 import { Curve, DerivationAlgorithm, KeystoneSDK } from '@keystonehq/keystone-sdk';
 import { CardanoSignRequest, CardanoSignature } from '@keystonehq/bc-ur-registry-cardano';
 import { Serialization } from '@cardano-sdk/core';
@@ -60,6 +60,35 @@ describe('the key export', () => {
     });
     const onlyOne = device.answer({ type: pairing.type, cbor: NativeBuffer.from(pairing.cbor).toString('hex') });
     expect(code(() => readVaultKeyExport(onlyOne))).toBe('KEYSTONE_WRONG_DEVICE');
+  });
+});
+
+describe('the key export: each key under the answering device’s fingerprint', () => {
+  /** The honest answer with the 1854' key's own origin fingerprint replaced (`null`: left out). */
+  function withMultisigOrigin(fingerprint: string | null) {
+    const honest = device.answer(vaultKeyExportRequest());
+    const accounts = CryptoMultiAccounts.fromCBOR(NativeBuffer.from(honest.cbor));
+    const keys = accounts.getKeys().map(key => {
+      const origin = key.getOrigin();
+      if (!origin?.getPath()?.startsWith("1854'")) return key;
+      return new CryptoHDKey({
+        isMaster: false,
+        key: key.getKey(),
+        chainCode: key.getChainCode(),
+        origin: new CryptoKeypath(origin.getComponents(), fingerprint === null ? undefined : NativeBuffer.from(fingerprint, 'hex')),
+      });
+    });
+    const ur = new CryptoMultiAccounts(accounts.getMasterFingerprint(), keys, 'Keystone 3 Pro', undefined, '4.0.2').toUR();
+    return { type: ur.type, cbor: ur.cbor };
+  }
+
+  it('refuses a key that names another device as its source', () => {
+    expect(code(() => readVaultKeyExport(withMultisigOrigin('deadbeef')))).toBe('KEYSTONE_WRONG_DEVICE');
+  });
+
+  it('takes a key under the same fingerprint, and one that names no source (the attestation proves it)', () => {
+    expect(readVaultKeyExport(withMultisigOrigin(device.xfp)).multisigAccountKey).toBe(device.multisigAccountKey);
+    expect(readVaultKeyExport(withMultisigOrigin(null)).multisigAccountKey).toBe(device.multisigAccountKey);
   });
 });
 

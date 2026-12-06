@@ -445,9 +445,13 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
   return n === 'mainnet' || n === 'preprod' || n === 'preview' ? n : null;
 }
 
-/** The device refused, timed out or went away while the vault key signed (a Ledger). */
-function isDeviceFailure(error: unknown): error is LedgerVaultError | OwnAccountKeyError {
-  return error instanceof LedgerVaultError || error instanceof OwnAccountKeyError;
+/**
+ * The device refused, timed out, went away or answered wrongly while the vault key signed (a Ledger
+ * or a Keystone), or the key could not be opened. Every vault device's error class belongs here, and
+ * in `apiFailure`: one missing is logged and swallowed, so the page hears nothing and the key stays.
+ */
+function isDeviceFailure(error: unknown): error is LedgerVaultError | KeystoneVaultError | OwnAccountKeyError {
+  return error instanceof LedgerVaultError || error instanceof KeystoneVaultError || error instanceof OwnAccountKeyError;
 }
 
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
