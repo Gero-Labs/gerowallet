@@ -8,8 +8,11 @@ vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions:
 vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: null } }));
 const deviceSigner = vi.hoisted(() => vi.fn());
 vi.mock('@/modules/gerovault/trezor/trezorVaultSign', () => ({ signVaultBundleOnTrezor: deviceSigner }));
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 import { walletStore } from '@/stores/walletStore';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
 import { requestVaultWitnessFile } from './signClient';
 
 const bundle = { txId: 'ab'.repeat(32) } as UnsignedTxBundle;
@@ -25,8 +28,24 @@ describe('requestVaultWitnessFile', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('never sends an unlisted Trezor to its device signer: the worker answers, and refuses it (GV-107)', async () => {
+  it('signs on the Trezor for a Trezor wallet, and sends the worker nothing (GV-107)', async () => {
     (walletStore as { loggedWallet: unknown }).loggedWallet = { id: 4, type: 'Trezor' };
+    try {
+      const file = { txId: bundle.txId } as VaultWitnessFile;
+      deviceSigner.mockResolvedValueOnce(file);
+      const send = vi.fn();
+      expect(await requestVaultWitnessFile(input, send)).toBe(file);
+      expect(deviceSigner).toHaveBeenCalledWith({ walletId: 4, vaultId: input.vaultId, bundle });
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      (walletStore as { loggedWallet: unknown }).loggedWallet = null;
+      deviceSigner.mockReset();
+    }
+  });
+
+  it('never sends an unlisted device to its device signer: the worker answers, and refuses it', async () => {
+    (walletStore as { loggedWallet: unknown }).loggedWallet = { id: 4, type: 'Trezor' };
+    vaultHardwareList.types = ['Ledger'];
     try {
       const send = vi.fn(async () => ({ data: { success: false, error: 'not-supported' } }));
       await expect(requestVaultWitnessFile(input, send)).rejects.toMatchObject({ code: 'UNSUPPORTED_WALLET' });
@@ -34,6 +53,7 @@ describe('requestVaultWitnessFile', () => {
       expect(deviceSigner).not.toHaveBeenCalled();
     } finally {
       (walletStore as { loggedWallet: unknown }).loggedWallet = null;
+      vaultHardwareList.types = null;
     }
   });
 

@@ -121,9 +121,10 @@ describe('a governance proposal made in place', () => {
   });
 
   it('sends a wallet that signs on a device to the spend page, and builds nothing it cannot', async () => {
-    // A Ledger signs here since GV-106; an unlisted Trezor (GV-107) and a Keystone still go to the spend page.
+    // A Ledger (GV-106) and a Trezor (GV-107) sign here; a Keystone still goes to the spend page. A
+    // governance build a Trezor cannot sign is refused before the device (`proposerCheck.spec.ts`).
     expect((await host({ walletType: WalletType.Ledger })).gov.signsHere.value).toBe(true);
-    expect((await host({ walletType: WalletType.Trezor })).gov.signsHere.value).toBe(false);
+    expect((await host({ walletType: WalletType.Trezor })).gov.signsHere.value).toBe(true);
     const { gov } = await host({ walletType: WalletType.Keystone });
     expect(gov.signsHere.value).toBe(false);
     expect(await gov.prepare({ kind: 'vote', actionTxId: 'zz', actionIndex: 0, vote: 'yes' }, 'x')).toBe(false);

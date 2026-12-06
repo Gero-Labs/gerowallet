@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { VAULT_KEY_HARDWARE_WALLET_TYPES, isVaultKeyHardware } from './vaultHardware';
 
 describe('the vault-key hardware list', () => {
-  it('lists the Ledger, whose vault signing is in (GV-106), and no other device yet', () => {
-    expect(VAULT_KEY_HARDWARE_WALLET_TYPES).toEqual(['Ledger']);
+  it('lists the Ledger (GV-106) and the Trezor (GV-107), and no other device yet', () => {
+    expect(VAULT_KEY_HARDWARE_WALLET_TYPES).toEqual(['Ledger', 'Trezor']);
     expect(isVaultKeyHardware('Ledger')).toBe(true);
-    expect(isVaultKeyHardware('Trezor')).toBe(false);
+    expect(isVaultKeyHardware('Trezor')).toBe(true);
     expect(isVaultKeyHardware('Keystone')).toBe(false);
   });
 
