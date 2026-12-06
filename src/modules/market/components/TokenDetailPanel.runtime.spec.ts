@@ -50,6 +50,7 @@ vi.mock('./ProgrammableSendDialog.vue', () => ({
 import TokenDetailPanel from './TokenDetailPanel.vue';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => { mocks.candles.mockReset().mockResolvedValue([]); });
@@ -180,5 +181,16 @@ describe('TokenDetailPanel for a CIP-113 token', () => {
     expect(wrapper.find('[data-test="swap-widget"]').exists()).toBe(false);
     expect(wrapper.get('.right-col').text()).toContain('programmableTokens.badgeTooltip');
     expect(wrapper.find('[data-testid="token-detail-programmable-send"]').exists()).toBe(false);
+  });
+});
+
+describe('TokenDetailPanel and the companion button', () => {
+  it('counts as an open sheet while mounted, so the floating button fades out', () => {
+    const { isAnySheetOpen } = useSheetVisibility();
+    expect(isAnySheetOpen.value).toBe(false);
+    const wrapper = render();
+    expect(isAnySheetOpen.value).toBe(true);
+    wrapper.unmount();
+    expect(isAnySheetOpen.value).toBe(false);
   });
 });
