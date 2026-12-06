@@ -21,7 +21,7 @@ describe('release artifact gate', () => {
       manifest_version: 3, version: '3.0.0', key,
       background: { service_worker: './background/index.js' },
       options_page: 'index.html', side_panel: { default_path: 'sidepanel/index.html' },
-      content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none';" },
+      content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'self';" },
       web_accessible_resources: [{ resources: ['assets/*.wasm'], matches: ['<all_urls>'] }],
     }));
     write('background/index.js', 'export {};');
@@ -55,7 +55,7 @@ describe('release artifact gate', () => {
       'manifest.json', 'manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
       'reclaim-deployment.json', 'ownership.pk.idx.json', 'ownership.vk',
     ].map(name => 'assets/' + name), ['LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt']);
-    const nativeFiles = ['runtime/native-verify.wasm', 'runtime/nativeVerifyWorker.js'];
+    const nativeFiles = ['runtime/native-verify.wasm', 'runtime/nativeVerifyWorker.js', 'runtime/native-frame.html'];
     const packageFiles = files => files.forEach(file => write('ownership/' + file, 'fixture'));
     const inspect = env => inspectReleaseArtifact(directory, { ...options, env }).problems;
 
@@ -96,7 +96,23 @@ describe('release artifact gate', () => {
       expect(inspect(browser)).toContainEqual(expect.stringContaining('ownership/' + file));
     });
 
-    it.each(nativeFiles)('requires a nonempty native verifier asset %s', missing => {
+    it.each(['*', 'ownership/*', 'ownership/runtime/*.html', './ownership/runtime/native-frame.html'])(
+      'rejects exposure of the private native frame through %s', pattern => {
+        packageFiles([...browserFiles, ...nativeFiles]);
+        updateManifest(manifest => { manifest.web_accessible_resources[0].resources = [pattern]; });
+        expect(inspect(native)).toContainEqual(expect.stringContaining('private to the extension'));
+      },
+    );
+
+    it('rejects a native build that cannot load its private frame', () => {
+      packageFiles([...browserFiles, ...nativeFiles]);
+      updateManifest(manifest => {
+        manifest.content_security_policy.extension_pages = manifest.content_security_policy.extension_pages.replace("frame-src 'self';", '');
+      });
+      expect(inspect(native)).toContainEqual(expect.stringContaining('frame-src'));
+    });
+
+    it.each(nativeFiles)('requires a nonempty native runtime asset %s', missing => {
       updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
       packageFiles([...browserFiles, ...nativeFiles.filter(name => name !== missing)]);
       expect(inspect(native)).toEqual([expect.stringContaining(missing)]);

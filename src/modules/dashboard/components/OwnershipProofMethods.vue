@@ -291,13 +291,6 @@ async function operate(action: NonNullable<typeof busy.value>, askPermission = f
         problem.value = 'error.nativeUnavailable';
         return;
       }
-      // Some Chromium versions bind runtime methods only when an extension
-      // context starts. The existing dashboard and service worker can both
-      // lack connectNative after a valid first grant. Never retain the code.
-      if (typeof chrome.runtime.connectNative !== 'function') {
-        problem.value = 'error.nativeRestart';
-        return;
-      }
     }
     const { forgetNative, pairNative, getNativeStatus } = await loadNativeClient();
     if (signal.aborted) return;

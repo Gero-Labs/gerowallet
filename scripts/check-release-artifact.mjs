@@ -23,7 +23,7 @@ const ownershipFiles = [
   'assets/chunk-manifest.sig', 'assets/reclaim-deployment.json',
   'assets/ownership.pk.idx.json', 'assets/ownership.vk',
 ];
-const nativeVerifierFiles = ['native-verify.wasm', 'nativeVerifyWorker.js'];
+const nativeVerifierFiles = ['native-verify.wasm', 'nativeVerifyWorker.js', 'native-frame.html'];
 
 function checkOwnership({ root, files, present, manifest, env, problems }) {
   const enabled = env.VITE_OWNERSHIP_ENABLED === 'true';
@@ -99,6 +99,18 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId,
   }) : [];
   const directives = new Map(entries);
   if (entries.length !== directives.size) problems.push('CSP must not contain duplicate directives');
+  const nativeFrame = 'ownership/runtime/native-frame.html';
+  if (present.has(nativeFrame)) {
+    if (!directives.get('frame-src')?.includes("'self'")) problems.push("Native frame requires frame-src 'self'");
+    for (const entry of manifest.web_accessible_resources ?? []) {
+      // Chrome's resource wildcard can span directory separators.
+      if (entry.resources?.some(pattern => typeof pattern === 'string'
+        && new RegExp('^' + pattern.replace(/^(?:\.\/|\/)+/, '').split('*')
+          .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(nativeFrame))) {
+        problems.push('Native frame must remain private to the extension');
+      }
+    }
+  }
   const scripts = directives.get('script-src');
   if (!scripts?.includes("'self'") || scripts.some(source => !["'self'", "'wasm-unsafe-eval'"].includes(source))) {
     problems.push('Production script-src must contain self and only optional wasm-unsafe-eval');

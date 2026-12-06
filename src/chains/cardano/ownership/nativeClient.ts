@@ -1,5 +1,6 @@
 import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
-import { OWNERSHIP_TIMEOUT_MS } from './protocol';
+import { OWNERSHIP_TIMEOUT_MS, type NativeEnvelope } from './protocol';
+import { openNativeFrame } from './nativeFrame';
 import { localChallenge } from './challenge';
 
 export type NativeStatus = { paired: boolean; available: boolean; cuda: boolean; device?: string };
@@ -16,11 +17,15 @@ function decode(value: string, size?: number) {
   return Uint8Array.from(value.match(/../g)!, pair => parseInt(pair, 16));
 }
 
-function exchange(port: chrome.runtime.Port, signal: AbortSignal, message: object, timeout: number) {
+type Connection = { port: chrome.runtime.Port; relay?: boolean; close: () => void };
+type HostRequest = NativeEnvelope | { type: 'hello'; v: 1; method: 'status'; nonce: string };
+
+function exchange({ port, relay }: Connection, signal: AbortSignal, message: HostRequest, timeout: number) {
   return new Promise<Packet>((resolve, reject) => {
     if (signal.aborted) return reject(failed());
     const finish = (packet?: Packet, error = unavailable()) => {
       clearTimeout(timer);
+      if (ping) clearInterval(ping);
       port.onMessage.removeListener(received);
       port.onDisconnect.removeListener(disconnected);
       signal.removeEventListener('abort', abort);
@@ -29,12 +34,20 @@ function exchange(port: chrome.runtime.Port, signal: AbortSignal, message: objec
     };
     const abort = () => finish();
     const disconnected = () => { void chrome.runtime.lastError; finish(); };
-    const received = (value: Packet) => finish(value);
+    const received = (value: Packet & { packet?: Packet }) => {
+      if (relay && value?.type !== 'native-response') return;
+      finish(relay ? value.packet : value);
+    };
+    // A native port owned by a dashboard frame does not keep the MV3 worker
+    // alive. Send traffic only during a bounded exchange on its private port.
+    const ping = relay ? setInterval(() => {
+      try { port.postMessage({ type: 'native-ping' }); } catch { abort(); }
+    }, 10_000) : undefined;
     const timer = setTimeout(() => finish(undefined, new Error('timeout')), timeout);
     signal.addEventListener('abort', abort, { once: true });
     port.onMessage.addListener(received);
     port.onDisconnect.addListener(disconnected);
-    try { port.postMessage(message); } catch { finish(); }
+    try { port.postMessage(relay ? { type: 'native-exchange', packet: message } : message); } catch { finish(); }
   });
 }
 
@@ -45,19 +58,32 @@ async function requirePermission() {
   throw unavailable();
 }
 
+// Chrome may leave connectNative unbound in contexts created before the grant.
+// Choose a transport once, before hello. Never retry or switch after key transfer.
+async function openConnection(method: Method, signal: AbortSignal, relayPort?: chrome.runtime.Port): Promise<Connection> {
+  await requirePermission();
+  if (signal.aborted) throw unavailable();
+  if (typeof chrome.runtime.connectNative === 'function') {
+    const port = chrome.runtime.connectNative(HOST);
+    return { port, close: () => port.disconnect() };
+  }
+  if (method === 'status') return openNativeFrame(signal);
+  if (!relayPort) throw unavailable();
+  // The authenticated one-shot dashboard port closes with its final result.
+  return { port: relayPort, relay: true, close: () => {} };
+}
+
 // Authenticate the native host before sending any wallet data. Fresh ephemeral
 // ECDH keys also keep recorded traffic private if a pairing key leaks later.
-async function connect(key: CryptoKey, method: Method, signal: AbortSignal) {
+async function connect(key: CryptoKey, method: Method, signal: AbortSignal, relayPort?: chrome.runtime.Port) {
   const ec = { name: 'ECDH', namedCurve: 'P-256' };
   const pair = await crypto.subtle.generateKey(ec, false, ['deriveBits']);
   const client = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
-  let connection: chrome.runtime.Port | undefined;
+  let connection: Connection | undefined;
   try {
-    await requirePermission();
-    if (signal.aborted) throw unavailable();
-    const port = chrome.runtime.connectNative(HOST);
-    connection = port;
-    const ready = await exchange(port, signal, { type: 'hello', v: 1, method, nonce: hex(client) }, method === 'status' ? 20_000 : 120_000);
+    const transport = await openConnection(method, signal, relayPort);
+    connection = transport;
+    const ready = await exchange(transport, signal, { type: 'hello', v: 1, method, nonce: hex(client) }, method === 'status' ? 20_000 : 120_000);
     if (ready.type !== 'ready') throw unavailable();
     const server = decode(ready.nonce!, 65);
     const pub = await crypto.subtle.importKey('raw', server, ec, false, []);
@@ -82,11 +108,11 @@ async function connect(key: CryptoKey, method: Method, signal: AbortSignal) {
     if (typeof status.available !== 'boolean' || typeof status.cuda !== 'boolean') throw unavailable();
     const info: NativeStatus = { paired: true, available: status.available, cuda: status.cuda,
       device: typeof status.device === 'string' ? status.device.slice(0, 100) : undefined };
-    return { info, close: () => port.disconnect(), async prove(body: Uint8Array<ArrayBuffer>) {
+    return { info, close: transport.close, async prove(body: Uint8Array<ArrayBuffer>) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, keys[1], body).finally(() => body.fill(0));
       await requirePermission();
-      const result = await exchange(port, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, OWNERSHIP_TIMEOUT_MS);
+      const result = await exchange(transport, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, OWNERSHIP_TIMEOUT_MS);
       if (result.type !== 'result') throw failed();
       const answer = await open(result, 2);
       if (answer.method !== method || (method === 'cuda' && !(Number.isSafeInteger(answer.gpuCalls) && answer.gpuCalls > 0))) throw failed();
@@ -94,7 +120,7 @@ async function connect(key: CryptoKey, method: Method, signal: AbortSignal) {
       return answer.proof as string;
     } };
   } catch (error) {
-    connection?.disconnect();
+    connection?.close();
     if (error instanceof Error && error.message === 'timeout') throw error;
     throw unavailable();
   }
@@ -129,11 +155,11 @@ export async function pairNative(code: Uint8Array, signal = new AbortController(
 export const forgetNative = () => removePrivate(KEY);
 
 export async function nativeProof(method: 'cpu' | 'cuda', input: {
-  account: number; credential: string; root: Uint8Array; signal: AbortSignal;
+  account: number; credential: string; root: Uint8Array; signal: AbortSignal; relayPort?: chrome.runtime.Port;
 }) {
   const key = await getPrivate<CryptoKey>(KEY);
   if (!key || input.signal.aborted) throw unavailable();
-  const session = await connect(key, method, input.signal);
+  const session = await connect(key, method, input.signal, input.relayPort);
   const body = new Uint8Array(186);
   try {
     if (!session.info.available || (method === 'cuda' && !session.info.cuda) || input.signal.aborted) throw unavailable();

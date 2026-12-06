@@ -5156,7 +5156,6 @@ export default {
   'settings.ownership.method.checkError': 'No se pudo comprobar la app. Revisa la instalación o elige Navegador.',
   'settings.ownership.stage.native': 'Generando la prueba con Gero Prover…',
   'settings.ownership.stage.verify': 'Verificando la prueba…',
-  'settings.ownership.error.nativeRestart': 'Permiso concedido. Reinicia el navegador, abre GeroWallet y vuelve a vincular la aplicación. También puedes usar la opción Navegador ahora sin reiniciar.',
   'settings.ownership.error.nativeUnavailable': 'Gero Prover no está disponible. Revisa la instalación, la vinculación y el permiso del navegador o elige Navegador.',
   'settings.ownership.error.nativeFailed': 'Falló la verificación con Gero Prover. Vuelve a intentarlo o elige Navegador para iniciar otra verificación.',
   'settings.ownership.privacy': 'La prueba se genera en tu dispositivo y puede consumir mucha memoria. Nunca ingreses tu frase de recuperación para esta verificación.',

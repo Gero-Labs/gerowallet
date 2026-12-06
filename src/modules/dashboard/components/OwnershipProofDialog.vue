@@ -161,9 +161,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { useIntervalFn } from '@vueuse/core';
+import { nativeRelay } from '@/chains/cardano/ownership/nativeRelay';
 import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import {
-  OWNERSHIP_PORT, type OwnershipMethod, type OwnershipReply, type OwnershipRequest, type OwnershipStage,
+  OWNERSHIP_PORT, type OwnershipMethod, type OwnershipReply, type OwnershipRelayRequest, type OwnershipRequest, type OwnershipStage,
 } from '@/chains/cardano/ownership/protocol';
 import { getDb } from '@/db/wallet-db';
 import type { Wallet } from '@/models/types';
@@ -224,6 +225,7 @@ const canSubmit = computed(() => !running.value && !credential.value && methodRe
   (!props.prf || !!passKey.value) && (!needsPassword.value || !!password.value) &&
   (!twoFactor.value || /^\d{6}$/.test(code.value)));
 let port: chrome.runtime.Port | undefined;
+let relay: ReturnType<typeof nativeRelay> | undefined;
 let prompt: AbortController | undefined;
 
 // This read controls only the prompt. The background verifies the current policy independently.
@@ -363,6 +365,8 @@ function stop(): void {
   timer.pause();
   prompt?.abort();
   prompt = undefined;
+  relay?.close();
+  relay = undefined;
   const current = port;
   port = undefined;
   running.value = false;
@@ -415,8 +419,16 @@ async function prove(): Promise<void> {
       stop();
       error.value = method.value === 'browser' ? 'failed' : 'nativeFailed';
     });
-    current.onMessage.addListener((reply: OwnershipReply) => {
+    current.onMessage.addListener((reply: OwnershipReply | OwnershipRelayRequest | { type: 'native-ping' }) => {
       if (port !== current) return;
+      if (NATIVE_OWNERSHIP_ENABLED && method.value !== 'browser') {
+        if (reply.type === 'native-ping') return;
+        if (reply.type === 'native-exchange') {
+          relay ??= nativeRelay(current, method.value);
+          void relay.forward(reply.packet);
+          return;
+        }
+      }
       if (reply.type === 'progress') {
         stage.value = reply.stage;
         fraction.value = Math.max(0, Math.min(1, reply.fraction));

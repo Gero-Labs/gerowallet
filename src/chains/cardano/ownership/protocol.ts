@@ -12,6 +12,12 @@ export type OwnershipError = 'disabled' | 'locked' | 'unsupported' | 'changed' |
   | 'throttled' | 'busy' | 'timeout' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'nativeUnavailable' | 'nativeFailed';
 export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified' | 'native' | 'verify';
 export type OwnershipProgress = { type: 'progress'; stage: OwnershipStage; fraction: number };
+// Only public ephemeral keys and authenticated ciphertext can cross the
+// dashboard relay. The worker derives and retains all session secrets.
+export type NativeEnvelope =
+  | { type: 'hello'; v: 1; method: 'cpu' | 'cuda'; nonce: string }
+  | { type: 'prove'; data: string };
+export type OwnershipRelayRequest = { type: 'native-exchange'; packet: NativeEnvelope };
 export type OwnershipReply =
   | OwnershipProgress
   | { type: 'result'; ok: true; credential: string }

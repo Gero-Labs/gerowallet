@@ -45,6 +45,11 @@ export function ownershipAssets(root) {
         source: readFileSync(join(root, 'src/chains/cardano/ownership/guard.js'), 'utf8'),
       });
       if (!native) return;
+      // Inert, same-origin extension context. No scripts, inputs or message handlers.
+      this.emitFile({
+        type: 'asset', fileName: 'ownership/runtime/native-frame.html',
+        source: '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Gero Prover</title>',
+      });
       const verifier = readFileSync(join(root, 'src/vendor/native-verify.wasm'));
       if (createHash('sha256').update(verifier).digest('hex') !== 'd32315dde9f5c92588a9df8f293cf03789a8260570843f5a765ba588b1dfad6e') {
         this.error('Unexpected Gero Prover ownership verifier.');

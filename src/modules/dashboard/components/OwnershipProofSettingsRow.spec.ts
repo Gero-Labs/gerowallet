@@ -494,7 +494,7 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('explains a stale runtime after a first grant and discards the private code', async () => {
+  it('continues pairing with a stale runtime after a first grant and clears the private code', async () => {
     vi.stubGlobal('chrome', { ...chrome, runtime: { ...chrome.runtime, connectNative: undefined } });
     env.permission.mockResolvedValueOnce(true);
     view = render();
@@ -504,9 +504,10 @@ describe('optional Cardano ownership proof', () => {
     await view.get('.pair input').setValue('cd'.repeat(32));
     await view.get('.pair').trigger('submit');
     await flushPromises();
-    expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.nativeRestart');
-    expect((view.get('.pair input').element as HTMLInputElement).value).toBe('');
-    expect(env.pair).not.toHaveBeenCalled();
+    expect(view.find('[role=alert]').exists()).toBe(false);
+    expect(view.find('.ready').exists()).toBe(true);
+    expect(env.pair).toHaveBeenCalledOnce();
+    expect(env.pair.mock.calls[0]![0]).toEqual(new Uint8Array(32));
     expect(connect).not.toHaveBeenCalled();
   });
 

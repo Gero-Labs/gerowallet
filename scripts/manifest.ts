@@ -154,6 +154,9 @@ function buildCSP(dev: boolean): string {
   ];
 
   const frameSrc = [
+    // A native test build can create a fresh, private extension frame after
+    // Chrome grants nativeMessaging. It is never web-accessible.
+    ...(process.env.VITE_OWNERSHIP_ENABLED === 'true' && process.env.VITE_OWNERSHIP_NATIVE === 'true' ? ["'self'"] : []),
     ...(dev ? ['http://localhost:*'] : ['https://api.gerowallet.io/', 'https://guardarian.com/']),
     'https://*.moonpay.com/',
     // Gero Card registration (Zione) and the Zoho form it submits to inside the frame.

@@ -3,7 +3,7 @@
 // local proof. Both modes use a disposable Preprod wallet and virtual PassKey.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { registerTestHost } from './ownership-test-host.mjs';
 import { bech32 } from 'bech32';
@@ -11,25 +11,59 @@ import { chromium } from 'playwright';
 
 const headed = process.argv.includes('--headed');
 const pregrant = process.argv.includes('--pregrant-test-only');
+const stale = process.argv.includes('--stale-grant-test-only');
 const full = process.argv.includes('--full');
 const selected = process.argv.find(arg => arg.startsWith('--method='))?.slice(9) ?? 'browser';
 assert.ok(['browser', 'cpu', 'cuda', 'native', 'all'].includes(selected));
 const methods = selected === 'all' ? ['cpu', 'cuda', 'browser'] : selected === 'native' ? ['cpu', 'cuda'] : [selected];
 const useHost = selected !== 'browser';
 if (useHost) assert.ok(full && process.env.GERO_TEST_HOST, 'Use --full with a disposable GERO_TEST_HOST directory');
-if (useHost) assert.ok(headed !== pregrant, 'Use --headed to test runtime permission or --pregrant-test-only for a headless proof fixture');
-else assert.ok(!pregrant);
+if (useHost) assert.equal([headed, pregrant, stale].filter(Boolean).length, 1,
+  'Choose --headed, --pregrant-test-only or --stale-grant-test-only');
+else assert.ok(!pregrant && !stale);
 const cdn = 'proof-assets.reclaim-proof.com';
 const built = fileURLToPath(new URL('../extension', import.meta.url));
 const temp = useHost ? await mkdtemp(fileURLToPath(new URL('../.cache/prf-profile-', import.meta.url))) : undefined;
 const extension = temp ? join(temp, 'extension') : built;
 const online = full && methods.includes('browser');
+const profile = stale ? join(temp, 'profile') : '';
+const launchOptions = {
+  headless: !headed,
+  ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
+  viewport: { width: 1380, height: 1020 },
+  locale: 'en-US',
+  args: [
+    ...(!headed ? ['--disable-gpu'] : []), // The native CUDA helper is a separate process.
+    '--disable-extensions-except=' + extension, '--load-extension=' + extension,
+    '--host-resolver-rules=MAP * ~NOTFOUND' + (online ? ', EXCLUDE ' + cdn : ''),
+    '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>' + (online ? ';' + cdn : ''),
+  ],
+};
 let registration;
 let browser;
 try {
   // Pair against the exact shipping permission model in a disposable profile.
   // Use --headed for Chrome's native permission prompt.
   if (useHost) {
+    if (stale) {
+      // Use Chrome's own extension upgrade path to prepare a disposable profile
+      // with a prior grant. The actual wallet runs with its unmodified optional
+      // permission manifest. This does not click or test the browser's prompt.
+      console.log('Headless prior-grant fixture. Testing stale contexts without operating Chrome UI.');
+      const { key } = JSON.parse(await readFile(join(built, 'manifest.json'), 'utf8'));
+      await mkdir(extension);
+      await writeFile(join(extension, 'manifest.json'), JSON.stringify({
+        manifest_version: 3, name: 'Disposable native grant fixture', version: '0.0.1', key,
+        permissions: ['nativeMessaging'], background: { service_worker: 'fixture.js' },
+      }));
+      await writeFile(join(extension, 'fixture.js'), 'chrome.runtime.onInstalled.addListener(() => {});');
+      const seed = await chromium.launchPersistentContext(profile, launchOptions);
+      try {
+        const stub = seed.serviceWorkers()[0] || await seed.waitForEvent('serviceworker', { timeout: 15_000 });
+        assert.equal(await stub.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), true);
+      } finally { await seed.close(); }
+      await rm(join(extension, 'fixture.js'));
+    }
     await cp(built, extension, { recursive: true });
     const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
     assert.ok(manifest.optional_permissions.includes('nativeMessaging'));
@@ -43,18 +77,20 @@ try {
       manifest.permissions.push('nativeMessaging');
       await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest));
     }
+    if (stale) {
+      // Let Chrome finish replacing the fixture worker before starting the
+      // wallet test. No wallet, credential or native host exists during setup.
+      const upgraded = await chromium.launchPersistentContext(profile, launchOptions);
+      try {
+        const installed = upgraded.serviceWorkers()[0] || await upgraded.waitForEvent('serviceworker');
+        assert.equal(await installed.evaluate(() => chrome.runtime.getManifest().version), manifest.version);
+        const probe = await upgraded.newPage();
+        await probe.goto(new URL('/ownership/runtime/native-frame.html', installed.url()).href);
+        assert.equal(await probe.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), true);
+      } finally { await upgraded.close(); }
+    }
   }
-  browser = await chromium.launchPersistentContext('', {
-    headless: !headed,
-    ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
-    viewport: { width: 1380, height: 1020 },
-    locale: 'en-US',
-    args: [
-      '--disable-extensions-except=' + extension, '--load-extension=' + extension,
-      '--host-resolver-rules=MAP * ~NOTFOUND' + (online ? ', EXCLUDE ' + cdn : ''),
-      '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>' + (online ? ';' + cdn : ''),
-    ],
-  });
+  browser = await chromium.launchPersistentContext(profile, launchOptions);
 
   let proofRequests = 0;
   browser.on('request', request => {
@@ -85,6 +121,8 @@ try {
 
   await page.goto(origin + '/index.html#/welcome');
   console.log('Disposable extension loaded');
+  // WebAuthn needs the active document. In headless runs this selects only
+  // the tab inside the disposable, windowless browser.
   await page.bringToFront();
   assert.equal(await page.evaluate(async () => (await PublicKeyCredential.getClientCapabilities())['extension:prf']),
     true, 'Use a recent Chromium with WebAuthn PRF support');
@@ -166,6 +204,28 @@ try {
   const submit = dialog.getByRole('button', { name: 'Generate proof', exact: true });
   const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
   const initialAssertions = assertions;
+  let frameVisits = 0;
+  if (stale) {
+    // Chrome left both pre-grant runtime objects without connectNative in
+    // our first-install reproduction. Keep new frames and real APIs intact.
+    const mask = () => {
+      Object.defineProperty(chrome.runtime, 'connectNative', { value: undefined, configurable: true });
+      return typeof chrome.runtime.connectNative;
+    };
+    assert.equal(await page.evaluate(mask), 'undefined');
+    assert.equal(await worker.evaluate(mask), 'undefined');
+    await page.evaluate(() => {
+      const request = chrome.permissions.request.bind(chrome.permissions);
+      window.nativeRequests = [];
+      chrome.permissions.request = options => {
+        window.nativeRequests.push({ options, gesture: navigator.userActivation.isActive });
+        return request(options);
+      };
+    });
+    page.on('framenavigated', frame => {
+      if (frame.url() === origin + '/ownership/runtime/native-frame.html') frameVisits++;
+    });
+  }
   // Decode the already displayed wallet's first public address independently
   // of the prover. A Preprod base address has header 0 and two key hashes.
   const address = await page.evaluate(async () => {
@@ -227,15 +287,18 @@ try {
       await dialog.locator('label.method').filter({ has: page.locator('input[value=' + method + ']') }).click();
       if (!index) {
         const hasGrant = () => page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] }));
-        assert.equal(await hasGrant(), pregrant, 'Unexpected initial native messaging grant');
+        assert.equal(await hasGrant(), pregrant || stale, 'Unexpected initial native messaging grant');
         await dialog.locator('.setup-pair').click();
         await dialog.locator('.pair input[type=password]').waitFor();
         if (process.env.PAIR_SCREENSHOT) await card.screenshot({ path: process.env.PAIR_SCREENSHOT });
         await dialog.locator('.pair input[type=password]').fill(registration.code);
-        if (!pregrant) console.log('Requesting optional native messaging permission in the disposable test profile');
+        if (headed) console.log('Requesting optional native messaging permission in the disposable test profile');
         await dialog.locator('.pair button[type=submit]').click();
         await dialog.locator('.ready, .problem').first().waitFor({ timeout: 180_000 });
         assert.equal(await hasGrant(), true, 'Pairing must acquire the optional permission');
+        if (stale) assert.deepEqual(await page.evaluate(() => window.nativeRequests), [
+          { options: { permissions: ['nativeMessaging'] }, gesture: true },
+        ]);
       }
       await dialog.locator('.ready, .problem').first().waitFor();
       assert.equal(await dialog.locator('.problem').count(), 0, 'Pairing failed');
@@ -267,6 +330,7 @@ try {
       if (process.env.VERIFIED_DATA_SCREENSHOT) await card.screenshot({ path: process.env.VERIFIED_DATA_SCREENSHOT });
     }
     const beforeProof = proofRequests;
+    const beforeFrames = frameVisits;
     await dialog.getByText(/Use your PassKey to authorize/).waitFor();
     // The preflight stage comes from the real prover only after the background
     // has authenticated the PRF output and derived the matching account key.
@@ -323,6 +387,14 @@ try {
       assert.equal(assertions, initialAssertions + index + 1);
       if (native) {
         assert.equal(proofRequests, 0);
+        if (stale) {
+          assert.ok(beforeFrames > 0, 'Pairing or status must use a fresh extension frame');
+          assert.equal(frameVisits, beforeFrames + 1, 'Expected one fresh native transport for this proof');
+          assert.equal(await page.locator('iframe[src$="/ownership/runtime/native-frame.html"]').count(), 0);
+          assert.equal(await page.evaluate(() => typeof chrome.runtime.connectNative), 'undefined');
+          assert.equal(await worker.evaluate(() => typeof chrome.runtime.connectNative), 'undefined');
+          console.log(method, 'used the fresh frame, closed it and retained the same wallet and service worker.');
+        }
         assert.equal(await dialog.getAttribute('data-observed-verification'), 'true', 'Missing extension verification stage');
       }
       assert.equal(proofRequests, beforeProof, 'The proof must never re-download public files after authorization');
@@ -344,7 +416,7 @@ try {
   if (useHost && !pregrant) {
     assert.equal(await page.evaluate(() => chrome.permissions.remove({ permissions: ['nativeMessaging'] })), true);
     assert.equal(await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
-    console.log('Optional native messaging grant acquired on Pair and revoked after verification.');
+    console.log('Optional native messaging grant confirmed on Pair and revoked after verification.');
   }
   await toggle.uncheck({ force: true });
   await open.waitFor({ state: 'detached' });

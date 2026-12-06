@@ -99,4 +99,34 @@ describe('Gero Prover pairing', () => {
     expect(port.disconnect).toHaveBeenCalledOnce();
     expect(setPrivate).not.toHaveBeenCalled();
   });
+
+  it.each(['forgery', 'cancel', 'revoked'] as const)('fails closed on %s with stale worker bindings', async cause => {
+    const { port, messages, contains } = maliciousHost(true);
+    vi.stubGlobal('chrome', { permissions: { contains }, runtime: { id: 'a'.repeat(32) } });
+    vi.mocked(getPrivate).mockResolvedValue(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
+    const controller = new AbortController();
+    if (cause === 'revoked') contains.mockResolvedValue(false);
+    const pending = nativeProof('cuda', {
+      root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1,
+      signal: controller.signal, relayPort: port as unknown as chrome.runtime.Port,
+    });
+    const rejected = expect(pending).rejects.toThrow('nativeUnavailable');
+    if (cause !== 'revoked') {
+      await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledOnce());
+      expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({
+        type: 'native-exchange', packet: { type: 'hello', v: 1, method: 'cuda', nonce: expect.stringMatching(/^04[a-f0-9]{128}$/) },
+      });
+      if (cause === 'cancel') controller.abort();
+      else {
+        const { packet } = port.postMessage.mock.calls[0][0] as unknown as { packet: { nonce: string } };
+        for (const receive of messages) receive({ type: 'native-response', packet: {
+          type: 'ready', nonce: packet.nonce, data: '00'.repeat(28),
+        } });
+      }
+    }
+    await rejected;
+    expect(port.postMessage).toHaveBeenCalledTimes(cause === 'revoked' ? 0 : 1);
+    expect(messages.size).toBe(0);
+    expect(port.disconnect).not.toHaveBeenCalled(); // The caller still needs to deliver the final error.
+  });
 });

@@ -64,14 +64,23 @@ and embedding policies for all features.
    disposable directory containing the built helper and verified parameters.
    Include the matching GPU library for NVIDIA. Run
    `node scripts/ownership-prf-smoke.mjs --full --method=native --headed`.
-   Confirm Chrome requests permission only on **Pair** and the checks start
-   only after fresh consent and authentication. If Chrome grants permission
-   without exposing native messaging to the open wallet, the wallet clears
-   the code and asks you to restart the browser and pair again. Record this
-   as an incomplete first-run test. Browser proving remains available.
+   Confirm Chrome requests permission only on **Pair**. Choose **Allow**
+   and verify that pairing completes in the same wallet without a restart
+   or a second code entry. Each proof requires fresh consent and authentication.
    The test uses a temporary profile and preserves existing host registrations.
-   The headless `--pregrant-test-only` fixture can test the proof engine in
-   isolation. It cannot validate the permission prompt.
+
+   Chrome can grant permission while the open wallet or service worker
+   still lacks `connectNative`. In that case the wallet opens a hidden,
+   script-free extension page to connect to Gero Prover. The service worker
+   authenticates the helper and encrypts the request. The page closes after
+   the exchange or when you cancel.
+
+   For a headless regression test, replace `--headed` with
+   `--stale-grant-test-only`. The fixture starts with an existing grant,
+   keeps the wallet's optional permission manifest and hides `connectNative`
+   in both open contexts. It checks pairing, CPU and NVIDIA proofs, local
+   verification and permission removal. Use `--pregrant-test-only` to
+   test the direct connection. Both headless tests skip Chrome's prompt.
 4. Test a low-powered device before broad rollout. Record the processor,
    memory, browser isolation setting and proof duration separately from the
    download. The proof and local verification share a 30-minute deadline.

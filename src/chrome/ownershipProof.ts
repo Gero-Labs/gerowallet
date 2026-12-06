@@ -22,6 +22,7 @@ export interface OwnershipProofDeps {
   decryptRootKey(blob: string, password: string): Uint8Array;
   prove(input: {
     method?: OwnershipRequest['method'];
+    relayPort?: chrome.runtime.Port;
     root: Uint8Array;
     account: number;
     credential: string;
@@ -88,6 +89,7 @@ function sameAccount(active: Account | null | undefined, account: Wallet, group:
 
 async function proveForAccount(
   deps: OwnershipProofDeps, request: OwnershipRequest, controller: AbortController, send: (reply: OwnershipReply) => void,
+  port: chrome.runtime.Port,
 ): Promise<void> {
   const { walletId } = request;
   const { signal } = controller;
@@ -182,6 +184,7 @@ async function proveForAccount(
     try {
       await deps.prove({
         ...(request.method && { method: request.method }),
+        ...((request.method === 'cpu' || request.method === 'cuda') && { relayPort: port }),
         root, account: resolveAccountIndex(account), credential, signal,
         onProgress(stage, fraction) {
           if (signal.aborted || !['init', 'preflight', 'prove', 'verified', 'native', 'verify'].includes(stage)
@@ -244,7 +247,7 @@ export function createOwnershipProofPort(deps: OwnershipProofDeps) {
         return send({ type: 'result', ok: false, error: 'disabled' });
       }
       busy = true;
-      void proveForAccount(deps, input, controller, send).catch((error: unknown) => {
+      void proveForAccount(deps, input, controller, send, port).catch((error: unknown) => {
         if (controller.signal.aborted) return send({ type: 'result', ok: false, error: 'cancelled' });
         if (error instanceof UnlockThrottledError) {
           return send({ type: 'result', ok: false, error: 'throttled', retryAfterMs: error.retryAfterMs });

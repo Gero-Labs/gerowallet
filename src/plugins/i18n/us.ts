@@ -5222,7 +5222,6 @@ export default {
   'settings.ownership.method.checkError': 'Couldn’t check the app. Check the installation or choose Browser.',
   'settings.ownership.stage.native': 'Generating proof with Gero Prover…',
   'settings.ownership.stage.verify': 'Verifying the proof…',
-  'settings.ownership.error.nativeRestart': 'Permission granted. Restart your browser, reopen GeroWallet and pair the app again. You can also use Browser now without restarting.',
   'settings.ownership.error.nativeUnavailable': 'Gero Prover is unavailable. Check the installation, pairing and browser permission, or choose Browser.',
   'settings.ownership.error.nativeFailed': 'The Gero Prover check failed. Retry or choose Browser to start a new check.',
   'settings.ownership.privacy': 'The proof runs locally and can use a lot of memory. Never enter your recovery phrase for this check.',
