@@ -7,14 +7,16 @@
     <span v-if="woundDown" class="d-block mt-1" data-test="token-sunset-wound-down">
       {{ $t('tokenSunset.buyingEnded') }}
     </span>
-    <a
-      v-if="sunset.url"
-      :href="sunset.url"
-      target="_blank"
-      rel="noopener noreferrer"
-      class="token-sunset-notice__link d-inline-block mt-1"
-      data-test="token-sunset-link"
-    >{{ $t('common.learnMore') }}</a>
+    <!-- A line of its own: inline, the link ran into the notice's last word. -->
+    <div v-if="sunset.url" class="mt-1">
+      <a
+        :href="sunset.url"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="token-sunset-notice__link"
+        data-test="token-sunset-link"
+      >{{ $t('common.learnMore') }}</a>
+    </div>
     <slot />
   </GNote>
 </template>
