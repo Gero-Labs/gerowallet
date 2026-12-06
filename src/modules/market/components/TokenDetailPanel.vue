@@ -327,7 +327,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, type Ref } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, type Ref } from 'vue';
 import type { Time } from 'lightweight-charts';
 import { programmableTooltipKey, isProgrammableRow, isCip113BadgeRow, lockedRowMessageKey, canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
 import ProgrammableSendDialog from './ProgrammableSendDialog.vue';
@@ -354,6 +354,7 @@ import { CNIGHT_ASSETS, isDustLineDismissed, dismissDustLineFor, useCnightDustRe
 import { getDustPending } from '@/shared/composables/useDustPending';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { PANEL_MIN_WIDTH, maxPanelWidth, useResizablePanel } from '@/modules/market/composables/useResizablePanel';
+import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 
 const chainLogo = computed(() =>
   networks.resolveCurrencyImage(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network) || ''
@@ -366,6 +367,13 @@ const props = defineProps<{
 }>();
 
 const { width, resizing, panelStyle, startResize, moveResize, endResize, resetWidth, resizeByKey } = useResizablePanel();
+
+// The companion's floating button sits over the panel's bottom-right corner (the swap card and
+// the stats under it), so while the panel is open it fades out as it does for a sheet. Both hosts
+// mount the panel only while it is shown.
+const { markSheetOpened, markSheetClosed } = useSheetVisibility();
+markSheetOpened();
+onBeforeUnmount(markSheetClosed);
 // Called from the template, so every re-render (each drag step or key press) re-reads the window.
 function handleMaxWidth(): number {
   return maxPanelWidth(window.innerWidth);

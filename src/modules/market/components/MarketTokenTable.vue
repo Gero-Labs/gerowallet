@@ -196,7 +196,7 @@
         <polyline
           :points="sparklinePoints(item.sparkline)"
           fill="none"
-          :stroke="sparklineColor(item.sparkline, item.change7d)"
+          :stroke="sparklineColor(item.sparkline, item.change24h, item.change7d)"
           stroke-width="1.5"
           stroke-linejoin="round"
           stroke-linecap="round"
@@ -703,14 +703,17 @@ function sparklinePoints(series: number[]): string {
 }
 
 /**
- * Colour follows the 7D change column when it is known, so the line and the number beside it
- * can never disagree. The backend series starts at the first hourly candle *inside* the window,
- * while the 7D % is measured from the daily close *before* it; for a sparse token the two can
- * have opposite signs (GERO: line down 0.85%, column +0.47%). Falls back to first-vs-last only
- * when the change is unknown or exactly zero.
+ * Colour follows the 24H change column, the same colour as that number (green up, red down,
+ * neutral at zero), so the line and the change users read first never disagree: a token up over
+ * the week but down today used to draw a green line beside a red 24H (the mobile apps made the
+ * same change, gero-android#132). With no 24H change it follows the 7D column, then the series'
+ * own first-vs-last direction. The 7D figure is preferred to the series because the backend series
+ * starts at the first hourly candle *inside* the window while the 7D % is measured from the daily
+ * close *before* it; for a sparse token the two can have opposite signs.
  */
-function sparklineColor(series: number[], change7d?: number | null): string {
+function sparklineColor(series: number[], change24h?: number | null, change7d?: number | null): string {
   if (!series || series.length < 2) return '#A3A3A3';
+  if (change24h != null && Number.isFinite(change24h)) return changeColor(change24h);
   const hasChange = change7d != null && Number.isFinite(change7d) && change7d !== 0;
   const up = hasChange ? change7d > 0 : series[series.length - 1] >= series[0];
   return up ? '#47CD89' : '#F97066';
