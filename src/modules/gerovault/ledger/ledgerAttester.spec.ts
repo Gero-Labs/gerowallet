@@ -81,13 +81,14 @@ describe('the page attester', () => {
   it('answers a request whose path cannot be written with a failure, and still answers the next one', async () => {
     const p = fakePort();
     const sign = vi.fn(async (index: number, digest: string) => device.signMessage({ messageHex: digest, signingPath: [0x80000000 + 1854, 0x80000000 + 1815, 0x80000000, 0, index] }));
-    const a = createLedgerAttester({ connect: () => p.port, sign });
+    // The Ledger's device step (`signOnLedger`) writes the path for the prompt before it asks the device.
+    const a = createLedgerAttester({ connect: () => p.port, sign: request => signOnLedger(request, sign) });
     const id = a.id();
     p.send({ type: 'hello', attesterId: ID });
     await id;
     // An index past the unhardened range: no path for the prompt, nothing asked of the device.
-    p.send({ type: 'attest', reqId: 1, index: 2 ** 31, kind: 'invite', digest: 'ef'.repeat(32) });
-    p.send({ type: 'attest', reqId: 2, index: 0, kind: 'invite', digest: 'ef'.repeat(32) });
+    p.send({ type: 'attest', reqId: 1, index: 2 ** 31, kind: 'invite', digest: 'ef'.repeat(32), network: 'preprod' });
+    p.send({ type: 'attest', reqId: 2, index: 0, kind: 'invite', digest: 'ef'.repeat(32), network: 'preprod' });
     await vi.waitFor(() => expect(p.posted).toHaveLength(2));
     expect(p.posted[0]).toMatchObject({ type: 'result', reqId: 1, ok: false });
     expect(p.posted[1]).toMatchObject({ type: 'result', reqId: 2, ok: true });
