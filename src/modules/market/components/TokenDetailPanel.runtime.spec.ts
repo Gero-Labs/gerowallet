@@ -50,7 +50,7 @@ vi.mock('./ProgrammableSendDialog.vue', () => ({
 import TokenDetailPanel from './TokenDetailPanel.vue';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
-import { useSheetVisibility } from '@/sidepanel/composables/useSheetVisibility';
+import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => { mocks.candles.mockReset().mockResolvedValue([]); });

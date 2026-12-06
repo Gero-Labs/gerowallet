@@ -129,7 +129,7 @@ vi.mock('@/sidepanel/composables/useAgentDock', () => ({
   agentDock: mockDock,
 }));
 
-vi.mock('@/sidepanel/composables/useSheetVisibility', () => ({
+vi.mock('@/shared/composables/useSheetVisibility', () => ({
   useSheetVisibility: () => sheetVisibility,
 }));
 
