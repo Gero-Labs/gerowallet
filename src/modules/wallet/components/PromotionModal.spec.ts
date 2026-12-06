@@ -41,3 +41,16 @@ describe('the holder incentives banner', () => {
     expect(banner.get('strong').text()).toBe('$GERO保有者');
   });
 });
+
+// A tier's price is the {price} slot of one message: Japanese writes it with no space before 相当.
+describe('a tier price', () => {
+  it('keeps the styled figure inside the sentence in English and Japanese', async () => {
+    const wrapper = render();
+    const line = (): string => wrapper.get('.card-fees__tier-head > span').text();
+    expect(line()).toBe('€15 in $GERO');
+    expect(wrapper.get('.card-fees__price').text()).toBe('€15');
+    i18n.locale = 'jp';
+    await nextTick();
+    expect(line()).toBe('€15相当の$GERO');
+  });
+});

@@ -25,7 +25,9 @@
           <div class="card-fees__tier-head">
             <h3 class="t-body-lg">{{ tier.name }}</h3>
             <span class="t-body-sm">
-              <span class="card-fees__price g-num">{{ tier.price }}</span> {{ t('card.inGero') }}
+              <i18n-t keypath="card.priceInGero">
+                <template #price><span class="card-fees__price g-num">{{ tier.price }}</span></template>
+              </i18n-t>
             </span>
           </div>
           <ul class="card-fees__benefits">

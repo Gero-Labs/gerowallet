@@ -222,6 +222,7 @@ export default {
   "assets.hideScamCollectibles": "詐欺コレクティブルを非表示",
   "assets.hideScamTokens": "詐欺トークンを非表示",
   "assets.hideUnverifiedTokens": "未検証トークンを非表示",
+  // deprecated: superseded by assets.itemsCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "assets.items": "件",
   "assets.metadata": "メタデータ",
   "assets.myAssets": "保有資産",
@@ -254,6 +255,7 @@ export default {
   "assets.noCollectibles": "利用可能なコレクティブルはありません",
   "blog.loadFailed": "ブログ記事の読み込みに失敗しました",
   "blog.loadFailedConnection": "ブログに接続できませんでした。インターネット接続をご確認ください。",
+  // deprecated: superseded by blog.minReadCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "blog.minRead": "分で読めます",
   "blog.search": "検索",
   "blog.noMorePosts": "これ以上記事はありません",
@@ -388,6 +390,7 @@ export default {
   "card.globalAcceptance": "世界中で利用可能",
   "card.globalAcceptanceDesc": "従来のデビットカードやクレジットカードと同じように、世界中のオンラインショップや実店舗で支払えます。",
   "card.groceries": "食料品",
+  // deprecated: superseded by card.priceInGero (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "card.inGero": "相当の$GERO",
   "card.inactive": "無効",
   "card.kaiserExchangeInternational": "Digi Ex Pro (Pty) Ltd（Zioneの名称で営業）",
@@ -5324,6 +5327,7 @@ export default {
   "transactions.address": "アドレス",
   "transactions.tokens": "トークン",
   "transactions.utxoDetails": "UTxOの詳細",
+  // deprecated: superseded by transactions.lovelaceAmount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "transactions.lovelace": "Lovelace",
   "transactions.nativeTokens": "ネイティブトークン",
   "transactions.datum": "データム",
@@ -5557,6 +5561,7 @@ export default {
   "wallet.duplicateRecipient": "受取人を複製",
   "wallet.removeRecipient": "受取人を削除",
   "wallet.noContacts": "保存済みの連絡先はまだありません",
+  // deprecated: superseded by wallet.amountLockedForTokens (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "wallet.lockedForTokens": "はウォレット内のネイティブトークン用にロック中",
   "wallet.sendEntireWallet": "ウォレット全体を送信",
   "wallet.adaRequiredForTokens": "Cardanoでは、トークンの送信にADAを添える必要があります。",
@@ -6537,6 +6542,7 @@ export default {
   "miniGero.gainers": "値上がり",
   "miniGero.losers": "値下がり",
   "miniGero.new": "新規",
+  // deprecated: superseded by miniGero.volValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "miniGero.vol": "出来高",
   "miniGero.marketCap": "時価総額",
   "miniGero.volume24h": "24時間出来高",
@@ -7595,6 +7601,7 @@ export default {
   "midnight.privateBalances.progress": "{applied} / {highest}件のイベントを適用済み",
   "midnight.privateBalances.locked": "プライベートトークンを同期するには、ロックを解除してください。",
   "midnight.privateBalances.empty": "プライベートトークンは見つかりませんでした。",
+  // deprecated: superseded by gerovault.assets.baseUnits (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "midnight.privateBalances.baseUnits": "最小単位",
   "midnight.privateBalances.unlock": "プライベートトークンの残高を読み取るには、ウォレットのロックを解除してください。ウォレットをロックするか切り替えると、同期は停止します。",
   "midnight.privateBalances.failed": "プライベート残高の同期を開始できませんでした。",
@@ -8792,4 +8799,16 @@ export default {
   "receive.specifyAmountOptional": "数量を指定（任意）",
   "receive.amountBtc": "数量（BTC）",
   "errors.buildTransactionFailedReason": "トランザクションの作成に失敗しました：{reason}",
+  // A number and its unit or label are one message too: Japanese writes {count}件, and puts a label before its count.
+  "miniGero.volValue": "出来高：{value}",
+  "babylon.blocksCount": "{count}ブロック",
+  "gerovault.assets.change24hValue": "{change}（24時間）",
+  "blog.minReadCount": "{minutes}分で読めます",
+  "wallet.amountLockedForTokens": "{amount} {ticker}はウォレット内のネイティブトークン用にロック中",
+  "assets.itemsCount": "{count}件 | {count}件",
+  "poolOperator.countLabel": "{label}：{count}",
+  "poolOperator.allPeersCount": "すべて：{count}",
+  "transactions.lovelaceAmount": "（{amount} lovelace）",
+  "card.priceInGero": "{price}相当の$GERO",
+  "transactions.plusTokens": "+{count}トークン | +{count}トークン",
 };

@@ -87,8 +87,8 @@
               class="bab-slider"
             />
             <span class="bab-slider__ends t-caption g-num">
-              <span>{{ formatInt(props.params?.min_staking_time) }} {{ $t('babylon.blocks') }}</span>
-              <span>{{ formatInt(props.params?.max_staking_time) }} {{ $t('babylon.blocks') }}</span>
+              <span>{{ $t('babylon.blocksCount', { count: formatInt(props.params?.min_staking_time) }) }}</span>
+              <span>{{ $t('babylon.blocksCount', { count: formatInt(props.params?.max_staking_time) }) }}</span>
             </span>
           </div>
         </div>

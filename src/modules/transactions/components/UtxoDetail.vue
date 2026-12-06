@@ -34,7 +34,7 @@
           {{ formatAda(utxo.lovelace) }} ADA
         </span>
         <span class="ml-1 value-text" style="font-size: 11px">
-          ({{ utxo.lovelace.toString() }} {{ t('transactions.lovelace').toLowerCase() }})
+          {{ t('transactions.lovelaceAmount', { amount: utxo.lovelace.toString() }) }}
         </span>
       </div>
 

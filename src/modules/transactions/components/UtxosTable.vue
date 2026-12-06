@@ -59,7 +59,7 @@
                 {{ formatAda(item.lovelace) }} <span style="opacity: 0.6; font-size: 11px">ADA</span>
               </div>
               <div v-if="item.tokenCount > 0" style="font-size: 11px; color: #c4c4c4; white-space: nowrap">
-                +{{ item.tokenCount }} {{ $t('transactions.tokens').toLowerCase() }}
+                {{ $t('transactions.plusTokens', { count: item.tokenCount }, item.tokenCount) }}
               </div>
             </div>
           </template>

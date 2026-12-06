@@ -225,6 +225,7 @@ export default {
   'assets.hideScamCollectibles': 'Betrügerische Sammlerstücke ausblenden',
   'assets.hideScamTokens': 'Betrügerische Token ausblenden',
   'assets.hideUnverifiedTokens': 'Unverifizierte Token ausblenden',
+  // deprecated: superseded by assets.itemsCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'assets.items': 'Einträge',
   'assets.metadata': 'Metadaten',
   'assets.myAssets': 'Meine Vermögenswerte',
@@ -377,6 +378,7 @@ export default {
   'bitcoin.walletBalance': 'Bitcoin Wallet',
   'blog.loadFailed': 'Blog-Beiträge konnten nicht geladen werden',
   'blog.loadFailedConnection': 'Keine Verbindung zum Blog möglich. Bitte überprüfen Sie Ihre Internetverbindung.',
+  // deprecated: superseded by blog.minReadCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'blog.minRead': 'Min. Lesezeit',
   'blog.noMorePosts': 'Keine weiteren Beiträge vorhanden',
   'blog.noPostsFound': 'Keine Beiträge für "{query}" gefunden',
@@ -717,6 +719,7 @@ export default {
   'card.iHaveReadExpiredMessage': 'Ich habe gelesen und verstanden, dass die Zahlungsfrist abgelaufen ist',
   'card.iHaveReadRejectionMessage': 'Ich habe gelesen und verstanden, dass meine Kartenanfrage abgelehnt wurde.',
   'card.importantInformation': 'Wichtige Informationen',
+  // deprecated: superseded by card.priceInGero (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.inGero': 'in $GERO',
   'card.inStorePayments': 'Zahlungen im Geschäft',
   'card.inactive': 'Inaktiv',
@@ -6128,6 +6131,7 @@ export default {
   'transactions.address': 'Adresse',
   'transactions.tokens': 'Tokens',
   'transactions.utxoDetails': 'UTxO Details',
+  // deprecated: superseded by transactions.lovelaceAmount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'transactions.lovelace': 'Lovelace',
   'transactions.nativeTokens': 'Native Tokens',
   'transactions.datum': 'Datum',
@@ -6313,6 +6317,7 @@ export default {
   'wallet.duplicateRecipient': 'Empfänger duplizieren',
   'wallet.removeRecipient': 'Empfänger entfernen',
   'wallet.noContacts': 'Noch keine Kontakte gespeichert',
+  // deprecated: superseded by wallet.amountLockedForTokens (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'wallet.lockedForTokens': 'gesperrt für Native Tokens in der Wallet',
   'wallet.sendEntireWallet': 'Gesamte Wallet senden',
   'wallet.adaRequiredForTokens': 'ADA wird benötigt, um Token auf Cardano zu übertragen',
@@ -7146,6 +7151,7 @@ export default {
   'miniGero.gainers': 'Gewinner',
   'miniGero.losers': 'Verlierer',
   'miniGero.new': 'Neu',
+  // deprecated: superseded by miniGero.volValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'miniGero.vol': 'Vol.',
   'miniGero.marketCap': 'Marktkapitalisierung',
   'miniGero.volume24h': '24h Volumen',
@@ -7797,6 +7803,7 @@ export default {
   'midnight.privateBalances.progress': '{applied} / {highest} Ereignisse angewendet',
   'midnight.privateBalances.locked': 'Entsperren, um Ihre privaten Token zu synchronisieren.',
   'midnight.privateBalances.empty': 'Keine privaten Token gefunden.',
+  // deprecated: superseded by gerovault.assets.baseUnits (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'midnight.privateBalances.baseUnits': 'Basiseinheiten',
   'midnight.privateBalances.unlock': 'Entsperren Sie Ihre Wallet, um private Token-Guthaben zu lesen. Die Synchronisierung endet beim Sperren oder Wechseln der Wallet.',
   'midnight.privateBalances.failed': 'Die Synchronisierung privater Guthaben konnte nicht gestartet werden.',
@@ -9029,4 +9036,16 @@ export default {
   'receive.specifyAmountOptional': 'Betrag angeben (optional)',
   'receive.amountBtc': 'Betrag (BTC)',
   'errors.buildTransactionFailedReason': 'Transaktion konnte nicht erstellt werden: {reason}',
+  // A number and its unit or label are one message too: Japanese writes {count}件, and puts a label before its count.
+  'miniGero.volValue': '{value} Vol.',
+  'babylon.blocksCount': '{count} Blöcke',
+  'gerovault.assets.change24hValue': '{change} 24 Std.',
+  'blog.minReadCount': '{minutes} Min. Lesezeit',
+  'wallet.amountLockedForTokens': '{amount} {ticker} gesperrt für Native Tokens in der Wallet',
+  'assets.itemsCount': '{count} Eintrag | {count} Einträge',
+  'poolOperator.countLabel': '{count} {label}',
+  'poolOperator.allPeersCount': 'Alle {count}',
+  'transactions.lovelaceAmount': '({amount} Lovelace)',
+  'card.priceInGero': '{price} in $GERO',
+  'transactions.plusTokens': '+{count} Token | +{count} Tokens',
 }

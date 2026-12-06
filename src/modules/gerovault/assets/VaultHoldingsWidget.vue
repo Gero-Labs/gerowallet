@@ -11,7 +11,7 @@
       <div class="vault-holdings__total">
         <span class="vault-holdings__big g-num" data-test="vault-holdings-total">{{ hide ? HIDDEN : totals.priced ? moneyText(totals.usd, fiat) : '—' }}</span>
         <span v-if="!hide && totals.change24hPercent !== null" class="t-body-sm" :class="totals.change24hPercent > 0 ? 'delta-up' : totals.change24hPercent < 0 ? 'delta-down' : 'vault-holdings__muted'">
-          {{ formatSignedChange(totals.change24hPercent) }} {{ $t('gerovault.assets.change24h') }}
+          {{ $t('gerovault.assets.change24hValue', { change: formatSignedChange(totals.change24hPercent) }) }}
         </span>
       </div>
       <ul class="vault-holdings__rows">

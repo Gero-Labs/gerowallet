@@ -35,31 +35,31 @@
       <!-- Summary chips -->
       <div class="peer-chips">
         <span class="chip" :class="{ 'chip-active': filter === 'all' }" @click="filter = 'all'">
-          {{ $t('common.all') }} {{ peerData.peers?.length || 0 }}
+          {{ $t('poolOperator.allPeersCount', { count: peerData.peers?.length || 0 }) }}
         </span>
         <span v-if="peerData.inbound" class="chip chip-in" :class="{ 'chip-active': filter === 'in' }" @click="filter = filter === 'in' ? 'all' : 'in'">
-          <v-icon size="9" color="var(--g-accent)">mdi-arrow-down-bold</v-icon> {{ peerData.inbound }} {{ $t('poolOperator.inbound') }}
+          <v-icon size="9" color="var(--g-accent)">mdi-arrow-down-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.inbound, label: $t('poolOperator.inbound') }) }}
         </span>
         <span v-if="peerData.outbound" class="chip chip-out" :class="{ 'chip-active': filter === 'out' }" @click="filter = filter === 'out' ? 'all' : 'out'">
-          <v-icon size="9" color="warning">mdi-arrow-up-bold</v-icon> {{ peerData.outbound }} {{ $t('poolOperator.outbound') }}
+          <v-icon size="9" color="warning">mdi-arrow-up-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.outbound, label: $t('poolOperator.outbound') }) }}
         </span>
         <span v-if="peerData.bidirectional" class="chip chip-bi" :class="{ 'chip-active': filter === 'bi' }" @click="filter = filter === 'bi' ? 'all' : 'bi'">
-          <v-icon size="9" color="var(--g-info)">mdi-swap-vertical-bold</v-icon> {{ peerData.bidirectional }} Bi
+          <v-icon size="9" color="var(--g-info)">mdi-swap-vertical-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.bidirectional, label: 'Bi' }) }}
         </span>
         <span v-if="peerData.hotPeers" class="chip chip-hot" :class="{ 'chip-active': filter === 'hot' }" @click="filter = filter === 'hot' ? 'all' : 'hot'">
-          <span class="chip-dot dot-hot" /> {{ peerData.hotPeers }} {{ $t('poolOperator.hot') }}
+          <span class="chip-dot dot-hot" /> {{ $t('poolOperator.countLabel', { count: peerData.hotPeers, label: $t('poolOperator.hot') }) }}
         </span>
         <span v-if="peerData.warmPeers" class="chip chip-warm" :class="{ 'chip-active': filter === 'warm' }" @click="filter = filter === 'warm' ? 'all' : 'warm'">
-          <span class="chip-dot dot-warm" /> {{ peerData.warmPeers }} {{ $t('poolOperator.warm') }}
+          <span class="chip-dot dot-warm" /> {{ $t('poolOperator.countLabel', { count: peerData.warmPeers, label: $t('poolOperator.warm') }) }}
         </span>
         <span v-if="peerData.coldPeers" class="chip chip-cold" :class="{ 'chip-active': filter === 'cold' }" @click="filter = filter === 'cold' ? 'all' : 'cold'">
-          <span class="chip-dot dot-cold" /> {{ peerData.coldPeers }} {{ $t('poolOperator.cold') }}
+          <span class="chip-dot dot-cold" /> {{ $t('poolOperator.countLabel', { count: peerData.coldPeers, label: $t('poolOperator.cold') }) }}
         </span>
         <span v-if="relayCount" class="chip chip-relay" :class="{ 'chip-active': filter === 'relay' }" @click="filter = filter === 'relay' ? 'all' : 'relay'">
-          <v-icon size="9" color="var(--g-accent)">mdi-access-point</v-icon> {{ relayCount }} {{ $t('poolOperator.myRelays') }}
+          <v-icon size="9" color="var(--g-accent)">mdi-access-point</v-icon> {{ $t('poolOperator.countLabel', { count: relayCount, label: $t('poolOperator.myRelays') }) }}
         </span>
         <span v-if="configuredCount" class="chip chip-cfg" :class="{ 'chip-active': filter === 'cfg' }" @click="filter = filter === 'cfg' ? 'all' : 'cfg'">
-          <v-icon size="9" color="success">mdi-check-circle</v-icon> {{ configuredCount }} {{ $t('poolOperator.configured') }}
+          <v-icon size="9" color="success">mdi-check-circle</v-icon> {{ $t('poolOperator.countLabel', { count: configuredCount, label: $t('poolOperator.configured') }) }}
         </span>
       </div>
 

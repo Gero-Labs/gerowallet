@@ -223,6 +223,7 @@ export default {
   'assets.hideScamCollectibles': 'Hide Scam Collectibles',
   'assets.hideScamTokens': 'Hide Scam Tokens',
   'assets.hideUnverifiedTokens': 'Hide Unverified Tokens',
+  // deprecated: superseded by assets.itemsCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'assets.items': 'items',
   'assets.metadata': 'Metadata',
   'assets.myAssets': 'My Assets',
@@ -255,6 +256,7 @@ export default {
   'assets.noCollectibles': 'No collectibles available',
   'blog.loadFailed': 'Failed to load blog posts',
   'blog.loadFailedConnection': 'Could not connect to the blog. Please check your internet connection.',
+  // deprecated: superseded by blog.minReadCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'blog.minRead': 'min read',
   'blog.search': 'Search',
   'blog.noMorePosts': 'No more posts to load',
@@ -389,6 +391,7 @@ export default {
   'card.globalAcceptance': 'Global Acceptance',
   'card.globalAcceptanceDesc': 'Shop online or in-store worldwide, just like a traditional debit or credit card.',
   'card.groceries': 'Groceries',
+  // deprecated: superseded by card.priceInGero (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.inGero': 'in $GERO',
   'card.inactive': 'Inactive',
   'card.kaiserExchangeInternational': 'Digi Ex Pro (Pty) Ltd, trading as Zione',
@@ -5500,6 +5503,7 @@ export default {
   'transactions.address': 'Address',
   'transactions.tokens': 'Tokens',
   'transactions.utxoDetails': 'UTxO Details',
+  // deprecated: superseded by transactions.lovelaceAmount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'transactions.lovelace': 'Lovelace',
   'transactions.nativeTokens': 'Native Tokens',
   'transactions.datum': 'Datum',
@@ -5733,6 +5737,7 @@ export default {
   'wallet.duplicateRecipient': 'Duplicate recipient',
   'wallet.removeRecipient': 'Remove recipient',
   'wallet.noContacts': 'No contacts saved yet',
+  // deprecated: superseded by wallet.amountLockedForTokens (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'wallet.lockedForTokens': 'locked for native tokens in wallet',
   'wallet.sendEntireWallet': 'Send Entire Wallet',
   'wallet.adaRequiredForTokens': 'ADA is required to carry tokens on Cardano',
@@ -6762,6 +6767,7 @@ export default {
   'miniGero.gainers': 'Gainers',
   'miniGero.losers': 'Losers',
   'miniGero.new': 'New',
+  // deprecated: superseded by miniGero.volValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'miniGero.vol': 'vol',
   'miniGero.marketCap': 'Market Cap',
   'miniGero.volume24h': '24h Volume',
@@ -7903,6 +7909,7 @@ export default {
   'midnight.privateBalances.progress': '{applied} / {highest} events applied',
   'midnight.privateBalances.locked': 'Unlock to synchronize your private tokens.',
   'midnight.privateBalances.empty': 'No private tokens found.',
+  // deprecated: superseded by gerovault.assets.baseUnits (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'midnight.privateBalances.baseUnits': 'base units',
   'midnight.privateBalances.unlock': 'Unlock your wallet to read private token balances. Synchronization stops when you lock or switch wallets.',
   'midnight.privateBalances.failed': 'Private balance synchronization could not start.',
@@ -9136,4 +9143,16 @@ export default {
   'receive.specifyAmountOptional': 'Specify Amount (Optional)',
   'receive.amountBtc': 'Amount (BTC)',
   'errors.buildTransactionFailedReason': 'Failed to build transaction: {reason}',
+  // A number and its unit or label are one message too: Japanese writes {count}件, and puts a label before its count.
+  'miniGero.volValue': '{value} vol',
+  'babylon.blocksCount': '{count} blocks',
+  'gerovault.assets.change24hValue': '{change} 24h',
+  'blog.minReadCount': '{minutes} min read',
+  'wallet.amountLockedForTokens': '{amount} {ticker} locked for native tokens in wallet',
+  'assets.itemsCount': '{count} item | {count} items',
+  'poolOperator.countLabel': '{count} {label}',
+  'poolOperator.allPeersCount': 'All {count}',
+  'transactions.lovelaceAmount': '({amount} lovelace)',
+  'card.priceInGero': '{price} in $GERO',
+  'transactions.plusTokens': '+{count} token | +{count} tokens',
 }

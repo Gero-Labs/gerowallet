@@ -480,7 +480,7 @@ const paramItems = computed(() => {
       key: 'duration',
       label: t('babylon.duration'),
       tooltip: t('babylon.tooltip.duration'),
-      value: `${formatInt(p.min_staking_time ?? 0)}–${formatInt(p.max_staking_time ?? 0)} ${t('babylon.blocks')}`,
+      value: t('babylon.blocksCount', { count: `${formatInt(p.min_staking_time ?? 0)}–${formatInt(p.max_staking_time ?? 0)}` }),
     },
     { key: 'unbonding', label: t('babylon.unbondingTime'), tooltip: t('babylon.tooltip.unbondingTime'), value: formatUnbonding(p.unbonding_time) },
   ];

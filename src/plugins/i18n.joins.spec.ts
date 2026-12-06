@@ -62,6 +62,43 @@ describe('sentences that templates used to join', () => {
   });
 });
 
+// `{{ count }} {{ $t('assets.items') }}` puts every language's number before its unit, a space apart.
+// Japanese writes 12件 with no space, and puts a label before its count.
+describe('a number and its unit or label', () => {
+  it('reads in English exactly as the joined fragments did', () => {
+    expect(en('miniGero.volValue', { value: '1.2M' })).toBe('1.2M vol');
+    expect(en('babylon.blocksCount', { count: '10,000' })).toBe('10,000 blocks');
+    expect(en('gerovault.assets.change24hValue', { change: '▲ 1.2%' })).toBe('▲ 1.2% 24h');
+    expect(en('blog.minReadCount', { minutes: 4 })).toBe('4 min read');
+    expect(en('gerovault.assets.baseUnits', { quantity: '1000' })).toBe('1000 base units');
+    expect(en('wallet.amountLockedForTokens', { amount: '1.50', ticker: 'ADA' })).toBe('1.50 ADA locked for native tokens in wallet');
+    expect(en('poolOperator.countLabel', { count: 12, label: 'In' })).toBe('12 In');
+    expect(en('poolOperator.allPeersCount', { count: 12 })).toBe('All 12');
+    expect(en('transactions.lovelaceAmount', { amount: '1500000' })).toBe('(1500000 lovelace)');
+    expect(en('card.priceInGero', { price: '€15' })).toBe('€15 in $GERO');
+  });
+
+  it('lets Japanese attach the unit, or put the label first', () => {
+    expect(ja('miniGero.volValue', { value: '1.2M' })).toBe('出来高：1.2M');
+    expect(ja('babylon.blocksCount', { count: '10,000' })).toBe('10,000ブロック');
+    expect(ja('gerovault.assets.change24hValue', { change: '▲ 1.2%' })).toBe('▲ 1.2%（24時間）');
+    expect(ja('blog.minReadCount', { minutes: 4 })).toBe('4分で読めます');
+    expect(ja('wallet.amountLockedForTokens', { amount: '1.50', ticker: 'ADA' })).toBe('1.50 ADAはウォレット内のネイティブトークン用にロック中');
+    expect(ja('poolOperator.countLabel', { count: 12, label: '受信' })).toBe('受信：12');
+    expect(ja('poolOperator.allPeersCount', { count: 12 })).toBe('すべて：12');
+    expect(ja('transactions.lovelaceAmount', { amount: '1500000' })).toBe('（1500000 lovelace）');
+    expect(ja('card.priceInGero', { price: '€15' })).toBe('€15相当の$GERO');
+  });
+
+  // The count shown may be formatted ("1,234"); the number given beside it picks the form.
+  it('has a form for one and for several, where English used to say "1 items"', () => {
+    expect(i18n.tc('assets.itemsCount', 1, { count: '1' })).toBe('1 item');
+    expect(i18n.tc('assets.itemsCount', 1234, { count: '1,234' })).toBe('1,234 items');
+    expect(i18n.tc('transactions.plusTokens', 1, { count: 1 })).toBe('+1 token');
+    expect(i18n.tc('transactions.plusTokens', 3, { count: 3 })).toBe('+3 tokens');
+  });
+});
+
 describe('templates', () => {
   const root = join(__dirname, '..');
   const templates = (readdirSync(root, { recursive: true }) as string[]).filter((path) => path.endsWith('.vue'));
@@ -73,6 +110,18 @@ describe('templates', () => {
     const offenders = templates.flatMap((path) => readFileSync(join(root, path), 'utf8').split('\n')
       .map((line, index) => (joined.test(line) ? `${path}:${index + 1}` : ''))
       .filter(Boolean));
+    expect(offenders).toEqual([]);
+  });
+
+  // `{{ n }} {{ $t('babylon.blocks') }}` is the unit join above. The two files left are not units:
+  // a year before the company's name, and two sentences side by side.
+  it('never put a bare translation after a value', () => {
+    const joined = /\}\} ?\{\{ ?\$?t\((['"`])[\w.]+\1\)(?:\.to(?:Lower|Upper)Case\(\))? ?\}\}/;
+    const known = ['modules/welcome/components/WalletCreation/WalletCreation.vue', 'modules/wallet/components/dashboard/card-order-steps/DeliveryFeePanel.vue'];
+    const offenders = templates.filter((path) => !known.includes(path))
+      .flatMap((path) => readFileSync(join(root, path), 'utf8').split('\n')
+        .map((line, index) => (joined.test(line) ? `${path}:${index + 1}` : ''))
+        .filter(Boolean));
     expect(offenders).toEqual([]);
   });
 });

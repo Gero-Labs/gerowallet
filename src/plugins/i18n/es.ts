@@ -223,6 +223,7 @@ export default {
   'assets.hideScamCollectibles': 'Ocultar coleccionables fraudulentos',
   'assets.hideScamTokens': 'Ocultar tokens fraudulentos',
   'assets.hideUnverifiedTokens': 'Ocultar tokens no verificados',
+  // deprecated: superseded by assets.itemsCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'assets.items': 'elementos',
   'assets.metadata': 'Metadatos',
   'assets.myAssets': 'Mis activos',
@@ -255,6 +256,7 @@ export default {
   'assets.noCollectibles': 'No hay coleccionables disponibles',
   'blog.loadFailed': 'No se pudieron cargar las publicaciones del blog',
   'blog.loadFailedConnection': 'No se pudo conectar con el blog. Revisa tu conexión a internet.',
+  // deprecated: superseded by blog.minReadCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'blog.minRead': 'min de lectura',
   'blog.search': 'Buscar',
   'blog.noMorePosts': 'No hay más publicaciones para cargar',
@@ -389,6 +391,7 @@ export default {
   'card.globalAcceptance': 'Aceptación global',
   'card.globalAcceptanceDesc': 'Compra en línea o en tiendas de todo el mundo, igual que con una tarjeta de débito o crédito tradicional.',
   'card.groceries': 'Supermercado',
+  // deprecated: superseded by card.priceInGero (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.inGero': 'en $GERO',
   'card.inactive': 'Inactiva',
   'card.kaiserExchangeInternational': 'Digi Ex Pro (Pty) Ltd, que opera como Zione',
@@ -5431,6 +5434,7 @@ export default {
   'transactions.address': 'Dirección',
   'transactions.tokens': 'Tokens',
   'transactions.utxoDetails': 'Detalles del UTxO',
+  // deprecated: superseded by transactions.lovelaceAmount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'transactions.lovelace': 'Lovelace',
   'transactions.nativeTokens': 'Tokens nativos',
   'transactions.datum': 'Datum',
@@ -5664,6 +5668,7 @@ export default {
   'wallet.duplicateRecipient': 'Destinatario duplicado',
   'wallet.removeRecipient': 'Quitar destinatario',
   'wallet.noContacts': 'Aún no hay contactos guardados',
+  // deprecated: superseded by wallet.amountLockedForTokens (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'wallet.lockedForTokens': 'bloqueados por los tokens nativos de tu billetera',
   'wallet.sendEntireWallet': 'Enviar todos los activos disponibles',
   'wallet.adaRequiredForTokens': 'Se requiere ADA para transportar tokens en Cardano',
@@ -6644,6 +6649,7 @@ export default {
   'miniGero.gainers': 'Mayores alzas',
   'miniGero.losers': 'Mayores bajas',
   'miniGero.new': 'Nuevos',
+  // deprecated: superseded by miniGero.volValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'miniGero.vol': 'vol.',
   'miniGero.marketCap': 'Cap. de mercado',
   'miniGero.volume24h': 'Volumen 24h',
@@ -7702,6 +7708,7 @@ export default {
   'midnight.privateBalances.progress': '{applied} / {highest} eventos aplicados',
   'midnight.privateBalances.locked': 'Desbloquea para sincronizar tus tokens privados.',
   'midnight.privateBalances.empty': 'No se encontraron tokens privados.',
+  // deprecated: superseded by gerovault.assets.baseUnits (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'midnight.privateBalances.baseUnits': 'unidades base',
   'midnight.privateBalances.unlock': 'Desbloquea tu billetera para leer los saldos de tokens privados. La sincronización se detiene cuando bloqueas o cambias de billetera.',
   'midnight.privateBalances.failed': 'No se pudo iniciar la sincronización del saldo privado.',
@@ -8904,4 +8911,16 @@ export default {
   'receive.specifyAmountOptional': 'Especificar monto (opcional)',
   'receive.amountBtc': 'Monto (BTC)',
   'errors.buildTransactionFailedReason': 'No se pudo crear la transacción: {reason}',
+  // A number and its unit or label are one message too: Japanese writes {count}件, and puts a label before its count.
+  'miniGero.volValue': '{value} vol.',
+  'babylon.blocksCount': '{count} bloques',
+  'gerovault.assets.change24hValue': '{change} 24 h',
+  'blog.minReadCount': '{minutes} min de lectura',
+  'wallet.amountLockedForTokens': '{amount} {ticker} bloqueados por los tokens nativos de tu billetera',
+  'assets.itemsCount': '{count} elemento | {count} elementos',
+  'poolOperator.countLabel': '{count} {label}',
+  'poolOperator.allPeersCount': 'Todos {count}',
+  'transactions.lovelaceAmount': '({amount} lovelace)',
+  'card.priceInGero': '{price} en $GERO',
+  'transactions.plusTokens': '+{count} token | +{count} tokens',
 }
