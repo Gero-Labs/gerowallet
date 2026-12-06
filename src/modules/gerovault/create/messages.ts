@@ -54,6 +54,7 @@ export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   INDEX_SPACE_EXHAUSTED: 'gerovault.create.own.problem.indexSpace',
   INVALID_HISTORY: 'gerovault.create.own.problem.history',
   STORE_UNAVAILABLE: 'gerovault.create.own.problem.store',
+  DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
   NETWORK: 'gerovault.invite.problem.NETWORK',
   EXPIRED: 'gerovault.invite.problem.EXPIRED',
   KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',

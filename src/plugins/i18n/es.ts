@@ -4792,6 +4792,7 @@ export default {
   'gerovault.invite.link.title': 'Vincula este dispositivo con {vault}',
   'gerovault.invite.link.text': '{name} ya tiene las claves de todos los propietarios. Aprueba una vez para vincular este dispositivo con {vault}. No se envía ni se gasta nada.',
   'gerovault.invite.link.action': 'Vincular este dispositivo',
+  'gerovault.invite.link.deviceClosed': 'Podrás vincular este dispositivo cuando las bóvedas estén disponibles para esta billetera de hardware.',
   'gerovault.invite.link.rowApprove': 'Falta un paso: vincula este dispositivo.',
   'gerovault.invite.link.chipApprove': 'Te necesita',
   'gerovault.invite.link.details': 'Detalles',

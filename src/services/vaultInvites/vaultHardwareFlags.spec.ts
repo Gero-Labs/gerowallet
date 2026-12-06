@@ -8,8 +8,8 @@ vi.mock('@/shared/utils/featureFlagMirror', () => ({
 }));
 vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
   const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
-  // Ledger's code in the build, as it is once its signing is in.
-  return { ...actual, mayAddVaultKey: (type: string | null | undefined, flags: Record<string, unknown>, allowed: readonly string[] = ['Ledger']) => actual.mayAddVaultKey(type, flags, allowed) };
+  // Ledger's and Trezor's code in the build, so each is refused by its own flag.
+  return { ...actual, mayAddVaultKey: (type: string | null | undefined, flags: Record<string, unknown>, allowed: readonly string[] = ['Ledger', 'Trezor']) => actual.mayAddVaultKey(type, flags, allowed) };
 });
 
 import { newVaultKeyOpenInWorker } from './vaultHardwareFlags';
@@ -26,7 +26,7 @@ describe('the vault hardware flags in the worker', () => {
     expect(await newVaultKeyOpenInWorker('Ledger')).toBe(false);
     mirror.value = { isVaultsLedgerEnabled: true };
     expect(await newVaultKeyOpenInWorker('Ledger')).toBe(true);
-    // Another device's flag opens nothing for this one.
+    // Trezor is in the build too: Ledger's flag opens nothing for it.
     expect(await newVaultKeyOpenInWorker('Trezor')).toBe(false);
   });
 

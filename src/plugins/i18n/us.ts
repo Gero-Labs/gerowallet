@@ -4856,6 +4856,7 @@ export default {
   'gerovault.invite.link.title': 'Link this device to {vault}',
   'gerovault.invite.link.text': '{name} now has every owner\'s keys. Approve once to link this device to {vault}. Nothing is sent or spent.',
   'gerovault.invite.link.action': 'Link this device',
+  'gerovault.invite.link.deviceClosed': 'Linking this device opens once vaults are open to this hardware wallet.',
   'gerovault.invite.link.rowApprove': 'One step left: link this device.',
   'gerovault.invite.link.chipApprove': 'Needs you',
   'gerovault.invite.link.details': 'Details',

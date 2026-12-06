@@ -107,6 +107,8 @@ import { newVaultKeyOpenInWorker } from './vaultHardwareFlags';
 // Errors and views
 
 export type InviteErrorCode =
+  /** A hardware wallet's device type is not open to new vault keys yet (its flag, `vaultHardware.ts`). */
+  | 'DEVICE_NOT_OPEN'
   | 'NOT_FOUND'
   | 'INVALID_INPUT'
   | 'INVALID_NAME'
@@ -654,7 +656,7 @@ export function createInviteService(deps: InviteServiceDeps) {
    */
   async function assertNewVaultKeyOpen(wallet: Pick<Wallet, 'type'>): Promise<void> {
     const open = await (deps.newVaultKeyOpen ?? newVaultKeyOpenInWorker)(wallet.type);
-    if (!open) fail('NOT_SUPPORTED');
+    if (!open) fail('DEVICE_NOT_OPEN');
   }
 
   async function openKey(walletId: number, auth: VaultKeyAuth, index: number | VaultIndexChooser): Promise<VaultKeyMaterial> {

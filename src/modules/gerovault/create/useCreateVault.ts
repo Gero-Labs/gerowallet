@@ -155,6 +155,7 @@ export type UnlockProblem =
   | 'INDEX_SPACE_EXHAUSTED'
   | 'INVALID_HISTORY'
   | 'STORE_UNAVAILABLE'
+  | 'DEVICE_NOT_OPEN'
   | 'KEY_GROUP_UNAVAILABLE'
   /** The chain could not be checked for vaults that already use this wallet's keys. */
   | 'CHAIN_UNREADABLE'
@@ -186,6 +187,7 @@ function unlockProblemOf(code: InviteClientCode): UnlockProblem {
     case 'CHAIN_UNREADABLE':
     case 'CHAIN_UNSUPPORTED':
     case 'EXPIRED':
+    case 'DEVICE_NOT_OPEN':
       return code;
     case 'NETWORK':
     case 'RATE_LIMITED':
