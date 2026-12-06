@@ -446,16 +446,24 @@ function walletNetwork(wallet: Wallet): VaultNetwork | null {
 }
 
 /**
- * The device refused, timed out, went away or answered wrongly while the vault key signed (a Ledger
- * or a Keystone), or the key could not be opened. Every vault device's error class belongs here, and
- * in `apiFailure`: one missing is logged and swallowed, so the page hears nothing and the key stays.
+ * The error of each device that can hold a vault key, passed to the page with its own code. One list,
+ * read by `isDeviceFailure` and `apiFailure`: a device left out of one of them fails silently (a
+ * refusal on the device during the binding logged and dropped, the page told nothing happened).
  */
-function isDeviceFailure(error: unknown): error is LedgerVaultError | KeystoneVaultError | OwnAccountKeyError {
-  return error instanceof LedgerVaultError || error instanceof KeystoneVaultError || error instanceof OwnAccountKeyError;
+const VAULT_DEVICE_ERRORS = [LedgerVaultError, KeystoneVaultError] as const;
+type VaultDeviceError = InstanceType<typeof VAULT_DEVICE_ERRORS[number]>;
+
+function isVaultDeviceError(error: unknown): error is VaultDeviceError {
+  return VAULT_DEVICE_ERRORS.some(type => error instanceof type);
+}
+
+/** The device refused, timed out or went away while the vault key signed, or the key closed. */
+function isDeviceFailure(error: unknown): error is VaultDeviceError | OwnAccountKeyError {
+  return isVaultDeviceError(error) || error instanceof OwnAccountKeyError;
 }
 
 function apiFailure(error: unknown, setups?: readonly StoredSetup[]): never {
-  if (error instanceof InviteServiceError || error instanceof LedgerVaultError || error instanceof KeystoneVaultError) throw error;
+  if (error instanceof InviteServiceError || isVaultDeviceError(error)) throw error;
   if (error instanceof OwnAccountKeyError) {
     if (error.code === 'wrong-password' || error.code === 'cancelled') return fail('WRONG_PASSWORD');
     if (error.code === 'throttled') return fail('THROTTLED', error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined);
