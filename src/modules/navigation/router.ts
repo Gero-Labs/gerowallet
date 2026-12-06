@@ -59,6 +59,7 @@ const GerovaultCreate = lazyPage(() => import('@/modules/gerovault/views/Gerovau
 const GerovaultVault = lazyPage(() => import('@/modules/gerovault/views/GerovaultVault.vue'));
 const GerovaultTabPanel = lazyPage(() => import('@/modules/gerovault/views/GerovaultTabPanel.vue'));
 const GerovaultSpend = lazyPage(() => import('@/modules/gerovault/views/GerovaultSpend.vue'));
+const GerovaultKeylessVault = lazyPage(() => import('@/modules/gerovault/views/GerovaultKeylessVault.vue'));
 const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/views/GerovaultImportSignatures.vue'));
 
 import WalletStore from '@/stores/walletStore';
@@ -71,6 +72,7 @@ import {
   GEROVAULT_PROPOSAL_ROUTE,
   GEROVAULT_ROUTE_NAMES,
   GEROVAULT_SPEND_ROUTE,
+  GEROVAULT_KEYLESS_ROUTE,
   GEROVAULT_TAB_ROUTES,
   GEROVAULT_TABS,
   GEROVAULT_VAULT_ROUTE,
@@ -258,6 +260,8 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: '', name: GEROVAULT_OVERVIEW_ROUTE, component: GerovaultOverview },
       { path: 'create', name: GEROVAULT_CREATE_ROUTE, component: GerovaultCreate },
+      // A vault followed or prepared for without a key (GV-153): before `:vaultId`, which it is not.
+      { path: 'following/:vaultId', name: GEROVAULT_KEYLESS_ROUTE, component: GerovaultKeylessVault },
       {
         // The vault screen; its tabs are child routes rendered inside it.
         path: ':vaultId',
@@ -589,6 +593,7 @@ export function isRouteUnderMaintenance(routeName: string | null | undefined): b
     case GEROVAULT_SPEND_ROUTE:
     case GEROVAULT_IMPORT_SIGNATURES_ROUTE:
     case GEROVAULT_PROPOSAL_ROUTE:
+    case GEROVAULT_KEYLESS_ROUTE:
       return !featureFlagsStore.isVaultsEnabled();
 
     // Add other routes that can be under maintenance here

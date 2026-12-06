@@ -75,7 +75,8 @@ describe('JoinedVerifyDialog', () => {
     (document.querySelector('[data-test="joined-link"]') as HTMLButtonElement).click();
     await flushPromises();
     expect(auth).toHaveBeenCalledWith('secret');
-    expect(linkDevice).toHaveBeenCalledWith('b2'.repeat(16), { password: 'secret' });
+    // No proposer named in the round: the admit list is empty (GV-153, fail closed).
+    expect(linkDevice).toHaveBeenCalledWith('b2'.repeat(16), { password: 'secret' }, []);
     expect(w.emitted('changed')).toHaveLength(1);
   });
 
