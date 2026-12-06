@@ -44,13 +44,26 @@
             </router-link>
           </GNote>
 
-          <div v-if="proposerName || memoText" class="proposal-dialog__about">
+          <div v-if="proposerName || memoText || detail.preparedBy || detail.reference" class="proposal-dialog__about">
             <p v-if="proposerName" class="t-body-sm proposal-dialog__line" data-test="proposal-about">
               {{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}
             </p>
+            <!-- Prepared by a proposer device (GV-111): it signed nothing, and the role is the apps' rule, not the chain's. -->
+            <template v-if="detail.preparedBy">
+              <p class="t-body-sm proposal-dialog__line" data-test="proposal-prepared-by">
+                {{ $t('gerovault.proposals.preparedBy', { name: displayLabel(detail.preparedBy.label) }) }}
+              </p>
+              <p class="t-caption proposal-dialog__hint" data-test="proposal-proposer-note">
+                {{ $t(detail.preparedBy.standing === 'bound' ? 'gerovault.proposals.proposerNote' : 'gerovault.proposals.proposerGone') }}
+              </p>
+            </template>
             <!-- The proposer's note, whole: a claim by a co-owner, shown as text only. -->
             <p v-if="memoText" class="t-body-sm proposal-dialog__line" data-test="proposal-note">
               <span class="proposal-dialog__label">{{ $t('gerovault.proposals.memoLabel') }}</span> {{ memoText }}
+            </p>
+            <!-- The proposer's reference (GV-114): their text, never a verified fact. -->
+            <p v-if="detail.reference" class="t-body-sm proposal-dialog__line" data-test="proposal-reference">
+              <span class="proposal-dialog__label">{{ $t('gerovault.proposals.referenceLabel') }}</span> {{ displayLabel(detail.reference) }}
             </p>
           </div>
 
@@ -295,7 +308,8 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const support = computed(() => signerSupport(wallet.value));
 /** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
-const canSignHere = computed(() => support.value === 'software' || support.value === 'passkey');
+// A device bound as a proposer (GV-111) signs nothing, whatever the wallet: the worker refuses it too.
+const canSignHere = computed(() => (support.value === 'software' || support.value === 'passkey') && room.value?.proposerDevice !== true);
 const describe = (error: unknown) => proposalErrorText(error, t);
 
 // What the background holds for this proposal ---------------------------------------------------

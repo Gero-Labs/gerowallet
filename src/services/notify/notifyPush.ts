@@ -42,12 +42,14 @@ export type VaultPushLookup =
  * (`proposalService.forPush`): who did what to which proposal of which vault.
  */
 export interface VaultProposalPushLookup {
-  /** `drepKey`: a co-owner shared their DRep key (GV-93); `addressBook`: a co-owner changed the vault's address book (GV-33). Neither names a proposal. */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook';
+  /** `drepKey`: a co-owner shared their DRep key (GV-93); `addressBook`: a co-owner changed the vault's address book (GV-33); `note`: a co-owner commented on a transaction (GV-114). None names a proposal. */
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook' | 'note';
   /** `addressBook` only: nothing changed (an entry shared again). */
   readonly quiet?: boolean;
   /** This owner switched this kind of event off for the vault (GV-35). */
   readonly muted?: boolean;
+  /** `who` is a proposer device's label (GV-111): the line names its role. */
+  readonly byProposer?: true;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -71,8 +73,10 @@ export interface VaultReminderLookup {
   readonly proposalId: string;
   /** The vault's local name, or empty. */
   readonly vault: string;
-  /** The label of the owner who proposed (a claim), or empty. */
+  /** The label of the owner who proposed, or of the proposer device that prepared it (a claim), or empty. */
   readonly who: string;
+  /** A proposer device prepared it (GV-111): named as one, never as a co-owner. */
+  readonly byProposer?: true;
 }
 
 export { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE, vaultReminderTag };
@@ -323,15 +327,18 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
             : found.kind === 'submitted' ? strings.PUSH_VAULT_PROPOSAL_SENT
               : found.kind === 'rejected' ? strings.PUSH_VAULT_PROPOSAL_REJECTED
                 : found.kind === 'drepKey' ? strings.PUSH_VAULT_DREP_KEY
+                  : found.kind === 'note' ? strings.PUSH_VAULT_NOTE
                   : strings.PUSH_VAULT_PROPOSAL_CANCELLED;
       // Both names are claims (a participant label, a local vault name): shown through displayLabel.
       body = template
-        .replace('{name}', found.who ? displayLabel(found.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+        // A proposer device (GV-111) is named with its role: it is no co-owner and signs nothing.
+        .replace('{name}', found.who ? (found.byProposer ? strings.PUSH_VAULT_PROPOSER.replace('{name}', displayLabel(found.who)) : displayLabel(found.who)) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
         .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     }
     // A DRep key opens the vault's Governance tab, where the keys are listed; anything else its proposal.
     const x = !found ? {} : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' }
-      : { vaultId: found.vaultId, proposalId: found.proposalId, ...(found.needsMe && found.need ? { need: found.need } : {}) };
+      : found.kind === 'note' ? { vaultId: found.vaultId, vaultTab: 'history' }
+        : { vaultId: found.vaultId, proposalId: found.proposalId, ...(found.needsMe && found.need ? { need: found.need } : {}) };
     const route = routeFor('vault', x, true);
     const tag = p.e;
     const timestamp = p.ts || now();
@@ -356,7 +363,7 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     const strings = pushStrings[pushLocale(await deps.locale())];
     const title = strings.PUSH_VAULT_REMINDER_TITLE;
     const body = (reminder.kind === 'expiring' ? strings.PUSH_VAULT_REMINDER_EXPIRING : strings.PUSH_VAULT_REMINDER)
-      .replace('{name}', reminder.who ? displayLabel(reminder.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+      .replace('{name}', reminder.who ? (reminder.byProposer ? strings.PUSH_VAULT_PROPOSER.replace('{name}', displayLabel(reminder.who)) : displayLabel(reminder.who)) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
       .replace('{vault}', reminder.vault ? displayLabel(reminder.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     const x = { vaultId: reminder.vaultId, proposalId: reminder.proposalId, need: 'sign' };
     const route = routeFor('vault', x, true);

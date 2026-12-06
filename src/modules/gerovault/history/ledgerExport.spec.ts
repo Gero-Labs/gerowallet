@@ -75,7 +75,7 @@ describe('the ledger export', () => {
   it('writes Gero CSV under the design’s header, one row per asset leg, fiat cells empty and memos never run', () => {
     const lines = geroCsv(exportRows(history, entries, proposals, TIP, ALL, names), VAULT_ID, ALL).trimEnd().split('\r\n');
     expect(lines[0]).toBe(GERO_CSV_HEADER.join(','));
-    expect(lines[0]).toBe('id,vault_id,time,block,slot,depth,status,supersedes,type,category,counterparty,label,asset,amount,fee_ada,fiat_at_tx,fiat_ccy,rate_source,rate_time,proposer,approvers,signers,executor,delegate_key,order_id,memo');
+    expect(lines[0]).toBe('id,vault_id,time,block,slot,depth,status,supersedes,type,category,counterparty,label,asset,amount,fee_ada,fiat_at_tx,fiat_ccy,rate_source,rate_time,proposer,approvers,signers,executor,delegate_key,order_id,memo,notes');
     const cells = (line: string) => line.split(',');
     // Provider-only: no asset, no amount, marked.
     expect(cells(lines[1]).slice(5, 9)).toEqual(['4', 'provider_only', '', 'provider_only']);
@@ -114,6 +114,17 @@ describe('the ledger export', () => {
     expect(csvCell('a,b')).toBe('"a,b"');
     expect(csvCell('plain')).toBe('plain');
     expect(exportFileName(VAULT_ID, 'koinly_csv', Date.UTC(2026, 11, 1))).toBe('gerovault-abababab-koinly-2026-12-01.csv');
+  });
+});
+
+describe('a request a proposer device prepared (GV-111)', () => {
+  it('writes the proposer’s label and role in the proposer column, only when who approved is asked for', () => {
+    const prepared = new Map<string, HistoryProposal>([[hash(2), { proposalId: 'p', memo: 'Invoice 42', signed: ['aa', 'bb'], preparedBy: { label: 'Bookkeeper', standing: 'removed' } }]]);
+    const row = exportRows(history, entries, prepared, TIP, ALL, names).find(r => r.txHash === hash(2));
+    expect(row).toMatchObject({ proposer: 'Bookkeeper (proposer)', approvers: ['Adam', 'Bob'] });
+    const line = geroCsv([row as NonNullable<typeof row>], VAULT_ID, ALL).split('\r\n')[1].split(',');
+    expect(line[GERO_CSV_HEADER.indexOf('proposer')]).toBe('Bookkeeper (proposer)');
+    expect(exportRows(history, entries, prepared, TIP, NONE, names).find(r => r.txHash === hash(2))).not.toHaveProperty('proposer');
   });
 });
 

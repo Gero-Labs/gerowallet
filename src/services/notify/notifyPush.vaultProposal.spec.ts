@@ -66,6 +66,21 @@ describe('vault proposal push', () => {
     expect((await h.store.getInbox())[0].needsYou).toBe(false);
   });
 
+  it('words a co-owner’s comment on a transaction and opens the vault’s History, asking nothing (GV-114)', async () => {
+    const h = harness(found({ kind: 'note', proposalId: '', who: 'Dana', needsMe: false }));
+    const r = await h.handlers.handlePush(push());
+    expect(strip(r.body)).toBe('Dana added a comment to a transaction of Ops petty cash');
+    expect(r.route).toEqual({ dashboard: `/vaults/${VAULT}/history`, sidepanel: null });
+    expect((await h.store.getInbox())[0]).toMatchObject({ needsYou: false, x: { vaultId: VAULT, vaultTab: 'history' } });
+  });
+
+  it('names a proposer device with its role, never as a co-owner (GV-111)', async () => {
+    const h = harness(found({ who: 'Bookkeeper', byProposer: true }));
+    expect(strip((await h.handlers.handlePush(push())).body)).toBe('Bookkeeper (proposer) asks the owners to sign a payment from Ops petty cash');
+    const de = harness(found({ who: 'Bookkeeper', byProposer: true }), 'de');
+    expect(strip((await de.handlers.handlePush(push())).body)).toContain('Bookkeeper (Antragsteller)');
+  });
+
   it('words a co-owner DRep key, opens the vault Governance tab and asks this owner for theirs', async () => {
     const h = harness(found({ kind: 'drepKey', proposalId: '', who: 'Dana', needsMe: true }));
     const r = await h.handlers.handlePush(push());
@@ -196,6 +211,12 @@ describe('vault request reminders and the last signature (GV-30)', () => {
     await on.handlers.showVaultReminder({ ...reminder, vault: '', who: '' });
     expect(on.deps.showNotification).toHaveBeenCalledWith('Deine Signatur fehlt noch', expect.objectContaining({ tag: `vault_reminder:${PROPOSAL}`, data: expect.objectContaining({ d: 'vault', x: { vaultId: VAULT, proposalId: PROPOSAL, need: 'sign' } }) }));
     expect(strip((await on.store.getInbox())[0].body)).toBe('Ein Miteigentümer wartet noch auf deine Signatur für eine Zahlung aus deinem Tresor');
+  });
+
+  it('names a proposer device as a proposer in a reminder, never as a co-owner (GV-111)', async () => {
+    const h = harness(null);
+    await h.handlers.showVaultReminder({ ...reminder, who: 'Bookkeeper', byProposer: true });
+    expect(strip((await h.store.getInbox())[0].body)).toBe('Bookkeeper (proposer) is still waiting for your signature on a payment from Ops petty cash');
   });
 
   it('carries no amount, address or memo in what it shows (only the two labels)', async () => {
