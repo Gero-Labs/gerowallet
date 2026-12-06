@@ -6,7 +6,10 @@
  * worker computes each digest and verifies each signature (`ledgerAttesters.ts`, `inviteKeys.ts`).
  *
  * - `exportVaultAccountKeys`: `m/1852'/1815'/0'` and `m/1854'/1815'/0'` in one request (one
- *   confirmation at most); each key is taken only for the exact path asked.
+ *   confirmation at most). The answer must hold exactly one well-formed key per path, in the order
+ *   asked; the device cannot be made to say which path a key is for, so the 1852' key is then
+ *   checked against the wallet's stored account key (`exportOwnLedgerKeys`), and every key the
+ *   1854' one gives must sign what the worker verifies.
  * - `signVaultDigest`: CIP-8 over a 32-byte digest with the vault payment key `0/index` (or, for a
  *   DRep key announcement's possession proof, the DRep key `3/index`), the payload not hashed and
  *   shown in hex, the key hash as the address field.

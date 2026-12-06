@@ -29,7 +29,7 @@ import { FieldRefusal } from '@/shared/gerovault/decode/refusals';
 import type { BundleInputRef } from '@/modules/gerovault/contracts';
 import { DEFAULT_VALIDITY_SLOTS, MAX_VALIDITY_SLOTS, NATIVE_FEE_MAX_LOVELACE } from './constants';
 import { spendError, VaultSpendError } from './errors';
-import type { VaultSpendContext } from './vaultSpendContext';
+import type { VaultReadContext, VaultSpendContext } from './vaultSpendContext';
 
 /** One payment the proposer asked for. */
 export interface SpendRecipient {
@@ -44,7 +44,8 @@ export interface SpendRecipient {
 export type SpendProtocolParameters = ProtocolParametersForInputSelection;
 
 export interface BuildSpendInput {
-  readonly context: VaultSpendContext;
+  /** The vault as anyone who may build for it knows it: an owner's spend context, or a keyless proposer's read context (GV-153). */
+  readonly context: VaultReadContext;
   /** UTxOs a chain reader returned for the vault's address. Others are ignored. */
   readonly utxos: readonly Cardano.Utxo[];
   readonly recipients: readonly SpendRecipient[];
@@ -157,7 +158,7 @@ export function utxoTotal(utxos: readonly Cardano.Utxo[]): { lovelace: bigint; a
  * `stake`, each signing owner's stake witness and the stake script are counted too; with `drep`, their
  * DRep witness and the vault's DRep script (GV-93).
  */
-export function estimatedWitness(context: VaultSpendContext, options: { readonly stake?: boolean; readonly drep?: boolean } = {}): Cardano.Witness {
+export function estimatedWitness(context: VaultReadContext, options: { readonly stake?: boolean; readonly drep?: boolean } = {}): Cardano.Witness {
   const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>();
   const count = context.threshold * (1 + (options.stake ? 1 : 0) + (options.drep ? 1 : 0));
   for (let i = 0; i < count; i++) {
@@ -175,7 +176,7 @@ export function normalizedUtxo([input, output]: Cardano.Utxo): Cardano.Utxo {
   return [input, { ...output, value: { coins: BigInt(output.value.coins), assets } }];
 }
 
-function recipientOutputs(recipients: readonly SpendRecipient[], context: VaultSpendContext, coinsPerUtxoByte: number): Cardano.TxOut[] {
+function recipientOutputs(recipients: readonly SpendRecipient[], context: VaultReadContext, coinsPerUtxoByte: number): Cardano.TxOut[] {
   if (!Array.isArray(recipients) || recipients.length === 0) spendError('NO_RECIPIENT', 'A spend pays at least one address');
   const minimum = computeMinimumCoinQuantity(coinsPerUtxoByte);
   return recipients.map((recipient, i) => {
