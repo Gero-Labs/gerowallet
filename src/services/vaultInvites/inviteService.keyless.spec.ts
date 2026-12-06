@@ -51,7 +51,7 @@ async function material(walletId: number, chooseOrIndex: number | VaultIndexChoo
   return {
     index, accountKey: account.toPublic().hex(), payment: keys.payment, stake: keys.stake, credential,
     attest: async subject => cip8AttestationOf(signer, credential, subject),
-    drepKey: '00'.repeat(32), signWithDRepKey: () => '00'.repeat(64), wipe: () => undefined,
+    drepKey: '00'.repeat(32), proveDRepKey: async () => ({ v: 1, possession: '00'.repeat(64) }), wipe: () => undefined,
   };
 }
 
