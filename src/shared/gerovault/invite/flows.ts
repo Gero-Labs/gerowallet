@@ -10,6 +10,7 @@ import { InviteLink, deriveLinkSecrets } from './link';
 import { DeclineBody, InviteVaultKeys, SignedAccept, SignedInvite, openDecline, openSignedAccept, openSignedInvite } from './payloads';
 import { WireDelivery, openForRecipient, openWithLinkKey } from './seal';
 import { BindingMessage, SetupCancelMessage, SetupStateExpectation, SetupStateMessage, openBindingMessage, openSetupState } from './setupState';
+import { KeylessBindingMessage, KeylessJoiner, SignedKeylessAccept, decodeKeylessBindingMessage, openKeylessBindingMessage, openSignedKeylessAccept } from './keyless';
 
 /** A cosigner device opens an invitation from `GET /vault-invites` with its invite secret. */
 export async function openMailboxInvite(setupId: Uint8Array, delivery: WireDelivery, inviteSecret: Uint8Array, now: number): Promise<InviteResult<SignedInvite>> {
@@ -78,6 +79,39 @@ export async function openBindingResponse(
   const plaintext = openForRecipient('BINDING', expect.setupId, delivery, replySecret);
   if (plaintext.ok === false) return plaintext;
   return openBindingMessage(plaintext.value, expect);
+}
+
+/** The initiator opens a viewer's or proposer's ACCEPT (GV-153, section 12.2) with its reply secret. */
+export async function openKeylessAcceptResponse(
+  delivery: WireDelivery,
+  replySecret: Uint8Array,
+  ctx: Parameters<typeof openSignedKeylessAccept>[2],
+  now: number,
+): Promise<InviteResult<SignedKeylessAccept>> {
+  const plaintext = openForRecipient('ACCEPT', ctx.setupId, delivery, replySecret);
+  if (plaintext.ok === false) return plaintext;
+  return openSignedKeylessAccept(plaintext.value, now, ctx);
+}
+
+/**
+ * The initiator opens any BINDING response (GV-153): a keyless joiner's (section 12.4) when it reads
+ * as one, else a cosigner's with its admissions. Each is checked as its own opener checks it.
+ */
+export async function openAnyBindingResponse(
+  delivery: WireDelivery,
+  replySecret: Uint8Array,
+  expect: Parameters<typeof openBindingMessage>[1] & { joinerOf(deviceId: string): KeylessJoiner | undefined },
+): Promise<InviteResult<{ readonly kind: 'owner'; readonly message: BindingMessage } | { readonly kind: 'keyless'; readonly message: KeylessBindingMessage & { readonly joiner: KeylessJoiner } }>> {
+  const plaintext = openForRecipient('BINDING', expect.setupId, delivery, replySecret);
+  if (plaintext.ok === false) return plaintext;
+  if (decodeKeylessBindingMessage(plaintext.value).ok) {
+    const keyless = await openKeylessBindingMessage(plaintext.value, { setupId: expect.setupId, vaultId: expect.vaultId, sentSeq: expect.sentSeq, joinerOf: expect.joinerOf });
+    if (keyless.ok === false) return keyless;
+    return { ok: true, value: { kind: 'keyless', message: keyless.value } };
+  }
+  const owner = await openBindingMessage(plaintext.value, expect);
+  if (owner.ok === false) return owner;
+  return { ok: true, value: { kind: 'owner', message: owner.value } };
 }
 
 /** A cosigner device opens a setup state (`GET /vault-setup-states`) with its invite secret. */

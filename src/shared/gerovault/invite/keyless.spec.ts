@@ -29,6 +29,22 @@ describe('keyless payloads (GV-153)', () => {
     expect(decodeBindingMessage(hex(K.bindingsRound.keylessBindings.viewer)).ok).toBe(false);
   });
 
+  it('takes a joiner’s label only in the form its binding is written in, so its body can always be built', () => {
+    const decoded = decodeSignedKeylessAccept(hex(K.accepts.viewer.signedCbor));
+    if (!decoded.ok) throw new Error('vector');
+    const b = decoded.value.body;
+    const raw = (label: string) => encodeCanonicalCbor({
+      body: { v: 1, kind: 'accept-keyless', network: b.network, setupId: b.setupId, invite: b.invite, role: b.role, label, device: { ed25519Pub: b.device.ed25519Pub, x25519Pub: b.device.x25519Pub }, acceptedAt: b.acceptedAt },
+      deviceSig: decoded.value.deviceSig,
+      mac: decoded.value.mac,
+    } as never);
+    // A zero-width space passes the read rule and fails the write rule: refused, not stored to stall the setup.
+    expect(decodeSignedKeylessAccept(raw('Acc​ountant'))).toMatchObject({ ok: false, code: 'BAD_FIELD', field: 'body.label' });
+    // Not trimmed as a writer trims it.
+    expect(decodeSignedKeylessAccept(raw(' Accountant'))).toMatchObject({ ok: false, code: 'BAD_FIELD', field: 'body.label' });
+    expect(decodeSignedKeylessAccept(raw('Accountant')).ok).toBe(true);
+  });
+
   it('computes one binding body for a joiner, whoever computes it', () => {
     const a = keylessBody(K.vaultId, proposer());
     const b = keylessBody(K.vaultId, { ...proposer(), device: { ...device('proposer') } });
