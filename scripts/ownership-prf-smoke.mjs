@@ -1,10 +1,13 @@
-// After a build: node scripts/ownership-prf-smoke.mjs
-// Use a disposable Chromium profile, a virtual platform PassKey and an offline
-// Preprod wallet. No hardware, existing credentials or proving-key download.
+// After a build: node scripts/ownership-prf-smoke.mjs [--full]
+// Default is offline. --full allows ~1.2 GB of public parameters for a real
+// local proof. Both modes use a disposable Preprod wallet and virtual PassKey.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { bech32 } from 'bech32';
 import { chromium } from 'playwright';
 
+const full = process.argv.includes('--full');
+const cdn = 'proof-assets.reclaim-proof.com';
 const extension = fileURLToPath(new URL('../extension', import.meta.url));
 const browser = await chromium.launchPersistentContext('', {
   headless: true,
@@ -13,17 +16,20 @@ const browser = await chromium.launchPersistentContext('', {
   locale: 'en-US',
   args: [
     '--disable-extensions-except=' + extension, '--load-extension=' + extension,
-    '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
+    '--host-resolver-rules=MAP * ~NOTFOUND' + (full ? ', EXCLUDE ' + cdn : ''),
+    '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>' + (full ? ';' + cdn : ''),
   ],
 });
 
 try {
   let proofRequests = 0;
   browser.on('request', request => {
-    if (new URL(request.url()).hostname === 'proof-assets.reclaim-proof.com') proofRequests++;
+    if (new URL(request.url()).hostname === cdn) proofRequests++;
   });
-  await browser.setOffline(true);
-  await browser.route(/^https?:/, route => route.abort());
+  if (!full) {
+    await browser.setOffline(true);
+    await browser.route(/^https?:/, route => route.abort());
+  }
   const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
   const origin = worker.url().split('/').slice(0, 3).join('/');
   const page = await browser.newPage();
@@ -119,6 +125,18 @@ try {
   const submit = dialog.getByRole('button', { name: 'Generate proof', exact: true });
   const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
   const initialAssertions = assertions;
+  // Decode the already displayed wallet's first public address independently
+  // of the prover. A Preprod base address has header 0 and two key hashes.
+  const address = await page.evaluate(async () => {
+    const { walletStore } = await import('./js/walletStore.js');
+    return walletStore.loggedWallet.baseAddress;
+  });
+  const { prefix, words } = bech32.decode(address, 120);
+  const bytes = Buffer.from(bech32.fromWords(words));
+  assert.equal(prefix, 'addr_test');
+  assert.equal(bytes.length, 57);
+  assert.equal(bytes[0], 0);
+  const expected = bytes.subarray(1, 29).toString('hex');
 
   // Hold the virtual prompt open. Cancelling must not start the prover.
   await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false });
@@ -153,14 +171,41 @@ try {
     }
     observer.observe(document.querySelector('.proof-body'), { childList: true, subtree: true, characterData: true });
   }));
+  const started = Date.now();
   await Promise.all([preflight, submit.click()]);
   assert.equal(registrations, 1);
   assert.equal(assertions, initialAssertions + 1, 'Expected one fresh virtual PassKey assertion');
-  await cancel.click();
+  if (full) {
+    console.log('PassKey registration, cancellation and fresh assertion passed. Running the local prover.');
+    const result = dialog.locator('.proof-hash, .proof-error');
+    const deadline = started + 16 * 60_000;
+    let last = -1;
+    while (!await result.count()) {
+      assert.ok(Date.now() < deadline, 'Timed out waiting for a verified proof');
+      const progress = await dialog.locator('[role=progressbar]').evaluateAll(
+        bars => Number(bars[0]?.getAttribute('aria-valuenow') ?? 0),
+      );
+      if (progress > last) {
+        console.log(Math.round((Date.now() - started) / 1000) + 's', Math.floor(progress) + '%');
+        last = progress;
+      }
+      await page.waitForTimeout(1000);
+    }
+    assert.equal(await dialog.locator('.proof-error').count(), 0, 'The extension reported a proof error');
+    assert.equal(await dialog.locator('.proof-hash').textContent(), expected, 'First payment key does not match');
+    await dialog.getByText('Proof verified on this device', { exact: true }).waitFor();
+    assert.equal(assertions, initialAssertions + 1);
+    console.log('Verified in ' + Math.round((Date.now() - started) / 1000) + 's. First payment key hash matches:', expected);
+    if (process.env.PROOF_SCREENSHOT) await dialog.screenshot({ path: process.env.PROOF_SCREENSHOT });
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  } else {
+    await cancel.click();
+  }
   await dialog.waitFor({ state: 'detached' });
   await toggle.uncheck({ force: true });
   await open.waitFor({ state: 'detached' });
-  console.log('Offline PassKey creation, ownership opt-in, cancellation, fresh PRF authentication and proof preflight passed.');
+  console.log(full ? 'Full PRF ownership proof, verification and opt-out passed.'
+    : 'Offline PassKey creation, ownership opt-in, cancellation, fresh PRF authentication and proof preflight passed.');
 } finally {
   await browser.close();
 }
