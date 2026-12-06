@@ -5141,6 +5141,7 @@ export default {
   'gerovault.invite.link.title': 'Dieses Gerät mit {vault} verknüpfen',
   'gerovault.invite.link.text': '{name} hat jetzt die Schlüssel aller Eigentümer. Bestätigen Sie einmal, um dieses Gerät mit {vault} zu verknüpfen. Es wird nichts gesendet oder ausgegeben.',
   'gerovault.invite.link.action': 'Dieses Gerät verknüpfen',
+  'gerovault.invite.link.deviceClosed': 'Das Verknüpfen dieses Geräts ist möglich, sobald Tresore für diese Hardware-Wallet freigegeben sind.',
   'gerovault.invite.link.rowApprove': 'Ein Schritt fehlt: Verknüpfen Sie dieses Gerät.',
   'gerovault.invite.link.chipApprove': 'Wartet auf Sie',
   'gerovault.invite.link.details': 'Details',

@@ -124,7 +124,7 @@
         </GButton>
         <!-- A hardware wallet whose device type is not open to new vault keys yet (its flag is off). -->
         <p v-else-if="fundingNote.action === 'link' && linkDeviceClosed" class="t-body-sm" data-test="vault-funding-link-closed">
-          {{ $t('gerovault.create.unavailable.device') }}
+          {{ $t('gerovault.invite.link.deviceClosed') }}
         </p>
         <GButton
           v-else-if="fundingNote.action === 'owners'"

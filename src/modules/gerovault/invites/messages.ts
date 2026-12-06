@@ -8,6 +8,7 @@ import { TIME_KEYS } from './inviteTime';
 import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
 
 export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
+  DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
   NOT_FOUND: 'gerovault.invite.problem.NOT_FOUND',
   INVALID_INPUT: 'gerovault.invite.problem.INVALID_INPUT',
   INVALID_NAME: 'gerovault.create.labelRule',

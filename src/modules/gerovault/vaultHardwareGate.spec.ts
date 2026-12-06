@@ -7,17 +7,17 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { WalletType } from '@/models/types';
 
-const flags = vi.hoisted(() => ({ ledger: false }));
+const flags = vi.hoisted(() => ({ ledger: false, reads: 0 }));
 vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
     isVaultsMainnetEnabled: () => false,
-    vaultHardwareFlags: () => ({ isVaultsLedgerEnabled: flags.ledger, isVaultsTrezorEnabled: false, isVaultsKeystoneEnabled: false }),
+    vaultHardwareFlags: () => { flags.reads++; return { isVaultsLedgerEnabled: flags.ledger, isVaultsTrezorEnabled: false, isVaultsKeystoneEnabled: false }; },
   },
 }));
 
 import { createEligibility, linkEligibility, vaultKeyEligibility } from './create/eligibility';
 import { newVaultKeyOpenNow } from './release/releaseGate';
-import { VAULT_HARDWARE_FLAGS, mayAddVaultKey } from './vaultHardware';
+import { VAULT_HARDWARE_FLAGS, isVaultKeyHardware, mayAddVaultKey } from './vaultHardware';
 
 const wallet = (type: string) => ({ id: 7, chain: 'Cardano', network: 'preprod', type, encryptionMethod: 'password' }) as never;
 
@@ -52,12 +52,14 @@ describe('a new vault key on a hardware wallet', () => {
 
   it('reads the pages\' flag store when no gate is handed in', () => {
     flags.ledger = false;
+    flags.reads = 0;
     expect(newVaultKeyOpenNow('Normal')).toBe(true);
-    // Ledger is not in this build's list here, so its flag alone opens nothing.
-    flags.ledger = true;
-    expect(newVaultKeyOpenNow('Ledger')).toBe(mayAddVaultKey('Ledger', { isVaultsLedgerEnabled: true }));
-    flags.ledger = false;
     expect(newVaultKeyOpenNow('Ledger')).toBe(false);
+    expect(flags.reads).toBeGreaterThan(0);
+    // With the flag on, the answer is the build list's: open exactly when this build lists Ledger.
+    flags.ledger = true;
+    expect(newVaultKeyOpenNow('Ledger')).toBe(isVaultKeyHardware('Ledger'));
+    flags.ledger = false;
   });
 });
 
@@ -84,7 +86,7 @@ describe('the way out reads no vault hardware flag', () => {
     'src/chrome/gerovaultHandlers.ts',
     'src/shared/utils/vaultSignGuard.ts',
   ];
-  const FORBIDDEN = /mayAddVaultKey|newVaultKeyOpen|VAULT_HARDWARE_FLAGS|vaultHardwareFlags|isVaults(?:Ledger|Trezor|Keystone)Enabled|linkEligibility/;
+  const FORBIDDEN = /mayAddVaultKey|newVaultKeyOpen|VAULT_HARDWARE_FLAGS|vaultHardwareFlags|isVaults(?:Ledger|Trezor|Keystone)Enabled|linkEligibility|deviceClosed|DEVICE_NOT_OPEN/;
   let files: string[] = [];
 
   beforeAll(() => {

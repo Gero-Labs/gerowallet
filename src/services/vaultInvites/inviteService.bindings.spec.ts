@@ -232,9 +232,9 @@ describe('a closed vault hardware flag (isVaults<Device>Enabled)', () => {
     const { invites } = await dana.service.refreshInvites();
 
     deviceGate.closed = true;
-    expect(await codeOf(adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Another', owners: 2, threshold: 2 }))).toBe('NOT_SUPPORTED');
-    expect(await codeOf(dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT }))).toBe('NOT_SUPPORTED');
-    expect(await codeOf(adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }))).toBe('NOT_SUPPORTED');
+    expect(await codeOf(adam.service.startSetup({ walletId: ADAM, auth: RIGHT, name: 'Another', owners: 2, threshold: 2 }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(dana.service.accept({ ref: invites[0].ref, walletId: DANA, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
+    expect(await codeOf(adam.service.unlockSetup({ setupId: setup.setupId, auth: RIGHT }))).toBe('DEVICE_NOT_OPEN');
     expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(0);
 
     // Open again, the same invitation goes through: nothing was used up.
@@ -480,6 +480,10 @@ describe('three owners: bindings, each cosigner\'s approval, final', () => {
     // Each cosigner sees it needs one approval; a wrong password changes nothing.
     const [danaInvite] = (await dana.service.refreshInvites()).invites;
     expect(danaInvite.join?.link).toBe('needsApproval');
+    // A joining owner's device binding is a new key going in: held back while the device flag is off.
+    deviceGate.closed = true;
+    await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).rejects.toMatchObject({ code: 'DEVICE_NOT_OPEN' });
+    deviceGate.closed = false;
     await expect(dana.service.linkDevice({ ref: danaInvite.ref, auth: { password: 'wrong' } })).rejects.toMatchObject({ code: 'WRONG_PASSWORD' });
     expect((await dana.service.linkDevice({ ref: danaInvite.ref, auth: RIGHT })).join?.link).toBe('sent');
     const half = await adam.service.refreshSetup({ setupId: setup.setupId });
