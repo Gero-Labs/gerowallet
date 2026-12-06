@@ -145,6 +145,11 @@ export interface FeatureFlags {
   // and never stops spending from one, signing, closing out, migrating or a backup claim. Preprod
   // does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
   isVaultsMainnetEnabled: boolean;
+  // History › Tax for a Cardano account and a vault (Nexus's tax data, read through gero-backend; an
+  // account after a stake-key proof). Default OFF, ships dark. Gates the UI ONLY: the Ledger / Tax
+  // switch and `?view=tax` in the account's History and in an accepted vault's History (which the
+  // vault screens' own gates hold too).
+  isTaxViewEnabled: boolean;
   // Gero Card "Complete your cardholder details" step. Default ON and a remote KILL-SWITCH:
   // false skips Zione's cardholder-details endpoints, and an order refused for missing
   // details then points the user to Zione support. Only an explicit false turns it off.
@@ -221,6 +226,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     // recovery must never wait for the flag service (an outage, a fresh profile).
     isVaultsEnabled: true,
     isVaultsMainnetEnabled: false,
+    isTaxViewEnabled: false,
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
     isKeyEnvelopeV2Enabled: false,
@@ -331,6 +337,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isVaultsEnabled = GEROVAULT_FORCED_ON || featureFlagService.getFlag<boolean>('isVaultsEnabled', true) !== false;
     // GeroVault on mainnet stays CLOSED (default false) until the service says true, exactly.
     featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
+    // The account Tax view ships DARK (default false); UI-only gate.
+    featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
     // Cardholder-details step ships ON; only an explicit false from the service turns it off.
     featureFlagsState.flags.isCardholderDetailsEnabled =
       featureFlagService.getFlag<boolean>('isCardholderDetailsEnabled', true) !== false;
@@ -467,6 +475,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isVaultsMainnetEnabled', (newValue) => {
       featureFlagsState.flags['isVaultsMainnetEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isTaxViewEnabled', (newValue) => {
+      featureFlagsState.flags['isTaxViewEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isCardholderDetailsEnabled', (newValue) => {
       featureFlagsState.flags['isCardholderDetailsEnabled'] = newValue !== false;
@@ -834,6 +845,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Check if a Cardano account's History offers the Tax view (Nexus's tax data). Ships DARK
+   * (default false, and false until the flags load). Gates the UI only.
+   */
+  isTaxViewEnabled(): boolean {
+    return featureFlagsState.flags.isTaxViewEnabled === true;
+  },
+
+  /**
    * Reset flags (disable all until re-initialized).
    */
   reset(): void {
@@ -876,6 +895,7 @@ export const featureFlagsStore = {
       isMultiAccountEnabled: false,
       isVaultsEnabled: true,
       isVaultsMainnetEnabled: false,
+      isTaxViewEnabled: false,
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,
       isKeyEnvelopeV2Enabled: false,
