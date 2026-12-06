@@ -3322,6 +3322,7 @@ export default {
   'gerovault.proposals.proposerNote': 'Un proponente prepara solicitudes y no tiene ninguna llave de la bóveda. Este rol lo aplican las apps de Gero, no la blockchain: cualquier umbral de propietarios puede gastar igualmente.',
   'gerovault.proposals.proposerGone': 'Este proponente ya no está admitido en la bóveda. Lo que preparó todavía se puede firmar, así que revísalo con el mismo cuidado que cualquier solicitud.',
   'gerovault.proposals.error.proposerDevice': 'Este dispositivo prepara solicitudes para esta bóveda. No puede firmarlas, rechazarlas ni enviarlas.',
+  'gerovault.proposals.error.viewerDevice': 'Este dispositivo sigue esta bóveda como observador. No puede proponer, firmar ni enviar solicitudes.',
   'gerovault.proposals.error.rateLimited': 'Este dispositivo ya tiene tantas solicitudes abiertas como aceptan los propietarios. Espera a que se cierre una, o hasta mañana.',
   'gerovault.proposals.memoLabel': 'Nota',
   'gerovault.proposals.rejects.title': 'Rechazos',

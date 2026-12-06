@@ -3643,6 +3643,7 @@ export default {
   'gerovault.proposals.proposerNote': 'Ein Antragsteller bereitet Anfragen vor und hält keinen Tresorschlüssel. Diese Rolle setzen die Gero-Apps durch, nicht die Blockchain: Jede Eigentümer-Schwelle kann weiterhin ausgeben.',
   'gerovault.proposals.proposerGone': 'Dieser Antragsteller ist nicht mehr für den Tresor zugelassen. Was er vorbereitet hat, kann weiterhin signiert werden. Prüfen Sie es deshalb so sorgfältig wie jede Anfrage.',
   'gerovault.proposals.error.proposerDevice': 'Dieses Gerät bereitet Anfragen für diesen Tresor vor. Es kann sie nicht signieren, ablehnen oder senden.',
+  'gerovault.proposals.error.viewerDevice': 'Dieses Gerät folgt diesem Tresor als Betrachter. Es kann keine Anfragen stellen, signieren oder senden.',
   'gerovault.proposals.error.rateLimited': 'Dieses Gerät hat bereits so viele offene Anfragen, wie die Eigentümer annehmen. Warten Sie, bis eine abgeschlossen ist, oder bis morgen.',
   'gerovault.proposals.memoLabel': 'Notiz',
   'gerovault.proposals.rejects.title': 'Ablehnungen',

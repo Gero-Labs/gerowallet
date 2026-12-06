@@ -3386,6 +3386,7 @@ export default {
   'gerovault.proposals.proposerNote': 'A proposer prepares requests and holds no vault key. The Gero apps enforce this role, not the blockchain: any owner threshold can still spend.',
   'gerovault.proposals.proposerGone': 'This proposer is no longer admitted to the vault. What it prepared can still be signed, so check it as carefully as any request.',
   'gerovault.proposals.error.proposerDevice': 'This device prepares requests for this vault. It can\'t sign, reject or send them.',
+  'gerovault.proposals.error.viewerDevice': 'This device follows this vault as a viewer. It can\'t propose, sign or send requests.',
   'gerovault.proposals.error.rateLimited': 'This device already has as many open requests as the owners accept. Wait until one closes, or until tomorrow.',
   'gerovault.proposals.memoLabel': 'Note',
   'gerovault.proposals.rejects.title': 'Rejections',

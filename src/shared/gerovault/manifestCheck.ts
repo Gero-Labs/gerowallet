@@ -76,7 +76,9 @@ export interface OwnDevice {
  * - a participant with script keys: its own CIP-1854 role keys and its own index for this vault
  *   (from its own vault record), the role it agreed to, and its device keys when it expects its
  *   binding to be in this revision;
- * - a viewer: its device keys only.
+ * - a viewer: its device keys only; its binding is found, lapsed or not (the result lists lapses);
+ * - a keyless device (GV-153), a viewer or a proposer: its device keys only. Its binding must be in
+ *   the manifest under that role and stand (not lapsed): what a keyless record and its room rely on.
  */
 export type OwnParticipant =
   | {
@@ -86,7 +88,8 @@ export type OwnParticipant =
       readonly role?: 'owner' | 'backupHolder';
       readonly device?: OwnDevice;
     }
-  | { readonly kind: 'viewer'; readonly device: OwnDevice };
+  | { readonly kind: 'viewer'; readonly device: OwnDevice }
+  | { readonly kind: 'keyless'; readonly role: 'viewer' | 'proposer'; readonly device: OwnDevice };
 
 /** Revision changes that need the owners' threshold attestations (GV-22), not verified here. */
 export type UnverifiedChange = 'VIEWER_REMOVED' | 'PROPOSER_REMOVED' | 'EXTERNAL_CHANGE';
@@ -154,8 +157,8 @@ export interface ManifestAck {
   /** The digest the ceremony compares (`verificationNumber.ts`). */
   readonly verificationDigest: string;
   readonly template: VaultTemplate;
-  readonly ownRole: 'owner' | 'backupHolder' | 'viewer';
-  /** This device's payment key hash, derived from its own keys; absent for a viewer. */
+  readonly ownRole: 'owner' | 'backupHolder' | 'viewer' | 'proposer';
+  /** This device's payment key hash, derived from its own keys; absent for a viewer or a proposer. */
   readonly ownCredential?: Ed25519KeyHashHex;
   /** A revision this device accepted already. */
   readonly redelivery: boolean;
@@ -335,11 +338,20 @@ export async function checkManifestBeforeAck(input: ManifestAckInput): Promise<M
 
     // The device's own entry.
     const { owners, backupHolders, viewers, external } = manifest.roles;
-    let ownRole: 'owner' | 'backupHolder' | 'viewer';
+    let ownRole: 'owner' | 'backupHolder' | 'viewer' | 'proposer';
     let ownCredential: Ed25519KeyHashHex | undefined;
     if (own.kind === 'viewer') {
       if (!viewers.some(v => hasDevice(v.devices, own.device))) return refuse('OWN_DEVICE_MISMATCH');
       ownRole = 'viewer';
+    } else if (own.kind === 'keyless') {
+      // A keyless device (GV-153) is in the manifest under the role it joined in, and stands there:
+      // a viewer or proposer whose admission lapsed is acknowledged by nobody's device.
+      const entries = own.role === 'viewer' ? viewers : own.role === 'proposer' ? manifest.roles.proposers ?? [] : undefined;
+      if (!entries) return refuse('INVALID_INPUT');
+      if (!entries.some(e => hasDevice(e.devices, own.device))) return refuse('OWN_DEVICE_MISMATCH');
+      const binding = entries.flatMap(e => e.devices).find(d => d.ed25519Pub === own.device.ed25519Pub);
+      if (!binding || lapsedAdmissions(manifest).includes(binding.deviceId)) return refuse('OWN_DEVICE_MISMATCH');
+      ownRole = own.role;
     } else if (own.kind === 'participant') {
       let keys: VaultPublicKeys;
       try {
