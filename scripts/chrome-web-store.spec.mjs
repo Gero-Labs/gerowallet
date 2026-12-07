@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
 import {
   API_ROOT, SCOPE, TOKEN_URI, accessToken, checkBeforeUpload, checkE2eQualification, checkOldPackage, checkUpgradeRehearsal, compareVersions, recoveryVersion, upgradeRehearsalTests,
-  extensionIdForPublicKey, releaseToStore, storeClient, verifyStoreCandidate,
+  extensionIdForPublicKey, preflightStore, releaseToStore, storeClient, verifyStoreCandidate,
 } from './chrome-web-store.mjs';
 
 const KEY = Buffer.from('synthetic-public-manifest-key').toString('base64');
@@ -222,6 +222,21 @@ describe('releaseToStore', () => {
     const { calls, client } = fakeStore({ status: { submittedItemRevisionStatus: { state: 'PENDING_REVIEW' } } });
     await expect(release(client)).rejects.toThrow('in review');
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('preflightStore', () => {
+  it('reads the status only, for an item that takes signed CRX uploads', async () => {
+    const { calls, client } = fakeStore({ status: { publicKey: PEM, publishedItemRevisionStatus: { state: 'PUBLISHED', distributionChannels: [{ crxVersion: '2.7.2' }] } } });
+    const result = await preflightStore({ client, itemId: ITEM, version: '2.8.0' });
+    expect(calls.map(call => call.url)).toEqual([`${API_ROOT}/v2/publishers/publisher-1/items/${ITEM}:fetchStatus`]);
+    expect(result).toMatchObject({ itemId: ITEM, version: '2.8.0', signedUpload: true, before: { published: { state: 'PUBLISHED' } } });
+  });
+
+  it('stops for the same reasons as a release', async () => {
+    const { calls, client } = fakeStore({ status: { submittedItemRevisionStatus: { state: 'PENDING_REVIEW' } } });
+    await expect(preflightStore({ client, itemId: ITEM, version: '2.8.0' })).rejects.toThrow('in review');
+    expect(calls.some(call => !call.url.endsWith(':fetchStatus'))).toBe(false);
   });
 });
 
