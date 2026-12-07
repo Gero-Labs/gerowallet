@@ -65,14 +65,142 @@
       },
     })), { headers: response.headers });
   };
+  const NativeWorker = self.Worker;
+  const send = self.postMessage.bind(self);
+  // Chrome extension workers can share memory even without extension-wide
+  // COOP/COEP. Check a real round trip before enabling proof-tool's pool.
+  if (self.location.search === '?probe=1') {
+    self.onmessage = ({ data }) => {
+      Atomics.store(data, 0, 1);
+      send(true);
+    };
+    return;
+  }
+  function sharedWorkers() {
+    if (self.crossOriginIsolated) return true;
+    if (self.location.protocol !== 'chrome-extension:' || typeof SharedArrayBuffer !== 'function') return false;
+    return new Promise(resolveProbe => {
+      let probe;
+      const finish = ok => { clearTimeout(timer); probe?.terminate(); resolveProbe(ok); };
+      const timer = setTimeout(() => finish(false), 3000);
+      try {
+        const flag = new Int32Array(new SharedArrayBuffer(4));
+        probe = new NativeWorker(resolve('guard.js?probe=1'));
+        probe.onerror = probe.onmessageerror = () => finish(false);
+        probe.onmessage = () => finish(Atomics.load(flag, 0) === 1);
+        probe.postMessage(flag);
+      } catch { finish(false); }
+    });
+  }
+
+  let shared = false;
   self.importScripts = url => {
     if (resolve(url) !== resolve('wasm_exec.js')) throw new Error('Unrecognized proof script.');
     load(resolve('wasm_exec.js'));
+    if (!shared || self.crossOriginIsolated) return;
+    // proof-tool's probeCapabilities() uses crossOriginIsolated solely as
+    // its SharedMem bit. Supply the observed capability to the pinned Go
+    // bridge only while it reads properties. Do not change the browser's
+    // actual isolation, signed runtime, or the receiver of native JS calls.
+    self.Go = class extends self.Go {
+      constructor() {
+        super();
+        const imports = this.importObject?.gojs;
+        const get = imports?.['syscall/js.valueGet'];
+        if (typeof get !== 'function') {
+          shared = false;
+          return;
+        }
+        const host = new Proxy(self, {
+          get: (target, name) => name === 'crossOriginIsolated' ? true : Reflect.get(target, name),
+        });
+        imports['syscall/js.valueGet'] = sp => {
+          const id = this._ids?.get(self);
+          if (id === undefined || this._values?.[id] !== self) {
+            shared = false;
+            return get(sp);
+          }
+          this._values[id] = host;
+          try { return get(sp); }
+          finally { this._values[id] = self; }
+        };
+      }
+    };
   };
-  self.Worker = class extends self.Worker {
+
+  let gpu;
+  let batches = 0;
+  let fraction = 0;
+  let queue = Promise.resolve();
+  function progress() {
+    const backend = !gpu ? 'cpu' : batches ? 'webgpu' : undefined;
+    send({ id: 'prove', type: 'progress', frac: fraction, backend, gpuBatches: batches });
+  }
+  function stopGPU() {
+    gpu?.close();
+    gpu = undefined;
+  }
+  async function prepareGPU() {
+    let expired = false;
+    let timer;
+    try {
+      load(resolve('webgpu.js'));
+      const open = self.openOwnershipGPU().then(device => {
+        if (expired) device.close();
+        else gpu = device;
+      });
+      await Promise.race([open, new Promise(resolve => { timer = setTimeout(resolve, 15000); })]);
+    } catch {
+      stopGPU();
+    } finally {
+      expired = true;
+      clearTimeout(timer);
+    }
+  }
+
+  self.Worker = class extends NativeWorker {
     constructor(url) {
       if (isShard || resolve(url) !== resolve('msm-worker.js')) throw new Error('Unrecognized proof worker.');
       super(resolve('guard.js?msm=1'));
+    }
+    terminate() {
+      this.stopped = true;
+      super.terminate();
+    }
+    postMessage(message, ...args) {
+      if (!gpu || message?.type !== 'fft-transform') return super.postMessage(message, ...args);
+      // Leave all MSM, initialization and authenticated chunk requests with
+      // the pinned CPU workers. Only computeH sends fft-transform messages.
+      const run = async () => {
+        if (this.stopped) return;
+        if (!gpu) return super.postMessage(message, ...args);
+        const start = performance.now();
+        let timer;
+        try {
+          await Promise.race([gpu.transform(message), new Promise((_, reject) => {
+            timer = setTimeout(reject, 20000);
+          })]);
+        } catch {
+          stopGPU();
+          progress();
+          if (!this.stopped) super.postMessage(message, ...args);
+          return;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (this.stopped) return;
+        batches++;
+        progress();
+        const ms = performance.now() - start;
+        this.dispatchEvent(new MessageEvent('message', { data: {
+          id: message.id, partial: new Uint8Array(0), compute_ms: ms, timings: { compute_ms: ms },
+        } }));
+      };
+      queue = queue.then(run).catch(() => {
+        if (!this.stopped) this.dispatchEvent(new MessageEvent('message', {
+          data: { id: message.id, error: 'Transform unavailable.' },
+        }));
+      });
     }
   };
   // Suppress Go's stdout/stderr adapter and uncaught exception diagnostics in
@@ -83,20 +211,26 @@
     return;
   }
 
-  const send = self.postMessage.bind(self);
   self.postMessage = message => {
+    if (message.type === 'ready') return send({ id: message.id, type: 'ready', shared, accelerated: !!gpu });
+    if (message.type === 'prove-result' || message.type === 'error') stopGPU();
     if (message.type === 'error') return send({ id: message.id, type: 'error' });
     if (message.type === 'progress') {
       // Upstream reports a separate 100% event when path discovery finishes.
       if (message.stage === 'find-path' && message.frac === 1) return;
-      return send({ id: message.id, type: 'progress', frac: message.frac });
+      if (Number.isFinite(message.frac) && message.frac >= 0 && message.frac < 1) fraction = message.frac;
+      return progress();
     }
     send(message);
   };
   load(resolve('prover-worker.js'));
   const upstream = self.onmessage;
-  self.onmessage = event => {
+  self.onmessage = async event => {
     const msg = event.data;
+    if (msg.type === 'init') {
+      shared = msg.parallel === true && await sharedWorkers();
+      if (shared && msg.webgpu === true) await prepareGPU();
+    }
     if (msg.type !== 'prove') return upstream(event);
     // Go's JSON API requires an immutable hex string. Keep it strictly inside
     // this single-use worker, whose lifetime ends after the result or abort.

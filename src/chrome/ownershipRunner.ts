@@ -1,23 +1,22 @@
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import { withIdleProverDocument } from '@/chains/midnight/midnightDeviceProver';
-import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
-import { OWNERSHIP_TIMEOUT_MS, type OwnershipJob, type OwnershipJobReply, type OwnershipMethod, type OwnershipStage, type OwnershipVerifyJob } from '@/chains/cardano/ownership/protocol';
-import { nativeProof } from '@/chains/cardano/ownership/nativeClient';
+import {
+  OWNERSHIP_TIMEOUT_MS, ownershipProgress, type OwnershipBackend, type OwnershipJob, type OwnershipJobReply,
+  type OwnershipMethod, type OwnershipStage,
+} from '@/chains/cardano/ownership/protocol';
 
 interface OwnershipInput {
   method?: OwnershipMethod;
-  /** The pairing the user consented to. Required for a native method. */
-  pairing?: string;
-  relayPort?: chrome.runtime.Port;
   root: Uint8Array;
   account: number;
   credential: string;
   signal: AbortSignal;
-  onProgress: (stage: OwnershipStage, fraction: number) => void;
+  onProgress: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend, gpuBatches?: number) => void;
 }
 
 /** The public dashboard port never sees the witness or the proof. */
 export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
-  const { root, account, credential, method } = input;
+  const { root, account, credential, method = 'browser' } = input;
   const controller = new AbortController();
   const { signal } = controller;
   const wipe = () => { root.fill(0); };
@@ -26,26 +25,16 @@ export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
   input.signal.addEventListener('abort', cancel, { once: true });
   signal.addEventListener('abort', wipe, { once: true });
   try {
-    if (input.signal.aborted || root.byteLength !== 96 || !/^[0-9a-f]{56}$/.test(credential)
+    if (!OWNERSHIP_ENABLED) throw new Error('disabled');
+    if (input.signal.aborted || (method !== 'browser' && method !== 'browser-cpu')
+      || 'pairing' in input || 'relayPort' in input || root.byteLength !== 96 || !/^[0-9a-f]{56}$/.test(credential)
       || !Number.isInteger(account) || account < 0 || account >= 0x80000000) throw new Error('invalid');
-    // Reserve the shared document before any transfer to a helper. Keep it
-    // reserved through local verification and abort if the document goes away.
+    // Keep the authenticated extension document reserved through local verification.
     await withIdleProverDocument(signal, async (port, id) => {
       const disconnected = () => controller.abort('unavailable');
       port.onDisconnect.addListener(disconnected);
       try {
-        let result: Pick<OwnershipVerifyJob, 'proof' | 'challenge'> | undefined;
-        if (method === 'cpu' || method === 'cuda') {
-          if (!NATIVE_OWNERSHIP_ENABLED) throw new Error('disabled');
-          if (!input.pairing) throw new Error('nativeChanged');
-          input.onProgress('native', 0.05);
-          result = await nativeProof(method, { root, account, credential, signal, relayPort: input.relayPort, pairing: input.pairing });
-          if (signal.aborted) throw new Error('cancelled');
-          input.onProgress('verify', 0.96);
-        }
-        const request: OwnershipJob | OwnershipVerifyJob = result
-          ? { type: 'ownership-verify', id, credential, ...result }
-          : { type: 'ownership-prove', id, root: Array.from(root), account, credential };
+        const request: OwnershipJob = { type: 'ownership-prove', id, method, root: Array.from(root), account, credential };
         wipe();
         await runInDocument(port, request, signal, input.onProgress);
       } finally {
@@ -64,13 +53,13 @@ export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
 }
 
 function runInDocument(
-  port: chrome.runtime.Port, request: OwnershipJob | OwnershipVerifyJob,
+  port: chrome.runtime.Port, request: OwnershipJob,
   signal: AbortSignal, onProgress: OwnershipInput['onProgress'],
 ): Promise<void> {
   const { id, credential } = request;
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) {
-      if ('root' in request) request.root.fill(0);
+      request.root.fill(0);
       return reject(new Error('cancelled'));
     }
     const finish = (error?: string) => {
@@ -88,10 +77,8 @@ function runInDocument(
     const reply = (message: OwnershipJobReply) => {
       if (!message || message.id !== id) return;
       if (message.type === 'progress') {
-        if (['init', 'preflight', 'prove', 'verified'].includes(message.stage)
-          && Number.isFinite(message.fraction) && message.fraction >= 0 && message.fraction <= 1) {
-          onProgress(message.stage, message.fraction);
-        }
+        const progress = ownershipProgress(message.stage, message.fraction, message.backend, message.gpuBatches);
+        if (progress) onProgress(progress.stage, progress.fraction, progress.backend, progress.gpuBatches);
       } else if (message.type === 'ownership-result') {
         if (message.ok === true && message.credential === credential && !signal.aborted) finish();
         else finish(message.ok === false && (message.error === 'unavailable' || message.error === 'timeout') ? message.error : 'failed');
@@ -104,7 +91,7 @@ function runInDocument(
     } catch {
       finish('unavailable');
     } finally {
-      if ('root' in request) request.root.fill(0);
+      request.root.fill(0);
     }
   });
 }

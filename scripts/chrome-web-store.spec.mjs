@@ -8,7 +8,7 @@ import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
-import { browserFiles, nativeFiles } from './ownership-package.fixture.mjs';
+import { browserFiles } from './ownership-package.fixture.mjs';
 import {
   API_ROOT, SCOPE, TOKEN_URI, accessToken, checkBeforeUpload, checkE2eQualification, checkOldPackage, checkUpgradeRehearsal, compareVersions, recoveryVersion, upgradeRehearsalTests,
   extensionIdForPublicKey, preflightStore, releaseToStore, storeClient, verifyStoreCandidate,
@@ -266,9 +266,9 @@ describe('verifyStoreCandidate', () => {
       background: { service_worker: 'background/index.js' },
       options_page: 'index.html', side_panel: { default_path: 'sidepanel/index.html' },
       optional_permissions: ['nativeMessaging'],
-      content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'self';" },
+      content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none';" },
     }));
-    for (const file of [...browserFiles, ...nativeFiles]) write(extension(), 'ownership/' + file, 'fixture');
+    for (const file of browserFiles) write(extension(), 'ownership/' + file, 'fixture');
     write(extension(), 'background/index.js', 'export {};');
     write(extension(), 'assets/crypto.wasm', Buffer.from([0, 97, 115, 109]));
     write(extension(), 'index.html', '<p>dashboard</p>');
@@ -278,9 +278,9 @@ describe('verifyStoreCandidate', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  it('rejects a ZIP that lost the native verifier', () => {
-    rmSync(join(unzipped(), 'ownership/runtime/native-verify.wasm'));
-    expect(verify().problems.join('\n')).toContain('ownership/runtime/native-verify.wasm');
+  it('rejects a ZIP that lost the WebGPU runtime', () => {
+    rmSync(join(unzipped(), 'ownership/runtime/webgpu.js'));
+    expect(verify().problems.join('\n')).toContain('ownership/runtime/webgpu.js');
   });
 
   it('accepts the tested package and reports its extension ID', () => {

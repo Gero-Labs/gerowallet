@@ -44,7 +44,8 @@ async function createWallet() {
     await security.getByRole('button', { name: 'Continue', exact: true }).click();
     const confirm = page.locator('.step-create-confirm');
     await confirm.waitFor();
-    assert.equal(await confirm.getByText(/ownership proof|Gero Prover/i).count(), 0);
+    assert.equal(await confirm.getByText(/ownership proof|Gero Prover|WebGPU/i).count(), 0);
+    assert.equal(await confirm.locator('a[download], a[href*="gero-prover"]').count(), 0);
     const password = randomUUID() + '!sG8';
     const form = confirm.locator('form');
     await form.locator('input[type=password]').nth(0).fill(password);
@@ -86,6 +87,7 @@ async function createWallet() {
     }), id);
     assert.deepEqual(settings, { enabled: false, backup: false });
     assert.equal(proofRequests, 0, 'Wallet creation must not request public proof data');
+    assert.equal(await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
   } finally {
     await browser.close();
   }

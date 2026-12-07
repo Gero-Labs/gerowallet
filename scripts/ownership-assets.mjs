@@ -11,14 +11,12 @@ const RELEASE = 'd489bb56442dadeef50ab8dabd491eb7c6bd2c43a64c120dd77ad9449cfdf37
 
 export function ownershipAssets(root) {
   let enabled = false;
-  let native = false;
   return {
     name: 'gero-ownership-assets',
     apply: 'build',
     configResolved({ env, build }) {
       if (resolve(build.outDir) !== resolve(root, 'extension')) throw new Error('Unexpected ownership output directory');
       enabled = env.VITE_OWNERSHIP_ENABLED === 'true';
-      native = enabled && env.VITE_OWNERSHIP_NATIVE === 'true';
     },
     generateBundle() {
       // Vite retains the output between builds. Only clear this plugin’s generated tree.
@@ -40,25 +38,14 @@ export function ownershipAssets(root) {
         type: 'asset', fileName: 'ownership/THIRD-PARTY-NOTICES.txt',
         source: readFileSync(join(root, 'src/chains/cardano/ownership/THIRD-PARTY-NOTICES.txt')),
       });
-      this.emitFile({
-        type: 'asset', fileName: 'ownership/runtime/guard.js',
-        source: readFileSync(join(root, 'src/chains/cardano/ownership/guard.js'), 'utf8'),
-      });
-      if (!native) return;
-      // Inert, same-origin extension context. No scripts, inputs or message handlers.
-      this.emitFile({
-        type: 'asset', fileName: 'ownership/runtime/native-frame.html',
-        source: '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Gero Prover</title>',
-      });
-      const verifier = readFileSync(join(root, 'src/vendor/native-verify.wasm'));
-      if (createHash('sha256').update(verifier).digest('hex') !== 'd32315dde9f5c92588a9df8f293cf03789a8260570843f5a765ba588b1dfad6e') {
-        this.error('Unexpected Gero Prover ownership verifier.');
+      // Bundle both local scripts in the extension. No desktop executable or
+      // remote script is part of Cardano proving, including on WebGPU devices.
+      for (const name of ['guard.js', 'webgpu.js']) {
+        this.emitFile({
+          type: 'asset', fileName: 'ownership/runtime/' + name,
+          source: readFileSync(join(root, 'src/chains/cardano/ownership', name), 'utf8'),
+        });
       }
-      this.emitFile({ type: 'asset', fileName: 'ownership/runtime/native-verify.wasm', source: verifier });
-      this.emitFile({
-        type: 'asset', fileName: 'ownership/runtime/nativeVerifyWorker.js',
-        source: readFileSync(join(root, 'src/chains/cardano/ownership/nativeVerifyWorker.js'), 'utf8'),
-      });
     },
   };
 }

@@ -3,10 +3,9 @@ import { acceptMidnightProverPort, resetDeviceProverForTests } from '@/chains/mi
 import { MIDNIGHT_PROVER_DOCUMENT, MIDNIGHT_PROVER_PORT } from '@/chains/midnight/midnightDeviceProverProtocol';
 import { runOwnershipProof } from './ownershipRunner';
 import { OWNERSHIP_TIMEOUT_MS } from '@/chains/cardano/ownership/protocol';
-import { nativeProof } from '@/chains/cardano/ownership/nativeClient';
 
-vi.mock('@/chains/cardano/ownership/buildFlags', () => ({ NATIVE_OWNERSHIP_ENABLED: true }));
-vi.mock('@/chains/cardano/ownership/nativeClient', () => ({ nativeProof: vi.fn() }));
+const gates = vi.hoisted(() => ({ OWNERSHIP_ENABLED: true }));
+vi.mock('@/chains/cardano/ownership/buildFlags', () => gates);
 
 function event() {
   const listeners = new Set<(...args: unknown[]) => void>();
@@ -21,7 +20,7 @@ const credential = 'ab'.repeat(28);
 function fixture() {
   const controller = new AbortController();
   const input = {
-    root: new Uint8Array(96).fill(19), account: 2, credential, signal: controller.signal, onProgress: vi.fn(), pairing: '5a'.repeat(16),
+    root: new Uint8Array(96).fill(19), account: 2, credential, signal: controller.signal, onProgress: vi.fn(),
   };
   const onMessage = event();
   const onDisconnect = event();
@@ -36,49 +35,51 @@ function fixture() {
 }
 
 describe('local ownership worker transport', () => {
-  it.each(['cpu', 'cuda'] as const)('requires independent verification of the %s proof and never forwards the key', async method => {
-    const { input, onMessage, postMessage } = fixture();
-    const result = { challenge: 'ff'.repeat(58), proof: '01'.repeat(292) };
-    vi.mocked(nativeProof).mockImplementationOnce(async (_, job) => {
-      job.root.fill(0);
-      return result;
+  beforeEach(() => { resetDeviceProverForTests(); gates.OWNERSHIP_ENABLED = true; });
+  afterEach(() => { resetDeviceProverForTests(); vi.unstubAllGlobals(); });
+  it('fails closed when disabled even if the caller bypasses the dashboard handler', async () => {
+    const { input, postMessage } = fixture();
+    gates.OWNERSHIP_ENABLED = false;
+    await expect(runOwnershipProof(input)).rejects.toThrow('disabled');
+    expect(input.root.every(byte => !byte)).toBe(true);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+  it.each([{ method: 'native' }, { method: 'cuda' }, { method: 'cpu' }, { pairing: 'ab'.repeat(16) }, { relayPort: {} }])(
+    'refuses stale transport fields %o and wipes the root', async stale => {
+      const { input, postMessage } = fixture();
+      await expect(runOwnershipProof({ ...input, ...stale } as typeof input)).rejects.toThrow('invalid');
+      expect(input.root.every(byte => !byte)).toBe(true);
+      expect(postMessage).not.toHaveBeenCalled();
     });
+  it.each(['browser', 'browser-cpu'] as const)('sends %s to the same local worker for proving and verification', async method => {
+    const { input, onMessage, postMessage } = fixture();
     const run = runOwnershipProof({ ...input, method });
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const job = postMessage.mock.calls[0][0];
-    expect(job).toEqual({ type: 'ownership-verify', id: expect.any(Number), credential, ...result });
+    expect(job).toEqual({ type: 'ownership-prove', method, id: expect.any(Number), credential, account: 2, root: Array(96).fill(0) });
     expect(input.root.every(byte => !byte)).toBe(true);
     onMessage.fire({ type: 'ownership-result', id: job.id, ok: false, error: 'failed' });
     await expect(run).rejects.toThrow('failed');
   });
-  it('stops before browser proving when pairing fails', async () => {
-    const { input, postMessage } = fixture();
-    vi.mocked(nativeProof).mockRejectedValueOnce(new Error('nativeUnavailable'));
-    await expect(runOwnershipProof({ ...input, method: 'cpu' })).rejects.toThrow('nativeUnavailable');
-    expect(input.root.every(byte => !byte)).toBe(true);
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-  it('refuses a native method with no consented pairing before contacting the helper', async () => {
-    const { input, postMessage } = fixture();
-    await expect(runOwnershipProof({ ...input, method: 'cuda', pairing: undefined })).rejects.toThrow('nativeChanged');
-    expect(nativeProof).not.toHaveBeenCalled();
-    expect(input.root.every(byte => !byte)).toBe(true);
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-  beforeEach(() => { resetDeviceProverForTests(); vi.mocked(nativeProof).mockReset(); });
-  afterEach(() => { resetDeviceProverForTests(); vi.unstubAllGlobals(); });
   it('uses the authenticated document, releases the root immediately and accepts only its own request', async () => {
     const { input, onMessage, postMessage } = fixture();
     const run = runOwnershipProof(input);
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const job = postMessage.mock.calls[0][0];
-    expect(job).toMatchObject({ type: 'ownership-prove', credential, account: 2 });
+    expect(job).toMatchObject({ type: 'ownership-prove', method: 'browser', credential, account: 2 });
     expect(job.root.every(byte => byte === 0)).toBe(true);
     expect(input.root.every(byte => byte === 0)).toBe(true);
     onMessage.fire({ type: 'progress', id: 99, stage: 'prove', fraction: 0 });
     onMessage.fire({ type: 'progress', id: job.id, stage: 'secret', fraction: 0 });
     onMessage.fire({ type: 'progress', id: job.id, stage: 'prove', fraction: 0.5 });
-    expect(input.onProgress.mock.calls).toEqual([['prove', 0.5]]);
+    const event = { type: 'progress', id: job.id, stage: 'prove', fraction: 0.6 };
+    onMessage.fire({ ...event, backend: 'webgpu', gpuBatches: 4, private: 'never forward' });
+    onMessage.fire({ ...event, backend: 'webgpu', gpuBatches: Number.NaN });
+    onMessage.fire({ ...event, backend: 'cpu', gpuBatches: 4 });
+    expect(input.onProgress.mock.calls).toEqual([
+      ['prove', 0.5, undefined, undefined], ['prove', 0.6, 'webgpu', 4],
+      ['prove', 0.6, undefined, undefined], ['prove', 0.6, 'cpu', undefined],
+    ]);
     onMessage.fire({ type: 'ownership-result', id: job.id, credential, ok: true });
     await expect(run).resolves.toBeUndefined();
     expect(onMessage.count()).toBe(1); // The shared port's own listener remains.
@@ -89,60 +90,26 @@ describe('local ownership worker transport', () => {
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const other = new Uint8Array(96).fill(43);
     await expect(runOwnershipProof({ ...input, root: other })).rejects.toThrow('busy');
-    const nativeRoot = new Uint8Array(96).fill(42);
-    await expect(runOwnershipProof({ ...input, method: 'cuda', root: nativeRoot })).rejects.toThrow('busy');
-    expect(nativeRoot.every(byte => !byte)).toBe(true);
-    expect(nativeProof).not.toHaveBeenCalled();
+    const cpuRoot = new Uint8Array(96).fill(42);
+    await expect(runOwnershipProof({ ...input, method: 'browser-cpu', root: cpuRoot })).rejects.toThrow('busy');
+    expect(cpuRoot.every(byte => !byte)).toBe(true);
     expect(other.every(byte => byte === 0)).toBe(true);
     controller.abort();
     await expect(run).rejects.toThrow('cancelled');
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'ownership-cancel', id: postMessage.mock.calls[0][0].id });
   });
-  it('reserves the document before native key transfer and through independent verification', async () => {
-    const { input, onMessage, postMessage } = fixture();
-    const native = Promise.withResolvers<{ proof: string; challenge: string }>();
-    vi.mocked(nativeProof).mockReturnValueOnce(native.promise);
-    const run = runOwnershipProof({ ...input, method: 'cpu' });
-    await vi.waitFor(() => expect(nativeProof).toHaveBeenCalledOnce());
-    const overlapping = () => runOwnershipProof({ ...input, method: 'cuda', root: new Uint8Array(96).fill(5) });
-    await expect(overlapping()).rejects.toThrow('busy');
-    native.resolve({ proof: 'ab'.repeat(292), challenge: 'ff'.repeat(58) });
-    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
-    await expect(overlapping()).rejects.toThrow('busy');
-    expect(nativeProof).toHaveBeenCalledOnce();
-    onMessage.fire({ type: 'ownership-result', id: postMessage.mock.calls[0][0].id, credential, ok: true });
-    await run;
-  });
-  it('never contacts the helper when the verifier is unavailable', async () => {
+  it('wipes the root when the document is unavailable', async () => {
     const { input } = fixture();
     vi.stubGlobal('chrome', { runtime: {} });
-    await expect(runOwnershipProof({ ...input, method: 'cpu' })).rejects.toThrow('unavailable');
-    expect(nativeProof).not.toHaveBeenCalled();
-    expect(input.root.every(byte => !byte)).toBe(true);
-  });
-  it('cancels the helper when the reserved document disappears', async () => {
-    const { input, onDisconnect, postMessage } = fixture();
-    vi.mocked(nativeProof).mockImplementationOnce((_, { signal }) => new Promise((_, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('cancelled')));
-    }));
-    const run = runOwnershipProof({ ...input, method: 'cuda' });
-    await vi.waitFor(() => expect(nativeProof).toHaveBeenCalledOnce());
-    onDisconnect.fire();
-    await expect(run).rejects.toThrow('unavailable');
-    expect(postMessage).not.toHaveBeenCalled();
+    await expect(runOwnershipProof({ ...input, method: 'browser-cpu' })).rejects.toThrow('unavailable');
     expect(input.root.every(byte => !byte)).toBe(true);
   });
   it('spends a single 30-minute budget across proving and verification', async () => {
     vi.useFakeTimers();
     try {
       const { input, postMessage } = fixture();
-      const native = Promise.withResolvers<{ proof: string; challenge: string }>();
-      vi.mocked(nativeProof).mockReturnValueOnce(native.promise);
-      const run = expect(runOwnershipProof({ ...input, method: 'cpu' })).rejects.toThrow('timeout');
+      const run = expect(runOwnershipProof({ ...input, method: 'browser-cpu' })).rejects.toThrow('timeout');
       await vi.advanceTimersByTimeAsync(OWNERSHIP_TIMEOUT_MS - 1);
-      expect(postMessage).not.toHaveBeenCalled();
-      native.resolve({ proof: 'ab'.repeat(292), challenge: 'ff'.repeat(58) });
-      await vi.advanceTimersByTimeAsync(0);
       expect(postMessage).toHaveBeenCalledOnce();
       await vi.advanceTimersByTimeAsync(1);
       await run;

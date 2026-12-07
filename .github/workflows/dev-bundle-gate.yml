@@ -113,7 +113,7 @@ jobs:
         run: >-
           npx vitest run scripts/ownership-build.spec.mjs scripts/dev-ownership.spec.mjs
           scripts/env-defaults.spec.mjs scripts/write-production-env.spec.mjs
-          src/chains/cardano/ownership/prepare.spec.ts
+          src/chains/cardano/ownership/prepare.spec.ts src/chrome/ownershipUpgrade.spec.ts
           src/modules/dashboard/components/OwnershipProofBuildFlags.spec.ts
           src/modules/dashboard/components/OwnershipProofSettingsRow.spec.ts
 
@@ -201,9 +201,9 @@ jobs:
           # removed (it carried MANIFEST_KEY), and hard-depending on it made this
           # gate fail for a reason unrelated to buildability. Deriving the list
           # from src/ also keeps it correct as new vars are added.
-          # Let the real ownership defaults select the UI and both runtimes.
+          # Let the real ownership defaults package the in-browser provers.
           grep -rhoE 'VITE_[A-Z0-9_]+' src/ scripts/ 2>/dev/null \
-            | grep -vE '^VITE_OWNERSHIP_(ENABLED|NATIVE|PARALLEL)$' \
+            | grep -vE '^VITE_OWNERSHIP_(ENABLED|PARALLEL|GUIDE_PUBLISHED)$' \
             | sort -u | sed 's/$/=placeholder/' > .env.production
           echo "Wrote placeholder .env.production ($(grep -c '^VITE_' .env.production) vars)"
           npm run build:web -- --mode production

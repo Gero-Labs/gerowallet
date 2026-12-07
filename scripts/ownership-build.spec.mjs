@@ -11,12 +11,12 @@ afterEach(() => vi.unstubAllEnvs());
 // code it emits as well as the flags the packaging plugin sees.
 describe.each(['production', 'beta', 'development'])('ownership in %s builds', mode => {
   it.each([
-    ['default', undefined, undefined, true, true],
-    ['disabled', 'false', 'true', false, false],
-    ['browser only', 'true', 'false', true, false],
-  ])('%s uses the same gates for wallet code and assets', async (_, enabled, native, browserOn, nativeOn) => {
+    ['default', undefined, undefined, true],
+    ['disabled', 'false', 'true', false],
+    ['stale native flag', 'true', 'true', true],
+  ])('%s uses the same gates for wallet code and assets', async (_, enabled, legacyNative, expected) => {
     vi.stubEnv('VITE_OWNERSHIP_ENABLED', enabled);
-    vi.stubEnv('VITE_OWNERSHIP_NATIVE', native);
+    vi.stubEnv('VITE_OWNERSHIP_NATIVE', legacyNative);
     let packaged;
     const [bundle] = await build({
       mode,
@@ -26,8 +26,7 @@ describe.each(['production', 'beta', 'development'])('ownership in %s builds', m
       plugins: [envDefaults(), {
         name: 'observe-ownership-assets',
         configResolved({ env }) {
-          const browser = env.VITE_OWNERSHIP_ENABLED === 'true';
-          packaged = [browser, browser && env.VITE_OWNERSHIP_NATIVE === 'true'];
+          packaged = env.VITE_OWNERSHIP_ENABLED === 'true';
         },
       }],
       build: {
@@ -37,7 +36,8 @@ describe.each(['production', 'beta', 'development'])('ownership in %s builds', m
     });
     const flags = {};
     runInNewContext(bundle.output[0].code, { exports: flags });
-    expect(packaged).toEqual([browserOn, nativeOn]);
-    expect([flags.OWNERSHIP_ENABLED, flags.NATIVE_OWNERSHIP_ENABLED]).toEqual(packaged);
+    expect(packaged).toBe(expected);
+    expect(flags.OWNERSHIP_ENABLED).toBe(packaged);
+    expect(flags).not.toHaveProperty('NATIVE_OWNERSHIP_ENABLED');
   });
 });

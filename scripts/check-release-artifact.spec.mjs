@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
-import { browserFiles, nativeFiles } from './ownership-package.fixture.mjs';
+import { browserFiles, retiredNativeFiles } from './ownership-package.fixture.mjs';
 
 let directory;
 const key = Buffer.from('synthetic-public-manifest-key').toString('base64');
@@ -22,7 +22,7 @@ describe('release artifact gate', () => {
       manifest_version: 3, version: '3.0.0', key,
       background: { service_worker: './background/index.js' },
       options_page: 'index.html', side_panel: { default_path: 'sidepanel/index.html' },
-      content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'self';" },
+      content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none';" },
       web_accessible_resources: [{ resources: ['assets/*.wasm'], matches: ['<all_urls>'] }],
     }));
     write('background/index.js', 'export {};');
@@ -44,7 +44,7 @@ describe('release artifact gate', () => {
 
   describe('ownership build opt-ins', () => {
     const browser = { VITE_OWNERSHIP_ENABLED: 'true' };
-    const native = { ...browser, VITE_OWNERSHIP_NATIVE: 'true' };
+    const legacyNative = { ...browser, VITE_OWNERSHIP_NATIVE: 'true' };
     const parallel = { ...browser, VITE_OWNERSHIP_PARALLEL: '1' };
     const isolation = {
       cross_origin_embedder_policy: { value: 'require-corp' },
@@ -55,11 +55,11 @@ describe('release artifact gate', () => {
 
     afterEach(() => vi.unstubAllEnvs());
 
-    it('requires both runtimes by default and honors a disabled custom build', () => {
+    it('requires WebGPU and CPU assets by default and honors a disabled custom build', () => {
       vi.stubEnv('VITE_OWNERSHIP_ENABLED', undefined);
-      vi.stubEnv('VITE_OWNERSHIP_NATIVE', undefined);
+      vi.stubEnv('VITE_OWNERSHIP_NATIVE', 'true');
       const inspectDefault = () => inspectReleaseArtifact(directory, { expectedVersion: options.expectedVersion }).problems;
-      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/native-verify.wasm'));
+      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/webgpu.js'));
       expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/proof-destination.wasm'));
       vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'false');
       expect(inspectDefault()).toEqual([]);
@@ -92,45 +92,36 @@ describe('release artifact gate', () => {
       expect(inspect(browser)).toEqual([expect.stringContaining('ownership/' + missing)]);
     });
 
-    it.each(nativeFiles)('requires both opt-ins for %s, even if misplaced', file => {
+    it.each(retiredNativeFiles)('rejects retired %s even when the old flag is set', file => {
+      packageFiles([...browserFiles, file]);
+      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+      expect(inspect(legacyNative)).toEqual([expect.stringContaining(file)]);
+      expect(inspect(browser)).toEqual([expect.stringContaining(file)]);
+    });
+
+    it.each(retiredNativeFiles)('rejects retired %s outside ownership/ even in a disabled build', file => {
       write('assets/' + file, 'fixture');
-      expect(inspect({ VITE_OWNERSHIP_NATIVE: 'true' })).toContainEqual(expect.stringContaining('VITE_OWNERSHIP_NATIVE=true'));
+      expect(inspect({})).toEqual([expect.stringContaining(file)]);
+    });
+
+    it('rejects a bundled connection to the retired host but allows old pairing data cleanup', () => {
+      write('background/index.js', "removePrivate('io.gerowallet.ownership.pairing.v1');");
+      expect(inspect({})).toEqual([]);
+      write('background/index.js', "chrome.runtime.connectNative('io.gerowallet.ownership');");
+      expect(inspect({})).toEqual([expect.stringContaining('retired native ownership host')]);
+    });
+
+    it('requires a nonempty WebGPU implementation', () => {
       packageFiles(browserFiles);
-      packageFiles([file]);
-      expect(inspect(browser)).toContainEqual(expect.stringContaining('ownership/' + file));
+      write('ownership/runtime/webgpu.js', '');
+      expect(inspect(browser)).toEqual([expect.stringContaining('ownership/runtime/webgpu.js')]);
     });
 
-    it.each(['*', 'ownership/*', 'ownership/runtime/*.html', './ownership/runtime/native-frame.html'])(
-      'rejects exposure of the private native frame through %s', pattern => {
-        packageFiles([...browserFiles, ...nativeFiles]);
-        updateManifest(manifest => { manifest.web_accessible_resources[0].resources = [pattern]; });
-        expect(inspect(native)).toContainEqual(expect.stringContaining('private to the extension'));
-      },
-    );
-
-    it('rejects a native build that cannot load its private frame', () => {
-      packageFiles([...browserFiles, ...nativeFiles]);
-      updateManifest(manifest => {
-        manifest.content_security_policy.extension_pages = manifest.content_security_policy.extension_pages.replace("frame-src 'self';", '');
-      });
-      expect(inspect(native)).toContainEqual(expect.stringContaining('frame-src'));
-    });
-
-    it.each(nativeFiles)('requires a nonempty native runtime asset %s', missing => {
-      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
-      packageFiles([...browserFiles, ...nativeFiles.filter(name => name !== missing)]);
-      expect(inspect(native)).toEqual([expect.stringContaining(missing)]);
-      write('ownership/' + missing, '');
-      expect(inspect(native)).toEqual([expect.stringContaining(missing)]);
-    });
-
-    it('requires optional native messaging for a native build and never permits mandatory access', () => {
-      packageFiles([...browserFiles, ...nativeFiles]);
-      expect(inspect(native)).toEqual([expect.stringContaining('optional_permissions')]);
-      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
-      expect(inspect(native)).toEqual([]);
+    it('never requires native messaging even if the retired flag is set', () => {
+      packageFiles(browserFiles);
+      expect(inspect(legacyNative)).toEqual([]);
       updateManifest(manifest => { manifest.permissions = ['nativeMessaging']; });
-      expect(inspect(native)).toEqual([expect.stringContaining('required permission')]);
+      expect(inspect(legacyNative)).toEqual([expect.stringContaining('required permission')]);
     });
 
     it.each(Object.keys(isolation))('rejects unexpected, missing or wrong %s', policy => {
@@ -144,12 +135,10 @@ describe('release artifact gate', () => {
       expect(inspect(parallel)).toEqual([expect.stringContaining(policy)]);
     });
 
-    it('accepts the parallel opt-in independently of the native verifier', () => {
+    it('allows parallel proving with optional Midnight access', () => {
       packageFiles(browserFiles);
       updateManifest(manifest => Object.assign(manifest, isolation, { optional_permissions: ['nativeMessaging'] }));
       expect(inspect(parallel)).toEqual([]);
-      packageFiles(nativeFiles);
-      expect(inspect({ ...parallel, ...native })).toEqual([]);
     });
   });
 

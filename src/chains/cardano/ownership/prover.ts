@@ -1,6 +1,6 @@
 import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
-import { OWNERSHIP_TIMEOUT_MS, type OwnershipStage } from './protocol';
+import { OWNERSHIP_TIMEOUT_MS, type OwnershipBackend, type OwnershipMethod, type OwnershipStage } from './protocol';
 import { hasOwnershipAssets, OWNERSHIP_ASSET_BASE as CDN } from './assetInventory';
 import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, MANIFEST_PUBLIC_KEY, runtime } from './runtimeIntegrity';
 
@@ -13,7 +13,8 @@ export interface OwnershipProofInput {
   destinationHex: string;
   path: { account: number; role: 0 | 1 | 2; index: number };
   signal?: AbortSignal;
-  onProgress?: (stage: OwnershipStage, fraction: number) => void;
+  method?: OwnershipMethod;
+  onProgress?: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend, gpuBatches?: number) => void;
 }
 
 export interface OwnershipProofResult {
@@ -37,7 +38,11 @@ const DEPLOYMENT = 'mainnet:963e7ccb6af75e957ed1a56b8b5fd4927b0177ace9ddfd045175
 function configuration() {
   const threads = navigator.hardwareConcurrency || 4;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-  const workers = Math.min(self.crossOriginIsolated && memory >= 8 ? 16 : 8, Math.max(2, threads - 2));
+  // proof-tool's W8 FFT pool needs eight MSM workers. Avoid that memory
+  // footprint on machines reporting less than 8 GB of RAM.
+  const workers = threads >= 8 && memory >= 8
+    ? Math.min(self.crossOriginIsolated ? 16 : 8, Math.max(8, threads - 2))
+    : Math.min(6, Math.max(2, threads - 2));
   return {
     artifacts: {
       manifest_url: asset('manifest.json'), manifest_sig_url: asset('manifest.sig'),
@@ -52,12 +57,11 @@ function configuration() {
       msm_worker_wasm_url: runtime('msmworker.wasm'),
     },
     tuning: {
-      worker_count: workers, shard_count: workers, range_fetch_concurrency: 2, chunk_prefetch_window: 2,
-      // In an extension SharedArrayBuffer can exist without cross-origin isolation. Go
-      // selects its CPU engine in that case, which cannot dispatch W1 asynchronously.
+      force_cpu: true, worker_count: workers, shard_count: workers, range_fetch_concurrency: 2, chunk_prefetch_window: 2,
+      // Enable W1 and W8 only after the guard proves that nested workers can share data.
       // The entire signed release is already local. HTTP cache warm-up would reread it for no benefit.
-      chunk_readahead: 0, pinned_decode: true, opt_w1: self.crossOriginIsolated === true, opt_w2: true, opt_w3: true,
-      opt_w5: true, opt_w6: true, opt_w7: true, opt_w8: true,
+      chunk_readahead: 0, pinned_decode: true, opt_w1: false, opt_w2: true, opt_w3: true,
+      opt_w5: true, opt_w6: true, opt_w7: true, opt_w8: false,
     },
   };
 }
@@ -113,12 +117,17 @@ function request(
       if (data?.id !== type) return;
       try {
         if (type === 'prove' && data.type === 'progress') {
-          if (Number.isFinite(data.frac) && data.frac >= 0 && data.frac < 1) progress?.('prove', data.frac);
+          if (Number.isFinite(data.frac) && data.frac >= 0 && data.frac < 1) {
+            if (data.backend === 'webgpu' && Number.isSafeInteger(data.gpuBatches) && data.gpuBatches > 0) {
+              progress?.('prove', data.frac, 'webgpu', data.gpuBatches);
+            } else if (data.backend === 'cpu') progress?.('prove', data.frac, 'cpu');
+            else progress?.('prove', data.frac);
+          }
           return;
         }
         if (data.type !== (type === 'init' ? 'ready' : type + '-result')) return fail();
         cleanup();
-        resolve(type === 'init' ? {} : record(data.result));
+        resolve(type === 'init' ? { shared: data.shared === true, accelerated: data.accelerated === true } : record(data.result));
       } catch { fail(); }
     };
     if (signal.aborted) return fail();
@@ -138,7 +147,8 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
   const deadline = setTimeout(() => controller.abort('timeout'), 120_000);
   try {
     const { account, role, index } = input.path;
-    if (signal?.aborted || !(masterXPrv instanceof Uint8Array) || masterXPrv.length !== 96 ||
+    if ((input.method !== undefined && input.method !== 'browser' && input.method !== 'browser-cpu')
+        || signal?.aborted || !(masterXPrv instanceof Uint8Array) || masterXPrv.length !== 96 ||
         !/^[0-9a-f]{56}$/.test(credentialHex) || !/^ff[0-9a-f]{114}$/.test(destinationHex) ||
         ![account, index].every(n => Number.isInteger(n) && n >= 0 && n < 0x80000000) ||
         ![0, 1, 2].includes(role)) throw new Error();
@@ -154,30 +164,73 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
     await checkRuntime(controller.signal);
     clearTimeout(deadline);
     if (controller.signal.aborted) throw new Error();
-    worker = new Worker(runtime('guard.js'));
-    const config = configuration();
-    await request(worker, controller.signal, 'init', {
-      wasmUrl: config.artifacts.proof_wasm_url, wasmExecUrl: runtime('wasm_exec.js'),
-      msmWorkerWasmUrl: config.artifacts.msm_worker_wasm_url, gogc: 15, gomemlimit: '3200MiB',
-    });
-    onProgress?.('preflight', 0);
-    const preflight = await request(worker, controller.signal, 'preflight', { requestJson: JSON.stringify(config) });
-    if (preflight['ok'] !== true || preflight['vk_hash'] !== VK || preflight['chunk_manifest'] !== true ||
-        preflight['deployment_id'] !== DEPLOYMENT || preflight['chunks'] !== 64 ||
-        preflight['constraints'] !== 1444667 || preflight['signature_key_id'] !== 'mainnet-8471106-6eff') {
-      throw new Error();
+    for (let attempt = 0; ; attempt++) {
+      worker = new Worker(runtime('guard.js'));
+      const config = configuration();
+      const parallel = attempt === 0 && config.tuning.worker_count >= 8;
+      const webgpu = parallel && input.method !== 'browser-cpu';
+      let ready;
+      try {
+        ready = await request(worker, controller.signal, 'init', {
+          wasmUrl: config.artifacts.proof_wasm_url, wasmExecUrl: runtime('wasm_exec.js'),
+          msmWorkerWasmUrl: config.artifacts.msm_worker_wasm_url, gogc: 15, gomemlimit: '3200MiB',
+          parallel, webgpu,
+        });
+      } catch (error) {
+        if (!parallel || controller.signal.aborted || (error instanceof Error && error.message === 'timeout')) throw error;
+        worker.terminate();
+        worker = undefined;
+        onProgress?.('init', 0, 'cpu');
+        continue;
+      }
+      const shared = parallel && ready['shared'] === true;
+      config.tuning.force_cpu = !shared;
+      config.tuning.opt_w1 = config.tuning.opt_w8 = shared;
+      const accelerated = shared && webgpu && ready['accelerated'] === true;
+      onProgress?.('preflight', 0);
+      const preflight = await request(worker, controller.signal, 'preflight', { requestJson: JSON.stringify(config) });
+      if (preflight['ok'] !== true || preflight['vk_hash'] !== VK || preflight['chunk_manifest'] !== true ||
+          preflight['deployment_id'] !== DEPLOYMENT || preflight['chunks'] !== 64 ||
+          preflight['constraints'] !== 1444667 || preflight['signature_key_id'] !== 'mainnet-8471106-6eff') {
+        throw new Error();
+      }
+      onProgress?.('prove', 0);
+      let batches = 0;
+      // A device error normally falls back in-place with the unmodified vector.
+      // If the driver instead returned invalid arithmetic, use a fresh CPU-only
+      // worker and repeat all verification for this same local challenge once.
+      const transferred = shared ? key.slice() : key;
+      let gpuActive = accelerated;
+      let returnedProof = false;
+      try {
+        const result = await request(worker, controller.signal, 'prove', {
+          request: {
+            ...config, target_credential_hex: credentialHex, destination_address_hex: destinationHex,
+            path: { account, role, index }, include_debug_path: false,
+          },
+        }, (stage, fraction, backend, count) => {
+          if (accelerated && backend === 'webgpu' && count) batches = count;
+          if (backend === 'cpu') gpuActive = false;
+          if (gpuActive && batches) onProgress?.(stage, fraction, 'webgpu', batches);
+          else if (backend) onProgress?.(stage, fraction, 'cpu');
+          else onProgress?.(stage, fraction);
+        }, transferred);
+        if (controller.signal.aborted) throw new Error();
+        returnedProof = true;
+        const checked = checkedResult(result, credentialHex, destinationHex);
+        const usedGPU = gpuActive && batches > 0;
+        onProgress?.('verified', 1, usedGPU ? 'webgpu' : 'cpu', usedGPU ? batches : undefined);
+        return checked;
+      } catch (error) {
+        if (!shared || (returnedProof && !batches) || controller.signal.aborted ||
+            (error instanceof Error && error.message === 'timeout')) throw error;
+        worker.terminate();
+        worker = undefined;
+        onProgress?.('init', 0, 'cpu');
+      } finally {
+        if (transferred.byteLength) transferred.fill(0);
+      }
     }
-    onProgress?.('prove', 0);
-    const result = await request(worker, controller.signal, 'prove', {
-      request: {
-        ...config, target_credential_hex: credentialHex, destination_address_hex: destinationHex,
-        path: { account, role, index }, include_debug_path: false,
-      },
-    }, onProgress, key);
-    if (controller.signal.aborted) throw new Error();
-    const checked = checkedResult(result, credentialHex, destinationHex);
-    onProgress?.('verified', 1);
-    return checked;
   } catch (error) {
     if (controller.signal.reason === 'timeout' || (error instanceof Error && error.message === 'timeout')) throw new Error('timeout');
     if (signal?.aborted) throw new DOMException('Proof cancelled.', 'AbortError');

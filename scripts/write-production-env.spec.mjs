@@ -36,11 +36,19 @@ describe('productionEnv', () => {
     expect(text).not.toContain('PATH=');
   });
 
-  it('ships browser and native opt-ins without enabling cross-origin isolation', () => {
-    const text = productionEnv({ ...BASE, VITE_OWNERSHIP_ENABLED: 'false', VITE_OWNERSHIP_PARALLEL: '1' });
+  it('pins browser proving and ignores the retired native option', () => {
+    const text = productionEnv({ ...BASE, VITE_OWNERSHIP_ENABLED: 'false', VITE_OWNERSHIP_NATIVE: 'true', VITE_OWNERSHIP_PARALLEL: '1' });
     expect(lines(text).filter(line => line.startsWith('VITE_OWNERSHIP_'))).toEqual([
-      'VITE_OWNERSHIP_ENABLED=true', 'VITE_OWNERSHIP_NATIVE=true', 'VITE_OWNERSHIP_PARALLEL=0',
+      'VITE_OWNERSHIP_GUIDE_PUBLISHED=false', 'VITE_OWNERSHIP_ENABLED=true', 'VITE_OWNERSHIP_PARALLEL=0',
     ]);
+  });
+
+  it.each([
+    [undefined, 'false'], ['', 'false'], ['false', 'false'], ['1', 'false'], ['TRUE', 'false'],
+    [' true ', 'false'], ['"true"', 'false'], ['true\n', 'false'], ['true', 'true'],
+  ])('publishes the optional ownership guide only for exact true (input %j)', (value, expected) => {
+    const text = productionEnv({ ...BASE, VITE_OWNERSHIP_GUIDE_PUBLISHED: value });
+    expect(lines(text)).toContain('VITE_OWNERSHIP_GUIDE_PUBLISHED=' + expected);
   });
 
   it('keeps debug logging off even when a variable asks for it', () => {

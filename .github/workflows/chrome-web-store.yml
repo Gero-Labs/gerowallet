@@ -498,6 +498,7 @@ jobs:
           VITE_CASHBACK_IDENTIFIER: ${{ vars.VITE_CASHBACK_IDENTIFIER }}
           VITE_IS_BETA: ${{ vars.VITE_IS_BETA }}
           VITE_CIP45_DEFAULT_ENABLED: ${{ vars.VITE_CIP45_DEFAULT_ENABLED }}
+          VITE_OWNERSHIP_GUIDE_PUBLISHED: ${{ vars.VITE_OWNERSHIP_GUIDE_PUBLISHED }}
           VITE_MOONPAY_API_KEY: ${{ secrets.VITE_MOONPAY_API_KEY }}
         run: node ../.release-scripts/scripts/write-production-env.mjs .env.production
 

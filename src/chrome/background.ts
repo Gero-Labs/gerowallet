@@ -83,6 +83,7 @@ import { signInWithGoogle } from '@/chrome/auth';
 import { loadConfig, loadWallets } from '@/plugins/geroLoader';
 import i18n, { loadLanguage } from '@/plugins/i18n';
 import { installLocaleFor } from '@/chrome/installLocale';
+import { clearRetiredOwnershipPairing } from '@/chrome/ownershipUpgrade';
 import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
@@ -489,10 +490,10 @@ if (!isBeta) {
   });
 }
 
-// A fresh install starts in the browser's language when we speak it; updates
-// never touch an existing user's choice (see installLocale.ts). setLocale is the
-// selector's own path (memory, storage, gero-db).
+// Run lifecycle tasks in beta and release builds. Only a fresh install adopts
+// the browser language through the selector's normal storage path.
 chrome.runtime.onInstalled.addListener((details) => {
+  void clearRetiredOwnershipPairing(details.reason);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
