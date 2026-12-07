@@ -254,11 +254,20 @@ try {
   // The education screens and disclosure must be usable entirely offline.
   await open.click();
   await dialog.locator('.proof-intro').waitFor();
-  if (process.env.INTRO_SCREENSHOT) await card.screenshot({ path: process.env.INTRO_SCREENSHOT });
+  if (process.env.INTRO_SCREENSHOT) await card.screenshot({ path: process.env.INTRO_SCREENSHOT, animations: 'disabled' });
   await dialog.locator('.proof-guide-open').click();
   const guide = page.locator('.guide-body');
   await guide.waitFor();
-  if (process.env.GUIDE_SCREENSHOT) await page.locator('.base-dialog__card').filter({ has: guide }).screenshot({ path: process.env.GUIDE_SCREENSHOT });
+  const why = guide.locator('details[open]');
+  assert.equal(await why.count(), 1);
+  assert.match(await why.locator('summary').innerText(), /Why this matters/i);
+  assert.match(await why.innerText(), /isn’t quantum-resistant and can’t recover funds/i);
+  if (process.env.GUIDE_SCREENSHOT) {
+    await page.locator('.base-dialog__card').filter({ has: guide }).screenshot({
+      path: process.env.GUIDE_SCREENSHOT,
+      animations: 'disabled',
+    });
+  }
   await guide.locator('.proof-guide-close').click();
   await guide.waitFor({ state: 'detached' });
   await dialog.locator('.proof-explore').click();

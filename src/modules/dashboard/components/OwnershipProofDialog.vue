@@ -22,7 +22,7 @@
         <p class="t-body-sm mb-2">{{ t('settings.ownership.intro.limit') }}</p>
         <GButton compact tier="tertiary" class="proof-guide-open" @click="guide = true">
           <v-icon start size="17" aria-hidden="true">mdi-book-open-page-variant-outline</v-icon>
-          {{ t('settings.ownership.intro.learn') }}
+          {{ t('settings.ownership.guide.why') }}
         </GButton>
         <div class="proof-actions mt-5">
           <GButton tier="secondary" @click="close">{{ t('settings.ownership.intro.later') }}</GButton>
@@ -159,7 +159,11 @@
       </template>
     </v-card-text>
   </BaseDialog>
-  <OwnershipGuide v-if="guide" :native="method !== 'browser'" @close="guide = false" />
+  <OwnershipGuide
+    v-if="guide"
+    :initial-section="intro ? 'why' : method === 'browser' ? 'data' : 'native'"
+    @close="guide = false"
+  />
 </template>
 
 <script setup lang="ts">

@@ -17,7 +17,7 @@
           <p class="t-body-sm">{{ t('settings.ownership.guide.scams') }}</p>
         </div>
       </div>
-      <details v-for="item in sections" :key="item.key" :open="item.key === (NATIVE_OWNERSHIP_ENABLED && native ? 'native' : 'data')">
+      <details v-for="item in sections" :key="item.key" :open="item.key === initialSection">
         <summary class="t-body">
           <v-icon size="19" aria-hidden="true">{{ item.icon }}</v-icon>
           {{ t('settings.ownership.guide.' + item.key) }}
@@ -57,7 +57,7 @@ import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags'
 import { GERO_PROVER_RELEASE_URL } from '@/chains/cardano/ownership/release';
 import { CHROME_WEB_STORE_EXTENSION_ID } from '@/config/storeLinks';
 
-defineProps<{ native?: boolean }>();
+withDefaults(defineProps<{ initialSection?: 'why' | 'data' | 'native' }>(), { initialSection: 'why' });
 const emit = defineEmits<{ close: [] }>();
 const { t } = useTranslation();
 const installerMatches = globalThis.chrome?.runtime?.id === CHROME_WEB_STORE_EXTENSION_ID;
@@ -65,8 +65,9 @@ const nativeLines = installerMatches
   ? ['availability', 'requirements', 'risk', 'install', 'pairing']
   : ['idMismatch', 'risk'];
 const sections = [
+  { key: 'why', icon: 'mdi-lightbulb-outline', lines: ['example', 'future', 'today'] },
   { key: 'data', icon: 'mdi-download-outline', lines: ['files', 'storage'] },
-  { key: 'privacy', icon: 'mdi-eye-outline', lines: ['requests', 'device'] },
+  { key: 'privacy', icon: 'mdi-eye-outline', lines: ['authorize', 'device', 'requests'] },
   ...(NATIVE_OWNERSHIP_ENABLED
     ? [{ key: 'native', icon: 'mdi-chip', lines: nativeLines }]
     : []),

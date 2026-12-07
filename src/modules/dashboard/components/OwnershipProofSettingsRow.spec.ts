@@ -200,7 +200,7 @@ describe('optional Cardano ownership proof', () => {
     view = render();
     await flushPromises();
     await view.get('.proof-guide-open').trigger('click');
-    expect(view.find('.guide-body').exists()).toBe(true);
+    expect(view.get('.guide-body details[open] summary').text()).toContain('settings.ownership.guide.why');
     expect(env.save).not.toHaveBeenCalled();
     expect(env.getDb).not.toHaveBeenCalled();
     expect(env.inventory).not.toHaveBeenCalled();
@@ -215,8 +215,22 @@ describe('optional Cardano ownership proof', () => {
     expect(view.find('.proof-intro').exists()).toBe(true);
     expect(view.find('.methods').exists()).toBe(false);
     expect(view.find('form').exists()).toBe(false);
-    await view.get('.proof-intro .proof-guide-open').trigger('click');
-    expect(view.find('.guide-body').exists()).toBe(true);
+    const why = view.get('.proof-intro .proof-guide-open');
+    expect(why.text()).toContain('settings.ownership.guide.why');
+    await why.trigger('click');
+    expect(view.findAll('.guide-body details[open]')).toHaveLength(1);
+    const section = view.get('.guide-body details[open]');
+    expect(section.get('summary').text()).toContain('settings.ownership.guide.why');
+    for (const key of ['example', 'future', 'today']) {
+      expect(section.text()).toContain('settings.ownership.guide.' + key);
+    }
+    expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.authorize');
+    expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.scope');
+    await view.get('.proof-guide-close').trigger('click');
+    expect(view.find('.proof-intro').exists()).toBe(true);
+    expect(view.find('.methods').exists()).toBe(false);
+    expect(env.permission).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
     expect(env.inventory).not.toHaveBeenCalled();
     expect(env.getDb).not.toHaveBeenCalled();
     expect(env.status).not.toHaveBeenCalled();
