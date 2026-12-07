@@ -29,8 +29,8 @@
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { comparePackages, describeComparison, isIdentical, loadPackage } from './compare-release.mjs';
 import { extensionIdOfCrxId, readCrx, readZip, sha256 } from './release-zip.mjs';
@@ -41,6 +41,8 @@ export const MIN_PASSPHRASE_LENGTH = 12;
 export const RELEASE_REPO = 'Gero-Labs/gerowallet';
 export const RELEASE_WORKFLOW = '.github/workflows/chrome-web-store.yml';
 export const RELEASE_SOURCE_REF = 'refs/heads/development';
+/** The branches the release environments may deploy from (runbook: GitHub). */
+export const RELEASE_BRANCHES = ['refs/heads/development', 'refs/heads/main'];
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SIGNED_DATA_PREFIX = Buffer.from('CRX3 SignedData\x00', 'latin1');
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -57,8 +59,28 @@ export function insideDirectory(path, root) {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+/**
+ * `path` with symbolic links and junctions resolved: the deepest folder of it that exists, through
+ * realpath, followed by the parts that do not exist yet.
+ */
+export function realPathOf(path) {
+  let existing = resolve(path);
+  const rest = [];
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) return resolve(path);
+    rest.unshift(basename(existing));
+    existing = parent;
+  }
+  return join(realpathSync.native(existing), ...rest);
+}
+
 function refuseInsideRepo(path, what, repoRoot) {
-  if (insideDirectory(path, repoRoot)) throw new Error(`${what} must be kept outside the repository (${repoRoot}), not at ${resolve(path)}`);
+  const roots = [resolve(repoRoot), realPathOf(repoRoot)];
+  const paths = [resolve(path), realPathOf(path)];
+  if (roots.some(root => paths.some(p => insideDirectory(p, root)))) {
+    throw new Error(`${what} must be kept outside the repository (${repoRoot}), not at ${resolve(path)}`);
+  }
 }
 
 /** The fingerprint (SHA-256 of the DER SPKI, hex) and the CRX key ID of a public key. */
@@ -69,7 +91,8 @@ export function keyInfo(key) {
   return { fingerprint: digest.toString('hex'), crxKeyId: extensionIdOfCrxId(digest.subarray(0, 16)), bits: publicKey.asymmetricKeyDetails?.modulusLength, spki };
 }
 
-function assertRsaKey(key) {
+/** Refuses a key that is not RSA of at least MIN_KEY_BITS bits (a KeyObject, or its shape in tests). */
+export function assertRsaKey(key) {
   if (key.asymmetricKeyType !== 'rsa') throw new Error(`The signing key must be an RSA key, not ${key.asymmetricKeyType}`);
   const bits = key.asymmetricKeyDetails?.modulusLength ?? 0;
   if (bits < MIN_KEY_BITS) throw new Error(`The signing key has ${bits} bits; at least ${MIN_KEY_BITS} are needed`);
@@ -238,7 +261,6 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const name = arg.slice(2);
-    if (name === 'skip-attestation') { options[name] = true; continue; }
     if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a value`);
     options[name] = argv[++i];
   }
@@ -249,7 +271,7 @@ const USAGE = [
   'Usage:',
   '  node scripts/sign-release-crx.mjs keygen --out <private-key.pem> [--bits 3072]',
   '  node scripts/sign-release-crx.mjs sign <Gero-v<version>.zip> --sha256 <hex> | --sha256-file <file.sha256> --expected-id <extension id> --key <private-key.pem>',
-  '        [--key-fingerprint <hex>] [--version <version>] [--out <file.crx>] [--source-ref refs/heads/development] [--skip-attestation]',
+  '        [--key-fingerprint <hex>] [--version <version>] [--out <file.crx>] [--source-ref refs/heads/development|refs/heads/main]',
   '  node scripts/sign-release-crx.mjs check <file.crx> <Gero-v<version>.zip> [--key-fingerprint <hex>]',
   '  node scripts/sign-release-crx.mjs fingerprint <public-or-private-key.pem>',
 ].join('\n');
@@ -274,7 +296,13 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     const key = generateSigningKey({ bits: options.bits === undefined ? DEFAULT_KEY_BITS : Number(options.bits), passphrase });
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, key.privatePem, { flag: 'wx', mode: 0o600 });
-    writeFileSync(publicOut, key.publicPem, { flag: 'wx' });
+    try {
+      writeFileSync(publicOut, key.publicPem, { flag: 'wx' });
+    } catch (error) {
+      // No half-written pair: a retry would otherwise stop at "already exists".
+      rmSync(out, { force: true });
+      throw error;
+    }
     log(`Private key (encrypted): ${out}`);
     log(`Public key for the dashboard's Package tab: ${publicOut}`);
     log(`RSA ${key.bits} bits, fingerprint ${key.fingerprint} (CRX key ID ${key.crxKeyId})`);
@@ -299,8 +327,11 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     const zip = readFileSync(zipPath);
     const release = checkReleaseZip(zip, { sha256: published, expectedId: options['expected-id'], version: options.version });
     log(`${zipPath}: SHA-256 ${release.sha256} as published; version ${release.version} for ${release.extensionId}`);
-    if (options['skip-attestation']) log('Build provenance NOT checked (--skip-attestation)');
-    else { gh(attestationArgs(zipPath, { sourceRef: options['source-ref'] })); log('Build provenance checked: made by the release workflow'); }
+    // Never skipped: without gh, or with GitHub unreachable, nothing is signed.
+    const sourceRef = options['source-ref'] ?? RELEASE_SOURCE_REF;
+    if (!RELEASE_BRANCHES.includes(sourceRef)) throw new Error(`--source-ref must be one of the release branches: ${RELEASE_BRANCHES.join(', ')}`);
+    gh(attestationArgs(zipPath, { sourceRef }));
+    log(`Build provenance checked: made by the release workflow on ${sourceRef}`);
     const { pem, passphrase } = await readKeyFile(options.key, prompt);
     if (passphrase === undefined) log('Warning: the signing key file is not protected by a passphrase');
     const key = loadSigningKey(pem, passphrase);

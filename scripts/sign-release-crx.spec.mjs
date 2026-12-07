@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 // vitest's worker leaves the global process.execPath undefined.
@@ -12,7 +12,7 @@ vi.mock('node:crypto', async () => (await import('node:module')).createRequire(i
 import { comparePackages, isIdentical, loadPackage } from './compare-release.mjs';
 import { readCrx, sha256, zipEntries } from './release-zip.mjs';
 import {
-  attestationArgs, checkReleaseZip, checkSignedCrx, generateSigningKey, insideDirectory, keyInfo,
+  assertRsaKey, attestationArgs, checkReleaseZip, checkSignedCrx, generateSigningKey, insideDirectory, keyInfo,
   loadSigningKey, main, packCrx3, parseSha256,
 } from './sign-release-crx.mjs';
 
@@ -54,10 +54,10 @@ function releaseFiles(dir = tempDir()) {
   return { dir, zipPath, keyPath };
 }
 
-const run = async (argv, { passphrases = [PASSPHRASE], gh = vi.fn() } = {}) => {
+const run = async (argv, { passphrases = [PASSPHRASE], gh = vi.fn(), repoRoot = resolve('.') } = {}) => {
   const lines = [];
   const queue = [...passphrases];
-  await main(argv, { prompt: async () => queue.shift(), gh, log: line => lines.push(line), repoRoot: resolve('.') });
+  await main(argv, { prompt: async () => queue.shift(), gh, log: line => lines.push(line), repoRoot });
   return { lines, gh };
 };
 
@@ -75,8 +75,10 @@ describe('the signing key', () => {
   it('refuses a short passphrase, too few bits and keys that are not RSA', () => {
     expect(() => generateSigningKey({ bits: 2048, passphrase: 'short' })).toThrow(/at least 12/);
     expect(() => generateSigningKey({ bits: 1024, passphrase: PASSPHRASE })).toThrow(/at least 2048/);
-    const small = generateKeyPairSync('rsa', { modulusLength: 1024 }).privateKey.export({ format: 'pem', type: 'pkcs1' });
-    expect(() => loadSigningKey(small)).toThrow(/1024 bits/);
+    // A key's shape, not a key: no weak key is ever generated here.
+    expect(() => assertRsaKey({ asymmetricKeyType: 'rsa', asymmetricKeyDetails: { modulusLength: 1024 } })).toThrow(/1024 bits; at least 2048/);
+    expect(() => assertRsaKey({ asymmetricKeyType: 'rsa-pss', asymmetricKeyDetails: { modulusLength: 3072 } })).toThrow(/must be an RSA key/);
+    expect(() => assertRsaKey({ asymmetricKeyType: 'rsa', asymmetricKeyDetails: { modulusLength: 2048 } })).not.toThrow();
     const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' });
     expect(() => loadSigningKey(ec)).toThrow(/must be an RSA key/);
   });
@@ -194,10 +196,22 @@ describe('the command line', () => {
     await expect(run(['sign', zipPath, '--sha256', sha256(zip), '--expected-id', identityId, '--key', keyPath], { gh: failing })).rejects.toThrow(/do not sign/);
     await expect(run(['sign', zipPath, '--sha256', sha256(zip), '--expected-id', identityId, '--key', keyPath, '--key-fingerprint', 'f'.repeat(64)])).rejects.toThrow(/nothing was signed/);
     expect(existsSync(crxPath)).toBe(false);
+    // The provenance check cannot be skipped, and names only a release branch.
     const gh = vi.fn();
-    const { lines } = await run(['sign', zipPath, '--sha256', sha256(zip), '--expected-id', identityId, '--key', keyPath, '--skip-attestation'], { gh });
+    await expect(run(['sign', zipPath, '--sha256', sha256(zip), '--expected-id', identityId, '--key', keyPath, '--skip-attestation'], { gh })).rejects.toThrow(/needs a value/);
+    await expect(run(['sign', zipPath, '--sha256', sha256(zip), '--expected-id', identityId, '--key', keyPath, '--source-ref', 'refs/heads/feature'], { gh })).rejects.toThrow(/release branches/);
     expect(gh).not.toHaveBeenCalled();
-    expect(lines.join('\n')).toContain('NOT checked');
+    expect(existsSync(crxPath)).toBe(false);
+    await run(['sign', zipPath, '--sha256', sha256(zip), '--expected-id', identityId, '--key', keyPath, '--source-ref', 'refs/heads/main'], { gh });
+    expect(gh).toHaveBeenCalledWith(attestationArgs(zipPath, { sourceRef: 'refs/heads/main' }));
+  });
+
+  it('refuses a key path that reaches the repository through a link', async () => {
+    const repo = tempDir();
+    const link = join(tempDir(), 'link');
+    symlinkSync(repo, link, 'junction');
+    await expect(run(['keygen', '--out', join(link, 'keys', 'k.pem')], { passphrases: [PASSPHRASE, PASSPHRASE], repoRoot: repo })).rejects.toThrow(/outside the repository/);
+    expect(existsSync(join(repo, 'keys'))).toBe(false);
   });
 
   it('sign refuses a key kept inside the repository, and needs exactly one published SHA-256', async () => {
