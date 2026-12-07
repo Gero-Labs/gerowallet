@@ -359,7 +359,7 @@ describe('recovery import', () => {
     expect(again.error.value).toBe('ALREADY_HELD');
   });
 
-  // The release gate (Stage 0): on a network closed to new value (mainnet while its flag is off or
+  // The release gate: on a network closed to new value (mainnet while its flag is off or
   // unknown) only a NEW vault is held back. The gate is handed in closed here, whatever the network.
   describe('on a network closed to new value', () => {
     const closed = () => false;

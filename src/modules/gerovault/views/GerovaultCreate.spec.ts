@@ -183,7 +183,7 @@ describe('a Ledger wallet and its gero-sync flag', () => {
   });
 });
 
-describe('creating a vault on mainnet (Stage 0)', () => {
+describe('creating a vault on mainnet (the limited release)', () => {
   it('opens for a mainnet wallet only while isVaultsMainnetEnabled is on', async () => {
     const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
     const flag = vi.spyOn(featureFlagsStore, 'isVaultsMainnetEnabled');

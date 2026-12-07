@@ -4353,7 +4353,7 @@ export default {
   'gerovault.sendGuard.unavailable': 'No se pudieron leer las bóvedas de esta billetera, así que el envío a una dirección de script está en pausa. Inténtalo de nuevo en un momento.',
   'gerovault.release.title': 'Tope de la bóveda',
   'gerovault.release.stage0': 'Etapa 0 · prueba del equipo',
-  'gerovault.release.stage1': 'Etapa 1 · solo por invitación',
+  'gerovault.release.stage1': 'Etapa 1 · lanzamiento limitado',
   'gerovault.release.stage2': 'Etapa 2 · abierta',
   'gerovault.release.of': 'de {cap}',
   'gerovault.release.atPrices': 'A los precios de esta billetera.',
