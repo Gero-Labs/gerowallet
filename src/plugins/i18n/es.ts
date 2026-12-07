@@ -5382,6 +5382,7 @@ export default {
   'settings.ownership.guide.manifest': 'Archivos públicos y sumas de verificación en GitHub',
   'settings.ownership.guide.website': 'Guía de confianza y transparencia de GeroWallet',
   'settings.ownership.guide.prover': 'Obtener Gero Prover en GitHub',
+  'settings.ownership.guide.idMismatch': 'El instalador de GitHub no funciona con esta versión de GeroWallet. Usa el navegador o una app de prueba compatible.',
   'settings.ownership.download': 'La primera vez se descargan 1,2 GB de archivos públicos. No necesitas instalar ninguna app.',
   'settings.ownership.method.title': '¿Dónde quieres generar la prueba?',
   'settings.ownership.method.what': '¿Qué voy a descargar?',

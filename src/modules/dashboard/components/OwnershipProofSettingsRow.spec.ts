@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestVuetify } from '@test/helpers/vuetify';
+import { CHROME_WEB_STORE_EXTENSION_ID } from '@/config/storeLinks';
 import { OWNERSHIP_PORT, type OwnershipReply } from '@/chains/cardano/ownership/protocol';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import OwnershipProofSettingsRow from './OwnershipProofSettingsRow.vue';
@@ -140,7 +141,7 @@ beforeEach(() => {
   env.prepare.mockResolvedValue(undefined);
   env.remove.mockResolvedValue(undefined);
   vi.stubGlobal('chrome', {
-    runtime: { connect, connectNative: vi.fn(), getPlatformInfo: env.platform },
+    runtime: { id: CHROME_WEB_STORE_EXTENSION_ID, connect, connectNative: vi.fn(), getPlatformInfo: env.platform },
     permissions: { request: env.permission },
   });
 });
@@ -294,6 +295,55 @@ describe('optional Cardano ownership proof', () => {
     expect(view.find('.proof-use-browser').exists()).toBe(true);
     expect(env.permission).not.toHaveBeenCalled();
     expect(env.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each(['a'.repeat(32), undefined])('hides the public installer with a mismatched or missing extension ID (%s)', async id => {
+    Object.assign(chrome.runtime, { id });
+    view = render();
+    await open();
+    await select('cpu');
+    const mismatch = 'settings.ownership.guide.idMismatch';
+    expect(view.get('.desktop-availability').text()).toContain(mismatch);
+    expect(view.find('.setup-release').exists()).toBe(false);
+    await view.get('.setup-guide').trigger('click');
+    expect(view.get('.guide-body details[open]').text()).toContain(mismatch);
+    expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.risk');
+    expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.install');
+    expect(view.find('a[href*="gero-prover-releases"]').exists()).toBe(false);
+    await view.get('.proof-guide-close').trigger('click');
+    await view.get('.setup-pair').trigger('click');
+    expect(view.get('#pair-help').text()).toContain(mismatch);
+    env.pair.mockRejectedValueOnce(new Error('nativeUnavailable'));
+    await view.get('.pair input').setValue('ad'.repeat(32));
+    await view.get('.pair').trigger('submit');
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toBe(mismatch);
+    expect((view.get('.pair input').element as HTMLInputElement).value).toBe('');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    await view.get('.proof-use-browser').trigger('click');
+    expect(view.find('.proof-prepare').exists()).toBe(true);
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('allows manual pairing with a matching developer host and still requires consent', async () => {
+    Object.assign(chrome.runtime, { id: 'b'.repeat(32) });
+    view = render();
+    await open();
+    await select('cuda');
+    expect(view.find('.setup-release').exists()).toBe(false);
+    await view.get('.setup-pair').trigger('click');
+    await view.get('.pair input').setValue('ca'.repeat(32));
+    await view.get('.pair').trigger('submit');
+    await flushPromises();
+    expect(env.permission).toHaveBeenCalledExactlyOnceWith({ permissions: ['nativeMessaging'] });
+    expect(env.pair).toHaveBeenCalledOnce();
+    expect(view.text()).toContain('settings.ownership.method.paired');
+    expect(view.text()).not.toContain('settings.ownership.guide.idMismatch');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    await consent();
+    expect(view.find('#ownership-auth').exists()).toBe(true);
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it.each(['cpu', 'cuda'] as const)('offers Browser first when %s has no pairing and waits for a separate download click', async method => {

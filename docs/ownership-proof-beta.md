@@ -48,7 +48,15 @@ The [official Gero Prover release on GitHub](https://github.com/Gero-Labs/gero-p
 offers a free, unsigned Windows x64 installer. **Use an empty test wallet
 only.** The installer registers the Chrome Web Store extension ID
 (`bgpipimickeadkjlklgciifhnalhdjhe`) in Chrome and Chromium. It cannot
-pair with an unpacked build that has a different ID.
+pair with an unpacked build that has a different ID. The wallet checks
+its runtime ID before offering the download. A mismatched build can still
+pair with a developer host registered specifically for it.
+
+For an installer test, build with the repository's public `MANIFEST_KEY`
+and check the output with `--expected-id bgpipimickeadkjlklgciifhnalhdjhe`.
+Load it only in an isolated Chrome for Testing profile. Never replace a
+user's store extension, reuse their regular profile, or change the host's
+allowed origins to accommodate a test.
 
 For CPU only, choose **Install**. For NVIDIA, select **Include NVIDIA GPU
 support** and review the GPU runtime terms. If you agree, choose **Accept

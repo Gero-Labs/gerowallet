@@ -98,10 +98,12 @@
 
   <div v-if="NATIVE_OWNERSHIP_ENABLED && modelValue !== 'browser' && advanced" class="native">
     <div v-if="showAvailability" class="desktop-availability" role="status">
-      <h4 class="t-body">{{ t('settings.ownership.method.availability') }}</h4>
-      <p class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.install') }}</p>
+      <h4 class="t-body">{{ t(installerMatches ? 'settings.ownership.method.availability' : 'settings.ownership.method.setup') }}</h4>
+      <p class="t-body-sm mt-1 mb-0">
+        {{ t(installerMatches ? 'settings.ownership.method.install' : 'settings.ownership.guide.idMismatch') }}
+      </p>
       <a
-        v-if="platform === 'supported'"
+        v-if="installerMatches && platform === 'supported'"
         class="setup-release t-body-sm"
         :href="GERO_PROVER_RELEASE_URL"
         target="_blank"
@@ -114,7 +116,10 @@
     </div>
     <div v-else-if="pairing" class="pair-steps">
       <h4 class="t-body">{{ t('settings.ownership.method.setup') }}</h4>
-      <p id="pair-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.findCode') }}</p>
+      <p id="pair-help" class="t-body-sm mt-1 mb-0">
+        <span v-if="!installerMatches && !problem">{{ t('settings.ownership.guide.idMismatch') }} </span>
+        {{ t('settings.ownership.method.findCode') }}
+      </p>
     </div>
     <div class="method-note">
       <v-icon aria-hidden="true" size="19">mdi-key-outline</v-icon>
@@ -190,7 +195,8 @@
       </template>
     </template>
     <p v-if="problem" role="alert" class="t-body-sm problem mt-2 mb-0">
-      {{ t('settings.ownership.' + problem) }}
+      {{ t('settings.ownership.' + (!installerMatches && pairing && problem === 'error.nativeUnavailable'
+        ? 'guide.idMismatch' : problem)) }}
     </p>
   </div>
 </template>
@@ -201,6 +207,7 @@ import { hexToBytes } from '@noble/hashes/utils.js';
 import { OWNERSHIP_ASSET_BASE } from '@/chains/cardano/ownership/assetInventory';
 import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import { GERO_PROVER_RELEASE_URL } from '@/chains/cardano/ownership/release';
+import { CHROME_WEB_STORE_EXTENSION_ID } from '@/config/storeLinks';
 import type { NativeStatus } from '@/chains/cardano/ownership/nativeClient';
 import type { OwnershipMethod } from '@/chains/cardano/ownership/protocol';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -210,6 +217,9 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 const props = defineProps<{ modelValue: OwnershipMethod }>();
 const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean]; guide: [] }>();
 const { t } = useTranslation();
+// Only the public installer is ID-specific. A developer can still pair a host
+// registered for this extension, subject to the normal permission and handshake.
+const installerMatches = globalThis.chrome?.runtime?.id === CHROME_WEB_STORE_EXTENSION_ID;
 const domain = new URL(OWNERSHIP_ASSET_BASE).hostname;
 const advanced = ref(NATIVE_OWNERSHIP_ENABLED && props.modelValue !== 'browser');
 const loadNativeClient = NATIVE_OWNERSHIP_ENABLED ? () => import('@/chains/cardano/ownership/nativeClient') : undefined;

@@ -5448,6 +5448,7 @@ export default {
   'settings.ownership.guide.manifest': 'Public files and checksums on GitHub',
   'settings.ownership.guide.website': 'GeroWallet trust and transparency guide',
   'settings.ownership.guide.prover': 'Get Gero Prover on GitHub',
+  'settings.ownership.guide.idMismatch': 'This wallet build can’t pair with the GitHub installer. Use Browser or a matching test app.',
   'settings.ownership.download': 'First run downloads 1.2 GB of public files. No app to install.',
   'settings.ownership.method.title': 'Where should the proof run?',
   'settings.ownership.method.what': 'What am I downloading?',

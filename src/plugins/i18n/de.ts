@@ -6005,6 +6005,7 @@ export default {
   'settings.ownership.guide.manifest': 'Öffentliche Dateien und Prüfsummen auf GitHub',
   'settings.ownership.guide.website': 'GeroWallet-Leitfaden zu Vertrauen und Transparenz',
   'settings.ownership.guide.prover': 'Gero Prover auf GitHub herunterladen',
+  'settings.ownership.guide.idMismatch': 'Der GitHub-Installer passt nicht zu dieser Wallet-Version. Nutze den Browser oder eine passende Test-App.',
   'settings.ownership.download': 'Beim ersten Mal werden 1,2 GB öffentliche Dateien geladen. Du musst keine App installieren.',
   'settings.ownership.method.title': 'Wo soll der Nachweis erstellt werden?',
   'settings.ownership.method.what': 'Was lade ich herunter?',
