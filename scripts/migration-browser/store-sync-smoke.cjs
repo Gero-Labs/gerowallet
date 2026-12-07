@@ -123,7 +123,7 @@ async function createWallet(name, awaitInitialSync = false) {
   const confirm = page.locator('.step-create-confirm');
   await confirm.locator('input[type="password"]').nth(0).fill(password);
   await confirm.locator('input[type="password"]').nth(1).fill(password);
-  for (const checkbox of await confirm.locator('input[type="checkbox"]').all()) await checkbox.check();
+  for (const checkbox of await confirm.locator('form input[type="checkbox"]').all()) await checkbox.check();
   await confirm.getByRole('button', { name: /^Create$/i }).click();
   stage = `create ${name}: background login`;
   await expectState(page, { walletName: name, locked: false });

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findRemoteCode, isScannable } from './remote-code-guard.mjs';
 import { gerovaultSwitchIn } from './check-gerovault-switch.mjs';
@@ -12,12 +13,69 @@ export function extensionIdForKey(key) {
   return sha256(Buffer.from(key, 'base64')).slice(0, 32).replace(/[0-9a-f]/g, digit => String.fromCharCode(97 + parseInt(digit, 16)));
 }
 
-export function inspectReleaseArtifact(directory, { expectedVersion, expectedId } = {}) {
+// The release checker also runs on extracted ZIPs, without a source checkout.
+// Check the actual files the browser loads, independently of the Vite plugin.
+const ownershipFiles = [
+  'LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt',
+  'runtime/guard.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js',
+  'runtime/proof-destination.wasm', 'runtime/msm-worker.js', 'runtime/msmworker.wasm',
+  'assets/manifest.json', 'assets/manifest.sig', 'assets/chunk-manifest.json',
+  'assets/chunk-manifest.sig', 'assets/reclaim-deployment.json',
+  'assets/ownership.pk.idx.json', 'assets/ownership.vk',
+];
+const nativeVerifierFiles = ['native-verify.wasm', 'nativeVerifyWorker.js', 'native-frame.html'];
+
+function checkOwnership({ root, files, present, manifest, env, problems }) {
+  const enabled = env.VITE_OWNERSHIP_ENABLED === 'true';
+  const native = enabled && env.VITE_OWNERSHIP_NATIVE === 'true';
+  const parallel = enabled && env.VITE_OWNERSHIP_PARALLEL === '1';
+
+  if (!enabled && files.some(file => /^ownership\//i.test(file))) {
+    problems.push('Packaged ownership/ assets require VITE_OWNERSHIP_ENABLED=true');
+  }
+  if (enabled) {
+    const required = native
+      ? [...ownershipFiles, ...nativeVerifierFiles.map(name => `runtime/${name}`)]
+      : ownershipFiles;
+    for (const resource of required) {
+      const file = `ownership/${resource}`;
+      if (!present.has(file) || statSync(join(root, file)).size === 0) {
+        problems.push(`Missing or empty ownership asset: ${file}`);
+      }
+    }
+  }
+  if (!native) {
+    for (const file of files) {
+      if (nativeVerifierFiles.includes(file.split('/').at(-1))) {
+        problems.push(`${file} requires VITE_OWNERSHIP_ENABLED=true and VITE_OWNERSHIP_NATIVE=true`);
+      }
+    }
+  }
+
+  // Midnight can independently request this permission in any release.
+  if (manifest.permissions?.includes('nativeMessaging')) problems.push('nativeMessaging must never be a required permission');
+  if (native && !manifest.optional_permissions?.includes('nativeMessaging')) {
+    problems.push('Native ownership requires nativeMessaging in optional_permissions');
+  }
+  for (const [policy, value] of [
+    ['cross_origin_embedder_policy', 'require-corp'],
+    ['cross_origin_opener_policy', 'same-origin'],
+  ]) {
+    if (!parallel && Object.hasOwn(manifest, policy)) {
+      problems.push(`${policy} requires VITE_OWNERSHIP_ENABLED=true and VITE_OWNERSHIP_PARALLEL=1`);
+    } else if (parallel && manifest[policy]?.value !== value) {
+      problems.push(`Parallel ownership requires ${policy} set to ${value}`);
+    }
+  }
+}
+
+export function inspectReleaseArtifact(directory, { expectedVersion, expectedId, env = process.env } = {}) {
   const root = resolve(directory);
   const problems = [];
   const files = readdirSync(root, { recursive: true }).filter(name => statSync(join(root, name)).isFile()).map(name => name.split(sep).join('/')).sort();
   const present = new Set(files);
   const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+  checkOwnership({ root, files, present, manifest, env, problems });
   const requireLocal = (resource, label, glob = false) => {
     if (typeof resource !== 'string' || !resource || /[\\?#]/.test(resource) || resource.startsWith('/') || isAbsolute(resource) || resource.split('/').includes('..') || /^[a-z]+:/i.test(resource)) {
       problems.push(`${label} must be a packaged relative path`);
@@ -41,6 +99,18 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId 
   }) : [];
   const directives = new Map(entries);
   if (entries.length !== directives.size) problems.push('CSP must not contain duplicate directives');
+  const nativeFrame = 'ownership/runtime/native-frame.html';
+  if (present.has(nativeFrame)) {
+    if (!directives.get('frame-src')?.includes("'self'")) problems.push("Native frame requires frame-src 'self'");
+    for (const entry of manifest.web_accessible_resources ?? []) {
+      // Chrome's resource wildcard can span directory separators.
+      if (entry.resources?.some(pattern => typeof pattern === 'string'
+        && new RegExp('^' + pattern.replace(/^(?:\.\/|\/)+/, '').split('*')
+          .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(nativeFrame))) {
+        problems.push('Native frame must remain private to the extension');
+      }
+    }
+  }
   const scripts = directives.get('script-src');
   if (!scripts?.includes("'self'") || scripts.some(source => !["'self'", "'wasm-unsafe-eval'"].includes(source))) {
     problems.push('Production script-src must contain self and only optional wasm-unsafe-eval');

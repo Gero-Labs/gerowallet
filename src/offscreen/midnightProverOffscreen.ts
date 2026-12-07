@@ -14,6 +14,7 @@ import {
   type MidnightProverReply,
   type MidnightProverRequest,
 } from '@/chains/midnight/midnightDeviceProverProtocol';
+import type { OwnershipJob, OwnershipJobReply, OwnershipVerifyJob } from '@/chains/cardano/ownership/protocol';
 
 const BUSY_PING_MS = 10_000;
 
@@ -23,8 +24,9 @@ let busyTimer: ReturnType<typeof setInterval> | undefined;
 const inflight = new Set<number>();
 /** One throwaway worker per DApp job, keyed by request id: its keys and heap die with it. */
 const dappWorkers = new Map<number, Worker>();
+let ownership: { id: number; worker: Worker } | undefined;
 
-function send(message: MidnightProverReply): void {
+function send(message: MidnightProverReply | OwnershipJobReply): void {
   try { port?.postMessage(message); } catch { /* background gone; its proofs are gone too */ }
 }
 
@@ -39,6 +41,10 @@ function updateBusy(): void {
 
 /** Fail every running proof and drop the pinned-key worker and every DApp worker (and their wasm heaps). */
 function stopWorker(reason: string): void {
+  if (ownership) {
+    send({ type: 'ownership-result', id: ownership.id, ok: false, error: 'failed' });
+    stopOwnership(ownership.id);
+  }
   for (const id of inflight) send({ type: 'result', id, ok: false, error: reason });
   inflight.clear();
   worker?.terminate();
@@ -93,7 +99,64 @@ function startWorker(): Worker {
   return started;
 }
 
-function onRequest(request: MidnightProverRequest): void {
+function stopOwnership(id: number): void {
+  if (!ownership || ownership.id !== id) return;
+  ownership.worker.terminate();
+  ownership = undefined;
+  inflight.delete(id);
+  updateBusy();
+}
+
+function startOwnership(request: OwnershipJob | OwnershipVerifyJob): void {
+  const { id, credential } = request;
+  const root = 'root' in request ? request.root : undefined;
+  let bytes: Uint8Array | undefined;
+  try {
+    // This offscreen entry must stay standalone. Importing a shared flags
+    // module can make Rollup pull dashboard stores into the document.
+    if (import.meta.env.VITE_OWNERSHIP_ENABLED !== 'true'
+      || (request.type === 'ownership-verify' && import.meta.env.VITE_OWNERSHIP_NATIVE !== 'true')) throw new Error();
+    if (ownership || (request.type === 'ownership-prove' && (!Array.isArray(root) || root.length !== 96))) throw new Error();
+    const started = request.type === 'ownership-verify'
+      ? new Worker(chrome.runtime.getURL('ownership/runtime/nativeVerifyWorker.js'))
+      : new Worker(new URL('../chains/cardano/ownership/ownershipWorker.ts', import.meta.url), { type: 'module' });
+    ownership = { id, worker: started };
+    inflight.add(id);
+    updateBusy();
+    started.onmessage = ({ data }: MessageEvent<OwnershipJobReply>) => {
+      if (ownership?.worker !== started || data?.id !== id) return;
+      if (data.type === 'progress') {
+        send({ type: 'progress', id, stage: data.stage, fraction: data.fraction });
+      } else if (data.type === 'ownership-result') {
+        stopOwnership(id);
+        if (data.ok && data.credential === credential) send({ type: 'ownership-result', id, ok: true, credential });
+        else send({ type: 'ownership-result', id, ok: false, error: data.ok === false && (data.error === 'unavailable' || data.error === 'timeout') ? data.error : 'failed' });
+      }
+    };
+    started.onerror = event => {
+      event.preventDefault();
+      if (ownership?.worker !== started) return;
+      stopOwnership(id);
+      send({ type: 'ownership-result', id, ok: false, error: 'failed' });
+    };
+    if (request.type === 'ownership-verify') {
+      started.postMessage(request);
+    } else {
+      bytes = new Uint8Array(request.root);
+      started.postMessage({ type: 'ownership-prove', id, root: bytes, account: request.account, credential }, [bytes.buffer]);
+    }
+  } catch {
+    if (bytes?.byteLength) bytes.fill(0);
+    stopOwnership(id);
+    send({ type: 'ownership-result', id, ok: false, error: 'unavailable' });
+  } finally {
+    if (Array.isArray(root)) root.fill(0);
+  }
+}
+
+function onRequest(request: MidnightProverRequest | OwnershipJob | OwnershipVerifyJob | { type: 'ownership-cancel'; id: number }): void {
+  if (request?.type === 'ownership-prove' || request?.type === 'ownership-verify') return startOwnership(request);
+  if (request?.type === 'ownership-cancel') return stopOwnership(request.id);
   if (request?.type === 'release') {
     stopWorker('released');
     return;
