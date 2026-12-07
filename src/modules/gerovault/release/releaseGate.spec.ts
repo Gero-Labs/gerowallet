@@ -1,4 +1,4 @@
-// The release gate of vaults (Stage 0): mainnet opens to NEW value only while the flag service
+// The release gate of vaults: mainnet opens to NEW value only while the flag service
 // says `isVaultsMainnetEnabled` is true; off, missing or not loaded is closed. It holds back
 // creating, joining, importing a never-used vault and the wallet's own Send into a vault. It never
 // holds back the way out: spending, signing, closing out, migrating and a backup claim read no flag.

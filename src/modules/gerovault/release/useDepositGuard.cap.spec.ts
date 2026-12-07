@@ -44,7 +44,7 @@ function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInput
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'mainnet' }),
         [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => true,
         [GEROVAULT_CAP_INPUTS as symbol]: inputs,
-        // Stage 0: the mainnet flag is on (the cap binds only then; off, nothing is sent at all).
+        // The mainnet flag is on (the cap binds only then; off, nothing is sent at all).
         [GEROVAULT_NETWORK_GATE as symbol]: () => mainnetOpen,
         [GEROVAULT_DRILL_INPUTS as symbol]: drill,
       },

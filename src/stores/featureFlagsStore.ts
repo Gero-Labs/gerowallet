@@ -143,11 +143,11 @@ export interface FeatureFlags {
   // GeroVault (multisig vaults): the /vaults routes and the Vaults navigation item.
   // Default OFF, ships dark. Gates the UI ONLY; nothing in the background reads it.
   isVaultsEnabled: boolean;
-  // GeroVault on Cardano mainnet (for every user, at the build's release stage) and its KILL-SWITCH. Default OFF. Opens
-  // what puts new value at risk there: creating or joining a vault, importing one that was never
-  // used on chain, and the wallet's own Send into a vault. It never hides a vault the wallet holds
-  // and never stops spending from one, signing, closing out, migrating or a backup claim. Preprod
-  // does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
+  // GeroVault on Cardano mainnet (for every user, at the build's release stage) and its
+  // KILL-SWITCH. Default OFF. Opens what puts new value at risk there: creating or joining a
+  // vault, importing one that was never used on chain, and the wallet's own Send into a vault. It
+  // never hides a vault the wallet holds and never stops spending from one, signing, closing out,
+  // migrating or a backup claim. Preprod does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
   isVaultsMainnetEnabled: boolean;
   // History › Tax for a Cardano account and a vault (Nexus's tax data, read through gero-backend; an
   // account after a stake-key proof). Default OFF, ships dark. Gates the UI ONLY: the Ledger / Tax
