@@ -62,6 +62,8 @@ export const UNLOCK_PROBLEM_KEYS: Readonly<Record<UnlockProblem, string>> = {
   KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
   CHAIN_UNREADABLE: 'gerovault.create.own.problem.chainScan',
   CHAIN_UNSUPPORTED: 'gerovault.create.own.problem.chainUnsupported',
+  STAGE_FULL: 'gerovault.release.countFull',
+  COUNT_UNKNOWN: 'gerovault.release.countUnknown',
   ...LEDGER_VAULT_ERROR_KEYS,
   ...KEYSTONE_VAULT_ERROR_KEYS,
   ...TREZOR_VAULT_ERROR_KEYS,
@@ -115,6 +117,8 @@ const SAVE_PROBLEM_KEYS: Readonly<Record<string, string>> = {
   INDEX_HELD: 'gerovault.create.saveProblem.indexHeld',
   INVALID_HISTORY: 'gerovault.create.own.problem.history',
   KEY_GROUP_UNAVAILABLE: 'gerovault.create.own.problem.sameKeyWallet',
+  STAGE_FULL: 'gerovault.release.countFull',
+  COUNT_UNKNOWN: 'gerovault.release.countUnknown',
 };
 
 /** The Save refusals a new start cures: the vault gets another index. Nothing was saved for any of them. */

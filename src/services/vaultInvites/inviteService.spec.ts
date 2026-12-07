@@ -162,6 +162,24 @@ describe('index allocation and removed vaults (GV-90)', () => {
   });
 });
 
+// The release stage's vault count (GV-37) counts what this device reserved and has not stored yet.
+describe('pending vaults', () => {
+  it('lists an open setup and an invitation joined as an owner, by network', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2]);
+    await dana.service.status();
+    expect((await adam.service.pendingVaults()).pending).toEqual([]);
+    const { setup } = await startSetup(adam);
+    expect((await adam.service.pendingVaults()).pending).toEqual([{ network: setup.network, key: `setup:${setup.setupId}` }]);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana'), label: 'Dana' });
+    const { invites } = await dana.service.refreshInvites();
+    // An invitation not answered reserves nothing.
+    expect((await dana.service.pendingVaults()).pending).toEqual([]);
+    await dana.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' });
+    expect((await dana.service.pendingVaults()).pending).toEqual([{ network: setup.network, key: `join:${invites[0].ref}` }]);
+  });
+});
+
 // One recovery phrase stored as two wallet records derives the same CIP-1854 keys at every index
 // (GV-15): what one record's invitation holds is taken for the other record too.
 describe('index allocation across the records of one recovery phrase', () => {

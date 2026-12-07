@@ -58,6 +58,7 @@ export const VAULT_INVITE_ROUTES: Readonly<Record<VaultInviteMessage, (service: 
   GEROVAULT_INVITE_STATUS: s => s.status(),
   GEROVAULT_INVITE_RESOLVE: (s, d) => s.resolve({ walletId: d['walletId'], entry: d['entry'] }),
   GEROVAULT_INVITE_HOLDS: (s, d) => s.holds({ walletId: d['walletId'] }),
+  GEROVAULT_INVITE_PENDING: s => s.pendingVaults(),
   GEROVAULT_SETUP_START: (s, d) => s.startSetup({ walletId: d['walletId'], auth: authOf(d), name: d['name'], owners: d['owners'], threshold: d['threshold'] }),
   GEROVAULT_SETUP_UNLOCK: (s, d) => s.unlockSetup({ setupId: d['setupId'], auth: authOf(d) }),
   GEROVAULT_SETUP_TERMS: (s, d) => s.updateTerms({ setupId: d['setupId'], name: d['name'], owners: d['owners'], threshold: d['threshold'] }),

@@ -96,7 +96,7 @@
         </GNote>
         <!-- The limited release's vault count (GV-37): joining makes this device part of one more vault. -->
         <GNote v-else-if="stageRefusal && !answering.joined" icon="mdi-lock-outline" role="status" data-test="invite-stage-full">
-          {{ $t(stageRefusal.key, stageRefusal.args) }}
+          {{ $t(stageRefusal) }}
         </GNote>
         <GNote v-else-if="answering.joined" tone="error" icon="mdi-alert-circle-outline" role="status" data-test="invite-already-joined">
           {{ $t(inviteProblemKey(answering.joined === 'device' ? 'DEVICE_ALREADY_JOINED' : 'ALREADY_JOINED')) }}
@@ -174,8 +174,7 @@ import { ROLE, displayLabel, formatVaultKeyPath } from '@/shared/gerovault';
 import { allocateOwnIndex } from '@/modules/gerovault/create/createVault';
 import type { KeySource } from '@/modules/gerovault/create/eligibility';
 import type { VaultStore } from '@/modules/gerovault/contracts';
-import { stageVaultRoom, vaultCountRefusal, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
-import type { VaultNetwork } from '@/shared/gerovault';
+import { stageVaultRoom, vaultCountRefusal, type StageRoom, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { InviteClientError, inviteErrorCode, type InviteAuth, type InviteClient, type ReceivedView } from './inviteClient';
 import { timeLeft, type RelativeTime } from './inviteTime';
 import { inviteProblemKey } from './messages';
@@ -203,7 +202,7 @@ const props = defineProps<{
   auth: (password: string) => Promise<InviteAuth>;
   store: Pick<VaultStore, 'indexes'>;
   /** The release stage's vault count on this device (`stageVaultCount.ts`); a test hands in its own. */
-  vaultRoom?: (network: VaultNetwork, replacing?: string) => Promise<VaultCountCheck>;
+  vaultRoom?: StageRoom;
 }>();
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void; (e: 'verify', view: ReceivedView): void }>();
@@ -236,10 +235,12 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 const backupOpen = ref(false);
 
-// Read as the dialog opens; Join waits for it. A change of owners' new vault does not count the
-// vault it may replace (the device's own finding, `successorOf`).
+// Read as the dialog opens, and again when Join is pressed (another invitation may have been
+// joined meanwhile); Join stays closed until it is read. An invitation that may succeed a vault
+// (`successorOf`) frees no place: that finding is a hint from public keys, not proof.
 const stageRoom = ref<VaultCountCheck | null>(null);
-void (props.vaultRoom ?? stageVaultRoom)(props.invite.network, props.invite.successorOf?.[0]?.vaultId).then(room => { stageRoom.value = room; });
+const readStageRoom = () => (props.vaultRoom ?? stageVaultRoom)(props.invite.network, {});
+void readStageRoom().then(room => { stageRoom.value = room; });
 const stageRefusal = computed(() => (stageRoom.value ? vaultCountRefusal(stageRoom.value) : null));
 
 const canJoin = computed(() => !busy.value && !props.deviceClosed && stageRoom.value?.ok === true && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
@@ -301,6 +302,12 @@ async function join(): Promise<void> {
   const wallet = answering.value;
   if (!canJoin.value || !wallet) return;
   const typed = password.value;
+  // Held busy while the count is read, so a second press cannot join twice.
+  busy.value = true;
+  const room = await readStageRoom();
+  stageRoom.value = room;
+  busy.value = false;
+  if ('reason' in room) return;
   password.value = '';
   await run(async () => props.client.accept({ ref: props.invite.ref, walletId: wallet.walletId }, await props.auth(typed)));
 }

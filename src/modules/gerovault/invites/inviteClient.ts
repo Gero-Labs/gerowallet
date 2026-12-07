@@ -9,7 +9,7 @@
 import { Messaging } from '@/chrome/messaging';
 import type { VaultInviteMessage } from '@/chrome/vaultInviteMessages';
 import type { Wallet } from '@/models/types';
-import type { InviteErrorCode, ReceivedView, SetupViewModel } from '@/services/vaultInvites/inviteService';
+import type { InviteErrorCode, PendingVault, ReceivedView, SetupViewModel } from '@/services/vaultInvites/inviteService';
 import type { BlockedInviter } from '@/services/vaultInvites/inviteRecords';
 import type { ResolveProblem, ResolvedCosigner } from '@/services/vaultInvites/resolveCosigner';
 import type { HeldIndex, ReleasedIndex } from '@/shared/gerovault';
@@ -143,6 +143,8 @@ export const inviteClient = {
   resolve: (walletId: number, entry: string) =>
     call<{ ok: true; value: ResolvedCosigner } | { ok: false; problem: ResolveProblem }>('GEROVAULT_INVITE_RESOLVE', { walletId, entry }),
   holds: (walletId: number) => call<{ held: HeldIndex[]; released: ReleasedIndex[] }>('GEROVAULT_INVITE_HOLDS', { walletId }),
+  /** This device's open setups and joined invitations not stored yet (the release stage's vault count). */
+  pendingVaults: () => call<{ pending: PendingVault[] }>('GEROVAULT_INVITE_PENDING'),
 
   startSetup: (input: { walletId: number; name: string; owners: number; threshold: number }, auth: InviteAuth) =>
     withAuth(auth, a => call<{ setup: SetupViewModel; accountKey: string }>('GEROVAULT_SETUP_START', { ...input, ...a })),

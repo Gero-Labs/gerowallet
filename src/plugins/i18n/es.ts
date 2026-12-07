@@ -4364,7 +4364,7 @@ export default {
   'gerovault.release.overCap': 'Esto llevaría {name} a {after}, por encima de su tope de {cap} del lanzamiento limitado. Gero le envía como mucho {room} más.',
   'gerovault.release.valueUnknown': '{name} tiene un tope de {cap} del lanzamiento limitado y ahora no se puede leer su valor, así que Gero no sabe si esto entra. Inténtalo de nuevo en un momento.',
   'gerovault.release.depositsClosed': 'Los depósitos en {name} están en pausa: las bóvedas de esta red no reciben fondos nuevos en esta versión. Enviar desde la bóveda funciona como siempre.',
-  'gerovault.release.countFull': 'Este dispositivo ya participa en {max} bóvedas de esta red, el máximo que permite el lanzamiento limitado por ahora. Una bóveda cerrada o reemplazada deja de contar. Gastar desde tus bóvedas funciona como siempre.',
+  'gerovault.release.countFull': 'Este dispositivo ya participa en tantas bóvedas de esta red como permite el lanzamiento limitado por ahora, contando las configuraciones e invitaciones en curso. Una bóveda cuyo cierre terminó deja de contar. Gastar desde tus bóvedas funciona como siempre.',
   'gerovault.release.countUnknown': 'Gero no pudo contar las bóvedas de este dispositivo, así que no sabe si entra otra en el lanzamiento limitado. Inténtalo de nuevo en un momento.',
   'gerovault.release.createNote': '{stage}: Gero pone como máximo {cap} en cada bóveda, y este dispositivo participa como máximo en {count} bóvedas de esta red. Son límites de exposición para las versiones de Gero, no un control de seguridad.',
   'gerovault.sendGuard.otherAddress': 'Esa no es la dirección propia de {name}. Envía a la dirección que aparece en la página de la bóveda.',

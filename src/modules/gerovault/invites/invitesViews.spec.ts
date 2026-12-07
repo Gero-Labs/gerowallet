@@ -14,6 +14,7 @@ import VerifyTogether from './VerifyTogether.vue';
 import InviteReviewDialog from './InviteReviewDialog.vue';
 import InviteCosigner from './InviteCosigner.vue';
 import type { ReceivedView, SetupViewModel } from './inviteClient';
+import type { VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 
 enableAutoUnmount(afterEach);
 
@@ -102,20 +103,56 @@ describe('InviteReviewDialog', () => {
     expect(document.querySelector('[data-test="invite-successor"]')?.textContent).toContain('gerovault.changeOwners.invite.successor');
   });
 
+  // The stage's vault count (GV-37).
+  const FULL = { ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 };
+  const ROOM = { ok: true as const, max: 5, held: 4 };
+  async function typePassword(): Promise<void> {
+    const password = document.querySelector('[data-test="invite-password"] input') as HTMLInputElement;
+    password.value = 'secret';
+    password.dispatchEvent(new Event('input'));
+    await flushPromises();
+  }
+
   it('holds Join back when this device already takes part in the full count of vaults of the stage (GV-37)', async () => {
-    const vaultRoom = vi.fn(async () => ({ ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 }));
+    const vaultRoom = vi.fn(async () => FULL);
+    const { c } = mountReview(invite({ network: 'mainnet' }), {}, { vaultRoom });
+    await flushPromises();
+    expect(document.querySelector('[data-test="invite-stage-full"]')?.textContent).toContain('gerovault.release.countFull');
+    // No password to type, Join stays off, and a press joins nothing.
+    expect(document.querySelector('[data-test="invite-password"]')).toBeNull();
+    const join = document.querySelector('[data-test="invite-join"]') as HTMLButtonElement;
+    expect(join.disabled).toBe(true);
+    join.click();
+    await flushPromises();
+    expect(c.accept).not.toHaveBeenCalled();
+  });
+
+  it('never frees a place for the vault an invitation may succeed: that is a hint, not proof', async () => {
+    const vaultRoom = vi.fn(async () => ROOM);
     mountReview(invite({ network: 'mainnet', successorOf: [{ vaultId: 'ee'.repeat(32), name: 'Family', ownerLabel: 'Lena' }] }), {}, { vaultRoom });
     await flushPromises();
-    // A change of owners' new vault does not count the vault it may replace.
-    expect(vaultRoom).toHaveBeenCalledWith('mainnet', 'ee'.repeat(32));
-    expect(document.querySelector('[data-test="invite-stage-full"]')?.textContent).toContain('gerovault.release.countFull');
-    const password = document.querySelector('[data-test="invite-password"] input') as HTMLInputElement | null;
-    if (password) {
-      password.value = 'secret';
-      password.dispatchEvent(new Event('input'));
-      await flushPromises();
-    }
-    expect((document.querySelector('[data-test="invite-join"]') as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
+    expect(vaultRoom).toHaveBeenCalledWith('mainnet', {});
+  });
+
+  it('counts again when Join is pressed, and joins nothing once the count is full', async () => {
+    // Room as the sheet opened; another invitation was joined meanwhile.
+    const vaultRoom = vi.fn<() => Promise<VaultCountCheck>>(async () => ROOM).mockResolvedValueOnce(ROOM).mockResolvedValueOnce(FULL);
+    const { c } = mountReview(invite({ network: 'mainnet' }), {}, { vaultRoom });
+    await flushPromises();
+    await typePassword();
+    (document.querySelector('[data-test="invite-join"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(vaultRoom).toHaveBeenCalledTimes(2);
+    expect(c.accept).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-test="invite-stage-full"]')).not.toBeNull();
+  });
+
+  it('keeps Join closed while the count is being read', async () => {
+    const vaultRoom = vi.fn(() => new Promise<never>(() => undefined));
+    mountReview(invite({ network: 'mainnet' }), {}, { vaultRoom });
+    await flushPromises();
+    await typePassword();
+    expect((document.querySelector('[data-test="invite-join"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows an ordinary invitation without that finding', async () => {

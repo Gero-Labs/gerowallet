@@ -7,7 +7,7 @@
         </GButton>
         <h1 class="t-title">{{ $t('gerovault.createVault') }}</h1>
       </div>
-      <div v-if="flow && !walletChanged && !deviceClosed && !stageRefusal" class="gerovault-create__tools">
+      <div v-if="flow && !walletChanged && !deviceClosed && !stageRefusal && !stageLoading" class="gerovault-create__tools">
         <CreateSteps :step="flow.step.value" :saved="flow.saved.value !== null" :steps="flow.steps.value" />
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
       </div>
@@ -17,6 +17,9 @@
       <EmptyState icon="mdi-shield-plus-outline" :message="$t('gerovault.createUnavailable')" />
       <p class="t-body-sm gvc-muted">{{ unavailableLine }}</p>
     </section>
+
+    <!-- Closed until the stage's vault count is read (a capped network only). -->
+    <p v-else-if="stageLoading" class="t-body-sm gvc-muted" role="status" data-test="create-stage-loading">{{ $t('common.loading') }}</p>
 
     <template v-else>
       <div class="gerovault-create__layout">
@@ -210,7 +213,7 @@ import VerifyStep from '@/modules/gerovault/create/VerifyStep.vue';
 import { createEligibility, type KeySource } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 import { releaseCapUsd, releaseStage, releaseVaultCount, usdText } from '@/modules/gerovault/release/releaseCaps';
-import { stageVaultRoom, vaultCountRefusal, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
+import { stageVaultRoom, vaultCountRefusal, type StageRoomRequest, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { RESTART_SAVE_PROBLEMS, UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
@@ -287,6 +290,10 @@ const flow = eligibility.ok
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },
     registeredKeyHashes: walletRegisteredKeyHashes,
+    stageRoom: async adding => {
+      const room = await stageVaultRoom(eligibility.network, stageRequest(adding));
+      return 'reason' in room ? room.reason : null;
+    },
     invites: {
       client: inviteClient,
       auth: inviteAuth,
@@ -475,16 +482,30 @@ async function cancelPending(setupId: string): Promise<void> {
   if (flow) flow.unlockProblem.value = null;
 }
 
-// The limited release's vault count (GV-37): read as the page opens and each time it is shown again
-// (the page is kept alive, and a vault may have been joined meanwhile). A renewal does not count the
-// vault it replaces; a change of owners' old vault never counts.
+// The limited release's vault count (GV-37). The page reads it as it opens, each time it is shown
+// again (it is kept alive, and a vault may have been joined meanwhile) and when what it replaces or
+// reserves changes; the flow reads it again at unlock and at save. Closed until read.
+//
+// Only a VALIDATED replacement frees a place: the renewal the flow took from a vault this wallet holds
+// (`renewalOf`, set only from that record), or the successor of the change of owners stored on the old
+// vault (`successorOf`, set only by `takeChange`). A `?renew=` or `?successor=` link alone frees nothing.
+function stageRequest(adding: readonly string[] = []): StageRoomRequest {
+  const replacing = flow?.renewalOf.value?.vaultId ?? flow?.successorOf.value?.vaultId;
+  const ownSetup = flow?.setup.value?.setupId;
+  return { adding: [...adding, ...(ownSetup ? [`setup:${ownSetup}`] : [])], ...(replacing ? { replacing } : {}) };
+}
 const stageRoom = ref<VaultCountCheck | null>(null);
+let stageReads = 0;
 function readStageRoom(): void {
-  if (flow && eligibility.ok) void stageVaultRoom(eligibility.network, renewId).then(room => { stageRoom.value = room; });
+  if (!flow || !eligibility.ok) return;
+  const read = ++stageReads;
+  void stageVaultRoom(eligibility.network, stageRequest()).then(room => { if (read === stageReads) stageRoom.value = room; });
 }
 readStageRoom();
 onActivated(readStageRoom);
+watch(() => [flow?.renewalOf.value?.vaultId, flow?.successorOf.value?.vaultId, flow?.setup.value?.setupId], readStageRoom);
 const stageRefusal = computed(() => (stageRoom.value && !flow?.saved.value ? vaultCountRefusal(stageRoom.value) : null));
+const stageLoading = computed(() => !!flow && eligibility.ok && releaseVaultCount(eligibility.network) !== null && stageRoom.value === null);
 
 /** The stage, cap and count of a capped network, for the note on the first step. */
 const releaseLimits = computed(() => {
@@ -507,7 +528,7 @@ const unavailableKey = computed(() => {
 // The other reasons come first: the count is read only for a flow that could otherwise go on.
 const unavailableLine = computed(() => {
   const refusal = stageRefusal.value;
-  return refusal && flow && !walletChanged.value && !deviceClosed.value ? t(refusal.key, refusal.args) : t(unavailableKey.value);
+  return refusal && flow && !walletChanged.value && !deviceClosed.value ? t(refusal) : t(unavailableKey.value);
 });
 
 const networkName = computed(() => walletStore.loggedWallet?.network ?? '');

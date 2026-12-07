@@ -100,7 +100,17 @@ export interface CreateVaultDeps {
    * the flow is the paste flow only.
    */
   readonly invites?: CreateInviteDeps;
+  /**
+   * The release stage's vault count (`release/stageVaultCount.ts`), asked with what this vault
+   * completes (its own setup's reservation, its vault id). Read when the keys are unlocked (the
+   * setup, or the paste-path vault, takes its place there) and again at save. Null when it fits.
+   * Absent: not counted (an uncapped network, a test).
+   */
+  readonly stageRoom?: (adding: readonly string[]) => Promise<StageProblem | null>;
 }
+
+/** Why the release stage's vault count refused a new vault. */
+export type StageProblem = 'STAGE_FULL' | 'COUNT_UNKNOWN';
 
 export interface CreateInviteDeps {
   readonly client: Pick<InviteClient, 'status' | 'holds' | 'startSetup' | 'unlockSetup' | 'updateTerms' | 'getSetup' | 'refreshSetup' | 'invite' | 'link' | 'withdrawLink' | 'remind' | 'revoke' | 'markVerified' | 'completeSetup' | 'cancelSetup'>
@@ -166,7 +176,8 @@ export type UnlockProblem =
   /** The chain cannot be checked on this network until Gero changes (`chainScanProblem`). */
   | 'CHAIN_UNSUPPORTED'
   | 'NETWORK'
-  | 'EXPIRED';
+  | 'EXPIRED'
+  | StageProblem;
 
 export interface DraftRow extends CosignerDraft {
   /** A local key for lists. */
@@ -526,6 +537,12 @@ export function useCreateVault(deps: CreateVaultDeps) {
     unlocking.value = true;
     unlockProblem.value = null;
     try {
+      // The stage's vault count first: nothing is reserved, asked for or read once it is full.
+      const counted = await deps.stageRoom?.(setup.value ? [`setup:${setup.value.setupId}`] : []);
+      if (counted) {
+        unlockProblem.value = counted;
+        return;
+      }
       if (invitesActive.value && deps.invites) {
         await unlockByInvitation(deps.invites, password);
         return;
@@ -956,6 +973,12 @@ export function useCreateVault(deps: CreateVaultDeps) {
           return null;
         }
         if (invitationTakesIndex(input.ownIndex, holds, setup.value?.setupId)) throw new IndexHeldError();
+      }
+      // Counted again before the vault is stored: its own setup or the vault itself is no new place.
+      const counted = await deps.stageRoom?.([input.vaultId, ...(setup.value ? [`setup:${setup.value.setupId}`] : [])]);
+      if (counted) {
+        saveProblem.value = counted;
+        return null;
       }
       saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value, others);
       // The vault holds the index now: the setup closes on gero-sync (its open invitations end).

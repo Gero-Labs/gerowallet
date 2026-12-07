@@ -283,6 +283,17 @@ export interface AnsweringWallet {
   readonly joined?: 'wallet' | 'device';
 }
 
+/**
+ * A vault this device reserved and has not stored yet, for the release stage's vault count (GV-37,
+ * `release/stageVaultCount.ts`): an open setup it started (`setup:<setupId>`) or an invitation it
+ * joined as an owner (`join:<ref>`). `vaultId` once the setup names its vault.
+ */
+export interface PendingVault {
+  readonly network: VaultNetwork;
+  readonly key: string;
+  readonly vaultId?: string;
+}
+
 export interface ReceivedView {
   readonly ref: string;
   readonly source: 'mailbox' | 'link';
@@ -2207,6 +2218,20 @@ export function createInviteService(deps: InviteServiceDeps) {
     return receivedView(await loadReceived(input.ref));
   }
 
+  /** Every vault this device reserved and has not stored yet, on every network (`PendingVault`). Local records only. */
+  async function pendingVaults(): Promise<{ pending: PendingVault[] }> {
+    const pending: PendingVault[] = [];
+    for (const s of await records.setups()) {
+      if (s.state === 'open') pending.push({ network: s.network, key: `setup:${s.setupId}`, ...(s.vaultId ? { vaultId: s.vaultId } : {}) });
+    }
+    for (const r of await records.receivedAll()) {
+      if (r.state !== 'accepted' || !r.join || r.join.vaultId) continue;
+      const network = vaultNetworkOf(r.network);
+      if (network) pending.push({ network, key: `join:${r.ref}` });
+    }
+    return { pending };
+  }
+
   /** The indexes the create flow must not take (a paste-path vault of the same wallet, or of another record of its recovery phrase). */
   async function holds(input: { walletId?: unknown }) {
     if (typeof input.walletId !== 'number') return fail('INVALID_INPUT');
@@ -3257,6 +3282,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     markJoined,
     getReceived,
     holds,
+    pendingVaults,
     forPush,
     inboxNeedsYou,
     linkDevice,

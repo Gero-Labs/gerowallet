@@ -37,6 +37,7 @@ import { readRecoveryExport, recoveryFileName } from './exportRecord';
 import { recoveryContentsFromRecord } from './packageContents';
 import { exportErrorOf, useRecoveryExport } from './useRecoveryExport';
 import { fileRefusalError, readPackageFile, useRecoveryImport, type RecoveryImportDeps } from './useRecoveryImport';
+import type { VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 
 const PASS = 'a passphrase for the screen tests';
 let f: VaultFixture;
@@ -420,6 +421,32 @@ describe('recovery import', () => {
       const down = await importWith({ networkOpen: () => true, vaultRoom: full, noReader: true });
       expect(down.step.value).toBe('review');
       expect(full).not.toHaveBeenCalled();
+    });
+
+    const room = { ok: true as const, max: 5, held: 4 };
+
+    it('asks with the vault itself, so a vault this device already counts is not refused (review finding 5)', async () => {
+      const vaultRoom = vi.fn(async () => room);
+      await importWith({ networkOpen: () => true, vaultRoom, reader: mockReader({ utxos: [], history: [] }) });
+      expect(vaultRoom).toHaveBeenCalledWith('preprod', { adding: [f.id] });
+    });
+
+    it('counts again when the vault is accepted: two never-used packages taken to review take one place (review finding 1)', async () => {
+      const vaultRoom = vi.fn<() => Promise<VaultCountCheck>>(async () => room).mockResolvedValueOnce(room).mockResolvedValue({ ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 });
+      const flow = await importWith({ networkOpen: () => true, vaultRoom, reader: mockReader({ utxos: [], history: [] }) });
+      expect(flow.step.value).toBe('review');
+      flow.agreed.value = true;
+      expect(await flow.acceptCandidate()).toBeUndefined();
+      expect(flow.error.value).toBe('STAGE_FULL');
+      expect(vaultRoom).toHaveBeenLastCalledWith('preprod', { adding: [f.id] });
+    });
+
+    it('never counts again at accept for a vault in use', async () => {
+      const vaultRoom = vi.fn(async () => ({ ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 }));
+      const flow = await importWith({ networkOpen: () => true, vaultRoom, reader: mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)], history: [] }) });
+      flow.agreed.value = true;
+      expect(await flow.acceptCandidate()).toMatchObject({ vaultId: f.id, status: 'accepted' });
+      expect(vaultRoom).not.toHaveBeenCalled();
     });
   });
 

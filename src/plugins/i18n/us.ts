@@ -4428,7 +4428,7 @@ export default {
   'gerovault.release.overCap': 'This would take {name} to {after}, past its {cap} cap for the limited release. Gero sends at most {room} more to it.',
   'gerovault.release.valueUnknown': '{name} has a {cap} cap for the limited release, and its value can\'t be read right now, so Gero can\'t tell whether this fits. Try again in a moment.',
   'gerovault.release.depositsClosed': 'Deposits to {name} are paused: vaults on this network are not taking new funds in this release. Spending from the vault works as usual.',
-  'gerovault.release.countFull': 'This device already takes part in {max} vaults on this network, the most the limited release allows for now. A vault that is closed out or replaced stops counting. Spending from your vaults works as usual.',
+  'gerovault.release.countFull': 'This device already takes part in as many vaults on this network as the limited release allows for now, counting setups and invitations still in progress. A vault whose close-out has finished stops counting. Spending from your vaults works as usual.',
   'gerovault.release.countUnknown': 'Gero couldn\'t count the vaults on this device, so it can\'t tell whether another one fits the limited release. Try again in a moment.',
   'gerovault.release.createNote': '{stage}: Gero puts at most {cap} into each vault, and this device takes part in at most {count} vaults on this network. These are exposure limits for Gero builds, not a security control.',
   'gerovault.sendGuard.otherAddress': 'That isn\'t {name}\'s own address. Send to the address shown on the vault\'s page.',
