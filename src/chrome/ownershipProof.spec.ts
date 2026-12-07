@@ -105,11 +105,14 @@ async function setupPassKey(index = 3) {
   return { ...fixture, input };
 }
 
+const PAIRING = '5a'.repeat(16);
+const nativeOf = (method: string) => (method === 'cpu' || method === 'cuda' ? { method, pairing: PAIRING } : { method });
+
 describe('PassKey ownership authorization', () => {
   it.each(['browser', 'cpu', 'cuda'] as const)('rejects a disabled %s build before opening the wallet', async method => {
     gates.OWNERSHIP_ENABLED = method !== 'browser';
     const { open, input, deps } = await setupPassKey();
-    const message = { ...input(), method };
+    const message = { ...input(), ...nativeOf(method) };
     deps.booted = vi.fn();
     const port = open();
     port.send(message);
@@ -126,7 +129,7 @@ describe('PassKey ownership authorization', () => {
       const { open, input, deps } = await setupPassKey();
       vi.mocked(deps.prove).mockRejectedValueOnce(new Error(reason));
       const port = open();
-      port.send({ ...input(), method });
+      port.send({ ...input(), ...nativeOf(method) });
       await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: reason }]));
       expect(deps.prove).toHaveBeenCalledOnce();
       expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => !byte)).toBe(true);
@@ -139,19 +142,29 @@ describe('PassKey ownership authorization', () => {
     const prf = message.passKeyPrf;
     deps.prove = vi.fn(async job => {
       expect(prf.every(byte => byte === 0)).toBe(true);
-      expect(job).toMatchObject({ account: 3, credential: hash(3), method });
+      expect(job).toMatchObject({ account: 3, credential: hash(3), method, pairing: PAIRING });
       expect(job).not.toHaveProperty('passKeyPrf');
       job.onProgress('native', 0.05);
       throw new Error('nativeUnavailable');
     });
     const port = open();
-    port.send({ ...message, method });
+    port.send({ ...message, method, pairing: PAIRING });
     await vi.waitFor(() => expect(port.replies).toEqual([
       { type: 'progress', stage: 'native', fraction: 0.05 },
       { type: 'result', ok: false, error: 'nativeUnavailable' },
     ]));
     expect(deps.prove).toHaveBeenCalledOnce();
     expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => byte === 0)).toBe(true);
+  });
+
+  it('reports a pairing changed after consent and passes nothing else on', async () => {
+    gates.NATIVE_OWNERSHIP_ENABLED = true;
+    const { open, input, deps } = await setupPassKey();
+    vi.mocked(deps.prove).mockRejectedValueOnce(new Error('nativeChanged'));
+    const port = open();
+    port.send({ ...input(), method: 'cpu', pairing: PAIRING });
+    await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'nativeChanged' }]));
+    expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => !byte)).toBe(true);
   });
 
   it.each([0, 3])('opens the group key for account %i with only its PassKey and clears both buffers', async (index) => {
@@ -386,7 +399,10 @@ describe('dashboard-only ownership port', () => {
   });
 
   it.each([{ password: '' }, { walletId: '2' }, { account: 4 }, { root: [0] }, { code: 'bad' }, { type: 'sign' },
-    { method: 'unknown' }, { method: ['cpu'] }, { method: null }, { host: 'attacker' }])(
+    { method: 'unknown' }, { method: ['cpu'] }, { method: null }, { host: 'attacker' },
+    // A native request names exactly one consented pairing; others name none.
+    { method: 'cpu' }, { method: 'cuda', pairing: 'XY' }, { method: 'cpu', pairing: PAIRING.toUpperCase() },
+    { pairing: PAIRING }, { method: 'browser', pairing: PAIRING }])(
     'does not accept an untrusted request field %o', (extra) => {
       const { open, deps } = setup();
       const port = open();

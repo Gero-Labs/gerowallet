@@ -218,6 +218,9 @@ const code = ref('');
 const method = ref<OwnershipMethod>('browser');
 const methods = ref<InstanceType<typeof OwnershipProofMethods>>();
 const nativeReady = ref(false);
+// The pairing the user consented to. Sent with a native request so the worker
+// can refuse a pairing forgotten or replaced from another tab.
+const nativePairing = ref<string>();
 const methodReady = computed(() => !intro.value && !preparing.value && !clearing.value
   && (method.value === 'browser' ? prepared.value : NATIVE_OWNERSHIP_ENABLED && nativeReady.value));
 const running = ref(false);
@@ -360,13 +363,15 @@ function choose(next: OwnershipMethod): void {
   clearInputs();
   error.value = '';
   nativeReady.value = false;
+  nativePairing.value = undefined;
   prepared.value = false;
   method.value = next;
 }
 
-function setReady(ready: boolean): void {
-  nativeReady.value = ready;
-  if (!ready) clearInputs();
+function setReady(ready: boolean, pairing?: string): void {
+  nativeReady.value = ready && !!pairing;
+  nativePairing.value = nativeReady.value ? pairing : undefined;
+  if (!nativeReady.value) clearInputs();
 }
 
 function stop(): void {
@@ -397,6 +402,9 @@ async function prove(): Promise<void> {
   error.value = '';
   running.value = true;
   nativeReady.value = false;
+  // Consent is spent on this one request.
+  const pairing = nativePairing.value;
+  nativePairing.value = undefined;
   stage.value = props.prf ? 'passKey' : 'init';
   elapsed.value = 0;
   fraction.value = 0;
@@ -468,7 +476,7 @@ async function prove(): Promise<void> {
     current.postMessage({
       type: 'prove',
       walletId: props.walletId,
-      ...(method.value !== 'browser' && { method: method.value }),
+      ...(method.value !== 'browser' && { method: method.value, pairing }),
       ...auth,
       ...(twoFactor.value ? { code: code.value } : {}),
     } satisfies OwnershipRequest);

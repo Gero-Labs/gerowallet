@@ -22,6 +22,7 @@ export interface OwnershipProofDeps {
   decryptRootKey(blob: string, password: string): Uint8Array;
   prove(input: {
     method?: OwnershipRequest['method'];
+    pairing?: string;
     relayPort?: chrome.runtime.Port;
     root: Uint8Array;
     account: number;
@@ -52,8 +53,11 @@ function isRequest(input: unknown): input is OwnershipRequest {
     if (!Array.isArray(prf) || prf.length !== 32) return false;
     for (const byte of prf) if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
   }
-  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf', 'method'].includes(key))
+  const native = request.method === 'cpu' || request.method === 'cuda';
+  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf', 'method', 'pairing'].includes(key))
     && (request.method === undefined || ['browser', 'cpu', 'cuda'].includes(request.method))
+    // A native proof names the one pairing the user consented to; no other request names one.
+    && (native ? typeof request.pairing === 'string' && /^[0-9a-f]{32}$/.test(request.pairing) : request.pairing === undefined)
     && request.type === 'prove' && Number.isSafeInteger(request.walletId) && request.walletId > 0
     && ((prf !== undefined && request.password === undefined)
       || (typeof request.password === 'string' && request.password.length > 0 && request.password.length <= 4096))
@@ -184,7 +188,7 @@ async function proveForAccount(
     try {
       await deps.prove({
         ...(request.method && { method: request.method }),
-        ...((request.method === 'cpu' || request.method === 'cuda') && { relayPort: port }),
+        ...((request.method === 'cpu' || request.method === 'cuda') && { relayPort: port, pairing: request.pairing }),
         root, account: resolveAccountIndex(account), credential, signal,
         onProgress(stage, fraction) {
           if (signal.aborted || !['init', 'preflight', 'prove', 'verified', 'native', 'verify'].includes(stage)
@@ -196,7 +200,8 @@ async function proveForAccount(
       const reason = error instanceof Error ? error.message : error;
       if (reason === 'busy' || reason === 'timeout' || reason === 'unavailable') throw new Refusal(reason);
       if (request.method === 'cpu' || request.method === 'cuda') {
-        throw new Refusal(error instanceof Error && error.message === 'nativeUnavailable' ? 'nativeUnavailable' : 'nativeFailed');
+        const code = error instanceof Error ? error.message : '';
+        throw new Refusal(code === 'nativeUnavailable' || code === 'nativeChanged' ? code : 'nativeFailed');
       }
       throw new Refusal('failed');
     } finally {

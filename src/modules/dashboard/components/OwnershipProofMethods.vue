@@ -215,7 +215,9 @@ import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const props = defineProps<{ modelValue: OwnershipMethod }>();
-const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean]; guide: [] }>();
+// `pairing` names the one pairing the user consented to. The worker refuses
+// the proof if another tab forgot or replaced it in the meantime.
+const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean, pairing?: string]; guide: [] }>();
 const { t } = useTranslation();
 // Only the public installer is ID-specific. A developer can still pair a host
 // registered for this extension, subject to the normal permission and handshake.
@@ -313,8 +315,12 @@ function guide(): void {
 }
 
 function confirmTrust(event: Event): void {
-  consent.value = (event.target as HTMLInputElement).checked && usable.value && !busy.value;
-  emit('ready', consent.value);
+  const pairing = status.value?.pairing;
+  const box = event.target as HTMLInputElement;
+  consent.value = box.checked && usable.value && !busy.value && !!pairing;
+  // Never leave the box ticked for a consent that was not taken.
+  box.checked = consent.value;
+  emit('ready', consent.value, consent.value ? pairing : undefined);
 }
 
 // Only a native selection can check the app. Only a click on Pair or Retry

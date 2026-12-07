@@ -25,6 +25,10 @@ function maliciousHost(silent = false) {
   return { port, connectNative, contains, messages };
 }
 
+const STORED = (key: CryptoKey, id: string) => ({ id, key });
+const PAIRING = '5a'.repeat(16);
+const paired = async () => STORED(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']), PAIRING);
+
 describe('Gero Prover pairing', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
@@ -41,8 +45,8 @@ describe('Gero Prover pairing', () => {
     if (cause === 'revoked') contains.mockResolvedValue(false);
     if (cause === 'missing') vi.stubGlobal('chrome', { runtime: { connectNative } });
     if (cause === 'throws') connectNative.mockImplementation(() => { throw new TypeError('not allowed'); });
-    vi.mocked(getPrivate).mockResolvedValue(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
-    const input = { root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1, signal: new AbortController().signal };
+    vi.mocked(getPrivate).mockResolvedValue(await paired());
+    const input = { root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1, signal: new AbortController().signal, pairing: PAIRING };
     await expect(nativeProof('cpu', input)).rejects.toThrow('nativeUnavailable');
     if (cause !== 'missing') expect(contains).toHaveBeenCalledWith({ permissions: ['nativeMessaging'] });
     if (cause !== 'throws') expect(connectNative).not.toHaveBeenCalled();
@@ -52,7 +56,7 @@ describe('Gero Prover pairing', () => {
   it('stops after hello if the grant is revoked during the handshake', async () => {
     const { port, contains } = maliciousHost();
     contains.mockResolvedValueOnce(true).mockResolvedValue(false);
-    vi.mocked(getPrivate).mockResolvedValue(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
+    vi.mocked(getPrivate).mockResolvedValue(await paired());
     // Simulate an authenticated ready packet. Even a legitimate host must
     // receive no prove packet if the permission was revoked in the meantime.
     const ready = new TextEncoder().encode(JSON.stringify({ available: true, cuda: true }));
@@ -60,13 +64,90 @@ describe('Gero Prover pairing', () => {
     try {
       const root = new Uint8Array(96).fill(17);
       await expect(nativeProof('cpu', {
-        root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal,
+        root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal, pairing: PAIRING,
       })).rejects.toThrow('nativeUnavailable');
       expect(contains).toHaveBeenCalledTimes(2);
       expect(port.postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'hello' }));
       expect(root.every(byte => !byte)).toBe(true);
       expect(port.disconnect).toHaveBeenCalledOnce();
     } finally { decrypt.mockRestore(); }
+  });
+
+  // Consent covers one pairing. A pairing replaced or forgotten from another
+  // wallet tab must never receive the decrypted key of a pending request.
+  describe('consent bound to one pairing', () => {
+    const consented = 'ab'.repeat(16);
+    const hostKey = () => crypto.subtle.importKey('raw', new Uint8Array(32).fill(3), 'HKDF', false, ['deriveKey']);
+    async function authenticatedHello() {
+      const ready = new TextEncoder().encode(JSON.stringify({ available: true, cuda: true }));
+      return vi.spyOn(crypto.subtle, 'decrypt').mockResolvedValueOnce(ready.buffer);
+    }
+    const proves = (port: ReturnType<typeof maliciousHost>['port']) =>
+      port.postMessage.mock.calls.filter(([packet]) => (packet as unknown as { type: string }).type === 'prove');
+
+    it('refuses a proof when another tab replaced the consented pairing', async () => {
+      const { port, connectNative } = maliciousHost();
+      vi.mocked(getPrivate).mockResolvedValue(STORED(await hostKey(), 'cd'.repeat(16)));
+      const decrypt = await authenticatedHello();
+      try {
+        const root = new Uint8Array(96).fill(17);
+        await expect(nativeProof('cpu', {
+          root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal, pairing: consented,
+        })).rejects.toThrow('nativeChanged');
+        expect(proves(port)).toEqual([]);
+        expect(connectNative).not.toHaveBeenCalled();
+        expect(root.every(byte => !byte)).toBe(true);
+      } finally { decrypt.mockRestore(); }
+    });
+
+    it.each(['forgotten', 'replaced'] as const)('sends no key when the pairing is %s during the handshake', async change => {
+      const { port } = maliciousHost();
+      const key = await hostKey();
+      vi.mocked(getPrivate).mockResolvedValueOnce(STORED(key, consented))
+        .mockResolvedValue(change === 'forgotten' ? undefined : STORED(key, 'cd'.repeat(16)));
+      const decrypt = await authenticatedHello();
+      try {
+        const root = new Uint8Array(96).fill(17);
+        await expect(nativeProof('cpu', {
+          root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal, pairing: consented,
+        })).rejects.toThrow('nativeChanged');
+        expect(port.postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'hello' }));
+        expect(proves(port)).toEqual([]);
+        expect(root.every(byte => !byte)).toBe(true);
+        expect(port.disconnect).toHaveBeenCalledOnce();
+      } finally { decrypt.mockRestore(); }
+    });
+
+    it('reports the stored pairing id with an authenticated status', async () => {
+      maliciousHost();
+      vi.mocked(getPrivate).mockResolvedValue(STORED(await hostKey(), consented));
+      const decrypt = await authenticatedHello();
+      try {
+        expect(await getNativeStatus()).toEqual({ paired: true, available: true, cuda: true, pairing: consented });
+      } finally { decrypt.mockRestore(); }
+    });
+
+    it.each([
+      ['a bare legacy key', async () => hostKey()],
+      ['a malformed id', async () => STORED(await hostKey(), 'XY')],
+    ])('treats %s as unpaired and launches nothing', async (_, stored) => {
+      const { connectNative } = maliciousHost();
+      vi.mocked(getPrivate).mockResolvedValue(await stored());
+      expect(await getNativeStatus()).toEqual({ paired: false, available: false, cuda: false });
+      expect(connectNative).not.toHaveBeenCalled();
+    });
+
+    it('refuses a native proof without a consented pairing', async () => {
+      const { port, connectNative } = maliciousHost();
+      vi.mocked(getPrivate).mockResolvedValue(STORED(await hostKey(), consented));
+      const root = new Uint8Array(96).fill(17);
+      await expect(nativeProof('cpu', {
+        root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal,
+      } as Parameters<typeof nativeProof>[1])).rejects.toThrow('nativeChanged');
+      expect(connectNative).not.toHaveBeenCalled();
+      expect(port.postMessage).not.toHaveBeenCalled();
+      expect(root.every(byte => !byte)).toBe(true);
+    });
   });
 
   it('never persists a code on failed authentication and wipes the supplied bytes', async () => {
@@ -80,8 +161,8 @@ describe('Gero Prover pairing', () => {
 
   it.each(['cpu', 'cuda'] as const)('sends only a public ephemeral key to a substituted %s host', async method => {
     const { port, connectNative } = maliciousHost();
-    vi.mocked(getPrivate).mockResolvedValue(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
-    const input = { root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1, signal: new AbortController().signal };
+    vi.mocked(getPrivate).mockResolvedValue(await paired());
+    const input = { root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1, signal: new AbortController().signal, pairing: PAIRING };
     await expect(nativeProof(method, input)).rejects.toThrow('nativeUnavailable');
     expect(connectNative).toHaveBeenCalledWith('io.gerowallet.ownership');
     expect(port.postMessage.mock.calls).toEqual([[{ type: 'hello', v: 1, method, nonce: expect.stringMatching(/^04[a-f0-9]{128}$/) }]]);
@@ -103,12 +184,12 @@ describe('Gero Prover pairing', () => {
   it.each(['forgery', 'cancel', 'revoked'] as const)('fails closed on %s with stale worker bindings', async cause => {
     const { port, messages, contains } = maliciousHost(true);
     vi.stubGlobal('chrome', { permissions: { contains }, runtime: { id: 'a'.repeat(32) } });
-    vi.mocked(getPrivate).mockResolvedValue(await crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
+    vi.mocked(getPrivate).mockResolvedValue(await paired());
     const controller = new AbortController();
     if (cause === 'revoked') contains.mockResolvedValue(false);
     const pending = nativeProof('cuda', {
       root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1,
-      signal: controller.signal, relayPort: port as unknown as chrome.runtime.Port,
+      signal: controller.signal, relayPort: port as unknown as chrome.runtime.Port, pairing: PAIRING,
     });
     const rejected = expect(pending).rejects.toThrow('nativeUnavailable');
     if (cause !== 'revoked') {

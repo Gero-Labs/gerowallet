@@ -136,7 +136,7 @@ beforeEach(() => {
   });
   env.status.mockResolvedValue({ paired: false, available: false, cuda: false });
   env.permission.mockResolvedValue(true);
-  env.pair.mockResolvedValue({ paired: true, available: true, cuda: true, device: 'Synthetic GPU' });
+  env.pair.mockResolvedValue({ paired: true, pairing: PAIRING, available: true, cuda: true, device: 'Synthetic GPU' });
   env.forget.mockResolvedValue(undefined);
   env.platform.mockResolvedValue({ os: 'win', arch: 'x86-64' });
   env.inventory.mockResolvedValue(false);
@@ -154,6 +154,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
+
+const PAIRING = '5a'.repeat(16);
 
 describe('optional Cardano ownership proof', () => {
   it('renders nothing and never reads a saved opt-in when the bundle is disabled', async () => {
@@ -562,7 +564,7 @@ describe('optional Cardano ownership proof', () => {
     let bytes: number[] = [];
     env.pair.mockImplementationOnce(async (code: Uint8Array) => {
       bytes = Array.from(code);
-      return { paired: true, available: true, cuda: true, device: 'Synthetic GPU' };
+      return { paired: true, pairing: PAIRING, available: true, cuda: true, device: 'Synthetic GPU' };
     });
     pending.resolve(true);
     await flushPromises();
@@ -580,7 +582,7 @@ describe('optional Cardano ownership proof', () => {
     await view.get('#ownership-auth input').setValue('fixture');
     await view.get('#ownership-auth').trigger('submit');
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
-    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'prove', method: 'cuda', walletId: 9, password: 'fixture' });
+    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'prove', method: 'cuda', pairing: PAIRING, walletId: 9, password: 'fixture' });
     port.receive({ type: 'progress', stage: 'native', fraction: 0 });
     await flushPromises();
     expect(view.text()).toContain('settings.ownership.stage.native');
@@ -595,8 +597,36 @@ describe('optional Cardano ownership proof', () => {
     expect(env.record).toHaveBeenCalledExactlyOnceWith(9, 'fixture-account');
   });
 
-  it('requires a new submission to use the browser after the paired CPU check fails', async () => {
+  it('cannot consent to a paired status that names no pairing', async () => {
     env.status.mockResolvedValue({ paired: true, available: true, cuda: false });
+    view = render(true);
+    await open();
+    await select('cpu');
+    await consent();
+    expect((view.get('input[name=ownership-native-consent]').element as HTMLInputElement).checked).toBe(false);
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('shows a pairing changed after consent and asks to confirm again', async () => {
+    env.status.mockResolvedValue({ paired: true, pairing: PAIRING, available: true, cuda: false });
+    env.evaluate.mockResolvedValueOnce(new Uint8Array(32).fill(11).buffer);
+    view = render(true);
+    await open();
+    await select('cpu');
+    await consent();
+    await view.get('#ownership-auth').trigger('submit');
+    await flushPromises();
+    const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
+    port.receive({ type: 'result', ok: false, error: 'nativeChanged' });
+    await flushPromises();
+    expect(view.text()).toContain('settings.ownership.error.nativeChanged');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect((view.get('input[name=ownership-native-consent]').element as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('requires a new submission to use the browser after the paired CPU check fails', async () => {
+    env.status.mockResolvedValue({ paired: true, pairing: PAIRING, available: true, cuda: false });
     env.evaluate.mockResolvedValueOnce(new Uint8Array(32).fill(11).buffer);
     view = render(true);
     await open();
@@ -608,7 +638,7 @@ describe('optional Cardano ownership proof', () => {
     await view.get('#ownership-auth').trigger('submit');
     await flushPromises();
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
-    expect(port.postMessage.mock.calls[0][0]).toMatchObject({ type: 'prove', method: 'cpu', walletId: 9 });
+    expect(port.postMessage.mock.calls[0][0]).toMatchObject({ type: 'prove', method: 'cpu', pairing: PAIRING, walletId: 9 });
     port.receive({ type: 'result', ok: false, error: 'nativeFailed' });
     await flushPromises();
     expect(view.text()).toContain('settings.ownership.error.nativeFailed');
@@ -624,7 +654,7 @@ describe('optional Cardano ownership proof', () => {
   });
 
   it('requires fresh trust after revocation, a different native method or closing Advanced', async () => {
-    env.status.mockResolvedValue({ paired: true, available: true, cuda: true });
+    env.status.mockResolvedValue({ paired: true, pairing: PAIRING, available: true, cuda: true });
     view = render();
     await open();
     await select('cpu');
@@ -646,7 +676,7 @@ describe('optional Cardano ownership proof', () => {
   });
 
   it('blocks an unavailable GPU and forgets the app without running a proof', async () => {
-    env.status.mockResolvedValue({ paired: true, available: true, cuda: false });
+    env.status.mockResolvedValue({ paired: true, pairing: PAIRING, available: true, cuda: false });
     view = render();
     await open();
     await select('cuda');
@@ -724,7 +754,7 @@ describe('optional Cardano ownership proof', () => {
   });
 
   it.each(['switch', 'disable', 'close'])('cancels pairing, wipes the secret and ignores a late result on %s', async reason => {
-    const pending = Promise.withResolvers<{ paired: boolean; available: boolean; cuda: boolean }>();
+    const pending = Promise.withResolvers<{ paired: boolean; available: boolean; cuda: boolean; pairing?: string }>();
     env.pair.mockReturnValueOnce(pending.promise);
     view = render();
     await open();
@@ -741,7 +771,7 @@ describe('optional Cardano ownership proof', () => {
     await flushPromises();
     expect(signal.aborted).toBe(true);
     expect([...secret]).toEqual(new Array(32).fill(0));
-    pending.resolve({ paired: true, available: true, cuda: true });
+    pending.resolve({ paired: true, pairing: PAIRING, available: true, cuda: true });
     await flushPromises();
     expect(view.text()).not.toContain('settings.ownership.method.paired');
     expect(connect).not.toHaveBeenCalled();

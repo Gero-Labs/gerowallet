@@ -3,13 +3,34 @@ import { OWNERSHIP_TIMEOUT_MS, type NativeEnvelope } from './protocol';
 import { openNativeFrame } from './nativeFrame';
 import { localChallenge } from './challenge';
 
-export type NativeStatus = { paired: boolean; available: boolean; cuda: boolean; device?: string };
+/** `pairing` names the stored pairing this status was read from. Consent to a
+ * native proof is consent for that pairing only. */
+export type NativeStatus = { paired: boolean; available: boolean; cuda: boolean; device?: string; pairing?: string };
 type Method = 'status' | 'cpu' | 'cuda';
 type Packet = { type: string; data: string; nonce?: string };
 const HOST = 'io.gerowallet.ownership';
 const KEY = HOST + '.pairing.v1';
 const unavailable = () => new Error('nativeUnavailable');
 const failed = () => new Error('nativeFailed');
+const changed = () => new Error('nativeChanged');
+const isPairingId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+type Pairing = { id: string; key: CryptoKey };
+
+// Every pairing gets a fresh random id, stored with its key in one record, so
+// a replaced or re-entered pairing never carries over consent given to another.
+async function readPairing(): Promise<Pairing | undefined> {
+  const stored = await getPrivate<Partial<Pairing>>(KEY);
+  if (!stored || typeof stored !== 'object' || !isPairingId(stored.id)
+    || !(stored.key instanceof CryptoKey)) return undefined;
+  return { id: stored.id, key: stored.key };
+}
+
+/** Refuse unless the pairing the user consented to is still the stored one. */
+async function confirmPairing(id: string): Promise<CryptoKey> {
+  const pairing = await readPairing();
+  if (!pairing || pairing.id !== id) throw changed();
+  return pairing.key;
+}
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 function decode(value: string, size?: number) {
   if (typeof value !== 'string' || value.length > 4096 || value.length % 2 || !/^[0-9a-f]+$/.test(value)
@@ -75,7 +96,8 @@ async function openConnection(method: Method, signal: AbortSignal, relayPort?: c
 
 // Authenticate the native host before sending any wallet data. Fresh ephemeral
 // ECDH keys also keep recorded traffic private if a pairing key leaks later.
-async function connect(key: CryptoKey, method: Method, signal: AbortSignal, relayPort?: chrome.runtime.Port) {
+async function connect(key: CryptoKey, method: Method, signal: AbortSignal, relayPort?: chrome.runtime.Port,
+  confirm: () => Promise<unknown> = async () => {}) {
   const ec = { name: 'ECDH', namedCurve: 'P-256' };
   const pair = await crypto.subtle.generateKey(ec, false, ['deriveBits']);
   const client = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
@@ -112,6 +134,10 @@ async function connect(key: CryptoKey, method: Method, signal: AbortSignal, rela
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, keys[1], body).finally(() => body.fill(0));
       await requirePermission();
+      // Last await before the sealed key is posted: the pairing may have been
+      // forgotten or replaced in another tab while the helper was answering.
+      await confirm();
+      if (signal.aborted) throw unavailable();
       const result = await exchange(transport, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, OWNERSHIP_TIMEOUT_MS);
       if (result.type !== 'result') throw failed();
       const answer = await open(result, 2);
@@ -132,11 +158,11 @@ async function probe(key: CryptoKey, signal: AbortSignal) {
 }
 
 export async function getNativeStatus(signal = new AbortController().signal): Promise<NativeStatus> {
-  const key = await getPrivate<CryptoKey>(KEY);
-  if (key) {
-    try { return await probe(key, signal); } catch { /* helper absent, outdated or unpaired */ }
+  const pairing = await readPairing();
+  if (pairing) {
+    try { return { ...await probe(pairing.key, signal), pairing: pairing.id }; } catch { /* helper absent, outdated or unpaired */ }
   }
-  return { paired: !!key, available: false, cuda: false };
+  return { paired: !!pairing, available: false, cuda: false };
 }
 
 export async function pairNative(code: Uint8Array, signal = new AbortController().signal): Promise<NativeStatus> {
@@ -147,35 +173,45 @@ export async function pairNative(code: Uint8Array, signal = new AbortController(
     code.fill(0);
     const info = await probe(key, signal);
     if (signal.aborted) throw unavailable();
-    await setPrivate(KEY, key);
-    return info;
+    const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+    await setPrivate(KEY, { id, key } satisfies Pairing);
+    return { ...info, pairing: id };
   } finally { code.fill(0); }
 }
 
 export const forgetNative = () => removePrivate(KEY);
 
+/** `pairing` is the id of the pairing the user consented to for this request.
+ * It is checked before the helper is contacted and again right before the
+ * sealed key is posted; a forgotten or replaced pairing refuses with nativeChanged. */
 export async function nativeProof(method: 'cpu' | 'cuda', input: {
-  account: number; credential: string; root: Uint8Array; signal: AbortSignal; relayPort?: chrome.runtime.Port;
+  account: number; credential: string; root: Uint8Array; signal: AbortSignal; relayPort?: chrome.runtime.Port; pairing: string;
 }) {
-  const key = await getPrivate<CryptoKey>(KEY);
-  if (!key || input.signal.aborted) throw unavailable();
-  const session = await connect(key, method, input.signal, input.relayPort);
-  const body = new Uint8Array(186);
+  const { pairing } = input;
   try {
-    if (!session.info.available || (method === 'cuda' && !session.info.cuda) || input.signal.aborted) throw unavailable();
-    const challenge = localChallenge();
-    new DataView(body.buffer).setUint32(0, input.account, true);
-    body.set(decode(input.credential, 28), 4);
-    body.set(decode(challenge, 58), 32);
-    body.set(input.root, 90);
-    input.root.fill(0);
-    const proof = await session.prove(body).catch((error) => {
-      if (error instanceof Error && (error.message === 'nativeUnavailable' || error.message === 'timeout')) throw error;
-      throw failed();
-    });
-    return { challenge, proof };
+    if (!isPairingId(pairing)) throw changed();
+    const key = await confirmPairing(pairing);
+    if (input.signal.aborted) throw unavailable();
+    const session = await connect(key, method, input.signal, input.relayPort, () => confirmPairing(pairing));
+    const body = new Uint8Array(186);
+    try {
+      if (!session.info.available || (method === 'cuda' && !session.info.cuda) || input.signal.aborted) throw unavailable();
+      const challenge = localChallenge();
+      new DataView(body.buffer).setUint32(0, input.account, true);
+      body.set(decode(input.credential, 28), 4);
+      body.set(decode(challenge, 58), 32);
+      body.set(input.root, 90);
+      input.root.fill(0);
+      const proof = await session.prove(body).catch((error) => {
+        if (error instanceof Error && ['nativeUnavailable', 'nativeChanged', 'timeout'].includes(error.message)) throw error;
+        throw failed();
+      });
+      return { challenge, proof };
+    } finally {
+      body.fill(0);
+      session.close();
+    }
   } finally {
-    body.fill(0);
-    session.close();
+    input.root.fill(0);
   }
 }

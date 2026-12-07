@@ -20,7 +20,9 @@ function event() {
 const credential = 'ab'.repeat(28);
 function fixture() {
   const controller = new AbortController();
-  const input = { root: new Uint8Array(96).fill(19), account: 2, credential, signal: controller.signal, onProgress: vi.fn() };
+  const input = {
+    root: new Uint8Array(96).fill(19), account: 2, credential, signal: controller.signal, onProgress: vi.fn(), pairing: '5a'.repeat(16),
+  };
   const onMessage = event();
   const onDisconnect = event();
   const postMessage = vi.fn();
@@ -53,6 +55,13 @@ describe('local ownership worker transport', () => {
     const { input, postMessage } = fixture();
     vi.mocked(nativeProof).mockRejectedValueOnce(new Error('nativeUnavailable'));
     await expect(runOwnershipProof({ ...input, method: 'cpu' })).rejects.toThrow('nativeUnavailable');
+    expect(input.root.every(byte => !byte)).toBe(true);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+  it('refuses a native method with no consented pairing before contacting the helper', async () => {
+    const { input, postMessage } = fixture();
+    await expect(runOwnershipProof({ ...input, method: 'cuda', pairing: undefined })).rejects.toThrow('nativeChanged');
+    expect(nativeProof).not.toHaveBeenCalled();
     expect(input.root.every(byte => !byte)).toBe(true);
     expect(postMessage).not.toHaveBeenCalled();
   });

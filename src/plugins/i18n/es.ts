@@ -5440,6 +5440,7 @@ export default {
   'settings.ownership.stage.verify': 'Verificando la prueba…',
   'settings.ownership.error.nativeUnavailable': 'Gero Prover no está disponible. Revisa la instalación, la vinculación y el permiso del navegador o elige Navegador.',
   'settings.ownership.error.nativeFailed': 'Falló la verificación con Gero Prover. Vuelve a intentarlo o elige Navegador para iniciar otra verificación.',
+  'settings.ownership.error.nativeChanged': 'La vinculación con Gero Prover cambió después de que la confirmaste, así que tu clave no se envió. Revisa la vinculación y vuelve a confirmar.',
   'settings.ownership.privacy': 'Tus claves y la prueba permanecen en este navegador.',
   'settings.ownership.run': 'Generar prueba',
   'settings.ownership.passKey': 'Usa tu PassKey para autorizar esta comprobación.',

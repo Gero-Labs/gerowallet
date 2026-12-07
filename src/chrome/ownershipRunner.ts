@@ -5,6 +5,8 @@ import { nativeProof } from '@/chains/cardano/ownership/nativeClient';
 
 interface OwnershipInput {
   method?: OwnershipMethod;
+  /** The pairing the user consented to. Required for a native method. */
+  pairing?: string;
   relayPort?: chrome.runtime.Port;
   root: Uint8Array;
   account: number;
@@ -35,8 +37,9 @@ export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
         let result: Pick<OwnershipVerifyJob, 'proof' | 'challenge'> | undefined;
         if (method === 'cpu' || method === 'cuda') {
           if (!NATIVE_OWNERSHIP_ENABLED) throw new Error('disabled');
+          if (!input.pairing) throw new Error('nativeChanged');
           input.onProgress('native', 0.05);
-          result = await nativeProof(method, { root, account, credential, signal, relayPort: input.relayPort });
+          result = await nativeProof(method, { root, account, credential, signal, relayPort: input.relayPort, pairing: input.pairing });
           if (signal.aborted) throw new Error('cancelled');
           input.onProgress('verify', 0.96);
         }
