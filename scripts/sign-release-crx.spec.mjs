@@ -13,7 +13,7 @@ import { comparePackages, isIdentical, loadPackage } from './compare-release.mjs
 import { readCrx, sha256, zipEntries } from './release-zip.mjs';
 import {
   KEYGEN_PBKDF2_ITERATIONS, applyTypedChunk, assertRsaKey, assertStrongKeyFile, attestationArgs, checkReleaseZip, checkSignedCrx,
-  generateSigningKey, insideDirectory, keyEncryption, keyInfo, loadSigningKey, main, packCrx3, parseArgs, parseSha256, runGh, trustedGhPath,
+  encryptPrivateKey, generateSigningKey, insideDirectory, keyEncryption, keyInfo, loadSigningKey, main, packCrx3, parseArgs, parseSha256, runGh, trustedGhPath,
 } from './sign-release-crx.mjs';
 
 // Every key here is a throwaway made for this test run; none is ever written outside a temp dir.
@@ -78,7 +78,7 @@ describe('the signing key', () => {
     expect(signing.publicPem).toContain('-----BEGIN PUBLIC KEY-----');
     expect(signing.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(signing.crxKeyId).toMatch(/^[a-p]{32}$/);
-    expect(keyEncryption(signing.privatePem)).toEqual({ encrypted: true, kdf: 'pbkdf2', iterations: KEYGEN_PBKDF2_ITERATIONS });
+    expect(keyEncryption(signing.privatePem)).toEqual({ encrypted: true, kdf: 'pbkdf2', iterations: KEYGEN_PBKDF2_ITERATIONS, prf: 'hmacWithSHA256', cipher: 'aes-256-cbc' });
     expect(() => assertStrongKeyFile(signing.privatePem)).not.toThrow();
     const key = loadSigningKey(signing.privatePem, PASSPHRASE);
     expect(keyInfo(key)).toMatchObject({ fingerprint: signing.fingerprint, bits: 2048 });
@@ -90,10 +90,35 @@ describe('the signing key', () => {
     // Node's own encrypted export: PBKDF2 with OpenSSL's default of 2048 iterations.
     const weak = privateKey.export({ format: 'pem', type: 'pkcs8', cipher: 'aes-256-cbc', passphrase: PASSPHRASE });
     expect(keyEncryption(weak)).toMatchObject({ kdf: 'pbkdf2', iterations: 2048 });
-    expect(() => assertStrongKeyFile(weak)).toThrow(/2048 iterations: too weak/);
+    expect(() => assertStrongKeyFile(weak)).toThrow(/2048 iterations and AES-256-CBC: too weak/);
     const plain = privateKey.export({ format: 'pem', type: 'pkcs1' });
     expect(keyInfo(loadSigningKey(plain)).bits).toBe(2048); // readable, for fingerprint
     expect(() => assertStrongKeyFile(plain)).toThrow(/not encrypted/);
+  });
+
+  it('refuses for signing anything but keygen\'s scheme: fewer iterations, another PRF or another cipher', () => {
+    const key = loadSigningKey(signing.privatePem, PASSPHRASE);
+    // The former floor (600,000) is no longer enough: sign takes what the runbook promises, 1,000,000.
+    const fewer = encryptPrivateKey(key, PASSPHRASE, { iterations: KEYGEN_PBKDF2_ITERATIONS - 1 });
+    expect(keyEncryption(fewer)).toMatchObject({ iterations: KEYGEN_PBKDF2_ITERATIONS - 1, prf: 'hmacWithSHA256', cipher: 'aes-256-cbc' });
+    expect(() => assertStrongKeyFile(fewer)).toThrow(/999999 iterations.*too weak, or not keygen's scheme/);
+
+    /** keygen's file with one OID swapped: only its parameters are read, it is never decrypted. */
+    const withOid = (from, to) => {
+      const der = Buffer.from(signing.privatePem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
+      const at = der.indexOf(Buffer.from(from, 'hex'));
+      expect(at).toBeGreaterThan(0);
+      Buffer.from(to, 'hex').copy(der, at);
+      return `-----BEGIN ENCRYPTED PRIVATE KEY-----\n${der.toString('base64')}\n-----END ENCRYPTED PRIVATE KEY-----\n`;
+    };
+    // hmacWithSHA256 (1.2.840.113549.2.9) to hmacWithSHA1 (1.2.840.113549.2.7).
+    const sha1 = withOid('2a864886f70d0209', '2a864886f70d0207');
+    expect(keyEncryption(sha1)).toMatchObject({ iterations: KEYGEN_PBKDF2_ITERATIONS, prf: 'other', cipher: 'aes-256-cbc' });
+    expect(() => assertStrongKeyFile(sha1)).toThrow(/another PRF.*not keygen's scheme/);
+    // aes256-CBC (2.16.840.1.101.3.4.1.42) to aes128-CBC (2.16.840.1.101.3.4.1.2).
+    const aes128 = withOid('60864801650304012a', '608648016503040102');
+    expect(keyEncryption(aes128)).toMatchObject({ prf: 'hmacWithSHA256', cipher: 'other' });
+    expect(() => assertStrongKeyFile(aes128)).toThrow(/another cipher.*not keygen's scheme/);
   });
 
   it('refuses a short passphrase, too few bits and keys that are not RSA', () => {
@@ -255,12 +280,26 @@ describe('the command line', () => {
     expect(compared.status).toBe(0);
   });
 
-  it('sign never signs a file that changed on disk after its checks', async () => {
+  it('sign never signs a file that changed on disk after its checks, and deletes a CRX that fails its final check', async () => {
     const files = releaseFiles();
     const gh = vi.fn(() => writeFileSync(files.zipPath, releaseZip(manifestKey().key)));
-    await expect(run(signArgs(files), { gh })).rejects.toThrow(/compare-release finds differences/);
-    // What was written is the verified bytes, never the file's new contents.
-    expect(readCrx(readFileSync(files.crxPath)).zip.equals(zip)).toBe(true);
+    // Its final check compares the CRX on disk with the ZIP on disk, which no longer match.
+    await expect(run(signArgs(files), { gh })).rejects.toThrow(/compare-release finds differences[\s\S]*failed its final check and was deleted/);
+    expect(existsSync(files.crxPath)).toBe(false);
+  });
+
+  it('sign takes only keygen\'s scheme, checked before the passphrase is asked for, and a passphrase of 16 characters', async () => {
+    const key = loadSigningKey(signing.privatePem, PASSPHRASE);
+    const fewer = releaseFiles({ keyPem: encryptPrivateKey(key, PASSPHRASE, { iterations: 600_000 }) });
+    const prompted = vi.fn();
+    await expect(main(signArgs(fewer), { prompt: prompted, gh: vi.fn(), log: () => {}, repoRoot: resolve('.') })).rejects.toThrow(/600000 iterations.*too weak/);
+    expect(prompted).not.toHaveBeenCalled();
+    expect(existsSync(fewer.crxPath)).toBe(false);
+
+    const shortPassphrase = 'fifteen chars..';
+    const short = releaseFiles({ keyPem: encryptPrivateKey(key, shortPassphrase) });
+    await expect(run(signArgs(short), { passphrases: [shortPassphrase] })).rejects.toThrow(/passphrase needs at least 16/);
+    expect(existsSync(short.crxPath)).toBe(false);
   });
 
   it('sign refuses a ZIP whose SHA-256 is not the published one, before the provenance check or the key', async () => {

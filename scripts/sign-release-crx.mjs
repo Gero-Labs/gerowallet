@@ -25,8 +25,9 @@
  * is derived from the signing key (its first 16 bytes), not from the extension: the store checks
  * the signature, then repackages with the item's own key before publication.
  *
- * A key file is refused inside any git work tree. `sign` takes only a key file encrypted at
- * least as strongly as `keygen` writes one. A passphrase is read from the terminal without echo,
+ * A key file is refused inside any git work tree. `sign` takes only a key file encrypted as
+ * `keygen` encrypts one, with a passphrase of at least 16 characters, and deletes a CRX that fails
+ * its final check. A passphrase is read from the terminal without echo,
  * or one line per prompt from piped stdin. Only Node built-ins and the two sibling scripts are
  * loaded: no dependency code runs beside the key. The one program it starts, the GitHub CLI, is
  * run only by the absolute path given with --gh, never by a bare name (on Windows a bare name is
@@ -45,11 +46,11 @@ import { extensionIdOfCrxId, readCrx, readZip, sha256 } from './release-zip.mjs'
 export const MIN_KEY_BITS = 2048;
 export const DEFAULT_KEY_BITS = 3072;
 export const MIN_PASSPHRASE_LENGTH = 16;
-/** PBKDF2-HMAC-SHA256 iterations keygen uses, and the fewest sign accepts (OWASP: 600,000). */
+/**
+ * PBKDF2-HMAC-SHA256 iterations keygen uses. sign takes only keygen's scheme (PBKDF2-HMAC-SHA256
+ * with at least this many iterations, AES-256-CBC) and a passphrase of MIN_PASSPHRASE_LENGTH.
+ */
 export const KEYGEN_PBKDF2_ITERATIONS = 1_000_000;
-export const MIN_PBKDF2_ITERATIONS = 600_000;
-/** The smallest scrypt cost (N) sign accepts for a key encrypted with scrypt by another tool. */
-export const MIN_SCRYPT_COST = 2 ** 17;
 export const RELEASE_REPO = 'Gero-Labs/gerowallet';
 export const RELEASE_WORKFLOW = '.github/workflows/chrome-web-store.yml';
 export const RELEASE_SOURCE_REF = 'refs/heads/development';
@@ -141,7 +142,6 @@ const derOid = dotted => {
 const OID = {
   pbes2: '1.2.840.113549.1.5.13',
   pbkdf2: '1.2.840.113549.1.5.12',
-  scrypt: '1.3.6.1.4.1.11591.4.11',
   hmacSha256: '1.2.840.113549.2.9',
   aes256Cbc: '2.16.840.1.101.3.4.1.42',
 };
@@ -186,8 +186,10 @@ export function encryptPrivateKey(privateKey, passphrase, { iterations = KEYGEN_
 }
 
 /**
- * How a key file is protected: { encrypted, kdf, iterations?, cost? }. Only an encrypted PKCS#8
- * key with PBES2 is read in detail; anything else reports kdf 'none' or 'other'.
+ * How a key file is protected: { encrypted, kdf, iterations?, prf?, cipher? }. Only an encrypted
+ * PKCS#8 key with PBES2 and PBKDF2 is read in detail; anything else reports kdf 'none' or 'other'.
+ * prf is 'hmacWithSHA256' or 'other' (an absent PRF is PBKDF2's default, HMAC-SHA1); cipher is
+ * 'aes-256-cbc' or 'other'.
  */
 export function keyEncryption(text) {
   if (/-----BEGIN ENCRYPTED PRIVATE KEY-----/.test(String(text))) {
@@ -196,12 +198,20 @@ export function keyEncryption(text) {
       const [algorithm] = derChildren(buf, derRead(buf, 0));
       const [scheme, params] = derChildren(buf, algorithm);
       if (!scheme.body.equals(oidBody(OID.pbes2))) return { encrypted: true, kdf: 'other' };
-      const [kdf] = derChildren(buf, params);
+      const [kdf, encryptionScheme] = derChildren(buf, params);
       const [kdfOid, kdfParams] = derChildren(buf, kdf);
+      if (!kdfOid.body.equals(oidBody(OID.pbkdf2))) return { encrypted: true, kdf: 'other' };
       const values = derChildren(buf, kdfParams);
-      if (kdfOid.body.equals(oidBody(OID.pbkdf2))) return { encrypted: true, kdf: 'pbkdf2', iterations: derUint(values[1]) };
-      if (kdfOid.body.equals(oidBody(OID.scrypt))) return { encrypted: true, kdf: 'scrypt', cost: derUint(values[1]) };
-      return { encrypted: true, kdf: 'other' };
+      const prfAlgorithm = values.slice(2).find(node => node.tag === 0x30);
+      const prfOid = prfAlgorithm && derChildren(buf, prfAlgorithm)[0];
+      const [cipherOid] = derChildren(buf, encryptionScheme);
+      return {
+        encrypted: true,
+        kdf: 'pbkdf2',
+        iterations: derUint(values[1]),
+        prf: prfOid?.body.equals(oidBody(OID.hmacSha256)) ? 'hmacWithSHA256' : 'other',
+        cipher: cipherOid.body.equals(oidBody(OID.aes256Cbc)) ? 'aes-256-cbc' : 'other',
+      };
     } catch {
       return { encrypted: true, kdf: 'other' };
     }
@@ -209,16 +219,22 @@ export function keyEncryption(text) {
   return { encrypted: isEncryptedPem(text), kdf: isEncryptedPem(text) ? 'other' : 'none' };
 }
 
-/** Refuses a key file a copy of which could be brute-forced cheaply. */
+const KEYGEN_SCHEME = `PBKDF2-HMAC-SHA256 with at least ${KEYGEN_PBKDF2_ITERATIONS} iterations and AES-256-CBC`;
+
+/** Refuses a key file not encrypted as keygen encrypts one: a copy of it could be attacked more cheaply. */
 export function assertStrongKeyFile(text) {
-  const protection = keyEncryption(text);
-  if (!protection.encrypted) throw new Error('The signing key file is not encrypted; make the key with keygen');
-  const strong = (protection.kdf === 'pbkdf2' && protection.iterations >= MIN_PBKDF2_ITERATIONS)
-    || (protection.kdf === 'scrypt' && protection.cost >= MIN_SCRYPT_COST);
-  if (!strong) {
-    const how = protection.kdf === 'pbkdf2' ? `PBKDF2 with ${protection.iterations} iterations` : 'an unknown or legacy scheme';
-    throw new Error(`The signing key file is encrypted with ${how}: too weak if the file is ever copied. Make the key with keygen (PBKDF2, at least ${MIN_PBKDF2_ITERATIONS} iterations)`);
-  }
+  const p = keyEncryption(text);
+  if (!p.encrypted) throw new Error('The signing key file is not encrypted; make the key with keygen');
+  if (p.kdf === 'pbkdf2' && p.iterations >= KEYGEN_PBKDF2_ITERATIONS && p.prf === 'hmacWithSHA256' && p.cipher === 'aes-256-cbc') return;
+  const how = p.kdf === 'pbkdf2'
+    ? `PBKDF2-${p.prf === 'hmacWithSHA256' ? 'HMAC-SHA256' : '(another PRF)'} with ${p.iterations} iterations and ${p.cipher === 'aes-256-cbc' ? 'AES-256-CBC' : 'another cipher'}`
+    : 'an unknown or legacy scheme';
+  throw new Error(`The signing key file is encrypted with ${how}: too weak, or not keygen's scheme (${KEYGEN_SCHEME}). Make the key with keygen`);
+}
+
+/** Refuses a passphrase shorter than keygen accepts. */
+function assertPassphrase(passphrase) {
+  if (typeof passphrase !== 'string' || passphrase.length < MIN_PASSPHRASE_LENGTH) throw new Error(`The passphrase needs at least ${MIN_PASSPHRASE_LENGTH} characters`);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -242,7 +258,7 @@ export function assertRsaKey(key) {
 /** A new signing key: { privatePem (encrypted PKCS#8), publicPem (SPKI), fingerprint, crxKeyId, bits }. */
 export function generateSigningKey({ bits = DEFAULT_KEY_BITS, passphrase }) {
   if (!Number.isInteger(bits) || bits < MIN_KEY_BITS || bits % 8) throw new Error(`--bits must be a multiple of 8 and at least ${MIN_KEY_BITS}`);
-  if (typeof passphrase !== 'string' || passphrase.length < MIN_PASSPHRASE_LENGTH) throw new Error(`The passphrase needs at least ${MIN_PASSPHRASE_LENGTH} characters`);
+  assertPassphrase(passphrase);
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: bits, publicExponent: 0x10001 });
   return {
     privatePem: encryptPrivateKey(privateKey, passphrase),
@@ -500,10 +516,18 @@ export function parseArgs(command, argv) {
   return { positional, options };
 }
 
-async function readKeyFile(path, prompt, repoRoot) {
+/**
+ * A key file's text and, when it is encrypted, its passphrase. For signing (`forSigning`), the file
+ * must be encrypted as keygen encrypts one, checked before the passphrase is asked for, and the
+ * passphrase must be as long as keygen requires.
+ */
+async function readKeyFile(path, prompt, repoRoot, { forSigning = false } = {}) {
   const text = readFileSync(path, 'utf8');
   if (!isPublicPem(text)) refuseInsideRepo(path, 'A private key', repoRoot);
-  return { text, passphrase: isEncryptedPem(text) ? await prompt(`Passphrase of ${path}: `) : undefined };
+  if (forSigning) assertStrongKeyFile(text);
+  const passphrase = isEncryptedPem(text) ? await prompt(`Passphrase of ${path}: `) : undefined;
+  if (forSigning) assertPassphrase(passphrase);
+  return { text, passphrase };
 }
 
 /** The command line; `prompt`, `gh`, `log` and `repoRoot` are replaced in tests. */
@@ -569,8 +593,7 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     verifyProvenanceOf(zip, zipPath, gh, ghPath, sourceRef);
     log(`Build provenance checked: made by the release workflow on ${sourceRef}`);
 
-    const { text, passphrase } = await readKeyFile(options.key, prompt, repoRoot);
-    assertStrongKeyFile(text);
+    const { text, passphrase } = await readKeyFile(options.key, prompt, repoRoot, { forSigning: true });
     const key = loadSigningKey(text, passphrase);
     const info = keyInfo(key);
     if (info.fingerprint !== recorded) {
@@ -579,7 +602,13 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     const crx = packCrx3(zip, key);
     const checked = checkSignedCrx(crx, zip, { fingerprint: recorded });
     writeFileSync(crxPath, crx, { flag: 'wx' });
-    checkSignedCrx(readFileSync(crxPath), zip, { fingerprint: recorded, crxPath, zipPath });
+    try {
+      checkSignedCrx(readFileSync(crxPath), zip, { fingerprint: recorded, crxPath, zipPath });
+    } catch (error) {
+      // The file is this run's own (written with wx): a CRX that failed its last check is never left to upload.
+      rmSync(crxPath, { force: true });
+      throw new Error(`${error.message}\n${crxPath} failed its final check and was deleted: do not upload anything from this run`);
+    }
     log(`${crxPath}: signed by the key ${checked.fingerprint} (RSA ${checked.bits} bits, CRX key ID ${checked.crxKeyId})`);
     log(`The archive inside is the release ZIP byte for byte; compare-release finds the files identical. CRX SHA-256 ${sha256(crx)}`);
     return;
