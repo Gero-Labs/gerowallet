@@ -30,6 +30,7 @@ import {
 import { isVaultNetwork, type VaultChainReader, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import { RoleKeysError, type VaultRoleKeysSource } from '@/modules/gerovault/detail/roleKeys';
 import { vaultNetworkOpenNow, type VaultNetworkGate } from '@/modules/gerovault/release/releaseGate';
+import { stageVaultRoom, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { nativeChainFacts, plutusChainUtxos } from './chainFacts';
 import { candidateInputFromRestore } from './packageContents';
 
@@ -53,7 +54,9 @@ export type RecoveryImportStep =
  *   (truncated, tampered or an invalid payload: use another copy);
  * - `WRONG_PASSPHRASE`;
  * - the vault: `NETWORK_CLOSED` (a network this version has no vaults on, or one closed to new
- *   vaults for a vault the chain has never seen), `OTHER_NETWORK` (not this
+ *   vaults for a vault the chain has never seen), `STAGE_FULL` / `COUNT_UNKNOWN` (a vault the chain
+ *   has never seen, on a network whose release stage this device's vaults already fill, or whose
+ *   count could not be read: `stageVaultCount.ts`), `OTHER_NETWORK` (not this
  *   wallet's network), `SEED_MISMATCH` (this wallet's seed is not
  *   the exporter's), `INCONSISTENT` (the keys do not build the scripts);
  * - role keys: `KEYS_UNAVAILABLE`, `WRONG_PASSWORD`, `LOCKED`, `NOT_SUPPORTED`;
@@ -69,6 +72,8 @@ export const RECOVERY_IMPORT_ERRORS = [
   'DAMAGED',
   'WRONG_PASSPHRASE',
   'NETWORK_CLOSED',
+  'STAGE_FULL',
+  'COUNT_UNKNOWN',
   'OTHER_NETWORK',
   'SEED_MISMATCH',
   'INCONSISTENT',
@@ -139,6 +144,8 @@ export interface RecoveryImportDeps {
   readonly attestationTimeoutMs?: number;
   /** The release gate (`releaseGate.ts`): whether a network is open to a NEW vault. The pages' own by default. */
   readonly networkOpen?: VaultNetworkGate;
+  /** The release stage's vault count on this device (`stageVaultCount.ts`). The device's own by default. */
+  readonly vaultRoom?: (network: VaultNetwork) => Promise<VaultCountCheck>;
 }
 
 /**
@@ -240,6 +247,12 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     // whose vault the chain has never seen is not imported. A vault that holds funds, has a
     // history, or could not be read is a recovery and passes whatever the flags say (GV-14).
     if (!(deps.networkOpen ?? vaultNetworkOpenNow)(pkg.network) && neverUsedOnChain(chain)) return fail('NETWORK_CLOSED');
+    // A never-used vault is a new one for the stage's vault count too; a vault in use never is.
+    if (neverUsedOnChain(chain)) {
+      const room = await (deps.vaultRoom ?? stageVaultRoom)(pkg.network);
+      if (signal.aborted) return;
+      if ('reason' in room) return fail(room.reason);
+    }
     let result = await restoreVaultFromPackage(pkg, {
       roleKeys,
       chain,

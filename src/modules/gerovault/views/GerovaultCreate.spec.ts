@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   account: undefined as unknown,
   history: vi.fn(),
   request: vi.fn(),
+  room: null as null | ((network: string, replacing?: string) => Promise<unknown>),
 }));
 
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: null as unknown }) }));
@@ -45,6 +46,11 @@ vi.mock('@/modules/gerovault/invites/inviteClient', async importOriginal => {
       holds: async () => ({ held: [], released: [] }),
     },
   };
+});
+// The stage's vault count reads the real stores unless a test hands in its own answer.
+vi.mock('@/modules/gerovault/release/stageVaultCount', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/release/stageVaultCount')>();
+  return { ...actual, stageVaultRoom: (network: never, replacing?: string) => (mocks.room ? mocks.room(network, replacing) : actual.stageVaultRoom(network, replacing)) as never };
 });
 vi.mock('@/modules/gerovault/create/RegistrationDialog.vue', () => ({ default: { template: '<div data-test="registration-dialog" />' } }));
 vi.mock('@/shared/components/AnimatedQRScanner.vue', () => ({ default: { template: '<div />' } }));
@@ -195,9 +201,35 @@ describe('creating a vault on mainnet (Stage 0)', () => {
       expect(byTest(open.wrapper, 'create-unavailable').exists()).toBe(false);
       expect(open.wrapper.text()).toContain('gerovault.create.template.title');
       expect(byTest(open.wrapper, 'create-continue').exists()).toBe(true);
+      // The limited release is said before anything is made: stage, cap per vault, vault count.
+      expect(byTest(open.wrapper, 'create-release-limits').text()).toContain('gerovault.release.createNote');
+      expect(byTest(open.wrapper, 'create-release-limits').text()).toContain('"count":5');
     } finally {
       flag.mockRestore();
     }
+  });
+
+  it('closes when this device already takes part in the vault count of the stage (GV-37)', async () => {
+    const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
+    const flag = vi.spyOn(featureFlagsStore, 'isVaultsMainnetEnabled').mockReturnValue(true);
+    const room = vi.fn(async () => ({ ok: false, reason: 'STAGE_FULL', stage: 0, max: 5, held: 5 }));
+    mocks.room = room;
+    try {
+      Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { network: Network.MAINNET });
+      const { wrapper } = await mountCreate();
+      expect(room).toHaveBeenCalledWith('mainnet', undefined);
+      expect(byTest(wrapper, 'create-unavailable').text()).toContain('gerovault.release.countFull');
+      expect(byTest(wrapper, 'create-continue').exists()).toBe(false);
+    } finally {
+      mocks.room = null;
+      flag.mockRestore();
+    }
+  });
+
+  it('says nothing about the limited release on preprod', async () => {
+    const { wrapper } = await mountCreate();
+    expect(byTest(wrapper, 'create-release-limits').exists()).toBe(false);
+    expect(byTest(wrapper, 'create-continue').exists()).toBe(true);
   });
 });
 

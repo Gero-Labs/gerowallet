@@ -219,6 +219,7 @@ describe('recovery import', () => {
     reader?: VaultChainReader;
     plutusState?: RecoveryImportDeps['plutusState'];
     networkOpen?: RecoveryImportDeps['networkOpen'];
+    vaultRoom?: RecoveryImportDeps['vaultRoom'];
     noReader?: boolean;
   } = {}) {
     const id = walletId();
@@ -229,6 +230,7 @@ describe('recovery import', () => {
       roleKeys: options.keys ?? source(f.people[0].roleKeys),
       ...(options.plutusState ? { plutusState: options.plutusState } : {}),
       ...(options.networkOpen ? { networkOpen: options.networkOpen } : {}),
+      ...(options.vaultRoom ? { vaultRoom: options.vaultRoom } : {}),
     });
     return { flow, id };
   }
@@ -397,6 +399,27 @@ describe('recovery import', () => {
     it('and an open network imports a never-used vault as before', async () => {
       const flow = await importWith({ networkOpen: () => true, reader: mockReader({ utxos: [], history: [] }) });
       expect(flow.step.value).toBe('review');
+    });
+
+    // The stage's vault count (GV-37): a never-used vault is a new one there too; a vault in use never is.
+    const full = vi.fn(async () => ({ ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 }));
+    const unknown = vi.fn(async () => ({ ok: false as const, reason: 'COUNT_UNKNOWN' as const, stage: 0 as const, max: 5 }));
+
+    it('refuses a never-used vault when this device already holds the count of the stage, or cannot count', async () => {
+      const flow = await importWith({ networkOpen: () => true, vaultRoom: full, reader: mockReader({ utxos: [], history: [] }) });
+      expect(flow.error.value).toBe('STAGE_FULL');
+      expect(flow.candidate.value).toBeUndefined();
+      const unread = await importWith({ networkOpen: () => true, vaultRoom: unknown, reader: mockReader({ utxos: [], history: [] }) });
+      expect(unread.error.value).toBe('COUNT_UNKNOWN');
+    });
+
+    it('never counts a vault in use, or one whose chain cannot be read', async () => {
+      full.mockClear();
+      const funded = await importWith({ networkOpen: () => true, vaultRoom: full, reader: mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)], history: [] }) });
+      expect(funded.step.value).toBe('review');
+      const down = await importWith({ networkOpen: () => true, vaultRoom: full, noReader: true });
+      expect(down.step.value).toBe('review');
+      expect(full).not.toHaveBeenCalled();
     });
   });
 

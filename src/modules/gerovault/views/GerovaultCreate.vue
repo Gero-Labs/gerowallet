@@ -7,15 +7,15 @@
         </GButton>
         <h1 class="t-title">{{ $t('gerovault.createVault') }}</h1>
       </div>
-      <div v-if="flow && !walletChanged && !deviceClosed" class="gerovault-create__tools">
+      <div v-if="flow && !walletChanged && !deviceClosed && !stageRefusal" class="gerovault-create__tools">
         <CreateSteps :step="flow.step.value" :saved="flow.saved.value !== null" :steps="flow.steps.value" />
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
       </div>
     </header>
 
-    <section v-if="!flow || walletChanged || deviceClosed" class="glass-panel gerovault-create__unavailable" data-test="create-unavailable">
+    <section v-if="!flow || walletChanged || deviceClosed || stageRefusal" class="glass-panel gerovault-create__unavailable" data-test="create-unavailable">
       <EmptyState icon="mdi-shield-plus-outline" :message="$t('gerovault.createUnavailable')" />
-      <p class="t-body-sm gvc-muted">{{ $t(unavailableKey) }}</p>
+      <p class="t-body-sm gvc-muted">{{ unavailableLine }}</p>
     </section>
 
     <template v-else>
@@ -29,6 +29,10 @@
           <GNote v-if="flow.successorOf.value && !flow.saved.value" icon="mdi-account-switch-outline" role="status" data-test="create-successor">
             {{ $t('gerovault.changeOwners.create.lead', { name: successorName }) }}
             <template v-if="successorNotes.length"><br>{{ successorNotes.join(' ') }}</template>
+          </GNote>
+          <!-- The limited release (GV-37), said before a vault is made on a capped network. -->
+          <GNote v-if="flow.step.value === 'template' && releaseLimits" icon="mdi-information-outline" role="status" data-test="create-release-limits">
+            {{ $t('gerovault.release.createNote', { stage: $t(`gerovault.release.stage${releaseLimits.stage}`), cap: usdText(releaseLimits.cap), count: releaseLimits.count }) }}
           </GNote>
           <TemplateStep v-if="flow.step.value === 'template'" :flow="flow" />
           <template v-else-if="flow.step.value === 'cosigners'">
@@ -178,7 +182,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useFillScroller } from '@/shared/composables/useFillScroller';
 import { useRoute, useRouter } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
@@ -205,6 +209,8 @@ import VaultSummary from '@/modules/gerovault/create/VaultSummary.vue';
 import VerifyStep from '@/modules/gerovault/create/VerifyStep.vue';
 import { createEligibility, type KeySource } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
+import { releaseCapUsd, releaseStage, releaseVaultCount, usdText } from '@/modules/gerovault/release/releaseCaps';
+import { stageVaultRoom, vaultCountRefusal, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { RESTART_SAVE_PROBLEMS, UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
@@ -469,6 +475,26 @@ async function cancelPending(setupId: string): Promise<void> {
   if (flow) flow.unlockProblem.value = null;
 }
 
+// The limited release's vault count (GV-37): read as the page opens and each time it is shown again
+// (the page is kept alive, and a vault may have been joined meanwhile). A renewal does not count the
+// vault it replaces; a change of owners' old vault never counts.
+const stageRoom = ref<VaultCountCheck | null>(null);
+function readStageRoom(): void {
+  if (flow && eligibility.ok) void stageVaultRoom(eligibility.network, renewId).then(room => { stageRoom.value = room; });
+}
+readStageRoom();
+onActivated(readStageRoom);
+const stageRefusal = computed(() => (stageRoom.value && !flow?.saved.value ? vaultCountRefusal(stageRoom.value) : null));
+
+/** The stage, cap and count of a capped network, for the note on the first step. */
+const releaseLimits = computed(() => {
+  if (!eligibility.ok) return null;
+  const stage = releaseStage(eligibility.network);
+  const cap = releaseCapUsd(eligibility.network);
+  const count = releaseVaultCount(eligibility.network);
+  return stage === null || cap === null || count === null ? null : { stage, cap, count };
+});
+
 // The flow belongs to the wallet it started with; switching wallets mid-flow ends it.
 const walletChanged = computed(() => eligibility.ok && walletStore.loggedWallet?.id !== eligibility.walletId);
 
@@ -476,6 +502,12 @@ const unavailableKey = computed(() => {
   if (walletChanged.value) return 'gerovault.create.unavailable.walletChanged';
   if (deviceClosed.value) return UNAVAILABLE_KEYS.DEVICE_NOT_OPEN;
   return eligibility.ok === false ? UNAVAILABLE_KEYS[eligibility.reason] : UNAVAILABLE_KEYS.NO_WALLET;
+});
+
+// The other reasons come first: the count is read only for a flow that could otherwise go on.
+const unavailableLine = computed(() => {
+  const refusal = stageRefusal.value;
+  return refusal && flow && !walletChanged.value && !deviceClosed.value ? t(refusal.key, refusal.args) : t(unavailableKey.value);
 });
 
 const networkName = computed(() => walletStore.loggedWallet?.network ?? '');
