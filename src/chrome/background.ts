@@ -132,6 +132,11 @@ import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/u
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+import { createOwnershipProofPort } from '@/chrome/ownershipProof';
+import { runOwnershipProof } from '@/chrome/ownershipRunner';
+import { isOwnershipEnabled, onOwnershipEnabledChange } from '@/chains/cardano/ownership/preference';
+import { decryptPrivateKey as decryptOwnershipRoot } from '@/shared/utils/crypto';
 import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
 import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
@@ -603,6 +608,24 @@ function syncDappRequestBadge(): void {
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
+
+// Dedicated, one-shot dashboard channel. Never route a spending password or a
+// master key through a dApp handler, the generic message bus or the store.
+if (OWNERSHIP_ENABLED) addWorkerConnectHandler(createOwnershipProofPort({
+  own: ownExtension(),
+  booted,
+  store: walletStore,
+  current: () => walletManager.getWallet(),
+  wallets: async () => (await import('@/db/gero-db')).getAllWallets(),
+  enabled: isOwnershipEnabled,
+  watchEnabled: onOwnershipEnabledChange,
+  secondFactor: async (groupId, code, password) => {
+    const { getDb } = await import('@/db/wallet-db');
+    return verifySecondFactor((await getDb(groupId)).table('config'), code, password);
+  },
+  decryptRootKey: decryptOwnershipRoot,
+  prove: runOwnershipProof,
+}));
 
 // The vault pages that reach a Ledger wallet's device, for its vault key's attestations (GV-105,
 // services/vaultInvites/ledgerAttesters.ts). Our own extension pages only.

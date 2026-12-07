@@ -32,7 +32,7 @@ export interface PrfWalletRef {
  * The wallet's PRF output, prompting for the right authenticator where we know
  * which one it is, and learning it where we do not.
  */
-export async function evaluateWalletPrf(wallet: PrfWalletRef): Promise<ArrayBuffer> {
+export async function evaluateWalletPrf(wallet: PrfWalletRef, signal?: AbortSignal): Promise<ArrayBuffer> {
   const walletId = secretsWalletId(wallet);
   return evaluatePrfForWallet(
     wallet.webAuthnCredentialId,
@@ -43,5 +43,6 @@ export async function evaluateWalletPrf(wallet: PrfWalletRef): Promise<ArrayBuff
         .then(({ setWalletWebAuthnTransports }) => setWalletWebAuthnTransports(walletId, learned))
         .catch(error => console.error('Could not record PassKey transports:', error));
     },
+    signal,
   );
 }

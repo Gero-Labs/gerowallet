@@ -154,6 +154,9 @@ function buildCSP(dev: boolean): string {
   ];
 
   const frameSrc = [
+    // A native test build can create a fresh, private extension frame after
+    // Chrome grants nativeMessaging. It is never web-accessible.
+    ...(process.env.VITE_OWNERSHIP_ENABLED === 'true' && process.env.VITE_OWNERSHIP_NATIVE === 'true' ? ["'self'"] : []),
     ...(dev ? ['http://localhost:*'] : ['https://api.gerowallet.io/', 'https://guardarian.com/']),
     'https://*.moonpay.com/',
     // Gero Card registration (Zione) and the Zoho form it submits to inside the frame.
@@ -192,6 +195,12 @@ async function getManifest() {
   // can also be conditional based on your need
   const manifest: ManifestWithOAuth2 = {
     manifest_version: 3,
+    // Isolation affects every extension page. Opt in only for builds that
+    // have been tested with cross-origin embeds and sign-in popups.
+    ...(process.env.VITE_OWNERSHIP_ENABLED === 'true' && process.env.VITE_OWNERSHIP_PARALLEL === '1' ? {
+      cross_origin_embedder_policy: { value: 'require-corp' as const },
+      cross_origin_opener_policy: { value: 'same-origin' as const },
+    } : {}),
     name: (pkg.displayName || pkg.name) + (isBeta ? ' (Beta)' : '') ,
     version: pkg.version,
     description: pkg.description,
@@ -255,14 +264,10 @@ async function getManifest() {
       // document (src/chains/midnight/midnightDeviceProver.ts).
       'offscreen',
     ],
-    // Gero Prover, the desktop helper that makes Midnight proofs natively on this
-    // computer (src/chains/midnight/midnightHelperProver.ts), is reached over Chrome
-    // native messaging. OPTIONAL on purpose: adding a required permission that has a
-    // warning disables the extension for every installed user until they accept it,
-    // while an optional one changes nothing until the user asks for it. It is
-    // requested from the Proof server page (a click), only with the default-off
-    // isGeroProverEnabled flag on. The helper's own host manifest names this
-    // extension's id as its only allowed caller.
+    // Shared by two independent opt-ins. Midnight requests this on its Proof
+    // server page behind isGeroProverEnabled. Cardano requests it on Pair only
+    // in builds with both VITE_OWNERSHIP_ENABLED and VITE_OWNERSHIP_NATIVE.
+    // Keep it optional so installation and browser proofs need no grant.
     optional_permissions: ['nativeMessaging'],
     // The MoonPay frame-header rule is a SESSION rule scoped to frames this
     // extension initiates (src/chrome/moonpayFrameRule.ts), not a static ruleset:

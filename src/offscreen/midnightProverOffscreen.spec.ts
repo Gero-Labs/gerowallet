@@ -42,6 +42,56 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe('offscreen prover: Cardano ownership', () => {
+  const job = () => ({ type: 'ownership-prove', id: 20, account: 1, credential: 'ab'.repeat(28), root: Array(96).fill(3) });
+  beforeEach(() => {
+    vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'true');
+    vi.stubEnv('VITE_OWNERSHIP_NATIVE', undefined);
+  });
+  it('wipes an unexpected key and refuses to load the worker in a standard build', () => {
+    vi.stubEnv('VITE_OWNERSHIP_ENABLED', undefined);
+    const request = job();
+    requestListener(request);
+    expect(request.root).toEqual(Array(96).fill(0));
+    expect(FakeWorker.all).toHaveLength(0);
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: false, error: 'unavailable' }]);
+  });
+  it('refuses a native verification job in a browser-only build', () => {
+    const getURL = vi.fn();
+    vi.stubGlobal('chrome', { runtime: { getURL } });
+    requestListener({ type: 'ownership-verify', id: 20, credential: job().credential });
+    expect(getURL).not.toHaveBeenCalled();
+    expect(FakeWorker.all).toHaveLength(0);
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: false, error: 'unavailable' }]);
+  });
+  it('preserves the timeout error and drops private worker details', () => {
+    requestListener(job());
+    FakeWorker.all[0].reply({ type: 'ownership-result', id: 20, ok: false, error: 'timeout', detail: 'private' });
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: false, error: 'timeout' }]);
+  });
+  it('uses an isolated, single-use worker and returns only the verified credential', () => {
+    const request = job();
+    requestListener(request);
+    const [worker] = FakeWorker.all;
+    expect(worker.url.href).toContain('ownershipWorker');
+    expect(request.root).toEqual(Array(96).fill(0));
+    expect(worker.posted[0]).toMatchObject({ root: new Uint8Array(96).fill(3) });
+    worker.reply({ type: 'ownership-result', id: 20, ok: true, credential: request.credential, extra: 'never forward' });
+    expect(worker.terminated).toBe(true);
+    expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: true, credential: request.credential }]);
+  });
+  it('terminates on cancellation, drops late results and stops busy pings', () => {
+    requestListener(job());
+    const [worker] = FakeWorker.all;
+    requestListener({ type: 'ownership-cancel', id: 20 });
+    expect(worker.terminated).toBe(true);
+    worker.reply({ type: 'ownership-result', id: 20, ok: true, credential: job().credential });
+    vi.advanceTimersByTime(20_000);
+    expect(sent).toEqual([]);
+  });
 });
 
 describe('offscreen prover: DApp jobs', () => {
