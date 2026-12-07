@@ -10,6 +10,7 @@ import { Messaging } from '@/chrome/messaging';
 import type { VaultInviteMessage } from '@/chrome/vaultInviteMessages';
 import type { Wallet } from '@/models/types';
 import type { InviteErrorCode, ReceivedView, SetupViewModel } from '@/services/vaultInvites/inviteService';
+import type { ReplacementClaim, StageAnswer } from '@/services/vaultInvites/stageReservations';
 import type { BlockedInviter } from '@/services/vaultInvites/inviteRecords';
 import type { ResolveProblem, ResolvedCosigner } from '@/services/vaultInvites/resolveCosigner';
 import type { HeldIndex, ReleasedIndex } from '@/shared/gerovault';
@@ -143,8 +144,13 @@ export const inviteClient = {
   resolve: (walletId: number, entry: string) =>
     call<{ ok: true; value: ResolvedCosigner } | { ok: false; problem: ResolveProblem }>('GEROVAULT_INVITE_RESOLVE', { walletId, entry }),
   holds: (walletId: number) => call<{ held: HeldIndex[]; released: ReleasedIndex[] }>('GEROVAULT_INVITE_HOLDS', { walletId }),
+  /** The release stage's vault count (GV-37), counted in the worker: whether a new vault fits, taking no place. */
+  stageCheck: (request: { network: string; adding?: readonly string[]; replacing?: ReplacementClaim }) => call<StageAnswer>('GEROVAULT_STAGE_CHECK', { ...request }),
+  /** Takes a place for a vault this page is about to write; release it once written or given up. */
+  stageReserve: (request: { network: string; adding?: readonly string[]; replacing?: ReplacementClaim }) => call<{ answer: StageAnswer; token: string | null }>('GEROVAULT_STAGE_RESERVE', { ...request }),
+  stageRelease: (token: string) => call<{ released: true }>('GEROVAULT_STAGE_RELEASE', { token }),
 
-  startSetup: (input: { walletId: number; name: string; owners: number; threshold: number }, auth: InviteAuth) =>
+  startSetup: (input: { walletId: number; name: string; owners: number; threshold: number; replacing?: ReplacementClaim }, auth: InviteAuth) =>
     withAuth(auth, a => call<{ setup: SetupViewModel; accountKey: string }>('GEROVAULT_SETUP_START', { ...input, ...a })),
   unlockSetup: (setupId: string, auth: InviteAuth) =>
     withAuth(auth, a => call<{ setup: SetupViewModel; accountKey: string }>('GEROVAULT_SETUP_UNLOCK', { setupId, ...a })),

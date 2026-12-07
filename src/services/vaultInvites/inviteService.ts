@@ -96,6 +96,7 @@ import { LedgerVaultError, type LedgerVaultErrorCode } from '@/modules/gerovault
 import { KeystoneVaultError, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
 import { TrezorVaultError, type TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import { acknowledge, bindingHex, bindingOfHex, deviceOf, inviteQrVerification, makeOwnBinding, rawKeys, setupManifest, setupVaultId, vaultFundingVerified, type SetupOwner } from './bindingFlow';
+import { createStageReservations, type ReplacementClaim, type StageAnswer, type StageRequest } from './stageReservations';
 import { ensureDeviceInviteKey, readDeviceInviteKey } from './deviceInviteKey';
 import { ensureDeviceVaultKey, readDeviceVaultKey, signWithDeviceKey, type DeviceVaultKey } from './deviceVaultKey';
 import { InviteApiError, type InviteApi, type SetupResponse, type SetupStateRow } from './inviteApi';
@@ -130,6 +131,10 @@ export type InviteErrorCode =
   /** The chain cannot be checked on this network until Gero changes (`chainScanProblem`). */
   | 'CHAIN_UNSUPPORTED'
   | 'EXPIRED'
+  /** The release stage's vault count is full on this device (GV-37, `stageReservations.ts`). */
+  | 'STAGE_FULL'
+  /** The release stage's vault count could not be read: refused, as anything unread is. */
+  | 'COUNT_UNKNOWN'
   | 'REVOKED'
   | 'ALREADY_ANSWERED'
   | 'ALREADY_JOINED'
@@ -397,7 +402,12 @@ export interface InviteServiceDeps {
    */
   readonly vaults?: Pick<VaultStore, 'get' | 'list' | 'addCandidate' | 'accept' | 'update'>;
   /** The wallets' keyless records (GV-153): where a viewer's or proposer's final manifest is kept. Absent: never stored. */
-  readonly keylessVaults?: Pick<KeylessVaultStore, 'get' | 'add' | 'update'>;
+  readonly keylessVaults?: Pick<KeylessVaultStore, 'get' | 'add' | 'update'> & Partial<Pick<KeylessVaultStore, 'list'>>;
+  /**
+   * The release stage's vault count per network (`releaseVaultCount`, GV-37). A test hands in its
+   * own; production always uses the reviewed release constants.
+   */
+  stageLimit?(network: VaultNetwork): number | null;
   resolveHandle(handle: string): Promise<string | null>;
   random(n: number): Uint8Array;
   now(): number;
@@ -413,6 +423,31 @@ export interface InviteServiceDeps {
 }
 
 const DAY_S = 86_400;
+
+const VAULT_ID_HEX = /^[0-9a-f]{64}$/;
+const SETUP_KEY = /^setup:[0-9a-f]{32}$/;
+
+/** A page's replacement claim, checked for shape only: the stage checks it against the stored record. */
+function replacementClaim(value: unknown): ReplacementClaim | undefined {
+  if (value === undefined || value === null) return undefined;
+  const v = value as { kind?: unknown; walletId?: unknown; vaultId?: unknown; startedAt?: unknown };
+  if (typeof v.walletId !== 'number' || !Number.isSafeInteger(v.walletId) || typeof v.vaultId !== 'string' || !VAULT_ID_HEX.test(v.vaultId)) return fail('INVALID_INPUT');
+  if (v.kind === 'renewal') return { kind: 'renewal', walletId: v.walletId, vaultId: v.vaultId };
+  if (v.kind === 'ownerChange' && typeof v.startedAt === 'number' && Number.isSafeInteger(v.startedAt)) {
+    return { kind: 'ownerChange', walletId: v.walletId, vaultId: v.vaultId, startedAt: v.startedAt };
+  }
+  return fail('INVALID_INPUT');
+}
+
+/** A page's stage request: a vault network, what it completes (vault ids, its own setup), a replacement claim. */
+function stageRequestOf(input: { network?: unknown; adding?: unknown; replacing?: unknown }): StageRequest {
+  const network = input.network === 'mainnet' || input.network === 'preprod' || input.network === 'preview' ? input.network : fail('INVALID_INPUT');
+  const adding = input.adding === undefined ? [] : Array.isArray(input.adding) && input.adding.length <= 4 && input.adding.every(a => typeof a === 'string' && (VAULT_ID_HEX.test(a) || SETUP_KEY.test(a)))
+    ? input.adding as string[]
+    : fail('INVALID_INPUT');
+  const replacing = replacementClaim(input.replacing);
+  return { network, adding, ...(replacing ? { replacing } : {}) };
+}
 /**
  * How long keyless joiners have to sign their binding, and owners to admit proposers, once the
  * bindings round started (GV-153). After it the final manifest is built with whoever is ready.
@@ -553,6 +588,26 @@ export function createInviteService(deps: InviteServiceDeps) {
     const run = chain.then(fn, fn);
     chain = run.catch(() => undefined);
     return run;
+  }
+
+  // The release stage's vault count (GV-37): counted only inside `serial`, where what takes a place
+  // is written in the same step, so two windows cannot both take the last one.
+  const stage = createStageReservations({
+    wallets: () => deps.wallets.all(),
+    ...(deps.vaults ? { vaults: deps.vaults } : {}),
+    ...(deps.keylessVaults ? { keyless: deps.keylessVaults } : {}),
+    setups: () => records.setups(),
+    received: () => records.receivedAll(),
+    now: nowMs,
+    random: () => randomHex(16),
+    ...(deps.stageLimit ? { limit: deps.stageLimit } : {}),
+  });
+
+  /** Refuses a new vault on `network` the stage has no place for; the vault it validly replaces, if any. */
+  async function admitNewVault(network: VaultNetwork, replacing?: ReplacementClaim): Promise<string | undefined> {
+    const { answer, replacing: valid } = await stage.admit({ network, ...(replacing ? { replacing } : {}) });
+    if ('reason' in answer) return fail(answer.reason);
+    return valid;
   }
 
   // A hardware device waiting on its owner (a Ledger signature: up to LEDGER_ATTEST_TIMEOUT_MS)
@@ -989,7 +1044,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     };
   }
 
-  async function startSetup(input: { walletId?: unknown; auth?: VaultKeyAuth; name?: unknown; owners?: unknown; threshold?: unknown }) {
+  async function startSetup(input: { walletId?: unknown; auth?: VaultKeyAuth; name?: unknown; owners?: unknown; threshold?: unknown; replacing?: unknown }) {
     const registered = await (async () => {
       const wallet = await walletOf(input.walletId);
       return chainKeys(wallet.id, walletNetwork(wallet) ?? fail('WRONG_NETWORK'));
@@ -1008,6 +1063,8 @@ export function createInviteService(deps: InviteServiceDeps) {
         }
       })();
       const ownStakeCredential = deps.wallets.stakeCredential(wallet) ?? fail('NOT_SUPPORTED');
+      // The stage's vault count, before any key or device is asked: the setup written below takes the place.
+      const replaces = await admitNewVault(network, replacementClaim(input.replacing));
       await requireDeviceKey();
       const material = await openKey(wallet.id, input.auth ?? {}, await indexChooser(wallet.id, registered));
       const index = material.index;
@@ -1034,6 +1091,7 @@ export function createInviteService(deps: InviteServiceDeps) {
         links: [],
         seenResponses: [],
         state: 'open',
+        ...(replaces ? { replacing: replaces } : {}),
       };
       await records.putSetup(setup);
       remember(setupId, material);
@@ -1948,6 +2006,8 @@ export function createInviteService(deps: InviteServiceDeps) {
       const label = labelOf(input.label === undefined || input.label === '' ? wallet.name : input.label);
       const replyKey = bytes(r.summary.replyKey);
       if (!isUsableX25519Key(replyKey)) return fail('REFUSED');
+      // The stage's vault count, before the key is opened: the join written below takes the place.
+      await admitNewVault(vaultNetworkOf(r.network));
       const material = await openKey(wallet.id, input.auth ?? {}, await indexChooser(wallet.id, registered));
       const index = material.index;
       try {
@@ -2205,6 +2265,34 @@ export function createInviteService(deps: InviteServiceDeps) {
 
   async function getReceived(input: { ref?: unknown }) {
     return receivedView(await loadReceived(input.ref));
+  }
+
+  /** The release stage's vault count for a page (GV-37): whether a new vault fits, taking no place. Read in the queue. */
+  async function stageCheck(input: { network?: unknown; adding?: unknown; replacing?: unknown }): Promise<StageAnswer> {
+    const request = stageRequestOf(input);
+    return lookup(() => stage.check(request), () => stage.check(request));
+  }
+
+  /**
+   * Takes a place for a vault a page is about to write (Create's save, a candidate's accept), in the
+   * queue: a token counted until `stageRelease` or `RESERVATION_TTL_MS`. Refused: no token.
+   */
+  async function stageReserve(input: { network?: unknown; adding?: unknown; replacing?: unknown }): Promise<{ answer: StageAnswer; token: string | null }> {
+    const request = stageRequestOf(input);
+    return serial(async () => {
+      const { answer, token } = await stage.reserve(request);
+      return { answer, token };
+    });
+  }
+
+  /**
+   * The page wrote (or gave up on) the vault it reserved a place for. Given back in the queue, after
+   * any count already running, but the page does not wait for it: a device holding the queue only
+   * keeps the place a little longer.
+   */
+  async function stageRelease(input: { token?: unknown }): Promise<{ released: true }> {
+    void serial(async () => stage.release(input.token)).catch(() => undefined);
+    return { released: true };
   }
 
   /** The indexes the create flow must not take (a paste-path vault of the same wallet, or of another record of its recovery phrase). */
@@ -3257,6 +3345,9 @@ export function createInviteService(deps: InviteServiceDeps) {
     markJoined,
     getReceived,
     holds,
+    stageCheck,
+    stageReserve,
+    stageRelease,
     forPush,
     inboxNeedsYou,
     linkDevice,

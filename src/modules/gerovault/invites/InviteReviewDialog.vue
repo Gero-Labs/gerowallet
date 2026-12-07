@@ -94,6 +94,10 @@
         <GNote v-else-if="deviceClosed && !answering.joined" icon="mdi-lock-outline" role="status" data-test="invite-device-closed">
           {{ $t('gerovault.create.unavailable.device') }}
         </GNote>
+        <!-- The limited release's vault count (GV-37): joining makes this device part of one more vault. -->
+        <GNote v-else-if="stageRefusal && !answering.joined" icon="mdi-lock-outline" role="status" data-test="invite-stage-full">
+          {{ $t(stageRefusal) }}
+        </GNote>
         <GNote v-else-if="answering.joined" tone="error" icon="mdi-alert-circle-outline" role="status" data-test="invite-already-joined">
           {{ $t(inviteProblemKey(answering.joined === 'device' ? 'DEVICE_ALREADY_JOINED' : 'ALREADY_JOINED')) }}
         </GNote>
@@ -170,6 +174,7 @@ import { ROLE, displayLabel, formatVaultKeyPath } from '@/shared/gerovault';
 import { allocateOwnIndex } from '@/modules/gerovault/create/createVault';
 import type { KeySource } from '@/modules/gerovault/create/eligibility';
 import type { VaultStore } from '@/modules/gerovault/contracts';
+import { stageVaultRoom, vaultCountRefusal, type StageRoom, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { InviteClientError, inviteErrorCode, type InviteAuth, type InviteClient, type ReceivedView } from './inviteClient';
 import { timeLeft, type RelativeTime } from './inviteTime';
 import { inviteProblemKey } from './messages';
@@ -196,6 +201,8 @@ const props = defineProps<{
   /** The credential of the accept from what was typed (`passKeyAuth` for a PassKey wallet). */
   auth: (password: string) => Promise<InviteAuth>;
   store: Pick<VaultStore, 'indexes'>;
+  /** The release stage's vault count on this device (`stageVaultCount.ts`); a test hands in its own. */
+  vaultRoom?: StageRoom;
 }>();
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void; (e: 'verify', view: ReceivedView): void }>();
@@ -228,7 +235,17 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 const backupOpen = ref(false);
 
-const canJoin = computed(() => !busy.value && !props.deviceClosed && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
+// Read as the dialog opens to say so before anything is typed; Join stays closed until it is read.
+// The decision is the worker's: it counts again as it joins, in the same step that takes the place,
+// so two windows cannot both take the last one (`STAGE_FULL` comes back from `accept` then). An
+// invitation that may succeed a vault (`successorOf`) frees no place: that is a hint, not proof.
+const stageRoom = ref<VaultCountCheck | null>(null);
+const stageAnswer = ref<string | null>(null);
+void (props.vaultRoom ?? stageVaultRoom)(props.invite.network, {}).then(room => { stageRoom.value = room; });
+const stageRefusal = computed(() => stageAnswer.value ?? (stageRoom.value ? vaultCountRefusal(stageRoom.value) : null));
+const STAGE_CODES: Readonly<Record<string, string>> = { STAGE_FULL: 'gerovault.release.countFull', COUNT_UNKNOWN: 'gerovault.release.countUnknown' };
+
+const canJoin = computed(() => !busy.value && !props.deviceClosed && stageRoom.value?.ok === true && !stageAnswer.value && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
 
 /** The header chip: time left while open, else the invitation's state. */
 const stateChip = computed(() => {
@@ -289,6 +306,12 @@ async function join(): Promise<void> {
   const typed = password.value;
   password.value = '';
   await run(async () => props.client.accept({ ref: props.invite.ref, walletId: wallet.walletId }, await props.auth(typed)));
+  // The worker's count refused: said where the stage is said, not as an error.
+  const stageKey = problem.value ? STAGE_CODES[problem.value] : undefined;
+  if (stageKey) {
+    stageAnswer.value = stageKey;
+    problem.value = null;
+  }
 }
 
 const decline = () => run(() => props.client.decline(props.invite.ref));
