@@ -6069,6 +6069,7 @@ export default {
   'settings.ownership.error.nativeUnavailable': 'Gero Prover ist nicht verfügbar. Prüfe Installation, Kopplung und Browserberechtigung oder wähle Browser.',
   'settings.ownership.error.nativeFailed': 'Die Prüfung mit Gero Prover ist fehlgeschlagen. Versuche es erneut oder starte eine neue Prüfung im Browser.',
   'settings.ownership.error.nativeChanged': 'Die Kopplung mit Gero Prover hat sich nach deiner Bestätigung geändert, daher wurde dein Schlüssel nicht gesendet. Prüfe die Kopplung und bestätige erneut.',
+  'settings.ownership.error.nativeUncertain': 'Die Kopplung mit Gero Prover hat sich geändert, nachdem dein Schlüssel gesendet wurde, und das Hilfsprogramm antwortet nicht mehr. Gero kann nicht feststellen, ob es deinen Schlüssel erhalten hat. Prüfe die Kopplung, bevor du es erneut versuchst.',
   'settings.ownership.privacy': 'Deine Schlüssel und der Nachweis bleiben in diesem Browser.',
   'settings.ownership.run': 'Nachweis erstellen',
   'settings.ownership.passKey': 'Bestätige diese Prüfung mit deinem PassKey.',

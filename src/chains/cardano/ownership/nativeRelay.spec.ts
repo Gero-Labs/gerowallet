@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getPrivate } from '@/utils/privateStore';
 import { openNativeFrame } from './nativeFrame';
 import { nativeRelay } from './nativeRelay';
 import type { NativeEnvelope } from './protocol';
 
 vi.mock('./nativeFrame', () => ({ openNativeFrame: vi.fn() }));
+vi.mock('@/utils/privateStore', () => ({ getPrivate: vi.fn() }));
+
+const PAIRING = '5a'.repeat(16);
+const pairingKey = () => crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']);
 
 const hello = { type: 'hello', v: 1, method: 'cpu', nonce: '04' + 'ab'.repeat(64) } as const;
 // Exercise both inclusive host envelope limits. Only the worker authenticates their contents.
@@ -11,6 +16,8 @@ const ready = { type: 'ready', nonce: '04' + 'cd'.repeat(64), data: '12'.repeat(
 const prove = { type: 'prove', data: '34'.repeat(12 + 186 + 16) } as const;
 const result = { type: 'result', data: '56'.repeat(2048) };
 const failure = { type: 'native-response' };
+// The answer to a prove request whose sealed key never reached the helper.
+const unsent = { type: 'native-response', unsent: true };
 
 function event() {
   const listeners = new Set<(value: unknown) => void>();
@@ -29,7 +36,8 @@ function fixture(method: 'cpu' | 'cuda' = 'cpu') {
   const host = { onMessage: event(), onDisconnect: event(), postMessage: vi.fn() };
   const frame = { port: host as unknown as chrome.runtime.Port, close: vi.fn() };
   vi.mocked(openNativeFrame).mockResolvedValue(frame);
-  const relay = nativeRelay(dashboard as unknown as chrome.runtime.Port, method);
+  vi.mocked(getPrivate).mockImplementation(async () => ({ id: PAIRING, key: await pairingKey() }));
+  const relay = nativeRelay(dashboard as unknown as chrome.runtime.Port, method, PAIRING);
   const expectClosed = () => {
     expect(vi.mocked(openNativeFrame).mock.calls[0][0].aborted).toBe(true);
     expect(frame.close).toHaveBeenCalledOnce();
@@ -92,11 +100,13 @@ describe('one-shot ownership native relay', () => {
     const { relay, dashboard, host, contains, expectClosed } = fixture();
     await relay.forward(hello);
     host.onMessage.emit(ready);
+    // The worker waits for this answer: it must come now, not at its timeout.
     await relay.forward(packet as NativeEnvelope);
+    expect(dashboard.postMessage.mock.calls).toEqual([[{ type: 'native-response', packet: ready }], [unsent]]);
     await relay.forward(prove);
+    expect(dashboard.postMessage).toHaveBeenCalledTimes(2);
     expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
     expect(contains).not.toHaveBeenCalled();
-    expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
     expectClosed();
   });
 
@@ -124,6 +134,7 @@ describe('one-shot ownership native relay', () => {
       host.onMessage.emit(ready);
       await relay.forward(prove);
       host.onMessage.emit(packet);
+      // The helper received the sealed request: never claim it was not sent.
       expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
       expectClosed();
     },
@@ -178,7 +189,7 @@ describe('one-shot ownership native relay', () => {
     await relay.forward(prove);
     await relay.forward(prove);
     expect(dashboard.postMessage).toHaveBeenCalledTimes(2);
-    expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
+    expect(dashboard.postMessage).toHaveBeenLastCalledWith(unsent);
     expect(contains).not.toHaveBeenCalled();
     expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
     expect(openNativeFrame).toHaveBeenCalledOnce();
@@ -204,10 +215,82 @@ describe('one-shot ownership native relay', () => {
       await pending;
       expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
       if (action === 'cancel') expect(dashboard.postMessage).toHaveBeenCalledOnce();
-      else expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
+      else expect(dashboard.postMessage).toHaveBeenLastCalledWith(unsent);
       expectClosed();
     },
   );
+
+  // The worker checked the pairing one hop earlier. The dashboard must check it
+  // again after its own last await, or a forget during the permission check
+  // still lets the sealed key reach the helper paired before.
+  it.each(['forgotten', 'replaced'] as const)('withholds ciphertext when the pairing is %s during the permission check', async change => {
+    const { relay, dashboard, host, contains, expectClosed } = fixture();
+    await relay.forward(hello);
+    host.onMessage.emit(ready);
+    const permission = Promise.withResolvers<boolean>();
+    contains.mockReturnValueOnce(permission.promise);
+    const pending = relay.forward(prove);
+    const key = await pairingKey();
+    vi.mocked(getPrivate).mockImplementation(async () => (change === 'forgotten' ? undefined : { id: 'cd'.repeat(16), key }));
+    permission.resolve(true);
+    await pending;
+    expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
+    expect(dashboard.postMessage).toHaveBeenLastCalledWith(unsent);
+    expectClosed();
+  });
+
+  it('checks the pairing after the permission check, as the last step before the send', async () => {
+    const { relay, host, contains } = fixture();
+    await relay.forward(hello);
+    host.onMessage.emit(ready);
+    vi.mocked(getPrivate).mockClear();
+    const permission = Promise.withResolvers<boolean>();
+    contains.mockReturnValueOnce(permission.promise);
+    const pending = relay.forward(prove);
+    await Promise.resolve();
+    expect(getPrivate).not.toHaveBeenCalled();
+    permission.resolve(true);
+    await pending;
+    expect(getPrivate).toHaveBeenCalledOnce();
+    expect(host.postMessage.mock.calls).toEqual([[hello], [prove]]);
+  });
+
+  it('refuses to relay for a missing or malformed consented pairing', async () => {
+    vi.stubGlobal('chrome', { runtime: {}, permissions: { contains: vi.fn(async () => true) } });
+    const dashboard = { postMessage: vi.fn() };
+    const relay = nativeRelay(dashboard as unknown as chrome.runtime.Port, 'cpu', 'XY');
+    await relay.forward(hello);
+    expect(openNativeFrame).not.toHaveBeenCalled();
+    expect(dashboard.postMessage).toHaveBeenCalledExactlyOnceWith(failure);
+  });
+
+  // A failure while the worker waits for nothing must still reach it when it
+  // sends the sealed request, or the prover stays reserved until its timeout.
+  it.each(['duplicate ready', 'late result', 'malformed packet'] as const)(
+    'answers the next prove request at once after a %s between exchanges', async action => {
+      const { relay, dashboard, host, contains, expectClosed } = fixture();
+      await relay.forward(hello);
+      host.onMessage.emit(ready);
+      host.onMessage.emit(action === 'duplicate ready' ? ready : action === 'late result' ? result : { type: 'ready' });
+      expectClosed();
+      dashboard.postMessage.mockClear();
+      await relay.forward(prove);
+      expect(dashboard.postMessage).toHaveBeenCalledExactlyOnceWith(unsent);
+      expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
+      expect(contains).not.toHaveBeenCalled();
+    },
+  );
+
+  it('reports a disconnect after the sealed request was posted without the unsent marker', async () => {
+    const { relay, dashboard, host, expectClosed } = fixture();
+    await relay.forward(hello);
+    host.onMessage.emit(ready);
+    await relay.forward(prove);
+    expect(host.postMessage.mock.calls).toEqual([[hello], [prove]]);
+    host.onDisconnect.emit();
+    expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
+    expectClosed();
+  });
 
   it.each(['frame', 'host', 'dashboard'] as const)('cleans up when the %s fails without forwarding errors', async side => {
     const { relay, dashboard, host, expectClosed } = fixture();

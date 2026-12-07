@@ -201,7 +201,7 @@ async function proveForAccount(
       if (reason === 'busy' || reason === 'timeout' || reason === 'unavailable') throw new Refusal(reason);
       if (request.method === 'cpu' || request.method === 'cuda') {
         const code = error instanceof Error ? error.message : '';
-        throw new Refusal(code === 'nativeUnavailable' || code === 'nativeChanged' ? code : 'nativeFailed');
+        throw new Refusal(code === 'nativeUnavailable' || code === 'nativeChanged' || code === 'nativeUncertain' ? code : 'nativeFailed');
       }
       throw new Refusal('failed');
     } finally {

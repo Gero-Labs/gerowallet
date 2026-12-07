@@ -10,7 +10,7 @@ export type OwnershipRequest = { type: 'prove'; walletId: number; code?: string;
   | { passKeyPrf: number[]; password?: string }
 );
 export type OwnershipError = 'disabled' | 'locked' | 'unsupported' | 'changed' | 'unauthorized'
-  | 'throttled' | 'busy' | 'timeout' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'nativeUnavailable' | 'nativeFailed' | 'nativeChanged';
+  | 'throttled' | 'busy' | 'timeout' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'nativeUnavailable' | 'nativeFailed' | 'nativeChanged' | 'nativeUncertain';
 export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified' | 'native' | 'verify';
 export type OwnershipProgress = { type: 'progress'; stage: OwnershipStage; fraction: number };
 // Only public ephemeral keys and authenticated ciphertext can cross the

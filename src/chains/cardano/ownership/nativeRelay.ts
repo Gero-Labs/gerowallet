@@ -1,4 +1,5 @@
 import { openNativeFrame } from './nativeFrame';
+import { confirmPairing, isPairingId } from './nativePairing';
 import type { NativeEnvelope } from './protocol';
 
 const isPoint = (value: unknown): value is string => typeof value === 'string' && /^04[0-9a-f]{128}$/.test(value);
@@ -6,12 +7,20 @@ const isPoint = (value: unknown): value is string => typeof value === 'string' &
 // This object belongs to exactly one user-authorized proof and dashboard
 // port. It can carry a public hello and one sealed request to the fixed host.
 // No window messages, new extension listeners or decrypted data are involved.
-export function nativeRelay(dashboard: chrome.runtime.Port, method: 'cpu' | 'cuda') {
+// `pairing` is the pairing the user consented to for this proof: the sealed
+// request is posted only while it is still the stored one.
+export function nativeRelay(dashboard: chrome.runtime.Port, method: 'cpu' | 'cuda', pairing: string) {
   const controller = new AbortController();
   const { signal } = controller;
   let phase: 'hello' | 'opening' | 'ready' | 'prove' | 'checking' | 'result' = 'hello';
   let host: Awaited<ReturnType<typeof openNativeFrame>> | undefined;
-  let disconnectedBeforeProve = false;
+  // Set when the helper fails while the worker has no listener (between the
+  // handshake and its sealed request). The next prove request is answered at
+  // once, so the worker never waits out its timeout with the prover reserved.
+  let failedBeforeProve = false;
+  // Set right before the sealed request is posted to the helper. Until then a
+  // failure answers the worker with `unsent`: the key never left the browser.
+  let posted = false;
 
   function close() {
     if (signal.aborted) return;
@@ -22,20 +31,23 @@ export function nativeRelay(dashboard: chrome.runtime.Port, method: 'cpu' | 'cud
     host = undefined;
   }
 
-  function fail() {
+  function answer() {
+    const unsent = phase === 'prove' || phase === 'checking' ? !posted : false;
+    try { dashboard.postMessage(unsent ? { type: 'native-response', unsent } : { type: 'native-response' }); } catch { /* Dashboard closed. */ }
+  }
+
+  // `waiting` is false only for a helper event between the handshake and the
+  // worker's sealed request: the worker has no listener then, so the answer
+  // waits for that request. A request from the worker is always answered now.
+  function fail(waiting = phase !== 'prove') {
     if (signal.aborted) return;
+    if (!waiting) failedBeforeProve = true;
     close();
-    try { dashboard.postMessage({ type: 'native-response' }); } catch { /* Dashboard closed. */ }
+    if (waiting) answer();
   }
 
   function disconnected() {
     void chrome.runtime.lastError;
-    // Between exchanges the worker has no listener. Leave the next prove
-    // request to report this failure instead of losing it during key setup.
-    if (phase === 'prove') {
-      disconnectedBeforeProve = true;
-      return close();
-    }
     fail();
   }
 
@@ -57,14 +69,14 @@ export function nativeRelay(dashboard: chrome.runtime.Port, method: 'cpu' | 'cud
 
   async function forward(packet: NativeEnvelope) {
     if (signal.aborted) {
-      if (disconnectedBeforeProve && packet?.type === 'prove') {
-        disconnectedBeforeProve = false;
-        try { dashboard.postMessage({ type: 'native-response' }); } catch { /* Dashboard closed. */ }
+      if (failedBeforeProve) {
+        failedBeforeProve = false;
+        answer();
       }
       return;
     }
     try {
-      if (phase === 'hello' && (method === 'cpu' || method === 'cuda')
+      if (phase === 'hello' && (method === 'cpu' || method === 'cuda') && isPairingId(pairing)
         && packet?.type === 'hello' && packet.v === 1 && packet.method === method && isPoint(packet.nonce)) {
         const { nonce } = packet;
         phase = 'opening';
@@ -80,12 +92,17 @@ export function nativeRelay(dashboard: chrome.runtime.Port, method: 'cpu' | 'cud
         // 12-byte IV + 186-byte encrypted body + 16-byte authentication tag.
         const { data } = packet;
         phase = 'checking';
-        if (!await chrome.permissions.contains({ permissions: ['nativeMessaging'] })) return fail();
+        if (!await chrome.permissions.contains({ permissions: ['nativeMessaging'] })) return fail(true);
         if (signal.aborted) return;
+        // Last await before the send: a forget or re-pair in another tab during
+        // the permission check must not let the sealed key reach the old helper.
+        await confirmPairing(pairing);
+        if (signal.aborted || !host) return;
         phase = 'result';
+        posted = true;
         host.port.postMessage({ type: 'prove', data });
-      } else fail();
-    } catch { fail(); }
+      } else fail(true);
+    } catch { fail(true); }
   }
 
   return { forward, close };
