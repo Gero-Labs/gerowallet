@@ -214,6 +214,11 @@ describe('the command line', () => {
     const publicInCheckout = join(otherCheckout, 'k.pub.pem');
     writeFileSync(publicInCheckout, signing.publicPem);
     expect((await run(['fingerprint', publicInCheckout], { passphrases: [] })).lines[0]).toContain(signing.fingerprint);
+    // A public block beside a private one does not make the file a public key file.
+    const bothInCheckout = join(otherCheckout, 'both.pem');
+    writeFileSync(bothInCheckout, `${signing.publicPem}${signing.privatePem}`);
+    await expect(run(['fingerprint', bothInCheckout])).rejects.toThrow(/outside any git repository/);
+    await expect(run(['public-key', bothInCheckout])).rejects.toThrow(/outside any git repository/);
   });
 
   it('sign checks the SHA-256 and the provenance of the exact bytes, then writes a CRX that check and compare-release accept', async () => {

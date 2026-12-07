@@ -250,7 +250,8 @@ export function generateSigningKey({ bits = DEFAULT_KEY_BITS, passphrase }) {
 }
 
 export const isEncryptedPem = text => /-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type:\s*4,ENCRYPTED/.test(String(text));
-const isPublicPem = text => /-----BEGIN (?:RSA )?PUBLIC KEY-----/.test(String(text));
+/** A public key file only: a file that also holds a private key block is treated as a private key file. */
+const isPublicPem = text => /-----BEGIN (?:RSA )?PUBLIC KEY-----/.test(String(text)) && !/PRIVATE KEY-----/.test(String(text));
 
 /** The private key of a PEM file's text (PKCS#8 or PKCS#1, encrypted or not); RSA, 2048 bits or more. */
 export function loadSigningKey(text, passphrase) {
