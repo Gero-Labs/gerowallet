@@ -26,6 +26,10 @@ export interface FeatureFlags {
   // is hidden (shown as a "Soon" teaser) until flipped ON via gero-sync — this
   // replaces the hardcoded BITCOIN_REMOVED_2_7 comment-out in networks.ts.
   isBitcoinEnabled: boolean;
+  // Bitcoin Mainnet in onboarding. Default OFF: Mainnet ships `comingSoon` in networks.ts and
+  // only Testnet can be picked. ON lifts that without a release; Bitcoin still needs
+  // isBitcoinEnabled. UI-only: read by the welcome screen's NetworkSelector and nothing else.
+  isBitcoinMainnetEnabled: boolean;
   // Master gate for the Solana chain (src/chains/solana, Nexus /api/sol, Gero Sync SOLANA).
   // Default OFF: nothing Solana is reachable until it is flipped ON via gero-sync.
   isSolanaEnabled: boolean;
@@ -201,6 +205,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isPhysicalCardOrderingEnabled: false,
     isGoMiningEnabled: false,
     isBitcoinEnabled: false,
+    isBitcoinMainnetEnabled: false,
     isSolanaEnabled: false,
     isTrezorWebUsbEnabled: false,
     isPoolOperatorEnabled: false,
@@ -300,6 +305,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isPhysicalCardOrderingEnabled = featureFlagService.getFlag('isPhysicalCardOrderingEnabled', false);
     featureFlagsState.flags.isGoMiningEnabled = featureFlagService.getFlag('isGoMiningEnabled', false);
     featureFlagsState.flags.isBitcoinEnabled = featureFlagService.getFlag('isBitcoinEnabled', false);
+    featureFlagsState.flags.isBitcoinMainnetEnabled = featureFlagService.getFlag('isBitcoinMainnetEnabled', false);
     featureFlagsState.flags.isSolanaEnabled = featureFlagService.getFlag('isSolanaEnabled', false);
     featureFlagsState.flags.isTrezorWebUsbEnabled = featureFlagService.getFlag('isTrezorWebUsbEnabled', false);
     featureFlagsState.flags.isPoolOperatorEnabled = featureFlagService.getFlag('isPoolOperatorEnabled', false);
@@ -392,6 +398,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isBitcoinEnabled', (newValue) => {
       featureFlagsState.flags['isBitcoinEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isBitcoinMainnetEnabled', (newValue) => {
+      featureFlagsState.flags['isBitcoinMainnetEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isSolanaEnabled', (newValue) => {
       featureFlagsState.flags['isSolanaEnabled'] = newValue === true;
@@ -565,6 +574,15 @@ export const featureFlagsStore = {
    */
   isBitcoinEnabled(): boolean {
     return featureFlagsState.flags.isBitcoinEnabled;
+  },
+
+  /**
+   * Whether Bitcoin Mainnet can be picked in onboarding. Driven by the gero-sync
+   * `isBitcoinMainnetEnabled` flag (default off); without it Mainnet stays the
+   * `comingSoon` entry networks.ts ships. Bitcoin as a whole still needs `isBitcoinEnabled`.
+   */
+  isBitcoinMainnetEnabled(): boolean {
+    return featureFlagsState.flags.isBitcoinMainnetEnabled;
   },
 
   /**
@@ -899,6 +917,7 @@ export const featureFlagsStore = {
       isPhysicalCardOrderingEnabled: false,
       isGoMiningEnabled: false,
       isBitcoinEnabled: false,
+      isBitcoinMainnetEnabled: false,
       isSolanaEnabled: false,
       isPoolOperatorEnabled: false,
       isGovernanceEnabled: false,
