@@ -5446,6 +5446,7 @@ export default {
   'settings.ownership.guide.system': 'How the proof works on GitHub',
   'settings.ownership.guide.manifest': 'Public files and checksums on GitHub',
   'settings.ownership.guide.website': 'GeroWallet trust and transparency guide',
+  'settings.ownership.guide.prover': 'Gero Prover setup and release status',
   'settings.ownership.download': 'First run downloads 1.2 GB of public files. No app to install.',
   'settings.ownership.method.title': 'Where should the proof run?',
   'settings.ownership.method.what': 'What am I downloading?',

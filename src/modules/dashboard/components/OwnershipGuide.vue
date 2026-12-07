@@ -72,6 +72,8 @@ const upstream = 'https://github.com/Anastasia-Labs/proof-tool/blob/b73a225fa0e1
 const sources = [
   ...(import.meta.env['VITE_OWNERSHIP_GUIDE_PUBLISHED'] === 'true'
     ? [{ key: 'website', url: 'https://gerowallet.io/security/wallet-ownership-proof/' }] : []),
+  ...(NATIVE_OWNERSHIP_ENABLED
+    ? [{ key: 'prover', url: 'https://github.com/Gero-Labs/gero-prover-releases' }] : []),
   { key: 'system', url: upstream + 'docs/ownership-proof-system.md' },
   { key: 'manifest', url: upstream + 'apps/ownership-proof-web/public/proof-releases/proof-assets-ownership-v3-mainnet-8471106-6eff/assets/chunk-manifest.json' },
 ];

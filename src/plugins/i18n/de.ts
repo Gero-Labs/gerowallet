@@ -6003,6 +6003,7 @@ export default {
   'settings.ownership.guide.system': 'Funktionsweise auf GitHub',
   'settings.ownership.guide.manifest': 'Öffentliche Dateien und Prüfsummen auf GitHub',
   'settings.ownership.guide.website': 'GeroWallet-Leitfaden zu Vertrauen und Transparenz',
+  'settings.ownership.guide.prover': 'Einrichtung und Verfügbarkeit von Gero Prover',
   'settings.ownership.download': 'Beim ersten Mal werden 1,2 GB öffentliche Dateien geladen. Du musst keine App installieren.',
   'settings.ownership.method.title': 'Wo soll der Nachweis erstellt werden?',
   'settings.ownership.method.what': 'Was lade ich herunter?',

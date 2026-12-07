@@ -178,6 +178,8 @@ describe('optional Cardano ownership proof', () => {
     await view.get('.download-guide').trigger('click');
     expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.native');
     expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.pairing');
+    expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.prover');
+    expect(view.find('a[href*="gero-prover-releases"]').exists()).toBe(false);
     await view.get('.proof-guide-close').trigger('click');
     await prepare();
     expect(view.get('.proof-change').text()).toBe('settings.ownership.files.back');
@@ -330,6 +332,12 @@ describe('optional Cardano ownership proof', () => {
     await view.get('.setup-guide').trigger('click');
     expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.native');
     expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.availability');
+    const release = view.get('.guide-body .resources a[href="https://github.com/Gero-Labs/gero-prover-releases"]');
+    expect(release.text()).toContain('settings.ownership.guide.prover');
+    expect(release.attributes()).toMatchObject({
+      target: '_blank', rel: 'noopener noreferrer', referrerpolicy: 'no-referrer',
+    });
+    expect(release.attributes('download')).toBeUndefined();
     expect(env.permission).not.toHaveBeenCalled();
     expect(env.pair).not.toHaveBeenCalled();
     expect(env.prepare).not.toHaveBeenCalled();
