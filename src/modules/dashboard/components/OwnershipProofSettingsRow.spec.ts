@@ -589,6 +589,7 @@ describe('optional Cardano ownership proof', () => {
     await flushPromises();
     expect(view.text()).toContain('settings.ownership.method.cuda');
     expect(view.text()).toContain('settings.ownership.success');
+    expect(view.text()).toContain('settings.ownership.afterCheck');
   });
 
   it('requires a new submission to use the browser after the paired CPU check fails', async () => {
@@ -882,8 +883,22 @@ describe('optional Cardano ownership proof', () => {
     port.receive({ type: 'result', ok: true, credential: 'fe'.repeat(28) });
     await flushPromises();
     expect(view.text()).toContain('settings.ownership.success');
+    expect(view.get('[role=status]').text()).toContain('settings.ownership.match');
+    expect(view.get('[role=status]').text()).toContain('settings.ownership.afterCheck');
+    expect(view.get('.proof-result').attributes('open')).toBeUndefined();
     expect(view.get('code').text()).toBe('fe'.repeat(28));
     expect(port.disconnect).toHaveBeenCalledOnce();
+    const done = view.get('.proof-actions button');
+    expect(done.text()).toContain('common.done');
+    await done.trigger('click');
+    await flushPromises();
+    expect(view.find('.proof-success').exists()).toBe(false);
+    expect(view.text()).not.toContain('fe'.repeat(28));
+    await intro();
+    expect(view.find('.proof-intro').exists()).toBe(true);
+    expect(view.find('.proof-result').exists()).toBe(false);
+    expect(env.save).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledOnce();
   });
 
   it.each(['cancel', 'disable', 'unmount'])('stops on %s and ignores late completion', async (reason) => {

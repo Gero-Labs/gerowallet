@@ -58,7 +58,8 @@
             <v-icon size="20" color="var(--g-accent)" aria-hidden="true">mdi-check-circle-outline</v-icon>
             {{ t('settings.ownership.success') }}
           </h3>
-          <p class="t-body mb-4">{{ t('settings.ownership.match') }}</p>
+          <p class="t-body mb-2">{{ t('settings.ownership.match') }}</p>
+          <p class="t-body-sm mb-3">{{ t('settings.ownership.afterCheck') }}</p>
           <details class="proof-result">
             <summary class="t-body-sm">{{ t('settings.ownership.credential') }}</summary>
             <code class="proof-hash">{{ credential }}</code>

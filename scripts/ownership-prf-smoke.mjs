@@ -422,6 +422,11 @@ try {
       assert.equal(await dialog.locator('.proof-error').count(), 0, 'The extension reported a proof error');
       assert.equal(await dialog.locator('.proof-hash').textContent(), expected, 'First payment key does not match');
       await dialog.getByText('Proof verified', { exact: true }).waitFor();
+      const verified = dialog.locator('[role=status]').filter({ has: page.locator('.proof-success') });
+      const message = await verified.innerText();
+      assert.match(message, /first receiving address/i);
+      assert.match(message, /nothing to save or submit/i);
+      assert.equal(await verified.locator('a, form, details[open]').count(), 0);
       assert.equal(assertions, initialAssertions + index + 1);
       if (native) {
         assert.equal(proofRequests, 0);

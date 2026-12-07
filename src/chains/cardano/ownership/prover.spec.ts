@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localChallenge } from './challenge';
 import { proveOwnership, type OwnershipProofInput } from './prover';
 import { OWNERSHIP_ASSET_BASE, OWNERSHIP_CACHE, OWNERSHIP_FILES } from './assetInventory';
 
@@ -52,6 +53,18 @@ function success(message: Packet) {
   if (message.type === 'preflight') return { type: 'preflight-result', result: preflight };
   return { type: 'prove-result', result: { verified_locally: true, artifact, trace: { ignored: true } } };
 }
+
+it('binds each check to a fresh challenge outside the Reclaim payout encoding', () => {
+  const first = localChallenge();
+  const second = localChallenge();
+  const prefix = 'ff' + Buffer.from('GeroWallet/local-check/v1').toString('hex');
+  for (const challenge of [first, second]) {
+    expect(challenge).toHaveLength(116);
+    expect(challenge.startsWith(prefix)).toBe(true);
+    expect(challenge.slice(prefix.length)).toMatch(/^[0-9a-f]{64}$/);
+  }
+  expect(first).not.toBe(second);
+});
 
 describe('ownership proof worker bridge', () => {
   beforeEach(() => {
@@ -167,9 +180,13 @@ describe('ownership proof worker bridge', () => {
   });
 
   it('rejects real payout destinations and out-of-range path indices', async () => {
-    const job = input();
-    await expect(proveOwnership({ ...job, destinationHex: '01'.repeat(58) })).rejects.toThrow();
-    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
+    // Reclaim payment credentials use tag 01 (key) or 02 (script).
+    for (const paymentTag of ['01', '02']) {
+      const job = input();
+      const payout = paymentTag + 'ab'.repeat(28) + '01' + 'cd'.repeat(28);
+      await expect(proveOwnership({ ...job, destinationHex: payout })).rejects.toThrow();
+      expect(job.masterXPrv.every(b => b === 0)).toBe(true);
+    }
     await expect(proveOwnership({ ...input(), path: { account: 0x80000000, role: 0, index: 0 } })).rejects.toThrow();
     expect(messages).toEqual([]);
   });
