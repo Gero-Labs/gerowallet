@@ -61,6 +61,7 @@ import { TrezorVaultError, isTrezorVaultErrorCode, type TrezorVaultErrorCode } f
 import type { RenewalTerms } from '@/modules/gerovault/backup/backupCountdown';
 import type { SuccessorCosigner, SuccessorTerms } from '@/modules/gerovault/changeOwners/changeOwnersModel';
 import { VaultKeyGroupError, resolveSameKeyWalletIds, vaultsOfRecords } from './vaultKeyGroup';
+import type { ReplacementClaim } from '@/modules/gerovault/release/stageVaultCount';
 
 export const CREATE_STEPS = ['template', 'cosigners', 'backup', 'verify'] as const;
 export type CreateStep = (typeof CREATE_STEPS)[number];
@@ -101,12 +102,20 @@ export interface CreateVaultDeps {
    */
   readonly invites?: CreateInviteDeps;
   /**
-   * The release stage's vault count (`release/stageVaultCount.ts`), asked with what this vault
-   * completes (its own setup's reservation, its vault id). Read when the keys are unlocked (the
-   * setup, or the paste-path vault, takes its place there) and again at save. Null when it fits.
-   * Absent: not counted (an uncapped network, a test).
+   * The release stage's vault count (`release/stageVaultCount.ts`; counted in the worker). Absent:
+   * not counted (a test of something else).
    */
-  readonly stageRoom?: (adding: readonly string[]) => Promise<StageProblem | null>;
+  readonly stage?: CreateStageDeps;
+}
+
+/** The release stage's vault count as the create flow uses it (GV-37). */
+export interface CreateStageDeps {
+  /** Whether the new vault fits, taking no place: asked at unlock, before anything else. Null when it fits. */
+  check(adding: readonly string[]): Promise<StageProblem | null>;
+  /** Takes a place for the save (its vault id and its own setup completed), given back by `release`. */
+  reserve(adding: readonly string[]): Promise<{ readonly problem: StageProblem | null; release(): Promise<void> }>;
+  /** The vault this one validly replaces, as the page found it; the worker checks it again. */
+  replacing(): ReplacementClaim | undefined;
 }
 
 /** Why the release stage's vault count refused a new vault. */
@@ -203,6 +212,8 @@ function unlockProblemOf(code: InviteClientCode): UnlockProblem {
     case 'CHAIN_UNSUPPORTED':
     case 'EXPIRED':
     case 'DEVICE_NOT_OPEN':
+    case 'STAGE_FULL':
+    case 'COUNT_UNKNOWN':
       return code;
     case 'NETWORK':
     case 'RATE_LIMITED':
@@ -328,7 +339,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
       const auth = await inv.auth(password);
       answer = setup.value
         ? await inv.client.unlockSetup(setup.value.setupId, auth)
-        : await inv.client.startSetup({ walletId: deps.walletId, name: template.name.trim() || inv.untitledName, owners: template.owners, threshold: template.threshold }, auth);
+        : await inv.client.startSetup({ walletId: deps.walletId, name: template.name.trim() || inv.untitledName, owners: template.owners, threshold: template.threshold, ...stageReplacing() }, auth);
     } catch (error) {
       const code = error instanceof InviteClientError ? error.code : 'SERVER';
       unlockProblem.value = unlockProblemOf(code);
@@ -531,14 +542,21 @@ export function useCreateVault(deps: CreateVaultDeps) {
   const unlocking = ref(false);
   const unlockProblem = ref<UnlockProblem | null>(null);
 
+  /** The replacement claim for a new setup, when the page found one (the worker checks it again). */
+  function stageReplacing(): { replacing?: ReplacementClaim } {
+    const replacing = deps.stage?.replacing();
+    return replacing ? { replacing } : {};
+  }
+
   async function unlock(password: string): Promise<void> {
     if (unlocking.value) return;
     if (own.value && !(invitesActive.value && setup.value && !setup.value.signerReady)) return;
     unlocking.value = true;
     unlockProblem.value = null;
     try {
-      // The stage's vault count first: nothing is reserved, asked for or read once it is full.
-      const counted = await deps.stageRoom?.(setup.value ? [`setup:${setup.value.setupId}`] : []);
+      // The stage's vault count first: nothing is asked for or read once it is full. A new setup is
+      // counted again by the worker as it starts, and the save takes its place in the worker too.
+      const counted = await deps.stage?.check(setup.value ? [`setup:${setup.value.setupId}`] : []);
       if (counted) {
         unlockProblem.value = counted;
         return;
@@ -974,13 +992,19 @@ export function useCreateVault(deps: CreateVaultDeps) {
         }
         if (invitationTakesIndex(input.ownIndex, holds, setup.value?.setupId)) throw new IndexHeldError();
       }
-      // Counted again before the vault is stored: its own setup or the vault itself is no new place.
-      const counted = await deps.stageRoom?.([input.vaultId, ...(setup.value ? [`setup:${setup.value.setupId}`] : [])]);
-      if (counted) {
-        saveProblem.value = counted;
+      // The stage's vault count takes a place in the worker for this save (its own setup and the vault
+      // itself are no new place, and a replacement is checked against the stored record again), and
+      // gives it back once the vault is stored or the save failed.
+      const held = await deps.stage?.reserve([input.vaultId, ...(setup.value ? [`setup:${setup.value.setupId}`] : [])]);
+      if (held?.problem) {
+        saveProblem.value = held.problem;
         return null;
       }
-      saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value, others);
+      try {
+        saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value, others);
+      } finally {
+        await held?.release();
+      }
       // The vault holds the index now: the setup closes on gero-sync (its open invitations end).
       if (setup.value && deps.invites) {
         const done = await deps.invites.client.completeSetup(setup.value.setupId, saved.value.vaultId).catch(() => null);

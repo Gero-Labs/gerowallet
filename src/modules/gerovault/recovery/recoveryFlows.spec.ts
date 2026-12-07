@@ -221,6 +221,7 @@ describe('recovery import', () => {
     plutusState?: RecoveryImportDeps['plutusState'];
     networkOpen?: RecoveryImportDeps['networkOpen'];
     vaultRoom?: RecoveryImportDeps['vaultRoom'];
+    stageReservation?: RecoveryImportDeps['stageReservation'];
     noReader?: boolean;
   } = {}) {
     const id = walletId();
@@ -232,6 +233,7 @@ describe('recovery import', () => {
       ...(options.plutusState ? { plutusState: options.plutusState } : {}),
       ...(options.networkOpen ? { networkOpen: options.networkOpen } : {}),
       ...(options.vaultRoom ? { vaultRoom: options.vaultRoom } : {}),
+      ...(options.stageReservation ? { stageReservation: options.stageReservation } : {}),
     });
     return { flow, id };
   }
@@ -431,22 +433,34 @@ describe('recovery import', () => {
       expect(vaultRoom).toHaveBeenCalledWith('preprod', { adding: [f.id] });
     });
 
-    it('counts again when the vault is accepted: two never-used packages taken to review take one place (review finding 1)', async () => {
-      const vaultRoom = vi.fn<() => Promise<VaultCountCheck>>(async () => room).mockResolvedValueOnce(room).mockResolvedValue({ ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 });
-      const flow = await importWith({ networkOpen: () => true, vaultRoom, reader: mockReader({ utxos: [], history: [] }) });
+    it('takes the place in the worker as the vault is accepted: two never-used packages taken to review take one place (review finding 1)', async () => {
+      const vaultRoom = vi.fn<() => Promise<VaultCountCheck>>(async () => room);
+      const full: VaultCountCheck = { ok: false, reason: 'STAGE_FULL', stage: 0, max: 5, held: 5 };
+      const stageReservation = { reserve: vi.fn(async () => ({ check: full, token: null })), release: vi.fn(async () => undefined) };
+      const flow = await importWith({ networkOpen: () => true, vaultRoom, stageReservation, reader: mockReader({ utxos: [], history: [] }) });
       expect(flow.step.value).toBe('review');
       flow.agreed.value = true;
       expect(await flow.acceptCandidate()).toBeUndefined();
       expect(flow.error.value).toBe('STAGE_FULL');
-      expect(vaultRoom).toHaveBeenLastCalledWith('preprod', { adding: [f.id] });
+      expect(stageReservation.reserve).toHaveBeenCalledWith('preprod', { adding: [f.id] });
+    });
+
+    it('gives the place back once the vault is accepted', async () => {
+      const stageReservation = { reserve: vi.fn(async () => ({ check: room, token: 't1' })), release: vi.fn(async () => undefined) };
+      const flow = await importWith({ networkOpen: () => true, vaultRoom: async () => room, stageReservation, reader: mockReader({ utxos: [], history: [] }) });
+      flow.agreed.value = true;
+      expect(await flow.acceptCandidate()).toMatchObject({ vaultId: f.id, status: 'accepted' });
+      expect(stageReservation.release).toHaveBeenCalledWith('t1');
     });
 
     it('never counts again at accept for a vault in use', async () => {
       const vaultRoom = vi.fn(async () => ({ ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 }));
-      const flow = await importWith({ networkOpen: () => true, vaultRoom, reader: mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)], history: [] }) });
+      const stageReservation = { reserve: vi.fn(), release: vi.fn() };
+      const flow = await importWith({ networkOpen: () => true, vaultRoom, stageReservation, reader: mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)], history: [] }) });
       flow.agreed.value = true;
       expect(await flow.acceptCandidate()).toMatchObject({ vaultId: f.id, status: 'accepted' });
       expect(vaultRoom).not.toHaveBeenCalled();
+      expect(stageReservation.reserve).not.toHaveBeenCalled();
     });
   });
 

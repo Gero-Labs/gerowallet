@@ -25,8 +25,8 @@ import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK, GEROVAULT_FUNDING_VERIFIE
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { GEROVAULT_KEYLESS_STORE } from '@/modules/gerovault/keyless/useKeylessVault';
 import { historyEntries, memoryStore, mockReader, utxo, vaultFixture, withManifest, type VaultFixture } from './__fixtures__/vaultFixtures';
-import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_ROOM } from './contextKeys';
-import type { StageRoom } from '@/modules/gerovault/release/stageVaultCount';
+import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from './contextKeys';
+import type { StageReservation } from '@/modules/gerovault/release/stageVaultCount';
 import type { DrillState } from '@/modules/gerovault/release/firstSpendDrill';
 import { Blockchain, Network, WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
@@ -55,7 +55,7 @@ beforeEach(() => {
 /** Unless a test says otherwise, the vault has made its first spend (GV-21): its drill is over. */
 const DRILL_DONE: DrillState = { kind: 'done', txId: 'cd'.repeat(32) };
 
-async function mountAt(path: string, options: { store: VaultStore; reader?: VaultChainReader; wallet?: boolean; fundingVerified?: boolean; tick?: () => string | undefined; drill?: DrillState; network?: string; stageRoom?: StageRoom }) {
+async function mountAt(path: string, options: { store: VaultStore; reader?: VaultChainReader; wallet?: boolean; fundingVerified?: boolean; tick?: () => string | undefined; drill?: DrillState; network?: string; stageReservation?: StageReservation }) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -95,7 +95,7 @@ async function mountAt(path: string, options: { store: VaultStore; reader?: Vaul
         ...(options.fundingVerified !== undefined ? { [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => options.fundingVerified } : {}),
         [GEROVAULT_CHAIN_TICK as symbol]: options.tick ?? (() => undefined),
         [GEROVAULT_DRILL_INPUTS as symbol]: { state: async () => options.drill ?? DRILL_DONE, held: async () => ({ lovelace: 0n, assets: 0 }) },
-        ...(options.stageRoom ? { [GEROVAULT_STAGE_ROOM as symbol]: options.stageRoom } : {}),
+        ...(options.stageReservation ? { [GEROVAULT_STAGE_RESERVATION as symbol]: options.stageReservation } : {}),
       },
     },
   });
@@ -381,9 +381,10 @@ describe('vault screen', () => {
   // The release stage's vault count (GV-37): a never-used candidate accepted here is a new vault.
   describe('accepting a candidate on a capped network', () => {
     const FULL = { ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 };
-    async function acceptOnMainnet(reader: VaultChainReader, stageRoom: StageRoom) {
+    const fullReservation = () => ({ reserve: vi.fn(async () => ({ check: FULL, token: null })), release: vi.fn(async () => undefined) });
+    async function acceptOnMainnet(reader: VaultChainReader, stageReservation: StageReservation) {
       const store = memoryStore([candidate({ network: 'mainnet' })]);
-      const { wrapper } = await mountAt(`/vaults/${f.id}/policy`, { store, reader, network: 'mainnet', stageRoom });
+      const { wrapper } = await mountAt(`/vaults/${f.id}/policy`, { store, reader, network: 'mainnet', stageReservation });
       await wrapper.get('[data-test="candidate-accept-agree"] input').setValue(true);
       await wrapper.get('[data-test="candidate-accept-button"]').trigger('click');
       await flushPromises();
@@ -391,17 +392,17 @@ describe('vault screen', () => {
     }
 
     it('refuses a never-used vault once this device holds the count of the stage', async () => {
-      const stageRoom = vi.fn(async () => FULL);
-      const { wrapper, store } = await acceptOnMainnet(mockReader({ utxos: [], history: [] }), stageRoom);
-      expect(stageRoom).toHaveBeenCalledWith('mainnet', { adding: [f.id] });
+      const stageReservation = fullReservation();
+      const { wrapper, store } = await acceptOnMainnet(mockReader({ utxos: [], history: [] }), stageReservation);
+      expect(stageReservation.reserve).toHaveBeenCalledWith('mainnet', { adding: [f.id] });
       expect(store.accept).not.toHaveBeenCalled();
       expect(wrapper.get('[data-test="vault-candidate-stage-full"]').text()).toContain('gerovault.release.countFull');
     });
 
     it('never counts a vault in use: that is a recovery', async () => {
-      const stageRoom = vi.fn(async () => FULL);
-      const { store } = await acceptOnMainnet(mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)], history: [] }), stageRoom);
-      expect(stageRoom).not.toHaveBeenCalled();
+      const stageReservation = fullReservation();
+      const { store } = await acceptOnMainnet(mockReader({ utxos: [utxo(f.address, 1, 4_000_000n)], history: [] }), stageReservation);
+      expect(stageReservation.reserve).not.toHaveBeenCalled();
       expect(store.accept).toHaveBeenCalledWith(7, f.id);
     });
   });

@@ -213,7 +213,7 @@ import VerifyStep from '@/modules/gerovault/create/VerifyStep.vue';
 import { createEligibility, type KeySource } from '@/modules/gerovault/create/eligibility';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 import { releaseCapUsd, releaseStage, releaseVaultCount, usdText } from '@/modules/gerovault/release/releaseCaps';
-import { stageVaultRoom, vaultCountRefusal, type StageRoomRequest, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
+import { stageVaultRoom, vaultCountRefusal, workerStageReservation, type ReplacementClaim, type StageRoomRequest, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { RESTART_SAVE_PROBLEMS, UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
@@ -290,9 +290,19 @@ const flow = eligibility.ok
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },
     registeredKeyHashes: walletRegisteredKeyHashes,
-    stageRoom: async adding => {
-      const room = await stageVaultRoom(eligibility.network, stageRequest(adding));
-      return 'reason' in room ? room.reason : null;
+    stage: {
+      check: async adding => {
+        const room = await stageVaultRoom(eligibility.network, stageRequest(adding));
+        return 'reason' in room ? room.reason : null;
+      },
+      reserve: async adding => {
+        const { check, token } = await workerStageReservation.reserve(eligibility.network, stageRequest(adding));
+        return {
+          problem: 'reason' in check ? check.reason : null,
+          release: async () => { if (token) await workerStageReservation.release(token); },
+        };
+      },
+      replacing: () => replacementClaim(),
     },
     invites: {
       client: inviteClient,
@@ -486,11 +496,19 @@ async function cancelPending(setupId: string): Promise<void> {
 // again (it is kept alive, and a vault may have been joined meanwhile) and when what it replaces or
 // reserves changes; the flow reads it again at unlock and at save. Closed until read.
 //
-// Only a VALIDATED replacement frees a place: the renewal the flow took from a vault this wallet holds
-// (`renewalOf`, set only from that record), or the successor of the change of owners stored on the old
-// vault (`successorOf`, set only by `takeChange`). A `?renew=` or `?successor=` link alone frees nothing.
+// Only a replacement the page found frees a place, and the worker checks it against the stored record
+// every time (a change of owners stopped in another window frees nothing): the renewal the flow took
+// from a vault this wallet holds (`renewalOf`), or the successor of the change of owners stored on the
+// old vault (`successorOf`, set only by `takeChange`). A `?renew=` or `?successor=` link alone frees nothing.
+function replacementClaim(): ReplacementClaim | undefined {
+  if (!eligibility.ok) return undefined;
+  const renewal = flow?.renewalOf.value?.vaultId;
+  if (renewal) return { walletId: eligibility.walletId, vaultId: renewal };
+  const successor = flow?.successorOf.value?.vaultId;
+  return successor && oldWalletId.value !== undefined ? { walletId: oldWalletId.value, vaultId: successor } : undefined;
+}
 function stageRequest(adding: readonly string[] = []): StageRoomRequest {
-  const replacing = flow?.renewalOf.value?.vaultId ?? flow?.successorOf.value?.vaultId;
+  const replacing = replacementClaim();
   const ownSetup = flow?.setup.value?.setupId;
   return { adding: [...adding, ...(ownSetup ? [`setup:${ownSetup}`] : [])], ...(replacing ? { replacing } : {}) };
 }

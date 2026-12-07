@@ -276,10 +276,10 @@ import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
 import { useVaultDrill } from '@/modules/gerovault/release/useVaultDrill';
-import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_ROOM } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from '@/modules/gerovault/detail/contextKeys';
 import { nativeChainFacts } from '@/modules/gerovault/recovery/chainFacts';
 import { releaseVaultCount } from '@/modules/gerovault/release/releaseCaps';
-import { candidateAcceptRoom, vaultCountRefusal } from '@/modules/gerovault/release/stageVaultCount';
+import { isNeverUsed, vaultCountRefusal, withStageReservation } from '@/modules/gerovault/release/stageVaultCount';
 import { DRILL_MAX_LOVELACE, isOwnerWallet } from '@/modules/gerovault/release/firstSpendDrill';
 
 defineOptions({ name: 'GerovaultVault' });
@@ -448,7 +448,7 @@ const accepting = ref(false);
 const acceptFailed = ref(false);
 /** The release stage's vault count refused the accept (GV-37): its i18n key. */
 const acceptRefusal = ref<string | null>(null);
-const injectedStageRoom = inject(GEROVAULT_STAGE_ROOM, null);
+const injectedStageReservation = inject(GEROVAULT_STAGE_RESERVATION, null);
 watch(vaultId, () => {
   agreed.value = false;
   acceptFailed.value = false;
@@ -456,15 +456,14 @@ watch(vaultId, () => {
 });
 
 /**
- * The stage's vault count for this candidate (GV-37): only a vault the chain shows never used is a
- * new one; one in use, or whose chain cannot be read here, is a recovery and is never counted.
+ * Whether accepting this candidate makes a NEW vault for the stage's count (GV-37): only one the chain
+ * shows never used; one in use, or whose chain cannot be read here, is a recovery and is never counted.
  */
-async function candidateRoomRefusal(row: VaultRecord): Promise<string | null> {
-  if (releaseVaultCount(row.network) === null) return null;
+async function candidateIsNew(row: VaultRecord): Promise<boolean> {
+  if (releaseVaultCount(row.network) === null) return false;
   const address = facts.value?.addresses.base;
   const reader = chain.reader.value;
-  const used = address && reader ? await nativeChainFacts(reader, row.network, address).catch(() => ({})) : {};
-  return vaultCountRefusal(await candidateAcceptRoom(row, used, injectedStageRoom ?? undefined));
+  return isNeverUsed(address && reader ? await nativeChainFacts(reader, row.network, address).catch(() => ({})) : {});
 }
 
 async function accept(): Promise<void> {
@@ -475,9 +474,18 @@ async function accept(): Promise<void> {
   acceptFailed.value = false;
   acceptRefusal.value = null;
   try {
-    acceptRefusal.value = await candidateRoomRefusal(row);
-    if (acceptRefusal.value) return;
-    replace(await store.accept(wallet, row.vaultId));
+    const accept = () => store.accept(wallet, row.vaultId);
+    if (await candidateIsNew(row)) {
+      // The place is taken in the worker for the accept, and given back once the row holds it.
+      const held = await withStageReservation(row.network, { adding: [row.vaultId] }, accept, injectedStageReservation ?? undefined);
+      if ('check' in held) {
+        acceptRefusal.value = vaultCountRefusal(held.check);
+        return;
+      }
+      replace(held.value);
+    } else {
+      replace(await accept());
+    }
     agreed.value = false;
   } catch {
     acceptFailed.value = true;

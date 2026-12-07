@@ -9,7 +9,7 @@ import { walletStore } from '@/stores/walletStore';
 import { vaultNetworkOf, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import type { VaultHolding } from '@/modules/gerovault/release/releaseCaps';
 import type { DrillInputs } from '@/modules/gerovault/release/firstSpendDrill';
-import type { StageRoom } from '@/modules/gerovault/release/stageVaultCount';
+import type { StageReservation } from '@/modules/gerovault/release/stageVaultCount';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { FundingVerifier } from './verification';
 
@@ -44,8 +44,8 @@ export const GEROVAULT_CAP_INPUTS: InjectionKey<GerovaultCapInputs> = Symbol('ge
 /** What the first-spend drill (GV-21) reads of a vault: its drill state from its history, its holdings. A test hands in its own. */
 export const GEROVAULT_DRILL_INPUTS: InjectionKey<DrillInputs> = Symbol('gerovault.drillInputs');
 
-/** The release stage's vault count (`release/stageVaultCount.ts`), read when a candidate is accepted. A test hands in its own. */
-export const GEROVAULT_STAGE_ROOM: InjectionKey<StageRoom> = Symbol('gerovault.stageRoom');
+/** The release stage's vault count (`release/stageVaultCount.ts`): the place a never-used candidate takes as it is accepted. A test hands in its own. */
+export const GEROVAULT_STAGE_RESERVATION: InjectionKey<StageReservation> = Symbol('gerovault.stageReservation');
 
 /** The release gate (`release/releaseGate.ts`): whether a network is open to new value. A test hands in its own. */
 export const GEROVAULT_NETWORK_GATE: InjectionKey<(network: unknown) => boolean> = Symbol('gerovault.networkGate');

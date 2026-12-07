@@ -222,7 +222,7 @@ describe('the way out reads no release flag', () => {
     'src/shared/utils/vaultSignGuard.ts',
   ];
   // The stage's vault count (`stageVaultCount.ts`) holds back a NEW vault only, never the way out.
-  const FORBIDDEN = /releaseGate|isVaultsMainnetEnabled|vaultNetworkOpenNow|isVaultNetworkOpen|openVaultNetworks|createEligibility\b|stageVaultRoom|deviceStageVaultIds|checkVaultCount|countsTowardStage|candidateAcceptRoom|release\/stageVaultCount/;
+  const FORBIDDEN = /releaseGate|isVaultsMainnetEnabled|vaultNetworkOpenNow|isVaultNetworkOpen|openVaultNetworks|createEligibility\b|stageVaultRoom|withStageReservation|workerStageReservation|stageReservations|GEROVAULT_STAGE_|release\/stageVaultCount/;
   let files: string[] = [];
 
   beforeAll(() => {

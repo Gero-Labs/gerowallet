@@ -235,15 +235,17 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 const backupOpen = ref(false);
 
-// Read as the dialog opens, and again when Join is pressed (another invitation may have been
-// joined meanwhile); Join stays closed until it is read. An invitation that may succeed a vault
-// (`successorOf`) frees no place: that finding is a hint from public keys, not proof.
+// Read as the dialog opens to say so before anything is typed; Join stays closed until it is read.
+// The decision is the worker's: it counts again as it joins, in the same step that takes the place,
+// so two windows cannot both take the last one (`STAGE_FULL` comes back from `accept` then). An
+// invitation that may succeed a vault (`successorOf`) frees no place: that is a hint, not proof.
 const stageRoom = ref<VaultCountCheck | null>(null);
-const readStageRoom = () => (props.vaultRoom ?? stageVaultRoom)(props.invite.network, {});
-void readStageRoom().then(room => { stageRoom.value = room; });
-const stageRefusal = computed(() => (stageRoom.value ? vaultCountRefusal(stageRoom.value) : null));
+const stageAnswer = ref<string | null>(null);
+void (props.vaultRoom ?? stageVaultRoom)(props.invite.network, {}).then(room => { stageRoom.value = room; });
+const stageRefusal = computed(() => stageAnswer.value ?? (stageRoom.value ? vaultCountRefusal(stageRoom.value) : null));
+const STAGE_CODES: Readonly<Record<string, string>> = { STAGE_FULL: 'gerovault.release.countFull', COUNT_UNKNOWN: 'gerovault.release.countUnknown' };
 
-const canJoin = computed(() => !busy.value && !props.deviceClosed && stageRoom.value?.ok === true && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
+const canJoin = computed(() => !busy.value && !props.deviceClosed && stageRoom.value?.ok === true && !stageAnswer.value && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
 
 /** The header chip: time left while open, else the invitation's state. */
 const stateChip = computed(() => {
@@ -302,14 +304,14 @@ async function join(): Promise<void> {
   const wallet = answering.value;
   if (!canJoin.value || !wallet) return;
   const typed = password.value;
-  // Held busy while the count is read, so a second press cannot join twice.
-  busy.value = true;
-  const room = await readStageRoom();
-  stageRoom.value = room;
-  busy.value = false;
-  if ('reason' in room) return;
   password.value = '';
   await run(async () => props.client.accept({ ref: props.invite.ref, walletId: wallet.walletId }, await props.auth(typed)));
+  // The worker's count refused: said where the stage is said, not as an error.
+  const stageKey = problem.value ? STAGE_CODES[problem.value] : undefined;
+  if (stageKey) {
+    stageAnswer.value = stageKey;
+    problem.value = null;
+  }
 }
 
 const decline = () => run(() => props.client.decline(props.invite.ref));

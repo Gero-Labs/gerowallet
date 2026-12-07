@@ -30,7 +30,7 @@ import {
 import { isVaultNetwork, type VaultChainReader, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import { RoleKeysError, type VaultRoleKeysSource } from '@/modules/gerovault/detail/roleKeys';
 import { vaultNetworkOpenNow, type VaultNetworkGate } from '@/modules/gerovault/release/releaseGate';
-import { stageVaultRoom, type StageRoom } from '@/modules/gerovault/release/stageVaultCount';
+import { stageVaultRoom, withStageReservation, type StageReservation, type StageRoom } from '@/modules/gerovault/release/stageVaultCount';
 import { nativeChainFacts, plutusChainUtxos } from './chainFacts';
 import { candidateInputFromRestore } from './packageContents';
 
@@ -146,6 +146,8 @@ export interface RecoveryImportDeps {
   readonly networkOpen?: VaultNetworkGate;
   /** The release stage's vault count on this device (`stageVaultCount.ts`). The device's own by default. */
   readonly vaultRoom?: StageRoom;
+  /** Takes the place for the accept of a never-used vault (the worker's). A test hands in its own. */
+  readonly stageReservation?: StageReservation;
 }
 
 /**
@@ -398,17 +400,22 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     if (!sameWallet(wallet)) return failWalletChanged();
     const row = saved.value ?? (await saveCandidate());
     if (!row) return undefined;
-    // Counted again as it is accepted: another never-used vault may have been accepted meanwhile.
-    if (newVault && row.status !== 'accepted') {
-      const problem = await stageProblem(row.network, row.vaultId);
-      if (problem) {
-        fail(problem);
-        return undefined;
-      }
-    }
     step.value = 'saving';
     try {
-      const accepted = await deps.store.accept(wallet.walletId, row.vaultId);
+      // A never-used vault takes its place in the worker as it is accepted (another may have been
+      // accepted meanwhile, in this window or another), given back once the row is accepted.
+      const accept = () => deps.store.accept(wallet.walletId, row.vaultId);
+      let accepted: VaultRecord;
+      if (newVault && row.status !== 'accepted') {
+        const held = await withStageReservation(row.network, { adding: [row.vaultId] }, accept, deps.stageReservation);
+        if ('check' in held) {
+          fail(held.check.reason);
+          return undefined;
+        }
+        accepted = held.value;
+      } else {
+        accepted = await accept();
+      }
       saved.value = accepted;
       step.value = 'accepted';
       return accepted;

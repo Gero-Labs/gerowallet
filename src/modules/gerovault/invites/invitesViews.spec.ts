@@ -13,8 +13,7 @@ vi.mock('@/modules/navigation/dialogs/BackupWalletDialog.vue', () => ({ default:
 import VerifyTogether from './VerifyTogether.vue';
 import InviteReviewDialog from './InviteReviewDialog.vue';
 import InviteCosigner from './InviteCosigner.vue';
-import type { ReceivedView, SetupViewModel } from './inviteClient';
-import type { VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
+import { InviteClientError, type ReceivedView, type SetupViewModel } from './inviteClient';
 
 enableAutoUnmount(afterEach);
 
@@ -134,17 +133,17 @@ describe('InviteReviewDialog', () => {
     expect(vaultRoom).toHaveBeenCalledWith('mainnet', {});
   });
 
-  it('counts again when Join is pressed, and joins nothing once the count is full', async () => {
-    // Room as the sheet opened; another invitation was joined meanwhile.
-    const vaultRoom = vi.fn<() => Promise<VaultCountCheck>>(async () => ROOM).mockResolvedValueOnce(ROOM).mockResolvedValueOnce(FULL);
-    const { c } = mountReview(invite({ network: 'mainnet' }), {}, { vaultRoom });
+  it('says so when the worker refuses the join: it counts again in the step that takes the place', async () => {
+    // Room as the sheet opened; another window took the last place meanwhile, so the worker refuses.
+    const vaultRoom = vi.fn(async () => ROOM);
+    const { c } = mountReview(invite({ network: 'mainnet' }), { accept: vi.fn(async () => { throw new InviteClientError('STAGE_FULL'); }) }, { vaultRoom });
     await flushPromises();
     await typePassword();
     (document.querySelector('[data-test="invite-join"]') as HTMLButtonElement).click();
     await flushPromises();
-    expect(vaultRoom).toHaveBeenCalledTimes(2);
-    expect(c.accept).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-test="invite-stage-full"]')).not.toBeNull();
+    expect(c.accept).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-test="invite-stage-full"]')?.textContent).toContain('gerovault.release.countFull');
+    expect((document.querySelector('[data-test="invite-join"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('keeps Join closed while the count is being read', async () => {
