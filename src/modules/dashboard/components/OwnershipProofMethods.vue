@@ -97,16 +97,15 @@
   </fieldset>
 
   <div v-if="NATIVE_OWNERSHIP_ENABLED && modelValue !== 'browser' && advanced" class="native">
-    <div v-if="platformAllowed && !status?.paired && busy !== 'check'" class="pair-steps">
-      <h4 class="t-body">{{ t('settings.ownership.method.setup') }}</h4>
-      <ol v-if="!pairing" class="t-body-sm">
-        <li v-if="localPreview">{{ t('settings.ownership.method.previewSetup', localPreview) }}</li>
-        <li v-else>{{ t('settings.ownership.method.install') }}</li>
-        <li>{{ t('settings.ownership.method.findCode') }}</li>
-      </ol>
-      <p v-else id="pair-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.paste') }}</p>
+    <div v-if="showAvailability" class="desktop-availability" role="status">
+      <h4 class="t-body">{{ t('settings.ownership.method.availability') }}</h4>
+      <p class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.install') }}</p>
     </div>
-    <div class="method-note">
+    <div v-else-if="pairing" class="pair-steps">
+      <h4 class="t-body">{{ t('settings.ownership.method.setup') }}</h4>
+      <p id="pair-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.findCode') }}</p>
+    </div>
+    <div v-if="pairing || status?.paired" class="method-note">
       <v-icon aria-hidden="true" size="19">mdi-key-outline</v-icon>
       <div>
         <p class="t-body-sm">{{ t('settings.ownership.method.disclosure') }}</p>
@@ -148,12 +147,12 @@
           <v-icon start size="16" aria-hidden="true">mdi-book-open-page-variant-outline</v-icon>
           {{ t('settings.ownership.method.guide') }}
         </GButton>
-        <GButton v-if="!pairing" type="button" class="setup-pair" tier="primary" compact @click="pairing = true">
-          {{ t('settings.ownership.method.enterCode') }}
+        <GButton v-if="!pairing" type="button" class="setup-pair" tier="secondary" compact @click="pairing = true">
+          {{ t('settings.ownership.method.haveApp') }}
           <v-icon end size="16" aria-hidden="true">mdi-arrow-right</v-icon>
         </GButton>
         <GButton v-else type="button" compact tier="tertiary" class="pair-back" :disabled="!!busy" @click="backToSetup">
-          {{ t('settings.ownership.method.findHelp') }}
+          {{ t('common.back') }}
         </GButton>
       </div>
       <template v-if="pairing">
@@ -200,10 +199,6 @@ const props = defineProps<{ modelValue: OwnershipMethod }>();
 const emit = defineEmits<{ 'update:modelValue': [method: OwnershipMethod]; ready: [ready: boolean]; guide: [] }>();
 const { t } = useTranslation();
 const domain = new URL(OWNERSHIP_ASSET_BASE).hostname;
-// Only the local test bundle includes a separate, temporary launcher.
-const localPreview = import.meta.env['VITE_OWNERSHIP_LOCAL_PREVIEW'] === 'true'
-  ? { folder: 'Gero Ownership Preview', launcher: 'Start Gero Prover.cmd' }
-  : undefined;
 const advanced = ref(NATIVE_OWNERSHIP_ENABLED && props.modelValue !== 'browser');
 const loadNativeClient = NATIVE_OWNERSHIP_ENABLED ? () => import('@/chains/cardano/ownership/nativeClient') : undefined;
 const platform = ref<'checking' | 'supported' | 'unsupported' | 'unknown'>('checking');
@@ -235,6 +230,9 @@ function estimate(method: OwnershipMethod): string {
 
 const status = ref<NativeStatus>();
 const busy = ref<'check' | 'pair' | 'forget'>();
+const showAvailability = computed(() => advanced.value && props.modelValue !== 'browser'
+  && platformAllowed.value && !status.value?.paired && !pairing.value && busy.value !== 'check');
+defineExpose({ showAvailability });
 const setupCode = ref('');
 const validCode = computed(() => /^[0-9a-f]{64}$/i.test(setupCode.value.trim()));
 const problem = ref('');
@@ -365,6 +363,9 @@ watch([() => props.modelValue, platform], ([method]) => {
   cancel();
   if (method !== 'browser' && platformAllowed.value) check();
 }, { immediate: true });
+watch(() => props.modelValue, method => {
+  if (method === 'browser') advanced.value = false;
+});
 onBeforeUnmount(cancel);
 </script>
 
@@ -448,16 +449,8 @@ onBeforeUnmount(cancel);
 .method-note p { margin: 0; color: var(--g-text-1); }
 .method-note p + p { margin-top: var(--g-s-1); color: var(--g-text-2); }
 .native { margin-bottom: var(--g-s-3); }
-.pair-steps { overflow-wrap: anywhere; }
-.pair-steps ol {
-  display: grid;
-  gap: var(--g-s-2);
-  margin: var(--g-s-2) 0 0;
-  padding-inline-start: var(--g-s-5);
-}
-.pair-steps li { padding-inline-start: var(--g-s-1); }
-.pair-steps li::marker { font-weight: 600; color: var(--g-accent); }
-.pair-steps li:first-child { color: var(--g-text-1); }
+.pair-steps, .desktop-availability { overflow-wrap: anywhere; }
+.desktop-availability { margin-bottom: var(--g-s-3); }
 .status, .pair, .setup-actions { flex-wrap: wrap; }
 .setup-actions { justify-content: space-between; }
 .consent {
@@ -477,7 +470,6 @@ onBeforeUnmount(cancel);
   .method:not(.single) { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: var(--g-s-2); min-height: 40px; }
   .method:not(.single) .method-icon { display: none; }
   .method-note { padding: var(--g-s-2); margin-block: var(--g-s-2); }
-  .pair-steps ol { gap: var(--g-s-1); margin-top: var(--g-s-1); }
 }
 @media (max-width: 340px) {
   .method:not(.single) { grid-template-columns: auto minmax(0, 1fr); row-gap: 0; }

@@ -275,7 +275,20 @@ try {
     assert.ok(await dialog.locator('input[value=browser]').isChecked());
     assert.equal(await dialog.locator('.native').count(), 0);
     assert.equal(await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
-    await advanced.click();
+    const gpu = dialog.locator('input[value=cuda]');
+    if (await gpu.isEnabled()) {
+      await gpu.check();
+      await dialog.locator('.desktop-availability').waitFor();
+      assert.doesNotMatch(await dialog.innerText(), /\.cmd\b|powershell|64-character/i);
+      assert.equal(await dialog.locator('.pair, #ownership-auth').count(), 0);
+      await dialog.locator('.proof-use-browser.g-btn--primary').click();
+      await dialog.locator('.proof-prepare').waitFor();
+      assert.ok(await dialog.locator('input[value=browser]').isChecked());
+      assert.equal(await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
+    } else {
+      await advanced.click();
+    }
+    assert.equal(await advanced.getAttribute('aria-expanded'), 'false');
   }
   await dialog.locator('.download-info > summary').click();
   if (process.env.METHOD_SCREENSHOT) await card.screenshot({ path: process.env.METHOD_SCREENSHOT });

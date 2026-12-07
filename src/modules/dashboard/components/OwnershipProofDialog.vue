@@ -90,6 +90,7 @@
           </div>
           <OwnershipProofMethods
             v-else-if="twoFactor !== null"
+            ref="methods"
             :model-value="method"
             @update:model-value="choose"
             @ready="setReady"
@@ -144,7 +145,8 @@
             </GButton>
             <GButton
               v-if="!running && method !== 'browser' && (!methodReady || error)"
-              tier="tertiary"
+              class="proof-use-browser"
+              :tier="methods?.showAvailability ? 'primary' : 'tertiary'"
               @click="choose('browser')"
             >
               {{ t('settings.ownership.method.useBrowser') }}
@@ -208,6 +210,7 @@ const password = ref('');
 const code = ref('');
 // Opening the dialog always starts in the browser, even on a paired device.
 const method = ref<OwnershipMethod>('browser');
+const methods = ref<InstanceType<typeof OwnershipProofMethods>>();
 const nativeReady = ref(false);
 const methodReady = computed(() => !intro.value && !preparing.value && !clearing.value
   && (method.value === 'browser' ? prepared.value : NATIVE_OWNERSHIP_ENABLED && nativeReady.value));

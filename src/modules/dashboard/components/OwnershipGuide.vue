@@ -62,7 +62,7 @@ const sections = [
   { key: 'data', icon: 'mdi-download-outline', lines: ['files', 'storage'] },
   { key: 'privacy', icon: 'mdi-eye-outline', lines: ['requests', 'device'] },
   ...(NATIVE_OWNERSHIP_ENABLED
-    ? [{ key: 'native', icon: 'mdi-chip', lines: ['requirements', 'risk', 'pairing'] }]
+    ? [{ key: 'native', icon: 'mdi-chip', lines: ['availability', 'requirements', 'risk', 'pairing'] }]
     : []),
   { key: 'limits', icon: 'mdi-key-outline', lines: ['scope'] },
 ];
