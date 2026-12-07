@@ -9,6 +9,7 @@ import { cachePublicFile, publicFiles } from './publicCache';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -124,6 +125,17 @@ describe('preparation worker lifetime', () => {
     vi.stubGlobal('Worker', class { constructor() { return instance; } });
     return instance;
   }
+
+  it('uses the extension origin for the worker when the UI runs on localhost', async () => {
+    vi.stubEnv('DEV_OWNERSHIP_WORKER', 'assets/ownership-prepare.js');
+    const getURL = vi.fn((path: string) => 'chrome-extension://fixture/' + path);
+    vi.stubGlobal('chrome', { runtime: { getURL } });
+    const w = worker();
+    const pending = prepareOwnershipAssets();
+    expect(getURL).toHaveBeenCalledWith('assets/ownership-prepare.js');
+    w.onmessage!({ data: { type: 'ready' } });
+    await pending;
+  });
 
   it('checks offline by default, sends no wallet data and forwards bounded progress', async () => {
     const w = worker();

@@ -36,6 +36,13 @@ describe('productionEnv', () => {
     expect(text).not.toContain('PATH=');
   });
 
+  it('ships browser and native opt-ins without enabling cross-origin isolation', () => {
+    const text = productionEnv({ ...BASE, VITE_OWNERSHIP_ENABLED: 'false', VITE_OWNERSHIP_PARALLEL: '1' });
+    expect(lines(text).filter(line => line.startsWith('VITE_OWNERSHIP_'))).toEqual([
+      'VITE_OWNERSHIP_ENABLED=true', 'VITE_OWNERSHIP_NATIVE=true', 'VITE_OWNERSHIP_PARALLEL=0',
+    ]);
+  });
+
   it('keeps debug logging off even when a variable asks for it', () => {
     const text = productionEnv({ ...BASE, VITE_DEBUG_STORES: 'true' });
     expect(lines(text).filter(line => line.startsWith('VITE_DEBUG_STORES='))).toEqual(['VITE_DEBUG_STORES=false']);

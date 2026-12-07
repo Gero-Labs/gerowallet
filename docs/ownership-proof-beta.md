@@ -1,10 +1,14 @@
 # Release the Cardano ownership proof beta
 
-The standard wallet build omits the ownership proof controls and runtimes.
-For a browser beta, set `VITE_OWNERSHIP_ENABLED=true` before building. Each
-wallet starts with the feature off. Users can turn it on under **Settings →
-Security** after setup. Wallet creation, recovery phrase backup and restore
-never require a proof or a download.
+Standard builds include the browser, CPU, and NVIDIA GPU methods. Each
+Cardano software account starts with the feature off. Turn it on under
+**Settings → Security → Wallet ownership proof** after setup. Wallet
+creation, recovery phrase backup, and restore never require a proof or a
+download.
+
+> **Warning:** The optional desktop app is an unsigned beta. It receives
+> your decrypted master private key when you approve a proof. Use it only
+> with a new, empty test wallet. For a funded wallet, choose **Browser**.
 
 ## Where the proof comes from
 
@@ -22,16 +26,17 @@ When updating the proof engine, update the source revision and release in
 
 ## Choose a build
 
-Set the same environment variables for the build and the release artifact
-check. Use an explicit shell or CI environment so the manifest, Vite and the
-standalone checker see the same settings. A stored preference cannot enable a
-method excluded at build time.
+Release CI pins both methods on in the build configuration. The manifest,
+Vite, and the release checker use the defaults in
+`scripts/ownership-build.mjs`. For a custom local build, set the overrides
+in the shell for both the build and the check. A stored preference cannot
+enable a method excluded at build time.
 
 | Build | Environment | Extra packaged WebAssembly |
 | --- | --- | --- |
-| Standard | Leave all ownership flags unset | None |
-| Browser beta | `VITE_OWNERSHIP_ENABLED=true` | About 34.2 MB |
-| Native development | Browser beta plus `VITE_OWNERSHIP_NATIVE=true` | About 40.5 MB total |
+| Standard | Leave all ownership flags unset | About 40.5 MB total |
+| Browser only | `VITE_OWNERSHIP_NATIVE=false` | About 34.2 MB |
+| No ownership proofs | `VITE_OWNERSHIP_ENABLED=false` | None |
 
 The browser downloads about 1.2 GB of signed public proof data only after the
 user agrees. It checks the files before requesting a password or PassKey.
@@ -41,6 +46,19 @@ each time the dialog opens.
 Only enable `VITE_OWNERSHIP_PARALLEL=1` in a browser beta after checking
 cross-origin isolation across the entire extension. This option changes page
 and embedding policies for all features.
+
+## Test in the development wallet
+
+Check your local `.env.development` for overrides if a method is missing.
+The Gero Sync flag `isGeroProverEnabled` controls the Midnight prover only.
+
+Run `npm run dev` and reload the unpacked extension in Chrome. Open a new,
+empty Cardano software wallet and turn on **Settings → Security → Wallet
+ownership proof**. Choose **Check ownership** to see the available methods.
+
+Restart the dev server and reload the extension after changing these flags
+or the proof workers. The dev server packages the workers and verifier with
+the extension so they can use its local storage.
 
 ## Windows desktop beta
 
@@ -62,11 +80,12 @@ For CPU only, choose **Install**. For NVIDIA, select **Include NVIDIA GPU
 support** and review the GPU runtime terms. If you agree, choose **Accept
 and install**.
 
-Publishing the installer doesn't enable native proving in the wallet.
-Keep native proving disabled in public wallet builds pending an independent
-security review. In a native-enabled build, choose **Advanced** and select
-**CPU** or **NVIDIA GPU** to see the release link before pairing. Opening the
-link doesn't start a download. **Use browser** returns to the default method.
+Choose **Advanced** and select **CPU** or **NVIDIA GPU** to see the release
+link before pairing. Opening the link doesn't start a download. **Use
+browser** returns to the default method.
+
+Independent security review of the native integration remains outstanding.
+Keep desktop testing limited to empty wallets.
 
 When you approve a proof, the paired app receives your decrypted 96-byte
 master private key. A process running as the same Windows user could replace
@@ -84,7 +103,7 @@ key theft. Browser permission alone never authorizes a proof.
    setup and the failed-download check. Add `--full --method=browser` to
    download the public parameters, cancel a prompt, verify the cached files
    offline and check the resulting payment credential.
-3. For the Windows native development build, set `GERO_TEST_HOST` to a
+3. To test the Windows desktop methods, set `GERO_TEST_HOST` to a
    disposable directory containing the built helper and verified parameters.
    Include the matching GPU library for NVIDIA. Run
    `node scripts/ownership-prf-smoke.mjs --full --method=native --headed`.
@@ -111,7 +130,7 @@ key theft. Browser permission alone never authorizes a proof.
 
 ## Publish the guide
 
-Ship the browser beta before publishing setup instructions on the website.
+Ship the wallet beta before publishing setup instructions on the website.
 After the release is available in the store, enable
 `WALLET_RELEASE_HAS_OWNERSHIP_PROOF=true` on the website and redeploy it.
 Check that the Security page links to the guide and the guide loads at

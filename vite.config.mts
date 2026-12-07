@@ -17,6 +17,7 @@ import { bringSdkPatch } from './scripts/bring-sdk-patch.mjs';
 import { envDefaults } from './scripts/env-defaults.mjs';
 import { assetFileName, assetNameGuard } from './scripts/asset-names.mjs';
 import { ownershipAssets } from './scripts/ownership-assets.mjs';
+import { devOwnershipAssets } from './scripts/dev-ownership.mjs';
 
 // Absolute POSIX path: sass `@import` does not reliably resolve vite's `@/`
 // alias on Windows (r() yields backslashes), so we hand it a literal path.
@@ -304,7 +305,11 @@ export const sharedConfig: UserConfig = {
 export default defineConfig(({ command }) => {
   return {
     ...sharedConfig,
-    plugins: [...(sharedConfig.plugins ?? []), ownershipAssets(r('.'))],
+    plugins: [
+      ...(sharedConfig.plugins ?? []),
+      ownershipAssets(r('.')),
+      devOwnershipAssets(r('.'), sharedConfig.worker),
+    ],
     // Only VITE_* is exposed to client bundles. (Previously also exposed AGENT_*
     // so the Copilot dock could read a Fluxpoint dev key, but that risked baking a
     // secret into the shipped bundle. The dev-only direct-Fluxpoint path is now

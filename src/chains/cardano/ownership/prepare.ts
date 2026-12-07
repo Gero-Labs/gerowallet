@@ -38,7 +38,12 @@ export function prepareOwnershipAssets({ signal, onProgress, allowDownload = fal
     if (signal?.aborted) return cancel();
     if (typeof Worker !== 'function') return unsupported();
     try {
-      worker = new Worker(new URL('./prepareWorker.ts', import.meta.url), { type: 'module' });
+      // A localhost worker cannot share the extension's Cache Storage. Dev
+      // serves the UI over Vite but packages the worker on the extension origin.
+      const devWorker = import.meta.env.DEV_OWNERSHIP_WORKER;
+      worker = devWorker
+        ? new Worker(chrome.runtime.getURL(devWorker), { type: 'module' })
+        : new Worker(new URL('./prepareWorker.ts', import.meta.url), { type: 'module' });
       signal?.addEventListener('abort', cancel, { once: true });
       worker.onerror = event => { event.preventDefault(); fail(); };
       worker.onmessageerror = fail;

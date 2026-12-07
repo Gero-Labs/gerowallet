@@ -3,11 +3,14 @@ import { isDev, log, r } from './utils';
 import type PkgType from '../package.json';
 import type { Manifest } from 'webextension-polyfill';
 import dotenv from 'dotenv';
+import { ownershipBuildEnv } from './ownership-build.mjs';
 import path from 'node:path'
 
 dotenv.config({
   path: path.resolve(process.cwd(), `.env.${process.env['NODE_ENV']}`)
 })
+
+const ownership = ownershipBuildEnv(process.env);
 
 interface ManifestWithOAuth2 extends Manifest.WebExtensionManifest {
   oauth2?: {
@@ -154,9 +157,9 @@ function buildCSP(dev: boolean): string {
   ];
 
   const frameSrc = [
-    // A native test build can create a fresh, private extension frame after
+    // A native-enabled build can create a fresh, private extension frame after
     // Chrome grants nativeMessaging. It is never web-accessible.
-    ...(process.env.VITE_OWNERSHIP_ENABLED === 'true' && process.env.VITE_OWNERSHIP_NATIVE === 'true' ? ["'self'"] : []),
+    ...(ownership.VITE_OWNERSHIP_ENABLED === 'true' && ownership.VITE_OWNERSHIP_NATIVE === 'true' ? ["'self'"] : []),
     ...(dev ? ['http://localhost:*'] : ['https://api.gerowallet.io/', 'https://guardarian.com/']),
     'https://*.moonpay.com/',
     // Gero Card registration (Zione) and the Zoho form it submits to inside the frame.
@@ -197,7 +200,7 @@ async function getManifest() {
     manifest_version: 3,
     // Isolation affects every extension page. Opt in only for builds that
     // have been tested with cross-origin embeds and sign-in popups.
-    ...(process.env.VITE_OWNERSHIP_ENABLED === 'true' && process.env.VITE_OWNERSHIP_PARALLEL === '1' ? {
+    ...(ownership.VITE_OWNERSHIP_ENABLED === 'true' && ownership.VITE_OWNERSHIP_PARALLEL === '1' ? {
       cross_origin_embedder_policy: { value: 'require-corp' as const },
       cross_origin_opener_policy: { value: 'same-origin' as const },
     } : {}),

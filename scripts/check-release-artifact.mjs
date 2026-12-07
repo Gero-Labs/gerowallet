@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from '
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findRemoteCode, isScannable } from './remote-code-guard.mjs';
+import { ownershipBuildEnv } from './ownership-build.mjs';
 import { gerovaultSwitchIn } from './check-gerovault-switch.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -69,7 +70,7 @@ function checkOwnership({ root, files, present, manifest, env, problems }) {
   }
 }
 
-export function inspectReleaseArtifact(directory, { expectedVersion, expectedId, env = process.env } = {}) {
+export function inspectReleaseArtifact(directory, { expectedVersion, expectedId, env = ownershipBuildEnv(process.env) } = {}) {
   const root = resolve(directory);
   const problems = [];
   const files = readdirSync(root, { recursive: true }).filter(name => statSync(join(root, name)).isFile()).map(name => name.split(sep).join('/')).sort();
