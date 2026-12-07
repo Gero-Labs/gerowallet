@@ -32,8 +32,8 @@
           :key="net.blockchain + net.network"
           type="button"
           class="net-pill glass-tier t-body-sm"
-          :class="{ 'net-pill--active': isNetActive(net), 'net-pill--disabled': net.comingSoon }"
-          :disabled="net.comingSoon"
+          :class="{ 'net-pill--active': isNetActive(net), 'net-pill--disabled': isComingSoon(net) }"
+          :disabled="isComingSoon(net)"
           :title="isReadOnly(net) ? $t('midnight.readOnly.label') : undefined"
           :aria-describedby="isReadOnly(net) && isNetActive(net) ? 'network-read-only-note' : undefined"
           @click="selectNet(net)"
@@ -73,6 +73,15 @@ const emit = defineEmits<{ (e: 'change', n: NetworkInfo): void }>();
 // names (e.g. "Cardano", "Bitcoin", "Midnight").
 const familyName = (blockchain: string): string => blockchain;
 
+// A network that is shown but cannot be picked. Bitcoin Mainnet ships `comingSoon` in
+// networks.ts; the isBitcoinMainnetEnabled flag (gero-sync) lifts that without a release.
+const isComingSoon = (n: NetworkInfo): boolean => {
+  if (n.blockchain === Blockchain.BITCOIN && n.network === 'Mainnet' && featureFlagsStore.isBitcoinMainnetEnabled()) {
+    return false;
+  }
+  return !!n.comingSoon;
+};
+
 const families = computed<Family[]>(() => {
   const order: string[] = [];
   const map = new Map<string, Family>();
@@ -86,7 +95,7 @@ const families = computed<Family[]>(() => {
     }
     const fam = map.get(name)!;
     fam.nets.push(n);
-    if (!n.comingSoon) fam.comingSoon = false;
+    if (!isComingSoon(n)) fam.comingSoon = false;
   }
   return order.map(k => map.get(k)!);
 });
@@ -94,7 +103,7 @@ const families = computed<Family[]>(() => {
 const activeFamily = computed<string>(() => familyName(props.network?.blockchain || ''));
 const activeNets = computed<NetworkInfo[]>(() => families.value.find(f => f.name === activeFamily.value)?.nets || []);
 
-const famHasLiveMainnet = (fam: Family): boolean => fam.nets.some(n => n.network === 'Mainnet' && !n.comingSoon);
+const famHasLiveMainnet = (fam: Family): boolean => fam.nets.some(n => n.network === 'Mainnet' && !isComingSoon(n));
 const currentIsTestnet = computed<boolean>(() => !!props.network && props.network.network !== 'Mainnet');
 
 // Without dev mode a chain is only pickable if it has a live mainnet (a chain
@@ -130,13 +139,13 @@ const commit = (net: NetworkInfo): void => {
 const selectFamily = (fam: Family): void => {
   if (!isFamilySelectable(fam)) return;
   if (fam.name === activeFamily.value) return;
-  const liveMainnet = fam.nets.find(n => n.network === 'Mainnet' && !n.comingSoon);
-  const def = liveMainnet || fam.nets.find(n => !n.comingSoon) || fam.nets[0];
+  const liveMainnet = fam.nets.find(n => n.network === 'Mainnet' && !isComingSoon(n));
+  const def = liveMainnet || fam.nets.find(n => !isComingSoon(n)) || fam.nets[0];
   if (def) commit(def);
 };
 
 const selectNet = (net: NetworkInfo): void => {
-  if (net.comingSoon) return;
+  if (isComingSoon(net)) return;
   commit(net);
 };
 
@@ -146,7 +155,7 @@ watch(
   (dev) => {
     if (!dev && currentIsTestnet.value) {
       const fam = families.value.find(f => f.name === activeFamily.value);
-      const main = fam?.nets.find(n => n.network === 'Mainnet' && !n.comingSoon);
+      const main = fam?.nets.find(n => n.network === 'Mainnet' && !isComingSoon(n));
       commit(main || networks.networks[0]);
     }
   },
