@@ -1,7 +1,8 @@
-import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
+import { removePrivate, setPrivate } from '@/utils/privateStore';
 import { OWNERSHIP_TIMEOUT_MS, type NativeEnvelope } from './protocol';
 import { openNativeFrame } from './nativeFrame';
 import { localChallenge } from './challenge';
+import { PAIRING_KEY as KEY, confirmPairing, isPairingId, readPairing, type Pairing } from './nativePairing';
 
 /** `pairing` names the stored pairing this status was read from. Consent to a
  * native proof is consent for that pairing only. */
@@ -9,28 +10,9 @@ export type NativeStatus = { paired: boolean; available: boolean; cuda: boolean;
 type Method = 'status' | 'cpu' | 'cuda';
 type Packet = { type: string; data: string; nonce?: string };
 const HOST = 'io.gerowallet.ownership';
-const KEY = HOST + '.pairing.v1';
 const unavailable = () => new Error('nativeUnavailable');
 const failed = () => new Error('nativeFailed');
 const changed = () => new Error('nativeChanged');
-const isPairingId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
-type Pairing = { id: string; key: CryptoKey };
-
-// Every pairing gets a fresh random id, stored with its key in one record, so
-// a replaced or re-entered pairing never carries over consent given to another.
-async function readPairing(): Promise<Pairing | undefined> {
-  const stored = await getPrivate<Partial<Pairing>>(KEY);
-  if (!stored || typeof stored !== 'object' || !isPairingId(stored.id)
-    || !(stored.key instanceof CryptoKey)) return undefined;
-  return { id: stored.id, key: stored.key };
-}
-
-/** Refuse unless the pairing the user consented to is still the stored one. */
-async function confirmPairing(id: string): Promise<CryptoKey> {
-  const pairing = await readPairing();
-  if (!pairing || pairing.id !== id) throw changed();
-  return pairing.key;
-}
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 function decode(value: string, size?: number) {
   if (typeof value !== 'string' || value.length > 4096 || value.length % 2 || !/^[0-9a-f]+$/.test(value)
@@ -202,8 +184,13 @@ export async function nativeProof(method: 'cpu' | 'cuda', input: {
       body.set(decode(challenge, 58), 32);
       body.set(input.root, 90);
       input.root.fill(0);
-      const proof = await session.prove(body).catch((error) => {
-        if (error instanceof Error && ['nativeUnavailable', 'nativeChanged', 'timeout'].includes(error.message)) throw error;
+      const proof = await session.prove(body).catch(async (error) => {
+        if (error instanceof Error && error.message === 'nativeUnavailable') {
+          // The dashboard relay refuses without saying why. Name a pairing change.
+          await confirmPairing(pairing);
+          throw error;
+        }
+        if (error instanceof Error && ['nativeChanged', 'timeout'].includes(error.message)) throw error;
         throw failed();
       });
       return { challenge, proof };

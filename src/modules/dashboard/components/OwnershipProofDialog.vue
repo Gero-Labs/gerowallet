@@ -443,7 +443,7 @@ async function prove(): Promise<void> {
       if (NATIVE_OWNERSHIP_ENABLED && method.value !== 'browser') {
         if (reply.type === 'native-ping') return;
         if (reply.type === 'native-exchange') {
-          relay ??= nativeRelay(current, method.value);
+          relay ??= nativeRelay(current, method.value, pairing ?? '');
           void relay.forward(reply.packet);
           return;
         }

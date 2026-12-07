@@ -137,6 +137,29 @@ describe('Gero Prover pairing', () => {
       expect(connectNative).not.toHaveBeenCalled();
     });
 
+    it('names a pairing change when the dashboard relay refuses the sealed request', async () => {
+      const { port, messages, contains } = maliciousHost(true);
+      vi.stubGlobal('chrome', { permissions: { contains }, runtime: { id: 'a'.repeat(32) } });
+      const key = await hostKey();
+      vi.mocked(getPrivate).mockResolvedValueOnce(STORED(key, consented)).mockResolvedValueOnce(STORED(key, consented))
+        .mockResolvedValue(undefined);
+      const decrypt = await authenticatedHello();
+      const reply = (packet?: unknown) => { for (const receive of [...messages]) receive({ type: 'native-response', packet }); };
+      port.postMessage.mockImplementation((sent: unknown) => {
+        const message = sent as { packet: { type: string; nonce?: string } };
+        if (message.packet.type === 'hello') queueMicrotask(() => reply({ type: 'ready', nonce: message.packet.nonce, data: '00'.repeat(28) }));
+        else queueMicrotask(() => reply());
+      });
+      try {
+        const root = new Uint8Array(96).fill(17);
+        await expect(nativeProof('cpu', {
+          root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal,
+          relayPort: port as unknown as chrome.runtime.Port, pairing: consented,
+        })).rejects.toThrow('nativeChanged');
+        expect(root.every(byte => !byte)).toBe(true);
+      } finally { decrypt.mockRestore(); }
+    });
+
     it('refuses a native proof without a consented pairing', async () => {
       const { port, connectNative } = maliciousHost();
       vi.mocked(getPrivate).mockResolvedValue(STORED(await hostKey(), consented));
