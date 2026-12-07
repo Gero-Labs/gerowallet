@@ -18,7 +18,7 @@
  *   public-key   prints only the public key (PEM) of a public or private key file.
  *
  *   node scripts/sign-release-crx.mjs keygen --out D:\keys\gero-crx-signing.pem
- *   node scripts/sign-release-crx.mjs sign Gero-v2.9.0.zip --sha256 <hex> --version 2.9.0 --expected-id <extension id> --key D:\keys\gero-crx-signing.pem --key-fingerprint <hex>
+ *   node scripts/sign-release-crx.mjs sign Gero-v2.9.0.zip --sha256 <hex> --version 2.9.0 --expected-id <extension id> --key D:\keys\gero-crx-signing.pem --key-fingerprint <hex> --gh "C:\Program Files\GitHub CLI\gh.exe"
  *   node scripts/sign-release-crx.mjs check Gero-v2.9.0.crx Gero-v2.9.0.zip --key-fingerprint <hex>
  *
  * The fingerprint is the SHA-256 of the public key's DER SubjectPublicKeyInfo. The CRX's own ID
@@ -28,12 +28,14 @@
  * A key file is refused inside any git work tree. `sign` takes only a key file encrypted at
  * least as strongly as `keygen` writes one. A passphrase is read from the terminal without echo,
  * or one line per prompt from piped stdin. Only Node built-ins and the two sibling scripts are
- * loaded: no dependency code runs beside the key.
+ * loaded: no dependency code runs beside the key. The one program it starts, the GitHub CLI, is
+ * run only by the absolute path given with --gh, never by a bare name (on Windows a bare name is
+ * looked for in the current folder first, and the signer runs from a checkout).
  * Runbook: .github/runbooks/chrome-web-store.md, "Verified CRX uploads".
  */
 import { createCipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, pbkdf2Sync, randomBytes, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -361,9 +363,32 @@ function protoFields(buf) {
 export const attestationArgs = (zipPath, { repo = RELEASE_REPO, sourceRef = RELEASE_SOURCE_REF } = {}) =>
   ['attestation', 'verify', zipPath, '--repo', repo, '--signer-workflow', `${repo}/${RELEASE_WORKFLOW}`, '--source-ref', sourceRef];
 
-function runGh(args) {
-  const result = spawnSync('gh', args, { stdio: 'inherit' });
-  if (result.error?.code === 'ENOENT') throw new Error('The GitHub CLI (gh) is not installed; it checks the ZIP\'s build provenance');
+/**
+ * The GitHub CLI to run, as given by --gh: an absolute path to an existing gh (gh.exe on Windows),
+ * outside this repository and any git work tree, links resolved. Never a bare name: on Windows,
+ * Node looks for a bare name in the current folder before PATH, and the signer runs from a
+ * checkout, so a gh.exe placed there would answer the provenance check.
+ */
+export function trustedGhPath(path, repoRoot) {
+  const how = 'in Windows PowerShell: (Get-Command gh -CommandType Application).Source';
+  if (typeof path !== 'string' || !isAbsolute(path)) throw new Error(`--gh must be the absolute path of the GitHub CLI (${how}), not ${path}`);
+  const real = realPathOf(path);
+  if (!existsSync(real) || !statSync(real).isFile()) throw new Error(`--gh ${path} is not a file`);
+  const expected = process.platform === 'win32' ? 'gh.exe' : 'gh';
+  const name = process.platform === 'win32' ? basename(real).toLowerCase() : basename(real);
+  if (name !== expected) throw new Error(`--gh must name ${expected}, not ${basename(real)}`);
+  const workTree = gitWorkTreeOf(real);
+  if (workTree || insideDirectory(real, realPathOf(repoRoot)) || insideDirectory(resolve(path), repoRoot)) {
+    throw new Error(`--gh ${path} is inside a git repository (${workTree ?? repoRoot}); use the installed GitHub CLI`);
+  }
+  return real;
+}
+
+/** Runs the GitHub CLI at `ghPath` (an absolute path from trustedGhPath) with `args`. */
+export function runGh(args, ghPath) {
+  if (!isAbsolute(String(ghPath))) throw new Error('The GitHub CLI is run only by its absolute path');
+  const result = spawnSync(ghPath, args, { stdio: 'inherit', shell: false });
+  if (result.error) throw new Error(`Could not run ${ghPath}: ${result.error.message}`);
   if (result.status !== 0) throw new Error('gh attestation verify did not accept the ZIP: do not sign it');
 }
 
@@ -371,12 +396,12 @@ function runGh(args) {
  * Checks the provenance of exactly `zip`: gh reads a fresh private copy of those bytes, so a file
  * changed on disk between the checks and the signature cannot be the one gh accepted.
  */
-function verifyProvenanceOf(zip, name, gh, sourceRef) {
+function verifyProvenanceOf(zip, name, gh, ghPath, sourceRef) {
   const dir = mkdtempSync(join(tmpdir(), 'gero-crx-provenance-'));
   try {
     const copy = join(dir, basename(name));
     writeFileSync(copy, zip, { flag: 'wx' });
-    gh(attestationArgs(copy, { sourceRef }));
+    gh(attestationArgs(copy, { sourceRef }), ghPath);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -438,7 +463,7 @@ export async function promptPassphrase(question) {
 
 const COMMANDS = {
   keygen: { options: ['out', 'bits'], required: ['out'], positional: 0 },
-  sign: { options: ['sha256', 'sha256-file', 'expected-id', 'key', 'key-fingerprint', 'version', 'out', 'source-ref'], required: ['expected-id', 'key', 'key-fingerprint', 'version'], positional: 1 },
+  sign: { options: ['sha256', 'sha256-file', 'expected-id', 'key', 'key-fingerprint', 'version', 'out', 'source-ref', 'gh'], required: ['expected-id', 'key', 'key-fingerprint', 'version', 'gh'], positional: 1 },
   check: { options: ['key-fingerprint'], required: ['key-fingerprint'], positional: 2 },
   fingerprint: { options: [], required: [], positional: 1 },
   'public-key': { options: [], required: [], positional: 1 },
@@ -448,7 +473,7 @@ const USAGE = [
   'Usage:',
   '  node scripts/sign-release-crx.mjs keygen --out <private-key.pem> [--bits 3072]',
   '  node scripts/sign-release-crx.mjs sign <Gero-v<version>.zip> --sha256 <hex> | --sha256-file <file.sha256> --version <version>',
-  '        --expected-id <extension id> --key <private-key.pem> --key-fingerprint <hex> [--out <file.crx>] [--source-ref refs/heads/development|refs/heads/main]',
+  '        --expected-id <extension id> --key <private-key.pem> --key-fingerprint <hex> --gh <absolute path of gh> [--out <file.crx>] [--source-ref refs/heads/development|refs/heads/main]',
   '  node scripts/sign-release-crx.mjs check <file.crx> <Gero-v<version>.zip> --key-fingerprint <hex>',
   '  node scripts/sign-release-crx.mjs fingerprint <public-or-private-key.pem>',
   '  node scripts/sign-release-crx.mjs public-key <public-or-private-key.pem>',
@@ -527,6 +552,8 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     const sourceRef = options['source-ref'] ?? RELEASE_SOURCE_REF;
     if (!RELEASE_BRANCHES.includes(sourceRef)) throw new Error(`--source-ref must be one of the release branches: ${RELEASE_BRANCHES.join(', ')}`);
     refuseInsideRepo(options.key, 'The signing key', repoRoot);
+    const ghPath = trustedGhPath(options.gh, repoRoot);
+    log(`GitHub CLI: ${ghPath}`);
     const crxPath = resolve(options.out ?? zipPath.replace(/(\.zip)?$/i, '.crx'));
     if (extname(crxPath).toLowerCase() !== '.crx') throw new Error('--out must name a .crx file');
     for (const other of [zipPath, options.key, String(options.key).replace(/\.pem$/i, '.pub.pem')]) {
@@ -539,7 +566,7 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     const release = checkReleaseZip(zip, { sha256: published, expectedId: options['expected-id'], version: options.version });
     log(`${zipPath}: SHA-256 ${release.sha256} as published; version ${release.version} for ${release.extensionId}`);
     // Never skipped: without gh, or with GitHub unreachable, nothing is signed.
-    verifyProvenanceOf(zip, zipPath, gh, sourceRef);
+    verifyProvenanceOf(zip, zipPath, gh, ghPath, sourceRef);
     log(`Build provenance checked: made by the release workflow on ${sourceRef}`);
 
     const { text, passphrase } = await readKeyFile(options.key, prompt, repoRoot);

@@ -34,7 +34,7 @@ The upload job uses the package built at the start of the same run, so approve i
 | Store state | The item is taken down; another version is in review or approved and waiting; or the published version is not lower than this one |
 | Upload | The store reads a different version from the ZIP, or does not accept the upload |
 | Provenance | GitHub cannot sign or store the build provenance attestation of the ZIP: nothing is uploaded |
-| Signed upload (opted-in listing, on the key holder's machine) | The checkout is not the recorded signer commit, or not clean; the ZIP's SHA-256 is not the published one; `gh attestation verify` does not accept those exact bytes; the ZIP is built for another extension or version; the key file is not encrypted as strongly as `keygen` writes it, the key is not RSA of 2048 bits or more, or not the one whose fingerprint is recorded below; an option is unknown or a required one is missing; or the CRX's archive is not the ZIP byte for byte, or `compare-release.mjs` finds a difference (see [Verified CRX uploads](#4-verified-crx-uploads)) |
+| Signed upload (opted-in listing, on the key holder's machine) | The checkout is not the recorded signer commit, or not clean; the ZIP's SHA-256 is not the published one; `gh attestation verify` does not accept those exact bytes; the ZIP is built for another extension or version; the key file is not encrypted as strongly as `keygen` writes it, the key is not RSA of 2048 bits or more, or not the one whose fingerprint is recorded below; `--gh` is not an absolute path to `gh.exe` outside any git repository; an option is unknown or a required one is missing; or the CRX's archive is not the ZIP byte for byte, or `compare-release.mjs` finds a difference (see [Verified CRX uploads](#4-verified-crx-uploads)) |
 
 ### Release integrity
 
@@ -218,7 +218,7 @@ The key does not stop a key holder whose machine and dashboard login are both co
 [`scripts/sign-release-crx.mjs`](../../scripts/sign-release-crx.mjs) runs on the key holder's machine. It needs Git, Node 24 and the GitHub CLI (`gh`), signed in with an account that can read the draft release. It loads only Node's built-ins and its two sibling scripts (`release-zip.mjs`, `compare-release.mjs`), so no `npm install` is needed and no dependency code runs beside the key. It refuses an option it does not know, so a misspelt option never skips a check.
 
 - `keygen` makes an RSA key, 3072 bits by default (`--bits`, at least 2048), as encrypted PKCS#8 PEM: PBKDF2-HMAC-SHA256 with 1,000,000 iterations and AES-256-CBC, so a copied file is expensive to attack. `--out` must end in `.pem`; the public key is written beside it as `<name>.pub.pem`. It never writes inside a git work tree (links resolved) or over an existing file.
-- `sign` needs `--version` and `--key-fingerprint`. It checks the ZIP's SHA-256 against the published one and its extension ID and version, and runs `gh attestation verify` as in [Release integrity](#release-integrity) on a private copy of exactly the bytes it signs. It takes only a key file encrypted at least as strongly as `keygen` writes one, and only the key with the recorded fingerprint. It then wraps those bytes in a CRX3 signed by the key: nothing is unpacked or re-zipped. It writes only a new `.crx` file, never over an existing file, the ZIP or a key. Finally it reads the CRX back and runs the checks of `check`.
+- `sign` needs `--version`, `--key-fingerprint` and `--gh`, the absolute path of the installed GitHub CLI (never one inside a git repository; it prints the path it runs). It checks the ZIP's SHA-256 against the published one and its extension ID and version, and runs `gh attestation verify` as in [Release integrity](#release-integrity) on a private copy of exactly the bytes it signs. It takes only a key file encrypted at least as strongly as `keygen` writes one, and only the key with the recorded fingerprint. It then wraps those bytes in a CRX3 signed by the key: nothing is unpacked or re-zipped. It writes only a new `.crx` file, never over an existing file, the ZIP or a key. Finally it reads the CRX back and runs the checks of `check`.
 - `check` needs `--key-fingerprint`. It checks a CRX against the ZIP: the signature by its own key, that key's fingerprint, the archive inside (the ZIP byte for byte) and `compare-release.mjs`'s file comparison.
 - `fingerprint` prints the fingerprint and CRX key ID of a public or private key file. `public-key` prints only the public key (PEM), whatever the file is called.
 - A private key file is never read from inside a git work tree.
@@ -358,26 +358,32 @@ Opt the **beta** listing in first, and ship one beta through the signed path bef
    git merge-base --is-ancestor $env:GERO_SIGNER_COMMIT origin/development; if ($LASTEXITCODE -ne 0) { "STOP: the signer commit is not on development" } elseif ((git rev-parse HEAD) -ne $env:GERO_SIGNER_COMMIT) { "STOP: this checkout is not at the signer commit" } elseif (git status --porcelain) { "STOP: the checkout has changes or extra files" } else { "OK: clean checkout at the signer commit" }
    ```
 
-4. Download the ZIP from the draft release:
+4. Find the installed GitHub CLI. `sign` runs it only by this absolute path and refuses one inside any git repository: started by its bare name from the checkout, Node on Windows would run a `gh.exe` placed in the checkout instead. PowerShell never runs a program from the current folder by its bare name, so this finds the installed one. It must print the GitHub CLI's install folder (by default `C:\Program Files\GitHub CLI\gh.exe`):
 
    ```powershell
-   gh release download "v$env:GERO_VERSION" --repo Gero-Labs/gerowallet --pattern "Gero-v$env:GERO_VERSION.zip" --dir $env:GERO_RELEASE_DIR
+   $env:GERO_GH = (Get-Command gh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source; $env:GERO_GH
    ```
 
-5. Sign it. `sign` asks for the key's passphrase and writes `Gero-v<version>.crx` beside the ZIP (it refuses if that file already exists). If any check fails it signs nothing: do not work around a failed check, find out why first.
+5. Download the ZIP from the draft release:
 
    ```powershell
-   node scripts\sign-release-crx.mjs sign "$env:GERO_RELEASE_DIR\Gero-v$env:GERO_VERSION.zip" --sha256 $env:GERO_ZIP_SHA256 --expected-id $env:GERO_EXTENSION_ID --version $env:GERO_VERSION --key $env:GERO_CRX_KEY --key-fingerprint $env:GERO_CRX_KEY_FINGERPRINT
+   & $env:GERO_GH release download "v$env:GERO_VERSION" --repo Gero-Labs/gerowallet --pattern "Gero-v$env:GERO_VERSION.zip" --dir $env:GERO_RELEASE_DIR
    ```
 
-6. Compare the CRX with the ZIP using the repository's comparison. It must exit with 0 and print `identical`. Here `--expected-id` is the signing key's CRX key ID, because the upload is signed with that key and not the extension's:
+6. Sign it. `sign` asks for the key's passphrase and writes `Gero-v<version>.crx` beside the ZIP (it refuses if that file already exists). It prints the GitHub CLI it runs. If any check fails it signs nothing: do not work around a failed check, find out why first.
+
+   ```powershell
+   node scripts\sign-release-crx.mjs sign "$env:GERO_RELEASE_DIR\Gero-v$env:GERO_VERSION.zip" --sha256 $env:GERO_ZIP_SHA256 --expected-id $env:GERO_EXTENSION_ID --version $env:GERO_VERSION --key $env:GERO_CRX_KEY --key-fingerprint $env:GERO_CRX_KEY_FINGERPRINT --gh $env:GERO_GH
+   ```
+
+7. Compare the CRX with the ZIP using the repository's comparison. It must exit with 0 and print `identical`. Here `--expected-id` is the signing key's CRX key ID, because the upload is signed with that key and not the extension's:
 
    ```powershell
    node scripts\compare-release.mjs "$env:GERO_RELEASE_DIR\Gero-v$env:GERO_VERSION.zip" "$env:GERO_RELEASE_DIR\Gero-v$env:GERO_VERSION.crx" --expected-id $env:GERO_CRX_KEY_ID
    ```
 
-7. Upload it: in the Developer Dashboard, open the listing, then **Package** → **Upload new package**, and choose `Gero-v<version>.crx`. Then **Submit for review**. To publish as soon as Google approves (as `submission=publish`, #1801), leave deferred publishing unticked. To publish by hand later (as `staged`), tick it; an approved item then has 30 days to be published. A rollout percentage is set in the dashboard too. Upload nothing but the CRX that `sign` wrote.
-8. Once the version is live, compare the CRX the store serves with the ZIP, as [REPRODUCIBLE_BUILD.md](../../REPRODUCIBLE_BUILD.md) does. It must print `identical (apart from the store's _metadata/ and manifest update_url)`. A `manifest.json` difference that names an older version means the update server does not serve the new version yet: try again later.
+8. Upload it: in the Developer Dashboard, open the listing, then **Package** → **Upload new package**, and choose `Gero-v<version>.crx`. Then **Submit for review**. To publish as soon as Google approves (as `submission=publish`, #1801), leave deferred publishing unticked. To publish by hand later (as `staged`), tick it; an approved item then has 30 days to be published. A rollout percentage is set in the dashboard too. Upload nothing but the CRX that `sign` wrote.
+9. Once the version is live, compare the CRX the store serves with the ZIP, as [REPRODUCIBLE_BUILD.md](../../REPRODUCIBLE_BUILD.md) does. It must print `identical (apart from the store's _metadata/ and manifest update_url)`. A `manifest.json` difference that names an older version means the update server does not serve the new version yet: try again later.
 
    ```powershell
    $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=142.0&acceptformat=crx3&x=id%3D$env:GERO_EXTENSION_ID%26uc" -OutFile "$env:GERO_RELEASE_DIR\store.crx"
@@ -387,7 +393,7 @@ Opt the **beta** listing in first, and ship one beta through the signed path bef
    node scripts\compare-release.mjs "$env:GERO_RELEASE_DIR\Gero-v$env:GERO_VERSION.zip" "$env:GERO_RELEASE_DIR\store.crx" --expected-id $env:GERO_EXTENSION_ID
    ```
 
-9. Publish the GitHub release `v<version>`, as in step 5 of [How a version reaches users](#1-how-a-version-reaches-users).
+10. Publish the GitHub release `v<version>`, as in step 5 of [How a version reaches users](#1-how-a-version-reaches-users).
 
 ### A lost key, or one someone else may have
 
@@ -408,9 +414,9 @@ Public sources answer the questions below only in part. Write each answer here a
 |---|---|
 | Must the first signed CRX be uploaded through the dashboard? | The docs do not say. A community answer in [this thread](https://groups.google.com/a/chromium.org/g/chromium-extensions/c/SybCdMk2LIE), not from Google, says so. This runbook uploads through the dashboard every time, so it does not depend on the answer. |
 | Does an API upload need a `.crx` file name? | Yes: [Update your item](https://developer.chrome.com/docs/webstore/update) sends `X-Goog-Upload-File-Name: <name>.crx` with `X-Goog-Upload-Protocol: raw`, and a Google reply in the thread above says the API picks the file type by its name. It matters only if uploads move to the API (below). |
-| Is the ZIP refused afterwards? | The docs say every update must then be a CRX signed with the key. The thread reports `PKG_MUST_UPDATE_AS_CRX` from the API. Hence `CWS_VERIFIED_UPLOADS` (step 6 above). |
+| Is the ZIP refused afterwards? | The docs say every update must then be a CRX signed with the key. The thread reports `PKG_MUST_UPDATE_AS_CRX` from the API. Hence `CWS_VERIFIED_UPLOADS` (step 6 of the one-time steps). |
 | Does publishing on approval (#1801) still work? | Nothing in the docs says publishing changes with CRX uploads. Check that the dashboard's submit dialog still offers to publish on approval after a CRX upload. |
-| Does the store change anything else? | The store repackages the upload with the listing's key. Check that `_metadata/` and the `update_url` line remain the only differences (step 8). |
+| Does the store change anything else? | The store repackages the upload with the listing's key. Check that `_metadata/` and the `update_url` line remain the only differences (step 9 of [Each release](#each-release)). |
 | Is a 3072-bit key accepted? | The docs require RSA and show 2048 bits. See step 5 above. |
 | Changing the key, opting out | Lost key: support, up to one week (docs). Changing the key otherwise, opting out and compromise are not documented. |
 
@@ -448,6 +454,7 @@ The store API could take the signed CRX from the key holder's machine, but that 
 | `sign` says the ZIP `is not the package the workflow verified`, or `gh attestation verify did not accept the ZIP` | Nothing was signed. Check that `$env:GERO_ZIP_SHA256` is the run summary's value and that the ZIP came from release `v<version>`. If it still fails, stop: the release may hold another file. Find out why before anything else. |
 | `sign` says the key is `not the recorded` one | The key file is not the opted-in key, or `$env:GERO_CRX_KEY_FINGERPRINT` is wrong. Compare with [Status](#status) using `fingerprint`. |
 | `sign` says the key file is `not encrypted` or `too weak` | The key was not made with `keygen` (OpenSSL and Node encrypt with 2048 PBKDF2 iterations by default). Before opting in, make a new key with `keygen`. A key the store already holds must not stay in a weakly encrypted file: replace it as in [A lost key, or one someone else may have](#a-lost-key-or-one-someone-else-may-have). |
+| `sign` says `--gh` is `inside a git repository`, `must be the absolute path` or `must name gh.exe` | Set `$env:GERO_GH` with step 4 of [Each release](#each-release) and pass it. It must be the installed GitHub CLI; a `gh.exe` in a checkout is never run. If `Get-Command` itself prints a path inside a repository, stop: something put that folder on `PATH`. |
 | `sign` says the `.crx` `already exists` | An earlier attempt wrote it. Delete that file (never upload it unchecked), then sign again. |
 | The signer commit check prints `STOP` | Do not sign. Find out why the checkout differs, or why the signer commit is not on `development`. If the scripts changed, see [The signer commit](#the-signer-commit). |
 | The run summary says `NOT ready for its signed upload` | The store checks passed but release `v<version>` does not hold the ZIP and its SHA-256. Follow the "Publish the package and its SHA-256 on the GitHub release" row above; sign only once the release holds the package. |

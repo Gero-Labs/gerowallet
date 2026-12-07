@@ -6,14 +6,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 // vitest's worker leaves the global process.execPath undefined.
 import { execPath } from 'node:process';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 // The test config resolves node:crypto to a browser polyfill; these scripts run on Node.
 vi.mock('node:crypto', async () => (await import('node:module')).createRequire(import.meta.url)('node:crypto'));
 import { comparePackages, isIdentical, loadPackage } from './compare-release.mjs';
 import { readCrx, sha256, zipEntries } from './release-zip.mjs';
 import {
   KEYGEN_PBKDF2_ITERATIONS, applyTypedChunk, assertRsaKey, assertStrongKeyFile, attestationArgs, checkReleaseZip, checkSignedCrx,
-  generateSigningKey, insideDirectory, keyEncryption, keyInfo, loadSigningKey, main, packCrx3, parseArgs, parseSha256,
+  generateSigningKey, insideDirectory, keyEncryption, keyInfo, loadSigningKey, main, packCrx3, parseArgs, parseSha256, runGh, trustedGhPath,
 } from './sign-release-crx.mjs';
 
 // Every key here is a throwaway made for this test run; none is ever written outside a temp dir.
@@ -37,12 +37,20 @@ const releaseZip = (key, version = '2.9.0') => zipEntries([
   ['manifest.json', Buffer.from(`{\n  "key": "${key}",\n  "manifest_version": 3,\n  "version": "${version}"\n}\n`)],
 ], { epoch: EPOCH });
 
+/** The file name the GitHub CLI has on this platform. */
+const GH_NAME = process.platform === 'win32' ? 'gh.exe' : 'gh';
+let ghDir; // holds a stand-in "installed" gh outside any git work tree; the tests' gh mock never runs it
+let ghPath;
 beforeAll(() => {
   signing = generateSigningKey({ bits: 2048, passphrase: PASSPHRASE });
   const identity = manifestKey();
   identityId = identity.id;
   zip = releaseZip(identity.key);
+  ghDir = mkdtempSync(join(tmpdir(), 'sign-release-crx-gh-'));
+  ghPath = join(ghDir, GH_NAME);
+  writeFileSync(ghPath, 'stand-in');
 });
+afterAll(() => rmSync(ghDir, { recursive: true, force: true }));
 
 /** Writes the release ZIP and its .sha256 as the GitHub release carries them, and the key. */
 function releaseFiles({ keyPem = signing.privatePem } = {}) {
@@ -62,7 +70,7 @@ const run = async (argv, { passphrases = [PASSPHRASE], gh = vi.fn(), repoRoot = 
   return { lines, gh };
 };
 const signArgs = ({ zipPath, keyPath }, extra = []) => ['sign', zipPath, '--sha256', sha256(zip), '--version', '2.9.0', '--expected-id', identityId,
-  '--key', keyPath, '--key-fingerprint', signing.fingerprint, ...extra];
+  '--key', keyPath, '--key-fingerprint', signing.fingerprint, '--gh', ghPath, ...extra];
 
 describe('the signing key', () => {
   it('is RSA, encrypted with PBKDF2 at keygen strength, with a public key for the dashboard', () => {
@@ -158,7 +166,7 @@ describe('checkReleaseZip', () => {
 });
 
 describe('parseArgs', () => {
-  const sign = ['x.zip', '--sha256', 'a'.repeat(64), '--version', '1.0.0', '--expected-id', 'a'.repeat(32), '--key', 'k.pem', '--key-fingerprint', 'b'.repeat(64)];
+  const sign = ['x.zip', '--sha256', 'a'.repeat(64), '--version', '1.0.0', '--expected-id', 'a'.repeat(32), '--key', 'k.pem', '--key-fingerprint', 'b'.repeat(64), '--gh', 'g'];
 
   it('takes the options of its command', () => {
     expect(parseArgs('sign', sign).options['key-fingerprint']).toBe('b'.repeat(64));
@@ -170,6 +178,7 @@ describe('parseArgs', () => {
     expect(() => parseArgs('sign', [...sign, '--version', '1.0.1'])).toThrow(/given twice/);
     expect(() => parseArgs('sign', sign.filter((_, i) => i < 9 || i > 10))).toThrow(/needs --key-fingerprint/);
     expect(() => parseArgs('sign', sign.filter((_, i) => i !== 3 && i !== 4))).toThrow(/needs --version/);
+    expect(() => parseArgs('sign', sign.slice(0, -2))).toThrow(/needs --gh/);
     expect(() => parseArgs('check', ['a.crx', 'a.zip'])).toThrow(/needs --key-fingerprint/);
     expect(() => parseArgs('fingerprint', ['k.pem', '--out', 'x'])).toThrow(/no option --out/);
     expect(() => parseArgs('nope', [])).toThrow(/Usage/);
@@ -231,6 +240,8 @@ describe('the command line', () => {
     expect(attested[0].path).not.toBe(files.zipPath); // a private copy, deleted afterwards
     expect(existsSync(attested[0].path)).toBe(false);
     expect(gh.mock.calls[0][0]).toEqual(attestationArgs(attested[0].path));
+    expect(gh.mock.calls[0][1]).toBe(trustedGhPath(ghPath, resolve('.'))); // run by its absolute path
+    expect(lines).toContain(`GitHub CLI: ${gh.mock.calls[0][1]}`);
     expect(readCrx(readFileSync(files.crxPath)).zip.equals(zip)).toBe(true);
     expect(lines.join('\n')).toMatch(/byte for byte/);
 
@@ -306,6 +317,50 @@ describe('the command line', () => {
       const { lines } = await run(['public-key', join(dir, file)], { passphrases });
       expect(lines).toEqual([signing.publicPem.trim()]);
     }
+  });
+});
+
+describe('the GitHub CLI', () => {
+  it('is taken only by an absolute path to an existing gh outside any git work tree', () => {
+    expect(trustedGhPath(ghPath, resolve('.'))).toMatch(new RegExp(`${GH_NAME.replace('.', '\\.')}$`));
+    expect(() => trustedGhPath('gh', resolve('.'))).toThrow(/absolute path/);
+    expect(() => trustedGhPath(join('.', GH_NAME), resolve('.'))).toThrow(/absolute path/);
+    expect(() => trustedGhPath(join(ghDir, 'missing', GH_NAME), resolve('.'))).toThrow(/not a file/);
+    const other = join(ghDir, 'not-gh.exe');
+    writeFileSync(other, 'x');
+    expect(() => trustedGhPath(other, resolve('.'))).toThrow(/must name/);
+  });
+
+  it('a gh planted in a checkout is never run, and nothing is signed', async () => {
+    // As placed by a commit, or by anything that can write to the checkout the signer runs from.
+    const checkout = tempDir();
+    mkdirSync(join(checkout, '.git'));
+    const planted = join(checkout, GH_NAME);
+    writeFileSync(planted, 'planted');
+    const files = releaseFiles();
+    const gh = vi.fn();
+    const args = signArgs(files);
+    args[args.indexOf('--gh') + 1] = planted;
+    await expect(run(args, { gh, passphrases: [] })).rejects.toThrow(/inside a git repository/);
+    // The repository the script itself runs from, where the runbook's commands start.
+    const inThisRepo = join(mkdtempSync(join(resolve('scripts'), '.planted-gh-')), GH_NAME);
+    try {
+      writeFileSync(inThisRepo, 'planted');
+      args[args.indexOf('--gh') + 1] = inThisRepo;
+      await expect(run(args, { gh, passphrases: [] })).rejects.toThrow(/inside a git repository/);
+    } finally {
+      rmSync(resolve(inThisRepo, '..'), { recursive: true, force: true });
+    }
+    args.splice(args.indexOf('--gh'), 2);
+    await expect(run(args, { gh, passphrases: [] })).rejects.toThrow(/needs --gh/);
+    expect(gh).not.toHaveBeenCalled();
+    expect(existsSync(files.crxPath)).toBe(false);
+  });
+
+  it('runGh runs exactly the absolute path it is given, never a bare name', () => {
+    expect(() => runGh(['-e', 'process.exit(0)'], execPath)).not.toThrow();
+    expect(() => runGh(['-e', 'process.exit(3)'], execPath)).toThrow(/did not accept/);
+    expect(() => runGh(['--version'], 'gh')).toThrow(/absolute path/);
   });
 });
 
