@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { derivedEnv } from './env-defaults.mjs';
+import { derivedEnv, envDefaults } from './env-defaults.mjs';
+
+describe('ownership defaults', () => {
+  it('applies the wallet defaults per build and respects explicit overrides', () => {
+    const resolve = envDefaults().configResolved.handler;
+    const standard = { env: {} };
+    resolve(standard);
+    expect(standard.env).toMatchObject({
+      VITE_OWNERSHIP_ENABLED: 'true', VITE_OWNERSHIP_NATIVE: 'true', VITE_OWNERSHIP_PARALLEL: '0',
+    });
+    const browser = { env: { VITE_OWNERSHIP_NATIVE: 'false' } };
+    resolve(browser);
+    expect(browser.env).toMatchObject({ VITE_OWNERSHIP_ENABLED: 'true', VITE_OWNERSHIP_NATIVE: 'false' });
+    const disabled = { env: { VITE_OWNERSHIP_ENABLED: '' } };
+    resolve(disabled);
+    expect(disabled.env.VITE_OWNERSHIP_ENABLED).toBe('');
+  });
+});
 
 describe('derivedEnv', () => {
   it('derives Nexus from the backend and the flag service from Gero Sync', () => {

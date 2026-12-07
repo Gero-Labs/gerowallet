@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
+import { browserFiles, nativeFiles } from './ownership-package.fixture.mjs';
 
 let directory;
 const key = Buffer.from('synthetic-public-manifest-key').toString('base64');
@@ -49,17 +50,20 @@ describe('release artifact gate', () => {
       cross_origin_embedder_policy: { value: 'require-corp' },
       cross_origin_opener_policy: { value: 'same-origin' },
     };
-    const browserFiles = [
-      'guard.js', 'prover-worker.js', 'wasm_exec.js', 'msm-worker.js', 'msmworker.wasm', 'proof-destination.wasm',
-    ].map(name => 'runtime/' + name).concat([
-      'manifest.json', 'manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
-      'reclaim-deployment.json', 'ownership.pk.idx.json', 'ownership.vk',
-    ].map(name => 'assets/' + name), ['LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt']);
-    const nativeFiles = ['runtime/native-verify.wasm', 'runtime/nativeVerifyWorker.js', 'runtime/native-frame.html'];
     const packageFiles = files => files.forEach(file => write('ownership/' + file, 'fixture'));
     const inspect = env => inspectReleaseArtifact(directory, { ...options, env }).problems;
 
     afterEach(() => vi.unstubAllEnvs());
+
+    it('requires both runtimes by default and honors a disabled custom build', () => {
+      vi.stubEnv('VITE_OWNERSHIP_ENABLED', undefined);
+      vi.stubEnv('VITE_OWNERSHIP_NATIVE', undefined);
+      const inspectDefault = () => inspectReleaseArtifact(directory, { expectedVersion: options.expectedVersion }).problems;
+      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/native-verify.wasm'));
+      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/proof-destination.wasm'));
+      vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'false');
+      expect(inspectDefault()).toEqual([]);
+    });
 
     it('reads release flags from the environment when no explicit env is passed', () => {
       vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'true');

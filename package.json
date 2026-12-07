@@ -25,7 +25,7 @@
     "pack:zip:beta": "rimraf extension/*.zip && jszip-cli add extension/* -o ./extension/Gero-v${npm_package_version}-Beta.zip",
     "pack:crx": "crx pack extension -o ./extension.crx",
     "start:chromium": "web-ext run --source-dir ./extension --target=chromium",
-    "clear": "rimraf --glob extension/assets extension/background extension/js extension/content extension/index.html extension/sidepanel.html extension/sidepanel extension/manifest.json",
+    "clear": "rimraf --glob extension/assets extension/ownership extension/offscreen extension/background extension/js extension/content extension/index.html extension/sidepanel.html extension/sidepanel extension/manifest.json",
     "lint": "eslint --cache .",
     "test": "vitest run",
     "test:watch": "vitest",

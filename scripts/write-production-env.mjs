@@ -20,6 +20,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { ownershipBuildEnv } from './ownership-build.mjs';
 import { DERIVED, derivedEnv } from './derived-env.mjs';
 
 export const VARIABLES = [
@@ -46,7 +47,7 @@ export const REQUIRED = ['VITE_BACKEND_URL', 'VITE_SYNC_WS_URL'];
  * Pinned whatever the variables say. debugLog() output includes wallet records, unlock
  * responses and PRF metadata, so a release must never enable it.
  */
-export const PINNED = { VITE_DEBUG_STORES: 'false' };
+export const PINNED = { VITE_DEBUG_STORES: 'false', ...ownershipBuildEnv() };
 
 export function productionEnv(env) {
   const missing = REQUIRED.filter(name => !(env[name] ?? '').trim());
