@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { build } from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { devOwnershipAssets } from './dev-ownership.mjs';
+import { envDefaults } from './env-defaults.mjs';
 import { OFFSCREEN_PROVER_PAGE, offscreenProverStandsAlone } from './offscreen-prover-guard.mjs';
 
 vi.mock('vite', () => ({ build: vi.fn() }));
@@ -28,7 +29,9 @@ describe('ownership assets for the Vite dev server', () => {
     expect(plugin.apply).toBe('serve');
     const mode = 'development';
     const { define } = plugin.config({}, { mode });
-    await plugin.configureServer({ config: { mode, env: { VITE_OWNERSHIP_ENABLED: 'true' } } });
+    const config = { mode, env: {} };
+    envDefaults().configResolved.handler(config);
+    await plugin.configureServer({ config });
     expect(build).toHaveBeenCalledOnce();
     const [options] = build.mock.calls[0];
     expect(options).toMatchObject({
@@ -45,6 +48,11 @@ describe('ownership assets for the Vite dev server', () => {
     });
     const output = options.build.rollupOptions.output.entryFileNames.replace('[name]', 'ownership-prepare');
     expect(JSON.parse(define['import.meta.env.DEV_OWNERSHIP_WORKER'])).toBe(output);
+    // The worker build has configFile:false. Without its own env plugin the
+    // dashboard can offer a method that the offscreen document then rejects.
+    const nested = { env: {} };
+    options.plugins.find(p => p.name === 'gero-env-defaults').configResolved.handler(nested);
+    expect(nested.env).toEqual(config.env);
     expect(options.plugins).toContain(offscreenProverStandsAlone);
     expect(options.plugins).toContainEqual(expect.objectContaining({ name: 'gero-ownership-assets' }));
   });

@@ -45,7 +45,8 @@ export const REQUIRED = ['VITE_BACKEND_URL', 'VITE_SYNC_WS_URL'];
 
 /**
  * Pinned whatever the variables say. debugLog() output includes wallet records, unlock
- * responses and PRF metadata, so a release must never enable it.
+ * responses and PRF metadata, so a release must never enable it. Ownership
+ * availability is reviewed with the source and reproduced from the same commit.
  */
 export const PINNED = { VITE_DEBUG_STORES: 'false', ...ownershipBuildEnv() };
 
