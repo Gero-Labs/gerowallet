@@ -277,6 +277,11 @@ export interface StoredSetup {
   readonly duplicates?: readonly DuplicateJoin[];
   readonly state: 'open' | 'closed' | 'expired' | 'completed';
   readonly vaultId?: string;
+  /**
+   * The vault this setup's new vault replaces, as the release stage's count validated it when the
+   * setup started (GV-37, `stageReservations.ts`): no other reservation may claim it meanwhile.
+   */
+  readonly replacing?: string;
   /** The setup state relay, once every cosigner joined and this device made its binding. */
   readonly relay?: StoredRelay;
   /** Viewers and proposers who joined by link (GV-153), in the order they joined. */

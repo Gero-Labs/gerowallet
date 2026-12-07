@@ -110,6 +110,7 @@
         <p class="t-body-sm">{{ $t(candidateTextKey) }}</p>
         <CandidateAcceptPanel v-if="record.origin !== 'created'" v-model:agreed="agreed" :busy="accepting" @accept="accept()" />
         <GNote v-if="acceptFailed" tone="error" role="alert">{{ $t('gerovault.detail.candidate.acceptFailed') }}</GNote>
+        <GNote v-if="acceptRefusal" icon="mdi-lock-outline" role="status" data-test="vault-candidate-stage-full">{{ $t(acceptRefusal) }}</GNote>
       </section>
 
       <!-- Why deposits are off, and the next step when there is one. With every cosigner checked here the
@@ -275,7 +276,10 @@ import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
 import { useVaultDrill } from '@/modules/gerovault/release/useVaultDrill';
-import { GEROVAULT_DRILL_INPUTS } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from '@/modules/gerovault/detail/contextKeys';
+import { nativeChainFacts } from '@/modules/gerovault/recovery/chainFacts';
+import { releaseVaultCount } from '@/modules/gerovault/release/releaseCaps';
+import { isNeverUsed, vaultCountRefusal, withStageReservation } from '@/modules/gerovault/release/stageVaultCount';
 import { DRILL_MAX_LOVELACE, isOwnerWallet } from '@/modules/gerovault/release/firstSpendDrill';
 
 defineOptions({ name: 'GerovaultVault' });
@@ -442,10 +446,25 @@ const candidateTextKey = computed(() => {
 const agreed = ref(false);
 const accepting = ref(false);
 const acceptFailed = ref(false);
+/** The release stage's vault count refused the accept (GV-37): its i18n key. */
+const acceptRefusal = ref<string | null>(null);
+const injectedStageReservation = inject(GEROVAULT_STAGE_RESERVATION, null);
 watch(vaultId, () => {
   agreed.value = false;
   acceptFailed.value = false;
+  acceptRefusal.value = null;
 });
+
+/**
+ * Whether accepting this candidate makes a NEW vault for the stage's count (GV-37): only one the chain
+ * shows never used; one in use, or whose chain cannot be read here, is a recovery and is never counted.
+ */
+async function candidateIsNew(row: VaultRecord): Promise<boolean> {
+  if (releaseVaultCount(row.network) === null) return false;
+  const address = facts.value?.addresses.base;
+  const reader = chain.reader.value;
+  return isNeverUsed(address && reader ? await nativeChainFacts(reader, row.network, address).catch(() => ({})) : {});
+}
 
 async function accept(): Promise<void> {
   const row = record.value;
@@ -453,8 +472,20 @@ async function accept(): Promise<void> {
   if (!row || wallet === undefined || !agreed.value || accepting.value) return;
   accepting.value = true;
   acceptFailed.value = false;
+  acceptRefusal.value = null;
   try {
-    replace(await store.accept(wallet, row.vaultId));
+    const accept = () => store.accept(wallet, row.vaultId);
+    if (await candidateIsNew(row)) {
+      // The place is taken in the worker for the accept, and given back once the row holds it.
+      const held = await withStageReservation(row.network, { adding: [row.vaultId] }, accept, injectedStageReservation ?? undefined);
+      if ('check' in held) {
+        acceptRefusal.value = vaultCountRefusal(held.check);
+        return;
+      }
+      replace(held.value);
+    } else {
+      replace(await accept());
+    }
     agreed.value = false;
   } catch {
     acceptFailed.value = true;

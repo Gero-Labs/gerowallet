@@ -31,6 +31,13 @@ export const VAULT_RELEASE_STAGE: Readonly<Record<VaultNetwork, ReleaseStage | n
 /** The most Gero builds put into one vault at each stage, in US dollars. */
 export const STAGE_CAP_USD: Readonly<Record<ReleaseStage, number>> = Object.freeze({ 0: 1_000, 1: 10_000, 2: 100_000 });
 
+/**
+ * The most vaults each stage allows on its network (Decided 27 Nov 2026): 5 team vaults, 50 by
+ * invitation, 250 open. A device holds it to the vaults it can see (`stageVaultCount.ts`); a count
+ * across every device belongs to the relay.
+ */
+export const STAGE_VAULT_COUNT: Readonly<Record<ReleaseStage, number>> = Object.freeze({ 0: 5, 1: 50, 2: 250 });
+
 /** The network's stage, or null when it is uncapped. */
 export function releaseStage(network: VaultNetwork): ReleaseStage | null {
   return VAULT_RELEASE_STAGE[network] ?? null;
@@ -40,6 +47,12 @@ export function releaseStage(network: VaultNetwork): ReleaseStage | null {
 export function releaseCapUsd(network: VaultNetwork): number | null {
   const stage = releaseStage(network);
   return stage === null ? null : STAGE_CAP_USD[stage];
+}
+
+/** The network's vault count, or null when it is uncapped. */
+export function releaseVaultCount(network: VaultNetwork): number | null {
+  const stage = releaseStage(network);
+  return stage === null ? null : STAGE_VAULT_COUNT[stage];
 }
 
 /** What a vault holds, or what a send adds to it: ADA, and how many kinds of token. */

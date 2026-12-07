@@ -11,6 +11,8 @@ import { TREZOR_VAULT_ERROR_KEYS } from '@/modules/gerovault/trezor/messages';
 
 export const INVITE_PROBLEM_KEYS: Readonly<Record<InviteClientCode, string>> = {
   DEVICE_NOT_OPEN: 'gerovault.create.unavailable.device',
+  STAGE_FULL: 'gerovault.release.countFull',
+  COUNT_UNKNOWN: 'gerovault.release.countUnknown',
   NOT_FOUND: 'gerovault.invite.problem.NOT_FOUND',
   INVALID_INPUT: 'gerovault.invite.problem.INVALID_INPUT',
   INVALID_NAME: 'gerovault.create.labelRule',
