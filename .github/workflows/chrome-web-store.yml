@@ -815,6 +815,7 @@ jobs:
       # published when the store version goes live); one that exists gets the two files. A file
       # of the same name that is not this ZIP is never replaced: the step fails instead.
       - name: Publish the package and its SHA-256 on the GitHub release
+        id: github_release
         env:
           GH_TOKEN: ${{ github.token }}
           ZIP_SHA256: ${{ needs.verify.outputs.zip_sha256 }}
@@ -873,6 +874,8 @@ jobs:
 
       - name: Summary
         if: ${{ !cancelled() }}
+        env:
+          GITHUB_RELEASE_OUTCOME: ${{ steps.github_release.outcome }}
         run: |
           node --input-type=module <<'NODE' >> "$GITHUB_STEP_SUMMARY"
           import fs from 'node:fs';
@@ -881,6 +884,12 @@ jobs:
           const report = JSON.parse(fs.readFileSync(file, 'utf8'));
           if (!report.ok) { console.log(`### Chrome Web Store step failed\n\n${report.error}`); process.exit(0); }
           if (report.signedUpload) {
+            // The key holder signs the ZIP published on the GitHub release: without it, nothing is ready.
+            if (process.env.GITHUB_RELEASE_OUTCOME !== 'success') {
+              console.log(`### Gero ${report.version} is NOT ready for its signed upload\n`);
+              console.log(`The store checks passed, but "Publish the package and its SHA-256 on the GitHub release" did not succeed (${process.env.GITHUB_RELEASE_OUTCOME || 'not run'}), so release v${report.version} does not hold the package to sign. See that step's log.`);
+              process.exit(0);
+            }
             console.log(`### Gero ${report.version} is ready for its signed upload\n`);
             console.log(`Item \`${report.itemId}\` takes only CRX files signed with the release owner's key, so nothing was uploaded.`);
             console.log(`The release owner signs \`Gero-v${report.version}.zip\` from release v${report.version} and uploads the CRX in the Developer Dashboard (runbook: Verified CRX uploads).`);

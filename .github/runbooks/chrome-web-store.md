@@ -34,7 +34,7 @@ The upload job uses the package built at the start of the same run, so approve i
 | Store state | The item is taken down; another version is in review or approved and waiting; or the published version is not lower than this one |
 | Upload | The store reads a different version from the ZIP, or does not accept the upload |
 | Provenance | GitHub cannot sign or store the build provenance attestation of the ZIP: nothing is uploaded |
-| Signed upload (opted-in listing, on the key holder's machine) | The ZIP's SHA-256 is not the published one; `gh attestation verify` does not accept it; it is built for another extension or version; the key is not RSA of 2048 bits or more, or not the one whose fingerprint is recorded below; or the CRX's archive is not the ZIP byte for byte, or `compare-release.mjs` finds a difference (see [Verified CRX uploads](#4-verified-crx-uploads)) |
+| Signed upload (opted-in listing, on the key holder's machine) | The checkout is not the recorded signer commit, or not clean; the ZIP's SHA-256 is not the published one; `gh attestation verify` does not accept those exact bytes; the ZIP is built for another extension or version; the key file is not encrypted as strongly as `keygen` writes it, the key is not RSA of 2048 bits or more, or not the one whose fingerprint is recorded below; an option is unknown or a required one is missing; or the CRX's archive is not the ZIP byte for byte, or `compare-release.mjs` finds a difference (see [Verified CRX uploads](#4-verified-crx-uploads)) |
 
 ### Release integrity
 
@@ -200,26 +200,42 @@ Decided 6 Dec 2026 (GV-157, #1958): opt in, and keep the signing key off GitHub.
 | Backup holder | Named at opt-in |
 | Public key fingerprint (SHA-256 of the DER public key) | Recorded at opt-in |
 | CRX key ID of the signing key | Recorded at opt-in |
+| Signer commit (full SHA of the `development` commit the signing scripts run from) | Recorded at opt-in |
 
-Change this table in the same pull request as any change of key or holder. The fingerprint and the key ID are public values.
+Change this table in the same pull request as any change of key, holder or signer commit. The fingerprint, the key ID and the commit are public values. Both holders also keep their own copy of the fingerprint and the signer commit, outside this repository, and check this table against it before using either: a change they did not make here is a reason to stop.
 
 ### Who holds the key
 
 - One **key holder** signs every release, on their own Windows machine. They are a production release owner: in `CWS_RELEASERS` and a required reviewer of `chrome-web-store-production`.
 - One **backup holder**, the other release owner, keeps the sealed offline backup and uses it only when the key holder cannot sign.
 - The key exists only on the key holder's encrypted drive or removable medium, and in the offline backups. Never in this repository, a CI secret, a cloud drive, a chat or a Google account (Google's docs warn against the last).
-- The key file is encrypted with a passphrase (`keygen` does this). The passphrase lives in the team password manager, never on the same medium as a key file.
+- The key file is encrypted with a passphrase of at least 16 characters, for example five random words (`keygen` does this). The passphrase lives in the team password manager, never on the same medium as a key file.
 
 The key does not stop a key holder whose machine and dashboard login are both compromised. That is why `sign` signs only a ZIP whose SHA-256 is the published one and whose build provenance names this workflow on `development`. The signing key is not the extension's identity: a CRX signed with it carries the signing key's own CRX ID, not the extension ID, and the store repackages it with the listing's key.
 
 ### The signing script
 
-[`scripts/sign-release-crx.mjs`](../../scripts/sign-release-crx.mjs) runs on the key holder's machine. It needs Git, Node 24 and the GitHub CLI (`gh`), signed in with an account that can read the draft release. It uses Node's built-ins only, so no `npm install` is needed.
+[`scripts/sign-release-crx.mjs`](../../scripts/sign-release-crx.mjs) runs on the key holder's machine. It needs Git, Node 24 and the GitHub CLI (`gh`), signed in with an account that can read the draft release. It loads only Node's built-ins and its two sibling scripts (`release-zip.mjs`, `compare-release.mjs`), so no `npm install` is needed and no dependency code runs beside the key. It refuses an option it does not know, so a misspelt option never skips a check.
 
-- `keygen` makes an RSA key, 3072 bits by default (`--bits`, at least 2048), encrypted with a passphrase (AES-256, PKCS#8 PEM), and writes its public key beside it as `<name>.pub.pem`. It never writes inside the repository or over an existing file.
-- `sign` checks the ZIP's SHA-256 against the published one, runs `gh attestation verify` as in [Release integrity](#release-integrity), and checks the ZIP's extension ID and version. It then wraps the ZIP's exact bytes in a CRX3 signed by the key. Nothing is unpacked or re-zipped. Finally it reads the CRX back and runs the checks of `check`.
-- `check` checks a CRX against the ZIP: the signature by its own key, that key's fingerprint, the archive inside (the ZIP byte for byte) and `compare-release.mjs`'s file comparison.
-- `fingerprint` prints the fingerprint and CRX key ID of a public or private key file.
+- `keygen` makes an RSA key, 3072 bits by default (`--bits`, at least 2048), as encrypted PKCS#8 PEM: PBKDF2-HMAC-SHA256 with 1,000,000 iterations and AES-256-CBC, so a copied file is expensive to attack. `--out` must end in `.pem`; the public key is written beside it as `<name>.pub.pem`. It never writes inside a git work tree (links resolved) or over an existing file.
+- `sign` needs `--version` and `--key-fingerprint`. It checks the ZIP's SHA-256 against the published one and its extension ID and version, and runs `gh attestation verify` as in [Release integrity](#release-integrity) on a private copy of exactly the bytes it signs. It takes only a key file encrypted at least as strongly as `keygen` writes one, and only the key with the recorded fingerprint. It then wraps those bytes in a CRX3 signed by the key: nothing is unpacked or re-zipped. It writes only a new `.crx` file, never over an existing file, the ZIP or a key. Finally it reads the CRX back and runs the checks of `check`.
+- `check` needs `--key-fingerprint`. It checks a CRX against the ZIP: the signature by its own key, that key's fingerprint, the archive inside (the ZIP byte for byte) and `compare-release.mjs`'s file comparison.
+- `fingerprint` prints the fingerprint and CRX key ID of a public or private key file. `public-key` prints only the public key (PEM), whatever the file is called.
+- A private key file is never read from inside a git work tree.
+
+### The signer commit
+
+The key holder runs the signing scripts from one reviewed commit, the **signer commit** under [Status](#status), never from whatever `development` holds that day. A change to `sign-release-crx.mjs`, `release-zip.mjs` or `compare-release.mjs` could otherwise send the key away or sign other bytes, the moment one commit reached `development`. To move the signer commit (when one of those scripts changes), the key holder reads the diff of the three scripts between the two commits, line by line, before recording the new one:
+
+```powershell
+$env:GERO_NEW_SIGNER_COMMIT = "<the development commit to sign from next>"
+```
+
+```powershell
+Set-Location $env:GERO_REPO; git fetch origin; git diff $env:GERO_SIGNER_COMMIT $env:GERO_NEW_SIGNER_COMMIT -- scripts/sign-release-crx.mjs scripts/release-zip.mjs scripts/compare-release.mjs
+```
+
+Then they record it under [Status](#status) in a pull request and in their own copy.
 
 The CRX has the layout Chrome's own packer writes. Re-signing the archive of a CRX made by `chrome --pack-extension` with the same key gives that CRX byte for byte (checked on 7 Dec 2026 with a throwaway key).
 
@@ -229,14 +245,22 @@ The commands below are for Windows PowerShell 5.1, one step per block. A value i
 
 Opt the **beta** listing in first, and ship one beta through the signed path before production. That first signed release answers the open questions below without a production release at stake. Both listings can then use the same key.
 
-1. Use a clean checkout of this repository, on `development`:
+1. Choose the first signer commit: a `development` commit whose three signing scripts the key holder has read in full. Use a clean checkout of this repository, used for nothing else, at that commit, and check it (step 3 of [Each release](#each-release) does the same every time):
 
    ```powershell
    $env:GERO_REPO = "<folder of a clean checkout of Gero-Labs/gerowallet>"
    ```
 
    ```powershell
-   Set-Location $env:GERO_REPO; git fetch origin; git checkout --detach origin/development
+   $env:GERO_SIGNER_COMMIT = "<the full 40-character SHA of that commit>"
+   ```
+
+   ```powershell
+   Set-Location $env:GERO_REPO; git fetch origin; git checkout --detach $env:GERO_SIGNER_COMMIT
+   ```
+
+   ```powershell
+   git merge-base --is-ancestor $env:GERO_SIGNER_COMMIT origin/development; if ($LASTEXITCODE -ne 0) { "STOP: the signer commit is not on development" } elseif ((git rev-parse HEAD) -ne $env:GERO_SIGNER_COMMIT) { "STOP: this checkout is not at the signer commit" } elseif (git status --porcelain) { "STOP: the checkout has changes or extra files" } else { "OK: clean checkout at the signer commit" }
    ```
 
 2. Rehearse with a throwaway key, then delete it:
@@ -253,7 +277,7 @@ Opt the **beta** listing in first, and ship one beta through the signed path bef
    Remove-Item -Recurse "$env:TEMP\gero-crx-throwaway"
    ```
 
-3. Make the real key on the encrypted drive or removable medium that will hold it. `keygen` asks for the passphrase twice (at least 12 characters), then prints the fingerprint, the CRX key ID and the public key:
+3. Make the real key on the encrypted drive or removable medium that will hold it, as a `.pem` file. `keygen` asks for the passphrase twice (at least 16 characters), then prints the fingerprint and the CRX key ID:
 
    ```powershell
    $env:GERO_CRX_KEY = "<path of the key file on that drive, for example E:\gero-crx-signing\gero-crx-signing.pem>"
@@ -273,10 +297,10 @@ Opt the **beta** listing in first, and ship one beta through the signed path bef
    node scripts\sign-release-crx.mjs fingerprint $env:GERO_CRX_KEY_BACKUP
    ```
 
-5. Opt in: in the Developer Dashboard, open the listing, then **Package** → **Verified CRX Uploads** → **Opt in**, and paste the public key when asked. This copies it to the clipboard:
+5. Opt in: in the Developer Dashboard, open the listing, then **Package** → **Verified CRX Uploads** → **Opt in**, and paste the public key when asked. This copies only the public key to the clipboard (it asks for the passphrase):
 
    ```powershell
-   Get-Content ($env:GERO_CRX_KEY -replace '\.pem$', '.pub.pem') -Raw | Set-Clipboard
+   node scripts\sign-release-crx.mjs public-key $env:GERO_CRX_KEY | Set-Clipboard
    ```
 
    Google's docs require an RSA key and show 2048 bits. If the dashboard refuses the 3072-bit key, make a new key with `--bits 2048` and opt in with that one: until you opt in, nothing depends on the first key.
@@ -287,7 +311,7 @@ Opt the **beta** listing in first, and ship one beta through the signed path bef
    gh variable set CWS_VERIFIED_UPLOADS --env chrome-web-store-beta --body true --repo Gero-Labs/gerowallet
    ```
 
-7. Record the fingerprint, the CRX key ID, both holders and the opt-in date under [Status](#status), in a pull request. While on the Package tab, also note whether it offers to change the key or to opt out (see below).
+7. Record the fingerprint, the CRX key ID, the signer commit, both holders and the opt-in date under [Status](#status), in a pull request, and in each holder's own copy. While on the Package tab, also note whether it offers to change the key or to opt out (see below).
 
 ### Each release
 
@@ -315,15 +339,23 @@ Opt the **beta** listing in first, and ship one beta through the signed path bef
    ```
 
    ```powershell
+   $env:GERO_SIGNER_COMMIT = "<signer commit from Status, checked against your own copy>"
+   ```
+
+   ```powershell
    $env:GERO_RELEASE_DIR = "$env:TEMP\gero-release-$env:GERO_VERSION"
    ```
 
    `$env:GERO_REPO` and `$env:GERO_CRX_KEY` are set as in the one-time steps.
 
-3. Bring the checkout up to date:
+3. Check out the signer commit, and check the checkout. Sign only after `OK`:
 
    ```powershell
-   Set-Location $env:GERO_REPO; git fetch origin; git checkout --detach origin/development
+   Set-Location $env:GERO_REPO; git fetch origin; git checkout --detach $env:GERO_SIGNER_COMMIT
+   ```
+
+   ```powershell
+   git merge-base --is-ancestor $env:GERO_SIGNER_COMMIT origin/development; if ($LASTEXITCODE -ne 0) { "STOP: the signer commit is not on development" } elseif ((git rev-parse HEAD) -ne $env:GERO_SIGNER_COMMIT) { "STOP: this checkout is not at the signer commit" } elseif (git status --porcelain) { "STOP: the checkout has changes or extra files" } else { "OK: clean checkout at the signer commit" }
    ```
 
 4. Download the ZIP from the draft release:
@@ -332,7 +364,7 @@ Opt the **beta** listing in first, and ship one beta through the signed path bef
    gh release download "v$env:GERO_VERSION" --repo Gero-Labs/gerowallet --pattern "Gero-v$env:GERO_VERSION.zip" --dir $env:GERO_RELEASE_DIR
    ```
 
-5. Sign it. `sign` asks for the key's passphrase and writes `Gero-v<version>.crx` beside the ZIP. If any check fails it signs nothing: do not work around a failed check, find out why first.
+5. Sign it. `sign` asks for the key's passphrase and writes `Gero-v<version>.crx` beside the ZIP (it refuses if that file already exists). If any check fails it signs nothing: do not work around a failed check, find out why first.
 
    ```powershell
    node scripts\sign-release-crx.mjs sign "$env:GERO_RELEASE_DIR\Gero-v$env:GERO_VERSION.zip" --sha256 $env:GERO_ZIP_SHA256 --expected-id $env:GERO_EXTENSION_ID --version $env:GERO_VERSION --key $env:GERO_CRX_KEY --key-fingerprint $env:GERO_CRX_KEY_FINGERPRINT
@@ -415,5 +447,9 @@ The store API could take the signed CRX from the key holder's machine, but that 
 | "Upload and submit" fails with `PKG_MUST_UPDATE_AS_CRX` or "You must update your item with a crx package" | The listing is opted in to [Verified CRX uploads](#4-verified-crx-uploads), but its environment does not have `CWS_VERIFIED_UPLOADS` set to `true`. Set it, then run the release again on the same commit (the tag is kept). |
 | `sign` says the ZIP `is not the package the workflow verified`, or `gh attestation verify did not accept the ZIP` | Nothing was signed. Check that `$env:GERO_ZIP_SHA256` is the run summary's value and that the ZIP came from release `v<version>`. If it still fails, stop: the release may hold another file. Find out why before anything else. |
 | `sign` says the key is `not the recorded` one | The key file is not the opted-in key, or `$env:GERO_CRX_KEY_FINGERPRINT` is wrong. Compare with [Status](#status) using `fingerprint`. |
+| `sign` says the key file is `not encrypted` or `too weak` | The key was not made with `keygen` (OpenSSL and Node encrypt with 2048 PBKDF2 iterations by default). Before opting in, make a new key with `keygen`. A key the store already holds must not stay in a weakly encrypted file: replace it as in [A lost key, or one someone else may have](#a-lost-key-or-one-someone-else-may-have). |
+| `sign` says the `.crx` `already exists` | An earlier attempt wrote it. Delete that file (never upload it unchecked), then sign again. |
+| The signer commit check prints `STOP` | Do not sign. Find out why the checkout differs, or why the signer commit is not on `development`. If the scripts changed, see [The signer commit](#the-signer-commit). |
+| The run summary says `NOT ready for its signed upload` | The store checks passed but release `v<version>` does not hold the ZIP and its SHA-256. Follow the "Publish the package and its SHA-256 on the GitHub release" row above; sign only once the release holds the package. |
 | The dashboard refuses the CRX | Check it with `node scripts\sign-release-crx.mjs check <crx> <zip> --key-fingerprint <fingerprint from Status>`. A CRX signed with another key, or a ZIP, is refused by design. |
 | The signing key or its passphrase is lost, or may have been copied | See [A lost key, or one someone else may have](#a-lost-key-or-one-someone-else-may-have). |

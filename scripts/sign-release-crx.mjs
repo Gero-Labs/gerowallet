@@ -2,42 +2,52 @@
  * Verified CRX uploads (GV-157, #1958): the release owner's side, run on the owner's own
  * machine, never in CI. Once the store item has opted in, the Chrome Web Store accepts only a
  * CRX signed with the publisher's RSA key, so a stolen store login or a compromised CI cannot
- * ship an update alone. The private key never enters the repository or GitHub.
+ * ship an update alone. The private key never enters a repository or GitHub.
  *
  *   keygen       makes the signing key: an RSA key (3072 bits by default, 2048 at least),
- *                written as passphrase-encrypted PKCS#8 PEM, and its public key for the
- *                dashboard's Package tab. Prints the key's fingerprint.
+ *                written as encrypted PKCS#8 PEM (PBES2: PBKDF2-HMAC-SHA256 with 1,000,000
+ *                iterations, AES-256-CBC), and its public key for the dashboard's Package tab.
  *   sign         takes the release ZIP the workflow verified, checks its SHA-256 against the
- *                published one and its build provenance (gh attestation verify), and wraps
- *                those exact bytes in a CRX3 signed by the key. Nothing is unpacked or re-zipped,
- *                so the archive inside the CRX is the release ZIP byte for byte.
+ *                published one and its build provenance (gh attestation verify, on a private
+ *                copy of exactly the bytes it signs), and wraps those bytes in a CRX3 signed by
+ *                the key. Nothing is unpacked or re-zipped, so the archive inside the CRX is the
+ *                release ZIP byte for byte.
  *   check        checks a signed CRX against the release ZIP: its signature by its own key, the
  *                key's fingerprint, the archive bytes, and compare-release.mjs's file comparison.
  *   fingerprint  prints the fingerprint of a public or private key file.
+ *   public-key   prints only the public key (PEM) of a public or private key file.
  *
  *   node scripts/sign-release-crx.mjs keygen --out D:\keys\gero-crx-signing.pem
- *   node scripts/sign-release-crx.mjs sign Gero-v2.9.0.zip --sha256 <hex> --expected-id <extension id> --key D:\keys\gero-crx-signing.pem --key-fingerprint <hex>
+ *   node scripts/sign-release-crx.mjs sign Gero-v2.9.0.zip --sha256 <hex> --version 2.9.0 --expected-id <extension id> --key D:\keys\gero-crx-signing.pem --key-fingerprint <hex>
  *   node scripts/sign-release-crx.mjs check Gero-v2.9.0.crx Gero-v2.9.0.zip --key-fingerprint <hex>
  *
  * The fingerprint is the SHA-256 of the public key's DER SubjectPublicKeyInfo. The CRX's own ID
  * is derived from the signing key (its first 16 bytes), not from the extension: the store checks
  * the signature, then repackages with the item's own key before publication.
  *
- * A passphrase is read from the terminal without echo, or one line per prompt from piped stdin.
- * Only Node built-ins are used (reading and comparing need no npm install).
+ * A key file is refused inside any git work tree. `sign` takes only a key file encrypted at
+ * least as strongly as `keygen` writes one. A passphrase is read from the terminal without echo,
+ * or one line per prompt from piped stdin. Only Node built-ins and the two sibling scripts are
+ * loaded: no dependency code runs beside the key.
  * Runbook: .github/runbooks/chrome-web-store.md, "Verified CRX uploads".
  */
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { createCipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, pbkdf2Sync, randomBytes, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { comparePackages, describeComparison, isIdentical, loadPackage } from './compare-release.mjs';
 import { extensionIdOfCrxId, readCrx, readZip, sha256 } from './release-zip.mjs';
 
 export const MIN_KEY_BITS = 2048;
 export const DEFAULT_KEY_BITS = 3072;
-export const MIN_PASSPHRASE_LENGTH = 12;
+export const MIN_PASSPHRASE_LENGTH = 16;
+/** PBKDF2-HMAC-SHA256 iterations keygen uses, and the fewest sign accepts (OWASP: 600,000). */
+export const KEYGEN_PBKDF2_ITERATIONS = 1_000_000;
+export const MIN_PBKDF2_ITERATIONS = 600_000;
+/** The smallest scrypt cost (N) sign accepts for a key encrypted with scrypt by another tool. */
+export const MIN_SCRYPT_COST = 2 ** 17;
 export const RELEASE_REPO = 'Gero-Labs/gerowallet';
 export const RELEASE_WORKFLOW = '.github/workflows/chrome-web-store.yml';
 export const RELEASE_SOURCE_REF = 'refs/heads/development';
@@ -51,6 +61,9 @@ const varint = n => { const out = []; do { let byte = n & 0x7f; n >>>= 7; if (n)
 /** One length-delimited protocol buffer field. */
 const field = (number, bytes) => Buffer.concat([varint((number << 3) | 2), varint(bytes.length), bytes]);
 const uint32le = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+
+// ---------------------------------------------------------------------------------------------
+// Paths
 
 /** True when `path` is `root` or inside it (case-insensitive on Windows). */
 export function insideDirectory(path, root) {
@@ -75,13 +88,139 @@ export function realPathOf(path) {
   return join(realpathSync.native(existing), ...rest);
 }
 
+/** The git work tree `path` lies in (a folder above it holds `.git`), or null. */
+export function gitWorkTreeOf(path) {
+  for (let dir = dirname(realPathOf(path)); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) return dir;
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+/** Refuses a key path inside this repository or any git work tree, links resolved. */
 function refuseInsideRepo(path, what, repoRoot) {
   const roots = [resolve(repoRoot), realPathOf(repoRoot)];
   const paths = [resolve(path), realPathOf(path)];
-  if (roots.some(root => paths.some(p => insideDirectory(p, root)))) {
-    throw new Error(`${what} must be kept outside the repository (${repoRoot}), not at ${resolve(path)}`);
+  const workTree = gitWorkTreeOf(path);
+  if (workTree || roots.some(root => paths.some(p => insideDirectory(p, root)))) {
+    throw new Error(`${what} must be kept outside any git repository (${workTree ?? repoRoot}), not at ${resolve(path)}`);
   }
 }
+
+const samePath = (a, b) => (process.platform === 'win32' ? realPathOf(a).toLowerCase() === realPathOf(b).toLowerCase() : realPathOf(a) === realPathOf(b));
+
+// ---------------------------------------------------------------------------------------------
+// DER, for the encrypted key file
+
+const derLength = n => {
+  if (n < 0x80) return Buffer.from([n]);
+  const bytes = [];
+  for (let x = n; x; x = Math.floor(x / 256)) bytes.unshift(x & 0xff);
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+};
+const der = (tag, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]); };
+const derSeq = (...parts) => der(0x30, ...parts);
+const derOctets = bytes => der(0x04, bytes);
+const derInt = n => {
+  let hex = n.toString(16);
+  if (hex.length % 2) hex = `0${hex}`;
+  const bytes = Buffer.from(hex, 'hex');
+  return der(0x02, bytes[0] & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes);
+};
+const derOid = dotted => {
+  const [a, b, ...rest] = dotted.split('.').map(Number);
+  const out = [40 * a + b];
+  for (const value of rest) {
+    const part = [value & 0x7f];
+    for (let x = Math.floor(value / 128); x; x = Math.floor(x / 128)) part.unshift((x & 0x7f) | 0x80);
+    out.push(...part);
+  }
+  return der(0x06, Buffer.from(out));
+};
+const OID = {
+  pbes2: '1.2.840.113549.1.5.13',
+  pbkdf2: '1.2.840.113549.1.5.12',
+  scrypt: '1.3.6.1.4.1.11591.4.11',
+  hmacSha256: '1.2.840.113549.2.9',
+  aes256Cbc: '2.16.840.1.101.3.4.1.42',
+};
+const oidBody = dotted => derOid(dotted).subarray(2);
+
+function derRead(buf, pos) {
+  if (pos + 2 > buf.length) throw new Error('Corrupt key file');
+  let length = buf[pos + 1];
+  let start = pos + 2;
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    if (count > 4) throw new Error('Corrupt key file');
+    length = 0;
+    for (let i = 0; i < count; i++) length = length * 256 + buf[start + i];
+    start += count;
+  }
+  if (start + length > buf.length) throw new Error('Corrupt key file');
+  return { tag: buf[pos], start, end: start + length, body: buf.subarray(start, start + length) };
+}
+const derChildren = (buf, node) => { const out = []; for (let p = node.start; p < node.end;) { const child = derRead(buf, p); out.push(child); p = child.end; } return out; };
+const derUint = node => node.body.reduce((value, byte) => value * 256 + byte, 0);
+const pemBody = pem => Buffer.from(String(pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
+const pem = (label, bytes) => `-----BEGIN ${label}-----\n${bytes.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END ${label}-----\n`;
+
+/**
+ * An encrypted PKCS#8 PEM of `privateKey`: PBES2 with PBKDF2-HMAC-SHA256 and AES-256-CBC. Node's own
+ * export takes no iteration count (OpenSSL's default is 2048), so the structure is written here;
+ * OpenSSL, and so Node's createPrivateKey, reads it back with the passphrase.
+ */
+export function encryptPrivateKey(privateKey, passphrase, { iterations = KEYGEN_PBKDF2_ITERATIONS } = {}) {
+  const plain = privateKey.export({ format: 'der', type: 'pkcs8' });
+  const salt = randomBytes(16);
+  const iv = randomBytes(16);
+  const key = pbkdf2Sync(Buffer.from(passphrase, 'utf8'), salt, iterations, 32, 'sha256');
+  const cipher = createCipheriv('aes-256-cbc', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const algorithm = derSeq(derOid(OID.pbes2), derSeq(
+    derSeq(derOid(OID.pbkdf2), derSeq(derOctets(salt), derInt(iterations), derInt(32), derSeq(derOid(OID.hmacSha256), Buffer.from([0x05, 0x00])))),
+    derSeq(derOid(OID.aes256Cbc), derOctets(iv)),
+  ));
+  return pem('ENCRYPTED PRIVATE KEY', derSeq(algorithm, derOctets(encrypted)));
+}
+
+/**
+ * How a key file is protected: { encrypted, kdf, iterations?, cost? }. Only an encrypted PKCS#8
+ * key with PBES2 is read in detail; anything else reports kdf 'none' or 'other'.
+ */
+export function keyEncryption(text) {
+  if (/-----BEGIN ENCRYPTED PRIVATE KEY-----/.test(String(text))) {
+    const buf = pemBody(text);
+    try {
+      const [algorithm] = derChildren(buf, derRead(buf, 0));
+      const [scheme, params] = derChildren(buf, algorithm);
+      if (!scheme.body.equals(oidBody(OID.pbes2))) return { encrypted: true, kdf: 'other' };
+      const [kdf] = derChildren(buf, params);
+      const [kdfOid, kdfParams] = derChildren(buf, kdf);
+      const values = derChildren(buf, kdfParams);
+      if (kdfOid.body.equals(oidBody(OID.pbkdf2))) return { encrypted: true, kdf: 'pbkdf2', iterations: derUint(values[1]) };
+      if (kdfOid.body.equals(oidBody(OID.scrypt))) return { encrypted: true, kdf: 'scrypt', cost: derUint(values[1]) };
+      return { encrypted: true, kdf: 'other' };
+    } catch {
+      return { encrypted: true, kdf: 'other' };
+    }
+  }
+  return { encrypted: isEncryptedPem(text), kdf: isEncryptedPem(text) ? 'other' : 'none' };
+}
+
+/** Refuses a key file a copy of which could be brute-forced cheaply. */
+export function assertStrongKeyFile(text) {
+  const protection = keyEncryption(text);
+  if (!protection.encrypted) throw new Error('The signing key file is not encrypted; make the key with keygen');
+  const strong = (protection.kdf === 'pbkdf2' && protection.iterations >= MIN_PBKDF2_ITERATIONS)
+    || (protection.kdf === 'scrypt' && protection.cost >= MIN_SCRYPT_COST);
+  if (!strong) {
+    const how = protection.kdf === 'pbkdf2' ? `PBKDF2 with ${protection.iterations} iterations` : 'an unknown or legacy scheme';
+    throw new Error(`The signing key file is encrypted with ${how}: too weak if the file is ever copied. Make the key with keygen (PBKDF2, at least ${MIN_PBKDF2_ITERATIONS} iterations)`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Keys
 
 /** The fingerprint (SHA-256 of the DER SPKI, hex) and the CRX key ID of a public key. */
 export function keyInfo(key) {
@@ -104,21 +243,22 @@ export function generateSigningKey({ bits = DEFAULT_KEY_BITS, passphrase }) {
   if (typeof passphrase !== 'string' || passphrase.length < MIN_PASSPHRASE_LENGTH) throw new Error(`The passphrase needs at least ${MIN_PASSPHRASE_LENGTH} characters`);
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: bits, publicExponent: 0x10001 });
   return {
-    privatePem: privateKey.export({ format: 'pem', type: 'pkcs8', cipher: 'aes-256-cbc', passphrase }),
+    privatePem: encryptPrivateKey(privateKey, passphrase),
     publicPem: publicKey.export({ format: 'pem', type: 'spki' }),
     ...keyInfo(publicKey),
   };
 }
 
-export const isEncryptedPem = pem => /-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type:\s*4,ENCRYPTED/.test(String(pem));
+export const isEncryptedPem = text => /-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type:\s*4,ENCRYPTED/.test(String(text));
+const isPublicPem = text => /-----BEGIN (?:RSA )?PUBLIC KEY-----/.test(String(text));
 
 /** The private key of a PEM file's text (PKCS#8 or PKCS#1, encrypted or not); RSA, 2048 bits or more. */
-export function loadSigningKey(pem, passphrase) {
+export function loadSigningKey(text, passphrase) {
   let key;
   try {
-    key = createPrivateKey(passphrase === undefined ? { key: pem, format: 'pem' } : { key: pem, format: 'pem', passphrase });
+    key = createPrivateKey(passphrase === undefined ? { key: text, format: 'pem' } : { key: text, format: 'pem', passphrase });
   } catch (error) {
-    if (isEncryptedPem(pem)) throw new Error('Could not decrypt the signing key: wrong passphrase?');
+    if (isEncryptedPem(text)) throw new Error('Could not decrypt the signing key: wrong passphrase?');
     throw new Error(`Not a readable private key: ${error.message}`);
   }
   assertRsaKey(key);
@@ -126,10 +266,13 @@ export function loadSigningKey(pem, passphrase) {
 }
 
 /** A public key from a PEM file's text: a public key, or the public half of a private key. */
-export function loadPublicKey(pem, passphrase) {
-  if (/-----BEGIN (?:RSA )?PUBLIC KEY-----/.test(String(pem))) return createPublicKey({ key: pem, format: 'pem' });
-  return createPublicKey(loadSigningKey(pem, passphrase));
+export function loadPublicKey(text, passphrase) {
+  if (isPublicPem(text)) return createPublicKey({ key: text, format: 'pem' });
+  return createPublicKey(loadSigningKey(text, passphrase));
 }
+
+// ---------------------------------------------------------------------------------------------
+// CRX
 
 /**
  * A CRX3 file holding `zip` unchanged, signed by `privateKey` with SHA-256 and RSA PKCS#1 v1.5,
@@ -149,7 +292,7 @@ export function packCrx3(zip, privateKey) {
 /** The SHA-256 named by a `.sha256` file's text (`<hex>  <name>`), or by a bare hex value. */
 export function parseSha256(text) {
   const hex = String(text).trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-  if (!SHA256_HEX.test(hex)) throw new Error('The published SHA-256 must be 64 hexadecimal digits');
+  if (!SHA256_HEX.test(hex)) throw new Error('A SHA-256 must be 64 hexadecimal digits');
   return hex;
 }
 
@@ -157,10 +300,11 @@ export function parseSha256(text) {
 export function checkReleaseZip(zip, { sha256: expectedSha256, expectedId, version }) {
   const actual = sha256(zip);
   if (actual !== parseSha256(expectedSha256)) throw new Error(`The ZIP's SHA-256 is ${actual}, not the published ${expectedSha256}: this is not the package the workflow verified`);
+  if (typeof version !== 'string' || !version) throw new Error('--version must name the version being released');
   const files = readZip(zip);
   let manifest;
   try { manifest = JSON.parse(files.get('manifest.json')?.toString('utf8')); } catch { throw new Error('The ZIP has no readable manifest.json'); }
-  if (version !== undefined && manifest.version !== version) throw new Error(`The ZIP is version ${manifest.version}, not ${version}`);
+  if (manifest.version !== version) throw new Error(`The ZIP is version ${manifest.version}, not ${version}`);
   if (typeof manifest.key !== 'string' || !manifest.key) throw new Error('The ZIP\'s manifest.json has no "key": it was not built for a store listing');
   const extensionId = extensionIdOfCrxId(createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest().subarray(0, 16));
   if (!/^[a-p]{32}$/.test(expectedId ?? '')) throw new Error('--expected-id must be the 32-letter extension ID of the store listing');
@@ -209,6 +353,9 @@ function protoFields(buf) {
   return fields;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Provenance and prompts
+
 /** gh's arguments to check the ZIP's build provenance, as the runbook's "Release integrity" does. */
 export const attestationArgs = (zipPath, { repo = RELEASE_REPO, sourceRef = RELEASE_SOURCE_REF } = {}) =>
   ['attestation', 'verify', zipPath, '--repo', repo, '--signer-workflow', `${repo}/${RELEASE_WORKFLOW}`, '--source-ref', sourceRef];
@@ -219,16 +366,49 @@ function runGh(args) {
   if (result.status !== 0) throw new Error('gh attestation verify did not accept the ZIP: do not sign it');
 }
 
+/**
+ * Checks the provenance of exactly `zip`: gh reads a fresh private copy of those bytes, so a file
+ * changed on disk between the checks and the signature cannot be the one gh accepted.
+ */
+function verifyProvenanceOf(zip, name, gh, sourceRef) {
+  const dir = mkdtempSync(join(tmpdir(), 'gero-crx-provenance-'));
+  try {
+    const copy = join(dir, basename(name));
+    writeFileSync(copy, zip, { flag: 'wx' });
+    gh(attestationArgs(copy, { sourceRef }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 let pipedLines;
 async function readPipedLine() {
   if (!pipedLines) {
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
     // Windows PowerShell pipes text with a byte order mark when $OutputEncoding is UTF-8.
-    pipedLines = Buffer.concat(chunks).toString('utf8').replace(/^﻿/, '').split(/\r?\n/);
+    pipedLines = Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
   }
   if (!pipedLines.length) throw new Error('No passphrase on stdin');
   return pipedLines.shift();
+}
+
+/**
+ * The passphrase typed in one chunk of raw terminal input, given the text so far: Enter ends it,
+ * Backspace removes a character, Ctrl+C cancels, and escape sequences (arrow keys and the like)
+ * and other control characters are dropped.
+ */
+export function applyTypedChunk(value, chunk) {
+  let escape = false;
+  for (const ch of chunk) {
+    if (escape) { if (/[A-Za-z~]/.test(ch)) escape = false; continue; }
+    if (ch === '\u001b') { escape = true; continue; }
+    if (ch === '\r' || ch === '\n') return { value, done: true };
+    if (ch === '\u0003') return { value, cancelled: true };
+    if (ch === '\b' || ch === '\u007f') value = [...value].slice(0, -1).join('');
+    else if (ch >= ' ') value += ch;
+  }
+  return { value };
 }
 
 /** Reads a passphrase: without echo from a terminal, else one line of piped stdin. */
@@ -243,58 +423,79 @@ export async function promptPassphrase(question) {
     let value = '';
     const finish = () => { stdin.off('data', onData); stdin.setRawMode(false); stdin.pause(); process.stderr.write('\n'); };
     const onData = chunk => {
-      for (const ch of chunk) {
-        if (ch === '\r' || ch === '\n') { finish(); resolvePromise(value); return; }
-        if (ch === '\u0003') { finish(); reject(new Error('Cancelled')); return; }
-        if (ch === '\b' || ch === '\u007f') value = value.slice(0, -1);
-        else value += ch;
-      }
+      const typed = applyTypedChunk(value, chunk);
+      value = typed.value;
+      if (typed.cancelled) { finish(); reject(new Error('Cancelled')); }
+      else if (typed.done) { finish(); resolvePromise(value); }
     };
     stdin.on('data', onData);
   });
 }
 
-function parseArgs(argv) {
+// ---------------------------------------------------------------------------------------------
+// Command line
+
+const COMMANDS = {
+  keygen: { options: ['out', 'bits'], required: ['out'], positional: 0 },
+  sign: { options: ['sha256', 'sha256-file', 'expected-id', 'key', 'key-fingerprint', 'version', 'out', 'source-ref'], required: ['expected-id', 'key', 'key-fingerprint', 'version'], positional: 1 },
+  check: { options: ['key-fingerprint'], required: ['key-fingerprint'], positional: 2 },
+  fingerprint: { options: [], required: [], positional: 1 },
+  'public-key': { options: [], required: [], positional: 1 },
+};
+
+const USAGE = [
+  'Usage:',
+  '  node scripts/sign-release-crx.mjs keygen --out <private-key.pem> [--bits 3072]',
+  '  node scripts/sign-release-crx.mjs sign <Gero-v<version>.zip> --sha256 <hex> | --sha256-file <file.sha256> --version <version>',
+  '        --expected-id <extension id> --key <private-key.pem> --key-fingerprint <hex> [--out <file.crx>] [--source-ref refs/heads/development|refs/heads/main]',
+  '  node scripts/sign-release-crx.mjs check <file.crx> <Gero-v<version>.zip> --key-fingerprint <hex>',
+  '  node scripts/sign-release-crx.mjs fingerprint <public-or-private-key.pem>',
+  '  node scripts/sign-release-crx.mjs public-key <public-or-private-key.pem>',
+].join('\n');
+
+/** The command's positional arguments and options; unknown, repeated or missing options are refused. */
+export function parseArgs(command, argv) {
+  const spec = COMMANDS[command];
+  if (!spec) throw new Error(USAGE);
   const positional = [];
   const options = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const name = arg.slice(2);
+    if (!spec.options.includes(name)) throw new Error(`${command} has no option ${arg}\n${USAGE}`);
+    if (Object.hasOwn(options, name)) throw new Error(`${arg} is given twice`);
     if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a value`);
     options[name] = argv[++i];
   }
+  if (positional.length !== spec.positional) throw new Error(USAGE);
+  const missing = spec.required.filter(name => options[name] === undefined);
+  if (missing.length) throw new Error(`${command} needs ${missing.map(name => `--${name}`).join(', ')}`);
   return { positional, options };
 }
 
-const USAGE = [
-  'Usage:',
-  '  node scripts/sign-release-crx.mjs keygen --out <private-key.pem> [--bits 3072]',
-  '  node scripts/sign-release-crx.mjs sign <Gero-v<version>.zip> --sha256 <hex> | --sha256-file <file.sha256> --expected-id <extension id> --key <private-key.pem>',
-  '        [--key-fingerprint <hex>] [--version <version>] [--out <file.crx>] [--source-ref refs/heads/development|refs/heads/main]',
-  '  node scripts/sign-release-crx.mjs check <file.crx> <Gero-v<version>.zip> [--key-fingerprint <hex>]',
-  '  node scripts/sign-release-crx.mjs fingerprint <public-or-private-key.pem>',
-].join('\n');
-
-async function readKeyFile(path, prompt) {
-  const pem = readFileSync(path, 'utf8');
-  return { pem, passphrase: isEncryptedPem(pem) ? await prompt(`Passphrase of ${path}: `) : undefined };
+async function readKeyFile(path, prompt, repoRoot) {
+  const text = readFileSync(path, 'utf8');
+  if (!isPublicPem(text)) refuseInsideRepo(path, 'A private key', repoRoot);
+  return { text, passphrase: isEncryptedPem(text) ? await prompt(`Passphrase of ${path}: `) : undefined };
 }
 
-/** The command line; `io` replaces the prompt, gh and the log in tests. Returns the lines printed. */
+/** The command line; `prompt`, `gh`, `log` and `repoRoot` are replaced in tests. */
 export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = console.log, repoRoot = REPO_ROOT } = {}) {
   const [command, ...rest] = argv;
-  const { positional, options } = parseArgs(rest);
+  const { positional, options } = parseArgs(command, rest);
   if (command === 'keygen') {
-    if (!options.out || positional.length) throw new Error(USAGE);
     const out = resolve(options.out);
-    const publicOut = out.replace(/(\.pem)?$/i, '.pub.pem');
+    if (extname(out).toLowerCase() !== '.pem') throw new Error('--out must name a .pem file, so its public key is unmistakably <name>.pub.pem');
+    if (/\.pub\.pem$/i.test(out)) throw new Error('--out names the private key, not a .pub.pem file');
+    const publicOut = out.replace(/\.pem$/i, '.pub.pem');
     refuseInsideRepo(out, 'The signing key', repoRoot);
     for (const path of [out, publicOut]) if (existsSync(path)) throw new Error(`${path} already exists; nothing was written`);
-    const passphrase = await prompt(`New passphrase for the signing key (at least ${MIN_PASSPHRASE_LENGTH} characters): `);
+    const passphrase = await prompt(`New passphrase for the signing key (at least ${MIN_PASSPHRASE_LENGTH} characters, for example five random words): `);
     if ((await prompt('Repeat it: ')) !== passphrase) throw new Error('The passphrases differ; nothing was written');
     const key = generateSigningKey({ bits: options.bits === undefined ? DEFAULT_KEY_BITS : Number(options.bits), passphrase });
     mkdirSync(dirname(out), { recursive: true });
+    // mode applies on POSIX only; on Windows the drive's own encryption protects the file.
     writeFileSync(out, key.privatePem, { flag: 'wx', mode: 0o600 });
     try {
       writeFileSync(publicOut, key.publicPem, { flag: 'wx' });
@@ -306,59 +507,60 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     log(`Private key (encrypted): ${out}`);
     log(`Public key for the dashboard's Package tab: ${publicOut}`);
     log(`RSA ${key.bits} bits, fingerprint ${key.fingerprint} (CRX key ID ${key.crxKeyId})`);
-    log('Back up the private key and its passphrase offline now, apart from each other. Never put the key in the repository, CI or a Google account.');
-    log('');
-    log(key.publicPem.trim());
+    log('Back up the private key and its passphrase offline now, apart from each other. Never put the key in a repository, CI or a Google account.');
     return;
   }
-  if (command === 'fingerprint') {
-    if (positional.length !== 1) throw new Error(USAGE);
-    const { pem, passphrase } = await readKeyFile(positional[0], prompt);
-    const info = keyInfo(loadPublicKey(pem, passphrase));
+  if (command === 'fingerprint' || command === 'public-key') {
+    const { text, passphrase } = await readKeyFile(positional[0], prompt, repoRoot);
+    const publicKey = loadPublicKey(text, passphrase);
+    if (command === 'public-key') { log(publicKey.export({ format: 'pem', type: 'spki' }).trim()); return; }
+    const info = keyInfo(publicKey);
     log(`RSA ${info.bits} bits, fingerprint ${info.fingerprint} (CRX key ID ${info.crxKeyId})`);
     return;
   }
   if (command === 'sign') {
-    if (positional.length !== 1 || !options.key) throw new Error(USAGE);
     const zipPath = resolve(positional[0]);
     if (options.sha256 === undefined === (options['sha256-file'] === undefined)) throw new Error('Give the published SHA-256 with --sha256 <hex> or --sha256-file <file.sha256>');
     const published = parseSha256(options.sha256 ?? readFileSync(options['sha256-file'], 'utf8'));
+    const recorded = parseSha256(options['key-fingerprint']);
+    const sourceRef = options['source-ref'] ?? RELEASE_SOURCE_REF;
+    if (!RELEASE_BRANCHES.includes(sourceRef)) throw new Error(`--source-ref must be one of the release branches: ${RELEASE_BRANCHES.join(', ')}`);
     refuseInsideRepo(options.key, 'The signing key', repoRoot);
+    const crxPath = resolve(options.out ?? zipPath.replace(/(\.zip)?$/i, '.crx'));
+    if (extname(crxPath).toLowerCase() !== '.crx') throw new Error('--out must name a .crx file');
+    for (const other of [zipPath, options.key, String(options.key).replace(/\.pem$/i, '.pub.pem')]) {
+      if (samePath(crxPath, other)) throw new Error(`--out must not be ${other}`);
+    }
+    if (existsSync(crxPath)) throw new Error(`${crxPath} already exists; remove it first (nothing is overwritten)`);
+
+    // From here on only these bytes are checked, attested and signed.
     const zip = readFileSync(zipPath);
     const release = checkReleaseZip(zip, { sha256: published, expectedId: options['expected-id'], version: options.version });
     log(`${zipPath}: SHA-256 ${release.sha256} as published; version ${release.version} for ${release.extensionId}`);
     // Never skipped: without gh, or with GitHub unreachable, nothing is signed.
-    const sourceRef = options['source-ref'] ?? RELEASE_SOURCE_REF;
-    if (!RELEASE_BRANCHES.includes(sourceRef)) throw new Error(`--source-ref must be one of the release branches: ${RELEASE_BRANCHES.join(', ')}`);
-    gh(attestationArgs(zipPath, { sourceRef }));
+    verifyProvenanceOf(zip, zipPath, gh, sourceRef);
     log(`Build provenance checked: made by the release workflow on ${sourceRef}`);
-    const { pem, passphrase } = await readKeyFile(options.key, prompt);
-    if (passphrase === undefined) log('Warning: the signing key file is not protected by a passphrase');
-    const key = loadSigningKey(pem, passphrase);
+
+    const { text, passphrase } = await readKeyFile(options.key, prompt, repoRoot);
+    assertStrongKeyFile(text);
+    const key = loadSigningKey(text, passphrase);
     const info = keyInfo(key);
-    if (options['key-fingerprint'] !== undefined && info.fingerprint !== parseSha256(options['key-fingerprint'])) {
-      throw new Error(`The key ${options.key} has the fingerprint ${info.fingerprint}, not the recorded ${options['key-fingerprint']}; nothing was signed`);
+    if (info.fingerprint !== recorded) {
+      throw new Error(`The key ${options.key} has the fingerprint ${info.fingerprint}, not the recorded ${recorded}; nothing was signed`);
     }
-    const crxPath = resolve(options.out ?? zipPath.replace(/(\.zip)?$/i, '.crx'));
-    if (crxPath === zipPath) throw new Error('--out must not be the ZIP itself');
     const crx = packCrx3(zip, key);
-    const checked = checkSignedCrx(crx, zip, { fingerprint: info.fingerprint });
-    writeFileSync(crxPath, crx);
-    checkSignedCrx(readFileSync(crxPath), zip, { fingerprint: info.fingerprint, crxPath, zipPath });
+    const checked = checkSignedCrx(crx, zip, { fingerprint: recorded });
+    writeFileSync(crxPath, crx, { flag: 'wx' });
+    checkSignedCrx(readFileSync(crxPath), zip, { fingerprint: recorded, crxPath, zipPath });
     log(`${crxPath}: signed by the key ${checked.fingerprint} (RSA ${checked.bits} bits, CRX key ID ${checked.crxKeyId})`);
     log(`The archive inside is the release ZIP byte for byte; compare-release finds the files identical. CRX SHA-256 ${sha256(crx)}`);
     return;
   }
-  if (command === 'check') {
-    if (positional.length !== 2) throw new Error(USAGE);
-    const [crxPath, zipPath] = positional.map(path => resolve(path));
-    const result = checkSignedCrx(readFileSync(crxPath), readFileSync(zipPath), { fingerprint: options['key-fingerprint'], crxPath, zipPath });
-    log(`${crxPath}: signed by the key ${result.fingerprint} (RSA ${result.bits} bits, CRX key ID ${result.crxKeyId})`);
-    log(`The archive inside is ${zipPath} byte for byte; compare-release: ${describeComparison(result.comparison)}`);
-    if (options['key-fingerprint'] === undefined) log('Key fingerprint not checked: pass --key-fingerprint with the recorded one');
-    return;
-  }
-  throw new Error(USAGE);
+  // check
+  const [crxPath, zipPath] = positional.map(path => resolve(path));
+  const result = checkSignedCrx(readFileSync(crxPath), readFileSync(zipPath), { fingerprint: options['key-fingerprint'], crxPath, zipPath });
+  log(`${crxPath}: signed by the key ${result.fingerprint} (RSA ${result.bits} bits, CRX key ID ${result.crxKeyId})`);
+  log(`The archive inside is ${zipPath} byte for byte; compare-release: ${describeComparison(result.comparison)}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
