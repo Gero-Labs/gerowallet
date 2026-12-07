@@ -289,7 +289,9 @@ fn main(@builtin(global_invocation_id) id:vec3<u32>) {
       const module = device.createShaderModule({ code: shader });
       pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
       await selfTest();
+      const msm = self.createOwnershipMSM ? await self.createOwnershipMSM(device) : undefined;
       return {
+        msm,
         transform({ vec, cardinality, inverse, coset }) {
           if (!(vec instanceof SharedArrayBuffer) || cardinality !== N || vec.byteLength !== N * 32 ||
               typeof inverse !== 'boolean' || typeof coset !== 'boolean' || !(inverse || coset)) throw new Error();

@@ -13,7 +13,7 @@
         <v-icon class="method-icon" size="20" aria-hidden="true">{{ option.icon }}</v-icon>
         <span class="method-name t-body">{{ t('settings.ownership.method.' + option.id) }}</span>
         <time class="method-time t-body-sm g-num" :datetime="'PT' + option.seconds + 'S'">
-          ≈ {{ t('settings.ownership.duration', { minutes: Math.floor(option.seconds / 60), seconds: option.seconds % 60 }) }}
+          ≈ {{ sampleTime(option.seconds) }}
         </time>
         <span class="method-help t-body-sm">{{ t('settings.ownership.method.' + option.help) }}</span>
       </label>
@@ -26,10 +26,14 @@
       </summary>
       <p class="t-body-sm">{{ t('settings.ownership.method.benchmark') }}</p>
     </details>
-    <div class="local-note t-body-sm">
-      <v-icon aria-hidden="true" size="18">mdi-shield-lock-outline</v-icon>
-      <span>{{ t('settings.ownership.privacy') }}</span>
-    </div>
+    <details class="local-note t-body-sm">
+      <summary>
+        <v-icon aria-hidden="true" size="18">mdi-shield-lock-outline</v-icon>
+        <span>{{ t('settings.ownership.privacy') }}</span>
+        <v-icon class="arrow" size="16" aria-hidden="true">mdi-chevron-down</v-icon>
+      </summary>
+      <p>{{ t('settings.ownership.guide.gpuPrivacy') }}</p>
+    </details>
     <details class="download-info">
       <summary class="t-body-sm">
         <v-icon size="18" aria-hidden="true">{{ cached ? 'mdi-database-check-outline' : 'mdi-download-outline' }}</v-icon>
@@ -63,10 +67,17 @@ defineProps<{ modelValue: OwnershipMethod; cached: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [OwnershipMethod]; guide: [] }>();
 const { t } = useTranslation();
 const domain = new URL(OWNERSHIP_ASSET_BASE).hostname;
+function sampleTime(seconds: number): string {
+  if (seconds < 60) return t('settings.ownership.seconds', { seconds });
+  const minutes = Math.floor(seconds / 60);
+  return seconds % 60 === 0
+    ? t('settings.ownership.minutes', { minutes })
+    : t('settings.ownership.duration', { minutes, seconds: seconds % 60 });
+}
 // Rounded PRF measurements from docs/ownership-proof-beta.md, excluding setup.
 const options = [
-  { id: 'browser', icon: 'mdi-expansion-card', help: 'autoHelp', seconds: 80 },
-  { id: 'browser-cpu', icon: 'mdi-chip', help: 'cpuHelp', seconds: 82 },
+  { id: 'browser', icon: 'mdi-expansion-card', help: 'autoHelp', seconds: 21 },
+  { id: 'browser-cpu', icon: 'mdi-chip', help: 'cpuHelp', seconds: 60 },
 ] as const;
 </script>
 
@@ -97,12 +108,12 @@ const options = [
 .method input { appearance: auto; width: 16px; height: 16px; accent-color: var(--g-accent); }
 .method input:focus-visible { outline: 0; }
 .method:has(input:focus-visible), summary:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
-.benchmark-info { color: var(--g-text-2); }
-.benchmark-info summary { padding-block: var(--g-s-2); }
-.benchmark-info p { margin: 0 0 var(--g-s-2); }
-.local-note, summary { display: flex; align-items: center; gap: var(--g-s-2); }
-.local-note { margin-block: var(--g-s-2) var(--g-s-3); color: var(--g-text-1); }
-summary { list-style: none; cursor: pointer; }
+.benchmark-info, .local-note { color: var(--g-text-2); }
+.benchmark-info summary, .local-note summary { padding-block: var(--g-s-2); }
+.benchmark-info p, .local-note p { margin: 0 0 var(--g-s-2); }
+.local-note { margin-bottom: var(--g-s-1); }
+.local-note summary { color: var(--g-text-1); }
+summary { display: flex; align-items: center; gap: var(--g-s-2); list-style: none; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
 .arrow { margin-inline-start: auto; }
 details[open] .arrow { transform: rotate(180deg); }

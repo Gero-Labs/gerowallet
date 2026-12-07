@@ -38,10 +38,11 @@ const DEPLOYMENT = 'mainnet:963e7ccb6af75e957ed1a56b8b5fd4927b0177ace9ddfd045175
 function configuration() {
   const threads = navigator.hardwareConcurrency || 4;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-  // proof-tool's W8 FFT pool needs eight MSM workers. Avoid that memory
-  // footprint on machines reporting less than 8 GB of RAM.
+  // W8 needs eight MSM workers. On larger machines leave two logical
+  // processors for the browser and cap the pool at proof-tool's limit.
+  // The shared-memory probe below still gates the entire pool.
   const workers = threads >= 8 && memory >= 8
-    ? Math.min(self.crossOriginIsolated ? 16 : 8, Math.max(8, threads - 2))
+    ? Math.min(16, Math.max(8, threads - 2))
     : Math.min(6, Math.max(2, threads - 2));
   return {
     artifacts: {
@@ -61,7 +62,10 @@ function configuration() {
       // Enable W1 and W8 only after the guard proves that nested workers can share data.
       // The entire signed release is already local. HTTP cache warm-up would reread it for no benefit.
       chunk_readahead: 0, pinned_decode: true, opt_w1: false, opt_w2: true, opt_w3: true,
-      opt_w5: true, opt_w6: true, opt_w7: true, opt_w8: false,
+      // W7 pins shards to individual workers for cache reuse. With all
+      // public files local, let the next free worker take each uneven MSM
+      // shard instead. Every worker still authenticates the chunks it reads.
+      opt_w5: true, opt_w6: true, opt_w7: false, opt_w8: false,
     },
   };
 }

@@ -90,11 +90,25 @@ describe('ownership proof worker bridge', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each([[4, 2], [6, 4], [16, 8]])('caps non-isolated workers on %i logical processors', async (threads, workers) => {
+  it.each([[4, 2], [6, 4], [8, 8], [12, 10], [16, 14], [32, 16]])('sizes the shared pool on %i logical processors', async (threads, workers) => {
     vi.stubGlobal('navigator', { hardwareConcurrency: threads, deviceMemory: 8 });
     vi.stubGlobal('crossOriginIsolated', false);
+    onRequest = msg => msg.type === 'init' ? { type: 'ready', shared: true } : success(msg);
     await proveOwnership(input());
-    expect(JSON.parse(messages[1].requestJson!).tuning).toMatchObject({ worker_count: workers, shard_count: workers });
+    const tuning = JSON.parse(messages[1].requestJson!).tuning;
+    expect(tuning).toMatchObject({
+      worker_count: workers, shard_count: workers, force_cpu: workers < 8,
+      opt_w1: workers >= 8, opt_w7: false, opt_w8: workers >= 8, pinned_decode: true,
+    });
+    expect(messages[2].request).toMatchObject({ tuning });
+  });
+
+  it('keeps a large desktop on the serial CPU path after a failed shared-memory probe', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
+    vi.stubGlobal('crossOriginIsolated', false);
+    await proveOwnership(input());
+    expect(messages[0]).toMatchObject({ parallel: true });
+    expect(JSON.parse(messages[1].requestJson!).tuning).toMatchObject({ force_cpu: true, opt_w1: false, opt_w8: false });
   });
 
   it('keeps the root out of preflight and returns only the checked public fields', async () => {
@@ -130,7 +144,9 @@ describe('ownership proof worker bridge', () => {
     const job = input();
     await proveOwnership({ ...job, method });
     expect(messages[0]).toMatchObject({ parallel: true, webgpu: method === 'browser' });
-    expect(JSON.parse(messages[1].requestJson!).tuning).toMatchObject({ opt_w8: true, opt_w1: true });
+    expect(JSON.parse(messages[1].requestJson!).tuning).toMatchObject({
+      worker_count: 14, shard_count: 14, opt_w1: true, opt_w7: false, opt_w8: true,
+    });
     expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1,
       method === 'browser' ? 'webgpu' : 'cpu', method === 'browser' ? 7 : undefined);
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
@@ -320,6 +336,47 @@ describe('classic worker transport guard', () => {
     expect(close).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ backend: 'webgpu', gpuBatches: 1 }));
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'cpu' }));
+  });
+
+  it('keeps leading secret shards on CPU and declines queued MSM after a device failure', async () => {
+    const requests: Array<{ msmPort?: MessagePort }> = [];
+    const close = vi.fn();
+    const msm = vi.fn().mockResolvedValueOnce(new Uint8Array(96)).mockRejectedValueOnce(new Error('lost'));
+    const scope = {
+      location: new URL('chrome-extension://test/ownership/runtime/guard.js'),
+      crossOriginIsolated: true, openOwnershipGPU: async () => ({ msm, close }),
+      Worker: class {
+        constructor(readonly url: string) {}
+        postMessage(message: { msmPort?: MessagePort }) { requests.push(message); }
+      },
+      console: {}, postMessage: vi.fn(), fetch: vi.fn(), importScripts: vi.fn(), onmessage: vi.fn(),
+    };
+    runInNewContext(script, { self: scope, URL, Uint8Array, MessageChannel, setTimeout, clearTimeout, performance });
+    await scope.onmessage({ data: { type: 'init', parallel: true, webgpu: true } });
+    const WorkerClass = scope.Worker as unknown as typeof Worker;
+    const worker = new WorkerClass('msm-worker.js');
+    const base = { type: 'msm-section-range', lo: 0, pinnedDecode: true, section: 'A' };
+    for (const section of ['A', 'B', 'G2B', 'K', 'Basis', 'BasisExpSigma']) worker.postMessage({ ...base, section });
+    worker.postMessage({ ...base, lo: 2048, pinnedDecode: false });
+    worker.postMessage({ ...base, lo: 2048, section: 'unknown' });
+    expect(requests.every(req => !req.msmPort)).toBe(true);
+    const ask = async (section: string, lo: number) => {
+      worker.postMessage({ ...base, section, lo });
+      const port = requests.at(-1)!.msmPort!;
+      expect(port).toBeDefined();
+      try {
+        const reply = new Promise(resolve => { port.onmessage = event => resolve(event.data); });
+        port.postMessage({ g2: section === 'G2B' });
+        return await reply;
+      } finally { port.close(); }
+    };
+    await expect(ask('Z', 0)).resolves.toEqual({ partial: new Uint8Array(96) });
+    const replies = await Promise.all([ask('G2B', 2048), ask('K', 4096)]);
+    expect(replies).toEqual([{}, {}]);
+    expect(msm).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledOnce();
+    worker.postMessage({ ...base, lo: 2048 });
+    expect(requests.at(-1)!.msmPort).toBeUndefined();
   });
 
   it.each(['', '?msm=1'])('reads public files offline and only fetches local code for worker %s', async query => {

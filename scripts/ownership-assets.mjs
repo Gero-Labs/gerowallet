@@ -38,9 +38,9 @@ export function ownershipAssets(root) {
         type: 'asset', fileName: 'ownership/THIRD-PARTY-NOTICES.txt',
         source: readFileSync(join(root, 'src/chains/cardano/ownership/THIRD-PARTY-NOTICES.txt')),
       });
-      // Bundle both local scripts in the extension. No desktop executable or
+      // Bundle the local worker scripts in the extension. No desktop executable or
       // remote script is part of Cardano proving, including on WebGPU devices.
-      for (const name of ['guard.js', 'webgpu.js']) {
+      for (const name of ['guard.js', 'webgpu.js', 'msm.js', 'msmBridge.js', 'msmCurve.js', 'msmFinish.js']) {
         this.emitFile({
           type: 'asset', fileName: 'ownership/runtime/' + name,
           source: readFileSync(join(root, 'src/chains/cardano/ownership', name), 'utf8'),

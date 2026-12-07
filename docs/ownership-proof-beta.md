@@ -43,32 +43,46 @@ When updating the proof engine, update the source revision and release in
 
 ## How the browser handles private data
 
-The extension authorizes one proof and passes the master key to a temporary
-worker. The master key and PassKey output never go to a desktop prover or
-a GPU shader. The GPU processes **sensitive values derived from the witness**.
-This path relies on the browser, graphics driver, and operating system.
-Choose **CPU only** to keep these calculations off the GPU.
+GeroWallet passes the master key to a temporary extension worker for one
+authorized check. It never sends the key or the PassKey output to a desktop
+helper, a server, or a shader. **Automatic requires a trusted browser,
+operating system, GPU, and graphics driver.** The GPU can see sensitive
+intermediate values. In particular, bucket assignments can reconstruct
+the witness scalars assigned to them. They aren't encrypted or blinded.
+Choose **CPU only** to keep proof calculations off the GPU.
 
-The wallet uses the pinned proof-tool worker protocol for all seven polynomial
-transforms in Groth16's `computeH`. Its WebGPU implementation uses BLS12-381
-scalar arithmetic. The CPU handles the other proof work and verifies the
-result. GeroWallet also checks the circuit, verification key, payment
-credential, challenge, and public input digest.
+The extension uses the pinned proof-tool worker protocol and authenticates
+proving key chunks before using them. Its WebGPU code handles the seven
+polynomial transforms in Groth16's `computeH` and multi-scalar multiplication
+(MSM) in both BLS12-381 groups. It sorts scalar digits on the CPU and checks
+point encodings and curve membership on the GPU. The worker combines the
+results and returns the original proof-tool format. The signed runtime
+checks the partial results and verifies the final proof on CPU. GeroWallet
+also checks the circuit, verification key, payment credential, challenge,
+and public input digest.
+
+The pinned circuit places the master bytes at the start of the secret
+witness. Keep the first partition of A, B, G2B, K, Basis, and BasisExpSigma
+on CPU. The Z section contains the derived quotient polynomial, so it can
+use the GPU for every partition. Recheck these assumptions before changing
+the circuit, wire order, filtering, or partitioning. This separation doesn't
+protect against a hostile GPU or driver.
 
 On devices reporting at least eight logical processors and 8 GB of memory,
-the wallet probes shared memory between extension workers before enabling
-the parallel proof engine. In the pinned Go runtime the engine uses an
-isolation flag as its shared-memory capability check. The wallet adapts this
-read inside the proof worker after a successful shared-memory test. It leaves
-the extension's isolation policies unchanged. Review that adapter against
-`probeCapabilities` and the Go bridge when upgrading proof-tool.
+the wallet probes shared memory between extension workers. The parallel
+pool uses 8 to 16 workers and assigns each batch to the next available
+worker. The proof-tool runtime uses an isolation flag to detect shared
+memory. The wallet adapts this read inside the proof worker only after a
+successful shared-memory test. It leaves the extension's isolation policies
+unchanged. Review this adapter against `probeCapabilities` and the Go
+bridge when upgrading proof-tool.
 
-Automatic mode tests all three transform types with public inputs first.
-An unavailable adapter, a failed test, or a software adapter keeps work on
-the CPU. A failed dispatch leaves its original input available for a CPU
-retry. If a GPU result fails verification, the wallet can make one fresh
-CPU attempt for the same challenge. The check must pass verification before
-the wallet records success. The entire operation shares a 30-minute limit.
+The GPU compiles shaders while the CPU prepares the proof. Each group and
+all three transform types must pass public test vectors before processing
+private inputs. When a GPU operation fails, workers can use the original
+inputs to finish on CPU. A failed proof can trigger one fresh CPU attempt
+for the same challenge. The wallet records success only after verification.
+The entire operation shares a 30-minute deadline.
 
 ## Build and test
 
@@ -91,7 +105,10 @@ after changing proof workers or build flags. Use an empty test wallet.
    and the blocked authorization check when public files are missing.
 3. Set `CHROMIUM_PATH` to a WebGPU-capable Chromium executable. Run
    `node scripts/ownership-webgpu-smoke.mjs` for an independent arithmetic
-   comparison and a full-size round trip. This test uses public vectors.
+   comparison and a full-size round trip. Run
+   `node scripts/ownership-msm-curve-smoke.mjs` and
+   `node scripts/ownership-msm-smoke.mjs --large` for G1 and G2 arithmetic,
+   invalid encodings, and large shards. These tests use public vectors.
 4. Set `GERO_TEST_ASSETS` to the directory containing the public
    `ownership-destination.ccs` and `ownership.pk` files. Run each command
    below separately. To download the files from the pinned server instead,
@@ -108,10 +125,12 @@ The headless tests create disposable Preprod wallets with virtual WebAuthn
 PRF credentials. They cancel a prompt, recheck cached data, authorize a
 fresh proof offline, compare the verified credential to the first address,
 and check the saved status and opt-out. The strict GPU run requires seven
-completed GPU transforms. CPU-only mode and the unavailable-adapter run
-require zero. The device-loss test closes its own WebGPU device after one
-real transform in a temporary copy of the extension. It requires the CPU
-to finish without restarting the proof or asking for another PassKey.
+completed GPU transforms and every eligible G1 and G2 partition. The
+CPU-only and unavailable-adapter runs require zero GPU transforms. The
+device-loss test closes its own WebGPU device after one real transform
+in a temporary copy of the extension. It requires the CPU to finish without
+restarting the proof or asking for another PassKey. Set
+`EXPECTED_EXTENSION_ID` to assert the identity of the loaded extension.
 Measure authorization through verification separately from file preparation.
 
 Before a broader rollout, repeat on a low-powered device, check memory use,
@@ -120,25 +139,34 @@ proofs wait while the shared offscreen document is busy.
 
 ## Local benchmark on December 7, 2026
 
-One sequential run per mode used headless Chromium 151.0.7922.34 on Windows,
+These sample runs used headless Chromium 151.0.7922.34 on Windows,
 an AMD Ryzen 7 9800X3D, 64 GB RAM, and an NVIDIA GeForce RTX 5090 with
 driver 621.40. Each run used a fresh, empty Preprod wallet with a virtual
-WebAuthn PRF authenticator. The tests used the production extension ID in
-temporary profiles. Times start at the authorization click and include
-proof generation and verification. Cached public data verification took
-another 1.9 to 2.1 seconds before authorization.
+WebAuthn PRF authenticator in a disposable profile. The reference samples
+used an unpacked build with a temporary ID. Times start at authorization and
+include proof generation and verification. The wallet spent about 1.9
+seconds verifying cached public data before authorization.
 
 | Mode | GPU transforms completed | Time | Result |
 | --- | ---: | ---: | --- |
-| Automatic with WebGPU | 7 | 80.383 s | Verified |
-| CPU only | 0 | 81.776 s | Verified |
-| Automatic with no GPU adapter | 0 | 81.350 s | Verified |
-| Simulated device loss after one transform | 1 | 82.387 s | Verified on CPU |
+| Automatic with WebGPU | 7 | 20.964 s | Verified |
+| CPU only | 0 | 59.772 s | Verified |
+| Simulated device loss after one transform | 1 | 65.239 s | Verified on CPU |
 
-The 1.4-second difference between WebGPU and CPU only is too small to
-establish a consistent speedup from a single run. The loss test finished
-without a second preflight or another PassKey assertion. These tests used
-a virtual authenticator and do not measure physical PassKey prompt latency.
+The picker rounds one run per mode to 21 seconds and 1 minute. Both used
+14 CPU workers. WebGPU processed 79 G1 and 13 G2 partitions, covering
+9,188,721 of 9,734,224 points. The remaining six partitions ran on CPU.
+Shader compilation overlapped with preparation. Results vary with hardware,
+driver caches, and other workloads. The failure test ran during a build
+and checks recovery only. It required one preflight and one successful
+PassKey assertion. These tests don't measure physical PassKey prompt latency.
+
+For a second check, the release checker verified the production manifest
+key and Chromium confirmed the loaded extension ID in fresh test profiles.
+Automatic verified in 21.510 seconds with all 92 eligible MSM partitions
+and seven transforms on the GPU. CPU only verified in 59.302 seconds.
+With WebGPU disabled, Automatic selected CPU and verified in 62.967
+seconds. These tests did not use a store installation or a real account.
 
 ## Publish the guide
 

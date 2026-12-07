@@ -144,7 +144,7 @@
     let expired = false;
     let timer;
     try {
-      load(resolve('webgpu.js'));
+      for (const file of ['msmCurve.js', 'msmFinish.js', 'msm.js', 'webgpu.js']) load(resolve(file));
       const open = self.openOwnershipGPU().then(device => {
         if (expired) device.close();
         else gpu = device;
@@ -168,17 +168,62 @@
       super.terminate();
     }
     postMessage(message, ...args) {
+      // The leading secret wires are the master bytes in the pinned
+      // circuit. Keep the first shard of witness sections in WASM, including
+      // filtered A/B/K and the commitment sections. Z is the derived quotient
+      // polynomial, not a witness-wire section. Later wire values are
+      // sensitive too. This is local acceleration, not untrusted delegation.
+      if (gpu?.msm && message?.type === 'msm-section-range' && message.pinnedDecode === true &&
+          Number.isSafeInteger(message.lo) && (message.lo >= 1024 || message.section === 'Z') &&
+          ['A', 'B', 'G2B', 'K', 'Basis', 'BasisExpSigma', 'Z'].includes(message.section)) {
+        const { port1, port2 } = new MessageChannel();
+        const finish = partial => {
+          try {
+            if (partial) port1.postMessage({ partial }, [partial.buffer]);
+            else port1.postMessage({});
+          } finally {
+            port1.close();
+          }
+        };
+        port1.onmessageerror = () => finish();
+        port1.onmessage = ({ data }) => {
+          port1.onmessage = null;
+          // Include queue time in the watchdog. The signed runtime can
+          // retire pending FFTs after 120s and a shard retries at 180s.
+          const expires = performance.now() + 60_000;
+          const run = async () => {
+            if (this.stopped || !gpu) return finish();
+            let timer;
+            try {
+              const left = expires - performance.now();
+              if (left <= 0) throw new Error();
+              const partial = await Promise.race([gpu.msm(data), new Promise((_, reject) => {
+                timer = setTimeout(reject, left);
+              })]);
+              finish(partial);
+            } catch {
+              stopGPU();
+              progress();
+              finish();
+            } finally { clearTimeout(timer); }
+          };
+          queue = queue.then(run).catch(() => finish());
+        };
+        return super.postMessage({ ...message, msmPort: port2 }, [port2]);
+      }
       if (!gpu || message?.type !== 'fft-transform') return super.postMessage(message, ...args);
-      // Leave all MSM, initialization and authenticated chunk requests with
-      // the pinned CPU workers. Only computeH sends fft-transform messages.
+      // Only computeH sends fft-transform messages.
+      const expires = performance.now() + 60_000;
       const run = async () => {
         if (this.stopped) return;
         if (!gpu) return super.postMessage(message, ...args);
         const start = performance.now();
         let timer;
         try {
+          const left = expires - performance.now();
+          if (left <= 0) throw new Error();
           await Promise.race([gpu.transform(message), new Promise((_, reject) => {
-            timer = setTimeout(reject, 20000);
+            timer = setTimeout(reject, Math.min(left, 20000));
           })]);
         } catch {
           stopGPU();
@@ -208,6 +253,7 @@
   for (const name of ['log', 'warn', 'error', 'debug', 'info']) self.console[name] = () => {};
   if (isShard) {
     load(resolve('msm-worker.js'));
+    load(resolve('msmBridge.js'));
     return;
   }
 

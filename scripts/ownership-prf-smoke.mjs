@@ -4,7 +4,7 @@
 // --expect-webgpu for a strict GPU run, or --disable-webgpu to test fallback.
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
-import { appendFile, cp, mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -91,16 +91,31 @@ async function trackProof(dialog) {
   });
 }
 
-// Only the disposable fault fixture gets this wrapper. Close its WebGPU
-// device after the first real transform. No operating-system GPU reset or
-// production test switch is involved. Leave the shipped extension untouched.
-const fixture = loseDevice ? await mkdtemp(join(tmpdir(), 'gero-ownership-loss-')) : null;
+// Only disposable copies receive instrumentation. Count completed shards
+// after the public self-tests, or close only the fixture device after its
+// first FFT. The production worker has no debugging channel or test switch.
+const fixture = loseDevice || expectWebGPU ? await mkdtemp(join(tmpdir(), 'gero-ownership-loss-')) : null;
 const extension = fixture || built;
 let browser;
 try {
   if (fixture) {
     await cp(built, fixture, { recursive: true });
-    await appendFile(join(fixture, 'ownership/runtime/webgpu.js'), `
+    if (expectWebGPU) await appendFile(join(fixture, 'ownership/runtime/msm.js'), `
+      const original = self.createOwnershipMSM;
+      self.createOwnershipMSM = async device => {
+        const run = await original(device);
+        const counts = { g1: 0, g2: 0, points: 0 };
+        const telemetry = new BroadcastChannel('ownership-public-benchmark');
+        return async request => {
+          const result = await run(request);
+          counts[request.g2 ? 'g2' : 'g1']++;
+          counts.points += request.points.length / (request.g2 ? 192 : 96);
+          telemetry.postMessage(counts);
+          return result;
+        };
+      };
+    `);
+    if (loseDevice) await appendFile(join(fixture, 'ownership/runtime/webgpu.js'), `
       const openForTest = self.openOwnershipGPU;
       self.openOwnershipGPU = async () => {
         const device = await openForTest();
@@ -140,6 +155,10 @@ try {
   });
   const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
   const origin = worker.url().split('/').slice(0, 3).join('/');
+  if (process.env.EXPECTED_EXTENSION_ID) {
+    assert.equal(origin, 'chrome-extension://' + process.env.EXPECTED_EXTENSION_ID, 'Unexpected loaded extension identity');
+    console.log('Verified loaded extension ID');
+  }
   const page = await browser.newPage();
   async function assertBrowserOnly() {
     const granted = await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] }));
@@ -277,7 +296,7 @@ try {
     await dialog.locator('.proof-prepare').waitFor();
     const radios = dialog.locator('input[name=ownership-method]');
     assert.equal(await radios.count(), 2);
-    for (const [mode, duration] of [['browser', 'PT80S'], ['browser-cpu', 'PT82S']]) {
+    for (const [mode, duration] of [['browser', 'PT21S'], ['browser-cpu', 'PT60S']]) {
       const time = dialog.locator('label').filter({ has: page.locator('input[value=' + mode + ']') }).locator('.method-time');
       assert.ok(await time.isVisible(), 'Missing reference time for ' + mode);
       assert.equal(await time.getAttribute('datetime'), duration);
@@ -335,6 +354,12 @@ try {
     }
     await page.setViewportSize(desktop);
   }
+  const privacy = dialog.locator('details.local-note');
+  assert.equal(await privacy.evaluate(el => el.open), false);
+  await privacy.locator('summary').click();
+  assert.match(await privacy.innerText(), /sensitive data derived from your key/i);
+  if (process.env.PRIVACY_SCREENSHOT) await card.screenshot({ path: process.env.PRIVACY_SCREENSHOT });
+  await privacy.locator('summary').click();
   await dialog.locator('.download-info > summary').click();
   if (process.env.METHOD_SCREENSHOT) await card.screenshot({ path: process.env.METHOD_SCREENSHOT });
   assert.equal(await dialog.locator('#ownership-auth, .pair, input[type=password]').count(), 0);
@@ -380,6 +405,10 @@ try {
     if (process.env.VERIFIED_DATA_SCREENSHOT) await card.screenshot({ path: process.env.VERIFIED_DATA_SCREENSHOT });
     const beforeProof = proofRequests;
     await dialog.getByText(/Use your PassKey to authorize/).waitFor();
+    if (expectWebGPU) await page.evaluate(() => {
+      self.msmChannel = new BroadcastChannel('ownership-public-benchmark');
+      self.msmChannel.onmessage = ({ data }) => { self.msmCounts = data; };
+    });
     const monitor = await trackProof(dialog);
     console.log('Starting offline PRF benchmark', method);
     await submit.click();
@@ -413,6 +442,20 @@ try {
     }
     assert.ok(['cpu', 'webgpu'].includes(report.backend), 'The prover did not report its actual backend');
     if (expectWebGPU) {
+      const counts = await page.evaluate(() => self.msmCounts);
+      const cores = await page.evaluate(() => navigator.hardwareConcurrency);
+      const workers = Math.min(16, Math.max(8, cores - 2));
+      const { sections } = JSON.parse(await readFile(join(built, 'ownership/assets/ownership.pk.idx.json'), 'utf8'));
+      const expected = { g1: 0, g2: 0, points: 0 };
+      for (const { name, len, elem_size: size } of Object.values(sections)) {
+        const n = len / size;
+        // The quotient uses all shards. The other six sections keep their
+        // leading partition on CPU, including the direct secret input wires.
+        expected[size === 192 ? 'g2' : 'g1'] += name === 'Z' ? workers : workers - 1;
+        expected.points += name === 'Z' ? n : n - Math.floor(n / workers);
+      }
+      assert.deepEqual(counts, expected, 'All eligible G1 and G2 MSM shards must complete on hardware');
+      report.msm = counts;
       assert.equal(report.backend, 'webgpu', 'Unexpected CPU fallback');
       assert.equal(report.gpuBatches, 7, 'Expected every computeH transform on WebGPU');
     }
