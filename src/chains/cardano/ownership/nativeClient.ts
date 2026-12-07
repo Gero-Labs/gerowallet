@@ -13,6 +13,10 @@ const HOST = 'io.gerowallet.ownership';
 const unavailable = () => new Error('nativeUnavailable');
 const failed = () => new Error('nativeFailed');
 const changed = () => new Error('nativeChanged');
+// The pairing changed after the sealed key may have reached the helper.
+const uncertain = () => new Error('nativeUncertain');
+// The dashboard relay refused before the sealed key reached the helper.
+const unsent = () => new Error('nativeUnsent');
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 function decode(value: string, size?: number) {
   if (typeof value !== 'string' || value.length > 4096 || value.length % 2 || !/^[0-9a-f]+$/.test(value)
@@ -37,8 +41,9 @@ function exchange({ port, relay }: Connection, signal: AbortSignal, message: Hos
     };
     const abort = () => finish();
     const disconnected = () => { void chrome.runtime.lastError; finish(); };
-    const received = (value: Packet & { packet?: Packet }) => {
+    const received = (value: Packet & { packet?: Packet; unsent?: boolean }) => {
       if (relay && value?.type !== 'native-response') return;
+      if (relay && !value.packet && value.unsent === true) return finish(undefined, unsent());
       finish(relay ? value.packet : value);
     };
     // A native port owned by a dashboard frame does not keep the MV3 worker
@@ -112,7 +117,10 @@ async function connect(key: CryptoKey, method: Method, signal: AbortSignal, rela
     if (typeof status.available !== 'boolean' || typeof status.cuda !== 'boolean') throw unavailable();
     const info: NativeStatus = { paired: true, available: status.available, cuda: status.cuda,
       device: typeof status.device === 'string' ? status.device.slice(0, 100) : undefined };
-    return { info, close: transport.close, async prove(body: Uint8Array<ArrayBuffer>) {
+    // False until the sealed key is handed to the transport, and again when the
+    // relay confirms it never reached the helper. Only then is "not sent" true.
+    let sent = false;
+    return { info, close: transport.close, get sent() { return sent; }, async prove(body: Uint8Array<ArrayBuffer>) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, keys[1], body).finally(() => body.fill(0));
       await requirePermission();
@@ -120,7 +128,13 @@ async function connect(key: CryptoKey, method: Method, signal: AbortSignal, rela
       // forgotten or replaced in another tab while the helper was answering.
       await confirm();
       if (signal.aborted) throw unavailable();
-      const result = await exchange(transport, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, OWNERSHIP_TIMEOUT_MS);
+      sent = true;
+      const result = await exchange(transport, signal, { type: 'prove', data: hex(iv) + hex(new Uint8Array(encrypted)) }, OWNERSHIP_TIMEOUT_MS)
+        .catch((error) => {
+          if (!(error instanceof Error) || error.message !== 'nativeUnsent') throw error;
+          sent = false;
+          throw unavailable();
+        });
       if (result.type !== 'result') throw failed();
       const answer = await open(result, 2);
       if (answer.method !== method || (method === 'cuda' && !(Number.isSafeInteger(answer.gpuCalls) && answer.gpuCalls > 0))) throw failed();
@@ -165,7 +179,10 @@ export const forgetNative = () => removePrivate(KEY);
 
 /** `pairing` is the id of the pairing the user consented to for this request.
  * It is checked before the helper is contacted and again right before the
- * sealed key is posted; a forgotten or replaced pairing refuses with nativeChanged. */
+ * sealed key is posted; a forgotten or replaced pairing refuses with nativeChanged.
+ * nativeChanged also says the key was not sent, so it is used only when that is
+ * known. A failure after the key may have reached the helper, with the pairing
+ * changed in the meantime, is nativeUncertain. */
 export async function nativeProof(method: 'cpu' | 'cuda', input: {
   account: number; credential: string; root: Uint8Array; signal: AbortSignal; relayPort?: chrome.runtime.Port; pairing: string;
 }) {
@@ -185,12 +202,13 @@ export async function nativeProof(method: 'cpu' | 'cuda', input: {
       body.set(input.root, 90);
       input.root.fill(0);
       const proof = await session.prove(body).catch(async (error) => {
-        if (error instanceof Error && error.message === 'nativeUnavailable') {
-          // The dashboard relay refuses without saying why. Name a pairing change.
-          await confirmPairing(pairing);
-          throw error;
-        }
-        if (error instanceof Error && ['nativeChanged', 'timeout'].includes(error.message)) throw error;
+        const code = error instanceof Error ? error.message : '';
+        const kept = await confirmPairing(pairing).then(() => true, () => false);
+        if (!session.sent) {
+          // Refused before the sealed key left. The relay does not say why: name a pairing change.
+          if (code === 'nativeChanged' || !kept) throw changed();
+        } else if (!kept) throw uncertain();
+        if (['nativeUnavailable', 'timeout'].includes(code)) throw error;
         throw failed();
       });
       return { challenge, proof };

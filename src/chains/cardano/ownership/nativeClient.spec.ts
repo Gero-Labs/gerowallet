@@ -137,25 +137,89 @@ describe('Gero Prover pairing', () => {
       expect(connectNative).not.toHaveBeenCalled();
     });
 
-    it('names a pairing change when the dashboard relay refuses the sealed request', async () => {
+    // The relay posts the sealed request through the dashboard. Only the relay
+    // knows whether it reached the helper: `unsent` says it did not.
+    function relayHost(answer: () => Record<string, unknown>) {
       const { port, messages, contains } = maliciousHost(true);
       vi.stubGlobal('chrome', { permissions: { contains }, runtime: { id: 'a'.repeat(32) } });
+      const reply = (value: Record<string, unknown>) => { for (const receive of [...messages]) receive({ type: 'native-response', ...value }); };
+      port.postMessage.mockImplementation((sent: unknown) => {
+        const message = sent as { packet: { type: string; nonce?: string } };
+        if (message.packet.type === 'hello') {
+          queueMicrotask(() => reply({ packet: { type: 'ready', nonce: message.packet.nonce, data: '00'.repeat(28) } }));
+        } else {
+          const value = answer();
+          queueMicrotask(() => reply(value));
+        }
+      });
+      return port;
+    }
+
+    it('names a pairing change when the dashboard relay refuses the sealed request unsent', async () => {
+      const port = relayHost(() => ({ unsent: true }));
       const key = await hostKey();
       vi.mocked(getPrivate).mockResolvedValueOnce(STORED(key, consented)).mockResolvedValueOnce(STORED(key, consented))
         .mockResolvedValue(undefined);
       const decrypt = await authenticatedHello();
-      const reply = (packet?: unknown) => { for (const receive of [...messages]) receive({ type: 'native-response', packet }); };
-      port.postMessage.mockImplementation((sent: unknown) => {
-        const message = sent as { packet: { type: string; nonce?: string } };
-        if (message.packet.type === 'hello') queueMicrotask(() => reply({ type: 'ready', nonce: message.packet.nonce, data: '00'.repeat(28) }));
-        else queueMicrotask(() => reply());
-      });
       try {
         const root = new Uint8Array(96).fill(17);
         await expect(nativeProof('cpu', {
           root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal,
           relayPort: port as unknown as chrome.runtime.Port, pairing: consented,
         })).rejects.toThrow('nativeChanged');
+        expect(root.every(byte => !byte)).toBe(true);
+      } finally { decrypt.mockRestore(); }
+    });
+
+    it('reports an unsent relay refusal as unavailable while the pairing still matches', async () => {
+      const port = relayHost(() => ({ unsent: true }));
+      vi.mocked(getPrivate).mockResolvedValue(STORED(await hostKey(), consented));
+      const decrypt = await authenticatedHello();
+      try {
+        await expect(nativeProof('cpu', {
+          root: new Uint8Array(96).fill(17), credential: '12'.repeat(28), account: 1, signal: new AbortController().signal,
+          relayPort: port as unknown as chrome.runtime.Port, pairing: consented,
+        })).rejects.toThrow('nativeUnavailable');
+      } finally { decrypt.mockRestore(); }
+    });
+
+    // Once the sealed request has left, a later disconnect cannot tell whether
+    // the helper received the key. Never claim it was not sent.
+    it.each(['direct', 'relay'] as const)('reports delivery as uncertain when the pairing is forgotten after a full %s send', async transport => {
+      const key = await hostKey();
+      vi.mocked(getPrivate).mockResolvedValue(STORED(key, consented));
+      const forget = () => { vi.mocked(getPrivate).mockResolvedValue(undefined); };
+      let port: ReturnType<typeof maliciousHost>['port'];
+      if (transport === 'relay') port = relayHost(() => { forget(); return {}; });
+      else {
+        const host = maliciousHost(true);
+        port = host.port;
+        const disconnects = new Set<() => void>();
+        port.onDisconnect = { addListener: vi.fn((fn: () => void) => disconnects.add(fn)), removeListener: vi.fn((fn: () => void) => disconnects.delete(fn)) };
+        port.postMessage.mockImplementation((sent: unknown) => {
+          const packet = sent as { type: string; nonce?: string };
+          if (packet.type === 'hello') queueMicrotask(() => { for (const receive of [...host.messages]) receive({ type: 'ready', nonce: packet.nonce, data: '00'.repeat(28) }); });
+          else {
+            // The helper holds the complete sealed request, then the pairing
+            // is forgotten in another window and the helper goes away.
+            forget();
+            queueMicrotask(() => { for (const gone of [...disconnects]) gone(); });
+          }
+        });
+      }
+      const decrypt = await authenticatedHello();
+      try {
+        const root = new Uint8Array(96).fill(17);
+        const outcome = nativeProof('cpu', {
+          root, credential: '12'.repeat(28), account: 1, signal: new AbortController().signal, pairing: consented,
+          ...(transport === 'relay' && { relayPort: port as unknown as chrome.runtime.Port }),
+        });
+        await expect(outcome).rejects.toThrow('nativeUncertain');
+        const posted = port.postMessage.mock.calls.map(([sent]) => {
+          const value = sent as unknown as { type: string; packet?: { type: string } };
+          return value.packet?.type ?? value.type;
+        });
+        expect(posted).toEqual(['hello', 'prove']);
         expect(root.every(byte => !byte)).toBe(true);
       } finally { decrypt.mockRestore(); }
     });

@@ -157,13 +157,13 @@ describe('PassKey ownership authorization', () => {
     expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => byte === 0)).toBe(true);
   });
 
-  it('reports a pairing changed after consent and passes nothing else on', async () => {
+  it.each(['nativeChanged', 'nativeUncertain'] as const)('reports %s for a pairing changed after consent and passes nothing else on', async code => {
     gates.NATIVE_OWNERSHIP_ENABLED = true;
     const { open, input, deps } = await setupPassKey();
-    vi.mocked(deps.prove).mockRejectedValueOnce(new Error('nativeChanged'));
+    vi.mocked(deps.prove).mockRejectedValueOnce(new Error(code));
     const port = open();
     port.send({ ...input(), method: 'cpu', pairing: PAIRING });
-    await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'nativeChanged' }]));
+    await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: code }]));
     expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => !byte)).toBe(true);
   });
 

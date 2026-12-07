@@ -16,6 +16,8 @@ const ready = { type: 'ready', nonce: '04' + 'cd'.repeat(64), data: '12'.repeat(
 const prove = { type: 'prove', data: '34'.repeat(12 + 186 + 16) } as const;
 const result = { type: 'result', data: '56'.repeat(2048) };
 const failure = { type: 'native-response' };
+// The answer to a prove request whose sealed key never reached the helper.
+const unsent = { type: 'native-response', unsent: true };
 
 function event() {
   const listeners = new Set<(value: unknown) => void>();
@@ -98,11 +100,13 @@ describe('one-shot ownership native relay', () => {
     const { relay, dashboard, host, contains, expectClosed } = fixture();
     await relay.forward(hello);
     host.onMessage.emit(ready);
+    // The worker waits for this answer: it must come now, not at its timeout.
     await relay.forward(packet as NativeEnvelope);
+    expect(dashboard.postMessage.mock.calls).toEqual([[{ type: 'native-response', packet: ready }], [unsent]]);
     await relay.forward(prove);
+    expect(dashboard.postMessage).toHaveBeenCalledTimes(2);
     expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
     expect(contains).not.toHaveBeenCalled();
-    expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
     expectClosed();
   });
 
@@ -130,6 +134,7 @@ describe('one-shot ownership native relay', () => {
       host.onMessage.emit(ready);
       await relay.forward(prove);
       host.onMessage.emit(packet);
+      // The helper received the sealed request: never claim it was not sent.
       expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
       expectClosed();
     },
@@ -184,7 +189,7 @@ describe('one-shot ownership native relay', () => {
     await relay.forward(prove);
     await relay.forward(prove);
     expect(dashboard.postMessage).toHaveBeenCalledTimes(2);
-    expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
+    expect(dashboard.postMessage).toHaveBeenLastCalledWith(unsent);
     expect(contains).not.toHaveBeenCalled();
     expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
     expect(openNativeFrame).toHaveBeenCalledOnce();
@@ -210,7 +215,7 @@ describe('one-shot ownership native relay', () => {
       await pending;
       expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
       if (action === 'cancel') expect(dashboard.postMessage).toHaveBeenCalledOnce();
-      else expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
+      else expect(dashboard.postMessage).toHaveBeenLastCalledWith(unsent);
       expectClosed();
     },
   );
@@ -230,7 +235,7 @@ describe('one-shot ownership native relay', () => {
     permission.resolve(true);
     await pending;
     expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
-    expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
+    expect(dashboard.postMessage).toHaveBeenLastCalledWith(unsent);
     expectClosed();
   });
 
@@ -270,11 +275,22 @@ describe('one-shot ownership native relay', () => {
       expectClosed();
       dashboard.postMessage.mockClear();
       await relay.forward(prove);
-      expect(dashboard.postMessage).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(dashboard.postMessage).toHaveBeenCalledExactlyOnceWith(unsent);
       expect(host.postMessage).toHaveBeenCalledExactlyOnceWith(hello);
       expect(contains).not.toHaveBeenCalled();
     },
   );
+
+  it('reports a disconnect after the sealed request was posted without the unsent marker', async () => {
+    const { relay, dashboard, host, expectClosed } = fixture();
+    await relay.forward(hello);
+    host.onMessage.emit(ready);
+    await relay.forward(prove);
+    expect(host.postMessage.mock.calls).toEqual([[hello], [prove]]);
+    host.onDisconnect.emit();
+    expect(dashboard.postMessage).toHaveBeenLastCalledWith(failure);
+    expectClosed();
+  });
 
   it.each(['frame', 'host', 'dashboard'] as const)('cleans up when the %s fails without forwarding errors', async side => {
     const { relay, dashboard, host, expectClosed } = fixture();

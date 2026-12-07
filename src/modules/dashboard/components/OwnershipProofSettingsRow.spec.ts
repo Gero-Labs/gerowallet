@@ -608,7 +608,7 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('shows a pairing changed after consent and asks to confirm again', async () => {
+  it.each(['nativeChanged', 'nativeUncertain'] as const)('shows %s for a pairing changed after consent and asks to confirm again', async code => {
     env.status.mockResolvedValue({ paired: true, pairing: PAIRING, available: true, cuda: false });
     env.evaluate.mockResolvedValueOnce(new Uint8Array(32).fill(11).buffer);
     view = render(true);
@@ -618,9 +618,9 @@ describe('optional Cardano ownership proof', () => {
     await view.get('#ownership-auth').trigger('submit');
     await flushPromises();
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
-    port.receive({ type: 'result', ok: false, error: 'nativeChanged' });
+    port.receive({ type: 'result', ok: false, error: code });
     await flushPromises();
-    expect(view.text()).toContain('settings.ownership.error.nativeChanged');
+    expect(view.text()).toContain(`settings.ownership.error.${code}`);
     expect(view.find('#ownership-auth').exists()).toBe(false);
     expect((view.get('input[name=ownership-native-consent]').element as HTMLInputElement).checked).toBe(false);
   });

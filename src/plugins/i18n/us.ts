@@ -5507,6 +5507,7 @@ export default {
   'settings.ownership.error.nativeUnavailable': 'Gero Prover is unavailable. Check the installation, pairing and browser permission, or choose Browser.',
   'settings.ownership.error.nativeFailed': 'The Gero Prover check failed. Retry or choose Browser to start a new check.',
   'settings.ownership.error.nativeChanged': 'The Gero Prover pairing changed after you confirmed it, so your key was not sent. Review the pairing and confirm again.',
+  'settings.ownership.error.nativeUncertain': 'The Gero Prover pairing changed after your key was sent, and the helper stopped answering. Gero cannot tell whether the helper received your key. Review the pairing before you try again.',
   'settings.ownership.privacy': 'Your keys and proof stay in this browser.',
   'settings.ownership.run': 'Generate proof',
   'settings.ownership.passKey': 'Use your PassKey to authorize this check.',
