@@ -12,6 +12,7 @@ vi.mock('@/chains/cardano/ownership/buildFlags', () => flags);
 const env = vi.hoisted(() => ({
   load: vi.fn(async () => false),
   save: vi.fn(async (_id: number, _enabled: boolean) => undefined),
+  record: vi.fn(async (_id: number, _publicKey: string) => undefined),
   unsubscribe: vi.fn(),
   getDb: vi.fn(),
   getGroup: vi.fn(),
@@ -24,10 +25,11 @@ const env = vi.hoisted(() => ({
   inventory: vi.fn(),
   prepare: vi.fn(),
   remove: vi.fn(),
-  onChange: (_enabled: boolean): void => {},
+  onChange: (_enabled: boolean, _checkedAt?: number): void => {},
 }));
 vi.mock('@/chains/cardano/ownership/preference', () => ({
   isOwnershipEnabled: env.load,
+  recordOwnershipCheck: env.record,
   setOwnershipEnabled: env.save,
   onOwnershipEnabledChange: (_id: number, notify: typeof env.onChange) => {
     env.onChange = notify;
@@ -74,7 +76,7 @@ let enabled2FA = false;
 function render(prf = false) {
   return mount(OwnershipProofSettingsRow, {
     attachTo: document.body,
-    props: { walletId: 9, secretsId: 3, walletName: 'Example', prf },
+    props: { walletId: 9, secretsId: 3, walletName: 'Example', accountPublicKey: 'fixture-account', prf },
     global: { plugins: [createTestVuetify()] },
   });
 }
@@ -83,7 +85,7 @@ let view: View;
 
 async function intro(): Promise<void> {
   await flushPromises();
-  await view.findAll('button').find(b => b.text().includes('settings.ownership.open'))!.trigger('click');
+  await view.findAll('button').find(b => /settings\.ownership\.(open|again)/.test(b.text()))!.trigger('click');
   await flushPromises();
 }
 
@@ -590,6 +592,7 @@ describe('optional Cardano ownership proof', () => {
     expect(view.text()).toContain('settings.ownership.method.cuda');
     expect(view.text()).toContain('settings.ownership.success');
     expect(view.text()).toContain('settings.ownership.afterCheck');
+    expect(env.record).toHaveBeenCalledExactlyOnceWith(9, 'fixture-account');
   });
 
   it('requires a new submission to use the browser after the paired CPU check fails', async () => {
@@ -887,6 +890,10 @@ describe('optional Cardano ownership proof', () => {
     expect(view.get('[role=status]').text()).toContain('settings.ownership.afterCheck');
     expect(view.get('.proof-result').attributes('open')).toBeUndefined();
     expect(view.get('code').text()).toBe('fe'.repeat(28));
+    expect(view.get('.proof-result').text()).toContain('settings.ownership.hashHelp');
+    expect(env.record).toHaveBeenCalledExactlyOnceWith(9, 'fixture-account');
+    const checkedAt = Date.now();
+    env.onChange(true, checkedAt);
     expect(port.disconnect).toHaveBeenCalledOnce();
     const done = view.get('.proof-actions button');
     expect(done.text()).toContain('common.done');
@@ -894,11 +901,40 @@ describe('optional Cardano ownership proof', () => {
     await flushPromises();
     expect(view.find('.proof-success').exists()).toBe(false);
     expect(view.text()).not.toContain('fe'.repeat(28));
+    expect(view.get('.proof-last-check').text()).toContain('settings.ownership.lastCheck');
+    expect(view.get('time').attributes('datetime')).toBe(new Date(checkedAt).toISOString());
+    expect(view.text()).toContain('settings.ownership.again');
     await intro();
     expect(view.find('.proof-intro').exists()).toBe(true);
     expect(view.find('.proof-result').exists()).toBe(false);
     expect(env.save).not.toHaveBeenCalled();
     expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the previous date after failure and clears it on opt-out', async () => {
+    view = render();
+    const previous = Date.now() - 60000;
+    env.onChange(true, previous);
+    const port = await start();
+    port.receive({ type: 'result', ok: false, error: 'failed' });
+    await flushPromises();
+    expect(view.get('.proof-last-check time').attributes('datetime')).toBe(new Date(previous).toISOString());
+    expect(env.record).not.toHaveBeenCalled();
+    env.onChange(false);
+    await flushPromises();
+    expect(view.find('.proof-last-check').exists()).toBe(false);
+  });
+
+  it('still shows success if the device cannot save the date', async () => {
+    env.record.mockRejectedValueOnce(new Error('private storage error'));
+    view = render();
+    const port = await start();
+    port.receive({ type: 'result', ok: true, credential: 'fe'.repeat(28) });
+    await flushPromises();
+    expect(view.find('.proof-success').exists()).toBe(true);
+    expect(view.text()).toContain('settings.ownership.historyError');
+    expect(view.text()).not.toContain('private storage error');
+    expect(view.find('.proof-last-check').exists()).toBe(false);
   });
 
   it.each(['cancel', 'disable', 'unmount'])('stops on %s and ignores late completion', async (reason) => {
@@ -912,6 +948,7 @@ describe('optional Cardano ownership proof', () => {
     port.receive({ type: 'result', ok: true, credential: 'fe'.repeat(28) });
     await flushPromises();
     expect(document.body.textContent).not.toContain('settings.ownership.success');
+    expect(env.record).not.toHaveBeenCalled();
     if (reason === 'unmount') expect(env.unsubscribe).toHaveBeenCalledOnce();
   });
 
@@ -931,5 +968,6 @@ describe('optional Cardano ownership proof', () => {
     await flushPromises();
     expect(view.get('[role=alert]').text()).toBe('settings.ownership.error.failed');
     expect(view.text()).not.toContain('untrusted diagnostic');
+    expect(env.record).not.toHaveBeenCalled();
   });
 });

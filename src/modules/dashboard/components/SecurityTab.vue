@@ -291,8 +291,9 @@
 
     <OwnershipProofSettingsRow
       v-if="OWNERSHIP_ENABLED && active && !walletStore.isLocked && !backupWalletDialog && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
-      :key="[loggedWallet.id, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
+      :key="[loggedWallet.id, loggedWallet.publicKey, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
       :wallet-id="loggedWallet.id"
+      :account-public-key="loggedWallet.publicKey"
       :secrets-id="secretsWalletId(loggedWallet)"
       :prf="(managedBy ?? loggedWallet).encryptionMethod === 'prf'"
       :wallet-name="walletDisplayName(loggedWallet, geroStore.wallets)"

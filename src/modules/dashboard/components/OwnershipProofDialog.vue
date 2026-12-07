@@ -62,6 +62,7 @@
           <p class="t-body-sm mb-3">{{ t('settings.ownership.afterCheck') }}</p>
           <details class="proof-result">
             <summary class="t-body-sm">{{ t('settings.ownership.credential') }}</summary>
+            <p class="t-body-sm mb-1">{{ t('settings.ownership.hashHelp') }}</p>
             <code class="proof-hash">{{ credential }}</code>
           </details>
         </div>
@@ -186,7 +187,7 @@ import OwnershipGuide from './OwnershipGuide.vue';
 import { clearOwnershipAssets, hasOwnershipAssets, prepareOwnershipAssets } from '@/chains/cardano/ownership/prepare';
 
 const props = defineProps<{ walletId: number; secretsId: number; walletName: string; prf?: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; verified: [] }>();
 const { t } = useTranslation();
 const intro = ref(true);
 const guide = ref(false);
@@ -454,8 +455,10 @@ async function prove(): Promise<void> {
           void inventory();
         }
       }
-      else if (reply.ok === true && /^[a-f0-9]{56}$/.test(reply.credential)) credential.value = reply.credential;
-      else error.value = 'failed';
+      else if (reply.ok === true && typeof reply.credential === 'string' && /^[a-f0-9]{56}$/.test(reply.credential)) {
+        credential.value = reply.credential;
+        emit('verified');
+      } else error.value = 'failed';
     });
     const auth = passKeyPrf
       ? { passKeyPrf, ...(needsPassword.value ? { password: password.value } : {}) }

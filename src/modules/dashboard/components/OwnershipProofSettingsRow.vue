@@ -5,12 +5,18 @@
         <h3>{{ t('settings.ownership.title') }}</h3>
         <span class="t-caption">{{ t('settings.ownership.beta') }}</span>
       </div>
-      <p id="ownership-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.helper') }}</p>
+      <p v-if="enabled && lastCheck" id="ownership-help" class="proof-last-check t-body-sm mt-1 mb-0" role="status">
+        <v-icon size="16" aria-hidden="true">mdi-check-circle-outline</v-icon>
+        {{ t('settings.ownership.lastCheck') }}
+        <time :datetime="lastCheck.toISOString()">{{ lastCheck.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) }}</time>
+      </p>
+      <p v-else id="ownership-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.helper') }}</p>
+      <p v-if="historyError" class="t-caption mt-1 mb-0 proof-error" role="alert">{{ t('settings.ownership.historyError') }}</p>
       <p v-if="saveError" class="t-caption mt-1 mb-0 proof-error" role="alert">{{ t('settings.ownership.preference') }}</p>
       <div class="d-flex flex-wrap ga-2 mt-2">
         <GButton v-if="enabled" compact :disabled="busy" @click="open = true">
           <v-icon start size="small">mdi-shield-key-outline</v-icon>
-          {{ t('settings.ownership.open') }}
+          {{ t(lastCheck ? 'settings.ownership.again' : 'settings.ownership.open') }}
         </GButton>
         <GButton compact tier="tertiary" class="proof-guide-open" @click="guide = true">
           {{ t('settings.ownership.intro.learn') }}
@@ -37,6 +43,7 @@
       :secrets-id="secretsId"
       :prf="prf"
       :wallet-name="walletName"
+      @verified="rememberCheck"
       @close="open = false"
     />
   </v-row>
@@ -45,25 +52,41 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
-import { isOwnershipEnabled, onOwnershipEnabledChange, setOwnershipEnabled } from '@/chains/cardano/ownership/preference';
+import {
+  isOwnershipEnabled, onOwnershipEnabledChange, recordOwnershipCheck, setOwnershipEnabled,
+} from '@/chains/cardano/ownership/preference';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import OwnershipProofDialog from './OwnershipProofDialog.vue';
 import OwnershipGuide from './OwnershipGuide.vue';
 
-const props = defineProps<{ walletId: number; secretsId: number; walletName: string; prf?: boolean }>();
+const props = defineProps<{ walletId: number; secretsId: number; walletName: string; accountPublicKey?: string; prf?: boolean }>();
 const { t } = useTranslation();
 const enabled = ref(false);
 const busy = ref(true);
 const saveError = ref(false);
+const lastCheck = ref<Date>();
+const historyError = ref(false);
 const open = ref(false);
 const guide = ref(false);
 let unsubscribe: (() => void) | undefined;
 let revision = 0;
 
-function update(value: boolean): void {
+async function rememberCheck(): Promise<void> {
+  if (!enabled.value || !open.value) return;
+  const current = revision;
+  try {
+    await recordOwnershipCheck(props.walletId, props.accountPublicKey ?? '');
+  } catch {
+    if (current === revision) historyError.value = true;
+  }
+}
+
+function update(value: boolean, checkedAt?: number): void {
   revision++;
+  lastCheck.value = value && checkedAt ? new Date(checkedAt) : undefined;
+  historyError.value = false;
   if (!value) open.value = false;
   enabled.value = value;
   saveError.value = false;
@@ -74,7 +97,7 @@ function update(value: boolean): void {
 onMounted(async () => {
   if (!OWNERSHIP_ENABLED) return;
   try {
-    unsubscribe = onOwnershipEnabledChange(props.walletId, update);
+    unsubscribe = onOwnershipEnabledChange(props.walletId, update, props.accountPublicKey);
     const value = await isOwnershipEnabled(props.walletId);
     if (!revision) update(value);
   } catch {
@@ -107,5 +130,8 @@ async function save(value: boolean): Promise<void> {
 .proof-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--g-s-2); }
 .proof-title h3 { color: var(--g-text-1); }
 .proof-title span { color: var(--g-accent); font-weight: 600; }
+.proof-last-check { display: flex; flex-wrap: wrap; gap: var(--g-s-1) var(--g-s-2); align-items: center; }
+.proof-last-check .v-icon { color: var(--g-success); }
+.proof-last-check time { color: var(--g-text-2); }
 .proof-error { color: var(--g-error); }
 </style>

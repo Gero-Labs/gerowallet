@@ -193,11 +193,13 @@ try {
   await page.waitForURL(origin + '/index.html#/');
   await page.evaluate(() => chrome.storage.session.set({ openSettingsOnLoad: { tab: 'security' } }));
   const toggle = page.getByRole('switch', switchName);
-  const open = page.getByRole('button', { name: 'Check ownership', exact: true });
+  const open = page.locator('.proof-setting').getByRole('button', { name: /^(Check ownership|Check again)$/ });
+  const lastCheck = page.locator('.proof-last-check time');
   await toggle.waitFor();
   assert.equal(await toggle.isChecked(), false);
   await toggle.check({ force: true });
   await open.waitFor();
+  assert.equal(await lastCheck.count(), 0);
   console.log('Opted in through Security after onboarding');
   assert.equal(await toggle.isChecked(), true);
   const dialog = page.locator('.proof-body');
@@ -458,6 +460,21 @@ try {
       await cancel.click();
     }
     await dialog.waitFor({ state: 'detached' });
+    if (full) {
+      await lastCheck.waitFor();
+      const checkedAt = await lastCheck.getAttribute('datetime');
+      assert.ok(Date.parse(checkedAt) <= Date.now());
+      assert.equal((await open.textContent()).trim(), 'Check again');
+      assert.ok(!(await page.locator('.proof-setting').innerText()).includes(expected));
+      await page.getByRole('tab', { name: /Profile/i }).click();
+      await lastCheck.waitFor({ state: 'detached' });
+      await page.getByRole('tab', { name: /Security/i }).click();
+      await lastCheck.waitFor();
+      assert.equal(await lastCheck.getAttribute('datetime'), checkedAt);
+      if (process.env.HISTORY_SCREENSHOT) {
+        await page.locator('.proof-setting').screenshot({ path: process.env.HISTORY_SCREENSHOT, animations: 'disabled' });
+      }
+    }
   }
   if (full && methods.includes('browser')) {
     await explore();
@@ -473,6 +490,7 @@ try {
   }
   await toggle.uncheck({ force: true });
   await open.waitFor({ state: 'detached' });
+  assert.equal(await lastCheck.count(), 0);
   console.log(full ? 'Full PRF ownership proof, verification and opt-out passed.'
     : 'Offline creation, opt-in, education and blocked authorization on missing data passed.');
 } finally {
