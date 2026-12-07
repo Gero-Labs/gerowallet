@@ -26,12 +26,13 @@
  * the signature, then repackages with the item's own key before publication.
  *
  * A key file is refused inside any git work tree. `sign` takes only a key file that is one key
- * block encrypted as `keygen` encrypts one, with a passphrase of at least 16 characters, signs with
- * the very bytes it checked, and deletes a CRX that fails its final check. A passphrase is read from the terminal without echo,
- * or one line per prompt from piped stdin. Only Node built-ins and the two sibling scripts are
- * loaded: no dependency code runs beside the key. The one program it starts, the GitHub CLI, is
- * run only by the absolute path given with --gh, never by a bare name (on Windows a bare name is
- * looked for in the current folder first, and the signer runs from a checkout).
+ * block encrypted as `keygen` encrypts one, with a passphrase of at least 16 characters, signs
+ * with the very bytes it checked, and deletes a CRX that fails its final check. A passphrase is
+ * read from the terminal without echo, or one line per prompt from piped stdin. Only Node
+ * built-ins and the two sibling scripts are loaded: no dependency code runs beside the key. The
+ * one program it starts, the GitHub CLI, is run only by the absolute path given with --gh, never
+ * by a bare name (on Windows a bare name is looked for in the current folder first, and the
+ * signer runs from a checkout).
  * Runbook: .github/runbooks/chrome-web-store.md, "Verified CRX uploads".
  */
 import { createCipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, pbkdf2Sync, randomBytes, sign } from 'node:crypto';
