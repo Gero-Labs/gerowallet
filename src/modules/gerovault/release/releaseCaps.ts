@@ -3,8 +3,9 @@
  *
  * Reviewed release constants, NOT env config, at the same bar as the other protocol constants: a
  * wrong stage lets honest Gero builds put more at risk than the release allows. The stages
- * (Decided 27 Nov 2026): 0, team canary, at most $1,000 per vault; 1, invite only, $10,000; 2, open,
- * $100,000. Testnets are uncapped (`null`). Mainnet takes new funds only while its release flag
+ * (Decided 27 Nov 2026): 0, team canary, at most $1,000 per vault; 1, $10,000; 2, $100,000. Mainnet
+ * opens to every user at stage 1 (decided 7 Dec 2026; there is no team-only stage, because the flag
+ * service cannot target one client). Testnets are uncapped (`null`). Mainnet takes new funds only while its release flag
  * is on (the release gate, beside this file); the cap is what binds then.
  *
  * What is held to it: the wallet's own Send (dashboard and side panel, `useDepositGuard.ts`; a new
@@ -23,7 +24,7 @@ import type { VaultNetwork } from '@/shared/gerovault';
 export type ReleaseStage = 0 | 1 | 2;
 
 export const VAULT_RELEASE_STAGE: Readonly<Record<VaultNetwork, ReleaseStage | null>> = Object.freeze({
-  mainnet: 0,
+  mainnet: 1,
   preprod: null,
   preview: null,
 });
@@ -32,8 +33,7 @@ export const VAULT_RELEASE_STAGE: Readonly<Record<VaultNetwork, ReleaseStage | n
 export const STAGE_CAP_USD: Readonly<Record<ReleaseStage, number>> = Object.freeze({ 0: 1_000, 1: 10_000, 2: 100_000 });
 
 /**
- * The most vaults each stage allows on its network (Decided 27 Nov 2026): 5 team vaults, 50 by
- * invitation, 250 open. A device holds it to the vaults it can see (`stageVaultCount.ts`); a count
+ * The most vaults each stage allows on its network (Decided 27 Nov 2026): 5, 50 and 250. A device holds it to the vaults it can see (`stageVaultCount.ts`); a count
  * across every device belongs to the relay.
  */
 export const STAGE_VAULT_COUNT: Readonly<Record<ReleaseStage, number>> = Object.freeze({ 0: 5, 1: 50, 2: 250 });

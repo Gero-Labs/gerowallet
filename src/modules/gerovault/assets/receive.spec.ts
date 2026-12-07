@@ -20,6 +20,7 @@ vi.mock('@/modules/market/composables/useMarketData', async () => {
 import VaultReceiveDialog from './VaultReceiveDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
+import { releaseCapUsd, releaseStage, usdText } from '@/modules/gerovault/release/releaseCaps';
 
 enableAutoUnmount(afterEach);
 
@@ -98,9 +99,9 @@ describe('the Receive dialog', () => {
     await mainnet.get('[data-test="vault-address-qr-toggle"]').trigger('click');
     const shown = document.querySelector('[data-test="vault-receive-limit"] [data-test="vault-cap-meter"]');
     expect(shown).not.toBeNull();
-    expect(shown?.querySelector('[data-test="vault-cap-stage"]')?.textContent).toBe('gerovault.release.stage0');
+    expect(shown?.querySelector('[data-test="vault-cap-stage"]')?.textContent).toBe(`gerovault.release.stage${releaseStage('mainnet')}`);
     expect(shown?.querySelector('[data-test="vault-cap-value"]')?.textContent).toBe('$740');
-    expect(shown?.textContent).toContain('gerovault.release.of {"cap":"$1,000"}');
+    expect(shown?.textContent).toContain(`gerovault.release.of {"cap":"${usdText(releaseCapUsd('mainnet')!)}"}`);
     expect(shown?.textContent).toContain('gerovault.release.unpriced {"n":2}');
     mainnet.unmount();
 

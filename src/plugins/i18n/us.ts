@@ -4417,7 +4417,7 @@ export default {
   'gerovault.sendGuard.unavailable': "This wallet's vaults could not be read, so sending to a script address is paused. Try again in a moment.",
   'gerovault.release.title': 'Vault cap',
   'gerovault.release.stage0': 'Stage 0 · team canary',
-  'gerovault.release.stage1': 'Stage 1 · invite only',
+  'gerovault.release.stage1': 'Stage 1 · limited release',
   'gerovault.release.stage2': 'Stage 2 · open',
   'gerovault.release.of': 'of {cap}',
   'gerovault.release.atPrices': 'At this wallet\'s prices.',

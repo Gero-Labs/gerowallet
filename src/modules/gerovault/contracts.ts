@@ -46,7 +46,7 @@ export interface VaultReleaseFlags {
 /**
  * The networks open to NEW value under `flags`: creating or joining a vault, importing one never
  * used on chain, and this wallet's own Send into a vault. Preprod always; mainnet only while
- * `isVaultsMainnetEnabled` is exactly true (Stage 0, and the kill switch); preview never.
+ * `isVaultsMainnetEnabled` is exactly true (the release, and its kill switch); preview never.
  * Unknown flags are closed. This is not the gate of the way out: see `isVaultNetwork`.
  */
 export function openVaultNetworks(flags: VaultReleaseFlags | null | undefined): readonly VaultNetwork[] {

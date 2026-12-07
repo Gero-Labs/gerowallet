@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const worker = vi.hoisted(() => ({ stageCheck: vi.fn(), stageReserve: vi.fn(), stageRelease: vi.fn() }));
 vi.mock('@/modules/gerovault/invites/inviteClient', () => ({ inviteClient: worker }));
 
-import { STAGE_VAULT_COUNT, releaseVaultCount } from './releaseCaps';
+import { STAGE_VAULT_COUNT, releaseStage, releaseVaultCount } from './releaseCaps';
 import { isNeverUsed, stageVaultRoom, vaultCountRefusal, withStageReservation, workerStageReservation } from './stageVaultCount';
 
 const id = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
-const FULL = { ok: false, reason: 'STAGE_FULL', max: 5, held: 5 };
+const STAGE = releaseStage('mainnet');
+const MAX = releaseVaultCount('mainnet')!;
+const FULL = { ok: false, reason: 'STAGE_FULL', max: MAX, held: MAX };
 
 beforeEach(() => {
   for (const fn of Object.values(worker)) fn.mockReset();
@@ -20,19 +22,19 @@ beforeEach(() => {
 describe('the stage vault count, from a page', () => {
   it('is 5, 50 and 250 by stage, and none on the testnets', () => {
     expect(STAGE_VAULT_COUNT).toEqual({ 0: 5, 1: 50, 2: 250 });
-    expect(releaseVaultCount('mainnet')).toBe(5);
+    expect(releaseVaultCount('mainnet')).toBe(50);
     expect(releaseVaultCount('preprod')).toBeNull();
   });
 
   it('asks the worker, with what the request completes and the replacement it claims', async () => {
     worker.stageCheck.mockResolvedValue(FULL);
-    expect(await stageVaultRoom('mainnet', { adding: [id(1)], replacing: { kind: 'renewal', walletId: 3, vaultId: id(2) } })).toEqual({ ...FULL, stage: 0 });
+    expect(await stageVaultRoom('mainnet', { adding: [id(1)], replacing: { kind: 'renewal', walletId: 3, vaultId: id(2) } })).toEqual({ ...FULL, stage: STAGE });
     expect(worker.stageCheck).toHaveBeenCalledWith({ network: 'mainnet', adding: [id(1)], replacing: { kind: 'renewal', walletId: 3, vaultId: id(2) } });
   });
 
   it('refuses when the worker cannot be asked', async () => {
     worker.stageCheck.mockRejectedValue(new Error('no worker'));
-    expect(await stageVaultRoom('mainnet')).toEqual({ ok: false, reason: 'COUNT_UNKNOWN', stage: 0, max: 5 });
+    expect(await stageVaultRoom('mainnet')).toEqual({ ok: false, reason: 'COUNT_UNKNOWN', stage: STAGE, max: MAX });
     worker.stageReserve.mockRejectedValue(new Error('no worker'));
     expect((await workerStageReservation.reserve('mainnet', {})).check).toMatchObject({ ok: false, reason: 'COUNT_UNKNOWN' });
   });
@@ -45,7 +47,7 @@ describe('the stage vault count, from a page', () => {
   });
 
   it('writes only with a place taken, and gives it back whether the write worked or not', async () => {
-    worker.stageReserve.mockResolvedValue({ answer: { ok: true, max: 5, held: 4 }, token: 't1' });
+    worker.stageReserve.mockResolvedValue({ answer: { ok: true, max: MAX, held: MAX - 1 }, token: 't1' });
     const write = vi.fn(async () => 'stored');
     expect(await withStageReservation('mainnet', { adding: [id(1)] }, write)).toEqual({ ok: true, value: 'stored' });
     expect(worker.stageRelease).toHaveBeenCalledWith('t1');
@@ -56,7 +58,7 @@ describe('the stage vault count, from a page', () => {
 
     worker.stageReserve.mockResolvedValue({ answer: FULL, token: null });
     write.mockClear();
-    expect(await withStageReservation('mainnet', {}, write)).toEqual({ ok: false, check: { ...FULL, stage: 0 } });
+    expect(await withStageReservation('mainnet', {}, write)).toEqual({ ok: false, check: { ...FULL, stage: STAGE } });
     expect(write).not.toHaveBeenCalled();
   });
 

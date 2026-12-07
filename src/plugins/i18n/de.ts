@@ -4674,7 +4674,7 @@ export default {
   'gerovault.sendGuard.unavailable': 'Die Tresore dieses Wallets konnten nicht gelesen werden, daher ist das Senden an eine Skriptadresse pausiert. Versuchen Sie es gleich erneut.',
   'gerovault.release.title': 'Tresor-Obergrenze',
   'gerovault.release.stage0': 'Stufe 0 · Team-Test',
-  'gerovault.release.stage1': 'Stufe 1 · nur auf Einladung',
+  'gerovault.release.stage1': 'Stufe 1 · eingeschränkte Freigabe',
   'gerovault.release.stage2': 'Stufe 2 · offen',
   'gerovault.release.of': 'von {cap}',
   'gerovault.release.atPrices': 'Zu den Preisen dieser Wallet.',

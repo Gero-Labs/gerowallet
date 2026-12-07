@@ -1,6 +1,6 @@
 // The release cap (GV-37) over what a vault pays into another vault of this wallet: a vault Send,
 // a payout list, a close-out and a migration. Real transactions, built by the same builders the
-// screens use, read by the same review; the cap is mainnet's Stage 0 ($1,000 per vault).
+// screens use, read by the same review; the cap is mainnet's current stage (CAP per vault).
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
@@ -16,6 +16,7 @@ import { createApp } from 'vue';
 import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
 import { outputsLeavingVault, useVaultSpendCap, vaultSpendCapBlock } from './vaultSpendCap';
 import type { DrillInputs, DrillState } from './firstSpendDrill';
+import { releaseCapUsd } from './releaseCaps';
 
 /** Drill inputs answering `state` for every vault: the destination's first-spend drill (GV-21). */
 const drillOf = (state: DrillState): DrillInputs & { state: ReturnType<typeof vi.fn> } => ({
@@ -34,8 +35,9 @@ const payeeAddress = (byte: number) => Cardano.EnterpriseAddress.fromCredentials
   hash: byte.toString(16).padStart(2, '0').repeat(28) as unknown as Cardano.Credential['hash'],
 }).toAddress().toBech32();
 
-/** ADA at $0.50: the $1,000 cap is 2,000 ADA. The destination vault holds `heldAda`. */
-const inputs = (heldAda: bigint | null, adaUsd: number | null = 0.5): GerovaultCapInputs & { held: ReturnType<typeof vi.fn> } => ({
+const CAP = releaseCapUsd('mainnet')!;
+/** ADA priced so the mainnet cap is 2,000 ADA. The destination vault holds `heldAda`. */
+const inputs = (heldAda: bigint | null, adaUsd: number | null = CAP / 2_000): GerovaultCapInputs & { held: ReturnType<typeof vi.fn> } => ({
   held: vi.fn(async () => {
     if (heldAda === null) throw new Error('unreadable');
     return { lovelace: heldAda * ADA, assets: 0 };
@@ -104,11 +106,11 @@ const check = (n: Network, reviews: SpendReview[], capInputs: GerovaultCapInputs
 
 describe('a vault Send into another vault of this wallet', () => {
   it('is refused past the destination\'s cap, and says how much more fits', async () => {
-    // The other vault holds 1,480 ADA ($740); 1,000 ADA more would take it to $1,240.
+    // The other vault holds 1,480 ADA (74% of the cap); 1,000 ADA more would take it to 124%.
     const reviews = await mainnet.send(addressOf(mainnet.to), 1_000n);
     expect(reviews[0].status).toBe('ready');
     expect(await check(mainnet, reviews, inputs(1_480n))).toMatchObject({
-      blocked: true, reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, vaultName: 'Ops treasury 2027', capUsd: 1_000, afterUsd: 1_240, roomUsd: 260,
+      blocked: true, reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, vaultName: 'Ops treasury 2027', capUsd: CAP, afterUsd: 1.24 * CAP, roomUsd: 0.26 * CAP,
     });
   });
 
@@ -118,12 +120,12 @@ describe('a vault Send into another vault of this wallet', () => {
 
   it('refuses while the destination\'s value is unknown: no ADA price, or its holdings unreadable', async () => {
     const reviews = await mainnet.send(addressOf(mainnet.to), 10n);
-    expect(await check(mainnet, reviews, inputs(0n, null))).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: 1_000 });
-    expect(await check(mainnet, reviews, inputs(null))).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: 1_000 });
+    expect(await check(mainnet, reviews, inputs(0n, null))).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: CAP });
+    expect(await check(mainnet, reviews, inputs(null))).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: CAP });
   });
 
   it('never counts what returns to the spending vault, and never caps a payment to a key address', async () => {
-    // 5,000 ADA of change goes back to the spending vault: far past $1,000, and not a deposit.
+    // 5,000 ADA of change goes back to the spending vault: far past the cap, and not a deposit.
     const capInputs = inputs(0n);
     const reviews = await mainnet.send(payeeAddress(9), 5n);
     const ready = reviews[0];
@@ -180,7 +182,7 @@ describe('a migration into the new vault of a change of owners, held by another 
     app.provide(GEROVAULT_DRILL_INPUTS, DONE);
     const cap = app.runWithContext(() => useVaultSpendCap());
     const reviews = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
-    expect(await cap.check(mainnet.from, reviews, [mainnet.to])).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, capUsd: 1_000 });
+    expect(await cap.check(mainnet.from, reviews, [mainnet.to])).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, capUsd: CAP });
     expect(await cap.check(mainnet.from, await mainnet.sweep(addressOf(mainnet.to), 1_500n), [mainnet.to])).toBeNull();
     // A vault of another network is never added.
     expect(await cap.check(mainnet.from, reviews, [preprod.to])).toBeNull();
@@ -189,11 +191,11 @@ describe('a migration into the new vault of a change of owners, held by another 
 
 describe('a close-out and a migration into another vault', () => {
   it('are refused when everything the vault holds would take the new vault past its cap', async () => {
-    // Migrating 2,500 ADA ($1,250) into an empty vault.
+    // Migrating 2,500 ADA (125% of the cap) into an empty vault.
     const reviews = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
     expect(reviews.every(r => r.status === 'ready')).toBe(true);
     const block = await check(mainnet, reviews, inputs(0n));
-    expect(block).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, capUsd: 1_000, roomUsd: 1_000 });
+    expect(block).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, capUsd: CAP, roomUsd: CAP });
   });
 
   it('pass when the new vault has room for it', async () => {
@@ -201,7 +203,7 @@ describe('a close-out and a migration into another vault', () => {
   });
 
   it('count every batch of the sweep together against the one destination', async () => {
-    // Two transactions of 1,200 ADA each fit alone ($600) and not together ($1,200).
+    // Two transactions of 1,200 ADA each fit alone (60% of the cap) and not together (120%).
     const first = await mainnet.sweep(addressOf(mainnet.to), 1_200n);
     const second = await mainnet.sweep(addressOf(mainnet.to), 1_200n);
     expect(await check(mainnet, first, inputs(0n))).toBeNull();

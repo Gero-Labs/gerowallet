@@ -2,8 +2,8 @@
  * The release gate of vaults, as the pages read it: which networks are open to NEW value right now.
  *
  * - Preprod is open, as before.
- * - Mainnet is open only while the flag service says `isVaultsMainnetEnabled` is true (Stage 0, the
- *   team canary; turning it off is the kill switch). Until the flags have loaded, and whenever the
+ * - Mainnet is open only while the flag service says `isVaultsMainnetEnabled` is true (for every
+ *   user, at the stage in `releaseCaps.ts`; turning it off is the kill switch). Until the flags have loaded, and whenever the
  *   service cannot be reached on a device that never had them, it is closed.
  * - Preview is closed.
  *

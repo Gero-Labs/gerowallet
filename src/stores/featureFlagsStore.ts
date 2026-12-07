@@ -143,7 +143,7 @@ export interface FeatureFlags {
   // GeroVault (multisig vaults): the /vaults routes and the Vaults navigation item.
   // Default OFF, ships dark. Gates the UI ONLY; nothing in the background reads it.
   isVaultsEnabled: boolean;
-  // GeroVault on Cardano mainnet (Stage 0, team canary) and its KILL-SWITCH. Default OFF. Opens
+  // GeroVault on Cardano mainnet (for every user, at the build's release stage) and its KILL-SWITCH. Default OFF. Opens
   // what puts new value at risk there: creating or joining a vault, importing one that was never
   // used on chain, and the wallet's own Send into a vault. It never hides a vault the wallet holds
   // and never stops spending from one, signing, closing out, migrating or a backup claim. Preprod
@@ -875,7 +875,7 @@ export const featureFlagsStore = {
   },
 
   /**
-   * Check if GeroVault is open on Cardano mainnet (Stage 0, team canary; also the kill
+   * Check if GeroVault is open on Cardano mainnet (for every user; also the kill
    * switch). Default false, and false until the flags have loaded: closed when unknown.
    * Gates what puts new value into a mainnet vault, never the way out of one
    * (`src/modules/gerovault/release/releaseGate.ts`).
