@@ -54,6 +54,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+import { GERO_PROVER_RELEASE_URL } from '@/chains/cardano/ownership/release';
 
 defineProps<{ native?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -62,7 +63,7 @@ const sections = [
   { key: 'data', icon: 'mdi-download-outline', lines: ['files', 'storage'] },
   { key: 'privacy', icon: 'mdi-eye-outline', lines: ['requests', 'device'] },
   ...(NATIVE_OWNERSHIP_ENABLED
-    ? [{ key: 'native', icon: 'mdi-chip', lines: ['availability', 'requirements', 'risk', 'pairing'] }]
+    ? [{ key: 'native', icon: 'mdi-chip', lines: ['availability', 'requirements', 'risk', 'install', 'pairing'] }]
     : []),
   { key: 'limits', icon: 'mdi-key-outline', lines: ['scope'] },
 ];
@@ -72,8 +73,7 @@ const upstream = 'https://github.com/Anastasia-Labs/proof-tool/blob/b73a225fa0e1
 const sources = [
   ...(import.meta.env['VITE_OWNERSHIP_GUIDE_PUBLISHED'] === 'true'
     ? [{ key: 'website', url: 'https://gerowallet.io/security/wallet-ownership-proof/' }] : []),
-  ...(NATIVE_OWNERSHIP_ENABLED
-    ? [{ key: 'prover', url: 'https://github.com/Gero-Labs/gero-prover-releases' }] : []),
+  ...(NATIVE_OWNERSHIP_ENABLED ? [{ key: 'prover', url: GERO_PROVER_RELEASE_URL }] : []),
   { key: 'system', url: upstream + 'docs/ownership-proof-system.md' },
   { key: 'manifest', url: upstream + 'apps/ownership-proof-web/public/proof-releases/proof-assets-ownership-v3-mainnet-8471106-6eff/assets/chunk-manifest.json' },
 ];

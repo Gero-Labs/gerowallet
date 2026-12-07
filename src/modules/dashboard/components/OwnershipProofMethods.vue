@@ -100,12 +100,23 @@
     <div v-if="showAvailability" class="desktop-availability" role="status">
       <h4 class="t-body">{{ t('settings.ownership.method.availability') }}</h4>
       <p class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.install') }}</p>
+      <a
+        v-if="platform === 'supported'"
+        class="setup-release t-body-sm"
+        :href="GERO_PROVER_RELEASE_URL"
+        target="_blank"
+        rel="noopener noreferrer"
+        referrerpolicy="no-referrer"
+      >
+        {{ t('settings.ownership.guide.prover') }}
+        <v-icon size="15" aria-hidden="true">mdi-open-in-new</v-icon>
+      </a>
     </div>
     <div v-else-if="pairing" class="pair-steps">
       <h4 class="t-body">{{ t('settings.ownership.method.setup') }}</h4>
       <p id="pair-help" class="t-body-sm mt-1 mb-0">{{ t('settings.ownership.method.findCode') }}</p>
     </div>
-    <div v-if="pairing || status?.paired" class="method-note">
+    <div class="method-note">
       <v-icon aria-hidden="true" size="19">mdi-key-outline</v-icon>
       <div>
         <p class="t-body-sm">{{ t('settings.ownership.method.disclosure') }}</p>
@@ -189,6 +200,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { hexToBytes } from '@noble/hashes/utils.js';
 import { OWNERSHIP_ASSET_BASE } from '@/chains/cardano/ownership/assetInventory';
 import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+import { GERO_PROVER_RELEASE_URL } from '@/chains/cardano/ownership/release';
 import type { NativeStatus } from '@/chains/cardano/ownership/nativeClient';
 import type { OwnershipMethod } from '@/chains/cardano/ownership/protocol';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -451,6 +463,15 @@ onBeforeUnmount(cancel);
 .native { margin-bottom: var(--g-s-3); }
 .pair-steps, .desktop-availability { overflow-wrap: anywhere; }
 .desktop-availability { margin-bottom: var(--g-s-3); }
+.setup-release {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--g-s-1);
+  padding-block: var(--g-s-1);
+  color: var(--g-accent);
+  text-underline-offset: 3px;
+}
+.setup-release:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
 .status, .pair, .setup-actions { flex-wrap: wrap; }
 .setup-actions { justify-content: space-between; }
 .consent {

@@ -38,17 +38,33 @@ user agrees. It checks the files before requesting a password or PassKey.
 The user can remove the data in the wallet. Browser is the initial method
 each time the dialog opens.
 
-Keep native proving disabled in public builds pending an independent security
-review. A paired Windows helper receives the decrypted 96-byte master private
-key for one check. Another process running as the same Windows user could
-replace the registered host and read its pairing key. An attacker can return
-a valid proof while keeping the key. The extension's independent verifier
-checks the proof, but it cannot detect key theft. A browser permission grant
-alone never enables a native method.
-
 Only enable `VITE_OWNERSHIP_PARALLEL=1` in a browser beta after checking
 cross-origin isolation across the entire extension. This option changes page
 and embedding policies for all features.
+
+## Windows desktop beta
+
+The [official Gero Prover release on GitHub](https://github.com/Gero-Labs/gero-prover-releases/releases/tag/v0.1.0-beta.1)
+offers a free, unsigned Windows x64 installer. **Use an empty test wallet
+only.** The installer registers the Chrome Web Store extension ID
+(`bgpipimickeadkjlklgciifhnalhdjhe`) in Chrome and Chromium. It cannot
+pair with an unpacked build that has a different ID.
+
+For CPU only, choose **Install**. For NVIDIA, select **Include NVIDIA GPU
+support** and review the GPU runtime terms. If you agree, choose **Accept
+and install**.
+
+Publishing the installer doesn't enable native proving in the wallet.
+Keep native proving disabled in public wallet builds pending an independent
+security review. In a native-enabled build, choose **Advanced** and select
+**CPU** or **NVIDIA GPU** to see the release link before pairing. Opening the
+link doesn't start a download. **Use browser** returns to the default method.
+
+When you approve a proof, the paired app receives your decrypted 96-byte
+master private key. A process running as the same Windows user could replace
+the registered host and read its pairing key. An attacker could keep the key
+and return a valid proof. The wallet can verify the proof but can't detect
+key theft. Browser permission alone never authorizes a proof.
 
 ## Verify a candidate
 
@@ -64,7 +80,7 @@ and embedding policies for all features.
    disposable directory containing the built helper and verified parameters.
    Include the matching GPU library for NVIDIA. Run
    `node scripts/ownership-prf-smoke.mjs --full --method=native --headed`.
-   Confirm Chrome requests permission only on **Pair**. Choose **Allow**
+   Confirm Chrome requests permission only on **Pair app**. Choose **Allow**
    and verify that pairing completes in the same wallet without a restart
    or a second code entry. Each proof requires fresh consent and authentication.
    The test uses a temporary profile and preserves existing host registrations.

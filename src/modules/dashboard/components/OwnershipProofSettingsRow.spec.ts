@@ -68,6 +68,7 @@ function mockPort() {
   };
 }
 const connect = vi.fn(mockPort);
+const officialRelease = 'https://github.com/Gero-Labs/gero-prover-releases/releases/tag/v0.1.0-beta.1';
 let enabled2FA = false;
 function render(prf = false) {
   return mount(OwnershipProofSettingsRow, {
@@ -177,6 +178,7 @@ describe('optional Cardano ownership proof', () => {
     expect(view.find('input[value=cpu], input[value=cuda], .native').exists()).toBe(false);
     await view.get('.download-guide').trigger('click');
     expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.native');
+    expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.install');
     expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.pairing');
     expect(view.get('.guide-body').text()).not.toContain('settings.ownership.guide.prover');
     expect(view.find('a[href*="gero-prover-releases"]').exists()).toBe(false);
@@ -231,6 +233,7 @@ describe('optional Cardano ownership proof', () => {
     expect(view.text()).toContain('settings.ownership.method.fallbackTime');
     expect(view.text()).not.toContain('settings.ownership.method.disclosure');
     expect(view.get('.advanced-toggle').attributes('aria-expanded')).toBe('false');
+    expect(view.find('a[href*="gero-prover-releases"]').exists()).toBe(false);
     expect(env.platform).not.toHaveBeenCalled();
     expect(view.get('.download-info').attributes('open')).toBeUndefined();
     await view.get('.download-info summary').trigger('click');
@@ -255,6 +258,7 @@ describe('optional Cardano ownership proof', () => {
     expect(view.text()).toContain('settings.ownership.method.platform.unsupported');
     expect(view.get('input[value=cpu]').attributes('disabled')).toBeDefined();
     expect(view.get('input[value=cuda]').attributes('disabled')).toBeDefined();
+    expect(view.find('.setup-release').exists()).toBe(false);
     expect(view.find('.pair').exists()).toBe(false);
     expect(env.status).not.toHaveBeenCalled();
     expect(env.permission).not.toHaveBeenCalled();
@@ -280,11 +284,31 @@ describe('optional Cardano ownership proof', () => {
     expect(env.evaluate).not.toHaveBeenCalled();
   });
 
+  it('keeps the installer link out of setup when Windows x64 cannot be confirmed', async () => {
+    env.platform.mockRejectedValueOnce(new Error('platform unknown'));
+    view = render();
+    await open();
+    await select('cpu');
+    expect(view.text()).toContain('settings.ownership.method.platform.unknown');
+    expect(view.find('.setup-release').exists()).toBe(false);
+    expect(view.find('.proof-use-browser').exists()).toBe(true);
+    expect(env.permission).not.toHaveBeenCalled();
+    expect(env.prepare).not.toHaveBeenCalled();
+  });
+
   it.each(['cpu', 'cuda'] as const)('offers Browser first when %s has no pairing and waits for a separate download click', async method => {
     view = render(true);
     await open();
     await select(method);
     expect(view.get('.desktop-availability').text()).toContain('settings.ownership.method.install');
+    const release = view.get('.desktop-availability a.setup-release');
+    expect(release.text()).toContain('settings.ownership.guide.prover');
+    expect(release.attributes()).toMatchObject({
+      href: officialRelease, target: '_blank', rel: 'noopener noreferrer', referrerpolicy: 'no-referrer',
+    });
+    expect(release.attributes('download')).toBeUndefined();
+    expect(view.get('.method-note').text()).toContain('settings.ownership.method.disclosure');
+    expect(view.get('.method-note').text()).toContain('settings.ownership.method.trust');
     expect(view.get('.setup-pair').text()).toContain('settings.ownership.method.haveApp');
     expect(view.get('.setup-pair').classes()).toContain('g-btn--secondary');
     expect(view.get('.proof-use-browser').classes()).toContain('g-btn--primary');
@@ -301,13 +325,14 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it.each(['cpu', 'cuda'] as const)('only asks existing %s testers for their code and wipes it on return', async method => {
+  it.each(['cpu', 'cuda'] as const)('only asks for the %s code after choosing to pair and wipes it on return', async method => {
     view = render(true);
     await open();
     await select(method);
     expect(view.find('.pair').exists()).toBe(false);
     await view.get('.setup-pair').trigger('click');
     expect(view.get('#pair-help').text()).toBe('settings.ownership.method.findCode');
+    expect(view.find('.setup-release').exists()).toBe(false);
     expect(view.get('.proof-use-browser').classes()).toContain('g-btn--tertiary');
     expect(view.get('.method-note').text()).toContain('settings.ownership.method.disclosure');
     await view.get('.pair input').setValue('fa'.repeat(32));
@@ -332,7 +357,8 @@ describe('optional Cardano ownership proof', () => {
     await view.get('.setup-guide').trigger('click');
     expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.native');
     expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.availability');
-    const release = view.get('.guide-body .resources a[href="https://github.com/Gero-Labs/gero-prover-releases"]');
+    expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.install');
+    const release = view.get(`.guide-body .resources a[href="${officialRelease}"]`);
     expect(release.text()).toContain('settings.ownership.guide.prover');
     expect(release.attributes()).toMatchObject({
       target: '_blank', rel: 'noopener noreferrer', referrerpolicy: 'no-referrer',
