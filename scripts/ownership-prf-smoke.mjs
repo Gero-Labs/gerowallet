@@ -271,6 +271,16 @@ try {
   await guide.locator('.proof-guide-close').click();
   await guide.waitFor({ state: 'detached' });
   await dialog.locator('.proof-explore').click();
+  if (!full && !headed) {
+    await dialog.locator('.proof-prepare').waitFor();
+    const desktop = page.viewportSize();
+    for (const size of [desktop, { width: 380, height: 684 }]) {
+      await page.setViewportSize(size);
+      const overflow = await dialog.evaluate(el => el.scrollWidth - el.clientWidth);
+      assert.equal(overflow, 0, `Proof method picker scrolls horizontally at ${size.width}px`);
+    }
+    await page.setViewportSize(desktop);
+  }
   if (!full && !headed && await dialog.locator('.advanced-toggle').count()) {
     // Tapping help can generate both a hover and a click. Check that the
     // tooltip actually stays open and that the radio selection hasn't changed.

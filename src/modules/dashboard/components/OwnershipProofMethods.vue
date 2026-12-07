@@ -401,7 +401,6 @@ onBeforeUnmount(cancel);
   display: flex;
   align-items: center;
   gap: var(--g-s-2);
-  width: 100%;
   min-height: 40px;
   text-align: start;
   cursor: pointer;
@@ -413,6 +412,7 @@ onBeforeUnmount(cancel);
 .explanation { padding: 0 var(--g-s-3) var(--g-s-2); overflow-wrap: anywhere; }
 .explanation p { margin-bottom: var(--g-s-2); }
 .advanced-toggle {
+  width: 100%;
   appearance: none;
   font: inherit;
   background: transparent;
