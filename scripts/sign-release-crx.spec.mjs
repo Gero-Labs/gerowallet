@@ -13,7 +13,7 @@ import { comparePackages, isIdentical, loadPackage } from './compare-release.mjs
 import { readCrx, sha256, zipEntries } from './release-zip.mjs';
 import {
   KEYGEN_PBKDF2_ITERATIONS, applyTypedChunk, assertRsaKey, assertStrongKeyFile, attestationArgs, checkReleaseZip, checkSignedCrx,
-  encryptPrivateKey, generateSigningKey, insideDirectory, keyEncryption, keyInfo, loadSigningKey, main, packCrx3, parseArgs, parseSha256, runGh, trustedGhPath,
+  encryptPrivateKey, generateSigningKey, insideDirectory, keyEncryption, keyInfo, loadEncryptedSigningKey, loadSigningKey, main, packCrx3, parseArgs, parseSha256, runGh, trustedGhPath,
 } from './sign-release-crx.mjs';
 
 // Every key here is a throwaway made for this test run; none is ever written outside a temp dir.
@@ -119,6 +119,35 @@ describe('the signing key', () => {
     const aes128 = withOid('60864801650304012a', '608648016503040102');
     expect(keyEncryption(aes128)).toMatchObject({ prf: 'hmacWithSHA256', cipher: 'other' });
     expect(() => assertStrongKeyFile(aes128)).toThrow(/another cipher.*not keygen's scheme/);
+  });
+
+  it('takes for signing only a file that is one ENCRYPTED PRIVATE KEY block, and hands back the bytes it checked', () => {
+    const key = loadSigningKey(signing.privatePem, PASSPHRASE);
+    const der = assertStrongKeyFile(signing.privatePem);
+    expect(keyInfo(loadEncryptedSigningKey(der, PASSPHRASE)).fingerprint).toBe(signing.fingerprint);
+    expect(() => loadEncryptedSigningKey(der, 'wrong passphrase!!')).toThrow(/wrong passphrase/);
+    // keygen's file saved again with Windows line endings is still that one block.
+    expect(assertStrongKeyFile(signing.privatePem.replace(/\n/g, '\r\n')).equals(der)).toBe(true);
+
+    const weak = encryptPrivateKey(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey, PASSPHRASE, { iterations: 2048 });
+    const plainPkcs8 = key.export({ format: 'pem', type: 'pkcs8' });
+    const plainPkcs1 = key.export({ format: 'pem', type: 'pkcs1' });
+    // The strong key under a label OpenSSL skips, then a weak key: OpenSSL would decrypt the weak one.
+    const relabelled = signing.privatePem.replace(/ENCRYPTED PRIVATE KEY/g, 'X509 CRL');
+    const mixed = {
+      'two encrypted blocks, strong first': signing.privatePem + weak,
+      'two encrypted blocks, weak first': weak + signing.privatePem,
+      'an encrypted block and a plaintext PKCS#8 key': signing.privatePem + plainPkcs8,
+      'a plaintext PKCS#1 key and an encrypted block': plainPkcs1 + signing.privatePem,
+      'the strong key relabelled, then a weak key': relabelled + weak,
+      'an encrypted block and a public key block': signing.privatePem + signing.publicPem,
+      'an encrypted block after a certificate-labelled block': `-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n${signing.privatePem}`,
+      'text outside the block': `Bag Attributes\n${signing.privatePem}`,
+    };
+    for (const [name, text] of Object.entries(mixed)) {
+      expect(() => assertStrongKeyFile(text), name).toThrow(/exactly one ENCRYPTED PRIVATE KEY block and nothing else/);
+      expect(keyEncryption(text), name).toEqual({ encrypted: true, kdf: 'other' });
+    }
   });
 
   it('refuses a short passphrase, too few bits and keys that are not RSA', () => {
@@ -295,6 +324,13 @@ describe('the command line', () => {
     await expect(main(signArgs(fewer), { prompt: prompted, gh: vi.fn(), log: () => {}, repoRoot: resolve('.') })).rejects.toThrow(/600000 iterations.*too weak/);
     expect(prompted).not.toHaveBeenCalled();
     expect(existsSync(fewer.crxPath)).toBe(false);
+
+    // A strong key under another label in front of a weak one: refused before any passphrase.
+    const weakPem = encryptPrivateKey(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey, PASSPHRASE, { iterations: 2048 });
+    const mixed = releaseFiles({ keyPem: signing.privatePem.replace(/ENCRYPTED PRIVATE KEY/g, 'X509 CRL') + weakPem });
+    await expect(main(signArgs(mixed), { prompt: prompted, gh: vi.fn(), log: () => {}, repoRoot: resolve('.') })).rejects.toThrow(/exactly one ENCRYPTED PRIVATE KEY block/);
+    expect(prompted).not.toHaveBeenCalled();
+    expect(existsSync(mixed.crxPath)).toBe(false);
 
     const shortPassphrase = 'fifteen chars..';
     const short = releaseFiles({ keyPem: encryptPrivateKey(key, shortPassphrase) });

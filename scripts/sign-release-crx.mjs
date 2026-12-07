@@ -25,9 +25,9 @@
  * is derived from the signing key (its first 16 bytes), not from the extension: the store checks
  * the signature, then repackages with the item's own key before publication.
  *
- * A key file is refused inside any git work tree. `sign` takes only a key file encrypted as
- * `keygen` encrypts one, with a passphrase of at least 16 characters, and deletes a CRX that fails
- * its final check. A passphrase is read from the terminal without echo,
+ * A key file is refused inside any git work tree. `sign` takes only a key file that is one key
+ * block encrypted as `keygen` encrypts one, with a passphrase of at least 16 characters, signs with
+ * the very bytes it checked, and deletes a CRX that fails its final check. A passphrase is read from the terminal without echo,
  * or one line per prompt from piped stdin. Only Node built-ins and the two sibling scripts are
  * loaded: no dependency code runs beside the key. The one program it starts, the GitHub CLI, is
  * run only by the absolute path given with --gh, never by a bare name (on Windows a bare name is
@@ -163,7 +163,6 @@ function derRead(buf, pos) {
 }
 const derChildren = (buf, node) => { const out = []; for (let p = node.start; p < node.end;) { const child = derRead(buf, p); out.push(child); p = child.end; } return out; };
 const derUint = node => node.body.reduce((value, byte) => value * 256 + byte, 0);
-const pemBody = pem => Buffer.from(String(pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
 const pem = (label, bytes) => `-----BEGIN ${label}-----\n${bytes.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END ${label}-----\n`;
 
 /**
@@ -185,47 +184,74 @@ export function encryptPrivateKey(privateKey, passphrase, { iterations = KEYGEN_
   return pem('ENCRYPTED PRIVATE KEY', derSeq(algorithm, derOctets(encrypted)));
 }
 
+const ONE_KEY_BLOCK = 'The signing key file must hold exactly one ENCRYPTED PRIVATE KEY block and nothing else; make the key with keygen';
+
 /**
- * How a key file is protected: { encrypted, kdf, iterations?, prf?, cipher? }. Only an encrypted
- * PKCS#8 key with PBES2 and PBKDF2 is read in detail; anything else reports kdf 'none' or 'other'.
- * prf is 'hmacWithSHA256' or 'other' (an absent PRF is PBKDF2's default, HMAC-SHA1); cipher is
- * 'aes-256-cbc' or 'other'.
+ * The DER of a key file that is exactly one ENCRYPTED PRIVATE KEY block, as keygen writes it, with
+ * only whitespace around it. Anything else is refused: with several blocks, one key could pass the
+ * strength check while OpenSSL decrypts another (it reads the first block whose label it knows).
+ */
+export function singleEncryptedKeyDer(text) {
+  const match = /^\s*-----BEGIN ENCRYPTED PRIVATE KEY-----\r?\n([A-Za-z0-9+/=\r\n]+)-----END ENCRYPTED PRIVATE KEY-----\s*$/.exec(String(text));
+  const body = match?.[1].replace(/[\r\n]+/g, '');
+  const der = body ? Buffer.from(body, 'base64') : Buffer.alloc(0);
+  let whole = false;
+  try { whole = der.length > 0 && der.toString('base64') === body && derRead(der, 0).end === der.length; } catch { /* not DER */ }
+  if (!whole) throw new Error(ONE_KEY_BLOCK);
+  return der;
+}
+
+/** keyEncryption's reading of an encrypted PKCS#8 key's DER. */
+function pkcs8Encryption(buf) {
+  try {
+    const [algorithm] = derChildren(buf, derRead(buf, 0));
+    const [scheme, params] = derChildren(buf, algorithm);
+    if (!scheme.body.equals(oidBody(OID.pbes2))) return { encrypted: true, kdf: 'other' };
+    const [kdf, encryptionScheme] = derChildren(buf, params);
+    const [kdfOid, kdfParams] = derChildren(buf, kdf);
+    if (!kdfOid.body.equals(oidBody(OID.pbkdf2))) return { encrypted: true, kdf: 'other' };
+    const values = derChildren(buf, kdfParams);
+    const prfAlgorithm = values.slice(2).find(node => node.tag === 0x30);
+    const prfOid = prfAlgorithm && derChildren(buf, prfAlgorithm)[0];
+    const [cipherOid] = derChildren(buf, encryptionScheme);
+    return {
+      encrypted: true,
+      kdf: 'pbkdf2',
+      iterations: derUint(values[1]),
+      prf: prfOid?.body.equals(oidBody(OID.hmacSha256)) ? 'hmacWithSHA256' : 'other',
+      cipher: cipherOid.body.equals(oidBody(OID.aes256Cbc)) ? 'aes-256-cbc' : 'other',
+    };
+  } catch {
+    return { encrypted: true, kdf: 'other' };
+  }
+}
+
+/**
+ * How a key file is protected: { encrypted, kdf, iterations?, prf?, cipher? }. Only a file that is
+ * one encrypted PKCS#8 block with PBES2 and PBKDF2 is read in detail; anything else reports kdf
+ * 'none' or 'other'. prf is 'hmacWithSHA256' or 'other' (an absent PRF is PBKDF2's default,
+ * HMAC-SHA1); cipher is 'aes-256-cbc' or 'other'.
  */
 export function keyEncryption(text) {
-  if (/-----BEGIN ENCRYPTED PRIVATE KEY-----/.test(String(text))) {
-    const buf = pemBody(text);
-    try {
-      const [algorithm] = derChildren(buf, derRead(buf, 0));
-      const [scheme, params] = derChildren(buf, algorithm);
-      if (!scheme.body.equals(oidBody(OID.pbes2))) return { encrypted: true, kdf: 'other' };
-      const [kdf, encryptionScheme] = derChildren(buf, params);
-      const [kdfOid, kdfParams] = derChildren(buf, kdf);
-      if (!kdfOid.body.equals(oidBody(OID.pbkdf2))) return { encrypted: true, kdf: 'other' };
-      const values = derChildren(buf, kdfParams);
-      const prfAlgorithm = values.slice(2).find(node => node.tag === 0x30);
-      const prfOid = prfAlgorithm && derChildren(buf, prfAlgorithm)[0];
-      const [cipherOid] = derChildren(buf, encryptionScheme);
-      return {
-        encrypted: true,
-        kdf: 'pbkdf2',
-        iterations: derUint(values[1]),
-        prf: prfOid?.body.equals(oidBody(OID.hmacSha256)) ? 'hmacWithSHA256' : 'other',
-        cipher: cipherOid.body.equals(oidBody(OID.aes256Cbc)) ? 'aes-256-cbc' : 'other',
-      };
-    } catch {
-      return { encrypted: true, kdf: 'other' };
-    }
+  if (!isEncryptedPem(text)) return { encrypted: false, kdf: 'none' };
+  try {
+    return pkcs8Encryption(singleEncryptedKeyDer(text));
+  } catch {
+    return { encrypted: true, kdf: 'other' };
   }
-  return { encrypted: isEncryptedPem(text), kdf: isEncryptedPem(text) ? 'other' : 'none' };
 }
 
 const KEYGEN_SCHEME = `PBKDF2-HMAC-SHA256 with at least ${KEYGEN_PBKDF2_ITERATIONS} iterations and AES-256-CBC`;
 
-/** Refuses a key file not encrypted as keygen encrypts one: a copy of it could be attacked more cheaply. */
+/**
+ * Refuses a key file not encrypted as keygen encrypts one: a copy of it could be attacked more
+ * cheaply. Returns the DER it checked; sign decrypts exactly those bytes (loadEncryptedSigningKey).
+ */
 export function assertStrongKeyFile(text) {
-  const p = keyEncryption(text);
-  if (!p.encrypted) throw new Error('The signing key file is not encrypted; make the key with keygen');
-  if (p.kdf === 'pbkdf2' && p.iterations >= KEYGEN_PBKDF2_ITERATIONS && p.prf === 'hmacWithSHA256' && p.cipher === 'aes-256-cbc') return;
+  if (!isEncryptedPem(text)) throw new Error('The signing key file is not encrypted; make the key with keygen');
+  const der = singleEncryptedKeyDer(text);
+  const p = pkcs8Encryption(der);
+  if (p.kdf === 'pbkdf2' && p.iterations >= KEYGEN_PBKDF2_ITERATIONS && p.prf === 'hmacWithSHA256' && p.cipher === 'aes-256-cbc') return der;
   const how = p.kdf === 'pbkdf2'
     ? `PBKDF2-${p.prf === 'hmacWithSHA256' ? 'HMAC-SHA256' : '(another PRF)'} with ${p.iterations} iterations and ${p.cipher === 'aes-256-cbc' ? 'AES-256-CBC' : 'another cipher'}`
     : 'an unknown or legacy scheme';
@@ -279,6 +305,21 @@ export function loadSigningKey(text, passphrase) {
   } catch (error) {
     if (isEncryptedPem(text)) throw new Error('Could not decrypt the signing key: wrong passphrase?');
     throw new Error(`Not a readable private key: ${error.message}`);
+  }
+  assertRsaKey(key);
+  return key;
+}
+
+/**
+ * The signing key from the DER that assertStrongKeyFile checked (encrypted PKCS#8), decrypted with
+ * `passphrase`; RSA, 2048 bits or more. sign never parses the PEM a second time.
+ */
+export function loadEncryptedSigningKey(der, passphrase) {
+  let key;
+  try {
+    key = createPrivateKey({ key: der, format: 'der', type: 'pkcs8', passphrase });
+  } catch {
+    throw new Error('Could not decrypt the signing key: wrong passphrase?');
   }
   assertRsaKey(key);
   return key;
@@ -518,16 +559,16 @@ export function parseArgs(command, argv) {
 
 /**
  * A key file's text and, when it is encrypted, its passphrase. For signing (`forSigning`), the file
- * must be encrypted as keygen encrypts one, checked before the passphrase is asked for, and the
- * passphrase must be as long as keygen requires.
+ * must be one key block encrypted as keygen encrypts one, checked before the passphrase is asked
+ * for, and the passphrase must be as long as keygen requires; `der` is then the checked key.
  */
 async function readKeyFile(path, prompt, repoRoot, { forSigning = false } = {}) {
   const text = readFileSync(path, 'utf8');
   if (!isPublicPem(text)) refuseInsideRepo(path, 'A private key', repoRoot);
-  if (forSigning) assertStrongKeyFile(text);
+  const der = forSigning ? assertStrongKeyFile(text) : undefined;
   const passphrase = isEncryptedPem(text) ? await prompt(`Passphrase of ${path}: `) : undefined;
   if (forSigning) assertPassphrase(passphrase);
-  return { text, passphrase };
+  return { text, passphrase, der };
 }
 
 /** The command line; `prompt`, `gh`, `log` and `repoRoot` are replaced in tests. */
@@ -593,8 +634,8 @@ export async function main(argv, { prompt = promptPassphrase, gh = runGh, log = 
     verifyProvenanceOf(zip, zipPath, gh, ghPath, sourceRef);
     log(`Build provenance checked: made by the release workflow on ${sourceRef}`);
 
-    const { text, passphrase } = await readKeyFile(options.key, prompt, repoRoot, { forSigning: true });
-    const key = loadSigningKey(text, passphrase);
+    const { der, passphrase } = await readKeyFile(options.key, prompt, repoRoot, { forSigning: true });
+    const key = loadEncryptedSigningKey(der, passphrase);
     const info = keyInfo(key);
     if (info.fingerprint !== recorded) {
       throw new Error(`The key ${options.key} has the fingerprint ${info.fingerprint}, not the recorded ${recorded}; nothing was signed`);
