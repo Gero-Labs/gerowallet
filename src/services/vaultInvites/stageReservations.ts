@@ -14,12 +14,17 @@
  * invitation at its summary's `expiresAt`), and live tokens.
  *
  * A request names what it completes (`adding`: its vault id, its own setup's `setup:<id>`): those are
- * left out and the request counts as ONE place. It may claim a replacement (`replacing`), which the
- * worker checks against the stored record each time, never the page's word: the old vault is this
- * device's, accepted, on the network, its close-out not finished, and either its change of owners is
- * stored and has no other successor, or it has a dated backup path (a renewal); and no other live
- * reservation claims it. A valid replacement takes the device at most one over the stage's count
- * while the old vault drains, never more.
+ * left out and the request counts as ONE place, or as none when one of them is a vault already stored
+ * here (a re-import adds no vault). It may claim a replacement (`replacing`), which the worker checks
+ * against the stored record each time, never the page's word: the old vault is this device's,
+ * accepted, on the network, its close-out not finished, and the claim's own kind holds: a change of
+ * owners (`ownerChange`) is the one stored, started at the claimed time, with no other successor; a
+ * renewal (`renewal`) needs a dated backup path. One kind never stands in for the other, and no other
+ * live reservation may claim the same vault. A valid replacement takes the device at most one over
+ * the stage's count while the old vault drains, never more.
+ *
+ * The reservations are read BEFORE the stores: a page writes its vault and only then releases its
+ * place, so a count either still sees the place or already sees the vault, never neither.
  *
  * Fails closed: anything that cannot be read is `COUNT_UNKNOWN`. Uncapped networks read nothing.
  * Only the way in reads this; spending, signing, close-out, migration, a backup claim and a recovery
@@ -36,11 +41,14 @@ import type { StoredReceived, StoredSetup } from './inviteRecords';
 /** How long a page's reservation holds its place if it is never released (a closed tab). */
 export const RESERVATION_TTL_MS = 5 * 60 * 1000;
 
-/** The vault a new one replaces, as a page claims it: checked here against the stored record. */
-export interface ReplacementClaim {
-  readonly walletId: number;
-  readonly vaultId: string;
-}
+/**
+ * The vault a new one replaces, as a page claims it: checked here against the stored record. A change
+ * of owners names the one it carries out by its start time, so a change stopped (or stopped and
+ * started again) in another window frees nothing.
+ */
+export type ReplacementClaim =
+  | { readonly kind: 'ownerChange'; readonly walletId: number; readonly vaultId: string; readonly startedAt: number }
+  | { readonly kind: 'renewal'; readonly walletId: number; readonly vaultId: string };
 
 export interface StageRequest {
   readonly network: VaultNetwork;
@@ -77,6 +85,8 @@ interface Token {
 /** A place this device counts, and the vault it claims to replace (setups and tokens can). */
 interface Counted {
   readonly key: string;
+  /** A vault stored on this device (accepted or keyless), not a place held for one. */
+  readonly stored?: true;
   readonly replacing?: string;
 }
 
@@ -101,14 +111,16 @@ export function createStageReservations(sources: StageSources) {
   /** Every place counted on `network`. Throws when anything cannot be read. */
   async function counted(network: VaultNetwork): Promise<Counted[]> {
     if (!sources.vaults) throw new Error('No vault store');
+    // First: a reservation released after this read belongs to a vault written before the reads below.
+    const held = liveTokens().filter(([, token]) => token.network === network);
     const out: Counted[] = [];
     for (const wallet of Object.values(await sources.wallets())) {
       if (wallet.chain !== Blockchain.CARDANO || typeof wallet.id !== 'number' || vaultNetworkOf(wallet.network) !== network) continue;
       for (const record of await sources.vaults.list(wallet.id, { network, status: 'accepted' })) {
-        if (record.closeOut?.closedAt === undefined) out.push({ key: record.vaultId });
+        if (record.closeOut?.closedAt === undefined) out.push({ key: record.vaultId, stored: true });
       }
       for (const record of (await sources.keyless?.list?.(wallet.id)) ?? []) {
-        if (record.network === network) out.push({ key: record.vaultId });
+        if (record.network === network) out.push({ key: record.vaultId, stored: true });
       }
     }
     const nowMs = sources.now();
@@ -122,9 +134,7 @@ export function createStageReservations(sources: StageSources) {
       // An invitation names its network on the wire (`cardano-mainnet`).
       if ((INVITE_NETWORKS as readonly string[]).includes(r.network) && invitationNetworkOf(r.network as InviteNetwork) === network) out.push({ key: `join:${r.ref}` });
     }
-    for (const [, token] of liveTokens()) {
-      if (token.network === network) out.push({ key: token.key, ...(token.replacing ? { replacing: token.replacing } : {}) });
-    }
+    for (const [, token] of held) out.push({ key: token.key, ...(token.replacing ? { replacing: token.replacing } : {}) });
     return out;
   }
 
@@ -134,10 +144,13 @@ export function createStageReservations(sources: StageSources) {
     if (!claim || !sources.vaults) return undefined;
     const record = await sources.vaults.get(claim.walletId, claim.vaultId);
     if (!record || record.status !== 'accepted' || record.network !== request.network || record.closeOut?.closedAt !== undefined) return undefined;
-    const adding = request.adding ?? [];
-    const change = record.ownerChange;
-    const successor = !!change && (!change.successorVaultId || adding.includes(change.successorVaultId));
-    if (!successor && !hasBackupPath(record)) return undefined;
+    if (claim.kind === 'ownerChange') {
+      const change = record.ownerChange;
+      if (!change || change.startedAt !== claim.startedAt) return undefined;
+      if (change.successorVaultId && !(request.adding ?? []).includes(change.successorVaultId)) return undefined;
+    } else if (!hasBackupPath(record)) {
+      return undefined;
+    }
     if (others.some(c => c.replacing === record.vaultId)) return undefined;
     return record.vaultId;
   }
@@ -147,18 +160,22 @@ export function createStageReservations(sources: StageSources) {
     const max = (sources.limit ?? releaseVaultCount)(request.network);
     if (max === null) return { answer: { ok: true, max: null, held: 0 } };
     let others: Counted[];
+    let restored: boolean;
     let replacing: string | undefined;
     try {
       const adding = new Set(request.adding ?? []);
-      others = (await counted(request.network)).filter(c => !adding.has(c.key));
-      replacing = await validReplacement(request, others);
+      const all = await counted(request.network);
+      // A vault already stored here (a re-import, a second accept): it adds no place.
+      restored = all.some(c => c.stored && adding.has(c.key));
+      others = all.filter(c => !adding.has(c.key));
+      replacing = restored ? undefined : await validReplacement(request, others);
     } catch {
       return { answer: { ok: false, reason: 'COUNT_UNKNOWN', max } };
     }
     const keys = new Set(others.map(c => c.key));
     if (replacing) keys.delete(replacing);
     const held = keys.size;
-    return held < max
+    return restored || held < max
       ? { answer: { ok: true, max, held }, ...(replacing ? { replacing } : {}) }
       : { answer: { ok: false, reason: 'STAGE_FULL', max, held } };
   }

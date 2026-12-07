@@ -2,6 +2,11 @@
 // open setups and joined invitations that have not expired, live reservations), what a request
 // completes, which replacement claims the stored record bears out, and fail-closed reads.
 import { describe, expect, it, vi } from 'vitest';
+
+// A renewal needs a dated backup path; a test record says whether it has one.
+vi.mock('@/modules/gerovault/backup/backupCountdown', () => ({
+  renewalFrom: (record: { testBackupPath?: boolean; vaultId: string }) => (record.testBackupPath ? { vaultId: record.vaultId } : undefined),
+}));
 import { Blockchain, type Wallet } from '@/models/types';
 import type { KeylessVaultRecord, VaultRecord } from '@/modules/gerovault/contracts';
 import type { StoredReceived, StoredSetup } from './inviteRecords';
@@ -100,7 +105,7 @@ describe('the stage count in the worker', () => {
 
   describe('a replacement claim (review 2, finding 3)', () => {
     const changing = (over: Partial<VaultRecord> = {}) => vault(5, { ownerChange: { startedAt: 1, change: 'k.0.1', walletId: 1 }, ...over } as Partial<VaultRecord>);
-    const claim = { walletId: 1, vaultId: id(5) };
+    const claim = { kind: 'ownerChange', walletId: 1, vaultId: id(5), startedAt: 1 } as const;
 
     it('frees the old vault while its change of owners is stored', async () => {
       const stage = createStageReservations(sources({ 1: [1, 2, 3, 4].map(n => vault(n)).concat(changing()) }));
@@ -117,7 +122,32 @@ describe('the stage count in the worker', () => {
       expect(await done.check({ network: 'mainnet', replacing: claim })).toMatchObject({ ok: false });
       expect(await done.check({ network: 'mainnet', replacing: claim, adding: [id(9)] })).toMatchObject({ ok: true });
       const other = createStageReservations(sources({ 1: [1, 2, 3, 4, 5].map(n => vault(n)) }));
-      expect(await other.check({ network: 'mainnet', replacing: { walletId: 2, vaultId: id(5) } })).toMatchObject({ ok: false });
+      expect(await other.check({ network: 'mainnet', replacing: { ...claim, walletId: 2 } })).toMatchObject({ ok: false });
+    });
+
+    it('frees nothing for a change of owners stopped and started again (review 3, finding 2)', async () => {
+      const stage = createStageReservations(sources({ 1: [1, 2, 3, 4].map(n => vault(n)).concat(changing({ ownerChange: { startedAt: 2, change: 'k.0.1', walletId: 1 } })) }));
+      expect(await stage.check({ network: 'mainnet', replacing: claim })).toMatchObject({ ok: false, reason: 'STAGE_FULL' });
+      expect(await stage.check({ network: 'mainnet', replacing: { ...claim, startedAt: 2 } })).toMatchObject({ ok: true });
+    });
+
+    it('never takes a backup path for a stopped change of owners, nor a change for a renewal (review 3, finding 2)', async () => {
+      const renewable = vault(5, { testBackupPath: true } as Partial<VaultRecord>);
+      const stage = createStageReservations(sources({ 1: [1, 2, 3, 4].map(n => vault(n)).concat(renewable) }));
+      expect(await stage.check({ network: 'mainnet', replacing: claim })).toMatchObject({ ok: false, reason: 'STAGE_FULL' });
+      expect(await stage.check({ network: 'mainnet', replacing: { kind: 'renewal', walletId: 1, vaultId: id(5) } })).toMatchObject({ ok: true });
+      const changeOnly = createStageReservations(sources({ 1: [1, 2, 3, 4].map(n => vault(n)).concat(changing()) }));
+      expect(await changeOnly.check({ network: 'mainnet', replacing: { kind: 'renewal', walletId: 1, vaultId: id(5) } })).toMatchObject({ ok: false, reason: 'STAGE_FULL' });
+    });
+
+    it('lets a vault already stored be imported again while the old one drains (review 3, finding 3)', async () => {
+      // Four vaults, the old one and its saved successor (9): the device is one over while the move runs.
+      const stage = createStageReservations(sources({ 1: [1, 2, 3, 4].map(n => vault(n)).concat(changing({ ownerChange: { startedAt: 1, change: 'k.0.1', walletId: 1, successorVaultId: id(9) } }), vault(9)) }));
+      expect(await stage.check({ network: 'mainnet', adding: [id(9)] })).toMatchObject({ ok: true });
+      const token = await stage.reserve({ network: 'mainnet', adding: [id(9)] });
+      expect(token.token).not.toBeNull();
+      // A vault not stored yet still finds no place.
+      expect(await stage.check({ network: 'mainnet', adding: [id(8)] })).toMatchObject({ ok: false, reason: 'STAGE_FULL' });
     });
 
     it('lets one reservation at a time claim it, and never takes the device more than one over', async () => {
@@ -128,6 +158,37 @@ describe('the stage count in the worker', () => {
       // Another window claims the same old vault meanwhile: no place for it.
       expect(await stage.check({ network: 'mainnet', replacing: claim })).toMatchObject({ ok: false, reason: 'STAGE_FULL' });
     });
+  });
+
+  it('never misses both a vault written and the place it released during a count (review 3, finding 1)', async () => {
+    const byWallet: Record<number, VaultRecord[]> = four();
+    let open = () => undefined as void;
+    const gate = new Promise<void>(resolve => { open = resolve; });
+    let read = () => undefined as void;
+    const asked = new Promise<void>(resolve => { read = resolve; });
+    let holdNext = false;
+    const s = sources(byWallet, {
+      // The store answers what it held when asked, and the answer arrives later.
+      vaults: {
+        list: async (walletId: number) => {
+          const rows = [...(byWallet[walletId] ?? [])];
+          if (holdNext) { holdNext = false; read(); await gate; }
+          return rows;
+        },
+        get: async () => undefined,
+      },
+    });
+    const stage = createStageReservations(s);
+    const first = await stage.reserve({ network: 'mainnet', adding: [id(7)] });
+    expect(first.token).not.toBeNull();
+    holdNext = true;
+    const second = stage.reserve({ network: 'mainnet', adding: [id(8)] });
+    await asked;
+    // Meanwhile the first page writes vault 7 and gives its place back.
+    byWallet[1] = [...byWallet[1], vault(7)];
+    stage.release(first.token);
+    open();
+    expect(await second).toMatchObject({ answer: { ok: false, reason: 'STAGE_FULL' }, token: null });
   });
 
   it('refuses when anything cannot be read', async () => {

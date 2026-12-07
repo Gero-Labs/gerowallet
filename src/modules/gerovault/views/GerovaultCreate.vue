@@ -497,15 +497,19 @@ async function cancelPending(setupId: string): Promise<void> {
 // reserves changes; the flow reads it again at unlock and at save. Closed until read.
 //
 // Only a replacement the page found frees a place, and the worker checks it against the stored record
-// every time (a change of owners stopped in another window frees nothing): the renewal the flow took
-// from a vault this wallet holds (`renewalOf`), or the successor of the change of owners stored on the
-// old vault (`successorOf`, set only by `takeChange`). A `?renew=` or `?successor=` link alone frees nothing.
+// every time, by its kind: the renewal the flow took from a vault this wallet holds (`renewalOf`), or
+// the change of owners stored on the old vault (`successorOf`, set only by `takeChange`), named by its
+// start time, so a change stopped or started again in another window frees nothing. A `?renew=` or
+// `?successor=` link alone frees nothing.
 function replacementClaim(): ReplacementClaim | undefined {
   if (!eligibility.ok) return undefined;
   const renewal = flow?.renewalOf.value?.vaultId;
-  if (renewal) return { walletId: eligibility.walletId, vaultId: renewal };
+  if (renewal) return { kind: 'renewal', walletId: eligibility.walletId, vaultId: renewal };
   const successor = flow?.successorOf.value?.vaultId;
-  return successor && oldWalletId.value !== undefined ? { walletId: oldWalletId.value, vaultId: successor } : undefined;
+  const change = oldRecord.value?.vaultId === successor ? oldRecord.value?.ownerChange : undefined;
+  return successor && change && oldWalletId.value !== undefined
+    ? { kind: 'ownerChange', walletId: oldWalletId.value, vaultId: successor, startedAt: change.startedAt }
+    : undefined;
 }
 function stageRequest(adding: readonly string[] = []): StageRoomRequest {
   const replacing = replacementClaim();

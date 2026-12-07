@@ -430,6 +430,19 @@ describe('the new vault of a change of owners (GV-110)', () => {
     expect(byTest(wrapper, 'create-successor').exists()).toBe(false);
   });
 
+  it('claims the old vault for the count as the change stored on it, by its start time (review 3, finding 2)', async () => {
+    const { old, change } = await storeOld(true);
+    const room = vi.fn(async () => ({ ok: true, max: 5, held: 4 }));
+    mocks.room = room;
+    try {
+      const { wrapper } = await mountCreate({ successor: old.vaultId, change });
+      await vi.waitFor(() => expect(byTest(wrapper, 'create-successor').exists()).toBe(true));
+      await vi.waitFor(() => expect(room).toHaveBeenCalledWith('preprod', { adding: [], replacing: { kind: 'ownerChange', walletId: WALLET_ID, vaultId: old.vaultId, startedAt: 1 } }));
+    } finally {
+      mocks.room = null;
+    }
+  });
+
   it('links a setup reopened by "Continue setup", whose link names only the setup, to its change', async () => {
     const { old } = await storeOld(true);
     const setupId = 'e'.repeat(32);

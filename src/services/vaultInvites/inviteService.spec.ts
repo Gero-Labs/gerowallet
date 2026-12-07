@@ -201,6 +201,34 @@ describe('the release stage count', () => {
     expect((await adam.service.stageCheck({ network: 'preprod' })).ok).toBe(true);
   });
 
+  it('never gives the last place twice while a page writes its vault and releases (review 3, finding 1)', async () => {
+    const stored: { vaultId: string; network: string; status: string }[] = [];
+    let open = () => undefined as void;
+    const gate = new Promise<void>(resolve => { open = resolve; });
+    let read = () => undefined as void;
+    const asked = new Promise<void>(resolve => { read = resolve; });
+    let holdNext = false;
+    const vaults = {
+      ...noVaults,
+      list: async () => {
+        const rows = [...stored];
+        if (holdNext) { holdNext = false; read(); await gate; }
+        return rows;
+      },
+    };
+    const adam = device('adam', [1], [], undefined, undefined, undefined, { ...oneVault, vaults } as unknown as Partial<InviteServiceDeps>);
+    const first = await adam.service.stageReserve({ network: 'preprod', adding: ['07'.repeat(32)] });
+    expect(first.token).not.toBeNull();
+    holdNext = true;
+    const second = adam.service.stageReserve({ network: 'preprod', adding: ['08'.repeat(32)] });
+    await asked;
+    // The first page writes its vault and gives its place back; it is not kept waiting.
+    stored.push({ vaultId: '07'.repeat(32), network: 'preprod', status: 'accepted' });
+    expect(await adam.service.stageRelease({ token: first.token })).toEqual({ released: true });
+    open();
+    expect(await second).toMatchObject({ answer: { ok: false, reason: 'STAGE_FULL' }, token: null });
+  });
+
   it('stops counting a setup once it expired (review 2, finding 2)', async () => {
     const adam = staged('adam', [1]);
     await startSetup(adam);
@@ -212,7 +240,11 @@ describe('the release stage count', () => {
   it('refuses a request it cannot read', async () => {
     const adam = staged('adam', [1]);
     expect(await code(adam.service.stageCheck({ network: 'nowhere' }))).toBe('INVALID_INPUT');
-    expect(await code(adam.service.stageReserve({ network: 'preprod', replacing: { walletId: 1, vaultId: 'x' } }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.stageReserve({ network: 'preprod', replacing: { kind: 'renewal', walletId: 1, vaultId: 'x' } }))).toBe('INVALID_INPUT');
+    // A claim says what it replaces by: a change of owners by its start time (review 3, finding 2).
+    expect(await code(adam.service.stageCheck({ network: 'preprod', replacing: { walletId: 1, vaultId: 'ab'.repeat(32) } }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.stageCheck({ network: 'preprod', replacing: { kind: 'ownerChange', walletId: 1, vaultId: 'ab'.repeat(32) } }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.stageCheck({ network: 'preprod', replacing: { kind: 'ownerChange', walletId: 1, vaultId: 'ab'.repeat(32), startedAt: 5 } }))).toBe('resolved');
   });
 });
 

@@ -11,8 +11,8 @@
  * - Starting a setup and joining an invitation are counted by the worker inside those operations.
  *
  * A request names what it completes (`adding`: the vault id, its own setup's `setup:<id>`) and may
- * claim the vault it replaces (`replacing`: wallet and vault id), which the worker checks against the
- * stored record every time. A worker that cannot be asked counts as `COUNT_UNKNOWN`, which refuses.
+ * claim the vault it replaces (`replacing`: a change of owners by its start time, or a renewal), which
+ * the worker checks against the stored record every time. A vault already stored takes no place. A worker that cannot be asked counts as `COUNT_UNKNOWN`, which refuses.
  * Uncapped networks ask nothing. Only the way in reads this; the way out never does.
  */
 import { inviteClient } from '@/modules/gerovault/invites/inviteClient';

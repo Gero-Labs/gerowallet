@@ -26,8 +26,8 @@ describe('the stage vault count, from a page', () => {
 
   it('asks the worker, with what the request completes and the replacement it claims', async () => {
     worker.stageCheck.mockResolvedValue(FULL);
-    expect(await stageVaultRoom('mainnet', { adding: [id(1)], replacing: { walletId: 3, vaultId: id(2) } })).toEqual({ ...FULL, stage: 0 });
-    expect(worker.stageCheck).toHaveBeenCalledWith({ network: 'mainnet', adding: [id(1)], replacing: { walletId: 3, vaultId: id(2) } });
+    expect(await stageVaultRoom('mainnet', { adding: [id(1)], replacing: { kind: 'renewal', walletId: 3, vaultId: id(2) } })).toEqual({ ...FULL, stage: 0 });
+    expect(worker.stageCheck).toHaveBeenCalledWith({ network: 'mainnet', adding: [id(1)], replacing: { kind: 'renewal', walletId: 3, vaultId: id(2) } });
   });
 
   it('refuses when the worker cannot be asked', async () => {

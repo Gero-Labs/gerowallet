@@ -430,9 +430,13 @@ const SETUP_KEY = /^setup:[0-9a-f]{32}$/;
 /** A page's replacement claim, checked for shape only: the stage checks it against the stored record. */
 function replacementClaim(value: unknown): ReplacementClaim | undefined {
   if (value === undefined || value === null) return undefined;
-  const v = value as { walletId?: unknown; vaultId?: unknown };
+  const v = value as { kind?: unknown; walletId?: unknown; vaultId?: unknown; startedAt?: unknown };
   if (typeof v.walletId !== 'number' || !Number.isSafeInteger(v.walletId) || typeof v.vaultId !== 'string' || !VAULT_ID_HEX.test(v.vaultId)) return fail('INVALID_INPUT');
-  return { walletId: v.walletId, vaultId: v.vaultId };
+  if (v.kind === 'renewal') return { kind: 'renewal', walletId: v.walletId, vaultId: v.vaultId };
+  if (v.kind === 'ownerChange' && typeof v.startedAt === 'number' && Number.isSafeInteger(v.startedAt)) {
+    return { kind: 'ownerChange', walletId: v.walletId, vaultId: v.vaultId, startedAt: v.startedAt };
+  }
+  return fail('INVALID_INPUT');
 }
 
 /** A page's stage request: a vault network, what it completes (vault ids, its own setup), a replacement claim. */
@@ -2281,9 +2285,13 @@ export function createInviteService(deps: InviteServiceDeps) {
     });
   }
 
-  /** The page wrote (or gave up on) the vault it reserved a place for. */
+  /**
+   * The page wrote (or gave up on) the vault it reserved a place for. Given back in the queue, after
+   * any count already running, but the page does not wait for it: a device holding the queue only
+   * keeps the place a little longer.
+   */
   async function stageRelease(input: { token?: unknown }): Promise<{ released: true }> {
-    stage.release(input.token);
+    void serial(async () => stage.release(input.token)).catch(() => undefined);
     return { released: true };
   }
 
