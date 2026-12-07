@@ -1,5 +1,6 @@
 declare global {
   interface ImportMetaEnv {
+    readonly DEV_OWNERSHIP_WORKER?: string;
     readonly VITE_OWNERSHIP_ENABLED?: string;
     readonly VITE_OWNERSHIP_NATIVE?: string;
   }
