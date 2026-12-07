@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
-import { browserFiles, retiredNativeFiles } from './ownership-package.fixture.mjs';
+import { browserFiles, ownershipFixture, retiredGpuFiles, retiredNativeFiles } from './ownership-package.fixture.mjs';
 
 let directory;
 const key = Buffer.from('synthetic-public-manifest-key').toString('base64');
@@ -50,16 +50,16 @@ describe('release artifact gate', () => {
       cross_origin_embedder_policy: { value: 'require-corp' },
       cross_origin_opener_policy: { value: 'same-origin' },
     };
-    const packageFiles = files => files.forEach(file => write('ownership/' + file, 'fixture'));
+    const packageFiles = files => files.forEach(file => write('ownership/' + file, ownershipFixture(file)));
     const inspect = env => inspectReleaseArtifact(directory, { ...options, env }).problems;
 
     afterEach(() => vi.unstubAllEnvs());
 
-    it('requires WebGPU and CPU assets by default and honors a disabled custom build', () => {
+    it('requires parallel CPU assets by default and honors a disabled custom build', () => {
       vi.stubEnv('VITE_OWNERSHIP_ENABLED', undefined);
       vi.stubEnv('VITE_OWNERSHIP_NATIVE', 'true');
       const inspectDefault = () => inspectReleaseArtifact(directory, { expectedVersion: options.expectedVersion }).problems;
-      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/webgpu.js'));
+      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/msm-worker.js'));
       expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/proof-destination.wasm'));
       vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'false');
       expect(inspectDefault()).toEqual([]);
@@ -111,11 +111,29 @@ describe('release artifact gate', () => {
       expect(inspect({})).toEqual([expect.stringContaining('retired native ownership host')]);
     });
 
-    it('requires a nonempty WebGPU implementation', () => {
+    it.each([...retiredGpuFiles, 'runtime/extra.js', 'runtime/sub/module.wasm', 'assets/extra.js'])(
+      'rejects unexpected ownership asset %s even with CPU isolation enabled', file => {
+        packageFiles([...browserFiles, file]);
+        expect(inspect(browser)).toEqual([expect.stringContaining(file)]);
+        updateManifest(manifest => Object.assign(manifest, isolation));
+        expect(inspect(parallel)).toEqual([expect.stringContaining(file)]);
+      },
+    );
+
+    it('rejects a changed or empty CPU guard', () => {
       packageFiles(browserFiles);
-      write('ownership/runtime/webgpu.js', '');
-      expect(inspect(browser)).toEqual([expect.stringContaining('ownership/runtime/webgpu.js')]);
+      write('ownership/runtime/guard.js', 'self.onmessage = () => navigator.gpu.requestAdapter();');
+      expect(inspect(browser)).toEqual([expect.stringContaining('Unrecognized ownership CPU worker')]);
+      write('ownership/runtime/guard.js', '');
+      expect(inspect(browser)).toEqual([expect.stringContaining('Missing or empty ownership asset')]);
     });
+
+    it.each(['openOwnershipGPU', 'createOwnershipMSM', 'finishOwnershipMSM', 'ownershipCurveWGSL', 'msmPort'])(
+      'rejects the retired %s bridge in a renamed bundle', api => {
+        write('assets/extra.js', 'self.' + api + ' = () => {};');
+        expect(inspect({})).toEqual([expect.stringContaining('retired ownership GPU bridge')]);
+      },
+    );
 
     it('never requires native messaging even if the retired flag is set', () => {
       packageFiles(browserFiles);

@@ -13,6 +13,7 @@ async function createWallet() {
     viewport: { width: 1380, height: 1020 },
     locale: 'en-US',
     args: [
+      '--disable-features=WebGPUService', '--disable-gpu', '--disable-software-rasterizer',
       '--disable-extensions-except=' + extension, '--load-extension=' + extension,
       '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
     ],

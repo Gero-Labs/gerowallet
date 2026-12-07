@@ -135,22 +135,19 @@ describe('PassKey ownership authorization', () => {
   it.each(['browser', 'browser-cpu'] as const)('uses the authenticated account in %s and reports only public progress', async method => {
     const { open, input, deps } = await setupPassKey(3);
     const message = input();
-    const backend = method === 'browser' ? 'webgpu' : 'cpu';
-    const gpuBatches = backend === 'webgpu' ? 7 : undefined;
     deps.prove = vi.fn(async job => {
       expect(message.passKeyPrf.every(byte => byte === 0)).toBe(true);
-      expect(job).toMatchObject({ account: 3, credential: hash(3), method });
+      expect(job).toMatchObject({ account: 3, credential: hash(3), method: 'browser-cpu' });
       expect(job).not.toHaveProperty('passKeyPrf');
       expect(job).not.toHaveProperty('relayPort');
-      job.onProgress('prove', 0.5, backend, gpuBatches);
-      job.onProgress('verified', 1, backend, gpuBatches);
+      job.onProgress('prove', 0.5, 'cpu');
+      job.onProgress('verified', 1, 'cpu');
     });
     const port = open();
     port.send({ ...message, method });
-    const stats = backend === 'webgpu' ? { backend, gpuBatches } : { backend };
     await vi.waitFor(() => expect(port.replies).toEqual([
-      { type: 'progress', stage: 'prove', fraction: 0.5, ...stats },
-      { type: 'progress', stage: 'verified', fraction: 1, ...stats },
+      { type: 'progress', stage: 'prove', fraction: 0.5, backend: 'cpu' },
+      { type: 'progress', stage: 'verified', fraction: 1, backend: 'cpu' },
       { type: 'result', ok: true, credential: hash(3) },
     ]));
     expect(deps.prove).toHaveBeenCalledOnce();
@@ -174,7 +171,7 @@ describe('PassKey ownership authorization', () => {
     let witness: Uint8Array;
     deps.prove = vi.fn(async job => {
       witness = job.root;
-      expect(job.method).toBe('browser');
+      expect(job.method).toBe('browser-cpu');
       expect(job.account).toBe(index);
       expect(Array.from(witness)).toEqual(Array.from(master.bytes()));
     });
@@ -424,8 +421,8 @@ describe('dashboard-only ownership port', () => {
       onProgress('prove', Number.NaN);
       onProgress('unexpected secret' as 'prove', 0.1);
       onProgress('native' as 'prove', 0.2);
-      onProgress('prove', 0.3, 'secret' as 'cpu', 42);
-      onProgress('prove', 0.4, 'webgpu', 0);
+      onProgress('prove', 0.3, 'secret' as 'cpu');
+      onProgress('prove', 0.4, 'webgpu' as 'cpu');
       onProgress('verified', 1);
     });
     const port = open();

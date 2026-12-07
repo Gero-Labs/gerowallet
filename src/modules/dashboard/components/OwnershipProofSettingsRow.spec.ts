@@ -89,11 +89,6 @@ async function prepare(): Promise<void> {
   await flushPromises();
 }
 
-async function select(method: 'browser' | 'browser-cpu') {
-  await view.get('input[name=ownership-method][value="' + method + '"]').setValue();
-  await flushPromises();
-}
-
 async function start() {
   await open();
   await prepare();
@@ -153,11 +148,11 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('explains the check before opening the method picker or accessing the wallet', async () => {
+  it('explains the check before showing setup or accessing the wallet', async () => {
     view = render(true);
     await intro();
     expect(view.find('.proof-intro').exists()).toBe(true);
-    expect(view.find('.methods').exists()).toBe(false);
+    expect(view.find('.proof-setup').exists()).toBe(false);
     expect(view.find('form').exists()).toBe(false);
     const why = view.get('.proof-intro .proof-guide-open');
     expect(why.text()).toContain('settings.ownership.guide.why');
@@ -172,7 +167,7 @@ describe('optional Cardano ownership proof', () => {
     expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.scope');
     await view.get('.proof-guide-close').trigger('click');
     expect(view.find('.proof-intro').exists()).toBe(true);
-    expect(view.find('.methods').exists()).toBe(false);
+    expect(view.find('.proof-setup').exists()).toBe(false);
     expect(env.permission).not.toHaveBeenCalled();
     expect(connect).not.toHaveBeenCalled();
     expect(env.inventory).not.toHaveBeenCalled();
@@ -181,36 +176,25 @@ describe('optional Cardano ownership proof', () => {
     expect(env.evaluate).not.toHaveBeenCalled();
   });
 
-  it('defaults to automatic processing with no app, setup links or permission prompts', async () => {
+  it('explains CPU-only proving without a processor picker, sample times or permission prompts', async () => {
     view = render();
     await open();
-    expect(view.findAll('input[name=ownership-method]').map(r => r.attributes('value'))).toEqual(['browser', 'browser-cpu']);
-    expect(view.get('input[type=radio]:checked').attributes('value')).toBe('browser');
+    expect(view.get('.proof-setup h3').text()).toContain('settings.ownership.cpu');
+    expect(view.get('.proof-setup p').text()).toContain('settings.ownership.guide.cpu');
+    expect(view.find('input[type=radio], .benchmark-info, .proof-body time').exists()).toBe(false);
     expect(view.text()).toContain('settings.ownership.download');
-    expect(view.text()).toContain('settings.ownership.method.autoHelp');
-    const times = view.findAll('.method-time');
-    expect(times.map(time => time.attributes('datetime'))).toEqual(['PT21S', 'PT60S']);
-    expect(times.map(time => time.text())).toEqual(['≈ settings.ownership.seconds', '≈ settings.ownership.minutes']);
-    expect(view.get('.benchmark-info').attributes('open')).toBeUndefined();
-    expect(view.get('.benchmark-info').text()).toContain('settings.ownership.method.benchmark');
-    expect(view.get('.local-note summary').text()).toContain('settings.ownership.privacy');
-    expect(view.get('.local-note').attributes('open')).toBeUndefined();
-    await view.get('.local-note summary').trigger('click');
-    expect(view.get('.local-note').attributes('open')).toBeDefined();
-    expect(view.get('.local-note p').text()).toContain('settings.ownership.guide.gpuPrivacy');
-    expect(view.get('input[type=radio]:checked').attributes('value')).toBe('browser');
     expect(view.find('.advanced-toggle, .native').exists()).toBe(false);
     expect(view.find('a[href*="gero-prover-releases"]').exists()).toBe(false);
     expect(view.get('.download-info').attributes('open')).toBeUndefined();
     await view.get('.download-info summary').trigger('click');
     for (const key of ['data', 'source', 'integrity', 'network']) {
-      expect(view.get('.download-info').text()).toContain('settings.ownership.method.' + key);
+      expect(view.get('.download-info').text()).toContain('settings.ownership.files.' + key);
     }
     expect(view.get('.download-info').text()).toContain('proof-assets.reclaim-proof.com');
     await view.get('.download-guide').trigger('click');
     expect(view.get('.guide-body details[open]').text()).toContain('settings.ownership.guide.data');
-    expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.acceleration');
-    expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.gpuPrivacy');
+    expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.cpu');
+    expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.device');
     expect(view.get('.guide-body').text()).toContain('settings.ownership.guide.requirements');
     expect(view.find('a[href*="gero-prover-releases"]').exists()).toBe(false);
     expect(env.prepare).not.toHaveBeenCalled();
@@ -219,25 +203,28 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('requires the same public files for CPU, clears credentials on changes and never contacts a native host', async () => {
+  it('clears credentials when managing data and requires fresh verification before authorization', async () => {
     view = render();
     await open();
-    await select('browser-cpu');
-    expect(view.text()).toContain('settings.ownership.method.cpuHelp');
     expect(view.find('#ownership-auth').exists()).toBe(false);
     expect(env.prepare).not.toHaveBeenCalled();
     await prepare();
     await view.get('#ownership-auth input').setValue('discarded');
-    await view.get('.proof-change').trigger('click');
+    env.inventory.mockResolvedValue(true);
+    await view.get('.proof-manage-data').trigger('click');
     await flushPromises();
-    expect(view.get('input[type=radio]:checked').attributes('value')).toBe('browser-cpu');
-    await select('browser');
+    expect(view.find('#ownership-auth').exists()).toBe(false);
+    expect(view.get('.proof-prepare').text()).toContain('settings.ownership.files.verify');
+    expect(connect).not.toHaveBeenCalled();
     await prepare();
+    expect(env.prepare).toHaveBeenLastCalledWith(expect.objectContaining({ allowDownload: false }));
     expect((view.get('#ownership-auth input').element as HTMLInputElement).value).toBe('');
     await view.get('#ownership-auth input').setValue('fixture');
     await view.get('#ownership-auth').trigger('submit');
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
-    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'prove', walletId: 9, password: 'fixture' });
+    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: 'prove', walletId: 9, method: 'browser-cpu', password: 'fixture',
+    });
     expect(chrome.runtime.connectNative).not.toHaveBeenCalled();
     expect(env.permission).not.toHaveBeenCalled();
   });
@@ -310,7 +297,6 @@ describe('optional Cardano ownership proof', () => {
     await open();
     expect(view.get('.proof-prepare').text()).toContain('settings.ownership.files.verify');
     expect(view.text()).not.toContain('settings.ownership.download');
-    await select('browser-cpu');
     expect(view.find('#ownership-auth').exists()).toBe(false);
     await view.get('.proof-clear').trigger('click');
     await flushPromises();
@@ -320,42 +306,24 @@ describe('optional Cardano ownership proof', () => {
     expect(env.prepare).not.toHaveBeenCalled();
   });
 
-  it.each(['browser', 'browser-cpu'] as const)('distinguishes automatic CPU use from a deliberate CPU choice (%s)', async method => {
-    view = render();
-    await open();
-    await select(method);
-    await prepare();
-    await view.get('#ownership-auth input').setValue('test-password');
-    await view.get('button[type="submit"]').trigger('click');
-    const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
-    port.receive({ type: 'progress', stage: 'prove', backend: 'cpu', fraction: 0.2 });
-    await flushPromises();
-    expect(view.get('.proof-processor').text()).toContain('settings.ownership.method.cpu');
-    if (method === 'browser') expect(view.get('.proof-fallback').text()).toContain('settings.ownership.method.fallback');
-    else expect(view.find('.proof-fallback').exists()).toBe(false);
-  });
-
-  it.each(['webgpu', 'cpu'] as const)('retains the actual %s backend on completion, including GPU fallback', async backend => {
+  it('shows CPU throughout proving and verification, ignoring stale accelerator metadata', async () => {
     view = render();
     const port = await start();
-    expect(view.get('.proof-body').attributes('data-ownership-backend')).toBeUndefined();
-    port.receive({ type: 'progress', stage: 'prove', backend: 'webgpu', fraction: 0.1 });
+    expect(view.get('.proof-body').attributes('data-ownership-backend')).toBe('cpu');
+    port.receive({ type: 'progress', stage: 'prove', backend: 'webgpu', fraction: 0.1, gpuBatches: 2 } as unknown as OwnershipReply);
     await flushPromises();
-    expect(view.get('.proof-body').attributes('data-ownership-backend')).toBeUndefined();
-    port.receive({ type: 'progress', stage: 'prove', backend: 'webgpu', fraction: 0.1, gpuBatches: 2 });
-    await flushPromises();
-    expect(view.get('.proof-method').text()).toContain('settings.ownership.method.webgpu');
+    expect(view.get('.proof-processor').text()).toContain('settings.ownership.cpu');
     expect(view.get('.proof-body').attributes('data-ownership-stage')).toBe('prove');
-    port.receive({ type: 'progress', stage: 'prove', backend, fraction: 0.2, gpuBatches: 4 });
+    expect(view.get('.proof-body').attributes('data-ownership-backend')).toBe('cpu');
+    port.receive({ type: 'progress', stage: 'prove', backend: 'cpu', fraction: 0.2 });
     port.receive({ type: 'progress', stage: 'verified', fraction: 1 });
     port.receive({ type: 'result', ok: true, credential: 'a5'.repeat(28) });
     await flushPromises();
-    expect(view.get('.proof-body').attributes('data-ownership-backend')).toBe(backend);
-    expect(view.get('.proof-body').attributes('data-ownership-gpu-batches')).toBe(backend === 'webgpu' ? '4' : '0');
+    expect(view.get('.proof-body').attributes('data-ownership-backend')).toBe('cpu');
+    expect(view.get('.proof-body').attributes('data-ownership-gpu-batches')).toBeUndefined();
     expect(view.get('.proof-body').attributes('data-ownership-stage')).toBe('verified');
-    expect(view.get('.proof-method').text()).toContain('settings.ownership.method.' + backend);
-    if (backend === 'cpu') expect(view.get('.proof-fallback').text()).toContain('settings.ownership.method.switched');
-    else expect(view.find('.proof-fallback').exists()).toBe(false);
+    expect(view.get('.proof-processor').text()).toContain('settings.ownership.cpu');
+    expect(view.find('.proof-fallback').exists()).toBe(false);
     expect(view.find('.proof-success').exists()).toBe(true);
     expect(port.postMessage).toHaveBeenCalledOnce();
     expect(chrome.runtime.connectNative).not.toHaveBeenCalled();
@@ -387,7 +355,7 @@ describe('optional Cardano ownership proof', () => {
     expect(port.disconnect).toHaveBeenCalledOnce();
   });
 
-  it.each(['browser', 'browser-cpu'] as const)('prompts once for the parent PassKey and wipes both local copies for %s', async method => {
+  it('prompts once for the parent PassKey and wipes both local copies', async () => {
     const output = new Uint8Array(32).fill(27);
     env.evaluate.mockResolvedValueOnce(output.buffer);
     const port = mockPort();
@@ -396,7 +364,6 @@ describe('optional Cardano ownership proof', () => {
     connect.mockReturnValueOnce(port);
     view = render(true);
     await open();
-    await select(method);
     await prepare();
     expect(env.getGroup).toHaveBeenCalledWith(3);
     expect(view.text()).toContain('settings.ownership.passKey');
@@ -408,8 +375,7 @@ describe('optional Cardano ownership proof', () => {
       id: 3, webAuthnCredentialId: 'fixture', webAuthnTransports: ['internal'],
     }, expect.any(AbortSignal));
     expect(sent).toEqual({
-      type: 'prove', walletId: 9, passKeyPrf: new Array(32).fill(27),
-      ...(method === 'browser-cpu' && { method }),
+      type: 'prove', walletId: 9, method: 'browser-cpu', passKeyPrf: new Array(32).fill(27),
     });
     expect(chrome.runtime.connectNative).not.toHaveBeenCalled();
     expect(env.permission).not.toHaveBeenCalled();
@@ -512,7 +478,7 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).toHaveBeenCalledExactlyOnceWith({ name: OWNERSHIP_PORT });
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
     expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({
-      type: 'prove', walletId: 9, password: 'test-password', code: '024680',
+      type: 'prove', walletId: 9, method: 'browser-cpu', password: 'test-password', code: '024680',
     });
     expect(view.find('form').exists()).toBe(false);
     port.receive({ type: 'result', ok: false, error: 'unauthorized' });

@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from '
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findRemoteCode, isScannable } from './remote-code-guard.mjs';
-import { ownershipBuildEnv } from './ownership-build.mjs';
+import { OWNERSHIP_GUARD_SHA256, ownershipBuildEnv } from './ownership-build.mjs';
 import { gerovaultSwitchIn } from './check-gerovault-switch.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -16,15 +16,15 @@ export function extensionIdForKey(key) {
 
 // The release checker also runs on extracted ZIPs, without a source checkout.
 // Check the actual files the browser loads, independently of the Vite plugin.
-const ownershipFiles = [
+const ownershipFiles = new Set([
   'LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt',
-  'runtime/msm.js', 'runtime/msmBridge.js', 'runtime/msmCurve.js', 'runtime/msmFinish.js',
-  'runtime/guard.js', 'runtime/webgpu.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js',
+  'runtime/guard.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js', 'runtime/runtime-manifest.json',
   'runtime/proof-destination.wasm', 'runtime/msm-worker.js', 'runtime/msmworker.wasm',
   'assets/manifest.json', 'assets/manifest.sig', 'assets/chunk-manifest.json',
   'assets/chunk-manifest.sig', 'assets/reclaim-deployment.json',
+  'assets/manifest-public-key.hex', 'assets/chunk-manifest-public-key.hex',
   'assets/ownership.pk.idx.json', 'assets/ownership.vk',
-];
+].map(path => 'ownership/' + path));
 const retiredOwnershipFiles = new Set(['native-verify.wasm', 'nativeverifyworker.js', 'native-frame.html']);
 
 function checkOwnership({ root, files, present, manifest, env, problems }) {
@@ -35,16 +35,19 @@ function checkOwnership({ root, files, present, manifest, env, problems }) {
     problems.push('Packaged ownership/ assets require VITE_OWNERSHIP_ENABLED=true');
   }
   if (enabled) {
-    for (const resource of ownershipFiles) {
-      const file = `ownership/${resource}`;
+    for (const file of ownershipFiles) {
       if (!present.has(file) || statSync(join(root, file)).size === 0) {
         problems.push(`Missing or empty ownership asset: ${file}`);
+      } else if (file === 'ownership/runtime/guard.js' && sha256(readFileSync(join(root, file))) !== OWNERSHIP_GUARD_SHA256) {
+        problems.push(`Unrecognized ownership CPU worker: ${file}`);
       }
     }
   }
   for (const file of files) {
     if (retiredOwnershipFiles.has(file.split('/').at(-1).toLowerCase())) {
       problems.push(file + ' contains a retired native ownership component');
+    } else if (enabled && /^ownership\//i.test(file) && !ownershipFiles.has(file)) {
+      problems.push(`Unexpected ownership asset: ${file}`);
     }
   }
 
@@ -129,6 +132,10 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId,
     const code = bytes.toString('utf8');
     if (/["'`]io\.gerowallet\.ownership["'`]/.test(code)) {
       problems.push(file + ' references the retired native ownership host');
+    }
+    // Catch the old Cardano bridges even if a bundler moves them outside ownership/.
+    if (/\b(?:openOwnershipGPU|createOwnershipMSM|finishOwnershipMSM|ownershipCurveWGSL|msmPort)\b/.test(code)) {
+      problems.push(file + ' references a retired ownership GPU bridge');
     }
     for (const hit of findRemoteCode(code)) problems.push(`${file}: ${hit.reason}`);
     // A local test switch (check-gerovault-switch.mjs): no release carries GeroVault forced on.

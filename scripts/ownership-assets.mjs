@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { OWNERSHIP_GUARD_SHA256 } from './ownership-build.mjs';
 
 // https://github.com/Anastasia-Labs/proof-tool/tree/b73a225fa0e1f717182709be02c7573edd87bcfa
 // Copy LICENSE, NOTICE and the runtime/ and assets/ trees from apps/ownership-proof-web/public/
@@ -38,14 +39,12 @@ export function ownershipAssets(root) {
         type: 'asset', fileName: 'ownership/THIRD-PARTY-NOTICES.txt',
         source: readFileSync(join(root, 'src/chains/cardano/ownership/THIRD-PARTY-NOTICES.txt')),
       });
-      // Bundle the local worker scripts in the extension. No desktop executable or
-      // remote script is part of Cardano proving, including on WebGPU devices.
-      for (const name of ['guard.js', 'webgpu.js', 'msm.js', 'msmBridge.js', 'msmCurve.js', 'msmFinish.js']) {
-        this.emitFile({
-          type: 'asset', fileName: 'ownership/runtime/' + name,
-          source: readFileSync(join(root, 'src/chains/cardano/ownership', name), 'utf8'),
-        });
+      // The only local wrapper serves the main prover and its parallel CPU workers.
+      const guard = readFileSync(join(root, 'src/chains/cardano/ownership/guard.js'));
+      if (createHash('sha256').update(guard).digest('hex') !== OWNERSHIP_GUARD_SHA256) {
+        this.error('Unexpected ownership CPU worker guard.');
       }
+      this.emitFile({ type: 'asset', fileName: 'ownership/runtime/guard.js', source: guard });
     },
   };
 }

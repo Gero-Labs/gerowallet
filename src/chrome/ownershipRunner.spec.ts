@@ -51,12 +51,12 @@ describe('local ownership worker transport', () => {
       expect(input.root.every(byte => !byte)).toBe(true);
       expect(postMessage).not.toHaveBeenCalled();
     });
-  it.each(['browser', 'browser-cpu'] as const)('sends %s to the same local worker for proving and verification', async method => {
+  it.each(['browser', 'browser-cpu'] as const)('normalizes %s to an explicit CPU job', async method => {
     const { input, onMessage, postMessage } = fixture();
     const run = runOwnershipProof({ ...input, method });
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const job = postMessage.mock.calls[0][0];
-    expect(job).toEqual({ type: 'ownership-prove', method, id: expect.any(Number), credential, account: 2, root: Array(96).fill(0) });
+    expect(job).toEqual({ type: 'ownership-prove', method: 'browser-cpu', id: expect.any(Number), credential, account: 2, root: Array(96).fill(0) });
     expect(input.root.every(byte => !byte)).toBe(true);
     onMessage.fire({ type: 'ownership-result', id: job.id, ok: false, error: 'failed' });
     await expect(run).rejects.toThrow('failed');
@@ -66,7 +66,7 @@ describe('local ownership worker transport', () => {
     const run = runOwnershipProof(input);
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const job = postMessage.mock.calls[0][0];
-    expect(job).toMatchObject({ type: 'ownership-prove', method: 'browser', credential, account: 2 });
+    expect(job).toMatchObject({ type: 'ownership-prove', method: 'browser-cpu', credential, account: 2 });
     expect(job.root.every(byte => byte === 0)).toBe(true);
     expect(input.root.every(byte => byte === 0)).toBe(true);
     onMessage.fire({ type: 'progress', id: 99, stage: 'prove', fraction: 0 });
@@ -77,8 +77,8 @@ describe('local ownership worker transport', () => {
     onMessage.fire({ ...event, backend: 'webgpu', gpuBatches: Number.NaN });
     onMessage.fire({ ...event, backend: 'cpu', gpuBatches: 4 });
     expect(input.onProgress.mock.calls).toEqual([
-      ['prove', 0.5, undefined, undefined], ['prove', 0.6, 'webgpu', 4],
-      ['prove', 0.6, undefined, undefined], ['prove', 0.6, 'cpu', undefined],
+      ['prove', 0.5, undefined], ['prove', 0.6, undefined],
+      ['prove', 0.6, undefined], ['prove', 0.6, 'cpu'],
     ]);
     onMessage.fire({ type: 'ownership-result', id: job.id, credential, ok: true });
     await expect(run).resolves.toBeUndefined();

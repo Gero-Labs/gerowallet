@@ -14,7 +14,7 @@ export interface OwnershipProofInput {
   path: { account: number; role: 0 | 1 | 2; index: number };
   signal?: AbortSignal;
   method?: OwnershipMethod;
-  onProgress?: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend, gpuBatches?: number) => void;
+  onProgress?: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend) => void;
 }
 
 export interface OwnershipProofResult {
@@ -122,16 +122,13 @@ function request(
       try {
         if (type === 'prove' && data.type === 'progress') {
           if (Number.isFinite(data.frac) && data.frac >= 0 && data.frac < 1) {
-            if (data.backend === 'webgpu' && Number.isSafeInteger(data.gpuBatches) && data.gpuBatches > 0) {
-              progress?.('prove', data.frac, 'webgpu', data.gpuBatches);
-            } else if (data.backend === 'cpu') progress?.('prove', data.frac, 'cpu');
-            else progress?.('prove', data.frac);
+            progress?.('prove', data.frac, 'cpu');
           }
           return;
         }
         if (data.type !== (type === 'init' ? 'ready' : type + '-result')) return fail();
         cleanup();
-        resolve(type === 'init' ? { shared: data.shared === true, accelerated: data.accelerated === true } : record(data.result));
+        resolve(type === 'init' ? { shared: data.shared === true, accelerated: data.accelerated === true } : { result: data.result });
       } catch { fail(); }
     };
     if (signal.aborted) return fail();
@@ -172,13 +169,12 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
       worker = new Worker(runtime('guard.js'));
       const config = configuration();
       const parallel = attempt === 0 && config.tuning.worker_count >= 8;
-      const webgpu = parallel && input.method !== 'browser-cpu';
       let ready;
       try {
         ready = await request(worker, controller.signal, 'init', {
           wasmUrl: config.artifacts.proof_wasm_url, wasmExecUrl: runtime('wasm_exec.js'),
           msmWorkerWasmUrl: config.artifacts.msm_worker_wasm_url, gogc: 15, gomemlimit: '3200MiB',
-          parallel, webgpu,
+          parallel,
         });
       } catch (error) {
         if (!parallel || controller.signal.aborted || (error instanceof Error && error.message === 'timeout')) throw error;
@@ -187,53 +183,46 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
         onProgress?.('init', 0, 'cpu');
         continue;
       }
+      // Fail before transferring any private input if a stale worker claims acceleration.
+      if (ready['accelerated']) throw new Error();
       const shared = parallel && ready['shared'] === true;
+      // In this pinned runtime force_cpu disables the CPU worker pool as well.
+      // With shared memory the upstream sharded engine still runs entirely in WASM.
       config.tuning.force_cpu = !shared;
       config.tuning.opt_w1 = config.tuning.opt_w8 = shared;
-      const accelerated = shared && webgpu && ready['accelerated'] === true;
       onProgress?.('preflight', 0);
-      const preflight = await request(worker, controller.signal, 'preflight', { requestJson: JSON.stringify(config) });
+      const preflightReply = await request(worker, controller.signal, 'preflight', { requestJson: JSON.stringify(config) });
+      const preflight = record(preflightReply['result']);
       if (preflight['ok'] !== true || preflight['vk_hash'] !== VK || preflight['chunk_manifest'] !== true ||
           preflight['deployment_id'] !== DEPLOYMENT || preflight['chunks'] !== 64 ||
           preflight['constraints'] !== 1444667 || preflight['signature_key_id'] !== 'mainnet-8471106-6eff') {
         throw new Error();
       }
       onProgress?.('prove', 0);
-      let batches = 0;
-      // A device error normally falls back in-place with the unmodified vector.
-      // If the driver instead returned invalid arithmetic, use a fresh CPU-only
-      // worker and repeat all verification for this same local challenge once.
+      // Retain a retry copy only while the shared CPU pool may need a serial retry.
       const transferred = shared ? key.slice() : key;
-      let gpuActive = accelerated;
-      let returnedProof = false;
+      let reply: RecordValue;
       try {
-        const result = await request(worker, controller.signal, 'prove', {
+        reply = await request(worker, controller.signal, 'prove', {
           request: {
             ...config, target_credential_hex: credentialHex, destination_address_hex: destinationHex,
             path: { account, role, index }, include_debug_path: false,
           },
-        }, (stage, fraction, backend, count) => {
-          if (accelerated && backend === 'webgpu' && count) batches = count;
-          if (backend === 'cpu') gpuActive = false;
-          if (gpuActive && batches) onProgress?.(stage, fraction, 'webgpu', batches);
-          else if (backend) onProgress?.(stage, fraction, 'cpu');
-          else onProgress?.(stage, fraction);
-        }, transferred);
-        if (controller.signal.aborted) throw new Error();
-        returnedProof = true;
-        const checked = checkedResult(result, credentialHex, destinationHex);
-        const usedGPU = gpuActive && batches > 0;
-        onProgress?.('verified', 1, usedGPU ? 'webgpu' : 'cpu', usedGPU ? batches : undefined);
-        return checked;
+        }, onProgress, transferred);
       } catch (error) {
-        if (!shared || (returnedProof && !batches) || controller.signal.aborted ||
-            (error instanceof Error && error.message === 'timeout')) throw error;
+        if (!shared || controller.signal.aborted || (error instanceof Error && error.message === 'timeout')) throw error;
         worker.terminate();
         worker = undefined;
         onProgress?.('init', 0, 'cpu');
+        continue;
       } finally {
         if (transferred.byteLength) transferred.fill(0);
       }
+      // A malformed or unverified response must never trigger another key transfer.
+      if (controller.signal.aborted) throw new Error();
+      const checked = checkedResult(record(reply['result']), credentialHex, destinationHex);
+      onProgress?.('verified', 1, 'cpu');
+      return checked;
     }
   } catch (error) {
     if (controller.signal.reason === 'timeout' || (error instanceof Error && error.message === 'timeout')) throw new Error('timeout');

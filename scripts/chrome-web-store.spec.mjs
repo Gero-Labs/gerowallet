@@ -8,7 +8,7 @@ import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
-import { browserFiles } from './ownership-package.fixture.mjs';
+import { browserFiles, ownershipFixture } from './ownership-package.fixture.mjs';
 import {
   API_ROOT, SCOPE, TOKEN_URI, accessToken, checkBeforeUpload, checkE2eQualification, checkOldPackage, checkUpgradeRehearsal, compareVersions, recoveryVersion, upgradeRehearsalTests,
   extensionIdForPublicKey, preflightStore, releaseToStore, storeClient, verifyStoreCandidate,
@@ -268,7 +268,7 @@ describe('verifyStoreCandidate', () => {
       optional_permissions: ['nativeMessaging'],
       content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none';" },
     }));
-    for (const file of browserFiles) write(extension(), 'ownership/' + file, 'fixture');
+    for (const file of browserFiles) write(extension(), 'ownership/' + file, ownershipFixture(file));
     write(extension(), 'background/index.js', 'export {};');
     write(extension(), 'assets/crypto.wasm', Buffer.from([0, 97, 115, 109]));
     write(extension(), 'index.html', '<p>dashboard</p>');
@@ -278,9 +278,23 @@ describe('verifyStoreCandidate', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  it('rejects a ZIP that lost the WebGPU runtime', () => {
-    rmSync(join(unzipped(), 'ownership/runtime/webgpu.js'));
-    expect(verify().problems.join('\n')).toContain('ownership/runtime/webgpu.js');
+  it('rejects a ZIP that lost the parallel CPU runtime', () => {
+    rmSync(join(unzipped(), 'ownership/runtime/msmworker.wasm'));
+    expect(verify().problems.join('\n')).toContain('ZIP: Missing or empty ownership asset: ownership/runtime/msmworker.wasm');
+  });
+
+  it('rejects a stale GPU bridge and a replaced CPU guard even when their checksums were recorded', () => {
+    for (const tree of [extension(), unzipped()]) {
+      write(tree, 'ownership/runtime/webgpu.js', 'stale');
+      write(tree, 'ownership/runtime/guard.js', 'changed');
+    }
+    record({ ok: true });
+    const { problems } = verify();
+    for (const label of ['extension directory', 'ZIP']) {
+      expect(problems).toContain(label + ': Unexpected ownership asset: ownership/runtime/webgpu.js');
+      expect(problems).toContain(label + ': Unrecognized ownership CPU worker: ownership/runtime/guard.js');
+    }
+    expect(problems).toHaveLength(4);
   });
 
   it('accepts the tested package and reports its extension ID', () => {

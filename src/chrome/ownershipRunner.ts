@@ -11,12 +11,12 @@ interface OwnershipInput {
   account: number;
   credential: string;
   signal: AbortSignal;
-  onProgress: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend, gpuBatches?: number) => void;
+  onProgress: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend) => void;
 }
 
 /** The public dashboard port never sees the witness or the proof. */
 export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
-  const { root, account, credential, method = 'browser' } = input;
+  const { root, account, credential, method = 'browser-cpu' } = input;
   const controller = new AbortController();
   const { signal } = controller;
   const wipe = () => { root.fill(0); };
@@ -34,7 +34,7 @@ export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
       const disconnected = () => controller.abort('unavailable');
       port.onDisconnect.addListener(disconnected);
       try {
-        const request: OwnershipJob = { type: 'ownership-prove', id, method, root: Array.from(root), account, credential };
+        const request: OwnershipJob = { type: 'ownership-prove', id, method: 'browser-cpu', root: Array.from(root), account, credential };
         wipe();
         await runInDocument(port, request, signal, input.onProgress);
       } finally {
@@ -77,8 +77,8 @@ function runInDocument(
     const reply = (message: OwnershipJobReply) => {
       if (!message || message.id !== id) return;
       if (message.type === 'progress') {
-        const progress = ownershipProgress(message.stage, message.fraction, message.backend, message.gpuBatches);
-        if (progress) onProgress(progress.stage, progress.fraction, progress.backend, progress.gpuBatches);
+        const progress = ownershipProgress(message.stage, message.fraction, message.backend);
+        if (progress) onProgress(progress.stage, progress.fraction, progress.backend);
       } else if (message.type === 'ownership-result') {
         if (message.ok === true && message.credential === credential && !signal.aborted) finish();
         else finish(message.ok === false && (message.error === 'unavailable' || message.error === 'timeout') ? message.error : 'failed');

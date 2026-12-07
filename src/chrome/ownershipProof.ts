@@ -29,7 +29,7 @@ export interface OwnershipProofDeps {
     account: number;
     credential: string;
     signal: AbortSignal;
-    onProgress(stage: OwnershipStage, fraction: number, backend?: OwnershipBackend, gpuBatches?: number): void;
+    onProgress(stage: OwnershipStage, fraction: number, backend?: OwnershipBackend): void;
   }): Promise<void>;
 }
 
@@ -184,11 +184,11 @@ async function proveForAccount(
     checkAccount();
     try {
       await deps.prove({
-        method: request.method ?? 'browser',
+        method: 'browser-cpu',
         root, account: resolveAccountIndex(account), credential, signal,
-        onProgress(stage, fraction, backend, gpuBatches) {
+        onProgress(stage, fraction, backend) {
           if (signal.aborted) return;
-          const progress = ownershipProgress(stage, fraction, backend, gpuBatches);
+          const progress = ownershipProgress(stage, fraction, backend);
           if (progress) send(progress);
         },
       });

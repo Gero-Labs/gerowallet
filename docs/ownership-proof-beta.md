@@ -1,14 +1,20 @@
 # Test the Cardano ownership proof beta
 
 Use **Settings → Security → Wallet ownership proof** on a Cardano software
-account to check whether the wallet can prove control of the first receiving
-address. Each account starts with this feature off. Wallet creation, recovery
-phrase backup, and restore never require a proof or a download.
+account to check whether its master key can derive the payment key for the
+account's first receiving address. Each account starts with the feature off.
+Wallet creation, recovery phrase backup, and restore never require a proof
+or a download.
 
-Choose **Automatic** to let the browser use WebGPU when available. Choose
-**CPU only** to leave the graphics card free. Both options run in the
-extension. Neither needs Gero Prover, a pairing code, a command, or a native
-messaging permission. Midnight has its own separate desktop helper.
+Select **Check ownership**, then **Continue**. Choose **Download public
+data** on first use or **Verify saved data** on subsequent checks. After
+the files pass verification, select **Generate proof** and complete the
+wallet's authentication steps.
+
+The extension generates and verifies the proof on your CPU. On supported
+devices, several CPU cores work in parallel. You don't need Gero Prover,
+a pairing code, a command, or a native messaging permission. Midnight
+has its own separate desktop helper.
 
 An extension update removes the old Cardano pairing record. If you used
 the previous desktop beta, you can remove that app by reopening its
@@ -44,129 +50,77 @@ When updating the proof engine, update the source revision and release in
 ## How the browser handles private data
 
 GeroWallet passes the master key to a temporary extension worker for one
-authorized check. It never sends the key or the PassKey output to a desktop
-helper, a server, or a shader. **Automatic requires a trusted browser,
-operating system, GPU, and graphics driver.** The GPU can see sensitive
-intermediate values. In particular, bucket assignments can reconstruct
-the witness scalars assigned to them. They aren't encrypted or blinded.
-Choose **CPU only** to keep proof calculations off the GPU.
+authorized check. Polynomial transforms and multi-scalar multiplications
+(MSMs) run on the CPU in WebAssembly. The ownership workers make no
+WebGPU requests. The extension still relies on a trustworthy browser,
+operating system, and device.
 
-The extension uses the pinned proof-tool worker protocol and authenticates
-proving key chunks before using them. Its WebGPU code handles the seven
-polynomial transforms in Groth16's `computeH` and multi-scalar multiplication
-(MSM) in both BLS12-381 groups. It sorts scalar digits on the CPU and checks
-point encodings and curve membership on the GPU. The worker combines the
-results and returns the original proof-tool format. The signed runtime
-checks the partial results and verifies the final proof on CPU. GeroWallet
-also checks the circuit, verification key, payment credential, challenge,
-and public input digest.
-
-The pinned circuit places the master bytes at the start of the secret
-witness. Keep the first partition of A, B, G2B, K, Basis, and BasisExpSigma
-on CPU. The Z section contains the derived quotient polynomial, so it can
-use the GPU for every partition. Recheck these assumptions before changing
-the circuit, wire order, filtering, or partitioning. This separation doesn't
-protect against a hostile GPU or driver.
+Before sending the key, the extension checks the digests of the worker
+guard and the pinned upstream runtime. The guard routes nested tasks
+directly to the CPU worker. The prover reads cached public data,
+authenticates proving key chunks, and verifies the final proof locally.
+The wallet also checks the circuit, verification key, payment credential,
+challenge, and public input digest.
 
 On devices reporting at least eight logical processors and 8 GB of memory,
-the wallet probes shared memory between extension workers. The parallel
-pool uses 8 to 16 workers and assigns each batch to the next available
-worker. The proof-tool runtime uses an isolation flag to detect shared
-memory. The wallet adapts this read inside the proof worker only after a
-successful shared-memory test. It leaves the extension's isolation policies
-unchanged. Review this adapter against `probeCapabilities` and the Go
-bridge when upgrading proof-tool.
+the wallet checks shared memory support. The parallel prover can schedule
+8 to 16 MSM workers and three dedicated transform workers. Each available
+MSM worker takes the next batch. The pinned runtime uses an isolation flag
+to detect shared memory. The guard adapts this read inside the proof
+worker after a successful shared-memory check, leaving browser isolation
+policies unchanged.
 
-The GPU compiles shaders while the CPU prepares the proof. Each group and
-all three transform types must pass public test vectors before processing
-private inputs. When a GPU operation fails, workers can use the original
-inputs to finish on CPU. A failed proof can trigger one fresh CPU attempt
-for the same challenge. The wallet records success only after verification.
-The entire operation shares a 30-minute deadline.
+If the pool is unavailable, the prover can run on a single CPU worker.
+The wallet can retry a failed pool once with a fresh worker and the same
+challenge. The wallet rejects malformed or unverified proof results.
+Proving and verification share a 30-minute deadline.
 
 ## Build and test
 
-The standard build includes both browser modes and about 34 MB of WebAssembly
-for ownership proofs. Set `VITE_OWNERSHIP_ENABLED=false` for a custom build
-without this feature. The old native flag has no effect. The Gero Sync
-flag `isGeroProverEnabled` controls Midnight only. Leave
-`VITE_OWNERSHIP_PARALLEL` at its default of `0`. Setting it to `1` changes
-page and embedding policies for the entire extension.
+Standard builds include about 34 MB of WebAssembly for ownership proofs.
+Set `VITE_OWNERSHIP_ENABLED=false` to exclude this feature. The retired
+native flag has no effect. The Gero Sync flag `isGeroProverEnabled`
+controls Midnight only. Keep `VITE_OWNERSHIP_PARALLEL` at its default of
+`0`. It controls extension-wide isolation policies. CPU workers can still
+run in parallel after the shared-memory check.
 
-For development, run `npm run dev` and reload the unpacked extension in a
-separate Chrome profile. Restart the dev server and reload the extension
-after changing proof workers or build flags. Use an empty test wallet.
+When changing the guard, review its imports, worker routing, and data
+access. Update its SHA-256 pins in `scripts/ownership-build.mjs` and
+`src/chains/cardano/ownership/runtimeIntegrity.ts` together. When upgrading
+proof-tool, review the engine selector, capability probe, and Go bridge.
+The current runtime's `force_cpu` option disables the parallel CPU pool.
 
-1. Run `npm run build` followed by `node scripts/check-release-artifact.mjs
-   extension --expected-version <candidate-version>`. Use the same flags
-   and include `--expected-id` when testing the release identity.
-2. Run `node scripts/ownership-creation-smoke.mjs` and
+Use synthetic keys and disposable test profiles only. Run these checks
+before release.
+
+1. Test the ownership modules and pinned CPU kernels with small synthetic
+   inputs. The tests trap attempts to use a device or retired bridge.
+
+   ```sh
+   npx vitest run --maxWorkers=1 src/chains/cardano/ownership/ \
+     scripts/ownership-cpu-worker.spec.mjs scripts/ownership-build.spec.mjs \
+     scripts/check-release-artifact.spec.mjs scripts/chrome-web-store.spec.mjs
+   ```
+
+2. Run `npm run build`. Check both the extension directory and an extracted
+   copy of its ZIP with `node scripts/check-release-artifact.mjs <directory>
+   --expected-version <candidate-version>`. Include `--expected-id` for
+   the release identity check. Compare the file checksums for both trees.
+3. Run `node scripts/ownership-creation-smoke.mjs` and
    `node scripts/ownership-prf-smoke.mjs` for offline onboarding, opt-in,
-   and the blocked authorization check when public files are missing.
-3. Set `CHROMIUM_PATH` to a WebGPU-capable Chromium executable. Run
-   `node scripts/ownership-webgpu-smoke.mjs` for an independent arithmetic
-   comparison and a full-size round trip. Run
-   `node scripts/ownership-msm-curve-smoke.mjs` and
-   `node scripts/ownership-msm-smoke.mjs --large` for G1 and G2 arithmetic,
-   invalid encodings, and large shards. These tests use public vectors.
+   and blocked authorization when public data is missing.
 4. Set `GERO_TEST_ASSETS` to the directory containing the public
-   `ownership-destination.ccs` and `ownership.pk` files. Run each command
-   below separately. To download the files from the pinned server instead,
-   unset that variable and add `--online` to each full run.
+   `ownership-destination.ccs` and `ownership.pk` files. Run
+   `node scripts/ownership-prf-smoke.mjs --full`. To download the public
+   files from the pinned server instead, unset that variable and add
+   `--online`. Set `EXPECTED_EXTENSION_ID` to check the loaded extension.
 
-```sh
-node scripts/ownership-prf-smoke.mjs --full --method=browser --expect-webgpu
-node scripts/ownership-prf-smoke.mjs --full --method=browser-cpu
-node scripts/ownership-prf-smoke.mjs --full --method=browser --disable-webgpu
-node scripts/ownership-prf-smoke.mjs --full --method=browser --simulate-device-loss
-```
-
-The headless tests create disposable Preprod wallets with virtual WebAuthn
-PRF credentials. They cancel a prompt, recheck cached data, authorize a
-fresh proof offline, compare the verified credential to the first address,
-and check the saved status and opt-out. The strict GPU run requires seven
-completed GPU transforms and every eligible G1 and G2 partition. The
-CPU-only and unavailable-adapter runs require zero GPU transforms. The
-device-loss test closes its own WebGPU device after one real transform
-in a temporary copy of the extension. It requires the CPU to finish without
-restarting the proof or asking for another PassKey. Set
-`EXPECTED_EXTENSION_ID` to assert the identity of the loaded extension.
-Measure authorization through verification separately from file preparation.
-
-Before a broader rollout, repeat on a low-powered device, check memory use,
-and review the GPU arithmetic and worker bridge independently. Midnight
-proofs wait while the shared offscreen document is busy.
-
-## Local benchmark on December 7, 2026
-
-These sample runs used headless Chromium 151.0.7922.34 on Windows,
-an AMD Ryzen 7 9800X3D, 64 GB RAM, and an NVIDIA GeForce RTX 5090 with
-driver 621.40. Each run used a fresh, empty Preprod wallet with a virtual
-WebAuthn PRF authenticator in a disposable profile. The reference samples
-used an unpacked build with a temporary ID. Times start at authorization and
-include proof generation and verification. The wallet spent about 1.9
-seconds verifying cached public data before authorization.
-
-| Mode | GPU transforms completed | Time | Result |
-| --- | ---: | ---: | --- |
-| Automatic with WebGPU | 7 | 20.964 s | Verified |
-| CPU only | 0 | 59.772 s | Verified |
-| Simulated device loss after one transform | 1 | 65.239 s | Verified on CPU |
-
-The picker rounds one run per mode to 21 seconds and 1 minute. Both used
-14 CPU workers. WebGPU processed 79 G1 and 13 G2 partitions, covering
-9,188,721 of 9,734,224 points. The remaining six partitions ran on CPU.
-Shader compilation overlapped with preparation. Results vary with hardware,
-driver caches, and other workloads. The failure test ran during a build
-and checks recovery only. It required one preflight and one successful
-PassKey assertion. These tests don't measure physical PassKey prompt latency.
-
-For a second check, the release checker verified the production manifest
-key and Chromium confirmed the loaded extension ID in fresh test profiles.
-Automatic verified in 21.510 seconds with all 92 eligible MSM partitions
-and seven transforms on the GPU. CPU only verified in 59.302 seconds.
-With WebGPU disabled, Automatic selected CPU and verified in 62.967
-seconds. These tests did not use a store installation or a real account.
+The full PassKey test creates a disposable Preprod wallet with a virtual
+WebAuthn authenticator. It cancels a prompt, rechecks cached data, runs
+the proof offline, and compares the verified credential with the first
+address. It also checks the saved status and opt-out. Measure authorization
+through verification separately from public file preparation. Check CPU
+and memory use on supported hardware before broader rollout.
 
 ## Publish the guide
 

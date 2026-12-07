@@ -21,8 +21,8 @@ self.onmessage = async ({ data }: MessageEvent<WorkerJob>) => {
     const result = await proveOwnership({
       method: data.method, masterXPrv: root, credentialHex: credential, destinationHex,
       path: { account, role: 0, index: 0 },
-      onProgress: (stage, fraction, backend, batches) => {
-        const progress = ownershipProgress(stage, fraction, backend, batches);
+      onProgress: (stage, fraction, backend) => {
+        const progress = ownershipProgress(stage, fraction, backend);
         if (progress) send({ ...progress, id });
       },
     });

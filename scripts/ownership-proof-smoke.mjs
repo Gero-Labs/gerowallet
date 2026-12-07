@@ -1,13 +1,11 @@
 // Run after npm run build. Default is offline. Pass --full to exercise the real
 // bundled Groth16 prover with ~1.2 GB of public parameters in a fresh profile.
-// Add --cpu to exercise the CPU-only choice instead of automatic WebGPU selection.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const full = process.argv.includes('--full');
-const cpu = process.argv.includes('--cpu');
 const extension = fileURLToPath(new URL('../extension', import.meta.url));
 const browser = await chromium.launchPersistentContext('', {
   headless: true,
@@ -15,6 +13,7 @@ const browser = await chromium.launchPersistentContext('', {
   viewport: { width: 1380, height: 1020 },
   locale: 'en-US',
   args: [
+    '--disable-features=WebGPUService', '--disable-gpu', '--disable-software-rasterizer',
     '--disable-extensions-except=' + extension, '--load-extension=' + extension,
     '--host-resolver-rules=MAP * ~NOTFOUND' + (full ? ', EXCLUDE proof-assets.reclaim-proof.com' : ''),
   ],
@@ -67,12 +66,10 @@ try {
   await page.locator('.proof-explore').click();
   const dialog = page.locator('.proof-body');
   await dialog.locator('.proof-prepare').waitFor();
-  const methods = dialog.locator('input[name=ownership-method]');
-  assert.deepEqual(await methods.evaluateAll(items => items.map(item => item.value)), ['browser', 'browser-cpu']);
-  assert.equal(await methods.first().isChecked(), true);
+  assert.equal(await dialog.locator('input[name=ownership-method]').count(), 0);
+  assert.equal((await dialog.locator('.proof-setup h3').innerText()).trim(), 'CPU only');
   assert.equal(await dialog.getByText(/Gero Prover|pairing code|CUDA/i).count(), 0);
   assert.equal(await dialog.locator('a[download], a[href*="gero-prover"]').count(), 0);
-  if (cpu) await methods.last().check();
   assert.equal(await page.locator('#ownership-auth').count(), 0);
   await page.locator('.proof-prepare').click();
   await page.locator('.proof-prepared, .proof-error').first().waitFor({ timeout: 600_000 });
@@ -91,8 +88,7 @@ try {
     await status.waitFor({ timeout: 31 * 60_000 });
     assert.equal(await page.locator('.proof-body .proof-error').count(), 0);
     const backend = await dialog.getAttribute('data-ownership-backend');
-    if (cpu) assert.equal(backend, 'cpu');
-    else assert.ok(backend === 'webgpu' || backend === 'cpu', 'Missing in-browser proof backend');
+    assert.equal(backend, 'cpu');
     await page.locator('.proof-result summary').click();
     assert.equal(await page.locator('.proof-hash').innerText(), '19e07fbcc7577359d6c51f1e49cf1b0bf4c943b48ba4e4905a8702e4');
     await dialog.getByRole('button', { name: 'Done' }).click();

@@ -61,7 +61,7 @@ const sections = [
   { key: 'why', icon: 'mdi-lightbulb-outline', lines: ['example', 'future', 'today'] },
   { key: 'data', icon: 'mdi-download-outline', lines: ['files', 'storage'] },
   { key: 'privacy', icon: 'mdi-eye-outline', lines: ['authorize', 'device', 'requests'] },
-  { key: 'processing', icon: 'mdi-chip', lines: ['acceleration', 'gpuPrivacy', 'requirements'] },
+  { key: 'processing', icon: 'mdi-chip', lines: ['cpu', 'requirements'] },
   { key: 'limits', icon: 'mdi-key-outline', lines: ['scope'] },
 ];
 

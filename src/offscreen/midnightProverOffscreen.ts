@@ -108,7 +108,7 @@ function stopOwnership(id: number): void {
 }
 
 function startOwnership(request: OwnershipJob): void {
-  const { id, credential, root, method = 'browser', account } = request;
+  const { id, credential, root, method = 'browser-cpu', account } = request;
   let bytes: Uint8Array | undefined;
   try {
     // This offscreen entry must stay standalone. Importing a shared flags
@@ -127,16 +127,11 @@ function startOwnership(request: OwnershipJob): void {
       if (data.type === 'progress') {
         // This document has no shared runtime imports. Project only public fields
         // here. The service worker validates the event before dispatching it.
-        const { stage, fraction, backend, gpuBatches } = data;
+        const { stage, fraction, backend } = data;
         if (!['init', 'preflight', 'prove', 'verified'].includes(stage)
           || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
         const progress: OwnershipJobReply = { type: 'progress', id, stage, fraction };
         if (backend === 'cpu') progress.backend = backend;
-        if (method === 'browser' && backend === 'webgpu' && gpuBatches !== undefined
-          && Number.isSafeInteger(gpuBatches) && gpuBatches > 0) {
-          progress.backend = backend;
-          progress.gpuBatches = gpuBatches;
-        }
         send(progress);
       } else if (data.type === 'ownership-result') {
         stopOwnership(id);
@@ -151,7 +146,7 @@ function startOwnership(request: OwnershipJob): void {
       send({ type: 'ownership-result', id, ok: false, error: 'failed' });
     };
     bytes = new Uint8Array(root);
-    started.postMessage({ type: 'ownership-prove', id, method, root: bytes, account, credential }, [bytes.buffer]);
+    started.postMessage({ type: 'ownership-prove', id, method: 'browser-cpu', root: bytes, account, credential }, [bytes.buffer]);
   } catch {
     if (bytes?.byteLength) bytes.fill(0);
     stopOwnership(id);

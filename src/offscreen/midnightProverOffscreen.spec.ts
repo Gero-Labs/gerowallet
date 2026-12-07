@@ -71,10 +71,10 @@ describe('offscreen prover: Cardano ownership', () => {
       expect(FakeWorker.all).toHaveLength(0);
       expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: false, error: 'unavailable' }]);
     });
-  it.each(['browser', 'browser-cpu'])('passes %s to the isolated worker and drops unsupported progress data', method => {
+  it.each(['browser', 'browser-cpu'])('maps %s to a CPU job and drops unsupported progress data', method => {
     requestListener({ ...job(), method });
     const [worker] = FakeWorker.all;
-    expect(worker.posted[0]).toMatchObject({ type: 'ownership-prove', method });
+    expect(worker.posted[0]).toMatchObject({ type: 'ownership-prove', method: 'browser-cpu' });
     const progress = { type: 'progress', id: 20, stage: 'prove', fraction: 0.7 };
     worker.reply({ ...progress, stage: 'native' });
     worker.reply({ ...progress, fraction: 1.2 });
@@ -82,7 +82,7 @@ describe('offscreen prover: Cardano ownership', () => {
     worker.reply({ ...progress, backend: 'webgpu', gpuBatches: -2 });
     worker.reply({ ...progress, backend: 'cpu', gpuBatches: 3, detail: 'private' });
     expect(sent).toEqual([
-      method === 'browser' ? { ...progress, backend: 'webgpu', gpuBatches: 3 } : progress,
+      progress,
       progress, { ...progress, backend: 'cpu' },
     ]);
   });
@@ -97,7 +97,7 @@ describe('offscreen prover: Cardano ownership', () => {
     const [worker] = FakeWorker.all;
     expect(worker.url.href).toContain('ownershipWorker');
     expect(request.root).toEqual(Array(96).fill(0));
-    expect(worker.posted[0]).toMatchObject({ method: 'browser', root: new Uint8Array(96).fill(3) });
+    expect(worker.posted[0]).toMatchObject({ method: 'browser-cpu', root: new Uint8Array(96).fill(3) });
     worker.reply({ type: 'ownership-result', id: 20, ok: true, credential: request.credential, extra: 'never forward' });
     expect(worker.terminated).toBe(true);
     expect(sent).toEqual([{ type: 'ownership-result', id: 20, ok: true, credential: request.credential }]);

@@ -1,6 +1,7 @@
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 const RUNTIME_SHA256 = {
+  'guard.js': 'b7a54ee63a94830e0747b7fc962dd1578fec276157c4618d9f3d8ba0ad1b2994',
   'prover-worker.js': 'c0dc56625cd93191afa3aa18f5205be061d88da1a5100b0f11364e37ff133027',
   'msm-worker.js': '743e73bfd3a2fa48301c5cd63a7e9e1c3258143041aad00a4d70e1787b78cee0',
   'wasm_exec.js': '0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14',

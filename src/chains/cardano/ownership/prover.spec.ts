@@ -31,7 +31,6 @@ function input(): OwnershipProofInput {
 
 type Packet = { type: string; id: string; requestJson?: string; request?: object; masterXPrv?: Uint8Array };
 let messages: Packet[];
-let progressUpdate: { backend: string; gpuBatches: number } | undefined;
 let onRequest: (message: Packet) => object | null;
 const terminate = vi.fn();
 class ProverWorker {
@@ -43,7 +42,6 @@ class ProverWorker {
     messages.push(copy);
     const response = onRequest(copy);
     if (copy.type === 'prove') {
-      if (progressUpdate) this.onmessage({ data: { id: copy.id, type: 'progress', frac: 0.42, ...progressUpdate } });
       for (const frac of [-1, 0.43, 1, Infinity]) this.onmessage({ data: { id: copy.id, type: 'progress', frac } });
     }
     if (response) this.onmessage({ data: { id: copy.id, ...response } });
@@ -71,7 +69,6 @@ it('binds each check to a fresh challenge outside the Reclaim payout encoding', 
 describe('ownership proof worker bridge', () => {
   beforeEach(() => {
     messages = [];
-    progressUpdate = undefined;
     onRequest = success;
     terminate.mockClear();
     vi.stubGlobal('Worker', ProverWorker);
@@ -84,7 +81,8 @@ describe('ownership proof worker bridge', () => {
     vi.stubGlobal('fetch', async (url: string) => {
       const path = new URL(url).pathname;
       if (!path.startsWith('/ownership/runtime/')) throw new Error();
-      const bytes = readFileSync('src/vendor' + path);
+      const bytes = readFileSync(path === '/ownership/runtime/guard.js'
+        ? 'src/chains/cardano/ownership/guard.js' : 'src/vendor' + path);
       return { ok: true, arrayBuffer: () => Uint8Array.from(bytes).buffer };
     });
   });
@@ -131,67 +129,59 @@ describe('ownership proof worker bridge', () => {
       destination_address_hex: destinationHex, path: job.path, include_debug_path: false,
     });
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
-    expect(job.onProgress).toHaveBeenCalledWith('prove', 0.43);
-    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu', undefined);
+    expect(job.onProgress).toHaveBeenCalledWith('prove', 0.43, 'cpu');
+    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu');
     expect(job.onProgress).toHaveBeenCalledTimes(5);
     expect(terminate).toHaveBeenCalledOnce();
   });
 
-  it.each(['browser', 'browser-cpu'] as const)('only enables GPU work in automatic mode (%s)', async method => {
-    vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
-    progressUpdate = { backend: 'webgpu', gpuBatches: 7 };
-    onRequest = msg => msg.type === 'init' ? { type: 'ready', shared: true, accelerated: true } : success(msg);
+  it.each([undefined, 'browser', 'browser-cpu'] as const)('keeps parallel CPU workers for method %s', async method => {
+    const requestAdapter = vi.fn(() => { throw new Error('Unexpected adapter request'); });
+    vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8, gpu: { requestAdapter } });
+    onRequest = msg => msg.type === 'init' ? { type: 'ready', shared: true } : success(msg);
     const job = input();
     await proveOwnership({ ...job, method });
-    expect(messages[0]).toMatchObject({ parallel: true, webgpu: method === 'browser' });
+    expect(messages[0]).toMatchObject({ parallel: true });
+    expect(messages[0]).not.toHaveProperty('webgpu');
     expect(JSON.parse(messages[1].requestJson!).tuning).toMatchObject({
-      worker_count: 14, shard_count: 14, opt_w1: true, opt_w7: false, opt_w8: true,
+      worker_count: 14, shard_count: 14, force_cpu: false, opt_w1: true, opt_w7: false, opt_w8: true,
     });
-    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1,
-      method === 'browser' ? 'webgpu' : 'cpu', method === 'browser' ? 7 : undefined);
+    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu');
+    expect(requestAdapter).not.toHaveBeenCalled();
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
   });
 
-  it('keeps CPU when no real transform completed and rejects retired methods', async () => {
+  it('rejects stale acceleration before key transfer and refuses retired methods', async () => {
     vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
-    onRequest = msg => msg.type === 'init' ? { type: 'ready', shared: true, accelerated: true } : success(msg);
-    progressUpdate = { backend: 'webgpu', gpuBatches: 0 };
+    onRequest = () => ({ type: 'ready', shared: true, accelerated: true });
     const job = input();
-    await proveOwnership(job);
-    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu', undefined);
+    await expect(proveOwnership(job)).rejects.toThrow('Ownership proof failed.');
+    expect(messages.map(m => m.type)).toEqual(['init']);
+    expect(messages[0]).not.toHaveProperty('masterXPrv');
+    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
     const legacy = input();
     await expect(proveOwnership({ ...legacy, method: 'cuda' as never })).rejects.toThrow();
     expect(legacy.masterXPrv.every(b => b === 0)).toBe(true);
-    expect(messages).toHaveLength(3);
+    expect(messages).toHaveLength(1);
   });
 
-  it.each([false, true])('checks a new CPU proof once after bad GPU arithmetic (bad CPU result %s)', async badCPU => {
+  it.each([
+    { result: null }, { result: undefined }, { result: [] }, { result: { verified_locally: false, artifact } },
+  ])('does not retry an invalid parallel CPU result %#', async ({ result }) => {
     vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
-    progressUpdate = { backend: 'webgpu', gpuBatches: 7 };
-    let attempts = 0;
     onRequest = msg => {
-      if (msg.type === 'init' && attempts === 0) return { type: 'ready', shared: true, accelerated: true };
-      if (msg.type === 'prove' && (++attempts === 1 || badCPU)) {
-        return { type: 'prove-result', result: { verified_locally: false, artifact } };
-      }
+      if (msg.type === 'init') return { type: 'ready', shared: true };
+      if (msg.type === 'prove') return { type: 'prove-result', result };
       return success(msg);
     };
     const job = input();
-    const work = proveOwnership(job);
-    if (badCPU) await expect(work).rejects.toThrow('Ownership proof failed.');
-    else {
-      expect((await work).credentialHex).toBe(credentialHex);
-      expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu', undefined);
-    }
-    expect(messages.map(m => m.type)).toEqual(['init', 'preflight', 'prove', 'init', 'preflight', 'prove']);
-    expect(messages[3]).toMatchObject({ parallel: false, webgpu: false });
-    expect(messages[5].request).toMatchObject({ target_credential_hex: credentialHex, destination_address_hex: destinationHex });
-    expect(messages[5].masterXPrv).toEqual(messages[2].masterXPrv);
+    await expect(proveOwnership(job)).rejects.toThrow('Ownership proof failed.');
+    expect(messages.map(m => m.type)).toEqual(['init', 'preflight', 'prove']);
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
-    expect(terminate).toHaveBeenCalledTimes(2);
+    expect(terminate).toHaveBeenCalledOnce();
   });
 
-  it.each(['init', 'prove'])('recovers from a pool failure during %s before the first GPU dispatch', async stage => {
+  it.each(['init', 'prove'])('retries a failed CPU pool once in serial mode during %s', async stage => {
     vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
     let failed = false;
     onRequest = msg => {
@@ -199,23 +189,29 @@ describe('ownership proof worker bridge', () => {
         failed = true;
         return { type: 'error' };
       }
-      if (!failed && msg.type === 'init') return { type: 'ready', shared: true, accelerated: true };
+      if (!failed && msg.type === 'init') return { type: 'ready', shared: true };
       return success(msg);
     };
     const job = input();
     expect((await proveOwnership(job)).credentialHex).toBe(credentialHex);
     expect(messages.filter(m => m.type === 'init')).toMatchObject([
-      { parallel: true, webgpu: true }, { parallel: false, webgpu: false },
+      { parallel: true }, { parallel: false },
     ]);
+    expect(messages.every(packet => !('webgpu' in packet))).toBe(true);
+    if (stage === 'prove') {
+      expect(messages[5].request).toMatchObject({ target_credential_hex: credentialHex, destination_address_hex: destinationHex });
+      expect(messages[5].masterXPrv).toEqual(messages[2].masterXPrv);
+    }
     expect(JSON.parse(messages.at(-2)!.requestJson!).tuning).toMatchObject({ force_cpu: true, opt_w1: false, opt_w8: false });
-    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu', undefined);
+    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu');
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
   });
 
   it('does not start the eight-worker pool on a memory-constrained browser', async () => {
     vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 4 });
     await proveOwnership(input());
-    expect(messages[0]).toMatchObject({ parallel: false, webgpu: false });
+    expect(messages[0]).toMatchObject({ parallel: false });
+    expect(messages[0]).not.toHaveProperty('webgpu');
     expect(JSON.parse(messages[1].requestJson!).tuning.force_cpu).toBe(true);
   });
 
@@ -268,8 +264,10 @@ describe('ownership proof worker bridge', () => {
   });
 
   it('aborts pending work and destroys its worker', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
     const controller = new AbortController();
     onRequest = msg => {
+      if (msg.type === 'init') return { type: 'ready', shared: true };
       if (msg.type !== 'prove') return success(msg);
       queueMicrotask(() => controller.abort());
       return null;
@@ -308,79 +306,54 @@ describe('classic worker transport guard', () => {
     return { get, match, load, scope, upstream };
   }
 
-  it('completes only real GPU transforms, then routes failed and queued inputs back to CPU intact', async () => {
-    const cpu = vi.fn();
+  it.each([false, true])('forwards private jobs unchanged to CPU workers even with a stale init (isolated=%s)', async isolated => {
+    const forbidden = vi.fn(() => { throw new Error('Unexpected device or bridge access'); });
+    const load = vi.fn();
     const send = vi.fn();
-    const replies = vi.fn();
-    const transform = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('device lost'));
-    const close = vi.fn();
+    const upstream = vi.fn();
+    const cpu = vi.fn();
+    const navigator = { gpu: { requestAdapter: forbidden, requestDevice: forbidden, queue: { writeBuffer: forbidden } } };
     const scope = {
       location: new URL('chrome-extension://test/ownership/runtime/guard.js'),
-      crossOriginIsolated: true, openOwnershipGPU: async () => ({ transform, close }),
+      crossOriginIsolated: isolated, navigator, openOwnershipGPU: forbidden,
       Worker: class {
         constructor(readonly url: string) {}
-        postMessage(data: object) { cpu(data); }
-        dispatchEvent(event: MessageEvent) { replies(event.data); }
+        onmessage?: () => void;
+        terminate() {}
+        postMessage(message: unknown) {
+          if (this.url.endsWith('?probe=1')) {
+            Atomics.store(message as Int32Array, 0, 1);
+            this.onmessage?.();
+          } else cpu(message);
+        }
       },
-      console: {}, postMessage: send, fetch: vi.fn(), importScripts: vi.fn(), onmessage: vi.fn(),
+      console: {}, postMessage: send, fetch: vi.fn(), importScripts: load, onmessage: upstream,
     };
-    runInNewContext(script, { self: scope, URL, Uint8Array, MessageEvent, setTimeout, clearTimeout, performance });
-    await scope.onmessage({ data: { type: 'init', parallel: true, webgpu: true } });
+    runInNewContext(script, { self: scope, navigator, URL, Uint8Array, SharedArrayBuffer, setTimeout, clearTimeout });
+    await scope.onmessage({ data: { id: 'init', type: 'init', parallel: true, webgpu: true, accelerated: true } });
+    expect(upstream.mock.calls[0][0].data).not.toHaveProperty('webgpu');
+    expect(upstream.mock.calls[0][0].data).not.toHaveProperty('accelerated');
+    scope.postMessage({ id: 'init', type: 'ready' });
+    expect(send).toHaveBeenCalledWith({ id: 'init', type: 'ready', shared: true });
     const worker = new scope.Worker('msm-worker.js');
-    const requests = [1, 2, 3].map(id => ({ type: 'fft-transform', id, vec: new Uint8Array([id]) }));
-    for (const request of requests) worker.postMessage(request);
-    await vi.waitFor(() => expect(cpu).toHaveBeenCalledTimes(2));
-    expect(cpu.mock.calls).toEqual([[requests[1]], [requests[2]]]);
-    expect(replies).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 1, partial: new Uint8Array(0) }));
-    expect(transform).toHaveBeenCalledTimes(2);
-    expect(close).toHaveBeenCalledOnce();
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ backend: 'webgpu', gpuBatches: 1 }));
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'cpu' }));
-  });
-
-  it('keeps leading secret shards on CPU and declines queued MSM after a device failure', async () => {
-    const requests: Array<{ msmPort?: MessagePort }> = [];
-    const close = vi.fn();
-    const msm = vi.fn().mockResolvedValueOnce(new Uint8Array(96)).mockRejectedValueOnce(new Error('lost'));
-    const scope = {
-      location: new URL('chrome-extension://test/ownership/runtime/guard.js'),
-      crossOriginIsolated: true, openOwnershipGPU: async () => ({ msm, close }),
-      Worker: class {
-        constructor(readonly url: string) {}
-        postMessage(message: { msmPort?: MessagePort }) { requests.push(message); }
-      },
-      console: {}, postMessage: vi.fn(), fetch: vi.fn(), importScripts: vi.fn(), onmessage: vi.fn(),
-    };
-    runInNewContext(script, { self: scope, URL, Uint8Array, MessageChannel, setTimeout, clearTimeout, performance });
-    await scope.onmessage({ data: { type: 'init', parallel: true, webgpu: true } });
-    const WorkerClass = scope.Worker as unknown as typeof Worker;
-    const worker = new WorkerClass('msm-worker.js');
-    const base = { type: 'msm-section-range', lo: 0, pinnedDecode: true, section: 'A' };
-    for (const section of ['A', 'B', 'G2B', 'K', 'Basis', 'BasisExpSigma']) worker.postMessage({ ...base, section });
-    worker.postMessage({ ...base, lo: 2048, pinnedDecode: false });
-    worker.postMessage({ ...base, lo: 2048, section: 'unknown' });
-    expect(requests.every(req => !req.msmPort)).toBe(true);
-    const ask = async (section: string, lo: number) => {
-      worker.postMessage({ ...base, section, lo });
-      const port = requests.at(-1)!.msmPort!;
-      expect(port).toBeDefined();
-      try {
-        const reply = new Promise(resolve => { port.onmessage = event => resolve(event.data); });
-        port.postMessage({ g2: section === 'G2B' });
-        return await reply;
-      } finally { port.close(); }
-    };
-    await expect(ask('Z', 0)).resolves.toEqual({ partial: new Uint8Array(96) });
-    const replies = await Promise.all([ask('G2B', 2048), ask('K', 4096)]);
-    expect(replies).toEqual([{}, {}]);
-    expect(msm).toHaveBeenCalledTimes(2);
-    expect(close).toHaveBeenCalledOnce();
-    worker.postMessage({ ...base, lo: 2048 });
-    expect(requests.at(-1)!.msmPort).toBeUndefined();
+    expect(worker.url).toBe('chrome-extension://test/ownership/runtime/guard.js?msm=1');
+    const jobs: object[] = [];
+    for (const section of ['A', 'B', 'G2B', 'K', 'Basis', 'BasisExpSigma', 'Z']) {
+      for (const lo of [0, 2048]) jobs.push({ type: 'msm-section-range', section, lo, pinnedDecode: true });
+    }
+    for (const [inverse, coset] of [[true, false], [false, true], [true, true]]) {
+      jobs.push({ type: 'fft-transform', inverse, coset, vec: new SharedArrayBuffer(32) });
+    }
+    for (const job of jobs) worker.postMessage(job);
+    expect(cpu.mock.calls).toEqual(jobs.map(job => [job]));
+    expect(cpu.mock.calls.every(([job], i) => job === jobs[i] && !('msmPort' in job))).toBe(true);
+    expect(load.mock.calls).toEqual([['chrome-extension://test/ownership/runtime/prover-worker.js']]);
+    expect(forbidden).not.toHaveBeenCalled();
   });
 
   it.each(['', '?msm=1'])('reads public files offline and only fetches local code for worker %s', async query => {
     const { scope, get, match, load } = install(query);
+    expect(load).toHaveBeenCalledOnce();
     expect(load).toHaveBeenCalledWith('chrome-extension://test/ownership/runtime/' + (query ? 'msm-worker.js' : 'prover-worker.js'));
     const url = cdn + 'ownership.pk.part0063';
     match.mockResolvedValueOnce(new Response(new Uint8Array(8998123)));

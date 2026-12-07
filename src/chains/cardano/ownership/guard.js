@@ -128,124 +128,12 @@
     };
   };
 
-  let gpu;
-  let batches = 0;
-  let fraction = 0;
-  let queue = Promise.resolve();
-  function progress() {
-    const backend = !gpu ? 'cpu' : batches ? 'webgpu' : undefined;
-    send({ id: 'prove', type: 'progress', frac: fraction, backend, gpuBatches: batches });
-  }
-  function stopGPU() {
-    gpu?.close();
-    gpu = undefined;
-  }
-  async function prepareGPU() {
-    let expired = false;
-    let timer;
-    try {
-      for (const file of ['msmCurve.js', 'msmFinish.js', 'msm.js', 'webgpu.js']) load(resolve(file));
-      const open = self.openOwnershipGPU().then(device => {
-        if (expired) device.close();
-        else gpu = device;
-      });
-      await Promise.race([open, new Promise(resolve => { timer = setTimeout(resolve, 15000); })]);
-    } catch {
-      stopGPU();
-    } finally {
-      expired = true;
-      clearTimeout(timer);
-    }
-  }
-
+  // Only pinned CPU workers may consume proof inputs, including FFT vectors
+  // and every MSM section. Forward jobs directly, without inspecting the data.
   self.Worker = class extends NativeWorker {
     constructor(url) {
       if (isShard || resolve(url) !== resolve('msm-worker.js')) throw new Error('Unrecognized proof worker.');
       super(resolve('guard.js?msm=1'));
-    }
-    terminate() {
-      this.stopped = true;
-      super.terminate();
-    }
-    postMessage(message, ...args) {
-      // The leading secret wires are the master bytes in the pinned
-      // circuit. Keep the first shard of witness sections in WASM, including
-      // filtered A/B/K and the commitment sections. Z is the derived quotient
-      // polynomial, not a witness-wire section. Later wire values are
-      // sensitive too. This is local acceleration, not untrusted delegation.
-      if (gpu?.msm && message?.type === 'msm-section-range' && message.pinnedDecode === true &&
-          Number.isSafeInteger(message.lo) && (message.lo >= 1024 || message.section === 'Z') &&
-          ['A', 'B', 'G2B', 'K', 'Basis', 'BasisExpSigma', 'Z'].includes(message.section)) {
-        const { port1, port2 } = new MessageChannel();
-        const finish = partial => {
-          try {
-            if (partial) port1.postMessage({ partial }, [partial.buffer]);
-            else port1.postMessage({});
-          } finally {
-            port1.close();
-          }
-        };
-        port1.onmessageerror = () => finish();
-        port1.onmessage = ({ data }) => {
-          port1.onmessage = null;
-          // Include queue time in the watchdog. The signed runtime can
-          // retire pending FFTs after 120s and a shard retries at 180s.
-          const expires = performance.now() + 60_000;
-          const run = async () => {
-            if (this.stopped || !gpu) return finish();
-            let timer;
-            try {
-              const left = expires - performance.now();
-              if (left <= 0) throw new Error();
-              const partial = await Promise.race([gpu.msm(data), new Promise((_, reject) => {
-                timer = setTimeout(reject, left);
-              })]);
-              finish(partial);
-            } catch {
-              stopGPU();
-              progress();
-              finish();
-            } finally { clearTimeout(timer); }
-          };
-          queue = queue.then(run).catch(() => finish());
-        };
-        return super.postMessage({ ...message, msmPort: port2 }, [port2]);
-      }
-      if (!gpu || message?.type !== 'fft-transform') return super.postMessage(message, ...args);
-      // Only computeH sends fft-transform messages.
-      const expires = performance.now() + 60_000;
-      const run = async () => {
-        if (this.stopped) return;
-        if (!gpu) return super.postMessage(message, ...args);
-        const start = performance.now();
-        let timer;
-        try {
-          const left = expires - performance.now();
-          if (left <= 0) throw new Error();
-          await Promise.race([gpu.transform(message), new Promise((_, reject) => {
-            timer = setTimeout(reject, Math.min(left, 20000));
-          })]);
-        } catch {
-          stopGPU();
-          progress();
-          if (!this.stopped) super.postMessage(message, ...args);
-          return;
-        } finally {
-          clearTimeout(timer);
-        }
-        if (this.stopped) return;
-        batches++;
-        progress();
-        const ms = performance.now() - start;
-        this.dispatchEvent(new MessageEvent('message', { data: {
-          id: message.id, partial: new Uint8Array(0), compute_ms: ms, timings: { compute_ms: ms },
-        } }));
-      };
-      queue = queue.then(run).catch(() => {
-        if (!this.stopped) this.dispatchEvent(new MessageEvent('message', {
-          data: { id: message.id, error: 'Transform unavailable.' },
-        }));
-      });
     }
   };
   // Suppress Go's stdout/stderr adapter and uncaught exception diagnostics in
@@ -253,19 +141,17 @@
   for (const name of ['log', 'warn', 'error', 'debug', 'info']) self.console[name] = () => {};
   if (isShard) {
     load(resolve('msm-worker.js'));
-    load(resolve('msmBridge.js'));
     return;
   }
 
   self.postMessage = message => {
-    if (message.type === 'ready') return send({ id: message.id, type: 'ready', shared, accelerated: !!gpu });
-    if (message.type === 'prove-result' || message.type === 'error') stopGPU();
+    if (message.type === 'ready') return send({ id: message.id, type: 'ready', shared });
     if (message.type === 'error') return send({ id: message.id, type: 'error' });
     if (message.type === 'progress') {
       // Upstream reports a separate 100% event when path discovery finishes.
       if (message.stage === 'find-path' && message.frac === 1) return;
-      if (Number.isFinite(message.frac) && message.frac >= 0 && message.frac < 1) fraction = message.frac;
-      return progress();
+      if (!Number.isFinite(message.frac) || message.frac < 0 || message.frac >= 1) return;
+      return send({ id: message.id, type: 'progress', frac: message.frac, backend: 'cpu' });
     }
     send(message);
   };
@@ -275,7 +161,9 @@
     const msg = event.data;
     if (msg.type === 'init') {
       shared = msg.parallel === true && await sharedWorkers();
-      if (shared && msg.webgpu === true) await prepareGPU();
+      // Rebuild the pinned init message so stale options cannot select a different backend.
+      const { id, type, wasmUrl, wasmExecUrl, msmWorkerWasmUrl, gogc, gomemlimit } = msg;
+      return upstream({ data: { id, type, wasmUrl, wasmExecUrl, msmWorkerWasmUrl, gogc, gomemlimit } });
     }
     if (msg.type !== 'prove') return upstream(event);
     // Go's JSON API requires an immutable hex string. Keep it strictly inside
