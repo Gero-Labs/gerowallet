@@ -92,10 +92,10 @@
   </v-dialog>
 </template>
 <script setup lang="ts">
-import { computed, provide, ref, watch } from 'vue';
+import { computed, provide, ref, watch, type PropType } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import { cssUrl } from '@/shared/utils/cssUrl';
-import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_HOST, DIALOG_DRAWER_WIDTHS } from './dialogDrawer';
+import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_HOST, DIALOG_DRAWER_WIDTHS, type DialogDrawerSize } from './dialogDrawer';
 import filters from '@/shared/utils/filters';
 import CopyButton from '@/shared/components/CopyButton.vue';
 
@@ -173,7 +173,7 @@ const props = defineProps({
   /** How wide a DialogDrawer beside this dialog is. 'lg' is for a drawer that shows a
    *  picture: it is used where the window has room for it, and 'md' where it has not. */
   drawerSize: {
-    type: String,
+    type: String as PropType<DialogDrawerSize>,
     default: 'md',
     validator: (v: string) => ['md', 'lg'].includes(v),
   },
