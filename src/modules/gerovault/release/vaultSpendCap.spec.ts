@@ -14,8 +14,7 @@ import { spendContextOf, vaultBaseAddress, type VaultSpendContext } from '@/modu
 import { planSweep } from '@/modules/gerovault/closeout/sweep';
 import { splitPayout } from '@/modules/gerovault/payouts/payoutSplit';
 import { createApp } from 'vue';
-import { GEROVAULT_CAP_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
-import type { FundingVerifier } from '@/modules/gerovault/detail/verification';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
 import { outputsLeavingVault, useVaultSpendCap, vaultSpendCapBlock } from './vaultSpendCap';
 
 const SLOT = 70_000_000;
@@ -27,10 +26,6 @@ const payeeAddress = (byte: number) => Cardano.EnterpriseAddress.fromCredentials
   hash: byte.toString(16).padStart(2, '0').repeat(28) as unknown as Cardano.Credential['hash'],
 }).toAddress().toBech32();
 
-/** This device verified every vault it is asked about (the funding gate is open). */
-const VERIFIED: FundingVerifier = async () => true;
-/** A stored manifest: the funding gate asks the verifier only for a vault that has one. */
-const MANIFEST = { cbor: 'a0' } as unknown as VaultRecord['manifest'];
 /** ADA at $0.50. The destination vault holds `heldAda`. */
 const inputs = (heldAda: bigint | null, adaUsd: number | null = 0.5): GerovaultCapInputs & { held: ReturnType<typeof vi.fn> } => ({
   held: vi.fn(async () => {
@@ -56,7 +51,8 @@ interface Network {
 async function vaultsOn(network: 'mainnet' | 'preprod'): Promise<Network> {
   const [a, b, c, d] = [await testOwner(1), await testOwner(2), await testOwner(3), await testOwner(4)];
   const from = await testVaultRecord([a, b, c], 2, 0, { network, name: 'Ops treasury' });
-  const to = { ...await testVaultRecord([a, b, d], 2, 0, { network, name: 'Ops treasury 2027' }), manifest: MANIFEST };
+  // Built from pasted keys, as a renewal or a change of owners' successor is: no manifest, never verified here.
+  const to = await testVaultRecord([a, b, d], 2, 0, { network, name: 'Ops treasury 2027' });
   const context = await spendContextOf(from);
   const review = (bundle: Awaited<ReturnType<typeof createUnsignedBundle>>) =>
     reviewBundle(bundle, context, { currentSlot: SLOT, knownVaults: knownVaultsOf([from, to], from.vaultId) });
@@ -97,11 +93,11 @@ beforeAll(async () => {
   preprod = await vaultsOn('preprod');
 });
 
-const check = (n: Network, reviews: SpendReview[], capInputs: GerovaultCapInputs, verify: FundingVerifier = VERIFIED, records = n.records) =>
-  vaultSpendCapBlock(n.from.vaultId, n.from.network, reviews, records, capInputs, verify);
+const check = (n: Network, reviews: SpendReview[], capInputs: GerovaultCapInputs, records = n.records) =>
+  vaultSpendCapBlock(n.from.vaultId, n.from.network, reviews, records, capInputs);
 
 describe('a vault Send into another vault of this wallet', () => {
-  it('is never capped: any amount into another verified vault, with no holding or price read', async () => {
+  it('is never capped: any amount into another vault, with no holding or price read', async () => {
     const capInputs = inputs(1_480n, null);
     expect(await check(mainnet, await mainnet.send(addressOf(mainnet.to), 50_000n), capInputs)).toBeNull();
     expect(capInputs.held).not.toHaveBeenCalled();
@@ -122,13 +118,13 @@ describe('a vault Send into another vault of this wallet', () => {
   it('refuses a payment to a script address when the wallet\'s vaults cannot be read', async () => {
     const reviews = await mainnet.send(addressOf(mainnet.to), 10n);
     const unreadable = async () => { throw new Error('db closed'); };
-    expect(await vaultSpendCapBlock(mainnet.from.vaultId, 'mainnet', reviews, unreadable, inputs(0n), VERIFIED)).toEqual({ blocked: true, reason: 'STORE_UNAVAILABLE' });
+    expect(await vaultSpendCapBlock(mainnet.from.vaultId, 'mainnet', reviews, unreadable, inputs(0n))).toEqual({ blocked: true, reason: 'STORE_UNAVAILABLE' });
   });
 
   it('is uncapped on preprod: no holding is read for a cap', async () => {
     const capInputs = inputs(1_000_000n);
     const reviews = await preprod.send(addressOf(preprod.to), 1_000n);
-    expect(await vaultSpendCapBlock(preprod.from.vaultId, 'preprod', reviews, preprod.records, capInputs, VERIFIED)).toBeNull();
+    expect(await vaultSpendCapBlock(preprod.from.vaultId, 'preprod', reviews, preprod.records, capInputs)).toBeNull();
     expect(capInputs.held).not.toHaveBeenCalled();
   });
 });
@@ -141,14 +137,12 @@ describe('a vault paying into another vault that has not spent yet (GV-21, a sug
   });
 });
 
-describe('a vault paying another vault meets the destination checks of the wallet\'s Send', () => {
-  it('is refused into a candidate, a vault with no manifest, or one this device has not verified, on every network', async () => {
+describe('a vault paying another vault: what is refused, and what is not', () => {
+  it('is refused into a vault not accepted here, on every network', async () => {
     for (const n of [preprod, mainnet]) {
       const reviews = await n.send(addressOf(n.to), 10n);
-      const only = (to: VaultRecord) => async () => [n.from, to];
-      expect(await check(n, reviews, inputs(0n), VERIFIED, only({ ...n.to, status: 'candidate' } as VaultRecord))).toMatchObject({ blocked: true, reason: 'CANDIDATE', vaultId: n.to.vaultId });
-      expect(await check(n, reviews, inputs(0n), VERIFIED, only({ ...n.to, manifest: null } as VaultRecord))).toMatchObject({ blocked: true, reason: 'NO_MANIFEST', vaultId: n.to.vaultId });
-      expect(await check(n, reviews, inputs(0n), async () => false)).toMatchObject({ blocked: true, reason: 'NOT_VERIFIED', vaultId: n.to.vaultId });
+      const candidate = async () => [n.from, { ...n.to, status: 'candidate' } as VaultRecord];
+      expect(await check(n, reviews, inputs(0n), candidate)).toMatchObject({ blocked: true, reason: 'CANDIDATE', vaultId: n.to.vaultId });
     }
   });
 
@@ -160,26 +154,27 @@ describe('a vault paying another vault meets the destination checks of the walle
     const reviews = await preprod.send(enterprise, 10n);
     expect(await check(preprod, reviews, inputs(0n))).toMatchObject({ blocked: true, reason: 'OTHER_ADDRESS', vaultId: preprod.to.vaultId });
   });
+
+  it('lets a backup-path renewal or a change of owners\' successor in: verification is never asked here', async () => {
+    // The destination has no manifest and this device never verified it (pasted keys).
+    expect(mainnet.to.manifest).toBeFalsy();
+    expect(await check(mainnet, await mainnet.sweep(addressOf(mainnet.to), 2_500n), inputs(0n))).toBeNull();
+  });
 });
 
 describe('a migration into the new vault of a change of owners, held by another wallet on this device (GV-110)', () => {
-  it('is checked as one of this wallet\'s vaults would be, verified for the wallet that holds it', async () => {
+  it('is checked as one of this wallet\'s vaults would be', async () => {
     const app = createApp({});
     // This wallet holds only the vault that moves; the new vault is the other wallet's.
     app.provide(GEROVAULT_STORE, { list: async () => [mainnet.from] } as unknown as VaultStore);
     app.provide(GEROVAULT_WALLET, () => ({ walletId: 1, network: 'mainnet' }));
     app.provide(GEROVAULT_CAP_INPUTS, inputs(0n));
-    // The new vault's funding gate is answered for the wallet that holds it (7), not this one.
-    const verifier = vi.fn<FundingVerifier>(async (_record, walletId) => walletId === 7);
-    app.provide(GEROVAULT_FUNDING_VERIFIER, verifier);
     const cap = app.runWithContext(() => useVaultSpendCap());
     const reviews = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
-    expect(await cap.check(mainnet.from, reviews, [mainnet.to], 7)).toBeNull();
-    expect(verifier).toHaveBeenCalledWith(mainnet.to, 7);
-    // Without the holding wallet named, the new vault is not verified for this wallet: refused.
-    expect(await cap.check(mainnet.from, reviews, [mainnet.to])).toMatchObject({ reason: 'NOT_VERIFIED', vaultId: mainnet.to.vaultId });
+    expect(await cap.check(mainnet.from, reviews, [mainnet.to])).toBeNull();
+    expect(await cap.check(mainnet.from, reviews, [{ ...mainnet.to, status: 'candidate' } as VaultRecord])).toMatchObject({ reason: 'CANDIDATE', vaultId: mainnet.to.vaultId });
     // A vault of another network is never added.
-    expect(await cap.check(mainnet.from, reviews, [preprod.to], 7)).toBeNull();
+    expect(await cap.check(mainnet.from, reviews, [preprod.to])).toBeNull();
   });
 });
 

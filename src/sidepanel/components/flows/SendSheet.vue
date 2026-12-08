@@ -1522,6 +1522,8 @@ function onClose(val: boolean) {
 
 function resetAll() {
   approval.invalidate();
+  // A new payment: a vault warning confirmed for the last one asks again.
+  deposits.reset();
   step.value = 1;
   address.value = '';
   paymentAddress.value = '';

@@ -106,13 +106,13 @@ export function useVaultRoleKeysSource(): VaultRoleKeysSource {
  * keeps the wallet's account public key and device keys for that, `inviteService.fundingVerifiedFor`).
  * False on any doubt, an unanswered request included.
  */
-export const walletFundingVerifier: FundingVerifier = async (record, walletId) => {
-  const id = walletId ?? loggedGerovaultWallet()?.walletId;
-  if (id === undefined) return false;
+export const walletFundingVerifier: FundingVerifier = async record => {
+  const wallet = loggedGerovaultWallet();
+  if (!wallet) return false;
   try {
     // Loaded when first asked: the vault list needs none of the invitation client.
     const { inviteClient } = await import('@/modules/gerovault/invites/inviteClient');
-    return (await askAgain(() => inviteClient.fundingVerified(id, record.vaultId))) === true;
+    return (await askAgain(() => inviteClient.fundingVerified(wallet.walletId, record.vaultId))) === true;
   } catch {
     return false;
   }

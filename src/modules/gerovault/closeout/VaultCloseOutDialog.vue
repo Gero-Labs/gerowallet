@@ -224,8 +224,6 @@ const props = defineProps<{
    * key"): accepted there, so a destination here too, and held to its release cap like this wallet's.
    */
   successorElsewhere?: VaultRecord;
-  /** The wallet on this device that holds `successorElsewhere`: its funding gate is answered for that wallet. */
-  successorElsewhereWalletId?: number;
 }>();
 const emit = defineEmits<{ close: []; remove: []; changed: [] }>();
 
@@ -492,7 +490,7 @@ async function plan(): Promise<void> {
   }
   // Every batch pays the one destination: the cap is read over all of them together.
   const planned = reviews.value;
-  const capped = await spendCap.check(current.record, planned, props.successorElsewhere && migrate.value ? [props.successorElsewhere] : [], props.successorElsewhereWalletId);
+  const capped = await spendCap.check(current.record, planned, props.successorElsewhere && migrate.value ? [props.successorElsewhere] : []);
   if (stale() || destination.value !== dest || reviews.value !== planned) return;
   if (capped) planError.value = depositBlockMessage(capped, t);
   else capCleared.value = planned;

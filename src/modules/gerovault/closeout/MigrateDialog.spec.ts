@@ -22,7 +22,7 @@ const sign = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/modules/gerovault/spend/signClient', () => ({ requestVaultWitnessFile: sign.request }));
 
 import VaultCloseOutDialog from './VaultCloseOutDialog.vue';
-import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
 
 enableAutoUnmount(afterEach);
 
@@ -36,8 +36,7 @@ let funding: FundingTx;
 
 beforeAll(async () => {
   ({ owners, record } = await drepVault());
-  // The new vault has a manifest this device verified: the funding gate lets the move in.
-  target = { ...await testVaultRecord([owners[0], await testOwner(5)], 2, 0, { name: 'Payroll' }), manifest: { cbor: 'a0' } as unknown as VaultRecord['manifest'] };
+  target = await testVaultRecord([owners[0], await testOwner(5)], 2, 0, { name: 'Payroll' });
   context = await spendContextOf(record);
   funding = fundingTransaction([lovelaceOutput(context.baseAddress, 120_000_000n)]);
 });
@@ -79,10 +78,9 @@ async function mountDialog(extra: Record<string, unknown> = {}, held: () => Vaul
       plugins: [createTestVuetify(), router],
       provide: {
         [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient,
-        // The wallet's vaults, read for the funding gate and the cap of the vault it moves to.
+        // The wallet's vaults, read for the destination check of the vault it moves to.
         [GEROVAULT_STORE as symbol]: { list: async () => [record, target] } as unknown as VaultStore,
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: WALLET_ID, network: 'preprod' }),
-        [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => true,
       },
       config: { globalProperties: mockGlobalProperties({ $t }) },
     },

@@ -14,8 +14,10 @@
  *
  * The funding gate only warns (decided 8 Dec 2026: anyone can deposit): a vault not accepted yet, one
  * with no manifest, one not verified on this device, or the vault's script under another stake part
- * (`DEPOSIT_WARNINGS`) is answered as a block until the user confirms it for that vault (`confirm`),
- * and from then on not at all for the life of the screen. The note says what the risk is.
+ * (`DEPOSIT_WARNINGS`) is answered as a block until the user confirms it (`confirm`). A confirmation
+ * covers that one warning on that one address: another address of the same vault, or another
+ * warning, asks again. A Send screen calls `reset()` whenever a new payment starts, so nothing
+ * confirmed for one payment carries over to the next. The note says what the risk is.
  *
  * Only an address locked by a script can be a vault's, so the store is read only for those. When
  * the store cannot be read, such an address is refused (`STORE_UNAVAILABLE`), never let through:
@@ -113,9 +115,11 @@ export function useDepositGuard(destinations: () => Addresses) {
   // The release gate, read at each check: a flag flipped while the screen is open counts at once.
   const networkOpen = inject(GEROVAULT_NETWORK_GATE, null) ?? vaultNetworkOpenNow;
   const block = shallowRef<DepositBlock | null>(null);
-  /** Vaults whose warning the user confirmed on this screen, by wallet: `walletId:vaultId`. */
+  /** Warnings the user confirmed for this payment: `walletId|address|reason`. */
   const confirmed = new Set<string>();
-  const confirmedKey = (vaultId: string) => `${wallet()?.walletId ?? ''}:${vaultId}`;
+  const confirmedKey = (address: string, reason: string) => `${wallet()?.walletId ?? ''}|${address}|${reason}`;
+  /** The address each warning answered was raised for, so `confirm` names exactly that one. */
+  const warnedAddress = new WeakMap<DepositBlock, string>();
   /** Tokens in the checked send that go to capped vaults: allowed, not counted toward the cap (GV-37). */
   const unpricedAssets = shallowRef(0);
   let generation = 0;
@@ -148,7 +152,11 @@ export function useDepositGuard(destinations: () => Addresses) {
       for (const address of addresses) {
         const result = await guard.depositGuard(address, records, logged.network, verifier, networkOpen);
         if (!result.blocked) continue;
-        if (isDepositWarning(result) && confirmed.has(confirmedKey(result.vaultId))) continue;
+        if (isDepositWarning(result)) {
+          const at = String(address);
+          if (confirmed.has(confirmedKey(at, result.reason))) continue;
+          warnedAddress.set(result, at);
+        }
         return result;
       }
       if (!outputs) return null;
@@ -188,11 +196,25 @@ export function useDepositGuard(destinations: () => Addresses) {
   );
   if (getCurrentScope()) onScopeDispose(() => { generation++; });
 
-  /** The user read the warning for `vaultId` and sends anyway: it is not raised again on this screen. */
+  /**
+   * The user read the warning now shown for `vaultId` and sends anyway: that warning, on that
+   * address, is not raised again for this payment. Anything else is asked again.
+   */
   function confirm(vaultId: string): void {
-    confirmed.add(confirmedKey(vaultId));
-    if (block.value?.vaultId === vaultId) block.value = null;
+    const shown = block.value;
+    if (!shown || shown.vaultId !== vaultId || !isDepositWarning(shown)) return;
+    const at = warnedAddress.get(shown);
+    if (at === undefined) return;
+    confirmed.add(confirmedKey(at, shown.reason));
+    block.value = null;
   }
 
-  return { block, check, mayBlock, unpricedAssets, confirm };
+  /** A new payment starts: every confirmation is dropped, and the last answer with it. */
+  function reset(): void {
+    confirmed.clear();
+    generation++;
+    block.value = null;
+  }
+
+  return { block, check, mayBlock, unpricedAssets, confirm, reset };
 }

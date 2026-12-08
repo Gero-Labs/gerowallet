@@ -143,6 +143,18 @@ describe('Quick Send to a vault whose deposits are off', () => {
     expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBeNull();
   });
 
+  it('asks again in a new payment: a confirmation does not survive closing Send', async () => {
+    const { wrapper } = await withRecipient(f.address);
+    await vi.waitFor(() => expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(true));
+    wrapper.getComponent(VaultDepositNote).vm.$emit('confirm', f.id);
+    await flushPromises();
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBeNull();
+    await wrapper.setProps({ isOpen: false });
+    await wrapper.setProps({ isOpen: true });
+    await flushPromises();
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBe('gerovault.sendGuard.warn.NOT_VERIFIED');
+  });
+
   it('lets the vault be paid once its funding gate is open', async () => {
     const { wrapper } = await withRecipient(f.address, async () => true);
     await vi.waitFor(() => expect(dialog().get('.continue-button').attributes('disabled')).toBeUndefined());

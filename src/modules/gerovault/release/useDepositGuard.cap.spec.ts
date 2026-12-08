@@ -86,6 +86,25 @@ describe('the deposit guard and the funding gate: a warning to confirm, never a 
     expect(await api.check([address], [out(10n * ADA)])).toBeNull();
   });
 
+  it('holds a confirmation to that warning on that address: another address of the vault asks again', async () => {
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, false);
+    expect(await api.check([address])).toMatchObject({ reason: 'NOT_VERIFIED' });
+    api.confirm(record.vaultId);
+    expect(await api.check([address])).toBeNull();
+    // The same payment script without the vault's stake part: funds no vault screen would show.
+    const otherStake = Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, { type: Cardano.CredentialType.ScriptHash, hash: Hash28ByteBase16('a1'.repeat(28)) }).toAddress().toBech32();
+    expect(await api.check([otherStake], [out(10n * ADA)].map(o => ({ ...o, address: otherStake })))).toMatchObject({ reason: 'OTHER_ADDRESS', vaultId: record.vaultId });
+  });
+
+  it('forgets every confirmation when a new payment starts (reset)', async () => {
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, false);
+    await api.check([address]);
+    api.confirm(record.vaultId);
+    expect(await api.check([address])).toBeNull();
+    api.reset();
+    expect(await api.check([address])).toMatchObject({ reason: 'NOT_VERIFIED' });
+  });
+
   it('warns for a candidate and a vault with no manifest too, and never for the release gate', async () => {
     const candidate = await guard(cap, true, drillOf(DRILL_DONE), { ...record, status: 'candidate' } as VaultRecord).check([address]);
     expect(candidate).toMatchObject({ reason: 'CANDIDATE' });

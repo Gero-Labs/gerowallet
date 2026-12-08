@@ -147,7 +147,6 @@
       :mode="windDownMode"
       :prefer-vault-id="preferVaultId"
       :successor-elsewhere="successorElsewhere ?? undefined"
-      :successor-elsewhere-wallet-id="successorWalletId"
       @close="closeOutOpen = false"
       @changed="emit('saved', record)"
       @remove="closeOutOpen = false; removeOpen = true"
@@ -241,8 +240,6 @@ const store = props.store ?? defaultVaultStore;
  * key"): read from that wallet, accepted and on this network, so the migration can move there.
  */
 const successorElsewhere = shallowRef<VaultRecord | null>(null);
-/** The wallet that holds `successorElsewhere`. */
-const successorWalletId = shallowRef<number | undefined>(undefined);
 /** Read from the store, not the page's record: the change's new vault is written there from Create. */
 async function readSuccessorElsewhere(): Promise<void> {
   // A store that cannot be read offers no such vault: only this wallet's own are destinations then.
@@ -255,7 +252,6 @@ async function readSuccessorElsewhere(): Promise<void> {
     }
     const found = await store.get(change.walletId, change.successorVaultId);
     successorElsewhere.value = found && found.status === 'accepted' && found.network === props.record.network ? found : null;
-    successorWalletId.value = successorElsewhere.value ? change.walletId : undefined;
   } catch {
     successorElsewhere.value = null;
   }

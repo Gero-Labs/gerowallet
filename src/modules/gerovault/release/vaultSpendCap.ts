@@ -13,18 +13,19 @@
  * (`VALUE_UNKNOWN`); a store that cannot be read refuses a transaction that pays any script
  * address (`STORE_UNAVAILABLE`), as the wallet's Send does. Uncapped networks skip the cap.
  *
- * Before the cap, on every network, the destination meets the same checks as the wallet's own Send
- * (`firstBlockedDeposit`): a candidate, a vault with no manifest or one this device has not verified
- * takes nothing (the funding gate), and only the vault's own address does (`OTHER_ADDRESS`). The
- * release gate is not read here: moving funds out of a vault never waits for the mainnet flag.
+ * Before the cap, on every network, the destination is refused when it is a vault not accepted here
+ * (`CANDIDATE`) or the vault's script under another stake part (`OTHER_ADDRESS`, funds no vault screen
+ * would show). Whether this device verified the destination is not asked: anyone can deposit into a
+ * vault (decided 8 Dec 2026), and a vault built from pasted keys (a backup-path renewal, a change of
+ * owners' successor) never has the invitation context that check reads. The release gate is not read
+ * either: moving funds out of a vault never waits for the mainnet flag.
  */
 import { inject } from 'vue';
 import { vaultStore } from '@/db/vaultStore';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
-import { GEROVAULT_CAP_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGerovaultWallet, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
-import { firstBlockedDeposit, firstCappedDeposit, paymentScriptHashOf, type DepositOutput } from '@/modules/gerovault/detail/depositGuard';
-import type { FundingVerifier } from '@/modules/gerovault/detail/verification';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGerovaultWallet, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
+import { depositGuard, firstCappedDeposit, paymentScriptHashOf, type DepositOutput } from '@/modules/gerovault/detail/depositGuard';
 import { walletCapInputs, type DepositBlock } from '@/modules/gerovault/detail/useDepositGuard';
 import type { SpendReview } from '@/modules/gerovault/spend/review';
 import { releaseCapUsd } from './releaseCaps';
@@ -40,8 +41,7 @@ export function outputsLeavingVault(reviews: readonly SpendReview[]): DepositOut
 
 /**
  * The destination or cap refusal for a proposal of `spendingVaultId` on `network`, or null when it
- * fits (or nothing is paid to a script). `records` reads this wallet's vaults on that network, any
- * status; `verify` answers each one's funding gate.
+ * fits (or nothing is paid to a script). `records` reads this wallet's vaults on that network, any status.
  */
 export async function vaultSpendCapBlock(
   spendingVaultId: string,
@@ -49,7 +49,6 @@ export async function vaultSpendCapBlock(
   reviews: readonly SpendReview[],
   records: () => Promise<readonly VaultRecord[]>,
   inputs: GerovaultCapInputs,
-  verify: FundingVerifier,
 ): Promise<DepositBlock | null> {
   const sends = outputsLeavingVault(reviews).filter(output => paymentScriptHashOf(output.address) !== undefined);
   if (sends.length === 0) return null;
@@ -59,8 +58,11 @@ export async function vaultSpendCapBlock(
   } catch {
     return { blocked: true, reason: 'STORE_UNAVAILABLE' };
   }
-  const destination = await firstBlockedDeposit(sends.map(send => send.address), others, network, verify);
-  if (destination.blocked) return destination;
+  for (const send of sends) {
+    // Verification is not asked (every vault answers as verified): only what is structurally wrong refuses.
+    const destination = await depositGuard(send.address, others, network, async () => true);
+    if (destination.blocked && (destination.reason === 'CANDIDATE' || destination.reason === 'OTHER_ADDRESS')) return destination;
+  }
   if (releaseCapUsd(network) === null) return null;
   const result = await firstCappedDeposit(sends, others, network, record => inputs.held(record), inputs.adaUsd());
   return result.blocked ? result : null;
@@ -71,16 +73,13 @@ export function useVaultSpendCap() {
   const store: VaultStore = inject(GEROVAULT_STORE, null) ?? vaultStore;
   const wallet = inject(GEROVAULT_WALLET, null) ?? loggedGerovaultWallet;
   const inputs = inject(GEROVAULT_CAP_INPUTS, null) ?? walletCapInputs;
-  // The wallet's own verifier, loaded when first asked (as the wallet's Send does).
-  const verifier: FundingVerifier = inject(GEROVAULT_FUNDING_VERIFIER, null)
-    ?? (async (record, walletId) => (await import('@/modules/gerovault/detail/context')).walletFundingVerifier(record, walletId));
 
   /**
-   * Null when the proposal fits every check. Never throws. `alsoVaults` are vaults of wallet
-   * `alsoWalletId` on this device the proposal may pay into (a change of owners' new vault, GV-110):
-   * checked and capped as this wallet's are, their funding gate answered for that wallet.
+   * Null when the proposal fits every check. Never throws. `alsoVaults` are vaults of other wallets on
+   * this device the proposal may pay into (a change of owners' new vault, GV-110): checked and capped as
+   * this wallet's are.
    */
-  async function check(spending: Pick<VaultRecord, 'vaultId' | 'network'>, reviews: readonly SpendReview[], alsoVaults: readonly VaultRecord[] = [], alsoWalletId?: number): Promise<DepositBlock | null> {
+  async function check(spending: Pick<VaultRecord, 'vaultId' | 'network'>, reviews: readonly SpendReview[], alsoVaults: readonly VaultRecord[] = []): Promise<DepositBlock | null> {
     const logged = wallet();
     return vaultSpendCapBlock(
       spending.vaultId,
@@ -93,7 +92,6 @@ export function useVaultSpendCap() {
         return [...own, ...extra];
       },
       inputs,
-      record => (alsoWalletId !== undefined && alsoVaults.some(v => v.vaultId === record.vaultId) ? verifier(record, alsoWalletId) : verifier(record)),
     );
   }
 

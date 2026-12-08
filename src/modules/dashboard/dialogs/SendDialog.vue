@@ -1596,6 +1596,8 @@ async function sendEntireWallet(recipientId: string) {
 watch(() => props.isOpen, (val) => {
   if (val) {
     resetData();
+    // A new payment: a vault warning confirmed for the last one asks again.
+    deposits.reset();
     const address = props.initialAddress?.trim();
     if (address) recipients.value = [{ ...recipients.value[0], address, resolvedAddress: isPaymentAddress(address) ? address : null }];
   }
