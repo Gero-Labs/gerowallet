@@ -157,6 +157,11 @@ export interface WalletStore {
   connectedDapps?: any[];
   // Bitcoin-specific state
   bitcoinBalance?: IBalance;  // Bitcoin balance (available, total, locked)
+  /**
+   * Gero Sync said older Bitcoin history exists that it did not send (`history_truncated`,
+   * gero-sync docs/bitcoin-wire.md): the History must say it is incomplete.
+   */
+  bitcoinHistoryTruncated?: boolean;
   // Solana-specific state (Gero Sync SOLANA, docs/solana-wire.md). Kept apart from the
   // Cardano-shaped `transactions` / `account` so no Cardano consumer ever reads it.
   solana?: SolanaWalletState;
@@ -311,6 +316,7 @@ export const walletStore = reactive<WalletStore>({
   connectedDapps: [],
   // Bitcoin state
   bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+  bitcoinHistoryTruncated: false,
   // Solana state
   solana: emptySolanaState(),
   solanaTransactions: [],
@@ -558,6 +564,12 @@ export default {
   setTransactions(transactions: WalletStore['transactions']) {
     walletStore.transactions = transactions;
     broadcastFromBackground({ transactions });
+  },
+
+  setBitcoinHistoryTruncated(bitcoinHistoryTruncated: boolean) {
+    if (walletStore.bitcoinHistoryTruncated === bitcoinHistoryTruncated) return;
+    walletStore.bitcoinHistoryTruncated = bitcoinHistoryTruncated;
+    broadcastFromBackground({ bitcoinHistoryTruncated });
   },
 
   /** Solana history, deduped and newest first (see mergeSolanaTransactions). */
@@ -827,6 +839,7 @@ export default {
       rewards: [],
       connectedDapps: [],
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+      bitcoinHistoryTruncated: false,
       solana: emptySolanaState(),
       solanaTransactions: [],
       solanaNfts: {},
@@ -868,6 +881,7 @@ export default {
       contacts: {},
       connectedDapps: [],
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+      bitcoinHistoryTruncated: false,
       solana: emptySolanaState(),
       solanaTransactions: [],
       solanaNfts: {},
