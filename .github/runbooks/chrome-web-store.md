@@ -157,9 +157,9 @@ Each shard keeps its `qualification.json` and an `e2e-run.json` naming the harne
 
 Users update in place: Chrome installs the new version over the old one and keeps the profile. The `upgrade-rehearsal` job proves that on one disposable profile, never uninstalling, with the e2e repository's `tests/release/upgrade-recovery.spec.ts` (`npm run test:release`):
 
-1. **The release users have now**, named by `OLD_RELEASE_VERSION`, `OLD_RELEASE_SHA` and `OLD_RELEASE_NODE` at the top of the workflow (today 2.7.2). Its own UI creates a Midnight wallet (once with a password, once with a PassKey on a virtual authenticator) and two Cardano wallets from a public test vector.
+1. **The release users have now**, named by `OLD_RELEASE_VERSION`, `OLD_RELEASE_SHA` and `OLD_RELEASE_NODE` at the top of the workflow (today 2.8.1). Its own UI creates a Midnight wallet (once with a password, once with a PassKey on a virtual authenticator) and two Cardano wallets from a public test vector.
 2. **This release**, the extracted ZIP the e2e suites tested, with the gpw2 secret migration switched on.
-3. **The forward recovery package**: this commit rebuilt at the next version (`chrome-web-store.mjs recovery-version`, 2.8.0 → 2.8.1), with the migration switched off. It is what would replace this release in place if it had to be pulled, since Chrome never installs a lower version. It must still read every secret the release wrote.
+3. **The forward recovery package**: this commit rebuilt at the next version (`chrome-web-store.mjs recovery-version`, 2.8.2 → 2.8.3), with the migration switched off. It is what would replace this release in place if it had to be pulled, since Chrome never installs a lower version. It must still read every secret the release wrote.
 
 After each update and again after a browser restart, the rehearsal checks the wallet records, the address, the recovery phrase, the signing key of a public probe message and the backup reminder. It is offline: every request is answered locally, so no network, funds or credentials are involved. Every package is under `MANIFEST_KEY`'s extension ID; an update keeps a profile only under the same ID.
 
@@ -172,7 +172,7 @@ The gate (`chrome-web-store.mjs upgrade-gate`) needs:
 
 It runs after a failed rehearsal too, and writes the evidence the run keeps as `upgrade-rehearsal-<channel>-<version>-<run>`: each test's outcome and stages, the gate's problems, and how the old package was made. The Playwright traces are never kept (they show the test vector's phrase). The two packages are kept for 30 days as `upgrade-old-<run>` and `upgrade-recovery-<run>`. The recovery package is a rehearsal package: to actually ship a recovery, release that version through this workflow like any other.
 
-When a newer version reaches users, move the four `OLD_RELEASE_*` values together, and the harness spec's expected old version with them (it names it in `upgrade-recovery.spec.ts`, and receives `RELEASE_OLD_VERSION`).
+When a newer version reaches users, move the four `OLD_RELEASE_*` values together, and the harness spec's expected old version with them (it names it in `upgrade-recovery.spec.ts`, and receives `RELEASE_OLD_VERSION`). The spec lists the old releases it knows in `OLD_RELEASES`, each with what that release leaves behind (2.7.2 marked a new Midnight wallet backed up, 2.8.1 does not): add the new one there before a release run uses it, since the harness is taken from its `development` branch.
 
 ### The independent rebuild
 
