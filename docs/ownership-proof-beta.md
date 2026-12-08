@@ -6,6 +6,10 @@ account's first receiving address. Each account starts with the feature off.
 Wallet creation, recovery phrase backup, and restore never require a proof
 or a download.
 
+The first screen offers **Explain like I'm five**: a drawer beside the dialog
+that walks through the check in eight pictures, one sentence each, stepped
+with Back and Next. It reads nothing from the wallet and loads no proof data.
+
 Select **Check ownership**, then **Continue**. Choose **Download public
 data** on first use or **Verify saved data** on subsequent checks. After
 the files pass verification, select **Generate proof** and complete the

@@ -176,6 +176,37 @@ describe('optional Cardano ownership proof', () => {
     expect(env.evaluate).not.toHaveBeenCalled();
   });
 
+  it('offers the simple explanation on the introduction, steps only when asked and never touches the wallet', async () => {
+    view = render(true);
+    await intro();
+    const button = view.get('.proof-intro .proof-eli5-open');
+    expect(button.text()).toContain('settings.ownership.eli5.open');
+    expect(button.attributes('aria-expanded')).toBe('false');
+    expect(view.find('.eli5').exists()).toBe(false);
+    await button.trigger('click');
+    expect(button.attributes('aria-expanded')).toBe('true');
+    expect(view.get('.dialog-drawer').attributes('aria-label')).toBe('settings.ownership.eli5.title');
+    expect(view.findAll('.eli5__frame')).toHaveLength(8);
+    await view.get('.eli5__next').trigger('click');
+    expect(view.findAll('.eli5__step').filter(item => !item.classes('eli5__hidden')).map(item => item.get('.eli5__title').text()))
+      .toEqual(['settings.ownership.eli5.s2.title']);
+    // The introduction stays as it was beside it, and closing puts everything back.
+    expect(view.find('.proof-intro').exists()).toBe(true);
+    await view.get('.eli5__close').trigger('click');
+    expect(view.find('.eli5').exists()).toBe(false);
+    expect(button.attributes('aria-expanded')).toBe('false');
+    // It belongs to the introduction: continuing with the check closes it.
+    await button.trigger('click');
+    expect(view.find('.eli5').exists()).toBe(true);
+    await view.get('.proof-explore').trigger('click');
+    await flushPromises();
+    expect(view.find('.eli5').exists()).toBe(false);
+    expect(view.find('.proof-eli5-open').exists()).toBe(false);
+    expect(connect).not.toHaveBeenCalled();
+    expect(env.prepare).not.toHaveBeenCalled();
+    expect(env.evaluate).not.toHaveBeenCalled();
+  });
+
   it('explains CPU-only proving without a processor picker, sample times or permission prompts', async () => {
     view = render();
     await open();
