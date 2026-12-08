@@ -32,7 +32,7 @@ beforeAll(() => {
 
 /** The vault has spent once already (the first-spend drill is over): only the cap is left. */
 const DRILL_DONE: DrillState = { kind: 'done', txId: 'cd'.repeat(32) };
-const drillOf = (state: DrillState, heldLovelace = 0n): DrillInputs => ({ state: async () => state, held: async () => ({ lovelace: heldLovelace, assets: 0 }) });
+const drillOf = (state: DrillState): DrillInputs => ({ state: async () => state });
 
 function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record) {
   let api!: ReturnType<typeof useDepositGuard>;
@@ -89,33 +89,16 @@ describe('the deposit guard with the release cap', () => {
   });
 });
 
-describe('the deposit guard with the first-spend drill (GV-21)', () => {
+describe('the deposit guard and a vault that has not spent yet (GV-21, a suggestion only)', () => {
   const cap = { held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => PRICE };
   // This wallet's own entry is an owner, or a backup holder.
   const as = (role: 'owner' | 'backupHolder') => ({ ...record, participants: [{ role, self: true }] } as unknown as VaultRecord);
 
-  it('takes at most 100 ADA in all from an owner\'s own wallet, and says how much more fits', async () => {
-    const api = guard(cap, true, drillOf({ kind: 'in_force' }, 60n * ADA), as('owner'));
-    expect(await api.check([address], [out(40n * ADA)])).toBeNull();
-    const block = await api.check([address], [out(30n * ADA), out(20n * ADA)]);
-    expect(block).toMatchObject({ reason: 'DRILL_OVER', vaultId: record.vaultId, roomLovelace: 40n * ADA });
-    expect(depositBlockMessage(block!, t)).toBe('gerovault.drill.over {"name":"⁨Ops treasury⁩","room":"40"}');
-  });
-
-  it('refuses tokens, another wallet than an owner\'s, and a drill it cannot read', async () => {
-    expect(await guard(cap, true, drillOf({ kind: 'in_force' }), as('owner')).check([address], [out(2n * ADA, 1)])).toMatchObject({ reason: 'DRILL_ASSETS' });
-    expect(await guard(cap, true, drillOf({ kind: 'in_force' }), as('backupHolder')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_NOT_OWNER' });
-    expect(await guard(cap, true, drillOf({ kind: 'unknown' }), as('owner')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_UNKNOWN' });
-    const failing: DrillInputs = { state: async () => { throw new Error('offline'); }, held: async () => ({ lovelace: 0n, assets: 0 }) };
-    expect(await guard(cap, true, failing, as('owner')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_UNKNOWN' });
-  });
-
-  it('holds nothing to it once the vault has spent, and never reads it for addresses alone', async () => {
+  it('takes any amount and tokens, from an owner or a backup holder, and never reads the first spend', async () => {
     let reads = 0;
-    const counting: DrillInputs = { state: async () => { reads++; return DRILL_DONE; }, held: async () => ({ lovelace: 0n, assets: 0 }) };
-    const api = guard(cap, true, counting, as('backupHolder'));
-    expect(await api.check([address], [out(500n * ADA, 2)])).toBeNull();
-    expect(await api.check([address])).toBeNull();
-    expect(reads).toBe(1);
+    const counting: DrillInputs = { state: async () => { reads++; return { kind: 'in_force' }; } };
+    expect(await guard(cap, true, counting, as('owner')).check([address], [out(500n * ADA, 2)])).toBeNull();
+    expect(await guard(cap, true, counting, as('backupHolder')).check([address], [out(500n * ADA)])).toBeNull();
+    expect(reads).toBe(0);
   });
 });

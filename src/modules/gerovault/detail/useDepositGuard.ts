@@ -9,9 +9,7 @@
  *
  * A vault on a network closed to new value (`releaseGate.ts`: mainnet while its flag is off or
  * unknown) takes no deposit from this wallet at all (`RELEASE_CLOSED`), and a deposit that would
- * take a vault past its release cap is refused once the transaction is built (GV-37). So is one
- * that breaks the vault's first-spend drill (`firstSpendDrill.ts`, GV-21): until the vault has
- * spent once on the owners' path, at most 100 ADA in all, no token, from an owner's own wallet.
+ * take a vault past its release cap is refused once the transaction is built (GV-37).
  *
  * Only an address locked by a script can be a vault's, so the store is read only for those. When
  * the store cannot be read, such an address is refused (`STORE_UNAVAILABLE`), never let through:
@@ -28,14 +26,12 @@ import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGe
 import { anyScriptAddress } from './scriptAddress';
 import type { CapGuardResult, DepositGuardResult } from './depositGuard';
 import { usdText } from '@/modules/gerovault/release/releaseCaps';
-import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_NETWORK_GATE, type GerovaultCapInputs } from './contextKeys';
-import type { DrillGuardResult, DrillInputs, DrillState } from '@/modules/gerovault/release/firstSpendDrill';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_NETWORK_GATE, type GerovaultCapInputs } from './contextKeys';
 import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
 
 export type DepositBlock =
   | Extract<DepositGuardResult, { blocked: true }>
   | Extract<CapGuardResult, { blocked: true }>
-  | Extract<DrillGuardResult, { blocked: true }>
   | { readonly blocked: true; readonly reason: 'STORE_UNAVAILABLE'; readonly vaultId?: undefined; readonly vaultName?: undefined };
 
 /** A transaction output, as the release cap reads it (GV-37). */
@@ -52,11 +48,6 @@ export function depositBlockMessage(block: DepositBlock, t: Translate): string {
     return t('gerovault.release.overCap', { name, after: usdText(block.afterUsd ?? 0), cap: usdText(block.capUsd), room: usdText(block.roomUsd ?? 0) });
   }
   if (block.reason === 'VALUE_UNKNOWN') return t('gerovault.release.valueUnknown', { name, cap: usdText(block.capUsd) });
-  if (block.reason === 'DRILL_OVER') return t('gerovault.drill.over', { name, room: adaText(block.roomLovelace ?? 0n) });
-  if (block.reason === 'DRILL_ASSETS') return t('gerovault.drill.assets', { name });
-  if (block.reason === 'DRILL_NOT_OWNER') return t('gerovault.drill.notOwner', { name });
-  if (block.reason === 'DRILL_FROM_VAULT') return t('gerovault.drill.fromVault', { name });
-  if (block.reason === 'DRILL_UNKNOWN') return t('gerovault.drill.unknown', { name });
   if (block.reason === 'RELEASE_CLOSED') return t('gerovault.release.depositsClosed', { name });
   if (block.reason === 'OTHER_ADDRESS') return t('gerovault.sendGuard.otherAddress', { name });
   return t('gerovault.sendGuard.blocked', { name });
@@ -84,32 +75,6 @@ export const walletCapInputs: GerovaultCapInputs = {
   },
 };
 
-/** Whole ADA with up to six decimals, without grouping: "100", "42.5". */
-function adaText(lovelace: bigint): string {
-  const whole = lovelace / 1_000_000n;
-  const fraction = (lovelace % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
-  return fraction ? `${whole}.${fraction}` : String(whole);
-}
-
-/** Drills found done, by vault id: a vault that has spent once keeps that, so its history is read once. */
-const drillsDone = new Map<string, DrillState>();
-
-/** The first-spend drill's inputs (GV-21): the vault's history through the chain reader, its holdings as the cap reads them. */
-export const walletDrillInputs: DrillInputs = {
-  async state(record) {
-    const done = drillsDone.get(record.vaultId);
-    if (done) return done;
-    const [{ createVaultChainReader }, { recordDrillState }] = await Promise.all([
-      import('@/modules/gerovault/chain/vaultChainReader'),
-      import('@/modules/gerovault/release/firstSpendDrill'),
-    ]);
-    const state = await recordDrillState(record, createVaultChainReader(record.network));
-    if (state.kind === 'done') drillsDone.set(record.vaultId, state);
-    return state;
-  },
-  held: record => walletCapInputs.held(record),
-};
-
 /** The wallet's own vault store, loaded when first needed. */
 async function walletVaultStore(): Promise<VaultStore> {
   return (await import('@/db/vaultStore')).vaultStore;
@@ -121,7 +86,6 @@ export function useDepositGuard(destinations: () => Addresses) {
   const wallet = inject(GEROVAULT_WALLET, null) ?? loggedGerovaultWallet;
   const injectedVerifier = inject(GEROVAULT_FUNDING_VERIFIER, null);
   const capInputs = inject(GEROVAULT_CAP_INPUTS, null) ?? walletCapInputs;
-  const drillInputs = inject(GEROVAULT_DRILL_INPUTS, null) ?? walletDrillInputs;
   // The release gate, read at each check: a flag flipped while the screen is open counts at once.
   const networkOpen = inject(GEROVAULT_NETWORK_GATE, null) ?? vaultNetworkOpenNow;
   const block = shallowRef<DepositBlock | null>(null);
@@ -160,12 +124,6 @@ export function useDepositGuard(destinations: () => Addresses) {
       const sends = outputs.map(o => ({ address: String(o.address), lovelace: BigInt(o.value.coins), assets: o.value.assets?.size ?? 0 }));
       const capped = await guard.firstCappedDeposit(sends, records, logged.network, r => capInputs.held(r), capInputs.adaUsd());
       if ('reason' in capped) return capped;
-      // The first-spend drill (GV-21), on every network: read only for vaults this send pays.
-      if (sends.some(send => guard.paymentScriptHashOf(send.address) !== undefined)) {
-        const { firstDrillDeposit } = await import('@/modules/gerovault/release/firstSpendDrill');
-        const drill = await firstDrillDeposit(sends, records, 'wallet', drillInputs);
-        if (drill.blocked) return drill;
-      }
       unpricedAssets.value = capped.unpricedAssets;
       return null;
     } catch {

@@ -12,10 +12,9 @@
       </div>
       <div class="gerovault-vault__actions" data-test="vault-header-actions">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
-        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open; during the
-             first-spend drill only from an owner's own wallet (GV-21). -->
+        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
         <GButton
-          v-if="canDeposit && !closedOut && drill.mayDeposit.value"
+          v-if="canDeposit && !closedOut"
           tier="secondary"
           data-test="vault-deposit"
           @click="deposit()"
@@ -147,10 +146,13 @@
         {{ $t('gerovault.release.closedNote') }}
       </GNote>
 
-      <!-- The first-spend drill (GV-21): what the vault takes until its owners have spent from it once. -->
-      <GNote v-if="drillNote" icon="mdi-shield-check-outline" role="status" data-test="vault-drill">
+      <!-- The recommended first test (GV-21): a suggestion until the owners have spent from the vault once. -->
+      <GNote v-if="drill.suggestTest.value" icon="mdi-shield-check-outline" role="status" data-test="vault-drill">
         <strong>{{ $t('gerovault.drill.title') }}</strong>
-        {{ drillNote }}
+        {{ $t('gerovault.drill.note', { threshold: facts.template.threshold }) }}
+        <div class="gerovault-vault__drill-actions">
+          <GButton tier="tertiary" compact data-test="vault-drill-skip" @click="drill.skipTest()">{{ $t('gerovault.drill.skip') }}</GButton>
+        </div>
       </GNote>
 
       <div class="gerovault-vault__summary">
@@ -165,7 +167,6 @@
         <VaultAddressPanel
           :address="facts.addresses.base"
           :receiving="canDeposit && !closedOut"
-          :drill="drill.inDrill.value"
           :arrivals="arrivals"
           :threshold="{ threshold: facts.template.threshold, owners: facts.template.ownerCount }"
         >
@@ -280,7 +281,6 @@ import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from '@/modules/g
 import { nativeChainFacts } from '@/modules/gerovault/recovery/chainFacts';
 import { releaseVaultCount } from '@/modules/gerovault/release/releaseCaps';
 import { isNeverUsed, vaultCountRefusal, withStageReservation } from '@/modules/gerovault/release/stageVaultCount';
-import { DRILL_MAX_LOVELACE, isOwnerWallet } from '@/modules/gerovault/release/firstSpendDrill';
 
 defineOptions({ name: 'GerovaultVault' });
 
@@ -363,18 +363,11 @@ watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async 
   walletVaults.value = elsewhere ? [...own, elsewhere] : own;
 }, { immediate: true });
 /**
- * The first-spend drill (GV-21), while deposits are open: Receive and the address stay hidden, and
- * only an owner's own wallet deposits, at most 100 ADA in all and no token, until the owners spend once.
+ * The recommended first test (GV-21), while deposits are open: until the owners have spent from the
+ * vault once, an owner is shown a suggestion to try a small test. Nothing is limited or hidden.
  */
 const injectedDrill = inject(GEROVAULT_DRILL_INPUTS, null);
 const drill = useVaultDrill(record, chain.reader, chain.history, computed(() => canDeposit.value && !closedOut.value), injectedDrill ? r => injectedDrill.state(r) : undefined);
-const drillNote = computed(() => {
-  const state = drill.state.value;
-  if (!drill.inDrill.value || !state || !record.value || !facts.value) return '';
-  if (state.kind === 'unknown') return t('gerovault.drill.noteUnknown');
-  const params = { threshold: facts.value.template.threshold, max: formatLovelaceAsAda(DRILL_MAX_LOVELACE) };
-  return t(isOwnerWallet(record.value) ? 'gerovault.drill.note' : 'gerovault.drill.noteNotOwner', params);
-});
 const { openSendDialog } = useQuickActionDialogs();
 function deposit(): void {
   const address = facts.value?.addresses.base;
@@ -620,6 +613,9 @@ async function accept(): Promise<void> {
 }
 .gerovault-vault__candidate p {
   margin: 0;
+}
+.gerovault-vault__drill-actions {
+  margin-top: var(--g-s-2);
 }
 .gerovault-vault__summary {
   display: grid;

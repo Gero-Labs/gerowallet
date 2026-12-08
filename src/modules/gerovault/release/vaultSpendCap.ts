@@ -12,19 +12,14 @@
  * nothing to it and is not counted. A vault whose holdings or price cannot be read refuses
  * (`VALUE_UNKNOWN`); a store that cannot be read refuses a transaction that pays any script
  * address (`STORE_UNAVAILABLE`), as the wallet's Send does. Uncapped networks skip the cap.
- *
- * The first-spend drill (`firstSpendDrill.ts`, GV-21) comes first, on every network: a vault in its
- * drill takes no payment from another vault at all (`DRILL_FROM_VAULT`), since its drill deposit
- * comes from an owner's own wallet; one whose drill state cannot be read refuses (`DRILL_UNKNOWN`).
  */
 import { inject } from 'vue';
 import { vaultStore } from '@/db/vaultStore';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
-import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGerovaultWallet, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET, loggedGerovaultWallet, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
 import { firstCappedDeposit, paymentScriptHashOf, type DepositOutput } from '@/modules/gerovault/detail/depositGuard';
-import { walletCapInputs, walletDrillInputs, type DepositBlock } from '@/modules/gerovault/detail/useDepositGuard';
-import { firstDrillDeposit, type DrillInputs } from './firstSpendDrill';
+import { walletCapInputs, type DepositBlock } from '@/modules/gerovault/detail/useDepositGuard';
 import type { SpendReview } from '@/modules/gerovault/spend/review';
 import { releaseCapUsd } from './releaseCaps';
 
@@ -38,7 +33,7 @@ export function outputsLeavingVault(reviews: readonly SpendReview[]): DepositOut
 }
 
 /**
- * The drill or cap refusal for a proposal of `spendingVaultId` on `network`, or null when it fits
+ * The cap refusal for a proposal of `spendingVaultId` on `network`, or null when it fits
  * (or nothing is paid to a script). `records` reads this wallet's vaults on that network, any status.
  */
 export async function vaultSpendCapBlock(
@@ -47,7 +42,6 @@ export async function vaultSpendCapBlock(
   reviews: readonly SpendReview[],
   records: () => Promise<readonly VaultRecord[]>,
   inputs: GerovaultCapInputs,
-  drill: DrillInputs = walletDrillInputs,
 ): Promise<DepositBlock | null> {
   const sends = outputsLeavingVault(reviews).filter(output => paymentScriptHashOf(output.address) !== undefined);
   if (sends.length === 0) return null;
@@ -57,8 +51,6 @@ export async function vaultSpendCapBlock(
   } catch {
     return { blocked: true, reason: 'STORE_UNAVAILABLE' };
   }
-  const drilling = await firstDrillDeposit(sends, others, 'vault', drill);
-  if (drilling.blocked) return drilling;
   if (releaseCapUsd(network) === null) return null;
   const result = await firstCappedDeposit(sends, others, network, record => inputs.held(record), inputs.adaUsd());
   return result.blocked ? result : null;
@@ -69,7 +61,6 @@ export function useVaultSpendCap() {
   const store: VaultStore = inject(GEROVAULT_STORE, null) ?? vaultStore;
   const wallet = inject(GEROVAULT_WALLET, null) ?? loggedGerovaultWallet;
   const inputs = inject(GEROVAULT_CAP_INPUTS, null) ?? walletCapInputs;
-  const drill = inject(GEROVAULT_DRILL_INPUTS, null) ?? walletDrillInputs;
 
   /**
    * Null when the proposal fits every cap. Never throws. `alsoVaults` are vaults of other wallets on
@@ -89,7 +80,6 @@ export function useVaultSpendCap() {
         return [...own, ...extra];
       },
       inputs,
-      drill,
     );
   }
 

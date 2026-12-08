@@ -316,7 +316,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(screen().find('[data-test="cancel-proposal"]').exists()).toBe(false);
     expect(screen().find('[data-test="check-again"]').exists()).toBe(false);
     await signInDialog('wrong');
-    expect(screen().get('[data-test="proposal-message"]').text()).toContain('The spending password was not accepted');
+    expect(screen().get('[data-test="proposal-message"]').text()).toContain('Wrong spending password');
     await signInDialog(RIGHT);
     expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
     expect(screen().get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.ready');
@@ -684,7 +684,7 @@ describe('GeroVault proposals, two owners on two devices', () => {
     rooms.enabled = false;
     const tab = await tabOf(1);
     expect(tab.wrapper.findAll('[data-test^="proposal-row-"]')).toHaveLength(1);
-    expect(tab.wrapper.get('[data-test="proposals-status"]').text()).toBe('Requests between devices are not switched on yet. This is what this device holds.');
+    expect(tab.wrapper.get('[data-test="proposals-status"]').text()).toBe('Sending requests between devices is not available yet. You see only the requests stored on this device.');
   });
 
   it('keeps the signing file as the way while gero-sync has rooms switched off', async () => {

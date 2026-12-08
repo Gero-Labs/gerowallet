@@ -52,17 +52,17 @@ describe('the activity log', () => {
     const acts = Array.from(first.querySelectorAll('[data-test="vault-activity-act"]')).map(a => a.textContent ?? '');
     expect(acts[0]).toContain('gerovault.activity.kind.proposed {"name":"Adam"}');
     expect(acts[0]).toContain('Adam laptop');
-    expect(acts[0]).toContain('Signed by its device');
+    expect(acts[0]).toContain("Signed by the sender's device");
     // By file: its device is not known, and it is never shown as signed by a device.
     expect(acts[1]).toContain('By file, device unknown');
     expect(acts[1]).toContain('No device signature');
-    expect(acts[1]).not.toContain('Signed by its device');
+    expect(acts[1]).not.toContain("Signed by the sender's device");
     // A proposer device's act, from a device removed since, with no frame kept.
     const second = one(`vault-activity-request-${P2}`) as HTMLElement;
     expect(second.textContent).toContain('Request without a note');
     expect(second.textContent).toContain('(proposer)');
     expect(second.textContent).toContain('A removed device');
-    expect(second.textContent).toContain('Not kept on this device');
+    expect(second.textContent).toContain('Proof not stored on this device');
     // Every time is this device's: said on every line.
     expect(all('vault-activity-meta').every(m => (m.textContent ?? '').includes('seen here'))).toBe(true);
   });
