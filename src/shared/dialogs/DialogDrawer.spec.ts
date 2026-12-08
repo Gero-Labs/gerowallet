@@ -1,11 +1,14 @@
 // A drawer that opens beside a dialog's right edge when the window has room for both, and
 // in place otherwise, so the dialog itself never has to scroll for what the drawer holds.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import BaseDialog from './BaseDialog.vue';
 import DialogDrawer from './DialogDrawer.vue';
+import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_WIDTHS } from './dialogDrawer';
 
 /** BaseDialog names its close button with $t, so the dialog mounts need one. */
 const withDialog = { plugins: [createTestVuetify()], config: { globalProperties: { $t: (key: string) => key } as never } };
@@ -114,6 +117,22 @@ describe('DialogDrawer', () => {
     mount(InDialog, { attachTo: body(), global: withDialog });
     await flushPromises();
     expect(body().querySelector('.dialog-drawer')?.classList.contains('dialog-drawer--fill')).toBe(false);
+  });
+
+  // BaseDialog's styles cannot read the constants, so they repeat them. The styles place the
+  // pair and the constants decide whether the window has room for it: if they drift apart, a
+  // drawer is put beside a dialog in a window it does not fit, or kept in place in one it does.
+  it('has the same widths and gap in the styles of BaseDialog as in the constants', () => {
+    const styles = readFileSync(join(__dirname, 'BaseDialog.vue'), 'utf8');
+    const tokens = readFileSync(join(__dirname, '../styles/tokens.css'), 'utf8');
+    const width = (selector: string) =>
+      Number(new RegExp(`\\.${selector}\\s*\\{[^}]*--dialog-drawer-width:\\s*(\\d+)px`).exec(styles)?.[1]);
+    expect(width('base-dialog')).toBe(DIALOG_DRAWER_WIDTHS.md);
+    expect(width('base-dialog--drawer-lg')).toBe(DIALOG_DRAWER_WIDTHS.lg);
+
+    const gapToken = /--dialog-drawer-gap:\s*var\((--[\w-]+)\)/.exec(styles)?.[1];
+    expect(gapToken).toBeDefined();
+    expect(Number(new RegExp(`${gapToken}:\\s*(\\d+)px`).exec(tokens)?.[1])).toBe(DIALOG_DRAWER_GAP);
   });
 
   // The dialog is 428 wide: with the gap and the window margins the usual drawer (320)
