@@ -9,6 +9,9 @@
  *   recovery-version prints that recovery package's version for --version.
  *   release  uploads that ZIP through the Chrome Web Store API v2 and, if asked, submits
  *            it for review. (v1.1 stopped being supported on October 15, 2026.)
+ *   preflight runs release's store checks and uploads nothing: for an item opted in to
+ *            Verified CRX uploads, whose release owner signs and uploads the ZIP as a CRX on
+ *            their own machine (scripts/sign-release-crx.mjs, GV-157).
  *
  * Neither step builds, edits or repacks anything: the bytes uploaded are the bytes the
  * release run tested. Only Node built-ins are used, so the job that holds the store
@@ -334,6 +337,17 @@ export async function releaseToStore({ client, zip, itemId, version, submission,
   };
 }
 
+/**
+ * The store checks of `releaseToStore`, without the upload: for an item opted in to Verified CRX
+ * uploads, which refuses the ZIP. The status is read only; nothing is uploaded or submitted.
+ */
+export async function preflightStore({ client, itemId, version }) {
+  const before = await client.status();
+  const problems = checkBeforeUpload(before, { itemId, version });
+  if (problems.length) throw new Error(problems.join('\n'));
+  return { itemId, version, signedUpload: true, before: summarizeStatus(before) };
+}
+
 function parseArgs(argv) {
   const [command, ...rest] = argv;
   const options = {};
@@ -376,7 +390,7 @@ async function main({ command, options }, env) {
     if (problems.length) throw new Error(problems.join('\n'));
     return `${options['old-version']} → ${options.version} → ${expected} passed in place for ${UPGRADE_REHEARSAL_METHODS.join(' and ')}`;
   }
-  if (command !== 'verify' && command !== 'release') throw new Error('Usage: chrome-web-store.mjs verify|e2e-gate|upgrade-gate|recovery-version|release …');
+  if (!['verify', 'release', 'preflight'].includes(command)) throw new Error('Usage: chrome-web-store.mjs verify|e2e-gate|upgrade-gate|recovery-version|release|preflight …');
   if (!VERSION.test(options.version ?? '')) throw new Error('--version must be a Chrome extension version such as 2.8.0');
   if (command === 'verify') {
     const result = verifyStoreCandidate({
@@ -392,9 +406,9 @@ async function main({ command, options }, env) {
     return `package ${options.version} for ${result.extensionId} matches what was tested`;
   }
   if (options['expected-id'] !== env.CWS_ITEM_ID) throw new Error("CWS_ITEM_ID is not the extension ID the tested package was built for; check this channel's environment");
-  const deployPercentage = percentage(options['deploy-percentage']);
+  const deployPercentage = command === 'release' ? percentage(options['deploy-percentage']) : undefined;
   if (deployPercentage && options.submission === 'upload-only') throw new Error('A rollout percentage needs a submission');
-  const zip = readFileSync(options.zip);
+  const zip = command === 'release' ? readFileSync(options.zip) : null;
   const token = await accessToken({
     accessToken: env.CWS_ACCESS_TOKEN,
     serviceAccountJson: env.CWS_SERVICE_ACCOUNT_JSON,
@@ -405,6 +419,11 @@ async function main({ command, options }, env) {
   // GitHub hides any later occurrence of a masked value in the job log.
   if (env.GITHUB_ACTIONS === 'true') console.log(`::add-mask::${token}`);
   const client = storeClient({ publisherId: env.CWS_PUBLISHER_ID, itemId: env.CWS_ITEM_ID, token });
+  if (command === 'preflight') {
+    const result = await preflightStore({ client, itemId: env.CWS_ITEM_ID, version: options.version });
+    if (options.report) writeFileSync(options.report, `${JSON.stringify({ ok: true, ...result, completedAt: new Date().toISOString() }, null, 2)}\n`);
+    return `${env.CWS_ITEM_ID} is ready for ${options.version}; nothing uploaded (Verified CRX uploads: the release owner signs and uploads it)`;
+  }
   const result = await releaseToStore({ client, zip, itemId: env.CWS_ITEM_ID, version: options.version, submission: options.submission, deployPercentage });
   if (options.report) writeFileSync(options.report, `${JSON.stringify({ ok: true, ...result, completedAt: new Date().toISOString() }, null, 2)}\n`);
   return `${options.version} uploaded to ${env.CWS_ITEM_ID}; submission: ${options.submission}${result.submissionState ? ` (${result.submissionState})` : ''}`;
@@ -419,7 +438,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (parsed.command === 'recovery-version') console.log(recoveryVersion(parsed.options.version));
     else console.log(`chrome-web-store ${parsed.command}: OK — ${await main(parsed, process.env)}`);
   } catch (error) {
-    if (parsed.command === 'release' && parsed.options.report) {
+    if ((parsed.command === 'release' || parsed.command === 'preflight') && parsed.options.report) {
       writeFileSync(parsed.options.report, `${JSON.stringify({ ok: false, error: error.message, failedAt: new Date().toISOString() }, null, 2)}\n`);
     }
     console.error(`chrome-web-store ${parsed.command}: FAIL\n${error.message}`);

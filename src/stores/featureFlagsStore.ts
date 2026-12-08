@@ -7,6 +7,14 @@ import featureFlagService from '@/services/featureFlag.service';
 const CIP45_DEFAULT_ENABLED =
   (import.meta as { env?: Record<string, unknown> }).env?.['VITE_CIP45_DEFAULT_ENABLED'] === 'true';
 
+// Local test builds only: VITE_GEROVAULT_FORCE_ON=true at build time turns GeroVault on whatever
+// the flag service says, so a test extension can open the vault screens while the remote flag
+// stays off for everyone. Release builds never set it (scripts/write-production-env.mjs), and
+// scripts/check-release-artifact.mjs refuses a candidate built with it on.
+// Read as a plain `import.meta.env[...]`: the build replaces it with the value, and vitest
+// does not see through a cast of `import.meta`.
+const GEROVAULT_FORCED_ON = import.meta.env['VITE_GEROVAULT_FORCE_ON'] === 'true';
+
 export interface FeatureFlags {
   swapEnabled: boolean;
   isGeroCardEnabled: boolean;
@@ -18,6 +26,10 @@ export interface FeatureFlags {
   // is hidden (shown as a "Soon" teaser) until flipped ON via gero-sync — this
   // replaces the hardcoded BITCOIN_REMOVED_2_7 comment-out in networks.ts.
   isBitcoinEnabled: boolean;
+  // Bitcoin Mainnet in onboarding. Default OFF: Mainnet ships `comingSoon` in networks.ts and
+  // only Testnet can be picked. ON lifts that without a release; Bitcoin still needs
+  // isBitcoinEnabled. UI-only: read by the welcome screen's NetworkSelector and nothing else.
+  isBitcoinMainnetEnabled: boolean;
   // Master gate for the Solana chain (src/chains/solana, Nexus /api/sol, Gero Sync SOLANA).
   // Default OFF: nothing Solana is reachable until it is flipped ON via gero-sync.
   isSolanaEnabled: boolean;
@@ -110,6 +122,7 @@ export interface FeatureFlags {
   // to ship. A speed setting, not a trust decision: both builds are the same prover with the
   // same pinned keys.
   isMidnightThreadedProvingEnabled: boolean;
+  isMidnightDappBrowserProvingEnabled: boolean;
   // CIP-113 Send (Gero's own transfer of a programmable token). Default OFF, ships dark.
   // Gates the UI ONLY: the Send action on a CIP-113 token. Display, the signing refusals and
   // the background's checks stay on the build-time network gates (cip113Deployments.ts).
@@ -127,6 +140,28 @@ export interface FeatureFlags {
   // Choose accounts step, Add account and the account switchers. A record already
   // holding an account other than #0 keeps signing for it whatever this says.
   isMultiAccountEnabled: boolean;
+  // GeroVault (multisig vaults): the /vaults routes and the Vaults navigation item.
+  // Default OFF, ships dark. Gates the UI ONLY; nothing in the background reads it.
+  isVaultsEnabled: boolean;
+  // GeroVault on Cardano mainnet (for every user, at the build's release stage) and its
+  // KILL-SWITCH. Default OFF. Opens what puts new value at risk there: creating or joining a
+  // vault, importing one that was never used on chain, and the wallet's own Send into a vault. It
+  // never hides a vault the wallet holds and never stops spending from one, signing, closing out,
+  // migrating or a backup claim. Preprod does not read it. The test switch (VITE_GEROVAULT_FORCE_ON) does not turn it on.
+  isVaultsMainnetEnabled: boolean;
+  // History › Tax for a Cardano account and a vault (Nexus's tax data, read through gero-backend; an
+  // account after a stake-key proof). Default OFF, ships dark. Gates the UI ONLY: the Ledger / Tax
+  // switch and `?view=tax` in the account's History and in an accepted vault's History (which the
+  // vault screens' own gates hold too).
+  isTaxViewEnabled: boolean;
+  // GeroVault with a hardware wallet's key, one flag per device type (vaultHardware.ts). Default
+  // OFF, only an exact true opens it, each turned on after that device's preprod run. They gate a
+  // NEW key going into a vault (Create, Join, Link this device), never signing with a key a vault
+  // already holds, a close-out, a migration, a backup claim or a recovery import. The worker reads
+  // them from the private-store mirror.
+  isVaultsLedgerEnabled: boolean;
+  isVaultsTrezorEnabled: boolean;
+  isVaultsKeystoneEnabled: boolean;
   // Gero Card "Complete your cardholder details" step. Default ON and a remote KILL-SWITCH:
   // false skips Zione's cardholder-details endpoints, and an order refused for missing
   // details then points the user to Zione support. Only an explicit false turns it off.
@@ -170,6 +205,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isPhysicalCardOrderingEnabled: false,
     isGoMiningEnabled: false,
     isBitcoinEnabled: false,
+    isBitcoinMainnetEnabled: false,
     isSolanaEnabled: false,
     isTrezorWebUsbEnabled: false,
     isPoolOperatorEnabled: false,
@@ -194,10 +230,19 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
     isMidnightThreadedProvingEnabled: false,
+    isMidnightDappBrowserProvingEnabled: false,
     isCip113Enabled: false,
     isMidnightSponsoredFeesEnabled: false,
     isNftMarketEnabled: false,
     isMultiAccountEnabled: false,
+    // A kill switch, on until the service says otherwise: a vault's exits and its independent
+    // recovery must never wait for the flag service (an outage, a fresh profile).
+    isVaultsEnabled: true,
+    isVaultsMainnetEnabled: false,
+    isTaxViewEnabled: false,
+    isVaultsLedgerEnabled: false,
+    isVaultsTrezorEnabled: false,
+    isVaultsKeystoneEnabled: false,
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
     isKeyEnvelopeV2Enabled: false,
@@ -260,6 +305,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isPhysicalCardOrderingEnabled = featureFlagService.getFlag('isPhysicalCardOrderingEnabled', false);
     featureFlagsState.flags.isGoMiningEnabled = featureFlagService.getFlag('isGoMiningEnabled', false);
     featureFlagsState.flags.isBitcoinEnabled = featureFlagService.getFlag('isBitcoinEnabled', false);
+    featureFlagsState.flags.isBitcoinMainnetEnabled = featureFlagService.getFlag('isBitcoinMainnetEnabled', false);
     featureFlagsState.flags.isSolanaEnabled = featureFlagService.getFlag('isSolanaEnabled', false);
     featureFlagsState.flags.isTrezorWebUsbEnabled = featureFlagService.getFlag('isTrezorWebUsbEnabled', false);
     featureFlagsState.flags.isPoolOperatorEnabled = featureFlagService.getFlag('isPoolOperatorEnabled', false);
@@ -294,6 +340,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isGeroProverEnabled = featureFlagService.getFlag('isGeroProverEnabled', false);
     // Threaded browser proving ships DARK (default false).
     featureFlagsState.flags.isMidnightThreadedProvingEnabled = featureFlagService.getFlag('isMidnightThreadedProvingEnabled', false);
+    featureFlagsState.flags.isMidnightDappBrowserProvingEnabled = featureFlagService.getFlag('isMidnightDappBrowserProvingEnabled', false);
     // CIP-113 Send ships DARK (default false); UI-only gate for the Send action.
     featureFlagsState.flags.isCip113Enabled = featureFlagService.getFlag('isCip113Enabled', false);
     // Station-paid Midnight fees ship DARK (default false); UI-only gate.
@@ -302,6 +349,17 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isNftMarketEnabled = featureFlagService.getFlag('isNftMarketEnabled', false);
     // Multi-account ships DARK (default false); UI-only gate.
     featureFlagsState.flags.isMultiAccountEnabled = featureFlagService.getFlag('isMultiAccountEnabled', false);
+    // GeroVault ships DARK (default false); UI-only gate for the routes and the nav item.
+    // Only an explicit false hides Multisig (a kill switch, as isAnnouncementsEnabled).
+    featureFlagsState.flags.isVaultsEnabled = GEROVAULT_FORCED_ON || featureFlagService.getFlag<boolean>('isVaultsEnabled', true) !== false;
+    // GeroVault on mainnet stays CLOSED (default false) until the service says true, exactly.
+    featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
+    // The account Tax view ships DARK (default false); UI-only gate.
+    featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
+    // Vault keys on each hardware type stay CLOSED until the service says true, exactly.
+    featureFlagsState.flags.isVaultsLedgerEnabled = (featureFlagService.getFlag('isVaultsLedgerEnabled', false) as unknown) === true;
+    featureFlagsState.flags.isVaultsTrezorEnabled = (featureFlagService.getFlag('isVaultsTrezorEnabled', false) as unknown) === true;
+    featureFlagsState.flags.isVaultsKeystoneEnabled = (featureFlagService.getFlag('isVaultsKeystoneEnabled', false) as unknown) === true;
     // Cardholder-details step ships ON; only an explicit false from the service turns it off.
     featureFlagsState.flags.isCardholderDetailsEnabled =
       featureFlagService.getFlag<boolean>('isCardholderDetailsEnabled', true) !== false;
@@ -340,6 +398,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isBitcoinEnabled', (newValue) => {
       featureFlagsState.flags['isBitcoinEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isBitcoinMainnetEnabled', (newValue) => {
+      featureFlagsState.flags['isBitcoinMainnetEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isSolanaEnabled', (newValue) => {
       featureFlagsState.flags['isSolanaEnabled'] = newValue === true;
@@ -418,6 +479,9 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isMidnightThreadedProvingEnabled', (newValue) => {
       featureFlagsState.flags['isMidnightThreadedProvingEnabled'] = newValue === true;
     });
+    featureFlagService.onFlagChange('isMidnightDappBrowserProvingEnabled', (newValue) => {
+      featureFlagsState.flags['isMidnightDappBrowserProvingEnabled'] = newValue === true;
+    });
     featureFlagService.onFlagChange('isCip113Enabled', (newValue) => {
       featureFlagsState.flags['isCip113Enabled'] = newValue === true;
     });
@@ -430,6 +494,22 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isMultiAccountEnabled', (newValue) => {
       featureFlagsState.flags['isMultiAccountEnabled'] = newValue === true;
     });
+    featureFlagService.onFlagChange('isVaultsEnabled', (newValue) => {
+      featureFlagsState.flags['isVaultsEnabled'] = GEROVAULT_FORCED_ON || newValue !== false;
+    });
+    featureFlagService.onFlagChange('isVaultsMainnetEnabled', (newValue) => {
+      featureFlagsState.flags['isVaultsMainnetEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isTaxViewEnabled', (newValue) => {
+      featureFlagsState.flags['isTaxViewEnabled'] = newValue === true;
+    });
+    for (const flag of ['isVaultsLedgerEnabled', 'isVaultsTrezorEnabled', 'isVaultsKeystoneEnabled'] as const) {
+      featureFlagService.onFlagChange(flag, (newValue) => {
+        featureFlagsState.flags[flag] = newValue === true;
+        // The worker reads these from the mirror (vaultHardwareFlags.ts): keep it in step.
+        persistFlagsForBackground();
+      });
+    }
     featureFlagService.onFlagChange('isCardholderDetailsEnabled', (newValue) => {
       featureFlagsState.flags['isCardholderDetailsEnabled'] = newValue !== false;
     });
@@ -494,6 +574,15 @@ export const featureFlagsStore = {
    */
   isBitcoinEnabled(): boolean {
     return featureFlagsState.flags.isBitcoinEnabled;
+  },
+
+  /**
+   * Whether Bitcoin Mainnet can be picked in onboarding. Driven by the gero-sync
+   * `isBitcoinMainnetEnabled` flag (default off); without it Mainnet stays the
+   * `comingSoon` entry networks.ts ships. Bitcoin as a whole still needs `isBitcoinEnabled`.
+   */
+  isBitcoinMainnetEnabled(): boolean {
+    return featureFlagsState.flags.isBitcoinMainnetEnabled;
   },
 
   /**
@@ -713,6 +802,9 @@ export const featureFlagsStore = {
   isMidnightThreadedProvingEnabled(): boolean {
     return featureFlagsState.flags.isMidnightThreadedProvingEnabled;
   },
+  isMidnightDappBrowserProvingEnabled(): boolean {
+    return featureFlagsState.flags.isMidnightDappBrowserProvingEnabled;
+  },
 
   /** Gero Card cardholder-details step; on unless the flag service says false. */
   isCardholderDetailsEnabled(): boolean {
@@ -765,6 +857,54 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Check if GeroVault (multisig vaults) is offered: the /vaults routes and the
+   * Multisig navigation item. A kill switch: on unless the service says false. Gates the UI only.
+   */
+  isVaultsEnabled(): boolean {
+    return featureFlagsState.flags.isVaultsEnabled;
+  },
+
+  /**
+   * Whether this build carries the local test switch (`VITE_GEROVAULT_FORCE_ON`) on. Read as a
+   * value, so the build keeps the switch's declaration where the release guard
+   * (scripts/check-gerovault-switch.mjs) finds it: used only in `||`, it is folded away and an
+   * "on" build could no longer be told from an "off" one.
+   */
+  isVaultsTestSwitchOn(): boolean {
+    return GEROVAULT_FORCED_ON;
+  },
+
+  /**
+   * Check if GeroVault is open on Cardano mainnet (for every user; also the kill
+   * switch). Default false, and false until the flags have loaded: closed when unknown.
+   * Gates what puts new value into a mainnet vault, never the way out of one
+   * (`src/modules/gerovault/release/releaseGate.ts`).
+   */
+  isVaultsMainnetEnabled(): boolean {
+    return featureFlagsState.flags.isVaultsMainnetEnabled === true;
+  },
+
+  /**
+   * Check if a Cardano account's History offers the Tax view (Nexus's tax data). Ships DARK
+   * (default false, and false until the flags load). Gates the UI only.
+   */
+  isTaxViewEnabled(): boolean {
+    return featureFlagsState.flags.isTaxViewEnabled === true;
+  },
+
+  /**
+   * The vault hardware flags (`vaultHardware.ts`): a hardware wallet's NEW vault key, per device
+   * type. False until the flags have loaded. Never read by signing or recovery.
+   */
+  vaultHardwareFlags(): { isVaultsLedgerEnabled: boolean; isVaultsTrezorEnabled: boolean; isVaultsKeystoneEnabled: boolean } {
+    return {
+      isVaultsLedgerEnabled: featureFlagsState.flags.isVaultsLedgerEnabled === true,
+      isVaultsTrezorEnabled: featureFlagsState.flags.isVaultsTrezorEnabled === true,
+      isVaultsKeystoneEnabled: featureFlagsState.flags.isVaultsKeystoneEnabled === true,
+    };
+  },
+
+  /**
    * Reset flags (disable all until re-initialized).
    */
   reset(): void {
@@ -777,6 +917,7 @@ export const featureFlagsStore = {
       isPhysicalCardOrderingEnabled: false,
       isGoMiningEnabled: false,
       isBitcoinEnabled: false,
+      isBitcoinMainnetEnabled: false,
       isSolanaEnabled: false,
       isPoolOperatorEnabled: false,
       isGovernanceEnabled: false,
@@ -800,10 +941,17 @@ export const featureFlagsStore = {
       isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
     isMidnightThreadedProvingEnabled: false,
+    isMidnightDappBrowserProvingEnabled: false,
       isCip113Enabled: false,
       isMidnightSponsoredFeesEnabled: false,
       isNftMarketEnabled: false,
       isMultiAccountEnabled: false,
+      isVaultsEnabled: true,
+      isVaultsMainnetEnabled: false,
+      isTaxViewEnabled: false,
+      isVaultsLedgerEnabled: false,
+      isVaultsTrezorEnabled: false,
+      isVaultsKeystoneEnabled: false,
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,
       isKeyEnvelopeV2Enabled: false,

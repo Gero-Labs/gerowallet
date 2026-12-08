@@ -3,7 +3,8 @@
 # 1. "Chrome Extension CI/CD" (ci-cd.yml, called as the first job) builds the commit this
 #    workflow runs on, runs the unit suite and archives the package with its checksums.
 # 2. That package is re-checked: version, channel, identity and every file hash, for both
-#    the extension directory and its extracted ZIP.
+#    the extension directory and its extracted ZIP. Beside the tests, an independent rebuild
+#    (job "rebuild") makes the package again from the public recipe: it must be the same ZIP.
 # 3. The full isolated browser suites of Gero-Labs/gerowallet-e2e-tests (post-v2.7 in three
 #    shards, plus legacy) run against that ZIP, extracted. Any failure, or a test that
 #    passed only on retry, stops the release.
@@ -13,7 +14,12 @@
 # 4. With dry_run=false, the upload job runs in the chrome-web-store-<channel> environment.
 #    Its required reviewers are the release authorization, only the people in its
 #    CWS_RELEASERS variable may start a release, and its store credentials exist only
-#    there. It tags the commit v<version>, then uploads the same ZIP and submits it.
+#    there. It tags the commit v<version>, attests the ZIP's build provenance, uploads that
+#    same ZIP and submits it, then publishes the ZIP and its SHA-256 on release v<version>.
+#    A listing opted in to Verified CRX uploads (environment variable CWS_VERIFIED_UPLOADS
+#    = true) takes only a CRX signed with a key that never reaches GitHub: there the job
+#    checks the store and uploads nothing, and the release owner signs that same ZIP and
+#    uploads it (scripts/sign-release-crx.mjs, runbook "Verified CRX uploads").
 #
 # Nothing is rebuilt, edited or repacked after step 1.
 # Setup and recovery: .github/runbooks/chrome-web-store.md
@@ -32,10 +38,10 @@ on:
         options: [production, beta]
         default: production
       submission:
-        description: 'staged = submit, then publish by hand once approved; publish = goes live as soon as approved; upload-only = draft, no review'
+        description: 'publish = goes live as soon as Google approves it; staged = submit, then publish by hand from the Developer Dashboard once approved; upload-only = draft, no review'
         type: choice
-        options: [staged, publish, upload-only]
-        default: staged
+        options: [publish, staged, upload-only]
+        default: publish
       deploy_percentage:
         description: 'Optional rollout percentage, 1-100 (the store allows it only above 10,000 weekly users). Empty = everyone'
         type: string
@@ -278,6 +284,69 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+  # Reproducible build (GV-128, #1884): the candidate is built again from its own package with
+  # the public recipe (scripts/reproduce-release.mjs, runbook: Reproducible build), the one
+  # anyone outside the team runs, and the upload waits until it gives the same ZIP, byte for
+  # byte. It is a different environment from "build": Debian in an image pinned by digest instead
+  # of this runner image, Node and npm from that image instead of setup-node, `npm ci` without
+  # install scripts, and a `git archive` of the commit instead of the checkout. It gets no
+  # repository variable or secret: every input comes from the package (build-inputs.json, the
+  # manifest key, the secret found in the code by its SHA-256), as it would for anyone else.
+  # The build runs inside the container; nothing is cached.
+  rebuild:
+    name: Independent rebuild (same ZIP from the public recipe)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      ZIP_SHA256: ${{ needs.verify.outputs.zip_sha256 }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+
+      - name: Download the tested package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gero-extension-${{ github.sha }}
+          path: candidate
+
+      # reproduce-release.mjs exits 1 when the rebuild differs and 2 when it could not run (Docker
+      # Hub, the npm registry, a bad package). Only the second is tried again, once.
+      - name: Rebuild with the public recipe
+        run: |
+          zip="candidate/release-evidence/Gero-v${RELEASE_VERSION}.zip"
+          echo "${ZIP_SHA256}  ${zip}" | sha256sum -c -
+          rebuild() { status=0; node scripts/reproduce-release.mjs "$zip" --out rebuild > rebuild.log 2>&1 || status=$?; cat rebuild.log; }
+          rebuild
+          if [ "$status" = 2 ]; then
+            echo "::warning::The rebuild could not run; trying once more"
+            rebuild
+          fi
+          case "$status" in
+            0) title="the same ZIP"; text="The public recipe rebuilt \`${GITHUB_SHA}\` from the package alone and got SHA-256 \`${ZIP_SHA256}\`." ;;
+            1) title="NOT the same package"; text="The release stops here. Differences:" ;;
+            *) title="could not run"; text="Nothing was compared; the release stops here. See the job log." ;;
+          esac
+          {
+            echo "### Independent rebuild: ${title}"
+            echo ""
+            echo "${text}"
+            echo ""
+            echo '```'
+            grep -E '^(Source|SHA-256|Reference|Files|differs|only in|REPRODUCED|NOT REPRODUCED|reproduce-release)' rebuild.log | head -200 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
   # The two other packages of the in-place upgrade rehearsal (#1296), under the store's
   # extension ID so all three are one extension to Chrome:
   #   old       the release users have now (OLD_RELEASE_* at the top of this file). The
@@ -429,6 +498,7 @@ jobs:
           VITE_CASHBACK_IDENTIFIER: ${{ vars.VITE_CASHBACK_IDENTIFIER }}
           VITE_IS_BETA: ${{ vars.VITE_IS_BETA }}
           VITE_CIP45_DEFAULT_ENABLED: ${{ vars.VITE_CIP45_DEFAULT_ENABLED }}
+          VITE_OWNERSHIP_GUIDE_PUBLISHED: ${{ vars.VITE_OWNERSHIP_GUIDE_PUBLISHED }}
           VITE_MOONPAY_API_KEY: ${{ secrets.VITE_MOONPAY_API_KEY }}
         run: node ../.release-scripts/scripts/write-production-env.mjs .env.production
 
@@ -591,7 +661,7 @@ jobs:
 
   submit:
     name: Tag and upload to the Chrome Web Store
-    needs: [verify, e2e, upgrade-rehearsal]
+    needs: [verify, e2e, upgrade-rehearsal, rebuild]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -599,8 +669,9 @@ jobs:
     # are the store credentials for this channel's listing.
     environment: chrome-web-store-${{ inputs.channel }}
     permissions:
-      contents: write # the v<version> tag only; see "Tag the release"
-      id-token: write # GitHub's OIDC token for "Get a store access token"; no other step uses it
+      contents: write # the v<version> tag ("Tag the release") and the release that carries the package and its SHA-256
+      id-token: write # GitHub's OIDC token for "Get a store access token" and for the provenance attestation's signature
+      attestations: write # the provenance attestation (release integrity, #1731)
     env:
       RELEASE_VERSION: ${{ inputs.version }}
       SUBMISSION: ${{ inputs.submission }}
@@ -671,6 +742,19 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${tag}" -f sha="$tag_object" > /dev/null
           echo "Tagged ${GITHUB_SHA} as ${tag}"
 
+      # Release integrity (#1731): a signed SLSA build provenance attestation for the exact ZIP
+      # the store gets, naming this workflow run and commit. Made before the upload, so no
+      # package reaches the store without one. Public for this repository; anyone can check a ZIP
+      # with `gh attestation verify` naming this workflow and development (runbook: Release integrity),
+      # which no other workflow or branch of the repository can pass.
+      # (create-storage-record is the action's default but needs push-to-registry, which is off here:
+      # no artifact-metadata permission is asked for.)
+      - name: Attest the package's build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: candidate/release-evidence/Gero-v${{ inputs.version }}.zip
+
       # Keyless store credentials (Workload Identity Federation): Google trades this job's
       # OIDC token for a one-hour access token of the release service account. Google's
       # provider admits only this repository's jobs in the chrome-web-store-production
@@ -690,6 +774,7 @@ jobs:
           export_environment_variables: false
 
       - name: Upload and submit
+        if: ${{ vars.CWS_VERIFIED_UPLOADS != 'true' }}
         env:
           EXTENSION_ID: ${{ needs.verify.outputs.extension_id }}
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
@@ -706,6 +791,78 @@ jobs:
           if [ -n "$DEPLOY_PERCENTAGE" ]; then args+=(--deploy-percentage "$DEPLOY_PERCENTAGE"); fi
           node scripts/chrome-web-store.mjs "${args[@]}"
 
+      # Verified CRX uploads (GV-157, #1958): the store takes only a CRX signed with the release
+      # owner's key, which never reaches GitHub, so this job uploads nothing. It runs the same
+      # store checks as "Upload and submit" with a status read only; the release owner then signs
+      # the ZIP published below and uploads it (runbook: Verified CRX uploads).
+      - name: Check the store for the signed upload
+        if: ${{ vars.CWS_VERIFIED_UPLOADS == 'true' }}
+        env:
+          EXTENSION_ID: ${{ needs.verify.outputs.extension_id }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
+          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          mkdir -p store-evidence
+          node scripts/chrome-web-store.mjs preflight --version "$RELEASE_VERSION" \
+            --expected-id "$EXTENSION_ID" --report store-evidence/submission.json
+
+      # Release integrity (#1731): the uploaded ZIP and its SHA-256 on the GitHub release of its
+      # tag. A release that does not exist yet is made as a draft (its notes are written and
+      # published when the store version goes live); one that exists gets the two files. A file
+      # of the same name that is not this ZIP is never replaced: the step fails instead.
+      - name: Publish the package and its SHA-256 on the GitHub release
+        id: github_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP_SHA256: ${{ needs.verify.outputs.zip_sha256 }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          tag="v${RELEASE_VERSION}"
+          name="Gero-v${RELEASE_VERSION}.zip"
+          dir="$(mktemp -d)"
+          cp "candidate/release-evidence/${name}" "${dir}/${name}"
+          echo "${ZIP_SHA256}  ${name}" > "${dir}/${name}.sha256"
+          # Only a release that does not exist is created; any other failure to read it stops here,
+          # never a second draft for the same tag.
+          if view_error="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1 > /dev/null)"; then
+            echo "Release ${tag} exists"
+          elif printf '%s' "$view_error" | grep -qi 'release not found'; then
+            printf '%s\n' \
+              "SHA-256 of ${name}, the package for the Chrome Web Store: \`${ZIP_SHA256}\`" \
+              "" \
+              "Check a copy: \`gh attestation verify ${name} --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/chrome-web-store.yml --source-ref refs/heads/development\` (build provenance: ${ATTESTATION_URL})" \
+              > "${dir}/notes.md"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "Gero ${RELEASE_VERSION}" --notes-file "${dir}/notes.md"
+          else
+            echo "::error::Could not read release ${tag}: ${view_error}" >&2; exit 1
+          fi
+          existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          if printf '%s\n' "$existing" | grep -qxF "$name"; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "${dir}/attached"
+            if ! echo "${ZIP_SHA256}  ${dir}/attached/${name}" | sha256sum -c --quiet -; then
+              echo "::error::Release ${tag} already has a ${name} that is not this package; nothing was replaced" >&2; exit 1
+            fi
+            echo "Release ${tag} already has this ${name}"
+          else
+            gh release upload "$tag" "${dir}/${name}" --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release upload "$tag" "${dir}/${name}.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          {
+            echo "### Release integrity"
+            echo ""
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| ${name} SHA-256 | \`${ZIP_SHA256}\` |"
+            echo "| Build provenance | ${ATTESTATION_URL} |"
+            echo "| GitHub release | ${tag} (a new one stays a draft: publish it, with its notes, once the store version is live; required for release integrity) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # The report holds store states and versions only: no token or credential.
       - name: Keep the store's answer
         if: ${{ !cancelled() }}
@@ -718,6 +875,8 @@ jobs:
 
       - name: Summary
         if: ${{ !cancelled() }}
+        env:
+          GITHUB_RELEASE_OUTCOME: ${{ steps.github_release.outcome }}
         run: |
           node --input-type=module <<'NODE' >> "$GITHUB_STEP_SUMMARY"
           import fs from 'node:fs';
@@ -725,6 +884,19 @@ jobs:
           if (!fs.existsSync(file)) { console.log('### Nothing reached the Chrome Web Store'); process.exit(0); }
           const report = JSON.parse(fs.readFileSync(file, 'utf8'));
           if (!report.ok) { console.log(`### Chrome Web Store step failed\n\n${report.error}`); process.exit(0); }
+          if (report.signedUpload) {
+            // The key holder signs the ZIP published on the GitHub release: without it, nothing is ready.
+            if (process.env.GITHUB_RELEASE_OUTCOME !== 'success') {
+              console.log(`### Gero ${report.version} is NOT ready for its signed upload\n`);
+              console.log(`The store checks passed, but "Publish the package and its SHA-256 on the GitHub release" did not succeed (${process.env.GITHUB_RELEASE_OUTCOME || 'not run'}), so release v${report.version} does not hold the package to sign. See that step's log.`);
+              process.exit(0);
+            }
+            console.log(`### Gero ${report.version} is ready for its signed upload\n`);
+            console.log(`Item \`${report.itemId}\` takes only CRX files signed with the release owner's key, so nothing was uploaded.`);
+            console.log(`The release owner signs \`Gero-v${report.version}.zip\` from release v${report.version} and uploads the CRX in the Developer Dashboard (runbook: Verified CRX uploads).`);
+            console.log('The submission and deploy_percentage inputs were not used: choose them in the dashboard.');
+            process.exit(0);
+          }
           const next = {
             staged: 'In review. Once approved, publish it from the Developer Dashboard.',
             publish: 'In review. It goes live as soon as it is approved.',

@@ -10,6 +10,8 @@ import ledgerUtils from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { createKeystoneSignRequest, keystoneTxWitnessSet } from '@/shared/utils/keystone';
 import networks from '@/utils/networks';
+import i18n from '@/plugins/i18n';
+import type Transport from '@ledgerhq/hw-transport';
 
 /**
  * Signs exact transaction bytes on the logged wallet's hardware device and returns the
@@ -41,6 +43,37 @@ const HARDWARE_TYPES: readonly string[] = [WalletType.Ledger, WalletType.Trezor,
 /** Whether this wallet type signs on a device (Ledger, Trezor, Keystone). */
 export function signsOnDevice(type: string | null | undefined): boolean {
   return typeof type === 'string' && HARDWARE_TYPES.includes(type);
+}
+
+/**
+ * The Ledger could not be reached (picker closed, not plugged in, busy, Chrome needing a
+ * click). Its message is the one a user can act on; a raw transport error never reaches a
+ * page (classifyLedgerError). Nothing was signed.
+ */
+export class DeviceConnectError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeviceConnectError';
+  }
+}
+
+/**
+ * Chrome's "User cancelled the requestDevice() chooser": the user closed the Bluetooth device
+ * picker. Passed through as it is, so the flows that read it as a change of mind still do
+ * (the swap widget matches /cancel/). Closing the USB picker reads "No device selected".
+ */
+function isChooserCancel(e: unknown): e is Error {
+  return e instanceof Error && e.name === 'NotFoundError' && /cancel/i.test(e.message);
+}
+
+/**
+ * A failure to reach the Ledger, as a DeviceConnectError with a message a user can act on.
+ * A closed Bluetooth picker is returned unchanged: it is a cancel, not a failure.
+ */
+export function deviceConnectError(e: unknown): Error {
+  if (e instanceof DeviceConnectError || isChooserCancel(e)) return e;
+  const { message, recognized } = ledgerUtils.classifyLedgerError(e);
+  return new DeviceConnectError(recognized ? message : String(i18n.t('wallet.ledgerConnectionError')));
 }
 
 function cardanoUtxos(): Cardano.Utxo[] {
@@ -147,6 +180,32 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
     keystoneReject = null;
   }
 
+  /**
+   * Open the logged Ledger's connection now, on the transport `sign` will use. A caller that
+   * checks the transaction before signing calls this first: Chrome shows its device picker
+   * (needed when it forgot the Ledger) only within a few seconds of a click, so the device is
+   * reached before the checks' round trips. Signs nothing. Other wallets need no connection.
+   * A failure is thrown as a DeviceConnectError. Resolves to the connection, for `release`,
+   * or null for a wallet that needs none.
+   */
+  async function connect(): Promise<Transport | null> {
+    if (walletStore.loggedWallet?.type !== WalletType.Ledger) return null;
+    try {
+      return (opts.getIsBT?.() ?? false) ? await ledgerUtils.connectViaBT() : await ledgerUtils.connectViaUSB();
+    } catch (e) {
+      throw deviceConnectError(e);
+    }
+  }
+
+  /**
+   * Close the logged Ledger's connection unless a signature is using it. Given the connection
+   * `connect` opened, closes only that one, never a newer one. Other wallets hold none.
+   */
+  async function release(only?: Transport | null): Promise<void> {
+    if (walletStore.loggedWallet?.type !== WalletType.Ledger) return;
+    await ledgerUtils.releaseTransport(only ?? undefined);
+  }
+
   /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */
   function sign(cbor: string): Promise<string> {
     switch (walletStore.loggedWallet?.type) {
@@ -159,6 +218,8 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
 
   return {
     sign,
+    connect,
+    release,
     keystone: { keystoneType, keystoneCbor, keystoneShow, onKeystoneScan, cancelKeystone, failKeystone },
   };
 }

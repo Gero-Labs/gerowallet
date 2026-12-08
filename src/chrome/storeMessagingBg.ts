@@ -7,6 +7,7 @@
 import { getContextType } from '@/utils/storageSync';
 import { debugLog } from '@/utils/debug';
 import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
+import { addWorkerConnectHandler } from '@/chrome/workerEventGate';
 
 type StoreUpdateMessage = {
   type: 'STORE_UPDATE';
@@ -69,8 +70,9 @@ class BackgroundStoreMessaging {
       return;
     }
 
-    // Listen for incoming connections
-    chrome.runtime.onConnect.addListener((port) => {
+    // Listen for incoming connections. Through the worker's gate: a page that connects while
+    // the worker starts is held there, its STORE_SUBSCRIBE included, until this handler exists.
+    addWorkerConnectHandler((port) => {
       if (port.name === 'store-sync' && isOwnExtensionPageSender(port.sender, ownExtension())) {
         this.handleNewConnection(port);
       }
@@ -121,6 +123,13 @@ class BackgroundStoreMessaging {
       this.storeSubscriptions.set(storeName, new Set());
     }
     this.storeSubscriptions.get(storeName)!.add(port);
+    // Answered at once: a page that hears nothing on its port knows the port never reached this
+    // handler (storeMessaging.service.ts, SUBSCRIBE_ACK_MS).
+    try {
+      port.postMessage({ type: 'STORE_SUBSCRIBED', storeName });
+    } catch {
+      // The page is gone; its disconnect cleans up.
+    }
     this.sendSnapshot(storeName, port);
   }
 

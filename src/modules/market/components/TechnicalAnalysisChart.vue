@@ -186,6 +186,9 @@ async function initChart() {
         borderColor: 'rgba(197, 203, 206, 0.2)',
         timeVisible: true,
         secondsVisible: false,
+        // Room after the newest candle: with none, its time label sat on the price scale's
+        // edge and was cut off ("14:(").
+        rightOffset: 4,
       },
     });
 

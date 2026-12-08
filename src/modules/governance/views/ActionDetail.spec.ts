@@ -71,6 +71,9 @@ vi.mock('@/modules/governance/components/actions/BodyTallyCard.vue', () => ({
 vi.mock('@/modules/governance/components/actions/VoteCta.vue', () => ({
   default: { name: 'VoteCta', props: ['action'], render: () => null },
 }));
+vi.mock('@/modules/gerovault/governance/VaultVoteCard.vue', () => ({
+  default: { name: 'VaultVoteCard', props: ['vaultId', 'action'], render: () => null },
+}));
 vi.mock('@/modules/governance/components/actions/StatusPill.vue', () => ({
   default: { name: 'StatusPill', props: ['status'], render: () => null },
 }));
@@ -601,5 +604,27 @@ describe('ActionDetail without its metadata document', () => {
       expect(committeeCard()?.props('composition')).toMatchObject({ yesPct: 14.29 });
       expect(committeeCard()?.props('counts')).toMatchObject({ notVoted: null });
     });
+  });
+});
+
+describe('ActionDetail opened for a vault', () => {
+  const VAULT = 'ab'.repeat(32);
+
+  it('shows the vault’s vote card in place of the single-key vote', async () => {
+    wrapper = mount(ActionDetail, { props: { vaultId: VAULT }, attachTo: document.body, global: { config: { globalProperties: mockGlobalProperties({ $t }) }, stubs: { 'v-icon': true, 'v-skeleton-loader': true } } });
+    await settle();
+    const card = wrapper.findComponent({ name: 'VaultVoteCard' });
+    expect(card.exists()).toBe(true);
+    expect(card.props('vaultId')).toBe(VAULT);
+    expect(card.props('action')).toMatchObject({ txHash: 'aa'.repeat(32), index: 0 });
+    expect(wrapper.findComponent({ name: 'VoteCta' }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'CastVoteDialog' }).exists()).toBe(false);
+  });
+
+  it('keeps the single-key vote everywhere else', async () => {
+    wrapper = mountPage();
+    await settle();
+    expect(wrapper.findComponent({ name: 'VaultVoteCard' }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'VoteCta' }).exists()).toBe(true);
   });
 });

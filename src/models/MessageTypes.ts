@@ -51,6 +51,24 @@ export enum MessageTypes {
   // "Add account" for a recovery-phrase or Google wallet: the xpub of another of
   // its accounts. Only the public key comes back; see chrome/addAccountKeys.ts.
   DERIVE_ACCOUNT_XPUB = 'DERIVE_ACCOUNT_XPUB',
+  /** GeroVault: the wallet's CIP-1854 account public key, from its root key in the background. */
+  GEROVAULT_DERIVE_ACCOUNT_KEY = 'GEROVAULT_DERIVE_ACCOUNT_KEY',
+  /** GeroVault: the wallet's own witness file for a vault spend, signed in the background. */
+  GEROVAULT_SIGN_VAULT_BUNDLE = 'GEROVAULT_SIGN_VAULT_BUNDLE',
+  // GV-106: a vault owner's Ledger signs one checked transaction (ledgerSignFlow.ts)
+  GEROVAULT_LEDGER_SIGN_PREPARE = 'GEROVAULT_LEDGER_SIGN_PREPARE',
+  GEROVAULT_LEDGER_SIGN_BEGIN = 'GEROVAULT_LEDGER_SIGN_BEGIN',
+  GEROVAULT_LEDGER_SIGN_FINISH = 'GEROVAULT_LEDGER_SIGN_FINISH',
+  // GV-108: the same three steps for a vault owner's Keystone (ledgerSignFlow.ts, walletType Keystone)
+  GEROVAULT_KEYSTONE_SIGN_PREPARE = 'GEROVAULT_KEYSTONE_SIGN_PREPARE',
+  GEROVAULT_KEYSTONE_SIGN_BEGIN = 'GEROVAULT_KEYSTONE_SIGN_BEGIN',
+  GEROVAULT_KEYSTONE_SIGN_FINISH = 'GEROVAULT_KEYSTONE_SIGN_FINISH',
+  // GV-107: the same three steps for a vault owner's Trezor (ledgerSignFlow.ts, walletType Trezor)
+  GEROVAULT_TREZOR_SIGN_PREPARE = 'GEROVAULT_TREZOR_SIGN_PREPARE',
+  GEROVAULT_TREZOR_SIGN_BEGIN = 'GEROVAULT_TREZOR_SIGN_BEGIN',
+  GEROVAULT_TREZOR_SIGN_FINISH = 'GEROVAULT_TREZOR_SIGN_FINISH',
+  /** GeroVault: this wallet's DRep key announcement for a vault (GV-93), signed in the background. */
+  GEROVAULT_ANNOUNCE_DREP_KEY = 'GEROVAULT_ANNOUNCE_DREP_KEY',
   // Live support chat: one-time-per-wallet identity handshake. BG asks Nexus for a
   // nonce, CIP-8 signs the challenge subject with the wallet's STAKE key (same
   // machinery as PRODUCE_DEVICE_REGISTER_PROOF), and returns the pseudonymous
@@ -227,12 +245,15 @@ export enum MessageTypes {
   NOTIFY_SET_BROWSER_ENABLED = 'NOTIFY_SET_BROWSER_ENABLED',
   NOTIFY_ENABLE_WALLET = 'NOTIFY_ENABLE_WALLET', // carries auth (password | privateKeyBytes) for the proof
   NOTIFY_DISABLE_WALLET = 'NOTIFY_DISABLE_WALLET',
+  NOTIFY_ENSURE_VAULT_DEVICE = 'NOTIFY_ENSURE_VAULT_DEVICE',
+  NOTIFY_SET_VAULT_FINDABLE = 'NOTIFY_SET_VAULT_FINDABLE',
   NOTIFY_SET_PREFS = 'NOTIFY_SET_PREFS',
   NOTIFY_WALLET_REMOVED = 'NOTIFY_WALLET_REMOVED', // sent BEFORE GeroStore.removeWallet
   FORGET_MIDNIGHT_WALLET_DATA = 'FORGET_MIDNIGHT_WALLET_DATA', // sent BEFORE GeroStore.removeWallet (PRIV-01)
   NOTIFY_PRESENT = 'NOTIFY_PRESENT', // worker -> page (B-M2)
   NOTIFY_INBOX_READ = 'NOTIFY_INBOX_READ', // page -> worker: one e, or all (B-M3 bell)
   NOTIFY_INBOX_CLEAR = 'NOTIFY_INBOX_CLEAR',
+  NOTIFY_INBOX_SETTLE = 'NOTIFY_INBOX_SETTLE', // page -> worker: the bell opened; answered vault rows leave "Needs you"
   NOTIFY_WATCH_ORDERS = 'NOTIFY_WATCH_ORDERS', // swap widget -> worker: register a submitted swap for fill/cancel alerts
   // Market dialog -> worker, after a list, reprice or move went through: have gero-sync watch the new Gero
   // listing for a sale (`nft_sold`). `{ walletId?, ownerPkh?, listingRefs }`; the worker uses the LOGGED wallet and

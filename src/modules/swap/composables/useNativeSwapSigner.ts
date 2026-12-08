@@ -54,6 +54,13 @@ export interface NativeSwapSignerOptions {
    * else must pay the wallet.
    */
   orderBuilder: OrderBuilder;
+  /**
+   * The Ledger connect the host already started on the user's click (ledgerSigningClick.ts),
+   * taken once per signature: its outcome, a DeviceConnectError or null, is used instead of
+   * connecting again, so a device picker the user closed is not shown a second time. Null,
+   * or no option, when the host started none.
+   */
+  takeDeviceConnect?: () => Promise<Error | null> | null;
 }
 
 /** The protocol's transaction size limit, in bytes, until the epoch parameters are loaded. */
@@ -242,7 +249,35 @@ export function useNativeSwapSigner(opts: NativeSwapSignerOptions) {
 
   async function signTx(unsignedTxCbor: string, bound?: SpendBound): Promise<string> {
     assertFitsOneTransaction(unsignedTxCbor);
-    await assertWithinBound(unsignedTxCbor, bound ?? (await opts.getSpendBound?.()) ?? DEFAULT_ORDER_SPEND_BOUND);
+    // A Ledger is reached while the order is checked, not after: the check proves the inputs
+    // over the network, and by then Chrome would no longer show its device picker. The connect
+    // starts first and is awaited after the check, so a refused order is reported as refused
+    // even when the Ledger could not be reached. Opening the device signs nothing.
+    const clicked = opts.takeDeviceConnect?.() ?? null;
+    const viaBluetooth = clicked === null && (opts.getIsBT?.() ?? false);
+    let opened: Awaited<ReturnType<typeof hardware.connect>> = null;
+    const connecting: Promise<Error | null> = clicked
+      ?? hardware.connect().then(
+        (transport) => { opened = transport; return null; },
+        (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+      );
+    try {
+      await assertWithinBound(unsignedTxCbor, bound ?? (await opts.getSpendBound?.()) ?? DEFAULT_ORDER_SPEND_BOUND);
+    } catch (e) {
+      if (viaBluetooth) {
+        // A Bluetooth connect can take up to 12 s to give up on a Ledger that is off: report
+        // the refusal now and free the Ledger once the connect settles: only the connection
+        // this attempt opened, never one a retry has opened since.
+        void connecting.then((failed) => (failed ? undefined : hardware.release(opened)));
+      } else {
+        // Settle the connect first (a USB device picker may still be open), so a host that
+        // frees the Ledger on a refusal frees the one the user picks too.
+        await connecting;
+      }
+      throw e;
+    }
+    const unreachable = await connecting;
+    if (unreachable) throw unreachable;
     // Hardware wallets sign in the page, so a collateral input borrowed from the Nexus pool
     // gets its co-signature here; password and PRF wallets get it in the worker's SIGN_TX.
     if (signsOnDevice(walletStore.loggedWallet?.type)) {

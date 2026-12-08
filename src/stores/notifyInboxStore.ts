@@ -1,6 +1,6 @@
 // The in-app notification centre behind the bell (B-M3). The worker writes every push it
 // showed to the `notifyInbox` key of the notify store (private store, notifyStorage.ts);
-// pages mirror that key here and send NOTIFY_INBOX_READ / NOTIFY_INBOX_CLEAR back, so the
+// pages mirror that key here and send NOTIFY_INBOX_READ / NOTIFY_INBOX_CLEAR / NOTIFY_INBOX_SETTLE back, so the
 // worker stays the only writer.
 
 import { reactive } from 'vue';
@@ -54,6 +54,10 @@ export const notifyInboxStore = {
     // Optimistic: the storage change from the worker confirms it a moment later.
     state.items = state.items.map((i) => ((e === null || i.e === e) && i.readAt === null ? { ...i, readAt: now } : i));
     await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.NOTIFY_INBOX_READ, data: e === null ? {} : { e } });
+  },
+  /** Asks the worker to move answered vault rows out of "Needs you" (the storage mirror follows). */
+  async settle(): Promise<void> {
+    await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.NOTIFY_INBOX_SETTLE, data: {} });
   },
   async clear(): Promise<void> {
     state.items = [];

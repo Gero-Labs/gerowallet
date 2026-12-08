@@ -15,6 +15,7 @@ import type { IUnifiedUtxo, IBalance } from '@/chains/common/interfaces';
 import type { SolanaTransaction } from '@/chains/solana/solanaWireSync';
 import type { SolanaNft } from '@/chains/solana/solanaNfts';
 import { listedLovelace, reviveOwnListings, type OwnListing } from '@/chrome/nftMarket/ownListings';
+import { VAULT_REMINDER_ALARM } from '@/services/vaultProposals/proposalReminders';
 
 interface WhitelistedEntry {
   domain: string;
@@ -66,11 +67,16 @@ export function matchesDappWhitelistEntry(origin: string, entryDomain: string): 
 }
 
 /**
+ * Alarms a logout or a wallet switch keeps. The vault reminders (GV-30) belong to the device, not
+ * to the open wallet: cleared here, they would not come back until the worker restarts.
+ */
+export const SYSTEM_ALARMS: readonly string[] = ['auto-lock-check', 'clearProcessedDomains', VAULT_REMINDER_ALARM];
+
+/**
  * Clear only wallet-specific Chrome alarms
  * Preserves system alarms like 'auto-lock-check' and 'clearProcessedDomains'
  */
 function clearWalletSpecificAlarms() {
-  const SYSTEM_ALARMS = ['auto-lock-check', 'clearProcessedDomains'];
 
   chrome.alarms.getAll((alarms) => {
     alarms.forEach((alarm) => {
@@ -151,6 +157,11 @@ export interface WalletStore {
   connectedDapps?: any[];
   // Bitcoin-specific state
   bitcoinBalance?: IBalance;  // Bitcoin balance (available, total, locked)
+  /**
+   * Gero Sync said older Bitcoin history exists that it did not send (`history_truncated`,
+   * gero-sync docs/bitcoin-wire.md): the History must say it is incomplete.
+   */
+  bitcoinHistoryTruncated?: boolean;
   // Solana-specific state (Gero Sync SOLANA, docs/solana-wire.md). Kept apart from the
   // Cardano-shaped `transactions` / `account` so no Cardano consumer ever reads it.
   solana?: SolanaWalletState;
@@ -305,6 +316,7 @@ export const walletStore = reactive<WalletStore>({
   connectedDapps: [],
   // Bitcoin state
   bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+  bitcoinHistoryTruncated: false,
   // Solana state
   solana: emptySolanaState(),
   solanaTransactions: [],
@@ -554,6 +566,12 @@ export default {
     broadcastFromBackground({ transactions });
   },
 
+  setBitcoinHistoryTruncated(bitcoinHistoryTruncated: boolean) {
+    if (walletStore.bitcoinHistoryTruncated === bitcoinHistoryTruncated) return;
+    walletStore.bitcoinHistoryTruncated = bitcoinHistoryTruncated;
+    broadcastFromBackground({ bitcoinHistoryTruncated });
+  },
+
   /** Solana history, deduped and newest first (see mergeSolanaTransactions). */
   setSolanaTransactions(solanaTransactions: SolanaTransaction[]) {
     walletStore.solanaTransactions = solanaTransactions;
@@ -700,11 +718,12 @@ export default {
     broadcastFromBackground({ contacts });
   },
 
-  setBackup(value: boolean) {
+  /** Resolves once the `backup` row is written, so a reader of the wallet DB (the worker) sees it. */
+  async setBackup(value: boolean): Promise<void> {
     if (walletStore.config && walletStore.loggedWallet) {
       walletStore.config.backup = value;
       broadcastFromBackground({ config: walletStore.config });
-      setWalletConfiguration(walletStore.loggedWallet.id, 'backup', value);
+      await setWalletConfiguration(walletStore.loggedWallet.id, 'backup', value);
     }
   },
 
@@ -820,6 +839,7 @@ export default {
       rewards: [],
       connectedDapps: [],
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+      bitcoinHistoryTruncated: false,
       solana: emptySolanaState(),
       solanaTransactions: [],
       solanaNfts: {},
@@ -861,6 +881,7 @@ export default {
       contacts: {},
       connectedDapps: [],
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+      bitcoinHistoryTruncated: false,
       solana: emptySolanaState(),
       solanaTransactions: [],
       solanaNfts: {},

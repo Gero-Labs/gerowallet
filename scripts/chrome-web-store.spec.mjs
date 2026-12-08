@@ -8,9 +8,10 @@ import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
+import { browserFiles, ownershipFixture } from './ownership-package.fixture.mjs';
 import {
   API_ROOT, SCOPE, TOKEN_URI, accessToken, checkBeforeUpload, checkE2eQualification, checkOldPackage, checkUpgradeRehearsal, compareVersions, recoveryVersion, upgradeRehearsalTests,
-  extensionIdForPublicKey, releaseToStore, storeClient, verifyStoreCandidate,
+  extensionIdForPublicKey, preflightStore, releaseToStore, storeClient, verifyStoreCandidate,
 } from './chrome-web-store.mjs';
 
 const KEY = Buffer.from('synthetic-public-manifest-key').toString('base64');
@@ -174,6 +175,12 @@ describe('releaseToStore', () => {
     expect(result).toMatchObject({ submission: 'staged', upload: { uploadState: 'SUCCEEDED', crxVersion: '2.8.0' }, submissionState: 'PENDING_REVIEW' });
   });
 
+  it('publishes on approval by default, to everyone when no percentage is given', async () => {
+    const { calls, client } = fakeStore();
+    await release(client, { submission: 'publish' });
+    expect(JSON.parse(calls[2].body)).toEqual({ publishType: 'DEFAULT_PUBLISH' });
+  });
+
   it('publishes on approval, to a percentage when one is given', async () => {
     const { calls, client } = fakeStore();
     await release(client, { submission: 'publish', deployPercentage: 10 });
@@ -219,6 +226,21 @@ describe('releaseToStore', () => {
   });
 });
 
+describe('preflightStore', () => {
+  it('reads the status only, for an item that takes signed CRX uploads', async () => {
+    const { calls, client } = fakeStore({ status: { publicKey: PEM, publishedItemRevisionStatus: { state: 'PUBLISHED', distributionChannels: [{ crxVersion: '2.7.2' }] } } });
+    const result = await preflightStore({ client, itemId: ITEM, version: '2.8.0' });
+    expect(calls.map(call => call.url)).toEqual([`${API_ROOT}/v2/publishers/publisher-1/items/${ITEM}:fetchStatus`]);
+    expect(result).toMatchObject({ itemId: ITEM, version: '2.8.0', signedUpload: true, before: { published: { state: 'PUBLISHED' } } });
+  });
+
+  it('stops for the same reasons as a release', async () => {
+    const { calls, client } = fakeStore({ status: { submittedItemRevisionStatus: { state: 'PENDING_REVIEW' } } });
+    await expect(preflightStore({ client, itemId: ITEM, version: '2.8.0' })).rejects.toThrow('in review');
+    expect(calls.some(call => !call.url.endsWith(':fetchStatus'))).toBe(false);
+  });
+});
+
 describe('verifyStoreCandidate', () => {
   let root;
   const SHA = 'a'.repeat(40);
@@ -243,8 +265,10 @@ describe('verifyStoreCandidate', () => {
       manifest_version: 3, version: '2.8.0', key: KEY,
       background: { service_worker: 'background/index.js' },
       options_page: 'index.html', side_panel: { default_path: 'sidepanel/index.html' },
+      optional_permissions: ['nativeMessaging'],
       content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; form-action 'none'; base-uri 'none';" },
     }));
+    for (const file of browserFiles) write(extension(), 'ownership/' + file, ownershipFixture(file));
     write(extension(), 'background/index.js', 'export {};');
     write(extension(), 'assets/crypto.wasm', Buffer.from([0, 97, 115, 109]));
     write(extension(), 'index.html', '<p>dashboard</p>');
@@ -253,6 +277,25 @@ describe('verifyStoreCandidate', () => {
     cpSync(extension(), unzipped(), { recursive: true });
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it('rejects a ZIP that lost the parallel CPU runtime', () => {
+    rmSync(join(unzipped(), 'ownership/runtime/msmworker.wasm'));
+    expect(verify().problems.join('\n')).toContain('ZIP: Missing or empty ownership asset: ownership/runtime/msmworker.wasm');
+  });
+
+  it('rejects a stale GPU bridge and a replaced CPU guard even when their checksums were recorded', () => {
+    for (const tree of [extension(), unzipped()]) {
+      write(tree, 'ownership/runtime/webgpu.js', 'stale');
+      write(tree, 'ownership/runtime/guard.js', 'changed');
+    }
+    record({ ok: true });
+    const { problems } = verify();
+    for (const label of ['extension directory', 'ZIP']) {
+      expect(problems).toContain(label + ': Unexpected ownership asset: ownership/runtime/webgpu.js');
+      expect(problems).toContain(label + ': Unrecognized ownership CPU worker: ownership/runtime/guard.js');
+    }
+    expect(problems).toHaveLength(4);
+  });
 
   it('accepts the tested package and reports its extension ID', () => {
     expect(verify()).toEqual({ ok: true, problems: [], extensionId: ITEM });

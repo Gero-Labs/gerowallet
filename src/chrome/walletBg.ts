@@ -73,6 +73,13 @@ import {
   type BitcoinAddressSet,
   type BitcoinAddressTypeName,
 } from '@/chains/bitcoin/bitcoinKeyManager';
+import {
+  BITCOIN_WATCHED_TYPE_COUNT,
+  DEFAULT_BITCOIN_WATCH_DEPTH,
+  bitcoinWatchDepthGrew,
+  parseBitcoinWatchDepth,
+  type BitcoinWatchDepth,
+} from '@/chains/bitcoin/bitcoinWatchDepth';
 import WalletStore, { spendableControlledAmount, type Account } from '@/stores/walletStore';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import {
@@ -84,6 +91,7 @@ import {
   resolveAsset,
 } from '@/shared/utils/resolver';
 import { carriesSigningCreds, isMarkedToFail, paymentKeyHash } from '@/shared/utils/keyCreds';
+import { assertNoVaultSignature } from '@/shared/utils/vaultSignGuard';
 import { getDb, setWalletConfiguration } from '@/db/wallet-db';
 import MusicStore from '@/stores/musicStore';
 import SyncService from '@/services/sync.service';
@@ -157,6 +165,7 @@ import type { ConnectorIntentRequest } from '@/chains/midnight/midnightConnector
 import { asBuildStep } from '@/chains/midnight/midnightBuildFailure';
 import { midnightKeystore, schnorrHex, validateMidnightSigningSegments } from '@/chains/midnight/midnightLedger';
 import { resolveMidnightLedger } from '@/chains/midnight/midnightChainLedger';
+import { submittedTxConcernsWallet } from './submittedTxOwnership';
 import {
   assertNativeNightConversionSupported,
   validateShieldedTokenType,
@@ -2008,11 +2017,55 @@ export class WalletBg {
     const addressType = (this.addressType || 'segwit') as BitcoinAddressTypeName;
     return (this.bitcoinAddressSet ??= deriveBitcoinAddressSetFromXpubs(
       { [addressType]: this.publicKey },
-      this.network
+      this.network,
+      this.bitcoinWatchDepth
     ));
   }
 
   private bitcoinAddressSet?: BitcoinAddressSet;
+
+  /** How deep the watched set reaches per chain; grows with use (`bitcoinWatchDepth.ts`). */
+  private bitcoinWatchDepth: BitcoinWatchDepth = { ...DEFAULT_BITCOIN_WATCH_DEPTH };
+
+  private static readonly BITCOIN_WATCH_DEPTH_CONFIG_KEY = 'bitcoinWatchDepth';
+
+  getBitcoinWatchDepth(): BitcoinWatchDepth {
+    return { ...this.bitcoinWatchDepth };
+  }
+
+  /**
+   * Restore the depth a previous session grew the watched set to, so the first
+   * SUBSCRIBE already covers it. Call before {@link deriveBitcoinAddressSet}.
+   */
+  async loadBitcoinWatchDepth(): Promise<void> {
+    try {
+      const db = await this.getDb();
+      const row = await db.table('config').where({ key: WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY }).first();
+      const depth = parseBitcoinWatchDepth(row?.value, BITCOIN_WATCHED_TYPE_COUNT);
+      if (bitcoinWatchDepthGrew(this.bitcoinWatchDepth, depth)) {
+        this.bitcoinWatchDepth = depth;
+        this.bitcoinAddressSet = undefined;
+      }
+    } catch (e) {
+      debugLog('BTC: could not restore the watched address depth', e);
+    }
+  }
+
+  /**
+   * Deepen the watched set (never shallower) and persist it. Returns true when it grew,
+   * so the caller re-subscribes with the larger set.
+   */
+  async growBitcoinWatchDepth(next: BitcoinWatchDepth): Promise<boolean> {
+    const grown: BitcoinWatchDepth = {
+      0: Math.max(this.bitcoinWatchDepth[0], next[0]),
+      1: Math.max(this.bitcoinWatchDepth[1], next[1]),
+    };
+    if (!bitcoinWatchDepthGrew(this.bitcoinWatchDepth, grown)) return false;
+    this.bitcoinWatchDepth = grown;
+    this.bitcoinAddressSet = undefined;
+    await setWalletConfiguration(this.id, WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY, JSON.stringify(grown));
+    return true;
+  }
 
   async fetchBitcoinUtxos(): Promise<IUnifiedUtxo[]> {
     const { BitcoinApi } = await import('@/api/bitcoin-api');
@@ -2734,6 +2787,12 @@ export class WalletBg {
       throw new Error(NFT_MARKET_SIGN_REFUSAL_MESSAGE);
     }
 
+    // GeroVault: a vault owner's signature is given on the vault screen only. Refused here, before
+    // the root key is decrypted: a CIP-1854 key other than 0/0 in the plan, or a transaction that
+    // touches a known vault (vaultSignGuard.ts). This signer derives every key under its 1852'
+    // account, so it never made a 1854' witness; the rule keeps it that way for every caller.
+    await assertNoVaultSignature(transaction, addresses, utxos);
+
     // Get root private key
     let rootPrivateKey: Bip32PrivateKey;
     if (privateKeyBytes) {
@@ -2784,6 +2843,45 @@ export class WalletBg {
    * @param _utxos - UTXOs for transaction schema conversion
    * @returns Promise with transaction ID
    */
+  /**
+   * Stores a transaction this wallet submitted as a pending row of its history, which Gero Sync's
+   * push of the same transaction confirms. Only a transaction that is the wallet's own
+   * (`submittedTxConcernsWallet`): Gero Sync never pushes another one, such as a GeroVault
+   * proposal, so its row would stay pending forever. When the wallet's keys cannot be derived the
+   * row is stored as before, since `pendingSpends` keeps a spent UTxO out of the next send by it.
+   */
+  async recordSubmittedTx(txIdResponse: string, txCbor: string): Promise<void> {
+    const txDeserialized: Cardano.Tx = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(txCbor));
+    let concerns = true;
+    try {
+      concerns = submittedTxConcernsWallet(txDeserialized, {
+        payment: new Set(this.derivePaymentCredentials()),
+        stake: this.ownStakeCredential(),
+      });
+    } catch (e) {
+      debugLog('Pending row: could not derive the wallet keys, storing the row', e);
+    }
+    if (!concerns) {
+      debugLog(`Submitted ${txIdResponse} is not this wallet's own: no pending row`);
+      return;
+    }
+    const pendingTx = {
+      id: txIdResponse, // Required for a database key path
+      tx_hash: txIdResponse,
+      block_hash: '',
+      block_height: 0,
+      epoch_no: 0,
+      absolute_slot: 0,
+      tx_timestamp: Math.floor(Date.now() / 1000),
+      tx_size: 0,
+      cbor: txCbor,
+      pending: true,
+      utxo: null, // No UTXO data for submitted transactions
+      ...txDeserialized, // Spreads body, witness, auxiliaryData, isValid, etc.
+    };
+    await this.setAccountTransactions([pendingTx]);
+  }
+
   async submitTx(txInput: string | Cardano.Tx, _utxos: unknown[]): Promise<string> {
     let txCbor: string;
 
@@ -2815,25 +2913,7 @@ export class WalletBg {
         // of treating a status-less error as a lost response.
         throw unexpectedSubmitResponseError(txIdResponse);
       }
-      // Create transaction record using sync service pattern
-      const txDeserialized: Cardano.Tx = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(txCbor));
-      const pendingTx = {
-        id: txIdResponse, // Required for a database key path
-        tx_hash: txIdResponse,
-        block_hash: '',
-        block_height: 0,
-        epoch_no: 0,
-        absolute_slot: 0,
-        tx_timestamp: Math.floor(Date.now() / 1000),
-        tx_size: 0,
-        cbor: txCbor,
-        pending: true,
-        utxo: null, // No UTXO data for submitted transactions
-        ...txDeserialized, // Spreads body, witness, auxiliaryData, isValid, etc.
-      };
-
-      // Store transaction in a database
-      this.setAccountTransactions([pendingTx]).catch(e => console.error('Error storing transaction:', e));
+      this.recordSubmittedTx(txIdResponse, txCbor).catch(e => console.error('Error storing transaction:', e));
 
       return txIdResponse;
     } catch (error) {

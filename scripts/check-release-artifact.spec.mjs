@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
+import { browserFiles, ownershipFixture, retiredGpuFiles, retiredNativeFiles } from './ownership-package.fixture.mjs';
 
 let directory;
 const key = Buffer.from('synthetic-public-manifest-key').toString('base64');
-const options = { expectedVersion: '3.0.0', expectedId: extensionIdForKey(key) };
+const options = { expectedVersion: '3.0.0', expectedId: extensionIdForKey(key), env: {} };
 const write = (name, contents) => { mkdirSync(dirname(join(directory, name)), { recursive: true }); writeFileSync(join(directory, name), contents); };
 const updateManifest = change => {
   const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
@@ -41,6 +42,124 @@ describe('release artifact gate', () => {
     expect(report.wasmFiles).toEqual(['assets/crypto.wasm']);
   });
 
+  describe('ownership build opt-ins', () => {
+    const browser = { VITE_OWNERSHIP_ENABLED: 'true' };
+    const legacyNative = { ...browser, VITE_OWNERSHIP_NATIVE: 'true' };
+    const parallel = { ...browser, VITE_OWNERSHIP_PARALLEL: '1' };
+    const isolation = {
+      cross_origin_embedder_policy: { value: 'require-corp' },
+      cross_origin_opener_policy: { value: 'same-origin' },
+    };
+    const packageFiles = files => files.forEach(file => write('ownership/' + file, ownershipFixture(file)));
+    const inspect = env => inspectReleaseArtifact(directory, { ...options, env }).problems;
+
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('requires parallel CPU assets by default and honors a disabled custom build', () => {
+      vi.stubEnv('VITE_OWNERSHIP_ENABLED', undefined);
+      vi.stubEnv('VITE_OWNERSHIP_NATIVE', 'true');
+      const inspectDefault = () => inspectReleaseArtifact(directory, { expectedVersion: options.expectedVersion }).problems;
+      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/msm-worker.js'));
+      expect(inspectDefault()).toContainEqual(expect.stringContaining('ownership/runtime/proof-destination.wasm'));
+      vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'false');
+      expect(inspectDefault()).toEqual([]);
+    });
+
+    it('reads release flags from the environment when no explicit env is passed', () => {
+      vi.stubEnv('VITE_OWNERSHIP_ENABLED', 'true');
+      const report = inspectReleaseArtifact(directory, { expectedVersion: options.expectedVersion });
+      expect(report.problems).toContainEqual(expect.stringContaining('ownership/runtime/guard.js'));
+    });
+
+    it.each([{}, { VITE_OWNERSHIP_ENABLED: '1' }, { VITE_OWNERSHIP_NATIVE: 'true', VITE_OWNERSHIP_PARALLEL: '1' }])(
+      'keeps ownership off without the exact master opt-in %j', env => {
+        updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+        expect(inspect(env)).toEqual([]);
+        write('ownership/stale.json', '{}');
+        expect(inspect(env)).toContainEqual(expect.stringContaining('VITE_OWNERSHIP_ENABLED=true'));
+      },
+    );
+
+    it('accepts a browser-only release, including unrelated optional Midnight access', () => {
+      packageFiles(browserFiles);
+      expect(inspect(browser)).toEqual([]);
+      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+      expect(inspect({ ...browser, VITE_OWNERSHIP_NATIVE: '1', VITE_OWNERSHIP_PARALLEL: 'true' })).toEqual([]);
+    });
+
+    it.each(browserFiles)('rejects a browser build missing %s', missing => {
+      packageFiles(browserFiles.filter(name => name !== missing));
+      expect(inspect(browser)).toEqual([expect.stringContaining('ownership/' + missing)]);
+    });
+
+    it.each(retiredNativeFiles)('rejects retired %s even when the old flag is set', file => {
+      packageFiles([...browserFiles, file]);
+      updateManifest(manifest => { manifest.optional_permissions = ['nativeMessaging']; });
+      expect(inspect(legacyNative)).toEqual([expect.stringContaining(file)]);
+      expect(inspect(browser)).toEqual([expect.stringContaining(file)]);
+    });
+
+    it.each(retiredNativeFiles)('rejects retired %s outside ownership/ even in a disabled build', file => {
+      write('assets/' + file, 'fixture');
+      expect(inspect({})).toEqual([expect.stringContaining(file)]);
+    });
+
+    it('rejects a bundled connection to the retired host but allows old pairing data cleanup', () => {
+      write('background/index.js', "removePrivate('io.gerowallet.ownership.pairing.v1');");
+      expect(inspect({})).toEqual([]);
+      write('background/index.js', "chrome.runtime.connectNative('io.gerowallet.ownership');");
+      expect(inspect({})).toEqual([expect.stringContaining('retired native ownership host')]);
+    });
+
+    it.each([...retiredGpuFiles, 'runtime/extra.js', 'runtime/sub/module.wasm', 'assets/extra.js'])(
+      'rejects unexpected ownership asset %s even with CPU isolation enabled', file => {
+        packageFiles([...browserFiles, file]);
+        expect(inspect(browser)).toEqual([expect.stringContaining(file)]);
+        updateManifest(manifest => Object.assign(manifest, isolation));
+        expect(inspect(parallel)).toEqual([expect.stringContaining(file)]);
+      },
+    );
+
+    it('rejects a changed or empty CPU guard', () => {
+      packageFiles(browserFiles);
+      write('ownership/runtime/guard.js', 'self.onmessage = () => navigator.gpu.requestAdapter();');
+      expect(inspect(browser)).toEqual([expect.stringContaining('Unrecognized ownership CPU worker')]);
+      write('ownership/runtime/guard.js', '');
+      expect(inspect(browser)).toEqual([expect.stringContaining('Missing or empty ownership asset')]);
+    });
+
+    it.each(['openOwnershipGPU', 'createOwnershipMSM', 'finishOwnershipMSM', 'ownershipCurveWGSL', 'msmPort'])(
+      'rejects the retired %s bridge in a renamed bundle', api => {
+        write('assets/extra.js', 'self.' + api + ' = () => {};');
+        expect(inspect({})).toEqual([expect.stringContaining('retired ownership GPU bridge')]);
+      },
+    );
+
+    it('never requires native messaging even if the retired flag is set', () => {
+      packageFiles(browserFiles);
+      expect(inspect(legacyNative)).toEqual([]);
+      updateManifest(manifest => { manifest.permissions = ['nativeMessaging']; });
+      expect(inspect(legacyNative)).toEqual([expect.stringContaining('required permission')]);
+    });
+
+    it.each(Object.keys(isolation))('rejects unexpected, missing or wrong %s', policy => {
+      updateManifest(manifest => { manifest[policy] = isolation[policy]; });
+      expect(inspect({ VITE_OWNERSHIP_PARALLEL: '1' })).toEqual([expect.stringContaining(policy)]);
+      packageFiles(browserFiles);
+      expect(inspect(browser)).toEqual([expect.stringContaining(policy)]);
+      updateManifest(manifest => { Object.assign(manifest, isolation); delete manifest[policy]; });
+      expect(inspect(parallel)).toEqual([expect.stringContaining(policy)]);
+      updateManifest(manifest => { manifest[policy] = { value: 'wrong' }; });
+      expect(inspect(parallel)).toEqual([expect.stringContaining(policy)]);
+    });
+
+    it('allows parallel proving with optional Midnight access', () => {
+      packageFiles(browserFiles);
+      updateManifest(manifest => Object.assign(manifest, isolation, { optional_permissions: ['nativeMessaging'] }));
+      expect(inspect(parallel)).toEqual([]);
+    });
+  });
+
   it.each([
     ['wrong version', manifest => { manifest.version = '2.7.3'; }],
     ['missing identity', manifest => { delete manifest.key; }],
@@ -66,9 +185,17 @@ describe('release artifact gate', () => {
     ['index.html', '<script>runCode()</script>'],
     ['assets/app.js', 'import("https://example.org/code.js")'],
     ['old-release.zip', 'stale archive'],
+    ['assets/app.js', 'const GEROVAULT_FORCED_ON = true;'],
+    ['background/index.js', 'var env = { "VITE_GEROVAULT_FORCE_ON": "true" };'],
   ])('rejects malformed executable or stale packaged content in %s', (file, content) => {
     write(file, content);
     expect(inspectReleaseArtifact(directory, options).ok).toBe(false);
+  });
+
+  it('accepts the GeroVault test switch off, folded or read at run time', () => {
+    write('assets/app.js', 'const GEROVAULT_FORCED_ON = false;');
+    write('background/index.js', 'const GEROVAULT_FORCED_ON = __vite_import_meta_env__["VITE_GEROVAULT_FORCE_ON"] === "true";');
+    expect(inspectReleaseArtifact(directory, options).problems).toEqual([]);
   });
 
   it('reports identity as unverified unless an expected release ID is supplied', () => {

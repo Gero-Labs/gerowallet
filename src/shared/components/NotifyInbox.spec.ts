@@ -6,6 +6,7 @@ import { mount } from '@vue/test-utils';
 
 const hoisted = vi.hoisted(() => ({
   items: [] as Array<{ readAt: number | null; [key: string]: unknown }>,
+  settle: vi.fn(async () => undefined),
 }));
 
 vi.mock('@/stores/notifyInboxStore', () => ({
@@ -15,6 +16,7 @@ vi.mock('@/stores/notifyInboxStore', () => ({
     unread: () => hoisted.items.filter((i) => i.readAt === null).length,
     markRead: vi.fn(),
     clear: vi.fn(),
+    settle: hoisted.settle,
   },
 }));
 vi.mock('@/stores/notifySettingsStore', () => ({
@@ -125,5 +127,30 @@ describe('NotifyInbox stuck-items row', () => {
 
     expect(view.findAll('.notify-inbox__section').map((el) => el.text())).toEqual(['Needs you']);
     expect(view.findAll('.notify-inbox__row')).toHaveLength(2);
+  });
+});
+
+describe('NotifyInbox dated backup path rows (GV-70)', () => {
+  it('shows one standing row per vault whose backup path is near or open, without any push, and opens that vault', async () => {
+    const opensAtMs = Date.UTC(2028, 11, 1, 10);
+    const w = render({ vaultBackups: [
+      { vaultId: 'ab'.repeat(32), name: 'Ops treasury', daysLeft: 12, opensAtMs, passed: false },
+      { vaultId: 'cd'.repeat(32), daysLeft: 0, opensAtMs, passed: true },
+    ] });
+    const rows = w.findAll('[data-test="inbox-vault-backup"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain('12');
+    await rows[1].trigger('click');
+    expect(w.emitted('vaultBackup')?.[0]).toEqual(['cd'.repeat(32)]);
+  });
+});
+
+describe('NotifyInbox answered vault rows', () => {
+  it('asks the worker to move answered vault rows out of "Needs you" each time it opens', async () => {
+    hoisted.settle.mockClear();
+    const w = render({ open: false });
+    expect(hoisted.settle).not.toHaveBeenCalled();
+    await w.setProps({ open: true });
+    expect(hoisted.settle).toHaveBeenCalledTimes(1);
   });
 });

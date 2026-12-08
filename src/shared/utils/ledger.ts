@@ -28,6 +28,7 @@ import { debugLog } from '@/utils/debug';
 import { DeviceModel } from '@ledgerhq/devices';
 import { signLedgerTransaction } from '@/shared/utils/ledgerSignTransaction';
 import { assertCip113SignAllowed } from '@/shared/utils/cip113SignPreflight';
+import { assertNoVaultSignature } from '@/shared/utils/vaultSignGuard';
 import { accountIndexFromKeys, assertAccountIndices, cardanoAccountPath, accountXpub, type AccountXpub } from '@/shared/utils/walletAccount';
 import type { BitcoinHardwareAccount } from '@/chains/bitcoin/bitcoinKeyManager';
 import { ACCOUNT_XPUB_VERSION, bitcoinAccountPath, bitcoinAddressPath } from '@/chains/bitcoin/bitcoinPaths';
@@ -50,10 +51,19 @@ const timeout = (ms: number, message: string) => {
   });
 };
 
+/** A connect that landed after a newer connection of the other kind: it closed itself (stepAsideForNewer). */
+export const LEDGER_TRANSPORT_SUPERSEDED = 'Ledger connection replaced by a newer one';
+
 export default {
   _transport: null,
   _transportType: null,
   _transportClose: null,
+  /** A USB connect in progress: a second caller waits for it instead of opening a second picker. */
+  _usbConnecting: null as Promise<Transport> | null,
+  /** A Bluetooth connect in progress, shared the same way: two connects would open two GATT links. */
+  _btConnecting: null as Promise<Transport> | null,
+  /** Device calls in progress (a signature waiting on the device): releaseTransport leaves the connection open. */
+  _inUse: 0,
   _ledger: null,
   usbDevice: undefined,
   async initLedger(isBluetooth: boolean, path: string): Promise<{
@@ -146,21 +156,30 @@ export default {
       if (this._transport && this._transportType === 'WebUSB') {
         return this._transport;
       }
-      let transport: Transport;
-      try {
-        transport = await TransportWebUSB.create();
-      } catch (e) {
-        const usbDevice = await navigator.usb.requestDevice({
-          filters: [{ vendorId: 11415 }],
+      // A Bluetooth connection left open is closed first, not dropped open. Unconditional: the
+      // signature switching transports is the one using the device.
+      if (this._transport) await this.closeTransport();
+      // A Ledger this page already has permission for opens without Chrome's device picker,
+      // so it needs no click. Only when none is permitted (first use, or Chrome forgot it after
+      // a reboot or a replug) is the picker shown: Chrome draws it only right after a click.
+      // An error opening a permitted device (locked, busy in Ledger Live) is thrown as it is:
+      // showing the picker for it would only end in "No device selected".
+      // The click that starts a signature and the signature itself can both connect (the swap
+      // opens the Ledger on the Swap click), so a connect in progress is shared.
+      if (this._usbConnecting) return this._usbConnecting;
+      this._usbConnecting = (async (): Promise<Transport> => {
+        const transport: Transport = (await TransportWebUSB.openConnected()) ?? (await TransportWebUSB.request());
+        await this.stepAsideForNewer(transport, 'WebUSB');
+        transport.on('disconnect', () => {
+          // Only this transport's own disconnect clears it, never a newer one's.
+          if (this._transport === transport) this.setActiveTransport(null, null);
         });
-        transport = await TransportWebUSB.open(usbDevice);
-        throw e;
-      }
-      transport.on('disconnect', () => {
-        this.setActiveTransport(null, null);
+        this.setActiveTransport(transport, 'WebUSB');
+        return transport;
+      })().finally(() => {
+        this._usbConnecting = null;
       });
-      this.setActiveTransport(transport, 'WebUSB');
-      return transport;
+      return this._usbConnecting;
       } else {
         throw new Error(i18n.t('wallet.ledgerWebUSBNotSupported') as string);
       }
@@ -180,26 +199,81 @@ export default {
         console.log('[LEDGER-BT] Reusing existing Bluetooth transport');
         return this._transport;
       }
+      // A USB connection left open is closed first, not dropped open. Unconditional: the
+      // signature switching transports is the one using the device.
+      if (this._transport) await this.closeTransport();
 
-      console.log('[LEDGER-BT] Creating new Bluetooth transport...');
-      try {
-        const transport: Transport = await BluetoothTransport.create(12e3);
-        console.log('[LEDGER-BT] Bluetooth transport created successfully:', transport);
+      if (this._btConnecting) return this._btConnecting;
+      this._btConnecting = (async (): Promise<Transport> => {
+        console.log('[LEDGER-BT] Creating new Bluetooth transport...');
+        let transport: Transport;
+        try {
+          transport = await BluetoothTransport.create(12e3);
+          console.log('[LEDGER-BT] Bluetooth transport created successfully:', transport);
+        } catch (error) {
+          console.error('[LEDGER-BT] Bluetooth transport creation failed:', error);
+          throw error;
+        }
+        // Outside the try: stepping aside for a newer connection is not a failed connect.
+        await this.stepAsideForNewer(transport, 'WebBLE');
 
         transport.on('disconnect', () => {
           console.log('[LEDGER-BT] Bluetooth transport disconnected');
-          this.setActiveTransport(null, null);
+          if (this._transport === transport) this.setActiveTransport(null, null);
         });
 
         this.setActiveTransport(transport, 'WebBLE');
         return transport;
-      } catch (error) {
-        console.error('[LEDGER-BT] Bluetooth transport creation failed:', error);
-        throw error;
-      }
+      })().finally(() => {
+        this._btConnecting = null;
+      });
+      return this._btConnecting;
       } else {
         throw new Error(i18n.t('wallet.ledgerBluetoothNotSupported') as string);
       }
+  },
+  /**
+   * Close the open connection, if any, so the Ledger is free for Ledger Live or another
+   * wallet. The next connect waits for the close and reopens it (without the device picker
+   * when Chrome still permits the Ledger). With `only`, closes it only when it is still that
+   * connection.
+   */
+  async releaseTransport(only?: Transport): Promise<void> {
+    // A signature still waiting on the device keeps its connection.
+    if (this._inUse > 0) return;
+    // A caller freeing the connection it opened leaves a newer one (a retry's) alone.
+    if (only && this._transport !== only) return;
+    await this.closeTransport();
+  },
+  /** Close the open connection whoever is using it. releaseTransport is the guarded one. */
+  async closeTransport(): Promise<void> {
+    const transport: Transport | null = this._transport;
+    if (!transport) return;
+    this.setActiveTransport(null, null);
+    const closing: Promise<void> = transport.close().catch((e: unknown) => debugLog('Ledger: closing the transport failed', e));
+    this._transportClose = closing;
+    await closing;
+    if (this._transportClose === closing) this._transportClose = null;
+  },
+  /**
+   * A connect that lands after a connection of the other kind was opened meanwhile (a slow
+   * Bluetooth connect, a USB picker left open, while the user retried the other way) closes
+   * itself and throws, instead of replacing the newer connection a signature may be using and
+   * leaving it open unreferenced.
+   */
+  async stepAsideForNewer(transport: Transport, type: 'WebUSB' | 'WebBLE'): Promise<void> {
+    if (!this._transport || this._transportType === type) return;
+    debugLog(`Ledger: a ${type} connect landed after a newer ${this._transportType} connection; closing it`);
+    await transport.close().catch((e: unknown) => debugLog('Ledger: closing a superseded transport failed', e));
+    throw new Error(LEDGER_TRANSPORT_SUPERSEDED);
+  },
+  async whileInUse<T>(run: () => Promise<T>): Promise<T> {
+    this._inUse += 1;
+    try {
+      return await run();
+    } finally {
+      this._inUse -= 1;
+    }
   },
   setActiveTransport(transport: Transport, type: string) {
     this._transportClose = null;
@@ -210,7 +284,18 @@ export default {
     }
   },
 
-  async txToLedger(
+  /** Sign on the Ledger. The connection stays open while it runs (releaseTransport waits). */
+  txToLedger(
+    tx: Cardano.Tx,
+    keys: Keys,
+    utxos: Cardano.Utxo[],
+    isUsb: boolean,
+    network: NetworkInfo,
+    originalTxCbor?: string,
+  ): Promise<Cardano.Signatures> {
+    return this.whileInUse(() => this._txToLedger(tx, keys, utxos, isUsb, network, originalTxCbor));
+  },
+  async _txToLedger(
     tx: Cardano.Tx,
     keys: Keys,
     utxos: Cardano.Utxo[],
@@ -227,6 +312,8 @@ export default {
     // Ledger signs in the page, which cannot read the CIP-113 refusal index; every caller,
     // the dApp approvals included, passes through here, so the worker is asked here.
     await assertCip113SignAllowed(deserializedTx.toCbor(), i18n.t('wallet.ledgerSigningFailed') as string);
+    // No vault owner's signature outside the vault screen (vaultSignGuard.ts), before any device is opened.
+    await assertNoVaultSignature(deserializedTx.toCore(), keys, utxos);
     const txBody: Cardano.TxBody = tx.body;
     const knownAddresses: GroupedAddress[] = this.createKnownAddressesFromKeys(keys, network);
     const inputResolver: Cardano.InputResolver = this.createInputResolver(utxos);
@@ -288,7 +375,12 @@ export default {
    * owner mode, `txInKeyPathMap` may need the hot input present with an
    * explicit third-party/no-path marker instead of being omitted — adjust here.
    */
-  async poolOwnerWitness(
+  poolOwnerWitness(
+    tx: Cardano.Tx, keys: Keys, utxos: Cardano.Utxo[], isUsb: boolean, network: NetworkInfo,
+  ): Promise<Cardano.Signatures> {
+    return this.whileInUse(() => this._poolOwnerWitness(tx, keys, utxos, isUsb, network));
+  },
+  async _poolOwnerWitness(
     tx: Cardano.Tx, keys: Keys, utxos: Cardano.Utxo[], isUsb: boolean, network: NetworkInfo,
   ): Promise<Cardano.Signatures> {
     const deserializedTx: Serialization.Transaction = Serialization.Transaction.fromCore(tx);
@@ -326,7 +418,12 @@ export default {
     const version: GetVersionResponse = await ledger.getVersion();
     if (!version) throw new Error(i18n.t('wallet.ledgerAppClosed') as string);
   },
-  async signData(address: string, payload: string, network: NetworkInfo, accountIndex: number, isUsb: boolean, knownAddresses?: GroupedAddress[]): Promise<{signatureHex: string; signingPublicKeyHex: string; addressFieldHex: string}> {
+  signData(
+    address: string, payload: string, network: NetworkInfo, accountIndex: number, isUsb: boolean, knownAddresses?: GroupedAddress[],
+  ): Promise<{signatureHex: string; signingPublicKeyHex: string; addressFieldHex: string}> {
+    return this.whileInUse(() => this._signData(address, payload, network, accountIndex, isUsb, knownAddresses));
+  },
+  async _signData(address: string, payload: string, network: NetworkInfo, accountIndex: number, isUsb: boolean, knownAddresses?: GroupedAddress[]): Promise<{signatureHex: string; signingPublicKeyHex: string; addressFieldHex: string}> {
     const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
     const ledger: Ada = new Ada(transport);
     await this.ensureLedgerVersion(ledger);
@@ -523,6 +620,31 @@ export default {
     };
   },
   /**
+   * The device's own status error behind a Ledger failure, or undefined. `LedgerKeyAgent` and
+   * `signLedgerTransaction` wrap it (`TransportError` / `AuthenticationError`, a ComposableError
+   * holding it as `innerError`), so a caller checking `instanceof DeviceStatusError` on what it
+   * caught never sees it. Follows `innerError` and `cause` a few levels down.
+   */
+  ledgerDeviceStatus(e: unknown): DeviceStatusError | undefined {
+    let current: unknown = e;
+    for (let depth = 0; depth < 5 && current; depth++) {
+      if (current instanceof DeviceStatusError) return current;
+      const wrapped = current as { innerError?: unknown; cause?: unknown };
+      current = wrapped.innerError ?? wrapped.cause;
+    }
+    return undefined;
+  },
+  /**
+   * The text a signing screen shows for a Ledger failure: the device's status in the user's
+   * language when there is one (a rejection on the device included, however the SDK wrapped it),
+   * otherwise `fallback`. The raw message is never shown: it carries the SDK's wrapping
+   * ("Ledger transport failed due to …") or a transport stack.
+   */
+  ledgerSignErrorText(e: unknown, fallback: string): string {
+    const { message, recognized } = this.classifyLedgerError(e);
+    return recognized ? message : fallback;
+  },
+  /**
    * Map a Ledger failure to the message a user can act on.
    *
    * `recognized` says whether the mapping actually identified the failure.
@@ -535,8 +657,9 @@ export default {
     const message = typeof rawMessage === 'string' ? rawMessage : undefined;
     const t = (key: string) => i18n.t(key) as string;
 
-    if (e instanceof DeviceStatusError) {
-      switch (e.code) {
+    const device = this.ledgerDeviceStatus(e);
+    if (device) {
+      switch (device.code) {
         case 0x5515:
         case 0x6E11:
           return { message: t('wallet.ledgerDeviceLockedError'), recognized: true };
@@ -550,13 +673,15 @@ export default {
           return { message: t('wallet.ledgerInvalidStateRestart'), recognized: true };
         case 0x6982:
           return { message: t('wallet.ledgerSecurityNotSatisfied'), recognized: true };
+        // Rejected on the device: 0x6985 on Cardano app 8, 0x6E09 on app 7.
         case 0x6985:
+        case 0x6E09:
           return { message: t('wallet.ledgerTransactionRejected'), recognized: true };
         case 0x6A80:
           return { message: t('wallet.ledgerInvalidData'), recognized: true };
         default: {
           // Keep the status code for debugging while providing user-friendly copy
-          const errorCode = e.code ? ` (Error code: 0x${e.code.toString(16).toUpperCase()})` : '';
+          const errorCode = device.code ? ` (Error code: 0x${device.code.toString(16).toUpperCase()})` : '';
           return { message: `${t('common.error')}${errorCode}. ${t('wallet.ledgerConnectionError')}`, recognized: true };
         }
       }
@@ -566,6 +691,16 @@ export default {
     }
     if (message?.includes('No device selected') || message?.includes('device not found')) {
       return { message: t('wallet.ledgerNoDevice'), recognized: true };
+    }
+    // "Must be handling a user gesture to show a permission request": the Ledger may well be
+    // plugged in, but Chrome forgot it and the device picker was asked for too long after a
+    // click. Trying again asks right after the click.
+    if (message?.includes('user gesture')) {
+      return { message: t('wallet.ledgerPickAgain'), recognized: true };
+    }
+    // connectViaUSB and connectViaBT throw these already translated.
+    if (message === t('wallet.ledgerWebUSBNotSupported') || message === t('wallet.ledgerBluetoothNotSupported')) {
+      return { message, recognized: true };
     }
     if (message?.includes('Failed to Retrieve Cardano App Version')) {
       return { message: t('wallet.ledgerCannotConnectApp'), recognized: true };
