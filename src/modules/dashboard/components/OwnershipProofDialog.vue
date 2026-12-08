@@ -9,7 +9,11 @@
     icon="mdi-shield-key-outline"
     @close="close"
   >
-    <v-card-text class="proof-body pt-2 pt-sm-3 px-1 px-sm-5 pb-0 pb-sm-5">
+    <v-card-text
+      class="proof-body pt-2 pt-sm-3 px-1 px-sm-5 pb-0 pb-sm-5"
+      :data-ownership-stage="credential ? 'verified' : running ? stage : undefined"
+      :data-ownership-backend="running || credential ? 'cpu' : undefined"
+    >
       <section v-if="intro" class="proof-intro">
         <h3 class="t-body">{{ t('settings.ownership.intro.title') }}</h3>
         <p class="t-body mt-1">{{ t('settings.ownership.intro.description') }}</p>
@@ -27,7 +31,7 @@
         <div class="proof-actions mt-5">
           <GButton tier="secondary" @click="close">{{ t('settings.ownership.intro.later') }}</GButton>
           <GButton tier="primary" class="proof-explore" @click="explore">
-            {{ t(NATIVE_OWNERSHIP_ENABLED ? 'settings.ownership.intro.explore' : 'common.continue') }}
+            {{ t('settings.ownership.intro.explore') }}
           </GButton>
         </div>
       </section>
@@ -47,10 +51,13 @@
         </div>
       </section>
       <template v-else>
-        <div v-if="running || credential" class="proof-method t-body-sm">
-          <span>{{ t('settings.ownership.method.' + method) }}</span>
+        <div v-if="running || credential" class="proof-runtime t-body-sm">
+          <span class="proof-processor">
+            <v-icon size="17" aria-hidden="true">mdi-chip</v-icon>
+            <span>{{ t('settings.ownership.cpu') }}</span>
+          </span>
           <time v-if="elapsed > 0" class="g-num" :datetime="'PT' + elapsed + 'S'">
-            {{ t('midnight.send.provingElapsed', { n: elapsed }) }}
+            {{ elapsedText }}
           </time>
         </div>
         <div v-if="credential" role="status">
@@ -80,31 +87,24 @@
           <p class="t-body mb-0">{{ t('settings.ownership.wait') }}</p>
         </div>
         <template v-else>
-          <div v-if="prepared && method === 'browser'" class="proof-prepared mb-4">
+          <div v-if="prepared" class="proof-prepared mb-4">
             <h3 class="t-body">
               <v-icon size="19" color="var(--g-accent)" aria-hidden="true">mdi-check-circle-outline</v-icon>
               {{ t('settings.ownership.files.ready') }}
             </h3>
             <p class="t-body-sm mt-1">{{ t('settings.ownership.files.local') }}</p>
-            <GButton compact class="proof-change" tier="tertiary" @click="changeMethod">
-              {{ t(NATIVE_OWNERSHIP_ENABLED ? 'settings.ownership.files.change' : 'settings.ownership.files.back') }}
+            <GButton compact class="proof-manage-data" tier="tertiary" @click="manageData">
+              {{ t('settings.ownership.files.manage') }}
             </GButton>
           </div>
-          <OwnershipProofMethods
-            v-else-if="twoFactor !== null"
-            ref="methods"
-            :model-value="method"
-            @update:model-value="choose"
-            @ready="setReady"
-            @guide="showGuide"
-          />
-          <div v-if="method === 'browser' && !prepared && (diskData || removed)" class="proof-cache mt-3">
+          <OwnershipProofSetup v-else-if="twoFactor !== null" :cached="cached" @guide="showGuide" />
+          <div v-if="!prepared && (diskData || removed)" class="proof-cache mt-3">
             <p role="status" class="t-body-sm">{{ t('settings.ownership.files.' + (removed ? 'removed' : cached ? 'saved' : 'partial')) }}</p>
             <GButton v-if="diskData" compact tier="tertiary" class="proof-clear" :loading="clearing" @click="removeData">
               {{ t('settings.ownership.files.remove') }}
             </GButton>
           </div>
-          <form v-if="twoFactor !== null && methodReady" id="ownership-auth" autocomplete="off" @submit.prevent="prove">
+          <form v-if="readyToAuthorize" id="ownership-auth" autocomplete="off" @submit.prevent="prove">
             <p v-if="prf" class="t-body d-flex align-center ga-2 mb-3">
               <v-icon aria-hidden="true" size="20" color="var(--g-accent)">mdi-fingerprint</v-icon>
               {{ t('settings.ownership.passKey') }}
@@ -139,21 +139,13 @@
           <template v-else>
             <GButton tier="secondary" @click="close">{{ t('common.cancel') }}</GButton>
             <GButton
-              v-if="!running && method === 'browser' && !prepared && twoFactor !== null"
+              v-if="!running && !prepared && twoFactor !== null"
               class="proof-prepare" tier="primary" :disabled="clearing || inventoryBusy" @click="prepare"
             >
               <v-icon start size="17" aria-hidden="true">{{ cached ? 'mdi-check-decagram-outline' : 'mdi-download-outline' }}</v-icon>
               {{ t('settings.ownership.files.' + (cached ? 'verify' : 'download')) }}
             </GButton>
-            <GButton
-              v-if="!running && method !== 'browser' && (!methodReady || error)"
-              class="proof-use-browser"
-              :tier="methods?.showAvailability ? 'primary' : 'tertiary'"
-              @click="choose('browser')"
-            >
-              {{ t('settings.ownership.method.useBrowser') }}
-            </GButton>
-            <GButton v-if="!running && methodReady" tier="primary" type="submit" form="ownership-auth" :disabled="!canSubmit">
+            <GButton v-if="!running && readyToAuthorize" tier="primary" type="submit" form="ownership-auth" :disabled="!canSubmit">
               {{ t('settings.ownership.run') }}
             </GButton>
           </template>
@@ -163,7 +155,7 @@
   </BaseDialog>
   <OwnershipGuide
     v-if="guide"
-    :initial-section="intro ? 'why' : method === 'browser' ? 'data' : 'native'"
+    :initial-section="intro ? 'why' : 'data'"
     @close="guide = false"
   />
 </template>
@@ -171,10 +163,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { useIntervalFn } from '@vueuse/core';
-import { nativeRelay } from '@/chains/cardano/ownership/nativeRelay';
-import { NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import {
-  OWNERSHIP_PORT, type OwnershipMethod, type OwnershipReply, type OwnershipRelayRequest, type OwnershipRequest, type OwnershipStage,
+  OWNERSHIP_PORT, ownershipProgress,
+  type OwnershipReply, type OwnershipRequest, type OwnershipStage,
 } from '@/chains/cardano/ownership/protocol';
 import { getDb } from '@/db/wallet-db';
 import type { Wallet } from '@/models/types';
@@ -182,7 +173,7 @@ import { evaluateWalletPrf, type PrfWalletRef } from '@/shared/utils/passkeyPrf'
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import OwnershipProofMethods from './OwnershipProofMethods.vue';
+import OwnershipProofSetup from './OwnershipProofSetup.vue';
 import OwnershipGuide from './OwnershipGuide.vue';
 import { clearOwnershipAssets, hasOwnershipAssets, prepareOwnershipAssets } from '@/chains/cardano/ownership/prepare';
 
@@ -214,32 +205,25 @@ const hasSpendingPassword = ref(false);
 const needsPassword = computed(() => !props.prf || hasSpendingPassword.value || twoFactor.value === true);
 const password = ref('');
 const code = ref('');
-// Opening the dialog always starts in the browser, even on a paired device.
-const method = ref<OwnershipMethod>('browser');
-const methods = ref<InstanceType<typeof OwnershipProofMethods>>();
-const nativeReady = ref(false);
-// The pairing the user consented to. Sent with a native request so the worker
-// can refuse a pairing forgotten or replaced from another tab.
-const nativePairing = ref<string>();
-const methodReady = computed(() => !intro.value && !preparing.value && !clearing.value
-  && (method.value === 'browser' ? prepared.value : NATIVE_OWNERSHIP_ENABLED && nativeReady.value));
+const readyToAuthorize = computed(() => !intro.value && !preparing.value && !clearing.value &&
+  prepared.value && twoFactor.value !== null);
 const running = ref(false);
 const stage = ref<OwnershipStage | 'passKey'>('init');
 const fraction = ref(0);
-// The native helper reports stage changes only. A fixed percentage would
-// appear stalled through the whole computation.
 const showProgress = computed(() => stage.value === 'prove' && fraction.value > 0);
 const elapsed = ref(0);
+const elapsedText = computed(() => elapsed.value < 60
+  ? t('settings.ownership.seconds', { seconds: elapsed.value })
+  : t('settings.ownership.duration', { minutes: Math.floor(elapsed.value / 60), seconds: elapsed.value % 60 }));
 let started = 0;
 function tick() { elapsed.value = Math.floor((performance.now() - started) / 1000); }
 const timer = useIntervalFn(tick, 1000, { immediate: false });
 const credential = ref('');
 const error = ref('');
-const canSubmit = computed(() => !running.value && !credential.value && methodReady.value && twoFactor.value !== null &&
+const canSubmit = computed(() => !running.value && !credential.value && readyToAuthorize.value &&
   (!props.prf || !!passKey.value) && (!needsPassword.value || !!password.value) &&
   (!twoFactor.value || /^\d{6}$/.test(code.value)));
 let port: chrome.runtime.Port | undefined;
-let relay: ReturnType<typeof nativeRelay> | undefined;
 let prompt: AbortController | undefined;
 
 // This read controls only the prompt. The background verifies the current policy independently.
@@ -289,7 +273,7 @@ function cancelDownload(): void {
 }
 
 async function prepare(): Promise<void> {
-  if (preparing.value || clearing.value || inventoryBusy.value || method.value !== 'browser' || intro.value || running.value) return;
+  if (preparing.value || clearing.value || inventoryBusy.value || intro.value || running.value) return;
   clearInputs();
   const controller = new AbortController();
   download = controller;
@@ -341,7 +325,7 @@ async function removeData(): Promise<void> {
   }
 }
 
-function changeMethod(): void {
+function manageData(): void {
   clearInputs();
   error.value = '';
   prepared.value = false;
@@ -358,22 +342,6 @@ function clearInputs(): void {
   code.value = '';
 }
 
-function choose(next: OwnershipMethod): void {
-  if (running.value || next === method.value || (!NATIVE_OWNERSHIP_ENABLED && next !== 'browser')) return;
-  clearInputs();
-  error.value = '';
-  nativeReady.value = false;
-  nativePairing.value = undefined;
-  prepared.value = false;
-  method.value = next;
-}
-
-function setReady(ready: boolean, pairing?: string): void {
-  nativeReady.value = ready && !!pairing;
-  nativePairing.value = nativeReady.value ? pairing : undefined;
-  if (!nativeReady.value) clearInputs();
-}
-
 function stop(): void {
   download?.abort();
   download = undefined;
@@ -381,8 +349,6 @@ function stop(): void {
   timer.pause();
   prompt?.abort();
   prompt = undefined;
-  relay?.close();
-  relay = undefined;
   const current = port;
   port = undefined;
   running.value = false;
@@ -401,10 +367,6 @@ async function prove(): Promise<void> {
   if (!canSubmit.value) return;
   error.value = '';
   running.value = true;
-  nativeReady.value = false;
-  // Consent is spent on this one request.
-  const pairing = nativePairing.value;
-  nativePairing.value = undefined;
   stage.value = props.prf ? 'passKey' : 'init';
   elapsed.value = 0;
   fraction.value = 0;
@@ -436,21 +398,15 @@ async function prove(): Promise<void> {
       if (port !== current) return;
       port = undefined;
       stop();
-      error.value = method.value === 'browser' ? 'failed' : 'nativeFailed';
+      error.value = 'failed';
     });
-    current.onMessage.addListener((reply: OwnershipReply | OwnershipRelayRequest | { type: 'native-ping' }) => {
+    current.onMessage.addListener((reply: OwnershipReply) => {
       if (port !== current) return;
-      if (NATIVE_OWNERSHIP_ENABLED && method.value !== 'browser') {
-        if (reply.type === 'native-ping') return;
-        if (reply.type === 'native-exchange') {
-          relay ??= nativeRelay(current, method.value, pairing ?? '');
-          void relay.forward(reply.packet);
-          return;
-        }
-      }
       if (reply.type === 'progress') {
-        stage.value = reply.stage;
-        fraction.value = Math.max(0, Math.min(1, reply.fraction));
+        const update = ownershipProgress(reply.stage, reply.fraction);
+        if (!update) return;
+        stage.value = update.stage;
+        fraction.value = update.fraction;
         return;
       }
       tick();
@@ -458,7 +414,7 @@ async function prove(): Promise<void> {
       if (reply.type !== 'result') error.value = 'failed';
       else if (reply.ok === false) {
         error.value = reply.error;
-        if (method.value === 'browser' && reply.error === 'failed') {
+        if (reply.error === 'failed') {
           prepared.value = false;
           void inventory();
         }
@@ -476,13 +432,12 @@ async function prove(): Promise<void> {
     current.postMessage({
       type: 'prove',
       walletId: props.walletId,
-      ...(method.value !== 'browser' && { method: method.value, pairing }),
       ...auth,
       ...(twoFactor.value ? { code: code.value } : {}),
     } satisfies OwnershipRequest);
   } catch {
     stop();
-    error.value = method.value === 'browser' ? 'unavailable' : 'nativeUnavailable';
+    error.value = 'unavailable';
   } finally {
     result?.fill(0);
     passKeyPrf?.fill(0);
@@ -501,8 +456,9 @@ async function prove(): Promise<void> {
 .proof-cache { display: flex; align-items: center; justify-content: space-between; gap: var(--g-s-2); flex-wrap: wrap; }
 .proof-cache p { margin: 0; }
 .proof-success, .proof-actions { display: flex; gap: var(--g-s-2); }
-.proof-method { display: flex; justify-content: space-between; gap: var(--g-s-2); margin-bottom: var(--g-s-2); }
-.proof-method time { color: var(--g-accent); }
+.proof-runtime { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--g-s-2); margin-bottom: var(--g-s-3); }
+.proof-processor { display: inline-flex; gap: var(--g-s-2); align-items: center; color: var(--g-text-2); }
+.proof-runtime time { color: var(--g-accent); font-weight: 600; }
 .proof-success { align-items: center; margin-bottom: var(--g-s-2); }
 .proof-actions { justify-content: flex-end; flex-wrap: wrap; }
 .proof-result summary { color: var(--g-accent); cursor: pointer; padding-block: var(--g-s-2); }

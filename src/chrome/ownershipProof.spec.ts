@@ -14,7 +14,7 @@ import * as passkey from '@/shared/utils/webauthn-prf';
 import { createOwnershipProofPort, type OwnershipProofDeps } from './ownershipProof';
 import { unlockThrottle, UNLOCK_FREE_ATTEMPTS, verifySecondFactor } from './unlockGuards';
 
-const gates = vi.hoisted(() => ({ OWNERSHIP_ENABLED: true, NATIVE_OWNERSHIP_ENABLED: false }));
+const gates = vi.hoisted(() => ({ OWNERSHIP_ENABLED: true }));
 vi.mock('@/chains/cardano/ownership/buildFlags', () => gates);
 
 const own = { id: 'gero', root: 'chrome-extension://gero/' };
@@ -31,7 +31,6 @@ const hash = (index: number) => account(index).derive([0, 0]).toRawKey().toPubli
 beforeAll(async () => { await ready(); });
 beforeEach(async () => {
   gates.OWNERSHIP_ENABLED = true;
-  gates.NATIVE_OWNERSHIP_ENABLED = false;
   vi.stubGlobal('chrome', { storage: { session: {
     get: async () => ({}), set: async () => {}, remove: async () => {},
   } } });
@@ -106,13 +105,12 @@ async function setupPassKey(index = 3) {
 }
 
 const PAIRING = '5a'.repeat(16);
-const nativeOf = (method: string) => (method === 'cpu' || method === 'cuda' ? { method, pairing: PAIRING } : { method });
 
 describe('PassKey ownership authorization', () => {
-  it.each(['browser', 'cpu', 'cuda'] as const)('rejects a disabled %s build before opening the wallet', async method => {
-    gates.OWNERSHIP_ENABLED = method !== 'browser';
+  it('rejects a disabled build before opening the wallet', async () => {
+    gates.OWNERSHIP_ENABLED = false;
     const { open, input, deps } = await setupPassKey();
-    const message = { ...input(), ...nativeOf(method) };
+    const message = input();
     deps.booted = vi.fn();
     const port = open();
     port.send(message);
@@ -123,48 +121,47 @@ describe('PassKey ownership authorization', () => {
     expect(deps.prove).not.toHaveBeenCalled();
   });
 
-  it.each([['browser', 'busy'], ['cuda', 'busy'], ['browser', 'timeout'], ['cpu', 'timeout']])(
-    'reports %s %s without a fallback or a retry', async (method, reason) => {
-      gates.NATIVE_OWNERSHIP_ENABLED = true;
+  it.each(['busy', 'timeout'])(
+    'reports %s without a fallback or a retry', async reason => {
       const { open, input, deps } = await setupPassKey();
       vi.mocked(deps.prove).mockRejectedValueOnce(new Error(reason));
       const port = open();
-      port.send({ ...input(), ...nativeOf(method) });
+      port.send(input());
       await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: reason }]));
       expect(deps.prove).toHaveBeenCalledOnce();
       expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => !byte)).toBe(true);
     });
 
-  it.each(['cpu', 'cuda'] as const)('passes only an authenticated account to %s and refuses silent retry', async method => {
-    gates.NATIVE_OWNERSHIP_ENABLED = true;
+  it('uses the authenticated account, names no method and reports only public progress', async () => {
     const { open, input, deps } = await setupPassKey(3);
     const message = input();
-    const prf = message.passKeyPrf;
     deps.prove = vi.fn(async job => {
-      expect(prf.every(byte => byte === 0)).toBe(true);
-      expect(job).toMatchObject({ account: 3, credential: hash(3), method, pairing: PAIRING });
-      expect(job).not.toHaveProperty('passKeyPrf');
-      job.onProgress('native', 0.05);
-      throw new Error('nativeUnavailable');
+      expect(message.passKeyPrf.every(byte => byte === 0)).toBe(true);
+      expect(Object.keys(job).sort()).toEqual(['account', 'credential', 'onProgress', 'root', 'signal']);
+      expect(job).toMatchObject({ account: 3, credential: hash(3) });
+      job.onProgress('prove', 0.5);
+      job.onProgress('verified', 1);
     });
     const port = open();
-    port.send({ ...message, method, pairing: PAIRING });
+    port.send(message);
     await vi.waitFor(() => expect(port.replies).toEqual([
-      { type: 'progress', stage: 'native', fraction: 0.05 },
-      { type: 'result', ok: false, error: 'nativeUnavailable' },
+      { type: 'progress', stage: 'prove', fraction: 0.5 },
+      { type: 'progress', stage: 'verified', fraction: 1 },
+      { type: 'result', ok: true, credential: hash(3) },
     ]));
     expect(deps.prove).toHaveBeenCalledOnce();
     expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => byte === 0)).toBe(true);
   });
 
-  it.each(['nativeChanged', 'nativeUncertain'] as const)('reports %s for a pairing changed after consent and passes nothing else on', async code => {
-    gates.NATIVE_OWNERSHIP_ENABLED = true;
+  it.each(['native', 'cpu', 'cuda', 'browser', 'browser-cpu'])('rejects stale %s pairing requests before opening a PassKey wallet', async method => {
     const { open, input, deps } = await setupPassKey();
-    vi.mocked(deps.prove).mockRejectedValueOnce(new Error(code));
+    const message = { ...input(), method, pairing: PAIRING };
     const port = open();
-    port.send({ ...input(), method: 'cpu', pairing: PAIRING });
-    await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: code }]));
-    expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => !byte)).toBe(true);
+    port.send(message);
+    expect(port.replies).toEqual([{ type: 'result', ok: false, error: 'invalid' }]);
+    expect(message.passKeyPrf.every(byte => byte === 0)).toBe(true);
+    expect(deps.secondFactor).not.toHaveBeenCalled();
+    expect(deps.prove).not.toHaveBeenCalled();
   });
 
   it.each([0, 3])('opens the group key for account %i with only its PassKey and clears both buffers', async (index) => {
@@ -173,6 +170,7 @@ describe('PassKey ownership authorization', () => {
     let witness: Uint8Array;
     deps.prove = vi.fn(async job => {
       witness = job.root;
+      expect(job).not.toHaveProperty('method');
       expect(job.account).toBe(index);
       expect(Array.from(witness)).toEqual(Array.from(master.bytes()));
     });
@@ -400,8 +398,8 @@ describe('dashboard-only ownership port', () => {
 
   it.each([{ password: '' }, { walletId: '2' }, { account: 4 }, { root: [0] }, { code: 'bad' }, { type: 'sign' },
     { method: 'unknown' }, { method: ['cpu'] }, { method: null }, { host: 'attacker' },
-    // A native request names exactly one consented pairing; others name none.
-    { method: 'cpu' }, { method: 'cuda', pairing: 'XY' }, { method: 'cpu', pairing: PAIRING.toUpperCase() },
+    { method: 'native' }, { method: 'cpu' }, { method: 'cuda' }, { method: 'browser-cpu', relayPort: {} },
+    { method: 'browser' }, { method: 'browser-cpu' }, { relayPort: {} },
     { pairing: PAIRING }, { method: 'browser', pairing: PAIRING }])(
     'does not accept an untrusted request field %o', (extra) => {
       const { open, deps } = setup();
@@ -422,6 +420,11 @@ describe('dashboard-only ownership port', () => {
       onProgress('init', 0);
       onProgress('prove', Number.NaN);
       onProgress('unexpected secret' as 'prove', 0.1);
+      onProgress('native' as 'prove', 0.2);
+      // Anything a prover adds to a progress call never reaches the page.
+      const extra = onProgress as (stage: string, fraction: number, ...rest: unknown[]) => void;
+      extra('prove', 0.3, 'secret');
+      extra('prove', 0.4, 'webgpu', { gpuBatches: 4 });
       onProgress('verified', 1);
     });
     const port = open();
@@ -438,6 +441,8 @@ describe('dashboard-only ownership port', () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(port.replies).toEqual([
       { type: 'progress', stage: 'init', fraction: 0 },
+      { type: 'progress', stage: 'prove', fraction: 0.3 },
+      { type: 'progress', stage: 'prove', fraction: 0.4 },
       { type: 'progress', stage: 'verified', fraction: 1 },
       { type: 'result', ok: true, credential: expected },
     ]);

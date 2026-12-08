@@ -37,7 +37,12 @@ const DEPLOYMENT = 'mainnet:963e7ccb6af75e957ed1a56b8b5fd4927b0177ace9ddfd045175
 function configuration() {
   const threads = navigator.hardwareConcurrency || 4;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-  const workers = Math.min(self.crossOriginIsolated && memory >= 8 ? 16 : 8, Math.max(2, threads - 2));
+  // W8 needs eight MSM workers, which is also proof-tool's own default cap: every
+  // worker is a full WASM instance with its own scratch memory. deviceMemory tops
+  // out at 8, so an 8 GB laptop reads the same as a 64 GB desktop. Raise the pool
+  // only with memory measured on a device that reports eight processors and 8 GB.
+  // The shared-memory probe below still gates the entire pool.
+  const workers = threads >= 8 && memory >= 8 ? 8 : Math.min(6, Math.max(2, threads - 2));
   return {
     artifacts: {
       manifest_url: asset('manifest.json'), manifest_sig_url: asset('manifest.sig'),
@@ -52,12 +57,14 @@ function configuration() {
       msm_worker_wasm_url: runtime('msmworker.wasm'),
     },
     tuning: {
-      worker_count: workers, shard_count: workers, range_fetch_concurrency: 2, chunk_prefetch_window: 2,
-      // In an extension SharedArrayBuffer can exist without cross-origin isolation. Go
-      // selects its CPU engine in that case, which cannot dispatch W1 asynchronously.
+      force_cpu: true, worker_count: workers, shard_count: workers, range_fetch_concurrency: 2, chunk_prefetch_window: 2,
+      // Enable W1 and W8 only after the guard proves that nested workers can share data.
       // The entire signed release is already local. HTTP cache warm-up would reread it for no benefit.
-      chunk_readahead: 0, pinned_decode: true, opt_w1: self.crossOriginIsolated === true, opt_w2: true, opt_w3: true,
-      opt_w5: true, opt_w6: true, opt_w7: true, opt_w8: true,
+      chunk_readahead: 0, pinned_decode: true, opt_w1: false, opt_w2: true, opt_w3: true,
+      // W7 pins shards to individual workers for cache reuse. With all
+      // public files local, let the next free worker take each uneven MSM
+      // shard instead. Every worker still authenticates the chunks it reads.
+      opt_w5: true, opt_w6: true, opt_w7: false, opt_w8: false,
     },
   };
 }
@@ -118,7 +125,7 @@ function request(
         }
         if (data.type !== (type === 'init' ? 'ready' : type + '-result')) return fail();
         cleanup();
-        resolve(type === 'init' ? {} : record(data.result));
+        resolve(type === 'init' ? { shared: data.shared === true } : { result: data.result });
       } catch { fail(); }
     };
     if (signal.aborted) return fail();
@@ -154,30 +161,69 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
     await checkRuntime(controller.signal);
     clearTimeout(deadline);
     if (controller.signal.aborted) throw new Error();
-    worker = new Worker(runtime('guard.js'));
-    const config = configuration();
-    await request(worker, controller.signal, 'init', {
-      wasmUrl: config.artifacts.proof_wasm_url, wasmExecUrl: runtime('wasm_exec.js'),
-      msmWorkerWasmUrl: config.artifacts.msm_worker_wasm_url, gogc: 15, gomemlimit: '3200MiB',
-    });
-    onProgress?.('preflight', 0);
-    const preflight = await request(worker, controller.signal, 'preflight', { requestJson: JSON.stringify(config) });
-    if (preflight['ok'] !== true || preflight['vk_hash'] !== VK || preflight['chunk_manifest'] !== true ||
-        preflight['deployment_id'] !== DEPLOYMENT || preflight['chunks'] !== 64 ||
-        preflight['constraints'] !== 1444667 || preflight['signature_key_id'] !== 'mainnet-8471106-6eff') {
-      throw new Error();
+    // One retry, broad on purpose. The guard reports every worker failure as the same bare
+    // error, so a fault in the worker pool cannot be told from any other. Whatever fails while
+    // the pool is in use (init with the pool requested, or prove on shared memory) is tried
+    // once more in a fresh worker on a single thread: the pool is the only difference between
+    // the two attempts. A timeout or a cancel is final, a failed preflight or an invalid result
+    // never retries, and the second attempt has no retry of its own.
+    for (let attempt = 0; ; attempt++) {
+      worker = new Worker(runtime('guard.js'));
+      const config = configuration();
+      const parallel = attempt === 0 && config.tuning.worker_count >= 8;
+      let ready;
+      try {
+        ready = await request(worker, controller.signal, 'init', {
+          wasmUrl: config.artifacts.proof_wasm_url, wasmExecUrl: runtime('wasm_exec.js'),
+          msmWorkerWasmUrl: config.artifacts.msm_worker_wasm_url, gogc: 15, gomemlimit: '3200MiB',
+          parallel,
+        });
+      } catch (error) {
+        if (!parallel || controller.signal.aborted || (error instanceof Error && error.message === 'timeout')) throw error;
+        worker.terminate();
+        worker = undefined;
+        onProgress?.('init', 0);
+        continue;
+      }
+      const shared = parallel && ready['shared'] === true;
+      // In this pinned runtime force_cpu disables the CPU worker pool as well.
+      // With shared memory the upstream sharded engine still runs entirely in WASM.
+      config.tuning.force_cpu = !shared;
+      config.tuning.opt_w1 = config.tuning.opt_w8 = shared;
+      onProgress?.('preflight', 0);
+      const preflightReply = await request(worker, controller.signal, 'preflight', { requestJson: JSON.stringify(config) });
+      const preflight = record(preflightReply['result']);
+      if (preflight['ok'] !== true || preflight['vk_hash'] !== VK || preflight['chunk_manifest'] !== true ||
+          preflight['deployment_id'] !== DEPLOYMENT || preflight['chunks'] !== 64 ||
+          preflight['constraints'] !== 1444667 || preflight['signature_key_id'] !== 'mainnet-8471106-6eff') {
+        throw new Error();
+      }
+      onProgress?.('prove', 0);
+      // Retain a retry copy only while the shared CPU pool may need a serial retry.
+      const transferred = shared ? key.slice() : key;
+      let reply: RecordValue;
+      try {
+        reply = await request(worker, controller.signal, 'prove', {
+          request: {
+            ...config, target_credential_hex: credentialHex, destination_address_hex: destinationHex,
+            path: { account, role, index }, include_debug_path: false,
+          },
+        }, onProgress, transferred);
+      } catch (error) {
+        if (!shared || controller.signal.aborted || (error instanceof Error && error.message === 'timeout')) throw error;
+        worker.terminate();
+        worker = undefined;
+        onProgress?.('init', 0);
+        continue;
+      } finally {
+        if (transferred.byteLength) transferred.fill(0);
+      }
+      // A malformed or unverified response must never trigger another key transfer.
+      if (controller.signal.aborted) throw new Error();
+      const checked = checkedResult(record(reply['result']), credentialHex, destinationHex);
+      onProgress?.('verified', 1);
+      return checked;
     }
-    onProgress?.('prove', 0);
-    const result = await request(worker, controller.signal, 'prove', {
-      request: {
-        ...config, target_credential_hex: credentialHex, destination_address_hex: destinationHex,
-        path: { account, role, index }, include_debug_path: false,
-      },
-    }, onProgress, key);
-    if (controller.signal.aborted) throw new Error();
-    const checked = checkedResult(result, credentialHex, destinationHex);
-    onProgress?.('verified', 1);
-    return checked;
   } catch (error) {
     if (controller.signal.reason === 'timeout' || (error instanceof Error && error.message === 'timeout')) throw new Error('timeout');
     if (signal?.aborted) throw new DOMException('Proof cancelled.', 'AbortError');

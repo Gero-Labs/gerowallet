@@ -17,7 +17,8 @@ function packaged(tamper = '') {
   const fetch = vi.fn(async (url: string) => {
     const { pathname } = new URL(url);
     if (!pathname.startsWith('/ownership/')) throw new Error('Unexpected external request');
-    const bytes = Uint8Array.from(readFileSync('src/vendor' + pathname));
+    const bytes = Uint8Array.from(readFileSync(pathname === '/ownership/runtime/guard.js'
+      ? 'src/chains/cardano/ownership/guard.js' : 'src/vendor' + pathname));
     if (tamper && pathname.endsWith(tamper)) bytes[0] ^= 1;
     return new Response(bytes);
   });
@@ -36,7 +37,7 @@ describe('pinned public release', () => {
     expect(fetch.mock.calls.every(([url]) => !url.startsWith('https://proof-assets.'))).toBe(true);
   });
 
-  it.each(['chunk-manifest.sig', '/manifest.sig', 'ownership.vk', 'ownership.pk.idx.json'])(
+  it.each(['guard.js', 'chunk-manifest.sig', '/manifest.sig', 'ownership.vk', 'ownership.pk.idx.json'])(
     'fails on a substituted %s before external requests', async file => {
       const fetch = packaged(file);
       await expect(publicFiles()).rejects.toThrow();

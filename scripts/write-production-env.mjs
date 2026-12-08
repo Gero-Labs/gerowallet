@@ -33,6 +33,7 @@ export const VARIABLES = [
   'VITE_CASHBACK_IDENTIFIER',
   'VITE_IS_BETA',
   'VITE_CIP45_DEFAULT_ENABLED',
+  'VITE_OWNERSHIP_GUIDE_PUBLISHED',
 ];
 
 export const SECRETS = ['VITE_MOONPAY_API_KEY'];
@@ -64,6 +65,9 @@ export function productionEnv(env) {
   return entries.map(([name, value]) => {
     const text = (value ?? '').replace(/[\r\n]+$/, '');
     if (/[\r\n]/.test(text)) throw new Error(`${name} holds a line break`);
+    // Require an explicit opt-in before linking to the public guide. Normalize
+    // before dotenv can strip quotes and whitespace from a mistyped variable.
+    if (name === 'VITE_OWNERSHIP_GUIDE_PUBLISHED') return name + '=' + (value === 'true');
     return `${name}=${text}`;
   }).join('\n') + '\n';
 }

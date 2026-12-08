@@ -4,3 +4,5 @@ scripts/midnight-zkir-mt/Dockerfile text eol=lf
 scripts/midnight-zkir-mt/experiments/*.diff text eol=lf
 # Preserve the exact bytes of the pinned, signed proof-tool release on Windows too.
 src/vendor/ownership/** -text
+# The CPU-only proof guard is pinned by its exact SHA-256 digest.
+src/chains/cardano/ownership/guard.js text eol=lf

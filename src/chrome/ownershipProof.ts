@@ -1,9 +1,11 @@
-import { OWNERSHIP_ENABLED, NATIVE_OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import { Bip32PrivateKey, ready } from '@cardano-sdk/crypto';
 import { watch } from 'vue';
 import type { Wallet } from '@/models/types';
 import { deriveSigningAccountKey, resolveAccountIndex, secretsWallet, secretsWalletId } from '@/shared/utils/walletAccount';
-import { OWNERSHIP_PORT, type OwnershipError, type OwnershipReply, type OwnershipRequest, type OwnershipStage } from '@/chains/cardano/ownership/protocol';
+import {
+  OWNERSHIP_PORT, ownershipProgress, type OwnershipError, type OwnershipReply, type OwnershipRequest, type OwnershipStage,
+} from '@/chains/cardano/ownership/protocol';
 import { isOwnExtensionPageSender, type OwnExtension } from './senderTrust';
 import { UnlockThrottledError, withUnlockThrottle } from './unlockGuards';
 import { isOwnershipWallet } from './ownershipProofEligibility';
@@ -21,9 +23,6 @@ export interface OwnershipProofDeps {
   secondFactor(groupId: number, code: string | undefined, password?: string): Promise<boolean>;
   decryptRootKey(blob: string, password: string): Uint8Array;
   prove(input: {
-    method?: OwnershipRequest['method'];
-    pairing?: string;
-    relayPort?: chrome.runtime.Port;
     root: Uint8Array;
     account: number;
     credential: string;
@@ -53,11 +52,8 @@ function isRequest(input: unknown): input is OwnershipRequest {
     if (!Array.isArray(prf) || prf.length !== 32) return false;
     for (const byte of prf) if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
   }
-  const native = request.method === 'cpu' || request.method === 'cuda';
-  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf', 'method', 'pairing'].includes(key))
-    && (request.method === undefined || ['browser', 'cpu', 'cuda'].includes(request.method))
-    // A native proof names the one pairing the user consented to; no other request names one.
-    && (native ? typeof request.pairing === 'string' && /^[0-9a-f]{32}$/.test(request.pairing) : request.pairing === undefined)
+  // No request names a method, a helper or a pairing: any such key makes it invalid.
+  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf'].includes(key))
     && request.type === 'prove' && Number.isSafeInteger(request.walletId) && request.walletId > 0
     && ((prf !== undefined && request.password === undefined)
       || (typeof request.password === 'string' && request.password.length > 0 && request.password.length <= 4096))
@@ -93,7 +89,6 @@ function sameAccount(active: Account | null | undefined, account: Wallet, group:
 
 async function proveForAccount(
   deps: OwnershipProofDeps, request: OwnershipRequest, controller: AbortController, send: (reply: OwnershipReply) => void,
-  port: chrome.runtime.Port,
 ): Promise<void> {
   const { walletId } = request;
   const { signal } = controller;
@@ -187,22 +182,16 @@ async function proveForAccount(
     checkAccount();
     try {
       await deps.prove({
-        ...(request.method && { method: request.method }),
-        ...((request.method === 'cpu' || request.method === 'cuda') && { relayPort: port, pairing: request.pairing }),
         root, account: resolveAccountIndex(account), credential, signal,
         onProgress(stage, fraction) {
-          if (signal.aborted || !['init', 'preflight', 'prove', 'verified', 'native', 'verify'].includes(stage)
-            || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
-          send({ type: 'progress', stage, fraction });
+          if (signal.aborted) return;
+          const progress = ownershipProgress(stage, fraction);
+          if (progress) send(progress);
         },
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : error;
       if (reason === 'busy' || reason === 'timeout' || reason === 'unavailable') throw new Refusal(reason);
-      if (request.method === 'cpu' || request.method === 'cuda') {
-        const code = error instanceof Error ? error.message : '';
-        throw new Refusal(code === 'nativeUnavailable' || code === 'nativeChanged' || code === 'nativeUncertain' ? code : 'nativeFailed');
-      }
       throw new Refusal('failed');
     } finally {
       wipe();
@@ -247,12 +236,12 @@ export function createOwnershipProofPort(deps: OwnershipProofDeps) {
         clearRequest(input);
         return send({ type: 'result', ok: false, error: valid ? 'busy' : 'invalid' });
       }
-      if (!OWNERSHIP_ENABLED || (!NATIVE_OWNERSHIP_ENABLED && (input.method === 'cpu' || input.method === 'cuda'))) {
+      if (!OWNERSHIP_ENABLED) {
         clearRequest(input);
         return send({ type: 'result', ok: false, error: 'disabled' });
       }
       busy = true;
-      void proveForAccount(deps, input, controller, send, port).catch((error: unknown) => {
+      void proveForAccount(deps, input, controller, send).catch((error: unknown) => {
         if (controller.signal.aborted) return send({ type: 'result', ok: false, error: 'cancelled' });
         if (error instanceof UnlockThrottledError) {
           return send({ type: 'result', ok: false, error: 'throttled', retryAfterMs: error.retryAfterMs });

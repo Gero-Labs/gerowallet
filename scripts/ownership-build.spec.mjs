@@ -1,22 +1,53 @@
 // @vitest-environment node
-import { resolve } from 'node:path';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { build } from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { envDefaults } from './env-defaults.mjs';
+import { ownershipAssets } from './ownership-assets.mjs';
+import { browserFiles, retiredGpuFiles } from './ownership-package.fixture.mjs';
 
 afterEach(() => vi.unstubAllEnvs());
+
+it('replaces stale GPU assets with the exact CPU package and rejects a modified guard', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gero-ownership-build-'));
+  try {
+    const outDir = join(root, 'extension');
+    const local = 'src/chains/cardano/ownership';
+    mkdirSync(join(root, local), { recursive: true });
+    cpSync('src/vendor/ownership', join(root, 'src/vendor/ownership'), { recursive: true });
+    for (const name of ['guard.js', 'THIRD-PARTY-NOTICES.txt']) cpSync(join(local, name), join(root, local, name));
+    mkdirSync(join(outDir, 'ownership/runtime'), { recursive: true });
+    for (const name of retiredGpuFiles) writeFileSync(join(outDir, 'ownership', name), 'stale');
+    const plugin = ownershipAssets(root);
+    plugin.configResolved({ build: { outDir }, env: { VITE_OWNERSHIP_ENABLED: 'true' } });
+    const emitted = [];
+    const generate = () => plugin.generateBundle.call({
+      emitFile: asset => emitted.push(asset.fileName),
+      error: message => { throw new Error(message); },
+    });
+    generate();
+    expect(emitted.sort()).toEqual(browserFiles.map(name => 'ownership/' + name).sort());
+    for (const name of retiredGpuFiles) expect(existsSync(join(outDir, 'ownership', name))).toBe(false);
+    writeFileSync(join(root, local, 'guard.js'), 'self.onmessage = () => {};');
+    expect(generate).toThrow('Unexpected ownership CPU worker guard');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 // Vite snapshots import.meta.env replacements before configResolved. Test the
 // code it emits as well as the flags the packaging plugin sees.
 describe.each(['production', 'beta', 'development'])('ownership in %s builds', mode => {
   it.each([
-    ['default', undefined, undefined, true, true],
-    ['disabled', 'false', 'true', false, false],
-    ['browser only', 'true', 'false', true, false],
-  ])('%s uses the same gates for wallet code and assets', async (_, enabled, native, browserOn, nativeOn) => {
+    ['default', undefined, undefined, true],
+    ['disabled', 'false', 'true', false],
+    ['stale native flag', 'true', 'true', true],
+  ])('%s uses the same gates for wallet code and assets', async (_, enabled, legacyNative, expected) => {
     vi.stubEnv('VITE_OWNERSHIP_ENABLED', enabled);
-    vi.stubEnv('VITE_OWNERSHIP_NATIVE', native);
+    vi.stubEnv('VITE_OWNERSHIP_NATIVE', legacyNative);
     let packaged;
     const [bundle] = await build({
       mode,
@@ -26,8 +57,7 @@ describe.each(['production', 'beta', 'development'])('ownership in %s builds', m
       plugins: [envDefaults(), {
         name: 'observe-ownership-assets',
         configResolved({ env }) {
-          const browser = env.VITE_OWNERSHIP_ENABLED === 'true';
-          packaged = [browser, browser && env.VITE_OWNERSHIP_NATIVE === 'true'];
+          packaged = env.VITE_OWNERSHIP_ENABLED === 'true';
         },
       }],
       build: {
@@ -37,7 +67,8 @@ describe.each(['production', 'beta', 'development'])('ownership in %s builds', m
     });
     const flags = {};
     runInNewContext(bundle.output[0].code, { exports: flags });
-    expect(packaged).toEqual([browserOn, nativeOn]);
-    expect([flags.OWNERSHIP_ENABLED, flags.NATIVE_OWNERSHIP_ENABLED]).toEqual(packaged);
+    expect(packaged).toBe(expected);
+    expect(flags.OWNERSHIP_ENABLED).toBe(packaged);
+    expect(flags).not.toHaveProperty('NATIVE_OWNERSHIP_ENABLED');
   });
 });

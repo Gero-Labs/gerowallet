@@ -6,12 +6,9 @@ describe('ownership defaults', () => {
     const resolve = envDefaults().configResolved.handler;
     const standard = { env: {} };
     resolve(standard);
-    expect(standard.env).toMatchObject({
-      VITE_OWNERSHIP_ENABLED: 'true', VITE_OWNERSHIP_NATIVE: 'true', VITE_OWNERSHIP_PARALLEL: '0',
+    expect(standard.env).toEqual({
+      VITE_OWNERSHIP_ENABLED: 'true', VITE_OWNERSHIP_PARALLEL: '0',
     });
-    const browser = { env: { VITE_OWNERSHIP_NATIVE: 'false' } };
-    resolve(browser);
-    expect(browser.env).toMatchObject({ VITE_OWNERSHIP_ENABLED: 'true', VITE_OWNERSHIP_NATIVE: 'false' });
     const disabled = { env: { VITE_OWNERSHIP_ENABLED: '' } };
     resolve(disabled);
     expect(disabled.env.VITE_OWNERSHIP_ENABLED).toBe('');

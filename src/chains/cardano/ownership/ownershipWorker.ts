@@ -1,6 +1,6 @@
 import { localChallenge } from './challenge';
 import { proveOwnership } from './prover';
-import type { OwnershipJob, OwnershipJobReply } from './protocol';
+import { ownershipProgress, type OwnershipJob, type OwnershipJobReply } from './protocol';
 
 // This worker has no wallet APIs. It gets exactly one payment credential and one transferred
 // master key. The worker and its child workers are destroyed after the local check.
@@ -21,7 +21,10 @@ self.onmessage = async ({ data }: MessageEvent<WorkerJob>) => {
     const result = await proveOwnership({
       masterXPrv: root, credentialHex: credential, destinationHex,
       path: { account, role: 0, index: 0 },
-      onProgress: (stage, fraction) => send({ type: 'progress', id, stage, fraction }),
+      onProgress: (stage, fraction) => {
+        const progress = ownershipProgress(stage, fraction);
+        if (progress) send({ ...progress, id });
+      },
     });
     if (result.credentialHex !== credential || result.destinationHex !== destinationHex) throw new Error();
     send({ type: 'ownership-result', id, ok: true, credential });

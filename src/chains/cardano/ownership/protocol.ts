@@ -2,42 +2,37 @@ export const OWNERSHIP_TIMEOUT_MS = 30 * 60_000;
 
 /** One request per dashboard port. No destination, path or secret key is accepted from the UI. */
 export const OWNERSHIP_PORT = 'gero-ownership-proof-v1';
-export type OwnershipMethod = 'browser' | 'cpu' | 'cuda';
-/** `pairing` (native methods only) is the id of the Gero Prover pairing the user consented to. */
-export type OwnershipRequest = { type: 'prove'; walletId: number; code?: string; method?: OwnershipMethod; pairing?: string } & (
+/** The check has one way to run, so a request names no method, helper or pairing. */
+export type OwnershipRequest = { type: 'prove'; walletId: number; code?: string } & (
   | { password: string; passKeyPrf?: never }
   // Some older PassKey wallets also require a spending password or password-sealed TOTP.
   | { passKeyPrf: number[]; password?: string }
 );
 export type OwnershipError = 'disabled' | 'locked' | 'unsupported' | 'changed' | 'unauthorized'
-  | 'throttled' | 'busy' | 'timeout' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'nativeUnavailable' | 'nativeFailed' | 'nativeChanged' | 'nativeUncertain';
-export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified' | 'native' | 'verify';
+  | 'throttled' | 'busy' | 'timeout' | 'invalid' | 'failed' | 'cancelled' | 'unavailable';
+export type OwnershipStage = 'init' | 'preflight' | 'prove' | 'verified';
 export type OwnershipProgress = { type: 'progress'; stage: OwnershipStage; fraction: number };
-// Only public ephemeral keys and authenticated ciphertext can cross the
-// dashboard relay. The worker derives and retains all session secrets.
-export type NativeEnvelope =
-  | { type: 'hello'; v: 1; method: 'cpu' | 'cuda'; nonce: string }
-  | { type: 'prove'; data: string };
-export type OwnershipRelayRequest = { type: 'native-exchange'; packet: NativeEnvelope };
+
+/** Construct a public progress event. Never forward worker-supplied fields verbatim. */
+export function ownershipProgress(stage: OwnershipStage, fraction: number): OwnershipProgress | undefined {
+  if (!['init', 'preflight', 'prove', 'verified'].includes(stage)
+    || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return undefined;
+  return { type: 'progress', stage, fraction };
+}
+
 export type OwnershipReply =
   | OwnershipProgress
   | { type: 'result'; ok: true; credential: string }
   | { type: 'result'; ok: false; error: OwnershipError; retryAfterMs?: number };
 
-/** Private worker protocol. Chrome Ports serialize as JSON, so use a wipeable array. */
+/** Private worker protocol. Chrome Ports serialize as JSON, so use a wipeable array.
+ * Each hop refuses a job that carries any other key, such as a method or a pairing. */
 export interface OwnershipJob {
   type: 'ownership-prove';
   id: number;
   account: number;
   credential: string;
   root: number[];
-}
-export interface OwnershipVerifyJob {
-  type: 'ownership-verify';
-  id: number;
-  credential: string;
-  challenge: string;
-  proof: string;
 }
 export type OwnershipJobReply =
   | (OwnershipProgress & { id: number })
