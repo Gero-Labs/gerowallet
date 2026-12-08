@@ -72,7 +72,7 @@ import {
   submitTx,
   urlScan,
 } from '@/chrome/serialization';
-import { Blockchain, coin_type, Paginate, purpose, WalletType } from '@/models/types';
+import { Blockchain, Paginate, WalletType } from '@/models/types';
 import { canReplaceWalletKey } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import { isOnRemovedNetwork } from '@/shared/utils/supportedWallet';
@@ -130,6 +130,7 @@ import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { HexBlob } from '@cardano-sdk/util';
 import trezor from '@/shared/utils/trezor';
 import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/utils/walletAccount';
+import { isTrezorDerivationType, TREZOR_DERIVATION_PROBE_ORDER, trezorDerivationOf } from '@/shared/utils/trezorDerivation';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
@@ -5347,13 +5348,14 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
       const network = networks.resolveNetwork(request.data.chain, request.data.network);
 
       let coldWalletProps;
-      if (network.blockchain === Blockchain.CARDANO && request.data.accountIndices !== undefined) {
-        // Multi-account pairing: { productName, btSupported, accounts }. The indices
-        // come from a page, so they are validated before the device is asked.
-        coldWalletProps = await trezor.getAccountXpubs(assertAccountIndices(request.data.accountIndices));
-      } else if (network.blockchain === Blockchain.CARDANO) {
-        const path = `m/${purpose.hdwallet}'/${coin_type.cardano}'/0'`;
-        coldWalletProps = await trezor.getXpub(path);
+      if (network.blockchain === Blockchain.CARDANO) {
+        // { productName, btSupported, derivations }. The indices and the type come from a page,
+        // so they are checked before the device is asked. Without a type, pairing asks for all
+        // three and the page keeps the one with history (issue 1495, trezorDerivation.ts).
+        const accountIndices = assertAccountIndices(request.data.accountIndices ?? [0]);
+        const asked = request.data.derivationType;
+        if (asked !== undefined && !isTrezorDerivationType(asked)) throw new Error('Unknown Trezor derivation type');
+        coldWalletProps = await trezor.getCardanoAccounts(accountIndices, asked === undefined ? TREZOR_DERIVATION_PROBE_ORDER : [asked]);
       } else if (network.blockchain === Blockchain.BITCOIN) {
         // Bitcoin wallet - use default SegWit address type
         coldWalletProps = await trezor.initBitcoinTrezor('segwit', 0, network.network);
@@ -5390,8 +5392,8 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
         addressFieldHex: string;
       } = request.data.rewardAddressHeader === true
         // Only Gero's own proofs ask for it (History › Tax); a dApp's signData never does.
-        ? await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, { protocolMagic: network.networkParams.networkMagic })
-        : await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
+        ? await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, trezorDerivationOf(currentWallet), { protocolMagic: network.networkParams.networkMagic })
+        : await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, trezorDerivationOf(currentWallet));
 
       assertCip45SigningRequest(request.data);
       sendResponse({
@@ -5440,6 +5442,8 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
         false,
         network,
         WalletStore.state.loggedWallet.publicKey,
+        // OX Agent: [javascript-authorization-security] The derivation comes from the logged wallet's record, never from the request
+        trezorDerivationOf(currentWallet),
         txCbor  // Pass original CBOR for correct hash computation
       );
 

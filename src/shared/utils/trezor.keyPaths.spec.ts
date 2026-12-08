@@ -84,7 +84,7 @@ describe.each(SIGNERS)('%s: the wallet’s own keys go to the device by path', (
     const txId = Serialization.Transaction.fromCore(TX).body().hash();
     connect.cardanoSignTransaction.mockResolvedValueOnce({ success: true, payload: { hash: txId, witnesses: [] } });
     // The wallet owns the input, so its witness key is derived from an account xpub.
-    await signTransaction(TX, KEYS, UTXOS, false, MAINNET, XPUB);
+    await signTransaction(TX, KEYS, UTXOS, false, MAINNET, XPUB, 2);
     return connect.cardanoSignTransaction.mock.lastCall![0];
   }
 
@@ -155,7 +155,7 @@ describe.each(SIGNERS)('%s: the shared witness plan decides which keys sign', (_
   async function deviceRequest(tx: Cardano.Tx, keys: Keys = FULL_KEYS, witnesses: Array<{ pubKey: string; signature: string }> = []) {
     const txId = Serialization.Transaction.fromCore(tx).body().hash();
     connect.cardanoSignTransaction.mockResolvedValueOnce({ success: true, payload: { hash: txId, witnesses } });
-    const signatures = await signTransaction(tx, keys, FULL_UTXOS, false, MAINNET, XPUB);
+    const signatures = await signTransaction(tx, keys, FULL_UTXOS, false, MAINNET, XPUB, 2);
     return { request: connect.cardanoSignTransaction.mock.lastCall![0] as Trezor.CardanoSignTransaction, signatures };
   }
 
@@ -243,7 +243,7 @@ describe.each(SIGNERS)('%s: the shared witness plan decides which keys sign', (_
       ['a treasury donation', txWith({ donation: 1_000_000n }), TREZOR_GOVERNANCE_REFUSAL_MESSAGE],
     ])('%s', async (_name, tx, message) => {
       connect.cardanoSignTransaction.mockClear();
-      await expect(signTransaction(tx, FULL_KEYS, FULL_UTXOS, false, MAINNET, XPUB)).rejects.toThrow(message);
+      await expect(signTransaction(tx, FULL_KEYS, FULL_UTXOS, false, MAINNET, XPUB, 2)).rejects.toThrow(message);
       expect(connect.cardanoSignTransaction).not.toHaveBeenCalled();
     });
   });

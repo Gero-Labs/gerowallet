@@ -220,6 +220,8 @@ export class WalletBg {
   btSupported: boolean;
   xfp?: string;
   firmwareVersion?: string;
+  /** Trezor Cardano: the derivation type it was paired with (trezorDerivationOf). */
+  trezorDerivationType?: number;
 
   encryptedPrivateKey: string;
   passwordLastUpdate: Date;
@@ -279,6 +281,7 @@ export class WalletBg {
     this.btSupported = wallet.btSupported;
     this.xfp = wallet.xfp; // xfp is validated during wallet creation
     this.firmwareVersion = wallet.firmwareVersion;
+    this.trezorDerivationType = wallet.trezorDerivationType;
     this.api = new Api(wallet, this.provider);
 
     // Chain-specific address derivation
