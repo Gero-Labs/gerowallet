@@ -3,8 +3,10 @@
        the reader steps with Back and Next. The step being read shares one cell with an invisible
        copy of every step, so the panel keeps one height from the first step to the last, in
        every language. Beside the dialog it is a column in the drawer, which the dialog asks for
-       in its large size so the details of each picture can be seen; where the window has no room
-       beside the dialog it opens in place as a short row, so the dialog's own buttons stay in view. -->
+       in its large size so the details of each picture can be seen, and as tall as the dialog:
+       the buttons sit at the bottom and the spare room is above them (a picture cut to fill it
+       would lose the figures at its edges). Where the window has no room beside the dialog it
+       opens in place as a short row, so the dialog's own buttons stay in view. -->
   <section class="eli5" :class="{ 'eli5--inline glass-tier': inline }" :aria-label="t('settings.ownership.eli5.title')">
     <header class="eli5__head">
       <span class="t-caption g-num">{{ t('gerovault.changeOwners.stepOf', { n: step + 1, of: STEPS.length }) }}</span>
@@ -90,7 +92,7 @@ function next(): void {
 </script>
 
 <style scoped>
-.eli5 { display: flex; flex-direction: column; gap: var(--g-s-3); text-align: left; }
+.eli5 { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--g-s-3); text-align: left; }
 .eli5--inline { margin-top: var(--g-s-3); padding: var(--g-s-3); border-radius: var(--g-r-control); }
 .eli5__head { display: flex; align-items: center; justify-content: space-between; gap: var(--g-s-2); }
 .eli5__body { display: flex; flex-direction: column; gap: var(--g-s-3); }
@@ -113,5 +115,5 @@ function next(): void {
 .eli5__sizer { visibility: hidden; }
 .eli5__title { margin: 0; font-weight: 600; text-wrap: balance; }
 .eli5__text { margin: 0; }
-.eli5__actions { display: flex; justify-content: flex-end; gap: var(--g-s-2); }
+.eli5__actions { display: flex; justify-content: flex-end; gap: var(--g-s-2); margin-top: auto; }
 </style>

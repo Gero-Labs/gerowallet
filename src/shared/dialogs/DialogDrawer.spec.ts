@@ -90,6 +90,32 @@ describe('DialogDrawer', () => {
     expect(wrapper.find('.dialog-drawer').exists()).toBe(false);
   });
 
+  it('is marked to fill the height of the dialog only when it is beside it', async () => {
+    const Filling = defineComponent({
+      setup: () => () => h(BaseDialog, { isOpen: true, title: 'Dialog', width: 428 }, {
+        default: () => h(DialogDrawer, { open: true, fill: true }, { default: () => 'Drawer' }),
+      }),
+    });
+    windowWide(true);
+    mount(Filling, { attachTo: body(), global: withDialog });
+    await flushPromises();
+    expect(body().querySelector('.dialog-drawer')?.classList.contains('dialog-drawer--fill')).toBe(true);
+    expect(body().querySelector('.dialog-drawer--fill')?.closest('.base-dialog__drawer-host')).not.toBeNull();
+
+    document.body.innerHTML = '';
+    windowWide(false);
+    mount(Filling, { attachTo: body(), global: withDialog });
+    await flushPromises();
+    expect(body().querySelector('.dialog-drawer')?.classList.contains('dialog-drawer--fill')).toBe(false);
+  });
+
+  it('is not marked to fill unless asked', async () => {
+    windowWide(true);
+    mount(InDialog, { attachTo: body(), global: withDialog });
+    await flushPromises();
+    expect(body().querySelector('.dialog-drawer')?.classList.contains('dialog-drawer--fill')).toBe(false);
+  });
+
   // The dialog is 428 wide: with the gap and the window margins the usual drawer (320)
   // fits from 808 pixels and the large one (440) from 928.
   describe('the large drawer', () => {

@@ -293,7 +293,9 @@ const isDialogOpen = computed({
   top: 0;
   left: calc(100% + var(--dialog-drawer-gap));
   width: var(--dialog-drawer-width);
-  max-height: 100%;
+  /* The card's own height: a drawer in it is as tall as it needs, shrinking to fit, and one
+     that fills takes all of it. */
+  height: 100%;
   display: flex;
   flex-direction: column;
   pointer-events: none;
