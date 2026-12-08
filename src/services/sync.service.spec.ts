@@ -341,14 +341,14 @@ describe('Bitcoin cursor from Gero Sync', () => {
   it('resets a checkpoint that claims history the empty store does not hold', async () => {
     const { service, put } = btcWallet({ id: 1, height: 850, hash: '00h' });
     (walletStoreState as { transactions?: unknown[] }).transactions = [];
-    await expect(service.bitcoinResumeHeight()).resolves.toBe(0);
+    await expect(service.resetStaleBitcoinCheckpoint()).resolves.toBe(0);
     expect(put).toHaveBeenCalledWith({ id: 1, height: 0, hash: '' });
   });
 
   it('resumes from the checkpoint while the store holds the history', async () => {
     const { service, put } = btcWallet({ id: 1, height: 850, hash: '00h' });
     (walletStoreState as { transactions?: unknown[] }).transactions = [{ id: 'a' }];
-    await expect(service.bitcoinResumeHeight()).resolves.toBe(850);
+    await expect(service.resetStaleBitcoinCheckpoint()).resolves.toBe(850);
     expect(put).not.toHaveBeenCalled();
   });
 });
@@ -386,6 +386,17 @@ describe('Bitcoin history ceiling and watched set growth', () => {
     expect(wallet.growBitcoinWatchDepth).toHaveBeenCalledWith({ 0: 38, 1: 20 });
     expect(ws['setBitcoinAddresses']).toHaveBeenCalledWith(expect.arrayContaining(['recv37']));
     expect(ws['resubscribe']).toHaveBeenCalledWith(900);
+  });
+
+  it('does not grow mid catch-up, which a re-SUBSCRIBE would restart', async () => {
+    const ws = (await import('@/services/websocket.service')).default as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    const { service, wallet } = grower(true);
+    await service.applyBitcoinSync({
+      type: 'SYNC', transactions: [], catch_up_total: 5, catch_up_sent: 1,
+      utxos: [{ txid: 'aa', vout: 0, value: 1, address: 'recv17' }],
+    } as unknown as WsSyncMessage);
+    expect(wallet.growBitcoinWatchDepth).not.toHaveBeenCalled();
+    expect(ws['resubscribe']).not.toHaveBeenCalled();
   });
 
   it('does not re-subscribe when nothing grew', async () => {

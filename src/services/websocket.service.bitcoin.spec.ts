@@ -115,6 +115,18 @@ describe('Bitcoin over gero-sync (contract v1)', () => {
     expect(combined?.['transactions']).toEqual([{ txid: 'a' }]);
   });
 
+  it('moves the cursor only once a live SYNC was applied', async () => {
+    const { ws, onSync } = open(800);
+    onSync.mockRejectedValueOnce(new Error('apply failed'));
+    ws.deliver({ type: 'SYNC', block: TIP, transactions: [], utxos: [], catch_up_total: null });
+    await settle();
+    expect(await syncCheckCursor(ws)).toBe(800);
+
+    ws.deliver({ type: 'SYNC', block: TIP, transactions: [], utxos: [], catch_up_total: null });
+    await settle();
+    expect(await syncCheckCursor(ws)).toBe(900);
+  });
+
   it('BTC_INCOMPLETE applies nothing and leaves the SUBSCRIBE unanswered', async () => {
     const { ws, onSync, onIncomplete } = open(0);
     expect(loadingState.syncPending).toBe(true);

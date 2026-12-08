@@ -577,6 +577,9 @@ export class SyncService {
    */
   private async growBitcoinWatchedSet(payload: WsSyncMessage): Promise<void> {
     if (this.walletBg?.chain !== Blockchain.BITCOIN) return;
+    // Not mid catch-up: a re-SUBSCRIBE would restart it from its first batch. The frame
+    // that ends it (or any later one) sees every batch in the store and grows then.
+    if (payload['catch_up_total'] != null) return;
     const current = this.walletBg.getBitcoinWatchDepth();
     const { derivationMap } = this.walletBg.deriveBitcoinAddressSet();
     const utxoAddresses = Array.isArray(payload['utxos'])
@@ -596,13 +599,14 @@ export class SyncService {
   }
 
   /**
-   * The Bitcoin cursor to SUBSCRIBE with. A checkpoint may only claim history the
-   * transaction store holds: logout clears the store but not the per-wallet `sync`
+   * The Bitcoin cursor to SUBSCRIBE with, after resetting a stale checkpoint: this
+   * WRITES the `sync` row. A checkpoint may only claim history the transaction store
+   * holds, and logout clears the store but not the per-wallet `sync`
    * row, so after a login or a wallet switch the old height would ride every
    * SYNC_CHECK while the catch-up rebuilds a history the store does not have.
    * With an empty store the checkpoint is reset to 0 (a full catch-up).
    */
-  async bitcoinResumeHeight(): Promise<number> {
+  async resetStaleBitcoinCheckpoint(): Promise<number> {
     if (this.walletBg?.chain !== Blockchain.BITCOIN) return 0;
     const syncInfo = await this.walletBg.getLastSyncInfo();
     const height = syncInfo && !Array.isArray(syncInfo) && typeof syncInfo.height === 'number' ? syncInfo.height : 0;

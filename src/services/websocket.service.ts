@@ -383,10 +383,16 @@ class WebSocketService {
               // Several Bitcoin SYNCs carry the same tip (a mempool payment, the SYNC
               // after a ROLLBACK, catch-up batches ending in one block): never drop one
               // by its block hash. Transactions merge by txid and the coin set replaces.
-              if (isBitcoinCursorFrame(data)) {
-                this.lastSyncedBlock = data.block.height;
-              }
               const applied = this.handlers.onSync?.(data);
+              // The cursor moves only once the frame is in the store: a failed apply
+              // must not claim the history it carried.
+              if (isBitcoinCursorFrame(data)) {
+                const height = data.block.height;
+                void Promise.resolve(applied).then(
+                  () => { this.lastSyncedBlock = height; },
+                  () => undefined,
+                );
+              }
               if (this.answersSubscribe(data)) this.clearSyncPendingWhenApplied(applied, token);
               break;
             }

@@ -822,7 +822,7 @@ export class WalletManager {
       const btcAddressSet = walletBg.deriveBitcoinAddressSet();
       let btcLastSyncedHeight = 0;
       try {
-        btcLastSyncedHeight = await walletBg.syncService.bitcoinResumeHeight();
+        btcLastSyncedHeight = await walletBg.syncService.resetStaleBitcoinCheckpoint();
       } catch {
         btcLastSyncedHeight = 0;
       }
