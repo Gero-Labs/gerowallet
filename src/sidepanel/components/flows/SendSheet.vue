@@ -105,7 +105,7 @@
               </v-expand-transition>
 
               <!-- A destination that is one of this wallet's vaults while its deposits are off. -->
-              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" />
+              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" @confirm="deposits.confirm" />
 
               <v-btn block :color="primaryColor" class="black--text font-weight-bold mt-4" :disabled="!isAddressValid" @click="goToStep(2)">
                 {{ $t('common.continue') }}
@@ -518,7 +518,7 @@
               </template>
 
               <!-- Checked again right before signing: a refusal there is said here. -->
-              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" />
+              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" @confirm="deposits.confirm" />
 
               <!-- Sign error display -->
               <div v-if="passwordError" class="text-caption mt-2" style="color: var(--g-error)">

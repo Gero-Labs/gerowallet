@@ -323,8 +323,12 @@ const arrivals = computed(() => {
 });
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
-/** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
-const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true && !releaseClosed.value);
+/**
+ * Deposits are open: an accepted vault on a network open to new value. Anyone can deposit (decided
+ * 8 Dec 2026): a vault this device has not verified yet still takes deposits, with the funding note
+ * above and a warning to confirm on the Send screen.
+ */
+const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && !releaseClosed.value);
 /**
  * The vault's network is closed to new value (`releaseGate.ts`): no Deposit and no Receive from
  * here, and the wallet's Send refuses the address. Everything else on this page stays as it is.

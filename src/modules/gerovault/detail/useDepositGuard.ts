@@ -9,7 +9,13 @@
  *
  * A vault on a network closed to new value (`releaseGate.ts`: mainnet while its flag is off or
  * unknown) takes no deposit from this wallet at all (`RELEASE_CLOSED`), and a deposit that would
- * take a vault past its release cap is refused once the transaction is built (GV-37).
+ * take a vault past its release cap is refused once the transaction is built (GV-37; no network has
+ * a cap since 8 Dec 2026).
+ *
+ * The funding gate only warns (decided 8 Dec 2026: anyone can deposit): a vault not accepted yet, one
+ * with no manifest, one not verified on this device, or the vault's script under another stake part
+ * (`DEPOSIT_WARNINGS`) is answered as a block until the user confirms it for that vault (`confirm`),
+ * and from then on not at all for the life of the screen. The note says what the risk is.
  *
  * Only an address locked by a script can be a vault's, so the store is read only for those. When
  * the store cannot be read, such an address is refused (`STORE_UNAVAILABLE`), never let through:
@@ -40,6 +46,14 @@ type CapOutput = { readonly address: unknown; readonly value: { readonly coins: 
 type Addresses = readonly (string | null | undefined)[];
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
+/** The deposit checks that only warn: the user can confirm them and send anyway. */
+export const DEPOSIT_WARNINGS: readonly string[] = Object.freeze(['CANDIDATE', 'NO_MANIFEST', 'NOT_VERIFIED', 'OTHER_ADDRESS']);
+
+/** Whether `block` is a warning the user can confirm, rather than a refusal. */
+export function isDepositWarning(block: DepositBlock): block is DepositBlock & { readonly vaultId: string } {
+  return DEPOSIT_WARNINGS.includes(block.reason) && typeof block.vaultId === 'string';
+}
+
 /** The refusal in one line, for a snackbar or an error field (the note says more). */
 export function depositBlockMessage(block: DepositBlock, t: Translate): string {
   if (block.reason === 'STORE_UNAVAILABLE') return t('gerovault.sendGuard.unavailable');
@@ -51,6 +65,16 @@ export function depositBlockMessage(block: DepositBlock, t: Translate): string {
   if (block.reason === 'RELEASE_CLOSED') return t('gerovault.release.depositsClosed', { name });
   if (block.reason === 'OTHER_ADDRESS') return t('gerovault.sendGuard.otherAddress', { name });
   return t('gerovault.sendGuard.blocked', { name });
+}
+
+/**
+ * What a Send screen says about `block` in one line: a warning (`isDepositWarning`) as the warning the
+ * note shows, anything else as the refusal (`depositBlockMessage`).
+ */
+export function depositNoteMessage(block: DepositBlock, t: Translate): string {
+  if (!isDepositWarning(block)) return depositBlockMessage(block, t);
+  const name = block.vaultName ? displayLabel(block.vaultName) : t('gerovault.detail.overview.unnamed');
+  return t(`gerovault.sendGuard.warn.${block.reason}`, { name });
 }
 
 /** The release cap's inputs (GV-37): the vault's UTxOs from the chain reader, the price the wallet shows. Loaded when first needed. */
@@ -89,6 +113,9 @@ export function useDepositGuard(destinations: () => Addresses) {
   // The release gate, read at each check: a flag flipped while the screen is open counts at once.
   const networkOpen = inject(GEROVAULT_NETWORK_GATE, null) ?? vaultNetworkOpenNow;
   const block = shallowRef<DepositBlock | null>(null);
+  /** Vaults whose warning the user confirmed on this screen, by wallet: `walletId:vaultId`. */
+  const confirmed = new Set<string>();
+  const confirmedKey = (vaultId: string) => `${wallet()?.walletId ?? ''}:${vaultId}`;
   /** Tokens in the checked send that go to capped vaults: allowed, not counted toward the cap (GV-37). */
   const unpricedAssets = shallowRef(0);
   let generation = 0;
@@ -118,8 +145,12 @@ export function useDepositGuard(destinations: () => Addresses) {
         injectedVerifier ?? import('./context').then(context => context.walletFundingVerifier),
       ]);
       const records = await store.list(logged.walletId, { network: logged.network });
-      const result = await guard.firstBlockedDeposit(addresses, records, logged.network, verifier, networkOpen);
-      if (result.blocked) return result;
+      for (const address of addresses) {
+        const result = await guard.depositGuard(address, records, logged.network, verifier, networkOpen);
+        if (!result.blocked) continue;
+        if (isDepositWarning(result) && confirmed.has(confirmedKey(result.vaultId))) continue;
+        return result;
+      }
       if (!outputs) return null;
       const sends = outputs.map(o => ({ address: String(o.address), lovelace: BigInt(o.value.coins), assets: o.value.assets?.size ?? 0 }));
       const capped = await guard.firstCappedDeposit(sends, records, logged.network, r => capInputs.held(r), capInputs.adaUsd());
@@ -157,5 +188,11 @@ export function useDepositGuard(destinations: () => Addresses) {
   );
   if (getCurrentScope()) onScopeDispose(() => { generation++; });
 
-  return { block, check, mayBlock, unpricedAssets };
+  /** The user read the warning for `vaultId` and sends anyway: it is not raised again on this screen. */
+  function confirm(vaultId: string): void {
+    confirmed.add(confirmedKey(vaultId));
+    if (block.value?.vaultId === vaultId) block.value = null;
+  }
+
+  return { block, check, mayBlock, unpricedAssets, confirm };
 }

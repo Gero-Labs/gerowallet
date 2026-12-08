@@ -35,7 +35,8 @@
           </GNote>
           <!-- The limited release (GV-37), said before a vault is made on a capped network. -->
           <GNote v-if="flow.step.value === 'template' && releaseLimits" icon="mdi-information-outline" role="status" data-test="create-release-limits">
-            {{ $t('gerovault.release.createNote', { stage: $t(`gerovault.release.stage${releaseLimits.stage}`), cap: usdText(releaseLimits.cap), count: releaseLimits.count }) }}
+            <template v-if="releaseLimits.cap !== null">{{ $t('gerovault.release.createNote', { stage: $t(`gerovault.release.stage${releaseLimits.stage}`), cap: usdText(releaseLimits.cap), count: releaseLimits.count }) }}</template>
+            <template v-else>{{ $t('gerovault.release.createNoteCount', { stage: $t(`gerovault.release.stage${releaseLimits.stage}`), count: releaseLimits.count }) }}</template>
           </GNote>
           <TemplateStep v-if="flow.step.value === 'template'" :flow="flow" />
           <template v-else-if="flow.step.value === 'cosigners'">
@@ -529,13 +530,12 @@ watch(() => [flow?.renewalOf.value?.vaultId, flow?.successorOf.value?.vaultId, f
 const stageRefusal = computed(() => (stageRoom.value && !flow?.saved.value ? vaultCountRefusal(stageRoom.value) : null));
 const stageLoading = computed(() => !!flow && eligibility.ok && releaseVaultCount(eligibility.network) !== null && stageRoom.value === null);
 
-/** The stage, cap and count of a capped network, for the note on the first step. */
+/** The stage, vault count and dollar cap (null: none) of a network in the release, for the note on the first step. */
 const releaseLimits = computed(() => {
   if (!eligibility.ok) return null;
   const stage = releaseStage(eligibility.network);
-  const cap = releaseCapUsd(eligibility.network);
   const count = releaseVaultCount(eligibility.network);
-  return stage === null || cap === null || count === null ? null : { stage, cap, count };
+  return stage === null || count === null ? null : { stage, count, cap: releaseCapUsd(eligibility.network) };
 });
 
 // The flow belongs to the wallet it started with; switching wallets mid-flow ends it.

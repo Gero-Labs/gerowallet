@@ -3,21 +3,18 @@
 // value unknown, the send is refused with a message that says so; addresses alone never cap.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { defineComponent, h } from 'vue';
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_NETWORK_GATE, GEROVAULT_STORE, GEROVAULT_WALLET, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
-import { depositBlockMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
+import { depositBlockMessage, isDepositWarning, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
 import type { DrillInputs, DrillState } from '@/modules/gerovault/release/firstSpendDrill';
-import { releaseCapUsd, usdText } from '@/modules/gerovault/release/releaseCaps';
 
 enableAutoUnmount(afterEach);
 
 const ADA = 1_000_000n;
-const CAP = releaseCapUsd('mainnet')!;
-/** The ADA price at which 2,000 ADA is exactly the mainnet cap. */
-const PRICE = CAP / 2_000;
+const PRICE = 0.5;
 let address: string;
 let record: VaultRecord;
 
@@ -34,7 +31,7 @@ beforeAll(() => {
 const DRILL_DONE: DrillState = { kind: 'done', txId: 'cd'.repeat(32) };
 const drillOf = (state: DrillState): DrillInputs => ({ state: async () => state });
 
-function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record) {
+function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record, verified = true) {
   let api!: ReturnType<typeof useDepositGuard>;
   const Host = defineComponent({ setup() { api = useDepositGuard(() => []); return () => h('div'); } });
   mount(Host, {
@@ -42,9 +39,9 @@ function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInput
       provide: {
         [GEROVAULT_STORE as symbol]: { list: async () => [vault] } as unknown as VaultStore,
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'mainnet' }),
-        [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => true,
+        [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => verified,
         [GEROVAULT_CAP_INPUTS as symbol]: inputs,
-        // The mainnet flag is on (the cap binds only then; off, nothing is sent at all).
+        // The mainnet flag is on (off, nothing is sent at all: the kill switch).
         [GEROVAULT_NETWORK_GATE as symbol]: () => mainnetOpen,
         [GEROVAULT_DRILL_INPUTS as symbol]: drill,
       },
@@ -56,26 +53,13 @@ function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInput
 const out = (lovelace: bigint, assets = 0) => ({ address, value: { coins: lovelace, assets: new Map(Array.from({ length: assets }, (_, i) => [`t${i}`, 1n])) } });
 const t = (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key);
 
-describe('the deposit guard with the release cap', () => {
-  it('refuses a send that takes a vault past its cap, and says how much more fits', async () => {
-    const api = guard({ held: async () => ({ lovelace: 1_480n * ADA, assets: 0 }), adaUsd: () => PRICE });
-    const block = await api.check([address], [out(1_000n * ADA)]);
-    await flushPromises();
-    expect(block).toMatchObject({ reason: 'OVER_CAP', capUsd: CAP, afterUsd: 1.24 * CAP, roomUsd: 0.26 * CAP });
-    expect(depositBlockMessage(block!, t)).toBe(`gerovault.release.overCap {"name":"⁨Ops treasury⁩","after":"${usdText(1.24 * CAP)}","cap":"${usdText(CAP)}","room":"${usdText(0.26 * CAP)}"}`);
-    expect(api.block.value).toEqual(block);
-  });
-
-  it('lets a send within the cap through, and counts the tokens it carries', async () => {
-    const api = guard({ held: async () => ({ lovelace: 100n * ADA, assets: 0 }), adaUsd: () => PRICE });
-    expect(await api.check([address], [out(200n * ADA, 2)])).toBeNull();
-    expect(api.unpricedAssets.value).toBe(2);
-  });
-
-  it('refuses while ADA has no price, and never caps on addresses alone', async () => {
-    const api = guard({ held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => null });
-    expect(await api.check([address], [out(ADA)])).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: CAP });
-    expect(await api.check([address])).toBeNull();
+describe('the deposit guard with no dollar cap', () => {
+  it('lets any amount and tokens into a mainnet vault, with or without an ADA price, and reads no holding', async () => {
+    let read = 0;
+    const held = async () => { read++; return { lovelace: 0n, assets: 0 }; };
+    expect(await guard({ held, adaUsd: () => PRICE }).check([address], [out(5_000_000n * ADA, 2)])).toBeNull();
+    expect(await guard({ held, adaUsd: () => null }).check([address], [out(ADA)])).toBeNull();
+    expect(read).toBe(0);
   });
 
   it('with the mainnet flag off sends nothing to the vault at all, before any cap is read', async () => {
@@ -86,6 +70,35 @@ describe('the deposit guard with the release cap', () => {
     expect(depositBlockMessage(block!, t)).toBe('gerovault.release.depositsClosed {"name":"⁨Ops treasury⁩"}');
     expect(await api.check([address])).toMatchObject({ reason: 'RELEASE_CLOSED' });
     expect(read).toBe(0);
+  });
+});
+
+describe('the deposit guard and the funding gate: a warning to confirm, never a refusal', () => {
+  const cap = { held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => PRICE };
+
+  it('warns for a vault not verified on this device until the user confirms it, then lets it through', async () => {
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, false);
+    const warning = await api.check([address], [out(10n * ADA)]);
+    expect(warning).toMatchObject({ blocked: true, reason: 'NOT_VERIFIED', vaultId: record.vaultId });
+    expect(isDepositWarning(warning!)).toBe(true);
+    api.confirm(record.vaultId);
+    expect(api.block.value).toBeNull();
+    expect(await api.check([address], [out(10n * ADA)])).toBeNull();
+  });
+
+  it('warns for a candidate and a vault with no manifest too, and never for the release gate', async () => {
+    const candidate = await guard(cap, true, drillOf(DRILL_DONE), { ...record, status: 'candidate' } as VaultRecord).check([address]);
+    expect(candidate).toMatchObject({ reason: 'CANDIDATE' });
+    expect(isDepositWarning(candidate!)).toBe(true);
+    const bare = await guard(cap, true, drillOf(DRILL_DONE), { ...record, manifest: null } as unknown as VaultRecord).check([address]);
+    expect(bare).toMatchObject({ reason: 'NO_MANIFEST' });
+    expect(isDepositWarning(bare!)).toBe(true);
+    const closed = guard(cap, false, drillOf(DRILL_DONE), record, false);
+    const refusal = await closed.check([address]);
+    expect(refusal).toMatchObject({ reason: 'RELEASE_CLOSED' });
+    expect(isDepositWarning(refusal!)).toBe(false);
+    closed.confirm(record.vaultId);
+    expect(await closed.check([address])).toMatchObject({ reason: 'RELEASE_CLOSED' });
   });
 });
 

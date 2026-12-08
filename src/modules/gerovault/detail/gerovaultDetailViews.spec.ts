@@ -212,14 +212,15 @@ describe('vault screen', () => {
     expect(value.findAll('b').map(b => b.text())).toEqual([f.address.slice(0, f.address.lastIndexOf('1') + 1), f.address.slice(-6)]);
   });
 
-  it('offers Deposit only once deposits are open, and it opens Send to the vault address', async () => {
+  it('offers Deposit before and after everyone is verified, and it opens Send to the vault address', async () => {
     const dialogs = useQuickActionDialogs();
     dialogs.closeDialog();
     const record = withManifest(f.record, f.manifest);
-    const blocked = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: false });
-    expect(blocked.wrapper.find('[data-test="vault-funding-blocked"]').exists()).toBe(true);
-    expect(blocked.wrapper.find('[data-test="vault-deposit"]').exists()).toBe(false);
-    blocked.wrapper.unmount();
+    // Not verified yet: the funding note says so, and Deposit is still there (the Send screen warns).
+    const unverified = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: false });
+    expect(unverified.wrapper.find('[data-test="vault-funding-blocked"]').exists()).toBe(true);
+    expect(unverified.wrapper.find('[data-test="vault-deposit"]').exists()).toBe(true);
+    unverified.wrapper.unmount();
 
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: true });
     expect(wrapper.find('[data-test="vault-funding-blocked"]').exists()).toBe(false);
@@ -274,12 +275,12 @@ describe('vault screen', () => {
     expect(document.body.querySelector('[data-test="vault-address-qr-dialog"]')).toBeNull();
   });
 
-  it('offers no QR and no Copy before deposits open, and says not to send funds yet', async () => {
+  it('offers the QR and Copy before everyone is verified: anyone can deposit', async () => {
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(f.record, f.manifest)]), fundingVerified: false });
     expect(wrapper.get('[data-test="vault-address-value"]').text().replace(/\s/g, '')).toBe(f.address);
-    expect(wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(false);
-    expect(wrapper.get('[data-test="vault-address"]').find('.chunked-value__copy').exists()).toBe(false);
-    expect(wrapper.get('[data-test="vault-address-closed"]').text()).toBe('gerovault.detail.address.notOpen');
+    expect(wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(true);
+    expect(wrapper.get('[data-test="vault-address"]').find('.chunked-value__copy').exists()).toBe(true);
+    expect(wrapper.find('[data-test="vault-address-closed"]').exists()).toBe(false);
   });
 
   it('shows the address and Receive before the first spend, and only suggests a small test to an owner (GV-21)', async () => {
@@ -439,14 +440,14 @@ describe('vault history pages (review finding)', () => {
 });
 
 describe('a restored vault (review finding)', () => {
-  it('says deposits stay closed on this device and offers no step that leads nowhere', async () => {
+  it('says this device cannot verify it yet, offers no step that leads nowhere, and still offers Deposit', async () => {
     const restored = { ...withManifest(f.record, f.manifest), origin: 'restored' as const };
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([restored]), fundingVerified: false });
     const banner = wrapper.get('[data-test="vault-funding-blocked"]');
     expect(banner.text()).toContain('gerovault.detail.funding.RESTORED');
     expect(wrapper.find('[data-test="vault-funding-owners"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="vault-funding-link"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="vault-deposit"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="vault-deposit"]').exists()).toBe(true);
   });
 });
 

@@ -1,6 +1,12 @@
 // The vault page's cap meter (GV-37): nothing on an uncapped network; on a capped one the value at
 // this wallet's price, tokens said to be uncounted, a full vault said so, no price said so.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+// No network has a dollar cap (decided 8 Dec 2026); the meter is kept for a cap set later, and is
+// drawn here against a $1,000 cap on mainnet.
+vi.mock('@/modules/gerovault/release/releaseCaps', async (original) => ({
+  ...(await original<typeof import('@/modules/gerovault/release/releaseCaps')>()),
+  releaseCapUsd: (network: string) => (network === 'mainnet' ? 1_000 : null),
+}));
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';

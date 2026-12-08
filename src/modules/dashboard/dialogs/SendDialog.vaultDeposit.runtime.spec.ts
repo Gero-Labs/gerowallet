@@ -131,7 +131,16 @@ describe('Quick Send to a vault whose deposits are off', () => {
   it('refuses, right before signing, a transaction that pays the vault', async () => {
     await withRecipient(KEY_ADDRESS);
     expect(await mocks.signingOptions?.beforeSign?.(paying(KEY_ADDRESS))).toBeNull();
-    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBe('gerovault.sendGuard.blocked');
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBe('gerovault.sendGuard.warn.NOT_VERIFIED');
+  });
+
+  it('lets the vault be paid once the user confirms the warning (anyone can deposit)', async () => {
+    const { wrapper } = await withRecipient(f.address);
+    await vi.waitFor(() => expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(true));
+    wrapper.getComponent(VaultDepositNote).vm.$emit('confirm', f.id);
+    await flushPromises();
+    expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(false);
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBeNull();
   });
 
   it('lets the vault be paid once its funding gate is open', async () => {
