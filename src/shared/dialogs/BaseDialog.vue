@@ -8,7 +8,7 @@
     transition="g-dialog-transition"
     scrim="var(--g-canvas)"
     opacity="0.6"
-    :content-class="['base-dialog', { 'base-dialog--with-drawer': drawerBeside }]"
+    :content-class="['base-dialog', { 'base-dialog--with-drawer': drawerBeside, 'base-dialog--drawer-lg': drawerLarge }]"
     @after-leave="restoreFocus"
   >
     <v-card class="pa-5 liquid-glass-dialog base-dialog__card" :class="{ 'liquid-glass-dialog--solid': solid }" :min-height="minHeight" :max-height="height" :disabled="loading">
@@ -92,10 +92,10 @@
   </v-dialog>
 </template>
 <script setup lang="ts">
-import { computed, provide, ref, watch } from 'vue';
+import { computed, provide, ref, watch, type PropType } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import { cssUrl } from '@/shared/utils/cssUrl';
-import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_HOST, DIALOG_DRAWER_WIDTH } from './dialogDrawer';
+import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_HOST, DIALOG_DRAWER_WIDTHS, type DialogDrawerSize } from './dialogDrawer';
 import filters from '@/shared/utils/filters';
 import CopyButton from '@/shared/components/CopyButton.vue';
 
@@ -170,6 +170,13 @@ const props = defineProps({
     type: Number,
     default: undefined,
   },
+  /** How wide a DialogDrawer beside this dialog is. 'lg' is for a drawer that shows a
+   *  picture: it is used where the window has room for it, and 'md' where it has not. */
+  drawerSize: {
+    type: String as PropType<DialogDrawerSize>,
+    default: 'md',
+    validator: (v: string) => ['md', 'lg'].includes(v),
+  },
   loading: {
     type: Boolean,
     default: false
@@ -200,10 +207,14 @@ const resolvedWidth = computed(() => props.width ?? SIZE_WIDTHS[props.size] ?? S
 
 // ── Drawer beside the dialog (see DialogDrawer) ──
 // The pair needs the dialog, the gap and the drawer side by side, plus the overlay's 24px
-// margin on each side; a narrower window gets the drawer in place instead.
+// margin on each side; a narrower window gets the drawer in place instead. A dialog that
+// asks for the large drawer gets it only where that fits too, and the usual one until then.
 const VIEWPORT_MARGINS = 48;
 const drawerHost = ref<HTMLElement | null>(null);
-const roomBeside = useMediaQuery(() => `(min-width: ${resolvedWidth.value + DIALOG_DRAWER_GAP + DIALOG_DRAWER_WIDTH + VIEWPORT_MARGINS}px)`);
+const roomFor = (drawer: number) => useMediaQuery(() => `(min-width: ${resolvedWidth.value + DIALOG_DRAWER_GAP + drawer + VIEWPORT_MARGINS}px)`);
+const roomBeside = roomFor(DIALOG_DRAWER_WIDTHS.md);
+const roomForLarge = roomFor(DIALOG_DRAWER_WIDTHS.lg);
+const drawerLarge = computed(() => props.drawerSize === 'lg' && roomForLarge.value);
 const openDrawers = ref(new Set<symbol>());
 const drawerBeside = computed(() => roomBeside.value && openDrawers.value.size > 0);
 provide(DIALOG_DRAWER_HOST, {
@@ -255,11 +266,15 @@ const isDialogOpen = computed({
 <style>
 /* The overlay content holds the card and, beside it, the drawer host. While a drawer is
    open the pair is centred: the dialog moves left by half of what the drawer adds. The
-   width and gap mirror DIALOG_DRAWER_WIDTH and DIALOG_DRAWER_GAP. */
+   widths and gap mirror DIALOG_DRAWER_WIDTHS and DIALOG_DRAWER_GAP. */
 .base-dialog {
   --dialog-drawer-width: 320px;
   --dialog-drawer-gap: var(--g-s-3);
   transition: translate var(--g-dur-slow) var(--g-ease-sheet);
+}
+
+.base-dialog--drawer-lg {
+  --dialog-drawer-width: 440px;
 }
 
 .base-dialog--with-drawer {
@@ -278,7 +293,9 @@ const isDialogOpen = computed({
   top: 0;
   left: calc(100% + var(--dialog-drawer-gap));
   width: var(--dialog-drawer-width);
-  max-height: 100%;
+  /* The card's own height: a drawer in it is as tall as it needs, shrinking to fit, and one
+     that fills takes all of it. */
+  height: 100%;
   display: flex;
   flex-direction: column;
   pointer-events: none;
