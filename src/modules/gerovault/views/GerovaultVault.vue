@@ -221,8 +221,6 @@
       v-if="depositOpen && record && facts"
       :is-open="depositOpen"
       :address="facts.addresses.base"
-      :arrivals="arrivals"
-      :threshold="{ threshold: facts.template.threshold, owners: facts.template.ownerCount }"
       :title="depositTitle"
       :intro="$t('gerovault.deposit.intro')"
       :send-from-wallet="walletCanPay"
