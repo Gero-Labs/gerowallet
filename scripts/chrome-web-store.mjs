@@ -307,9 +307,10 @@ const FINISHED_UPLOAD = new Set(['SUCCEEDED', 'FAILED']);
  *
  * The store reads a large package after the upload call has returned (`IN_PROGRESS`), and the only
  * sign that it is done is `lastAsyncUploadState` in fetchStatus. That field also keeps the result of
- * the upload BEFORE this one, so a `SUCCEEDED` there can be the last release's. 2.8.2 was lost to
- * that: five seconds after its upload the old `SUCCEEDED` was read as its own, and publish then
- * submitted the draft the store still held, 2.8.1.
+ * the upload BEFORE this one, so a `SUCCEEDED` there can be the last release's. The 2.8.2 run
+ * reported success through that: the store went on to refuse the package, but five seconds after
+ * the upload the old `SUCCEEDED` was read as its own, and publish then submitted the draft the
+ * store still held, 2.8.1.
  *
  * `previous` is that field as it stood before this upload. A finished state is this upload's once
  * the store has shown `IN_PROGRESS` in between, or when it is not what `previous` was. The same
@@ -349,22 +350,29 @@ const versionsOf = revisionStatus => (revisionStatus?.distributionChannels ?? []
  * the package from before this upload, the wrong version is in review and only a person can cancel
  * it.
  *
- * Another version right after publish is not yet the answer: the status can lag, and an earlier
- * submission that was rejected or cancelled stays listed. So this waits `confirmMs` for `version`
- * to show, and only then reads what stands there. Returns the status that showed `version`; an
- * error carries the last status as `status`.
+ * A listed revision is a submission only while its state says so: `PENDING_REVIEW` or `STAGED`. The
+ * store keeps a submission it rejected, or one that was cancelled, listed with its version, and that
+ * can be this very version from an earlier try. So the version alone is not the answer.
+ *
+ * Nor is what stands there right after publish: the status can lag. So this waits `confirmMs` for
+ * `version` to show as submitted or published, and only then reads what stands there. Returns the
+ * status that showed it; an error carries the last status as `status`.
  */
 export async function confirmSubmitted(client, { version, sleep = wait, pollMs = 5000, confirmMs = 60_000 }) {
   for (let waited = 0; ; waited += pollMs) {
     const status = await client.status();
+    const state = status.submittedItemRevisionStatus?.state;
     const submitted = versionsOf(status.submittedItemRevisionStatus);
-    if (submitted.includes(version) || versionsOf(status.publishedItemRevisionStatus).includes(version)) return status;
+    const live = BUSY_STATES.has(state);
+    if ((live && submitted.includes(version)) || versionsOf(status.publishedItemRevisionStatus).includes(version)) return status;
     if (waited >= confirmMs) {
-      const otherInReview = submitted.length > 0 && BUSY_STATES.has(status.submittedItemRevisionStatus?.state);
-      const problem = otherInReview
-        ? `The store put ${submitted.join(', ')} in review, not ${version}: it submitted the draft it held before this upload was read. `
-          + `Cancel that review in the Developer Dashboard before anything else; ${version} is not in review`
-        : `The store shows no submission of ${version}; check the Developer Dashboard before running this again`;
+      let problem = `The store shows no submission of ${version}; check the Developer Dashboard before running this again`;
+      if (live && submitted.length > 0) {
+        problem = `The store put ${submitted.join(', ')} in review, not ${version}: it submitted the draft it held before this upload was read. `
+          + `Cancel that review in the Developer Dashboard before anything else; ${version} is not in review`;
+      } else if (submitted.includes(version)) {
+        problem = `The store lists ${version} as ${state ?? 'a revision with no state'}, not as in review; check the Developer Dashboard before running this again`;
+      }
       throw Object.assign(new Error(problem), { status });
     }
     await sleep(pollMs);
@@ -380,10 +388,19 @@ export async function releaseToStore({ client, zip, itemId, version, submission,
   const upload = await uploadPackage(client, zip, { version, previous: before.lastAsyncUploadState ?? null, ...timing });
   const publishType = PUBLISH_TYPES[submission];
   const submitted = publishType ? await client.publish(publishType, deployPercentage) : null;
-  // An upload-only draft cannot be checked here: the store reports no version for a draft.
   let after;
   try {
-    after = publishType ? await confirmSubmitted(client, { version, ...timing }) : await client.status();
+    if (publishType) {
+      after = await confirmSubmitted(client, { version, ...timing });
+    } else {
+      // An upload-only draft cannot be checked by version: the store reports none for a draft. What
+      // it can still say is that the upload failed. After a wait, the result taken for this upload's
+      // can have been the one before it (see uploadPackage), and the store's own answer comes later.
+      after = await client.status();
+      if (upload.answered === 'IN_PROGRESS' && after.lastAsyncUploadState === 'FAILED') {
+        throw Object.assign(new Error('The store reported the upload as FAILED after it had looked finished; check the Developer Dashboard before running this again'), { status: after });
+      }
+    }
   } catch (error) {
     // What the store answered is the only record of what it submitted instead: keep it with the failure.
     error.evidence = {

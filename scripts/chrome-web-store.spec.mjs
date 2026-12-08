@@ -262,6 +262,25 @@ describe('releaseToStore', () => {
       await expect(release(client)).rejects.toThrow('did not accept the upload (FAILED)');
       expect(calls.some(call => call.url.endsWith(':publish'))).toBe(false);
     });
+
+    // An upload-only release has no submission to check, so the store's last word on the upload
+    // is the check: the unchanged result that stood for the settle time can still be the earlier one.
+    it('fails an upload-only release when the store then reports the upload as failed', async () => {
+      const { calls, client } = fakeStore({ upload: stillReading, polls: [earlier, earlier, earlier], status: { lastAsyncUploadState: 'FAILED' } });
+      const failure = await release(client, { submission: 'upload-only', pollMs: 1, settleMs: 2 }).catch(error => error);
+      expect(failure.message).toContain('reported the upload as FAILED');
+      expect(failure.evidence).toMatchObject({
+        submission: 'upload-only', upload: { uploadState: 'SUCCEEDED', answered: 'IN_PROGRESS' }, submissionState: null,
+        before: { lastAsyncUploadState: 'SUCCEEDED' }, after: { lastAsyncUploadState: 'FAILED' },
+      });
+      expect(calls.some(call => call.url.endsWith(':publish'))).toBe(false);
+    });
+  });
+
+  it('does not read an earlier failure into an upload the store answered at once', async () => {
+    // The upload call itself said SUCCEEDED, so lastAsyncUploadState is an earlier upload's.
+    const { client } = fakeStore({ status: { lastAsyncUploadState: 'FAILED' } });
+    await expect(release(client, { submission: 'upload-only' })).resolves.toMatchObject({ submissionState: null });
   });
 
   it('keeps asking while the store has no state for the upload yet', async () => {
@@ -307,6 +326,29 @@ describe('releaseToStore', () => {
       const failure = await release(client, { pollMs: 1, confirmMs: 3 }).catch(error => error);
       expect(failure.message).toContain('shows no submission of 2.8.0');
       expect(failure.message).not.toContain('in review, not');
+    });
+
+    // The store lists a revision with its state. This version listed as rejected or cancelled is
+    // not in review, whatever the publish call answered.
+    const listedAs = state => ({ submittedItemRevisionStatus: { state, distributionChannels: [{ crxVersion: '2.8.0', deployPercentage: 100 }] } });
+
+    it.each(['REJECTED', 'CANCELLED'])('does not take this version listed as %s for a submission', async state => {
+      const { client } = fakeStore({ submitted: listedAs(state) });
+      const failure = await release(client, { pollMs: 1, confirmMs: 3 }).catch(error => error);
+      expect(failure.message).toContain(`The store lists 2.8.0 as ${state}`);
+      expect(failure.evidence).toMatchObject({ after: { submitted: { state, channels: [{ crxVersion: '2.8.0', deployPercentage: 100 }] } } });
+    });
+
+    it('keeps waiting while this version is still listed as cancelled from an earlier try', async () => {
+      const { calls, client } = fakeStore({ afterPublish: [listedAs('CANCELLED'), listedAs('CANCELLED')] });
+      const result = await release(client);
+      expect(calls.filter(call => call.url.endsWith(':fetchStatus'))).toHaveLength(4);
+      expect(result.after.submitted.state).toBe('PENDING_REVIEW');
+    });
+
+    it('accepts this version approved and waiting to be published', async () => {
+      const { client } = fakeStore({ submitted: listedAs('STAGED') });
+      await expect(release(client)).resolves.toMatchObject({ after: { submitted: { state: 'STAGED' } } });
     });
 
     it('waits for the submission to show', async () => {
