@@ -12,6 +12,12 @@ import { debugLog } from '@/utils/debug';
 import { notifyHooks } from '@/services/notify/notifyHooks';
 import blockchainApi from '@/api/blockchain-api';
 import webSocketService, { type WsSyncMessage } from '@/services/websocket.service';
+import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
+import {
+  BITCOIN_WATCHED_TYPE_COUNT,
+  requiredBitcoinWatchDepth,
+  usedBitcoinDerivations,
+} from '@/chains/bitcoin/bitcoinWatchDepth';
 import { convertNexusUtxos } from '@/services/nexusUtxo';
 import WalletStore, {
   emptySolanaState,
@@ -455,9 +461,11 @@ export class SyncService {
     // 1) Transactions — convert + merge (pending→confirmed by txid; keep history).
     if (Array.isArray(payload['transactions'])) {
       const converted = convertBtcTransactions(payload['transactions'] as BtcTx[], tipHeight);
+      // Every list but a catch-up batch holds the wallet's whole mempool.
       const merged = mergeBtcTransactions(
         walletStore.transactions as UnifiedTransaction[],
         converted,
+        { mempoolComplete: payload['catch_up_total'] == null },
       );
       WalletStore.setTransactions(merged);
     }
@@ -476,7 +484,9 @@ export class SyncService {
 
     // 3) Tip — height-only BitcoinTip. `time` stored in ms for consistency with the
     //    Cardano tip.time convention (no BTC consumer reads it yet).
-    if (payload.block && typeof payload.block.height === 'number') {
+    // A catch-up batch's block is its last transaction's, not the tip: it is neither a
+    // display tip nor a cursor (gero-sync docs/bitcoin-wire.md, "Cursor").
+    if (payload.block && typeof payload.block.height === 'number' && isBitcoinCursorFrame(payload)) {
       // Only update the DISPLAY tip when the block carries a real timestamp. SYNC_CHECK_OK /
       // catch-up carry the chain tip with `time`; the realtime tx-push carries a height-only
       // block (the tx's own block, no time/hash). Applying the latter would blank "Last Sync"
@@ -501,6 +511,17 @@ export class SyncService {
         await db.table('sync').put({ ...(syncInfo || {}), id: 1, height: payload.block.height, hash: payload.block.hash || '' });
       }
     }
+
+    // 4) Truncated history. Set by any frame that hit a ceiling; cleared only by the answer to
+    //    a SUBSCRIBE (it carries `addresses`), which for the extension is always a full read.
+    if (payload['history_truncated'] === true) {
+      WalletStore.setBitcoinHistoryTruncated(true);
+    } else if (Array.isArray(payload['addresses'])) {
+      WalletStore.setBitcoinHistoryTruncated(false);
+    }
+
+    // 5) Grow the watched set when history reaches within a gap limit of its end.
+    await this.growBitcoinWatchedSet(payload);
 
     debugLog('🔶 [BTC gero-sync] applyBitcoinSync applied', {
       txs: Array.isArray(payload['transactions']) ? (payload['transactions'] as unknown[]).length : 0,
@@ -548,6 +569,58 @@ export class SyncService {
   }
 
   /**
+   * Deepen the watched address set when the wallet's history or coins reach within
+   * {@link DEFAULT_BITCOIN_GAP_LIMIT} addresses of its end, and SUBSCRIBE again on the same
+   * connection with the larger set: gero-sync back-fills the added addresses' older
+   * history only for a re-SUBSCRIBE on the connection it already serves (docs/bitcoin-wire.md).
+   * The depth is persisted, so the next session subscribes with the whole set at once.
+   */
+  private async growBitcoinWatchedSet(payload: WsSyncMessage): Promise<void> {
+    if (this.walletBg?.chain !== Blockchain.BITCOIN) return;
+    // Not mid catch-up: a re-SUBSCRIBE would restart it from its first batch. The frame
+    // that ends it (or any later one) sees every batch in the store and grows then.
+    if (payload['catch_up_total'] != null) return;
+    const current = this.walletBg.getBitcoinWatchDepth();
+    const { derivationMap } = this.walletBg.deriveBitcoinAddressSet();
+    const utxoAddresses = Array.isArray(payload['utxos'])
+      ? (payload['utxos'] as BtcUtxo[]).map((utxo) => utxo?.address)
+      : [];
+    const used = usedBitcoinDerivations(
+      derivationMap,
+      (walletStore.transactions as UnifiedTransaction[] | undefined) ?? [],
+      utxoAddresses,
+    );
+    const next = requiredBitcoinWatchDepth(current, used, BITCOIN_WATCHED_TYPE_COUNT);
+    if (!(await this.walletBg.growBitcoinWatchDepth(next))) return;
+    const grown = this.walletBg.deriveBitcoinAddressSet();
+    debugLog(`🔶 [BTC gero-sync] watched set grew to ${grown.addresses.length} addresses; re-subscribing`);
+    webSocketService.setBitcoinAddresses(grown.addresses);
+    webSocketService.resubscribe(webSocketService.getLastSyncedBlock());
+  }
+
+  /**
+   * The Bitcoin cursor to SUBSCRIBE with, after resetting a stale checkpoint: this
+   * WRITES the `sync` row. A checkpoint may only claim history the transaction store
+   * holds, and logout clears the store but not the per-wallet `sync`
+   * row, so after a login or a wallet switch the old height would ride every
+   * SYNC_CHECK while the catch-up rebuilds a history the store does not have.
+   * With an empty store the checkpoint is reset to 0 (a full catch-up).
+   */
+  async resetStaleBitcoinCheckpoint(): Promise<number> {
+    if (this.walletBg?.chain !== Blockchain.BITCOIN) return 0;
+    const syncInfo = await this.walletBg.getLastSyncInfo();
+    const height = syncInfo && !Array.isArray(syncInfo) && typeof syncInfo.height === 'number' ? syncInfo.height : 0;
+    const held = (walletStore.transactions as UnifiedTransaction[] | undefined)?.length ?? 0;
+    if (height > 0 && held === 0) {
+      const db = await this.walletBg.getDb();
+      await db.table('sync').put({ ...syncInfo, id: 1, height: 0, hash: '' });
+      debugLog('🔶 [BTC gero-sync] no transactions held; checkpoint reset to 0');
+      return 0;
+    }
+    return height;
+  }
+
+  /**
    * Full BTC re-sync (Phase 4), triggered by FORCE_RESYNC (a reorg deeper than the
    * server's window). Clear in-memory transactions and reset the checkpoint to 0; the
    * caller resubscribes from 0 so gero-sync replays the wallet. UTxOs are replaced
@@ -557,6 +630,7 @@ export class SyncService {
     if (this.walletBg?.chain !== Blockchain.BITCOIN) return;
     debugLog('🔶 [BTC gero-sync] force resync — clearing in-memory transactions');
     WalletStore.setTransactions([]);
+    WalletStore.setBitcoinHistoryTruncated(false);
     const syncInfo = await this.walletBg.getLastSyncInfo();
     if (syncInfo) {
       const db = await this.walletBg.getDb();
