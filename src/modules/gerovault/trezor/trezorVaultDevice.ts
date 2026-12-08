@@ -93,7 +93,9 @@ export async function withTrezorVaultDevice<T>(use: (device: TrezorVaultDevice) 
 /**
  * The derivation type every call names: the logged wallet's own, as it was paired (issue 1495;
  * ICARUS_TREZOR for a wallet paired before the type was stored). Another type derives other
- * keys, which the worker's checks refuse.
+ * keys, which the worker's checks refuse. The logged wallet is the only one a vault key can sign
+ * for: the worker's sign steps refuse any other wallet id (`ledgerWallet` in `ledgerSignFlow.ts`),
+ * and the attester's key export must match the wallet's account key (`trezorAttester.ts`).
  */
 export function vaultDerivationType(): TrezorDerivationType {
   return trezorDerivationOf(WalletStore.state.loggedWallet);
