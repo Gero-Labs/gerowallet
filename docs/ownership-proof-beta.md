@@ -1,14 +1,41 @@
-# Release the Cardano ownership proof beta
+# Test the Cardano ownership proof beta
 
-Standard builds include the browser, CPU, and NVIDIA GPU methods. Each
-Cardano software account starts with the feature off. Turn it on under
-**Settings → Security → Wallet ownership proof** after setup. Wallet
-creation, recovery phrase backup, and restore never require a proof or a
-download.
+Use **Settings → Security → Wallet ownership proof** on a Cardano software
+account to check whether its master key can derive the payment key for the
+account's first receiving address. Each account starts with the feature off.
+Wallet creation, recovery phrase backup, and restore never require a proof
+or a download.
 
-> **Warning:** The optional desktop app is an unsigned beta. It receives
-> your decrypted master private key when you approve a proof. Use it only
-> with a new, empty test wallet. For a funded wallet, choose **Browser**.
+The first screen offers **Explain like I'm five**: a drawer beside the dialog
+that walks through the check in eight pictures, one sentence each, stepped
+with Back and Next. It reads nothing from the wallet and loads no proof data.
+
+Select **Check ownership**, then **Continue**. Choose **Download public
+data** on first use or **Verify saved data** on subsequent checks. After
+the files pass verification, select **Generate proof** and complete the
+wallet's authentication steps.
+
+The extension generates and verifies the proof on your CPU. On supported
+devices, several CPU cores work in parallel. You don't need Gero Prover,
+a pairing code, a command, or a native messaging permission. Midnight
+has its own separate desktop helper.
+
+An extension update removes the old Cardano pairing record. If you used
+the previous desktop beta, you can remove that app by reopening its
+original Windows setup and selecting **Remove**. Updating the wallet does
+not uninstall the app or undo earlier access to a master key. Never fund
+a test wallet used with the unsigned helper.
+
+The browser downloads about 1.2 GB of public proof parameters on first use.
+GeroWallet checks the files against signed manifests before requesting a
+password or PassKey. You can remove the saved files in the wallet. The file
+server can see your IP address and which files you download.
+
+After a successful check, close the dialog. The wallet remembers when this
+account last passed. You don't need to save or submit the displayed payment
+key hash. The check doesn't move funds, enroll a recovery method, prove you
+were the first owner, or protect the wallet against quantum computers.
+Keep your recovery phrase backed up.
 
 ## Where the proof comes from
 
@@ -24,116 +51,104 @@ Keep the original license and notice files with the pinned release.
 When updating the proof engine, update the source revision and release in
 `src/chains/cardano/ownership/THIRD-PARTY-NOTICES.txt` as well.
 
-## Choose a build
+## How the browser handles private data
 
-Release CI pins both methods on in the build configuration. The manifest,
-Vite, and the release checker use the defaults in
-`scripts/ownership-build.mjs`. For a custom local build, set the overrides
-in the shell for both the build and the check. A stored preference cannot
-enable a method excluded at build time.
+GeroWallet passes the master key to a temporary extension worker for one
+authorized check. Polynomial transforms and multi-scalar multiplications
+(MSMs) run on the CPU in WebAssembly. The ownership workers make no
+WebGPU requests, and they could not: the guard removes `navigator.gpu`
+from the prover, shard and probe workers before any proof code loads, and
+refuses to load if it cannot. The pinned runtime has no GPU engine, so this
+only matters when the runtime is upgraded. The extension still relies on a
+trustworthy browser, operating system, and device.
 
-| Build | Environment | Extra packaged WebAssembly |
-| --- | --- | --- |
-| Standard | Leave all ownership flags unset | About 40.5 MB total |
-| Browser only | `VITE_OWNERSHIP_NATIVE=false` | About 34.2 MB |
-| No ownership proofs | `VITE_OWNERSHIP_ENABLED=false` | None |
+Before sending the key, the extension checks the digests of the worker
+guard and the pinned upstream runtime. The guard routes nested tasks
+directly to the CPU worker. The prover reads cached public data,
+authenticates proving key chunks, and verifies the final proof locally.
+The wallet also checks the circuit, verification key, payment credential,
+challenge, and public input digest.
 
-The browser downloads about 1.2 GB of signed public proof data only after the
-user agrees. It checks the files before requesting a password or PassKey.
-The user can remove the data in the wallet. Browser is the initial method
-each time the dialog opens.
+On devices reporting at least eight logical processors and 8 GB of memory,
+the wallet checks shared memory support. The parallel prover then runs
+eight MSM workers and three dedicated transform workers. Eight is
+proof-tool's own default: every worker is a full WebAssembly instance, and
+the browser reports at most 8 GB of memory, so the wallet cannot tell an
+8 GB laptop from a larger machine. Raise the pool (proof-tool allows 16)
+only after measuring memory on a device that reports eight processors and
+8 GB. Each available MSM worker takes the next batch.
 
-Only enable `VITE_OWNERSHIP_PARALLEL=1` in a browser beta after checking
-cross-origin isolation across the entire extension. This option changes page
-and embedding policies for all features.
+One run each on a 16-thread desktop in Chromium 151, authorization to
+verified result, with memory summed over all browser processes about every
+two seconds: 14 MSM workers took 51 s and peaked at 6.6 GB, eight took 56 s
+and peaked at 6.2 GB. The pool size is a small part of that peak, so the
+check needs several GB free whichever pool runs. The pinned runtime uses an isolation flag
+to detect shared memory. The guard adapts this read inside the proof
+worker after a successful shared-memory check, leaving browser isolation
+policies unchanged.
 
-## Test in the development wallet
+If the pool is unavailable, the prover can run on a single CPU worker.
+The wallet can retry a failed pool once with a fresh worker and the same
+challenge. The wallet rejects malformed or unverified proof results.
+Proving and verification share a 30-minute deadline.
 
-Check your local `.env.development` for overrides if a method is missing.
-The Gero Sync flag `isGeroProverEnabled` controls the Midnight prover only.
+## Build and test
 
-Run `npm run dev` and reload the unpacked extension in Chrome. Open a new,
-empty Cardano software wallet and turn on **Settings → Security → Wallet
-ownership proof**. Choose **Check ownership** to see the available methods.
+Standard builds include about 34 MB of WebAssembly for ownership proofs.
+Set `VITE_OWNERSHIP_ENABLED=false` to exclude this feature. The retired
+native flag has no effect. The Gero Sync flag `isGeroProverEnabled`
+controls Midnight only. Keep `VITE_OWNERSHIP_PARALLEL` at its default of
+`0`. It controls extension-wide isolation policies. CPU workers can still
+run in parallel after the shared-memory check.
 
-Restart the dev server and reload the extension after changing these flags
-or the proof workers. The dev server packages the workers and verifier with
-the extension so they can use its local storage.
+When changing the guard, review its imports, worker routing, and data
+access. Update its SHA-256 pins in `scripts/ownership-build.mjs` and
+`src/chains/cardano/ownership/runtimeIntegrity.ts` together. When upgrading
+proof-tool, review the engine selector, capability probe, and Go bridge.
+The current runtime's `force_cpu` option disables the parallel CPU pool.
 
-## Windows desktop beta
+Use synthetic keys and disposable test profiles only. Run these checks
+before release.
 
-The [official Gero Prover release on GitHub](https://github.com/Gero-Labs/gero-prover-releases/releases/tag/v0.1.0-beta.1)
-offers a free, unsigned Windows x64 installer. **Use an empty test wallet
-only.** The installer registers the Chrome Web Store extension ID
-(`bgpipimickeadkjlklgciifhnalhdjhe`) in Chrome and Chromium. It cannot
-pair with an unpacked build that has a different ID. The wallet checks
-its runtime ID before offering the download. A mismatched build can still
-pair with a developer host registered specifically for it.
+1. Test the ownership modules and pinned CPU kernels with small synthetic
+   inputs. The tests trap attempts to use a device or retired bridge.
+   `ownership-go-bridge.spec.mjs` boots the pinned prover behind the guard
+   and fails if it stops selecting the worker pool, which would otherwise
+   only make every check slower.
 
-For an installer test, build with the repository's public `MANIFEST_KEY`
-and check the output with `--expected-id bgpipimickeadkjlklgciifhnalhdjhe`.
-Load it only in an isolated Chrome for Testing profile. Never replace a
-user's store extension, reuse their regular profile, or change the host's
-allowed origins to accommodate a test.
+   ```sh
+   npx vitest run --maxWorkers=1 src/chains/cardano/ownership/ \
+     scripts/ownership-cpu-worker.spec.mjs scripts/ownership-go-bridge.spec.mjs \
+     scripts/ownership-build.spec.mjs \
+     scripts/check-release-artifact.spec.mjs scripts/chrome-web-store.spec.mjs
+   ```
 
-For CPU only, choose **Install**. For NVIDIA, select **Include NVIDIA GPU
-support** and review the GPU runtime terms. If you agree, choose **Accept
-and install**.
+2. Run `npm run build`. Check both the extension directory and an extracted
+   copy of its ZIP with `node scripts/check-release-artifact.mjs <directory>
+   --expected-version <candidate-version>`. Include `--expected-id` for
+   the release identity check. Compare the file checksums for both trees.
+3. Run `node scripts/ownership-creation-smoke.mjs` and
+   `node scripts/ownership-prf-smoke.mjs` for offline onboarding, opt-in,
+   and blocked authorization when public data is missing.
+4. Set `GERO_TEST_ASSETS` to the directory containing the public
+   `ownership-destination.ccs` and `ownership.pk` files. Run
+   `node scripts/ownership-prf-smoke.mjs --full`. To download the public
+   files from the pinned server instead, unset that variable and add
+   `--online`. Set `EXPECTED_EXTENSION_ID` to check the loaded extension.
 
-Choose **Advanced** and select **CPU** or **NVIDIA GPU** to see the release
-link before pairing. Opening the link doesn't start a download. **Use
-browser** returns to the default method.
-
-Independent security review of the native integration remains outstanding.
-Keep desktop testing limited to empty wallets.
-
-When you approve a proof, the paired app receives your decrypted 96-byte
-master private key. A process running as the same Windows user could replace
-the registered host and read its pairing key. An attacker could keep the key
-and return a valid proof. The wallet can verify the proof but can't detect
-key theft. Browser permission alone never authorizes a proof.
-
-## Verify a candidate
-
-1. Build with `npm run build`. Run `node scripts/check-release-artifact.mjs
-   extension --expected-version <candidate-version>` with the same flags.
-   Include the expected extension ID when checking the release identity.
-2. Run `node scripts/ownership-creation-smoke.mjs` to check offline onboarding.
-   For a beta, run `node scripts/ownership-prf-smoke.mjs` for offline PassKey
-   setup and the failed-download check. Add `--full --method=browser` to
-   download the public parameters, cancel a prompt, verify the cached files
-   offline and check the resulting payment credential.
-3. To test the Windows desktop methods, set `GERO_TEST_HOST` to a
-   disposable directory containing the built helper and verified parameters.
-   Include the matching GPU library for NVIDIA. Run
-   `node scripts/ownership-prf-smoke.mjs --full --method=native --headed`.
-   Confirm Chrome requests permission only on **Pair app**. Choose **Allow**
-   and verify that pairing completes in the same wallet without a restart
-   or a second code entry. Each proof requires fresh consent and authentication.
-   The test uses a temporary profile and preserves existing host registrations.
-
-   Chrome can grant permission while the open wallet or service worker
-   still lacks `connectNative`. In that case the wallet opens a hidden,
-   script-free extension page to connect to Gero Prover. The service worker
-   authenticates the helper and encrypts the request. The page closes after
-   the exchange or when you cancel.
-
-   For a headless regression test, replace `--headed` with
-   `--stale-grant-test-only`. The fixture starts with an existing grant,
-   keeps the wallet's optional permission manifest and hides `connectNative`
-   in both open contexts. It checks pairing, CPU and NVIDIA proofs, local
-   verification and permission removal. Use `--pregrant-test-only` to
-   test the direct connection. Both headless tests skip Chrome's prompt.
-4. Test a low-powered device before broad rollout. Record the processor,
-   memory, browser isolation setting and proof duration separately from the
-   download. The proof and local verification share a 30-minute deadline.
+The full PassKey test creates a disposable Preprod wallet with a virtual
+WebAuthn authenticator. It cancels a prompt, rechecks cached data, runs
+the proof offline, and compares the verified credential with the first
+address. It also checks the saved status and opt-out. Measure authorization
+through verification separately from public file preparation. Check CPU
+and memory use on supported hardware before broader rollout.
 
 ## Publish the guide
 
-Ship the wallet beta before publishing setup instructions on the website.
-After the release is available in the store, enable
-`WALLET_RELEASE_HAS_OWNERSHIP_PROOF=true` on the website and redeploy it.
-Check that the Security page links to the guide and the guide loads at
-`https://gerowallet.io/security/wallet-ownership-proof/`. Then set
-`VITE_OWNERSHIP_GUIDE_PUBLISHED=true` for a subsequent wallet build. The
-in-wallet guide remains available offline throughout the rollout.
+Update the website's ownership guide for the browser-only flow before
+linking to it. After the wallet beta is available in the store, set
+`WALLET_RELEASE_HAS_OWNERSHIP_PROOF=true` for the website build and runtime.
+Check that the Security page links to the
+[ownership guide](https://gerowallet.io/security/wallet-ownership-proof/).
+Then set the GitHub Actions variable `VITE_OWNERSHIP_GUIDE_PUBLISHED` to
+`true` for a subsequent wallet build. The in-wallet guide works offline throughout the rollout.

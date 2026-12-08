@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from '
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findRemoteCode, isScannable } from './remote-code-guard.mjs';
-import { ownershipBuildEnv } from './ownership-build.mjs';
+import { OWNERSHIP_GUARD_SHA256, ownershipBuildEnv } from './ownership-build.mjs';
 import { gerovaultSwitchIn } from './check-gerovault-switch.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -16,48 +16,43 @@ export function extensionIdForKey(key) {
 
 // The release checker also runs on extracted ZIPs, without a source checkout.
 // Check the actual files the browser loads, independently of the Vite plugin.
-const ownershipFiles = [
+const ownershipFiles = new Set([
   'LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt',
-  'runtime/guard.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js',
+  'runtime/guard.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js', 'runtime/runtime-manifest.json',
   'runtime/proof-destination.wasm', 'runtime/msm-worker.js', 'runtime/msmworker.wasm',
   'assets/manifest.json', 'assets/manifest.sig', 'assets/chunk-manifest.json',
   'assets/chunk-manifest.sig', 'assets/reclaim-deployment.json',
+  'assets/manifest-public-key.hex', 'assets/chunk-manifest-public-key.hex',
   'assets/ownership.pk.idx.json', 'assets/ownership.vk',
-];
-const nativeVerifierFiles = ['native-verify.wasm', 'nativeVerifyWorker.js', 'native-frame.html'];
+].map(path => 'ownership/' + path));
+const retiredOwnershipFiles = new Set(['native-verify.wasm', 'nativeverifyworker.js', 'native-frame.html']);
 
 function checkOwnership({ root, files, present, manifest, env, problems }) {
   const enabled = env.VITE_OWNERSHIP_ENABLED === 'true';
-  const native = enabled && env.VITE_OWNERSHIP_NATIVE === 'true';
   const parallel = enabled && env.VITE_OWNERSHIP_PARALLEL === '1';
 
   if (!enabled && files.some(file => /^ownership\//i.test(file))) {
     problems.push('Packaged ownership/ assets require VITE_OWNERSHIP_ENABLED=true');
   }
   if (enabled) {
-    const required = native
-      ? [...ownershipFiles, ...nativeVerifierFiles.map(name => `runtime/${name}`)]
-      : ownershipFiles;
-    for (const resource of required) {
-      const file = `ownership/${resource}`;
+    for (const file of ownershipFiles) {
       if (!present.has(file) || statSync(join(root, file)).size === 0) {
         problems.push(`Missing or empty ownership asset: ${file}`);
+      } else if (file === 'ownership/runtime/guard.js' && sha256(readFileSync(join(root, file))) !== OWNERSHIP_GUARD_SHA256) {
+        problems.push(`Unrecognized ownership CPU worker: ${file}`);
       }
     }
   }
-  if (!native) {
-    for (const file of files) {
-      if (nativeVerifierFiles.includes(file.split('/').at(-1))) {
-        problems.push(`${file} requires VITE_OWNERSHIP_ENABLED=true and VITE_OWNERSHIP_NATIVE=true`);
-      }
+  for (const file of files) {
+    if (retiredOwnershipFiles.has(file.split('/').at(-1).toLowerCase())) {
+      problems.push(file + ' contains a retired native ownership component');
+    } else if (enabled && /^ownership\//i.test(file) && !ownershipFiles.has(file)) {
+      problems.push(`Unexpected ownership asset: ${file}`);
     }
   }
 
   // Midnight can independently request this permission in any release.
   if (manifest.permissions?.includes('nativeMessaging')) problems.push('nativeMessaging must never be a required permission');
-  if (native && !manifest.optional_permissions?.includes('nativeMessaging')) {
-    problems.push('Native ownership requires nativeMessaging in optional_permissions');
-  }
   for (const [policy, value] of [
     ['cross_origin_embedder_policy', 'require-corp'],
     ['cross_origin_opener_policy', 'same-origin'],
@@ -100,18 +95,6 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId,
   }) : [];
   const directives = new Map(entries);
   if (entries.length !== directives.size) problems.push('CSP must not contain duplicate directives');
-  const nativeFrame = 'ownership/runtime/native-frame.html';
-  if (present.has(nativeFrame)) {
-    if (!directives.get('frame-src')?.includes("'self'")) problems.push("Native frame requires frame-src 'self'");
-    for (const entry of manifest.web_accessible_resources ?? []) {
-      // Chrome's resource wildcard can span directory separators.
-      if (entry.resources?.some(pattern => typeof pattern === 'string'
-        && new RegExp('^' + pattern.replace(/^(?:\.\/|\/)+/, '').split('*')
-          .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(nativeFrame))) {
-        problems.push('Native frame must remain private to the extension');
-      }
-    }
-  }
   const scripts = directives.get('script-src');
   if (!scripts?.includes("'self'") || scripts.some(source => !["'self'", "'wasm-unsafe-eval'"].includes(source))) {
     problems.push('Production script-src must contain self and only optional wasm-unsafe-eval');
@@ -147,6 +130,13 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId,
     if (/\.(?:zip|crx)$/i.test(file)) problems.push(`Nested archive must not enter the release directory: ${file}`);
     if (!isScannable(file)) continue;
     const code = bytes.toString('utf8');
+    if (/["'`]io\.gerowallet\.ownership["'`]/.test(code)) {
+      problems.push(file + ' references the retired native ownership host');
+    }
+    // Catch the old Cardano bridges even if a bundler moves them outside ownership/.
+    if (/\b(?:openOwnershipGPU|createOwnershipMSM|finishOwnershipMSM|ownershipCurveWGSL|msmPort)\b/.test(code)) {
+      problems.push(file + ' references a retired ownership GPU bridge');
+    }
     for (const hit of findRemoteCode(code)) problems.push(`${file}: ${hit.reason}`);
     // A local test switch (check-gerovault-switch.mjs): no release carries GeroVault forced on.
     if (/\.(?:js|mjs|cjs)$/.test(file) && gerovaultSwitchIn(code) === 'on') problems.push(`${file}: built with VITE_GEROVAULT_FORCE_ON on`);

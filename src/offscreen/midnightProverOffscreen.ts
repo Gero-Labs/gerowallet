@@ -14,7 +14,7 @@ import {
   type MidnightProverReply,
   type MidnightProverRequest,
 } from '@/chains/midnight/midnightDeviceProverProtocol';
-import type { OwnershipJob, OwnershipJobReply, OwnershipVerifyJob } from '@/chains/cardano/ownership/protocol';
+import type { OwnershipJob, OwnershipJobReply } from '@/chains/cardano/ownership/protocol';
 
 const BUSY_PING_MS = 10_000;
 
@@ -107,29 +107,34 @@ function stopOwnership(id: number): void {
   updateBusy();
 }
 
-function startOwnership(request: OwnershipJob | OwnershipVerifyJob): void {
-  const { id, credential } = request;
-  const root = 'root' in request ? request.root : undefined;
+function startOwnership(request: OwnershipJob): void {
+  const { id, credential, root, account } = request;
   let bytes: Uint8Array | undefined;
   try {
     // This offscreen entry must stay standalone. Importing a shared flags
     // module can make Rollup pull dashboard stores into the document.
-    if (import.meta.env.VITE_OWNERSHIP_ENABLED !== 'true'
-      || (request.type === 'ownership-verify' && import.meta.env.VITE_OWNERSHIP_NATIVE !== 'true')) throw new Error();
-    if (ownership || (request.type === 'ownership-prove' && (!Array.isArray(root) || root.length !== 96))) throw new Error();
-    const started = request.type === 'ownership-verify'
-      ? new Worker(chrome.runtime.getURL('ownership/runtime/nativeVerifyWorker.js'))
-      : new Worker(new URL('../chains/cardano/ownership/ownershipWorker.ts', import.meta.url), { type: 'module' });
+    // A job that still names a method, a pairing or a relay port is refused whole.
+    if (import.meta.env.VITE_OWNERSHIP_ENABLED !== 'true' || ownership
+      || Object.keys(request).some(key => !['type', 'id', 'account', 'credential', 'root'].includes(key))
+      || !Number.isInteger(account) || account < 0 || account >= 0x80000000 || !/^[0-9a-f]{56}$/.test(credential)
+      || !Array.isArray(root) || root.length !== 96
+      || root.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) throw new Error();
+    const started = new Worker(new URL('../chains/cardano/ownership/ownershipWorker.ts', import.meta.url), { type: 'module' });
     ownership = { id, worker: started };
     inflight.add(id);
     updateBusy();
     started.onmessage = ({ data }: MessageEvent<OwnershipJobReply>) => {
       if (ownership?.worker !== started || data?.id !== id) return;
       if (data.type === 'progress') {
-        send({ type: 'progress', id, stage: data.stage, fraction: data.fraction });
+        // This document has no shared runtime imports. Project only public fields
+        // here. The service worker validates the event before dispatching it.
+        const { stage, fraction } = data;
+        if (!['init', 'preflight', 'prove', 'verified'].includes(stage)
+          || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
+        send({ type: 'progress', id, stage, fraction });
       } else if (data.type === 'ownership-result') {
         stopOwnership(id);
-        if (data.ok && data.credential === credential) send({ type: 'ownership-result', id, ok: true, credential });
+        if (data.ok === true && data.credential === credential) send({ type: 'ownership-result', id, ok: true, credential });
         else send({ type: 'ownership-result', id, ok: false, error: data.ok === false && (data.error === 'unavailable' || data.error === 'timeout') ? data.error : 'failed' });
       }
     };
@@ -139,12 +144,8 @@ function startOwnership(request: OwnershipJob | OwnershipVerifyJob): void {
       stopOwnership(id);
       send({ type: 'ownership-result', id, ok: false, error: 'failed' });
     };
-    if (request.type === 'ownership-verify') {
-      started.postMessage(request);
-    } else {
-      bytes = new Uint8Array(request.root);
-      started.postMessage({ type: 'ownership-prove', id, root: bytes, account: request.account, credential }, [bytes.buffer]);
-    }
+    bytes = new Uint8Array(root);
+    started.postMessage({ type: 'ownership-prove', id, root: bytes, account, credential }, [bytes.buffer]);
   } catch {
     if (bytes?.byteLength) bytes.fill(0);
     stopOwnership(id);
@@ -154,8 +155,8 @@ function startOwnership(request: OwnershipJob | OwnershipVerifyJob): void {
   }
 }
 
-function onRequest(request: MidnightProverRequest | OwnershipJob | OwnershipVerifyJob | { type: 'ownership-cancel'; id: number }): void {
-  if (request?.type === 'ownership-prove' || request?.type === 'ownership-verify') return startOwnership(request);
+function onRequest(request: MidnightProverRequest | OwnershipJob | { type: 'ownership-cancel'; id: number }): void {
+  if (request?.type === 'ownership-prove') return startOwnership(request);
   if (request?.type === 'ownership-cancel') return stopOwnership(request.id);
   if (request?.type === 'release') {
     stopWorker('released');
