@@ -2,7 +2,7 @@ import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { OWNERSHIP_TIMEOUT_MS, type OwnershipStage } from './protocol';
 import { hasOwnershipAssets, OWNERSHIP_ASSET_BASE as CDN } from './assetInventory';
-import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, MANIFEST_PUBLIC_KEY, runtime } from './runtimeIntegrity';
+import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, KEY_MANIFEST, MANIFEST_PUBLIC_KEY, runtime } from './runtimeIntegrity';
 
 export type { OwnershipStage } from './protocol';
 
@@ -45,7 +45,7 @@ function configuration() {
   const workers = threads >= 8 && memory >= 8 ? 8 : Math.min(6, Math.max(2, threads - 2));
   return {
     artifacts: {
-      manifest_url: asset('manifest.json'), manifest_sig_url: asset('manifest.sig'),
+      manifest_url: asset(KEY_MANIFEST + '.json'), manifest_sig_url: asset(KEY_MANIFEST + '.sig'),
       manifest_public_key_hex: MANIFEST_PUBLIC_KEY,
       chunk_manifest_url: asset('chunk-manifest.json'), chunk_manifest_sig_url: asset('chunk-manifest.sig'),
       chunk_manifest_public_key_hex: CHUNK_MANIFEST_PUBLIC_KEY,
