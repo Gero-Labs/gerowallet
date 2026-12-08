@@ -4072,7 +4072,7 @@ export default {
   'gerovault.changeOwners.carry.text.look': 'La bóveda nueva recibe el mismo nombre con "nuevos propietarios" al final. Puedes cambiarlo en el primer paso.',
   'gerovault.changeOwners.carry.text.lookWithLook': 'La bóveda nueva recibe el mismo nombre con "nuevos propietarios" al final. En este dispositivo también conserva la imagen, el banner y la descripción.',
   'gerovault.changeOwners.carry.text.owners': 'Cada propietario, también los que se quedan, da una llave nueva y acepta la bóveda nueva. Luego comparan juntos el número de verificación.',
-  'gerovault.changeOwners.carry.text.firstSpend': 'Gero recomienda una prueba pequeña antes del movimiento. Un propietario envía un poco de ADA a la bóveda nueva y luego los propietarios firman una solicitud pequeña para enviarlo de vuelta. Así sabes que cada propietario nuevo puede firmar antes de mover todo. Puedes omitirla.',
+  'gerovault.changeOwners.carry.text.firstSpend': 'Gero recomienda una prueba pequeña antes del movimiento. Un propietario envía un poco de ADA a la bóveda nueva y luego suficientes propietarios firman una solicitud pequeña para enviarlo de vuelta. Así sabes que el número necesario de propietarios puede firmar. No comprueba a los propietarios que no firmaron. Puedes omitirla.',
   'gerovault.changeOwners.carry.text.history': 'El historial de esta bóveda se queda aquí. Gero sigue vigilando su dirección durante seis meses después del movimiento.',
   'gerovault.changeOwners.switchNote': 'Gero cambia a {wallet} para crear la bóveda nueva. Después solicitas el movimiento desde esta billetera, como propietaria de {name}.',
   'gerovault.changeOwners.start': 'Crear la bóveda nueva',

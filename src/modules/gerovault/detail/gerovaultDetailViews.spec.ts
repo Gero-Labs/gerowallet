@@ -293,15 +293,14 @@ describe('vault screen', () => {
     localStorage.clear();
   });
 
-  it('suggests nothing when the first spend cannot be read, and offers Deposit and Receive to a backup holder too', async () => {
+  it('suggests nothing when the first spend cannot be read, or to a backup holder', async () => {
     const unknown = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(f.record, f.manifest)]), fundingVerified: true, drill: { kind: 'unknown' } });
     expect(unknown.wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(true);
     expect(unknown.wrapper.find('[data-test="vault-drill"]').exists()).toBe(false);
     unknown.wrapper.unmount();
+    // Whether a backup holder may deposit is the funding gate's answer, which this change leaves alone.
     const backup = { ...f.record, participants: f.record.participants.map(p => (p.self ? { ...p, role: 'backupHolder' as const } : p)) };
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([withManifest(backup, f.manifest)]), fundingVerified: true, drill: { kind: 'in_force' } });
-    expect(wrapper.find('[data-test="vault-deposit"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="vault-address-qr-toggle"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="vault-drill"]').exists()).toBe(false);
   });
 

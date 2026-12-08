@@ -4136,7 +4136,7 @@ export default {
   'gerovault.changeOwners.carry.text.look': 'The new vault gets the same name with "new owners" added. You can change it in the first step.',
   'gerovault.changeOwners.carry.text.lookWithLook': 'The new vault gets the same name with "new owners" added. On this device it also keeps the picture, banner and description.',
   'gerovault.changeOwners.carry.text.owners': 'Every owner, including those who stay, provides a new key and accepts the new vault. Then you compare the verification number together.',
-  'gerovault.changeOwners.carry.text.firstSpend': 'Gero recommends a small test before the move. An owner sends a little ADA to the new vault, then the owners sign one small request to send it out again. This shows that every new owner can sign before everything moves. You can skip it.',
+  'gerovault.changeOwners.carry.text.firstSpend': 'Gero recommends a small test before the move. An owner sends a little ADA to the new vault, then enough owners sign one small request to send it out again. This shows that the required number of owners can sign. It doesn\'t check the owners who didn\'t sign. You can skip it.',
   'gerovault.changeOwners.carry.text.history': 'This vault\'s history stays here. Gero keeps watching its address for six months after the move.',
   'gerovault.changeOwners.switchNote': 'Gero switches to {wallet} to create the new vault. You then request the move from this wallet, as an owner of {name}.',
   'gerovault.changeOwners.start': 'Create the new vault',

@@ -4394,7 +4394,7 @@ export default {
   'gerovault.changeOwners.carry.text.look': 'Der neue Tresor erhält denselben Namen mit dem Zusatz „neue Eigentümer“. Sie können ihn im ersten Schritt ändern.',
   'gerovault.changeOwners.carry.text.lookWithLook': 'Der neue Tresor erhält denselben Namen mit dem Zusatz „neue Eigentümer“. Auf diesem Gerät behält er außerdem Bild, Banner und Beschreibung.',
   'gerovault.changeOwners.carry.text.owners': 'Jeder Eigentümer, auch wer bleibt, gibt einen neuen Schlüssel an und nimmt den neuen Tresor an. Danach vergleichen Sie gemeinsam die Prüfnummer.',
-  'gerovault.changeOwners.carry.text.firstSpend': 'Gero empfiehlt vor dem Verschieben einen kleinen Test. Ein Eigentümer sendet etwas ADA an den neuen Tresor, dann signieren die Eigentümer eine kleine Anfrage, die es wieder hinaussendet. So wissen Sie, dass jeder neue Eigentümer signieren kann, bevor alles verschoben wird. Sie können den Test überspringen.',
+  'gerovault.changeOwners.carry.text.firstSpend': 'Gero empfiehlt vor dem Verschieben einen kleinen Test. Ein Eigentümer sendet etwas ADA an den neuen Tresor, dann signieren genügend Eigentümer eine kleine Anfrage, die es wieder hinaussendet. So wissen Sie, dass die nötige Anzahl an Eigentümern signieren kann. Eigentümer, die nicht signiert haben, werden dabei nicht geprüft. Sie können den Test überspringen.',
   'gerovault.changeOwners.carry.text.history': 'Der Verlauf dieses Tresors bleibt hier. Gero beobachtet seine Adresse nach dem Verschieben noch sechs Monate lang.',
   'gerovault.changeOwners.switchNote': 'Gero wechselt zu {wallet}, um den neuen Tresor zu erstellen. Das Verschieben fragen Sie danach aus dieser Wallet an, als Eigentümer von {name}.',
   'gerovault.changeOwners.start': 'Neuen Tresor erstellen',

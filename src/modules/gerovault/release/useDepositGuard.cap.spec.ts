@@ -90,11 +90,13 @@ describe('the deposit guard with the release cap', () => {
 });
 
 describe('the deposit guard and a vault that has not spent yet (GV-21, a suggestion only)', () => {
+  // The funding gate is answered here by the test (`guard` provides a verifier that says yes): the
+  // point is that the guard no longer reads the first spend, or who pays, on top of that gate.
   const cap = { held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => PRICE };
   // This wallet's own entry is an owner, or a backup holder.
   const as = (role: 'owner' | 'backupHolder') => ({ ...record, participants: [{ role, self: true }] } as unknown as VaultRecord);
 
-  it('takes any amount and tokens, from an owner or a backup holder, and never reads the first spend', async () => {
+  it('adds no limit of its own: any amount and tokens, whoever pays, and never reads the first spend', async () => {
     let reads = 0;
     const counting: DrillInputs = { state: async () => { reads++; return { kind: 'in_force' }; } };
     expect(await guard(cap, true, counting, as('owner')).check([address], [out(500n * ADA, 2)])).toBeNull();

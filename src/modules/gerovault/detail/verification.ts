@@ -87,8 +87,10 @@ export type FundingState = { readonly verified: true } | { readonly verified: fa
 /**
  * Answers `fundingVerified` for an accepted vault with a manifest: this device's acknowledgement of
  * the latest accepted revision and its verification records (spec 6.1, step 2). False on any doubt.
+ * `walletId` names the wallet that stores the vault when it is not the logged one (a change of
+ * owners' new vault, held by another wallet on this device).
  */
-export type FundingVerifier = (record: VaultRecord) => Promise<boolean>;
+export type FundingVerifier = (record: VaultRecord, walletId?: number) => Promise<boolean>;
 
 /** A verifier that never opens funding: for a host with no wallet, and for tests. */
 export const noFundingVerifier: FundingVerifier = async () => false;
