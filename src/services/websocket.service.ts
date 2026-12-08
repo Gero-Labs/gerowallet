@@ -54,7 +54,6 @@ interface WsHandlers {
   onError?: (code: string) => void;
 }
 
-
 /**
  * Progress line for the catch-up overlay, or null when the server's counts are
  * unusable. The counts come from the sync server, so only finite non-negative
