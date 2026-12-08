@@ -6,6 +6,7 @@
     :subtitle="walletName"
     :min-height="0"
     height="min(960px, calc(100dvh - 48px))"
+    drawer-size="lg"
     icon="mdi-shield-key-outline"
     @close="close"
   >

@@ -2,8 +2,9 @@
   <!-- The ownership check told as eight pictures, one sentence each. Nothing moves on its own:
        the reader steps with Back and Next. The step being read shares one cell with an invisible
        copy of every step, so the panel keeps one height from the first step to the last, in
-       every language. Beside the dialog it is a column in the 320 px drawer; where the window has
-       no room for that it opens in place as a short row, so the dialog's own buttons stay in view. -->
+       every language. Beside the dialog it is a column in the drawer, which the dialog asks for
+       in its large size so the details of each picture can be seen; where the window has no room
+       beside the dialog it opens in place as a short row, so the dialog's own buttons stay in view. -->
   <section class="eli5" :class="{ 'eli5--inline glass-tier': inline }" :aria-label="t('settings.ownership.eli5.title')">
     <header class="eli5__head">
       <span class="t-caption g-num">{{ t('gerovault.changeOwners.stepOf', { n: step + 1, of: STEPS.length }) }}</span>
