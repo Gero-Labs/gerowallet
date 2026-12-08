@@ -294,6 +294,18 @@ describe('NavigationDrawer: the GeroVault item', () => {
     expect(links.indexOf('/vaults')).toBeLessThan(links.indexOf('/card'));
   });
 
+  // Rows a wallet cannot use are hidden, not removed, so this reads every row of the drawer:
+  // Midnight Swap, Earn, the Bitcoin pages and Pool Operator shipped in earlier releases.
+  it('is the only row that carries the NEW badge', () => {
+    vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
+    wrapper = mountDrawer('/');
+    const marked = wrapper.findAll('.menuItem')
+      .filter(row => row.find('v-chip-stub[color="primary"]').exists())
+      .map(linkOf);
+    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/midnight-swap', '/realfi', '/thorchain', '/pool-operator']));
+    expect(marked).toEqual(['/vaults']);
+  });
+
   it('keeps Vaults to Cardano wallets, as the route guard does', () => {
     vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
     walletStore.loggedWallet = { ...walletStore.loggedWallet, chain: 'Midnight', network: 'Preprod' } as never;
