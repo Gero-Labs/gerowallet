@@ -20,8 +20,10 @@ export function useVaultDrill(
   /** Where the state comes from instead of the history (a test hands in its own drill inputs). */
   source?: (record: VaultRecord) => Promise<DrillState>,
 ) {
-  /** Null while it is read, or while the drill does not apply (deposits closed). */
+  /** Null while the first read for a vault runs, or while the drill does not apply (deposits closed). */
   const state = shallowRef<DrillState | null>(null);
+  /** The vault `state` answers for: a re-read for the same vault keeps it until the new answer. */
+  let shownFor: string | undefined;
   /** The vault whose drill was found over, and that answer: it stays over, so it is not read again on every block. */
   let doneFor: string | undefined;
   let doneState: DrillState | undefined;
@@ -37,12 +39,19 @@ export function useVaultDrill(
         state.value = doneState;
         return;
       }
-      state.value = null;
       const current = record.value;
-      if (!on || !current || !r) return;
+      if (!on || !current || !r) {
+        state.value = null;
+        shownFor = undefined;
+        return;
+      }
+      // Read again for the same vault (a new block, a reloaded record, a new reader): the last answer
+      // stays on screen until the new one arrives, so the suggestion does not blink on every sync.
+      if (shownFor !== current.vaultId) state.value = null;
       const next = await (source ? source(current).catch((): DrillState => ({ kind: 'unknown' })) : recordDrillState(current, r));
       if (mine !== generation) return;
       state.value = next;
+      shownFor = current.vaultId;
       doneFor = next.kind === 'done' ? current.vaultId : undefined;
       doneState = next.kind === 'done' ? next : undefined;
     },
