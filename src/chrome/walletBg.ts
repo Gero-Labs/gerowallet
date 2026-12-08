@@ -71,6 +71,13 @@ import {
   type BitcoinAddressSet,
   type BitcoinAddressTypeName,
 } from '@/chains/bitcoin/bitcoinKeyManager';
+import {
+  BITCOIN_WATCHED_TYPE_COUNT,
+  DEFAULT_BITCOIN_WATCH_DEPTH,
+  bitcoinWatchDepthGrew,
+  parseBitcoinWatchDepth,
+  type BitcoinWatchDepth,
+} from '@/chains/bitcoin/bitcoinWatchDepth';
 import WalletStore, { spendableControlledAmount, type Account } from '@/stores/walletStore';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import {
@@ -2008,11 +2015,55 @@ export class WalletBg {
     const addressType = (this.addressType || 'segwit') as BitcoinAddressTypeName;
     return (this.bitcoinAddressSet ??= deriveBitcoinAddressSetFromXpubs(
       { [addressType]: this.publicKey },
-      this.network
+      this.network,
+      this.bitcoinWatchDepth
     ));
   }
 
   private bitcoinAddressSet?: BitcoinAddressSet;
+
+  /** How deep the watched set reaches per chain; grows with use (`bitcoinWatchDepth.ts`). */
+  private bitcoinWatchDepth: BitcoinWatchDepth = { ...DEFAULT_BITCOIN_WATCH_DEPTH };
+
+  private static readonly BITCOIN_WATCH_DEPTH_CONFIG_KEY = 'bitcoinWatchDepth';
+
+  getBitcoinWatchDepth(): BitcoinWatchDepth {
+    return { ...this.bitcoinWatchDepth };
+  }
+
+  /**
+   * Restore the depth a previous session grew the watched set to, so the first
+   * SUBSCRIBE already covers it. Call before {@link deriveBitcoinAddressSet}.
+   */
+  async loadBitcoinWatchDepth(): Promise<void> {
+    try {
+      const db = await this.getDb();
+      const row = await db.table('config').where({ key: WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY }).first();
+      const depth = parseBitcoinWatchDepth(row?.value, BITCOIN_WATCHED_TYPE_COUNT);
+      if (bitcoinWatchDepthGrew(this.bitcoinWatchDepth, depth)) {
+        this.bitcoinWatchDepth = depth;
+        this.bitcoinAddressSet = undefined;
+      }
+    } catch (e) {
+      debugLog('BTC: could not restore the watched address depth', e);
+    }
+  }
+
+  /**
+   * Deepen the watched set (never shallower) and persist it. Returns true when it grew,
+   * so the caller re-subscribes with the larger set.
+   */
+  async growBitcoinWatchDepth(next: BitcoinWatchDepth): Promise<boolean> {
+    const grown: BitcoinWatchDepth = {
+      0: Math.max(this.bitcoinWatchDepth[0], next[0]),
+      1: Math.max(this.bitcoinWatchDepth[1], next[1]),
+    };
+    if (!bitcoinWatchDepthGrew(this.bitcoinWatchDepth, grown)) return false;
+    this.bitcoinWatchDepth = grown;
+    this.bitcoinAddressSet = undefined;
+    await setWalletConfiguration(this.id, WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY, JSON.stringify(grown));
+    return true;
+  }
 
   async fetchBitcoinUtxos(): Promise<IUnifiedUtxo[]> {
     const { BitcoinApi } = await import('@/api/bitcoin-api');

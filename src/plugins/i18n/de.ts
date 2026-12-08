@@ -370,6 +370,7 @@ export default {
   'bitcoin.twentyFourHourLow': '24h Tief',
   'bitcoin.twentyFourHourVolume': '24h Vol',
   'bitcoin.unconfirmed': 'unbestätigt',
+  'bitcoin.historyIncomplete': 'Ältere Transaktionen werden hier nicht aufgeführt. Ihr Guthaben enthält sie.',
   'bitcoin.usdValue': 'USD-Wert',
   'bitcoin.walletBalance': 'Bitcoin Wallet',
   'blog.loadFailed': 'Blog-Beiträge konnten nicht geladen werden',

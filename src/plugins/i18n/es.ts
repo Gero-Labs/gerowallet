@@ -7317,6 +7317,7 @@ export default {
   'bitcoin.addressPlaceholder': 'bc1q... o 3... o 1...',
   'bitcoin.walletBalance': 'Billetera Bitcoin',
   'bitcoin.unconfirmed': 'sin confirmar',
+  'bitcoin.historyIncomplete': 'Las transacciones más antiguas no aparecen aquí. Tu saldo las incluye.',
   'bitcoin.addressCopied': '¡Dirección copiada!',
   'bitcoin.priceHistory': 'BTC / USD',
   'bitcoin.twentyFourHourChange': 'Cambio 24h',

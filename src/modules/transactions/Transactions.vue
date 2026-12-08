@@ -41,6 +41,17 @@
       <AccountTaxPanel @view="setHistoryView" />
     </div>
 
+    <!-- Gero Sync held back older Bitcoin history (`history_truncated`): say the list is incomplete. -->
+    <GNote
+      v-if="bitcoinHistoryTruncated && activeTab === 0 && historyView === 'ledger'"
+      icon="mdi-information-outline"
+      role="status"
+      class="tx-history-note"
+      data-test="btc-history-incomplete"
+    >
+      {{ $t('bitcoin.historyIncomplete') }}
+    </GNote>
+
     <!-- History. v-show keeps the list (scroll position, search, filters) alive across tab switches. -->
     <div v-show="activeTab === 0 && historyView === 'ledger'" class="tx-split" role="tabpanel">
       <MidnightTransactionsList
@@ -120,6 +131,7 @@ import UtxosTable from '@/modules/transactions/components/UtxosTable.vue';
 import UtxoDetail from '@/modules/transactions/components/UtxoDetail.vue';
 import ReportDialog from '@/shared/dialogs/ReportDialog.vue';
 import NotificationDot from '@/shared/components/NotificationDot.vue';
+import GNote from '@/shared/components/GNote.vue';
 import MidnightTransactionsList from '@/modules/transactions/components/MidnightTransactionsList.vue';
 import MidnightTransactionDetails from '@/modules/transactions/components/MidnightTransactionDetails.vue';
 import MidnightUtxosTable from '@/modules/transactions/components/MidnightUtxosTable.vue';
@@ -143,6 +155,7 @@ const route = vmProxy.$route;
 
 const isMidnight = computed(() => walletStore.loggedWallet?.chain === Blockchain.MIDNIGHT);
 const isBitcoin = computed(() => walletStore.loggedWallet?.chain === Blockchain.BITCOIN);
+const bitcoinHistoryTruncated = computed(() => isBitcoin.value && !!walletStore.bitcoinHistoryTruncated);
 const isSolana = computed(() => walletStore.loggedWallet?.chain === Blockchain.SOLANA);
 /** History › Tax: a Cardano account, while `isTaxViewEnabled` is on. */
 const taxAvailable = computed(() => walletStore.loggedWallet?.chain === Blockchain.CARDANO && featureFlagsStore.isTaxViewEnabled());
@@ -319,6 +332,10 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.tx-history-note {
+  margin-bottom: var(--g-s-3);
+}
+
 /* A definite height, so both panes can scroll on their own: ContentLayout is a
    natural-flow scroll page, where height: 100% would resolve to auto. */
 .tx-page {
