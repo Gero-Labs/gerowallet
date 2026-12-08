@@ -188,8 +188,7 @@ describe('optional Cardano ownership proof', () => {
     expect(view.get('.dialog-drawer').attributes('aria-label')).toBe('settings.ownership.eli5.title');
     expect(view.findAll('.eli5__frame')).toHaveLength(8);
     await view.get('.eli5__next').trigger('click');
-    expect(view.findAll('.eli5__step').filter(item => !item.classes('eli5__hidden')).map(item => item.get('.eli5__title').text()))
-      .toEqual(['settings.ownership.eli5.s2.title']);
+    expect(view.get('.eli5__current .eli5__title').text()).toBe('settings.ownership.eli5.s2.title');
     // The introduction stays as it was beside it, and closing puts everything back.
     expect(view.find('.proof-intro').exists()).toBe(true);
     await view.get('.eli5__close').trigger('click');
@@ -205,6 +204,30 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).not.toHaveBeenCalled();
     expect(env.prepare).not.toHaveBeenCalled();
     expect(env.evaluate).not.toHaveBeenCalled();
+  });
+
+  it('takes the simple explanation down with the dialog, however the dialog closes', async () => {
+    view = render(true);
+    await intro();
+    await view.get('.proof-eli5-open').trigger('click');
+    expect(view.find('.dialog-drawer .eli5').exists()).toBe(true);
+    // Maybe later closes the dialog the same way its close button, Escape and the scrim do.
+    await view.findAll('.proof-intro .proof-actions button')[0]!.trigger('click');
+    await flushPromises();
+    expect(view.find('.proof-body').exists()).toBe(false);
+    expect(document.body.querySelector('.dialog-drawer')).toBeNull();
+    expect(document.body.querySelector('.eli5')).toBeNull();
+    // Opened again, the dialog starts without it.
+    await intro();
+    expect(view.find('.eli5').exists()).toBe(false);
+    expect(view.get('.proof-eli5-open').attributes('aria-expanded')).toBe('false');
+    // Turning the beta off unmounts the dialog, and the drawer with it.
+    await view.get('.proof-eli5-open').trigger('click');
+    expect(view.find('.eli5').exists()).toBe(true);
+    env.onChange(false);
+    await flushPromises();
+    expect(view.find('.proof-body').exists()).toBe(false);
+    expect(document.body.querySelector('.eli5')).toBeNull();
   });
 
   it('explains CPU-only proving without a processor picker, sample times or permission prompts', async () => {

@@ -1,9 +1,9 @@
 <template>
   <!-- The ownership check told as eight pictures, one sentence each. Nothing moves on its own:
-       the reader steps with Back and Next. Every step's title and text share one cell with the
-       others (hidden), so the panel keeps one height from the first step to the last, in every
-       language. Beside the dialog it is a column in the 320 px drawer; where the window has no
-       room for that it opens in place as a short row, so the dialog's own buttons stay in view. -->
+       the reader steps with Back and Next. The step being read shares one cell with an invisible
+       copy of every step, so the panel keeps one height from the first step to the last, in
+       every language. Beside the dialog it is a column in the 320 px drawer; where the window has
+       no room for that it opens in place as a short row, so the dialog's own buttons stay in view. -->
   <section class="eli5" :class="{ 'eli5--inline glass-tier': inline }" :aria-label="t('settings.ownership.eli5.title')">
     <header class="eli5__head">
       <span class="t-caption g-num">{{ t('gerovault.changeOwners.stepOf', { n: step + 1, of: STEPS.length }) }}</span>
@@ -27,16 +27,17 @@
         >
       </div>
 
-      <div class="eli5__stack" aria-live="polite">
-        <div
-          v-for="n in STEPS.length"
-          :key="n"
-          class="eli5__step"
-          :class="{ 'eli5__hidden': n - 1 !== step }"
-          :aria-hidden="n - 1 !== step ? 'true' : undefined"
-        >
+      <div class="eli5__stack">
+        <!-- Sizers only: never shown and never read. -->
+        <div v-for="n in STEPS.length" :key="n" class="eli5__step eli5__sizer" aria-hidden="true">
           <h3 class="t-body-lg eli5__title">{{ t('settings.ownership.eli5.s' + n + '.title') }}</h3>
           <p class="t-body-sm eli5__text">{{ t('settings.ownership.eli5.s' + n + '.text') }}</p>
+        </div>
+        <!-- The step being read is one element whose text changes, which a screen reader
+             announces; a hidden sibling turning visible is announced by some and not others. -->
+        <div class="eli5__step eli5__current" aria-live="polite" aria-atomic="true">
+          <h3 class="t-body-lg eli5__title">{{ t('settings.ownership.eli5.s' + (step + 1) + '.title') }}</h3>
+          <p class="t-body-sm eli5__text">{{ t('settings.ownership.eli5.s' + (step + 1) + '.text') }}</p>
         </div>
       </div>
     </div>
@@ -108,7 +109,7 @@ function next(): void {
 .eli5__stack { display: grid; }
 .eli5--inline .eli5__stack { flex: 1 1 0; min-width: 0; }
 .eli5__step { grid-area: 1 / 1; display: flex; flex-direction: column; gap: var(--g-s-1); }
-.eli5__hidden { visibility: hidden; }
+.eli5__sizer { visibility: hidden; }
 .eli5__title { margin: 0; font-weight: 600; text-wrap: balance; }
 .eli5__text { margin: 0; }
 .eli5__actions { display: flex; justify-content: flex-end; gap: var(--g-s-2); }

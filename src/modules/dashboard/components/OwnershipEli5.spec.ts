@@ -16,7 +16,7 @@ const render = () => mount(OwnershipEli5, { attachTo: document.body, global: { p
 type View = ReturnType<typeof render>;
 let view: View;
 
-const shown = (v: View) => v.findAll('.eli5__step').filter(item => !item.classes('eli5__hidden'));
+const shown = (v: View) => v.findAll('.eli5__current');
 const shownTitle = (v: View) => shown(v).map(item => item.get('.eli5__title').text());
 const shownText = (v: View) => shown(v).map(item => item.get('.eli5__text').text());
 const shownFrame = (v: View) => v.findAll('.eli5__frame').map((frame, index) => frame.classes('eli5__frame--on') ? index + 1 : 0).filter(Boolean);
@@ -58,12 +58,26 @@ describe('ownership check, explained simply', () => {
     expect(view.get('.eli5__head').text()).toContain('gerovault.changeOwners.stepOf 3/8');
     await view.get('.eli5__back').trigger('click');
     expect(shownFrame(view)).toEqual([2]);
-    // The steps that are not shown stay in the layout (one cell, one height) but out of the reading order.
-    const hidden = view.findAll('.eli5__step').filter(item => item.classes('eli5__hidden'));
-    expect(hidden).toHaveLength(STEPS - 1);
-    expect(hidden.every(item => item.attributes('aria-hidden') === 'true')).toBe(true);
-    expect(shown(view)).toHaveLength(1);
-    expect(shown(view)[0]!.attributes('aria-hidden')).toBeUndefined();
+  });
+
+  it('announces a step as a text change in one live element, with every other copy out of the reading order', async () => {
+    view = render();
+    // An invisible copy of every step keeps the panel one height. None of them is ever read.
+    const sizers = view.findAll('.eli5__sizer');
+    expect(sizers).toHaveLength(STEPS);
+    expect(sizers.every(item => item.attributes('aria-hidden') === 'true')).toBe(true);
+    expect(sizers.map(item => item.get('.eli5__title').text()))
+      .toEqual(Array.from({ length: STEPS }, (_, index) => 'settings.ownership.eli5.s' + (index + 1) + '.title'));
+    // The step being read is the same element from first to last: only its text changes.
+    const current = view.get('.eli5__current');
+    expect(current.attributes('aria-live')).toBe('polite');
+    expect(current.attributes('aria-atomic')).toBe('true');
+    expect(current.attributes('aria-hidden')).toBeUndefined();
+    await next(view);
+    expect(view.get('.eli5__current').element).toBe(current.element);
+    expect(current.text()).toContain('settings.ownership.eli5.s2.title');
+    expect(current.text()).toContain('settings.ownership.eli5.s2.text');
+    expect(view.findAll('[aria-live]')).toHaveLength(1);
   });
 
   it('ends on Done, which closes it, and the close button closes it at any step', async () => {
