@@ -283,7 +283,7 @@ describe('releaseToStore', () => {
         upload: { uploadState: 'IN_PROGRESS' },
         submitted: { lastAsyncUploadState: 'SUCCEEDED', ...inReview('2.7.2') },
       });
-      const failure = await release(client, { pollMs: 1, settleMs: 2 }).catch(error => error);
+      const failure = await release(client, { pollMs: 1, settleMs: 2, confirmMs: 3 }).catch(error => error);
       expect(failure.message).toContain('The store put 2.7.2 in review, not 2.8.0');
       // The failure keeps what the store answered, for the run's evidence.
       expect(failure.evidence).toMatchObject({
@@ -291,6 +291,22 @@ describe('releaseToStore', () => {
         before: { lastAsyncUploadState: 'SUCCEEDED' },
         after: { submitted: { state: 'PENDING_REVIEW', channels: [{ crxVersion: '2.7.2', deployPercentage: 100 }] } },
       });
+    });
+
+    it('does not take another version right after publish for the answer', async () => {
+      // The status lags: it still lists the earlier submission, then this one.
+      const { calls, client } = fakeStore({ afterPublish: [inReview('2.7.2'), inReview('2.7.2')] });
+      const result = await release(client);
+      expect(calls.filter(call => call.url.endsWith(':fetchStatus'))).toHaveLength(4);
+      expect(result.after.submitted.channels).toEqual([{ crxVersion: '2.8.0', deployPercentage: 100 }]);
+    });
+
+    it('does not call an earlier submission that was rejected a review', async () => {
+      const rejected = { submittedItemRevisionStatus: { state: 'REJECTED', distributionChannels: [{ crxVersion: '2.7.2', deployPercentage: 100 }] } };
+      const { client } = fakeStore({ submitted: rejected });
+      const failure = await release(client, { pollMs: 1, confirmMs: 3 }).catch(error => error);
+      expect(failure.message).toContain('shows no submission of 2.8.0');
+      expect(failure.message).not.toContain('in review, not');
     });
 
     it('waits for the submission to show', async () => {

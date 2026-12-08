@@ -321,6 +321,7 @@ export async function uploadPackage(client, zip, { version, previous = null, sle
   if (uploaded.crxVersion && uploaded.crxVersion !== version) {
     throw new Error(`The store read version ${uploaded.crxVersion} from the package, not ${version}`);
   }
+  // A finished state in the upload's own answer is this upload's: `previous` is only for the wait.
   let state = uploaded.uploadState;
   if (state === 'IN_PROGRESS') {
     let seenInProgress = false;
@@ -344,21 +345,26 @@ const versionsOf = revisionStatus => (revisionStatus?.distributionChannels ?? []
  * After a submission, the revision the store put in review must be `version` (or the published
  * one, where no review was needed). The store submits whatever its draft holds: if that was still
  * the package from before this upload, the wrong version is in review and only a person can cancel
- * it. Returns the status that showed `version`; an error carries the last status as `status`.
+ * it.
+ *
+ * Another version right after publish is not yet the answer: the status can lag, and an earlier
+ * submission that was rejected or cancelled stays listed. So this waits `confirmMs` for `version`
+ * to show, and only then reads what stands there. Returns the status that showed `version`; an
+ * error carries the last status as `status`.
  */
 export async function confirmSubmitted(client, { version, sleep = wait, pollMs = 5000, confirmMs = 60_000 }) {
   for (let waited = 0; ; waited += pollMs) {
     const status = await client.status();
     const submitted = versionsOf(status.submittedItemRevisionStatus);
     if (submitted.includes(version) || versionsOf(status.publishedItemRevisionStatus).includes(version)) return status;
-    let problem = null;
-    if (submitted.length) {
-      problem = `The store put ${submitted.join(', ')} in review, not ${version}: it submitted the draft it held before this upload was read. `
-        + `Cancel that review in the Developer Dashboard before anything else; ${version} is not in review`;
-    } else if (waited >= confirmMs) {
-      problem = `The store shows no submission of ${version}; check the Developer Dashboard before running this again`;
+    if (waited >= confirmMs) {
+      const otherInReview = submitted.length > 0 && BUSY_STATES.has(status.submittedItemRevisionStatus?.state);
+      const problem = otherInReview
+        ? `The store put ${submitted.join(', ')} in review, not ${version}: it submitted the draft it held before this upload was read. `
+          + `Cancel that review in the Developer Dashboard before anything else; ${version} is not in review`
+        : `The store shows no submission of ${version}; check the Developer Dashboard before running this again`;
+      throw Object.assign(new Error(problem), { status });
     }
-    if (problem) throw Object.assign(new Error(problem), { status });
     await sleep(pollMs);
   }
 }
