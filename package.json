@@ -106,7 +106,7 @@
     "crx": "^5.0.1",
     "crypto-random-string": "^5.0.0",
     "dexie": "^4.4.7",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "flag-icons": "6.15.0",
     "highcharts": "^11.4.9",
     "howler": "^2.2.4",
@@ -137,7 +137,7 @@
     "tiny-secp256k1": "^2.2.5",
     "tldts": "^6.1.59",
     "vue": "3.5.45",
-    "vue-i18n": "11.4.18",
+    "vue-i18n": "11.4.26",
     "vue-router": "4.6.4",
     "vuedraggable": "4.1.0",
     "vuetify": "4.3.3",
@@ -148,7 +148,7 @@
     "@babel/eslint-parser": "^7.29.13",
     "@babel/preset-env": "^7.29.14",
     "@ffflorian/jszip-cli": "^3.18.4",
-    "@intlify/message-compiler": "11.4.18",
+    "@intlify/message-compiler": "11.4.26",
     "@rollup/plugin-commonjs": "28.0.9",
     "@trezor/connect-core": "^10.0.1",
     "@types/bitcoinjs-lib": "^4.0.1",
@@ -187,7 +187,7 @@
     "sass": "1.108.2",
     "simple-git-hooks": "2.14.0",
     "stream-browserify": "^3.0.0",
-    "terser": "5.51.2",
+    "terser": "5.51.4",
     "typescript": "5.9.3",
     "unplugin-auto-import": "0.19.0",
     "unplugin-vue-components": "32.1.0",
@@ -212,7 +212,7 @@
   "overrides": {
     "protobufjs": "^7.6.5",
     "@effect/platform": "^0.97.1",
-    "websocket-driver": "^0.7.5",
+    "websocket-driver": "^0.8.3",
     "vuedraggable": {
       "sortablejs": "1.15.7"
     },
@@ -222,10 +222,10 @@
       "axios": "$axios"
     },
     "glob@^13": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.11"
     },
     "editorconfig@^3": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.11"
     }
   },
   "engines": {
