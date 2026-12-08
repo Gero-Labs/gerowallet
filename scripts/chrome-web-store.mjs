@@ -336,7 +336,9 @@ export async function uploadPackage(client, zip, { version, previous = null, sle
     }
   }
   if (state !== 'SUCCEEDED') throw new Error(`The store did not accept the upload (${state ?? 'no upload state'})`);
-  return { uploadState: state, crxVersion: uploaded.crxVersion ?? null };
+  // `answered` is what the upload call itself said, kept so the run's report shows whether the
+  // final state was the upload's own answer or came from the wait.
+  return { uploadState: state, crxVersion: uploaded.crxVersion ?? null, answered: uploaded.uploadState ?? null };
 }
 
 const versionsOf = revisionStatus => (revisionStatus?.distributionChannels ?? []).map(channel => channel.crxVersion).filter(Boolean);

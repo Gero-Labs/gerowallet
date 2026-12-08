@@ -180,7 +180,7 @@ describe('releaseToStore', () => {
     expect(calls[1].body).toBe(zip);
     expect(calls[1].headers).toMatchObject({ Authorization: `Bearer ${TOKEN}`, 'X-Goog-Upload-Protocol': 'raw' });
     expect(JSON.parse(calls[2].body)).toEqual({ publishType: 'STAGED_PUBLISH' });
-    expect(result).toMatchObject({ submission: 'staged', upload: { uploadState: 'SUCCEEDED', crxVersion: '2.8.0' }, submissionState: 'PENDING_REVIEW' });
+    expect(result).toMatchObject({ submission: 'staged', upload: { uploadState: 'SUCCEEDED', crxVersion: '2.8.0', answered: 'SUCCEEDED' }, submissionState: 'PENDING_REVIEW' });
   });
 
   it('publishes on approval by default, to everyone when no percentage is given', async () => {
@@ -247,7 +247,7 @@ describe('releaseToStore', () => {
       const result = await release(client);
       // Before the upload, the stale answer, two in progress, then this upload's own.
       expect(statusCallsBeforePublish(calls)).toBe(5);
-      expect(result.upload).toEqual({ uploadState: 'SUCCEEDED', crxVersion: null });
+      expect(result.upload).toEqual({ uploadState: 'SUCCEEDED', crxVersion: null, answered: 'IN_PROGRESS' });
     });
 
     it('lets an unchanged result stand for the settle time before it counts', async () => {
@@ -287,7 +287,7 @@ describe('releaseToStore', () => {
       expect(failure.message).toContain('The store put 2.7.2 in review, not 2.8.0');
       // The failure keeps what the store answered, for the run's evidence.
       expect(failure.evidence).toMatchObject({
-        version: '2.8.0', upload: { uploadState: 'SUCCEEDED', crxVersion: null }, submissionState: 'PENDING_REVIEW',
+        version: '2.8.0', upload: { uploadState: 'SUCCEEDED', crxVersion: null, answered: 'IN_PROGRESS' }, submissionState: 'PENDING_REVIEW',
         before: { lastAsyncUploadState: 'SUCCEEDED' },
         after: { submitted: { state: 'PENDING_REVIEW', channels: [{ crxVersion: '2.7.2', deployPercentage: 100 }] } },
       });
