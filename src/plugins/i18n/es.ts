@@ -4349,7 +4349,7 @@ export default {
   'gerovault.detail.funding.NO_MANIFEST': 'Este dispositivo no tiene con qué verificar a las personas de esta bóveda. Igual puedes depositar, pero asegúrate de que sea la bóveda que esperas.',
   'gerovault.detail.funding.NOT_VERIFIED': 'Todavía no todas las personas de esta bóveda están verificadas en este dispositivo. Igual puedes depositar. Verificar primero asegura que nadie cambió una clave durante la configuración.',
   'gerovault.detail.funding.OTHER_ADDRESS': 'Esta dirección pertenece a la bóveda, pero tiene otra parte de staking. Gero no la lee, así que los fondos enviados allí no aparecerían en la bóveda.',
-  'gerovault.sendGuard.blocked': 'Una bóveda no puede pagar a {name} hasta que todas sus personas estén verificadas en este dispositivo.',
+  'gerovault.sendGuard.blocked': '{name} aún no está aceptada en este dispositivo, así que una bóveda no puede pagarle. Abre {name} y acéptala primero.',
   'gerovault.sendGuard.unavailable': 'Gero no pudo cargar las bóvedas de esta billetera, así que el envío a una dirección de script está en pausa por ahora. Inténtalo de nuevo en un momento.',
   'gerovault.sendGuard.warn.CANDIDATE': 'Aún no aceptaste {name}. Asegúrate de que sea la bóveda que esperas antes de enviarle fondos.',
   'gerovault.sendGuard.warn.NO_MANIFEST': 'Este dispositivo no puede verificar a las personas de {name}. Asegúrate de que sea la bóveda que esperas antes de enviarle fondos.',

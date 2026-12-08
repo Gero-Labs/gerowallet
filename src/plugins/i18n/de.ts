@@ -4671,7 +4671,7 @@ export default {
   'gerovault.detail.funding.NO_MANIFEST': 'Dieses Gerät hat nichts, womit es die Beteiligten dieses Tresors verifizieren kann. Sie können trotzdem einzahlen, aber prüfen Sie, dass es der erwartete Tresor ist.',
   'gerovault.detail.funding.NOT_VERIFIED': 'Noch sind nicht alle Beteiligten dieses Tresors auf diesem Gerät verifiziert. Sie können trotzdem einzahlen. Eine Verifizierung stellt sicher, dass bei der Einrichtung niemand einen Schlüssel ausgetauscht hat.',
   'gerovault.detail.funding.OTHER_ADDRESS': 'Diese Adresse gehört zum Tresor, hat aber einen anderen Staking-Teil. Gero liest sie nicht, daher würde dorthin gesendetes Guthaben nicht im Tresor erscheinen.',
-  'gerovault.sendGuard.blocked': 'Ein Tresor kann erst in {name} einzahlen, wenn alle Beteiligten dort auf diesem Gerät verifiziert sind.',
+  'gerovault.sendGuard.blocked': '{name} ist auf diesem Gerät noch nicht angenommen, daher kann ein Tresor nicht dorthin zahlen. Öffnen Sie {name} und nehmen Sie ihn zuerst an.',
   'gerovault.sendGuard.unavailable': 'Gero konnte die Tresore dieser Wallet nicht laden, daher ist das Senden an eine Skriptadresse vorerst pausiert. Versuchen Sie es gleich erneut.',
   'gerovault.sendGuard.warn.CANDIDATE': 'Sie haben {name} noch nicht angenommen. Prüfen Sie, dass es der erwartete Tresor ist, bevor Sie Guthaben dorthin senden.',
   'gerovault.sendGuard.warn.NO_MANIFEST': 'Dieses Gerät kann die Beteiligten von {name} nicht verifizieren. Prüfen Sie, dass es der erwartete Tresor ist, bevor Sie Guthaben dorthin senden.',

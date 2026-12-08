@@ -66,7 +66,10 @@ export function depositBlockMessage(block: DepositBlock, t: Translate): string {
   if (block.reason === 'VALUE_UNKNOWN') return t('gerovault.release.valueUnknown', { name, cap: usdText(block.capUsd) });
   if (block.reason === 'RELEASE_CLOSED') return t('gerovault.release.depositsClosed', { name });
   if (block.reason === 'OTHER_ADDRESS') return t('gerovault.sendGuard.otherAddress', { name });
-  return t('gerovault.sendGuard.blocked', { name });
+  // A vault not accepted here: the one funding reason a vault paying another vault refuses for.
+  if (block.reason === 'CANDIDATE') return t('gerovault.sendGuard.blocked', { name });
+  // Not verified, or no manifest: only ever a warning (the wallet's Send), said as one.
+  return t(`gerovault.sendGuard.warn.${block.reason}`, { name });
 }
 
 /**
@@ -123,6 +126,8 @@ export function useDepositGuard(destinations: () => Addresses) {
   /** Tokens in the checked send that go to capped vaults: allowed, not counted toward the cap (GV-37). */
   const unpricedAssets = shallowRef(0);
   let generation = 0;
+  /** The payment this screen is on: `reset()` starts the next, and nothing asked for an earlier one is shown. */
+  let payment = 0;
 
   /**
    * Whether `addresses` need the store at all, answered at once: false when none is locked by a
@@ -138,6 +143,7 @@ export function useDepositGuard(destinations: () => Addresses) {
    * they stay within the release cap of each vault they pay (GV-37). Never throws.
    */
   async function evaluate(addresses: Addresses, outputs?: readonly CapOutput[]): Promise<DepositBlock | null> {
+    const asked = payment;
     const logged = wallet();
     if (!logged || logged.network === undefined || !mayBlock(addresses)) return null;
     try {
@@ -163,7 +169,7 @@ export function useDepositGuard(destinations: () => Addresses) {
       const sends = outputs.map(o => ({ address: String(o.address), lovelace: BigInt(o.value.coins), assets: o.value.assets?.size ?? 0 }));
       const capped = await guard.firstCappedDeposit(sends, records, logged.network, r => capInputs.held(r), capInputs.adaUsd());
       if ('reason' in capped) return capped;
-      unpricedAssets.value = capped.unpricedAssets;
+      if (asked === payment) unpricedAssets.value = capped.unpricedAssets;
       return null;
     } catch {
       return { blocked: true, reason: 'STORE_UNAVAILABLE' };
@@ -176,8 +182,10 @@ export function useDepositGuard(destinations: () => Addresses) {
    */
   async function check(addresses: Addresses = destinations(), outputs?: readonly CapOutput[]): Promise<DepositBlock | null> {
     const mine = ++generation;
+    const asked = payment;
     const result = await evaluate(addresses, outputs);
-    if (result || mine === generation) block.value = result;
+    // An answer for an earlier payment (it was asked before `reset()`) is never shown in this one.
+    if (asked === payment && (result || mine === generation)) block.value = result;
     return result;
   }
 
@@ -212,8 +220,10 @@ export function useDepositGuard(destinations: () => Addresses) {
   /** A new payment starts: every confirmation is dropped, and the last answer with it. */
   function reset(): void {
     confirmed.clear();
+    payment++;
     generation++;
     block.value = null;
+    unpricedAssets.value = 0;
   }
 
   return { block, check, mayBlock, unpricedAssets, confirm, reset };

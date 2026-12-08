@@ -3,7 +3,7 @@
 // value unknown, the send is refused with a message that says so; addresses alone never cap.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { defineComponent, h } from 'vue';
-import { enableAutoUnmount, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
@@ -31,7 +31,7 @@ beforeAll(() => {
 const DRILL_DONE: DrillState = { kind: 'done', txId: 'cd'.repeat(32) };
 const drillOf = (state: DrillState): DrillInputs => ({ state: async () => state });
 
-function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record, verified = true) {
+function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record, verified: boolean | (() => Promise<boolean>) = true) {
   let api!: ReturnType<typeof useDepositGuard>;
   const Host = defineComponent({ setup() { api = useDepositGuard(() => []); return () => h('div'); } });
   mount(Host, {
@@ -39,7 +39,7 @@ function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInput
       provide: {
         [GEROVAULT_STORE as symbol]: { list: async () => [vault] } as unknown as VaultStore,
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'mainnet' }),
-        [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => verified,
+        [GEROVAULT_FUNDING_VERIFIER as symbol]: typeof verified === 'function' ? verified : async () => verified,
         [GEROVAULT_CAP_INPUTS as symbol]: inputs,
         // The mainnet flag is on (off, nothing is sent at all: the kill switch).
         [GEROVAULT_NETWORK_GATE as symbol]: () => mainnetOpen,
@@ -103,6 +103,19 @@ describe('the deposit guard and the funding gate: a warning to confirm, never a 
     expect(await api.check([address])).toBeNull();
     api.reset();
     expect(await api.check([address])).toMatchObject({ reason: 'NOT_VERIFIED' });
+  });
+
+  it('never shows, in a new payment, an answer asked for the one before (a check still running at reset)', async () => {
+    let answer = (_: boolean) => undefined as void;
+    const slow = () => new Promise<boolean>(resolve => { answer = resolve; });
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, slow);
+    await flushPromises();
+    const earlier = api.check([address]);
+    await flushPromises();
+    api.reset();
+    answer(false);
+    expect(await earlier).toMatchObject({ reason: 'NOT_VERIFIED' });
+    expect(api.block.value).toBeNull();
   });
 
   it('warns for a candidate and a vault with no manifest too, and never for the release gate', async () => {

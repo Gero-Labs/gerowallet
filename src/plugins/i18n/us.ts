@@ -4413,7 +4413,7 @@ export default {
   'gerovault.detail.funding.NO_MANIFEST': 'This device has nothing to verify the people in this vault with. You can still deposit, but make sure it\'s the vault you expect.',
   'gerovault.detail.funding.NOT_VERIFIED': 'Not everyone in this vault is verified on this device yet. You can still deposit. Verifying first makes sure no one swapped a key during setup.',
   'gerovault.detail.funding.OTHER_ADDRESS': 'This address belongs to the vault but has a different staking part. Gero does not track it, so funds sent there would not show up in the vault.',
-  'gerovault.sendGuard.blocked': 'A vault can\'t pay into {name} until everyone in it is verified on this device.',
+  'gerovault.sendGuard.blocked': '{name} isn\'t accepted on this device yet, so a vault can\'t pay into it. Open {name} and accept it first.',
   'gerovault.sendGuard.unavailable': 'Gero couldn\'t load this wallet\'s vaults, so sending to a script address is paused for now. Try again in a moment.',
   'gerovault.sendGuard.warn.CANDIDATE': 'You haven\'t accepted {name} yet. Make sure it\'s the vault you expect before you send funds to it.',
   'gerovault.sendGuard.warn.NO_MANIFEST': 'This device can\'t verify the people in {name}. Make sure it\'s the vault you expect before you send funds to it.',
