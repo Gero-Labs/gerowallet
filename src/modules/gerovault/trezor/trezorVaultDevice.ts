@@ -19,6 +19,8 @@ import { ROLE } from '@/shared/gerovault';
 import { vaultKeyPath } from '@/shared/gerovault/paths';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { debugLog } from '@/utils/debug';
+import WalletStore from '@/stores/walletStore';
+import { trezorDerivationOf, type TrezorDerivationType } from '@/shared/utils/trezorDerivation';
 import type { LedgerSignedDigest } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import {
   TrezorVaultError,
@@ -63,9 +65,6 @@ function payloadOf<T>(answer: Answer<T> | null | undefined): T {
   throw failure;
 }
 
-/** Connect's own derivation type, as the wallet was paired with (`trezor.ts`). */
-let derivationType: number | undefined;
-
 /**
  * Runs `use` with Connect, initialised as the wallet's own Trezor calls are. Every device failure
  * is a `TrezorVaultError`; a `VaultSpendError` thrown by `use` (the worker's answer) passes unchanged.
@@ -77,7 +76,6 @@ export async function withTrezorVaultDevice<T>(use: (device: TrezorVaultDevice) 
       import('@trezor/connect-webextension'),
     ]);
     await trezor.init();
-    derivationType = trezor.trezorConfig.derivationType;
     // Each call may follow another one's Suite popup closing (issue 1653).
     const device: TrezorVaultDevice = {
       getFeatures: () => callAfterPopup(() => TrezorConnect.getFeatures()) as ReturnType<TrezorVaultDevice['getFeatures']>,
@@ -92,10 +90,15 @@ export async function withTrezorVaultDevice<T>(use: (device: TrezorVaultDevice) 
   }
 }
 
-/** The derivation type every call names: the one `trezor.ts` pairs with. */
-export function vaultDerivationType(): number {
-  // ICARUS_TREZOR (2) until Connect has been initialised through `withTrezorVaultDevice`.
-  return derivationType ?? 2;
+/**
+ * The derivation type every call names: the logged wallet's own, as it was paired (issue 1495;
+ * ICARUS_TREZOR for a wallet paired before the type was stored). Another type derives other
+ * keys, which the worker's checks refuse. The logged wallet is the only one a vault key can sign
+ * for: the worker's sign steps refuse any other wallet id (`ledgerWallet` in `ledgerSignFlow.ts`),
+ * and the attester's key export must match the wallet's account key (`trezorAttester.ts`).
+ */
+export function vaultDerivationType(): TrezorDerivationType {
+  return trezorDerivationOf(WalletStore.state.loggedWallet);
 }
 
 /**

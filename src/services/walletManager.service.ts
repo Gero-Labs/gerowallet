@@ -91,11 +91,13 @@ import { applyPendingPreviewMove } from '@/chains/midnight/midnightPreviewMoveCl
  * (GROUP_SECRET_FIELDS): the wallet's keys and account. When the record lacks one,
  * the login object must not supply it either (resolveGroupSecrets). A Keystone's
  * firmwareVersion is one: a pairing refreshes it on the record (refreshKeystoneFirmware),
- * and the Keystone signer gates pool registrations on it.
+ * and the Keystone signer gates pool registrations on it. A Trezor's trezorDerivationType
+ * is one: it decides which keys the device signs with (issue 1495).
  */
+// OX Agent: [javascript-authorization-security] A Trezor's derivation type is read from the stored record only, never from the login request
 const RECORD_IDENTITY_FIELDS: readonly string[] = [
   'publicKey', 'accountIndex', 'parentWalletId', 'type', 'chain', 'network', 'addressType', 'watchAddress', 'xfp',
-  'firmwareVersion',
+  'firmwareVersion', 'trezorDerivationType',
 ];
 
 /**
@@ -221,6 +223,7 @@ export class WalletManager {
           btSupported: walletBg.btSupported,
           xfp: walletBg.xfp,
           firmwareVersion: walletBg.firmwareVersion,
+          trezorDerivationType: walletBg.trezorDerivationType,
           // PRF encryption fields
           encryptionMethod: walletBg.encryptionMethod,
           prfEncryptedPrivateKey: walletBg.prfEncryptedPrivateKey,
@@ -416,6 +419,7 @@ export class WalletManager {
           btSupported: walletBg.btSupported,
           xfp: walletBg.xfp,
           firmwareVersion: walletBg.firmwareVersion,
+          trezorDerivationType: walletBg.trezorDerivationType,
           // PRF encryption fields
           encryptionMethod: walletBg.encryptionMethod,
           prfEncryptedPrivateKey: walletBg.prfEncryptedPrivateKey,
