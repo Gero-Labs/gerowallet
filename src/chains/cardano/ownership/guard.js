@@ -3,6 +3,16 @@
 // range fallback and chunk authentication. No executable comes from the CDN.
 (() => {
   'use strict';
+  // Proof inputs stay on the CPU. The pinned proof-tool has no GPU engine, only a
+  // capability read. Remove WebGPU from the prover, shard and probe realms anyway,
+  // so no runtime upgrade can reach it without a reviewed change to this guard.
+  const device = self.navigator;
+  if (device) {
+    const inherited = Object.getPrototypeOf(device);
+    if (inherited && Object.hasOwn(inherited, 'gpu')) delete inherited.gpu;
+    Object.defineProperty(device, 'gpu', { value: undefined, writable: false, enumerable: false, configurable: false });
+    if (device.gpu !== undefined) throw new Error('Proof workers must not reach the GPU.');
+  }
   const resolve = name => new URL(name, self.location.href).href;
   const isShard = self.location.search === '?msm=1';
   const get = self.fetch.bind(self);
@@ -151,7 +161,7 @@
       // Upstream reports a separate 100% event when path discovery finishes.
       if (message.stage === 'find-path' && message.frac === 1) return;
       if (!Number.isFinite(message.frac) || message.frac < 0 || message.frac >= 1) return;
-      return send({ id: message.id, type: 'progress', frac: message.frac, backend: 'cpu' });
+      return send({ id: message.id, type: 'progress', frac: message.frac });
     }
     send(message);
   };

@@ -4,8 +4,7 @@ import { watch } from 'vue';
 import type { Wallet } from '@/models/types';
 import { deriveSigningAccountKey, resolveAccountIndex, secretsWallet, secretsWalletId } from '@/shared/utils/walletAccount';
 import {
-  OWNERSHIP_PORT, ownershipProgress, type OwnershipBackend, type OwnershipError, type OwnershipMethod,
-  type OwnershipReply, type OwnershipRequest, type OwnershipStage,
+  OWNERSHIP_PORT, ownershipProgress, type OwnershipError, type OwnershipReply, type OwnershipRequest, type OwnershipStage,
 } from '@/chains/cardano/ownership/protocol';
 import { isOwnExtensionPageSender, type OwnExtension } from './senderTrust';
 import { UnlockThrottledError, withUnlockThrottle } from './unlockGuards';
@@ -24,12 +23,11 @@ export interface OwnershipProofDeps {
   secondFactor(groupId: number, code: string | undefined, password?: string): Promise<boolean>;
   decryptRootKey(blob: string, password: string): Uint8Array;
   prove(input: {
-    method: OwnershipMethod;
     root: Uint8Array;
     account: number;
     credential: string;
     signal: AbortSignal;
-    onProgress(stage: OwnershipStage, fraction: number, backend?: OwnershipBackend): void;
+    onProgress(stage: OwnershipStage, fraction: number): void;
   }): Promise<void>;
 }
 
@@ -54,8 +52,8 @@ function isRequest(input: unknown): input is OwnershipRequest {
     if (!Array.isArray(prf) || prf.length !== 32) return false;
     for (const byte of prf) if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
   }
-  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf', 'method'].includes(key))
-    && (request.method === undefined || request.method === 'browser' || request.method === 'browser-cpu')
+  // No request names a method, a helper or a pairing: any such key makes it invalid.
+  return Object.keys(input).every((key) => ['type', 'walletId', 'password', 'code', 'passKeyPrf'].includes(key))
     && request.type === 'prove' && Number.isSafeInteger(request.walletId) && request.walletId > 0
     && ((prf !== undefined && request.password === undefined)
       || (typeof request.password === 'string' && request.password.length > 0 && request.password.length <= 4096))
@@ -184,11 +182,10 @@ async function proveForAccount(
     checkAccount();
     try {
       await deps.prove({
-        method: 'browser-cpu',
         root, account: resolveAccountIndex(account), credential, signal,
-        onProgress(stage, fraction, backend) {
+        onProgress(stage, fraction) {
           if (signal.aborted) return;
-          const progress = ownershipProgress(stage, fraction, backend);
+          const progress = ownershipProgress(stage, fraction);
           if (progress) send(progress);
         },
       });

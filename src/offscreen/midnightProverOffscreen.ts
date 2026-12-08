@@ -108,13 +108,14 @@ function stopOwnership(id: number): void {
 }
 
 function startOwnership(request: OwnershipJob): void {
-  const { id, credential, root, method = 'browser-cpu', account } = request;
+  const { id, credential, root, account } = request;
   let bytes: Uint8Array | undefined;
   try {
     // This offscreen entry must stay standalone. Importing a shared flags
     // module can make Rollup pull dashboard stores into the document.
+    // A job that still names a method, a pairing or a relay port is refused whole.
     if (import.meta.env.VITE_OWNERSHIP_ENABLED !== 'true' || ownership
-      || (method !== 'browser' && method !== 'browser-cpu') || 'pairing' in request || 'relayPort' in request
+      || Object.keys(request).some(key => !['type', 'id', 'account', 'credential', 'root'].includes(key))
       || !Number.isInteger(account) || account < 0 || account >= 0x80000000 || !/^[0-9a-f]{56}$/.test(credential)
       || !Array.isArray(root) || root.length !== 96
       || root.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) throw new Error();
@@ -127,12 +128,10 @@ function startOwnership(request: OwnershipJob): void {
       if (data.type === 'progress') {
         // This document has no shared runtime imports. Project only public fields
         // here. The service worker validates the event before dispatching it.
-        const { stage, fraction, backend } = data;
+        const { stage, fraction } = data;
         if (!['init', 'preflight', 'prove', 'verified'].includes(stage)
           || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
-        const progress: OwnershipJobReply = { type: 'progress', id, stage, fraction };
-        if (backend === 'cpu') progress.backend = backend;
-        send(progress);
+        send({ type: 'progress', id, stage, fraction });
       } else if (data.type === 'ownership-result') {
         stopOwnership(id);
         if (data.ok === true && data.credential === credential) send({ type: 'ownership-result', id, ok: true, credential });
@@ -146,7 +145,7 @@ function startOwnership(request: OwnershipJob): void {
       send({ type: 'ownership-result', id, ok: false, error: 'failed' });
     };
     bytes = new Uint8Array(root);
-    started.postMessage({ type: 'ownership-prove', id, method: 'browser-cpu', root: bytes, account, credential }, [bytes.buffer]);
+    started.postMessage({ type: 'ownership-prove', id, root: bytes, account, credential }, [bytes.buffer]);
   } catch {
     if (bytes?.byteLength) bytes.fill(0);
     stopOwnership(id);

@@ -1,6 +1,6 @@
 import { blake2b } from '@noble/hashes/blake2.js';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
-import { OWNERSHIP_TIMEOUT_MS, type OwnershipBackend, type OwnershipMethod, type OwnershipStage } from './protocol';
+import { OWNERSHIP_TIMEOUT_MS, type OwnershipStage } from './protocol';
 import { hasOwnershipAssets, OWNERSHIP_ASSET_BASE as CDN } from './assetInventory';
 import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, MANIFEST_PUBLIC_KEY, runtime } from './runtimeIntegrity';
 
@@ -13,8 +13,7 @@ export interface OwnershipProofInput {
   destinationHex: string;
   path: { account: number; role: 0 | 1 | 2; index: number };
   signal?: AbortSignal;
-  method?: OwnershipMethod;
-  onProgress?: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend) => void;
+  onProgress?: (stage: OwnershipStage, fraction: number) => void;
 }
 
 export interface OwnershipProofResult {
@@ -38,12 +37,12 @@ const DEPLOYMENT = 'mainnet:963e7ccb6af75e957ed1a56b8b5fd4927b0177ace9ddfd045175
 function configuration() {
   const threads = navigator.hardwareConcurrency || 4;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-  // W8 needs eight MSM workers. On larger machines leave two logical
-  // processors for the browser and cap the pool at proof-tool's limit.
+  // W8 needs eight MSM workers, which is also proof-tool's own default cap: every
+  // worker is a full WASM instance with its own scratch memory. deviceMemory tops
+  // out at 8, so an 8 GB laptop reads the same as a 64 GB desktop. Raise the pool
+  // only with memory measured on a device that reports eight processors and 8 GB.
   // The shared-memory probe below still gates the entire pool.
-  const workers = threads >= 8 && memory >= 8
-    ? Math.min(16, Math.max(8, threads - 2))
-    : Math.min(6, Math.max(2, threads - 2));
+  const workers = threads >= 8 && memory >= 8 ? 8 : Math.min(6, Math.max(2, threads - 2));
   return {
     artifacts: {
       manifest_url: asset('manifest.json'), manifest_sig_url: asset('manifest.sig'),
@@ -121,14 +120,12 @@ function request(
       if (data?.id !== type) return;
       try {
         if (type === 'prove' && data.type === 'progress') {
-          if (Number.isFinite(data.frac) && data.frac >= 0 && data.frac < 1) {
-            progress?.('prove', data.frac, 'cpu');
-          }
+          if (Number.isFinite(data.frac) && data.frac >= 0 && data.frac < 1) progress?.('prove', data.frac);
           return;
         }
         if (data.type !== (type === 'init' ? 'ready' : type + '-result')) return fail();
         cleanup();
-        resolve(type === 'init' ? { shared: data.shared === true, accelerated: data.accelerated === true } : { result: data.result });
+        resolve(type === 'init' ? { shared: data.shared === true } : { result: data.result });
       } catch { fail(); }
     };
     if (signal.aborted) return fail();
@@ -148,8 +145,7 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
   const deadline = setTimeout(() => controller.abort('timeout'), 120_000);
   try {
     const { account, role, index } = input.path;
-    if ((input.method !== undefined && input.method !== 'browser' && input.method !== 'browser-cpu')
-        || signal?.aborted || !(masterXPrv instanceof Uint8Array) || masterXPrv.length !== 96 ||
+    if (signal?.aborted || !(masterXPrv instanceof Uint8Array) || masterXPrv.length !== 96 ||
         !/^[0-9a-f]{56}$/.test(credentialHex) || !/^ff[0-9a-f]{114}$/.test(destinationHex) ||
         ![account, index].every(n => Number.isInteger(n) && n >= 0 && n < 0x80000000) ||
         ![0, 1, 2].includes(role)) throw new Error();
@@ -180,11 +176,9 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
         if (!parallel || controller.signal.aborted || (error instanceof Error && error.message === 'timeout')) throw error;
         worker.terminate();
         worker = undefined;
-        onProgress?.('init', 0, 'cpu');
+        onProgress?.('init', 0);
         continue;
       }
-      // Fail before transferring any private input if a stale worker claims acceleration.
-      if (ready['accelerated']) throw new Error();
       const shared = parallel && ready['shared'] === true;
       // In this pinned runtime force_cpu disables the CPU worker pool as well.
       // With shared memory the upstream sharded engine still runs entirely in WASM.
@@ -213,7 +207,7 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
         if (!shared || controller.signal.aborted || (error instanceof Error && error.message === 'timeout')) throw error;
         worker.terminate();
         worker = undefined;
-        onProgress?.('init', 0, 'cpu');
+        onProgress?.('init', 0);
         continue;
       } finally {
         if (transferred.byteLength) transferred.fill(0);
@@ -221,7 +215,7 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
       // A malformed or unverified response must never trigger another key transfer.
       if (controller.signal.aborted) throw new Error();
       const checked = checkedResult(record(reply['result']), credentialHex, destinationHex);
-      onProgress?.('verified', 1, 'cpu');
+      onProgress?.('verified', 1);
       return checked;
     }
   } catch (error) {

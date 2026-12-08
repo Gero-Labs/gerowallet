@@ -1,22 +1,22 @@
 import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import { withIdleProverDocument } from '@/chains/midnight/midnightDeviceProver';
 import {
-  OWNERSHIP_TIMEOUT_MS, ownershipProgress, type OwnershipBackend, type OwnershipJob, type OwnershipJobReply,
-  type OwnershipMethod, type OwnershipStage,
+  OWNERSHIP_TIMEOUT_MS, ownershipProgress, type OwnershipJob, type OwnershipJobReply, type OwnershipStage,
 } from '@/chains/cardano/ownership/protocol';
 
 interface OwnershipInput {
-  method?: OwnershipMethod;
   root: Uint8Array;
   account: number;
   credential: string;
   signal: AbortSignal;
-  onProgress: (stage: OwnershipStage, fraction: number, backend?: OwnershipBackend) => void;
+  onProgress: (stage: OwnershipStage, fraction: number) => void;
 }
+// A caller that still names a method, a pairing or a relay port is refused whole.
+const INPUT_KEYS = ['root', 'account', 'credential', 'signal', 'onProgress'];
 
 /** The public dashboard port never sees the witness or the proof. */
 export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
-  const { root, account, credential, method = 'browser-cpu' } = input;
+  const { root, account, credential } = input;
   const controller = new AbortController();
   const { signal } = controller;
   const wipe = () => { root.fill(0); };
@@ -26,15 +26,15 @@ export async function runOwnershipProof(input: OwnershipInput): Promise<void> {
   signal.addEventListener('abort', wipe, { once: true });
   try {
     if (!OWNERSHIP_ENABLED) throw new Error('disabled');
-    if (input.signal.aborted || (method !== 'browser' && method !== 'browser-cpu')
-      || 'pairing' in input || 'relayPort' in input || root.byteLength !== 96 || !/^[0-9a-f]{56}$/.test(credential)
+    if (input.signal.aborted || Object.keys(input).some(key => !INPUT_KEYS.includes(key))
+      || root.byteLength !== 96 || !/^[0-9a-f]{56}$/.test(credential)
       || !Number.isInteger(account) || account < 0 || account >= 0x80000000) throw new Error('invalid');
     // Keep the authenticated extension document reserved through local verification.
     await withIdleProverDocument(signal, async (port, id) => {
       const disconnected = () => controller.abort('unavailable');
       port.onDisconnect.addListener(disconnected);
       try {
-        const request: OwnershipJob = { type: 'ownership-prove', id, method: 'browser-cpu', root: Array.from(root), account, credential };
+        const request: OwnershipJob = { type: 'ownership-prove', id, root: Array.from(root), account, credential };
         wipe();
         await runInDocument(port, request, signal, input.onProgress);
       } finally {
@@ -77,8 +77,8 @@ function runInDocument(
     const reply = (message: OwnershipJobReply) => {
       if (!message || message.id !== id) return;
       if (message.type === 'progress') {
-        const progress = ownershipProgress(message.stage, message.fraction, message.backend);
-        if (progress) onProgress(progress.stage, progress.fraction, progress.backend);
+        const progress = ownershipProgress(message.stage, message.fraction);
+        if (progress) onProgress(progress.stage, progress.fraction);
       } else if (message.type === 'ownership-result') {
         if (message.ok === true && message.credential === credential && !signal.aborted) finish();
         else finish(message.ok === false && (message.error === 'unavailable' || message.error === 'timeout') ? message.error : 'failed');

@@ -112,7 +112,7 @@ jobs:
       - name: Cardano ownership build defaults and proof workers
         run: >-
           npx vitest run --maxWorkers=2 scripts/ownership-build.spec.mjs scripts/dev-ownership.spec.mjs
-          scripts/ownership-cpu-worker.spec.mjs
+          scripts/ownership-cpu-worker.spec.mjs scripts/ownership-go-bridge.spec.mjs
           scripts/env-defaults.spec.mjs scripts/write-production-env.spec.mjs
           src/chains/cardano/ownership/ src/chrome/ownershipUpgrade.spec.ts
           src/chrome/ownershipProof.spec.ts src/chrome/ownershipRunner.spec.ts

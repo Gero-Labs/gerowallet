@@ -41,6 +41,9 @@ describe('parallel ownership CPU worker', () => {
     const compiledModule = await WebAssembly.compile(pinned('msmworker.wasm'));
     await worker.onmessage({ data: { type: 'init', compiledModule, webgpu: true } });
     expect(reply.type, reply.error).toBe('ready');
+    // The guard removes WebGPU from the shard realm before the pinned worker loads.
+    expect(worker.navigator.gpu).toBeUndefined();
+    expect(Object.getOwnPropertyDescriptor(worker.navigator, 'gpu')).toMatchObject({ writable: false, configurable: false });
   });
   afterEach(() => { expect(forbidden).not.toHaveBeenCalled(); });
 

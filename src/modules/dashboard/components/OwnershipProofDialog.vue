@@ -432,8 +432,6 @@ async function prove(): Promise<void> {
     current.postMessage({
       type: 'prove',
       walletId: props.walletId,
-      // Older background workers treat an omitted method as Automatic.
-      method: 'browser-cpu',
       ...auth,
       ...(twoFactor.value ? { code: code.value } : {}),
     } satisfies OwnershipRequest);

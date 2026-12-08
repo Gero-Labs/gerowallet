@@ -19,10 +19,10 @@ self.onmessage = async ({ data }: MessageEvent<WorkerJob>) => {
     }
     const destinationHex = localChallenge();
     const result = await proveOwnership({
-      method: data.method, masterXPrv: root, credentialHex: credential, destinationHex,
+      masterXPrv: root, credentialHex: credential, destinationHex,
       path: { account, role: 0, index: 0 },
-      onProgress: (stage, fraction, backend) => {
-        const progress = ownershipProgress(stage, fraction, backend);
+      onProgress: (stage, fraction) => {
+        const progress = ownershipProgress(stage, fraction);
         if (progress) send({ ...progress, id });
       },
     });

@@ -44,19 +44,20 @@ describe('local ownership worker transport', () => {
     expect(input.root.every(byte => !byte)).toBe(true);
     expect(postMessage).not.toHaveBeenCalled();
   });
-  it.each([{ method: 'native' }, { method: 'cuda' }, { method: 'cpu' }, { pairing: 'ab'.repeat(16) }, { relayPort: {} }])(
+  it.each([{ method: 'native' }, { method: 'cuda' }, { method: 'cpu' }, { method: 'browser' }, { method: 'browser-cpu' },
+    { pairing: 'ab'.repeat(16) }, { relayPort: {} }, { backend: 'webgpu' }])(
     'refuses stale transport fields %o and wipes the root', async stale => {
       const { input, postMessage } = fixture();
       await expect(runOwnershipProof({ ...input, ...stale } as typeof input)).rejects.toThrow('invalid');
       expect(input.root.every(byte => !byte)).toBe(true);
       expect(postMessage).not.toHaveBeenCalled();
     });
-  it.each(['browser', 'browser-cpu'] as const)('normalizes %s to an explicit CPU job', async method => {
+  it('posts a job that names no method, helper or pairing', async () => {
     const { input, onMessage, postMessage } = fixture();
-    const run = runOwnershipProof({ ...input, method });
+    const run = runOwnershipProof(input);
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const job = postMessage.mock.calls[0][0];
-    expect(job).toEqual({ type: 'ownership-prove', method: 'browser-cpu', id: expect.any(Number), credential, account: 2, root: Array(96).fill(0) });
+    expect(job).toEqual({ type: 'ownership-prove', id: expect.any(Number), credential, account: 2, root: Array(96).fill(0) });
     expect(input.root.every(byte => !byte)).toBe(true);
     onMessage.fire({ type: 'ownership-result', id: job.id, ok: false, error: 'failed' });
     await expect(run).rejects.toThrow('failed');
@@ -66,7 +67,7 @@ describe('local ownership worker transport', () => {
     const run = runOwnershipProof(input);
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const job = postMessage.mock.calls[0][0];
-    expect(job).toMatchObject({ type: 'ownership-prove', method: 'browser-cpu', credential, account: 2 });
+    expect(job).toMatchObject({ type: 'ownership-prove', credential, account: 2 });
     expect(job.root.every(byte => byte === 0)).toBe(true);
     expect(input.root.every(byte => byte === 0)).toBe(true);
     onMessage.fire({ type: 'progress', id: 99, stage: 'prove', fraction: 0 });
@@ -76,10 +77,7 @@ describe('local ownership worker transport', () => {
     onMessage.fire({ ...event, backend: 'webgpu', gpuBatches: 4, private: 'never forward' });
     onMessage.fire({ ...event, backend: 'webgpu', gpuBatches: Number.NaN });
     onMessage.fire({ ...event, backend: 'cpu', gpuBatches: 4 });
-    expect(input.onProgress.mock.calls).toEqual([
-      ['prove', 0.5, undefined], ['prove', 0.6, undefined],
-      ['prove', 0.6, undefined], ['prove', 0.6, 'cpu'],
-    ]);
+    expect(input.onProgress.mock.calls).toEqual([['prove', 0.5], ['prove', 0.6], ['prove', 0.6], ['prove', 0.6]]);
     onMessage.fire({ type: 'ownership-result', id: job.id, credential, ok: true });
     await expect(run).resolves.toBeUndefined();
     expect(onMessage.count()).toBe(1); // The shared port's own listener remains.
@@ -90,9 +88,9 @@ describe('local ownership worker transport', () => {
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     const other = new Uint8Array(96).fill(43);
     await expect(runOwnershipProof({ ...input, root: other })).rejects.toThrow('busy');
-    const cpuRoot = new Uint8Array(96).fill(42);
-    await expect(runOwnershipProof({ ...input, method: 'browser-cpu', root: cpuRoot })).rejects.toThrow('busy');
-    expect(cpuRoot.every(byte => !byte)).toBe(true);
+    const third = new Uint8Array(96).fill(42);
+    await expect(runOwnershipProof({ ...input, root: third })).rejects.toThrow('busy');
+    expect(third.every(byte => !byte)).toBe(true);
     expect(other.every(byte => byte === 0)).toBe(true);
     controller.abort();
     await expect(run).rejects.toThrow('cancelled');
@@ -101,14 +99,14 @@ describe('local ownership worker transport', () => {
   it('wipes the root when the document is unavailable', async () => {
     const { input } = fixture();
     vi.stubGlobal('chrome', { runtime: {} });
-    await expect(runOwnershipProof({ ...input, method: 'browser-cpu' })).rejects.toThrow('unavailable');
+    await expect(runOwnershipProof(input)).rejects.toThrow('unavailable');
     expect(input.root.every(byte => !byte)).toBe(true);
   });
   it('spends a single 30-minute budget across proving and verification', async () => {
     vi.useFakeTimers();
     try {
       const { input, postMessage } = fixture();
-      const run = expect(runOwnershipProof({ ...input, method: 'browser-cpu' })).rejects.toThrow('timeout');
+      const run = expect(runOwnershipProof(input)).rejects.toThrow('timeout');
       await vi.advanceTimersByTimeAsync(OWNERSHIP_TIMEOUT_MS - 1);
       expect(postMessage).toHaveBeenCalledOnce();
       await vi.advanceTimersByTimeAsync(1);

@@ -107,10 +107,10 @@ async function setupPassKey(index = 3) {
 const PAIRING = '5a'.repeat(16);
 
 describe('PassKey ownership authorization', () => {
-  it.each(['browser', 'browser-cpu'] as const)('rejects a disabled %s build before opening the wallet', async method => {
+  it('rejects a disabled build before opening the wallet', async () => {
     gates.OWNERSHIP_ENABLED = false;
     const { open, input, deps } = await setupPassKey();
-    const message = { ...input(), method };
+    const message = input();
     deps.booted = vi.fn();
     const port = open();
     port.send(message);
@@ -121,33 +121,32 @@ describe('PassKey ownership authorization', () => {
     expect(deps.prove).not.toHaveBeenCalled();
   });
 
-  it.each([['browser', 'busy'], ['browser-cpu', 'busy'], ['browser', 'timeout'], ['browser-cpu', 'timeout']])(
-    'reports %s %s without a fallback or a retry', async (method, reason) => {
+  it.each(['busy', 'timeout'])(
+    'reports %s without a fallback or a retry', async reason => {
       const { open, input, deps } = await setupPassKey();
       vi.mocked(deps.prove).mockRejectedValueOnce(new Error(reason));
       const port = open();
-      port.send({ ...input(), method });
+      port.send(input());
       await vi.waitFor(() => expect(port.replies).toEqual([{ type: 'result', ok: false, error: reason }]));
       expect(deps.prove).toHaveBeenCalledOnce();
       expect(vi.mocked(deps.prove).mock.calls[0][0].root.every(byte => !byte)).toBe(true);
     });
 
-  it.each(['browser', 'browser-cpu'] as const)('uses the authenticated account in %s and reports only public progress', async method => {
+  it('uses the authenticated account, names no method and reports only public progress', async () => {
     const { open, input, deps } = await setupPassKey(3);
     const message = input();
     deps.prove = vi.fn(async job => {
       expect(message.passKeyPrf.every(byte => byte === 0)).toBe(true);
-      expect(job).toMatchObject({ account: 3, credential: hash(3), method: 'browser-cpu' });
-      expect(job).not.toHaveProperty('passKeyPrf');
-      expect(job).not.toHaveProperty('relayPort');
-      job.onProgress('prove', 0.5, 'cpu');
-      job.onProgress('verified', 1, 'cpu');
+      expect(Object.keys(job).sort()).toEqual(['account', 'credential', 'onProgress', 'root', 'signal']);
+      expect(job).toMatchObject({ account: 3, credential: hash(3) });
+      job.onProgress('prove', 0.5);
+      job.onProgress('verified', 1);
     });
     const port = open();
-    port.send({ ...message, method });
+    port.send(message);
     await vi.waitFor(() => expect(port.replies).toEqual([
-      { type: 'progress', stage: 'prove', fraction: 0.5, backend: 'cpu' },
-      { type: 'progress', stage: 'verified', fraction: 1, backend: 'cpu' },
+      { type: 'progress', stage: 'prove', fraction: 0.5 },
+      { type: 'progress', stage: 'verified', fraction: 1 },
       { type: 'result', ok: true, credential: hash(3) },
     ]));
     expect(deps.prove).toHaveBeenCalledOnce();
@@ -171,7 +170,7 @@ describe('PassKey ownership authorization', () => {
     let witness: Uint8Array;
     deps.prove = vi.fn(async job => {
       witness = job.root;
-      expect(job.method).toBe('browser-cpu');
+      expect(job).not.toHaveProperty('method');
       expect(job.account).toBe(index);
       expect(Array.from(witness)).toEqual(Array.from(master.bytes()));
     });
@@ -400,6 +399,7 @@ describe('dashboard-only ownership port', () => {
   it.each([{ password: '' }, { walletId: '2' }, { account: 4 }, { root: [0] }, { code: 'bad' }, { type: 'sign' },
     { method: 'unknown' }, { method: ['cpu'] }, { method: null }, { host: 'attacker' },
     { method: 'native' }, { method: 'cpu' }, { method: 'cuda' }, { method: 'browser-cpu', relayPort: {} },
+    { method: 'browser' }, { method: 'browser-cpu' }, { relayPort: {} },
     { pairing: PAIRING }, { method: 'browser', pairing: PAIRING }])(
     'does not accept an untrusted request field %o', (extra) => {
       const { open, deps } = setup();
@@ -421,8 +421,10 @@ describe('dashboard-only ownership port', () => {
       onProgress('prove', Number.NaN);
       onProgress('unexpected secret' as 'prove', 0.1);
       onProgress('native' as 'prove', 0.2);
-      onProgress('prove', 0.3, 'secret' as 'cpu');
-      onProgress('prove', 0.4, 'webgpu' as 'cpu');
+      // Anything a prover adds to a progress call never reaches the page.
+      const extra = onProgress as (stage: string, fraction: number, ...rest: unknown[]) => void;
+      extra('prove', 0.3, 'secret');
+      extra('prove', 0.4, 'webgpu', { gpuBatches: 4 });
       onProgress('verified', 1);
     });
     const port = open();

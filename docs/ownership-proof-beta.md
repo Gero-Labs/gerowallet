@@ -52,8 +52,11 @@ When updating the proof engine, update the source revision and release in
 GeroWallet passes the master key to a temporary extension worker for one
 authorized check. Polynomial transforms and multi-scalar multiplications
 (MSMs) run on the CPU in WebAssembly. The ownership workers make no
-WebGPU requests. The extension still relies on a trustworthy browser,
-operating system, and device.
+WebGPU requests, and they could not: the guard removes `navigator.gpu`
+from the prover, shard and probe workers before any proof code loads, and
+refuses to load if it cannot. The pinned runtime has no GPU engine, so this
+only matters when the runtime is upgraded. The extension still relies on a
+trustworthy browser, operating system, and device.
 
 Before sending the key, the extension checks the digests of the worker
 guard and the pinned upstream runtime. The guard routes nested tasks
@@ -63,9 +66,19 @@ The wallet also checks the circuit, verification key, payment credential,
 challenge, and public input digest.
 
 On devices reporting at least eight logical processors and 8 GB of memory,
-the wallet checks shared memory support. The parallel prover can schedule
-8 to 16 MSM workers and three dedicated transform workers. Each available
-MSM worker takes the next batch. The pinned runtime uses an isolation flag
+the wallet checks shared memory support. The parallel prover then runs
+eight MSM workers and three dedicated transform workers. Eight is
+proof-tool's own default: every worker is a full WebAssembly instance, and
+the browser reports at most 8 GB of memory, so the wallet cannot tell an
+8 GB laptop from a larger machine. Raise the pool (proof-tool allows 16)
+only after measuring memory on a device that reports eight processors and
+8 GB. Each available MSM worker takes the next batch.
+
+One run each on a 16-thread desktop in Chromium 151, authorization to
+verified result, with memory summed over all browser processes about every
+two seconds: 14 MSM workers took 51 s and peaked at 6.6 GB, eight took 56 s
+and peaked at 6.2 GB. The pool size is a small part of that peak, so the
+check needs several GB free whichever pool runs. The pinned runtime uses an isolation flag
 to detect shared memory. The guard adapts this read inside the proof
 worker after a successful shared-memory check, leaving browser isolation
 policies unchanged.
@@ -95,10 +108,14 @@ before release.
 
 1. Test the ownership modules and pinned CPU kernels with small synthetic
    inputs. The tests trap attempts to use a device or retired bridge.
+   `ownership-go-bridge.spec.mjs` boots the pinned prover behind the guard
+   and fails if it stops selecting the worker pool, which would otherwise
+   only make every check slower.
 
    ```sh
    npx vitest run --maxWorkers=1 src/chains/cardano/ownership/ \
-     scripts/ownership-cpu-worker.spec.mjs scripts/ownership-build.spec.mjs \
+     scripts/ownership-cpu-worker.spec.mjs scripts/ownership-go-bridge.spec.mjs \
+     scripts/ownership-build.spec.mjs \
      scripts/check-release-artifact.spec.mjs scripts/chrome-web-store.spec.mjs
    ```
 

@@ -223,7 +223,7 @@ describe('optional Cardano ownership proof', () => {
     await view.get('#ownership-auth').trigger('submit');
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
     expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({
-      type: 'prove', walletId: 9, method: 'browser-cpu', password: 'fixture',
+      type: 'prove', walletId: 9, password: 'fixture',
     });
     expect(chrome.runtime.connectNative).not.toHaveBeenCalled();
     expect(env.permission).not.toHaveBeenCalled();
@@ -315,7 +315,7 @@ describe('optional Cardano ownership proof', () => {
     expect(view.get('.proof-processor').text()).toContain('settings.ownership.cpu');
     expect(view.get('.proof-body').attributes('data-ownership-stage')).toBe('prove');
     expect(view.get('.proof-body').attributes('data-ownership-backend')).toBe('cpu');
-    port.receive({ type: 'progress', stage: 'prove', backend: 'cpu', fraction: 0.2 });
+    port.receive({ type: 'progress', stage: 'prove', fraction: 0.2 });
     port.receive({ type: 'progress', stage: 'verified', fraction: 1 });
     port.receive({ type: 'result', ok: true, credential: 'a5'.repeat(28) });
     await flushPromises();
@@ -375,7 +375,7 @@ describe('optional Cardano ownership proof', () => {
       id: 3, webAuthnCredentialId: 'fixture', webAuthnTransports: ['internal'],
     }, expect.any(AbortSignal));
     expect(sent).toEqual({
-      type: 'prove', walletId: 9, method: 'browser-cpu', passKeyPrf: new Array(32).fill(27),
+      type: 'prove', walletId: 9, passKeyPrf: new Array(32).fill(27),
     });
     expect(chrome.runtime.connectNative).not.toHaveBeenCalled();
     expect(env.permission).not.toHaveBeenCalled();
@@ -478,7 +478,7 @@ describe('optional Cardano ownership proof', () => {
     expect(connect).toHaveBeenCalledExactlyOnceWith({ name: OWNERSHIP_PORT });
     const port = connect.mock.results[0]!.value as ReturnType<typeof mockPort>;
     expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({
-      type: 'prove', walletId: 9, method: 'browser-cpu', password: 'test-password', code: '024680',
+      type: 'prove', walletId: 9, password: 'test-password', code: '024680',
     });
     expect(view.find('form').exists()).toBe(false);
     port.receive({ type: 'result', ok: false, error: 'unauthorized' });

@@ -88,7 +88,7 @@ describe('ownership proof worker bridge', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each([[4, 2], [6, 4], [8, 8], [12, 10], [16, 14], [32, 16]])('sizes the shared pool on %i logical processors', async (threads, workers) => {
+  it.each([[4, 2], [6, 4], [8, 8], [12, 8], [16, 8], [32, 8]])('caps the shared pool at eight workers on %i logical processors', async (threads, workers) => {
     vi.stubGlobal('navigator', { hardwareConcurrency: threads, deviceMemory: 8 });
     vi.stubGlobal('crossOriginIsolated', false);
     onRequest = msg => msg.type === 'init' ? { type: 'ready', shared: true } : success(msg);
@@ -129,40 +129,26 @@ describe('ownership proof worker bridge', () => {
       destination_address_hex: destinationHex, path: job.path, include_debug_path: false,
     });
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
-    expect(job.onProgress).toHaveBeenCalledWith('prove', 0.43, 'cpu');
-    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu');
+    expect(job.onProgress).toHaveBeenCalledWith('prove', 0.43);
+    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1);
     expect(job.onProgress).toHaveBeenCalledTimes(5);
     expect(terminate).toHaveBeenCalledOnce();
   });
 
-  it.each([undefined, 'browser', 'browser-cpu'] as const)('keeps parallel CPU workers for method %s', async method => {
+  it('keeps the pool on CPU workers in a browser that offers WebGPU', async () => {
     const requestAdapter = vi.fn(() => { throw new Error('Unexpected adapter request'); });
     vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8, gpu: { requestAdapter } });
     onRequest = msg => msg.type === 'init' ? { type: 'ready', shared: true } : success(msg);
     const job = input();
-    await proveOwnership({ ...job, method });
+    await proveOwnership(job);
     expect(messages[0]).toMatchObject({ parallel: true });
     expect(messages[0]).not.toHaveProperty('webgpu');
     expect(JSON.parse(messages[1].requestJson!).tuning).toMatchObject({
-      worker_count: 14, shard_count: 14, force_cpu: false, opt_w1: true, opt_w7: false, opt_w8: true,
+      worker_count: 8, shard_count: 8, force_cpu: false, opt_w1: true, opt_w7: false, opt_w8: true,
     });
-    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu');
+    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1);
     expect(requestAdapter).not.toHaveBeenCalled();
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
-  });
-
-  it('rejects stale acceleration before key transfer and refuses retired methods', async () => {
-    vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
-    onRequest = () => ({ type: 'ready', shared: true, accelerated: true });
-    const job = input();
-    await expect(proveOwnership(job)).rejects.toThrow('Ownership proof failed.');
-    expect(messages.map(m => m.type)).toEqual(['init']);
-    expect(messages[0]).not.toHaveProperty('masterXPrv');
-    expect(job.masterXPrv.every(b => b === 0)).toBe(true);
-    const legacy = input();
-    await expect(proveOwnership({ ...legacy, method: 'cuda' as never })).rejects.toThrow();
-    expect(legacy.masterXPrv.every(b => b === 0)).toBe(true);
-    expect(messages).toHaveLength(1);
   });
 
   it.each([
@@ -203,7 +189,7 @@ describe('ownership proof worker bridge', () => {
       expect(messages[5].masterXPrv).toEqual(messages[2].masterXPrv);
     }
     expect(JSON.parse(messages.at(-2)!.requestJson!).tuning).toMatchObject({ force_cpu: true, opt_w1: false, opt_w8: false });
-    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1, 'cpu');
+    expect(job.onProgress).toHaveBeenLastCalledWith('verified', 1);
     expect(job.masterXPrv.every(b => b === 0)).toBe(true);
   });
 
@@ -349,6 +335,39 @@ describe('classic worker transport guard', () => {
     expect(cpu.mock.calls.every(([job], i) => job === jobs[i] && !('msmPort' in job))).toBe(true);
     expect(load.mock.calls).toEqual([['chrome-extension://test/ownership/runtime/prover-worker.js']]);
     expect(forbidden).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '?msm=1', '?probe=1'])('removes WebGPU from the proof realm "%s" before any proof code loads', query => {
+    const requestAdapter = vi.fn(() => { throw new Error('Unexpected adapter request'); });
+    class WorkerNavigator { get gpu() { return { requestAdapter }; } }
+    const device = new WorkerNavigator();
+    const seen: unknown[] = [];
+    const scope = {
+      location: new URL('chrome-extension://test/ownership/runtime/guard.js' + query), navigator: device,
+      Worker: class {}, console: {}, postMessage: vi.fn(), fetch: vi.fn(), onmessage: null,
+      importScripts: () => { seen.push(device.gpu); },
+    };
+    runInNewContext(script, { self: scope, URL, Request, Response, Headers, Uint8Array, TransformStream });
+    // The probe realm loads no proof code. The two others load exactly one script, after the removal.
+    expect(seen).toEqual(query === '?probe=1' ? [] : [undefined]);
+    expect(device.gpu).toBeUndefined();
+    expect(Object.hasOwn(WorkerNavigator.prototype, 'gpu')).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(device, 'gpu')).toEqual({
+      value: undefined, writable: false, enumerable: false, configurable: false,
+    });
+    expect(requestAdapter).not.toHaveBeenCalled();
+  });
+
+  it('loads no proof code when WebGPU cannot be removed', () => {
+    const device = Object.defineProperty({}, 'gpu', { value: {}, configurable: false });
+    const load = vi.fn();
+    const scope = {
+      location: new URL('chrome-extension://test/ownership/runtime/guard.js'), navigator: device,
+      Worker: class {}, console: {}, postMessage: vi.fn(), fetch: vi.fn(), onmessage: null, importScripts: load,
+    };
+    expect(() => runInNewContext(script, { self: scope, URL, Request, Response, Headers, Uint8Array, TransformStream })).toThrow();
+    expect(load).not.toHaveBeenCalled();
+    expect(scope.onmessage).toBeNull();
   });
 
   it.each(['', '?msm=1'])('reads public files offline and only fetches local code for worker %s', async query => {
