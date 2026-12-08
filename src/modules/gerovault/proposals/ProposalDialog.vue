@@ -44,13 +44,26 @@
             </router-link>
           </GNote>
 
-          <div v-if="proposerName || memoText" class="proposal-dialog__about">
+          <div v-if="proposerName || memoText || detail.preparedBy || detail.reference" class="proposal-dialog__about">
             <p v-if="proposerName" class="t-body-sm proposal-dialog__line" data-test="proposal-about">
               {{ $t('gerovault.proposals.proposedBy', { name: proposerName }) }}
             </p>
+            <!-- Prepared by a proposer device (GV-111): it signed nothing, and the role is the apps' rule, not the chain's. -->
+            <template v-if="detail.preparedBy">
+              <p class="t-body-sm proposal-dialog__line" data-test="proposal-prepared-by">
+                {{ $t('gerovault.proposals.preparedBy', { name: displayLabel(detail.preparedBy.label) }) }}
+              </p>
+              <p class="t-caption proposal-dialog__hint" data-test="proposal-proposer-note">
+                {{ $t(detail.preparedBy.standing === 'bound' ? 'gerovault.proposals.proposerNote' : 'gerovault.proposals.proposerGone') }}
+              </p>
+            </template>
             <!-- The proposer's note, whole: a claim by a co-owner, shown as text only. -->
             <p v-if="memoText" class="t-body-sm proposal-dialog__line" data-test="proposal-note">
               <span class="proposal-dialog__label">{{ $t('gerovault.proposals.memoLabel') }}</span> {{ memoText }}
+            </p>
+            <!-- The proposer's reference (GV-114): their text, never a verified fact. -->
+            <p v-if="detail.reference" class="t-body-sm proposal-dialog__line" data-test="proposal-reference">
+              <span class="proposal-dialog__label">{{ $t('gerovault.proposals.referenceLabel') }}</span> {{ displayLabel(detail.reference) }}
             </p>
           </div>
 
@@ -83,6 +96,14 @@
             />
             <SpendSignersCard nested :progress="progress" :details="detailsVisible" :self-label="selfLabel" :self-can-sign="canSignHere" />
           </template>
+
+          <!-- A closed request's record (GV-112): its working data is gone, so who signed is read from the record. -->
+          <section v-if="detail.archived" class="proposal-dialog__record" data-test="proposal-record">
+            <p class="t-body-sm proposal-dialog__line" data-test="proposal-record-signers">
+              {{ detail.signed.length > 0 ? $t('gerovault.proposals.record.signers', { names: detail.signed.map(ownerName).join(', ') }) : $t('gerovault.proposals.record.noSigners') }}
+            </p>
+            <p class="t-caption proposal-dialog__hint">{{ $t('gerovault.proposals.record.note') }}</p>
+          </section>
 
           <!-- This wallet's signature is asked for, and this kind of wallet cannot sign for a vault here yet: said so, no control. -->
           <div v-if="cannotSignHere" data-test="proposal-cannot-sign">
@@ -161,6 +182,8 @@
             <VaultSignPanel
               inline
               :support="support"
+              :vault-id="ready?.context.vaultId"
+              :body-cbor="bundle?.bodyCbor"
               :disabled="review?.status !== 'ready' || busy !== null || handlesBlocked"
               :busy="busy === 'sign'"
               :password-too="passwordToo"
@@ -222,7 +245,8 @@ import { displayLabel } from '@/shared/gerovault';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
 import { GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
-import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, transactionIdOf } from '@/modules/gerovault/spend/bundle';
+import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText, transactionIdOf } from '@/modules/gerovault/spend/bundle';
+import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { buildVaultRevoke } from '@/modules/gerovault/spend/buildRevoke';
 import { spendSessionKey, startSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { MAX_WITNESS_FILE_BYTES } from '@/modules/gerovault/spend/constants';
@@ -230,7 +254,8 @@ import { needsPasswordToo, ownLabelOf, participantName, slotTimeMs, unavailableK
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { readTextFile, saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
-import { signerSupport } from '@/modules/gerovault/spend/signer';
+import { signerSupport, signsVaultHere } from '@/modules/gerovault/spend/signer';
+import { assertOwnLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { participantByCredential } from '@/modules/gerovault/spend/vaultSpendContext';
 import {
@@ -286,8 +311,9 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
 const support = computed(() => signerSupport(wallet.value));
-/** A recovery-phrase or PassKey wallet signs for a vault here; a hardware, Google or watch wallet does not yet. */
-const canSignHere = computed(() => support.value === 'software' || support.value === 'passkey');
+/** A recovery-phrase, PassKey, Ledger or Trezor wallet signs for a vault here; Keystone, Google or watch wallets do not yet. */
+// A device bound as a proposer (GV-111) signs nothing, whatever the wallet: the worker refuses it too.
+const canSignHere = computed(() => signsVaultHere(support.value) && room.value?.proposerDevice !== true);
 const describe = (error: unknown) => proposalErrorText(error, t);
 
 // What the background holds for this proposal ---------------------------------------------------
@@ -576,6 +602,17 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     busy.value = 'sign';
     clearMessages();
     try {
+      if (support.value === 'ledger' || support.value === 'keystone' || support.value === 'trezor') {
+        // A Ledger (GV-106), Keystone (GV-108) or Trezor (GV-107) signs the bundle this sheet read,
+        // through the worker's device entry; the worker checks the witness as this owner's own again
+        // and posts it to the room as a signature.
+        const active = bundle.value;
+        // The proposal changed under the sheet: said, not signed (the sheet reads it again).
+        if (!active || active.txId !== review.value.txId) throw new VaultSpendError('BUNDLE_INVALID', 'The sheet no longer shows this proposal');
+        const file = await requestVaultWitnessFile({ walletId: id, vaultId: current.context.vaultId, bundle: active });
+        detail.value = await client.sign(id, current.context.vaultId, proposalId.value, review.value.txId, { witnessFile: signingFileText(file) });
+        return;
+      }
       // Signed in the background worker, which posts the signature to the room. The request names
       // the transaction this sheet showed; the worker signs only its own copy of that one.
       detail.value = await client.sign(id, current.context.vaultId, proposalId.value, review.value.txId, {
@@ -698,6 +735,7 @@ async function revoke(): Promise<void> {
       currentSlot: currentSlot.value,
     });
     const revokeBundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
+    await assertOwnLedgerCanSign(wallet.value, current.context, [revokeBundle]);
     startSpendSession(spendSessionKey(id, current.context.vaultId), revokeBundle);
     await router.push({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: current.context.vaultId }, query: { revokes: view.proposalId } });
   } catch (error) {
@@ -915,7 +953,8 @@ watch(mark, (next, previous) => {
   margin-inline-start: var(--g-s-2);
   color: var(--g-accent);
 }
-.proposal-dialog__rejects {
+.proposal-dialog__rejects,
+.proposal-dialog__record {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);

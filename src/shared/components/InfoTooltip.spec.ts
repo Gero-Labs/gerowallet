@@ -51,6 +51,22 @@ describe('InfoTooltip', () => {
     await vi.waitFor(() => expect(tooltip.emitted('update:modelValue')?.at(-1)).toEqual([true]));
   });
 
+  it('opts into taps without handling the same gesture as a hover on a hybrid device', async () => {
+    const wrapper = mountTooltip();
+    const button = wrapper.get('button');
+    const tooltip = wrapper.getComponent(VTooltip);
+    await button.trigger('pointerenter', { pointerType: 'touch' });
+    expect(tooltip.props('openOnClick')).toBe(false);
+    await wrapper.setProps({ openOnTap: true });
+    await button.trigger('pointerenter', { pointerType: 'touch' });
+    expect(tooltip.props('openOnClick')).toBe(true);
+    expect(tooltip.props('openOnHover')).toBe(false);
+    expect(tooltip.props('openOnFocus')).toBe(true);
+    await button.trigger('pointerenter', { pointerType: 'mouse' });
+    expect(tooltip.props('openOnClick')).toBe(false);
+    expect(tooltip.props('openOnHover')).toBe(true);
+  });
+
   it('drops the open and close transition when the user asks for reduced motion', () => {
     stubReducedMotion(true);
     expect(mountTooltip().findComponent(VTooltip).props('transition')).toBe(false);

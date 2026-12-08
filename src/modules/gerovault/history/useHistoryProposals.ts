@@ -3,11 +3,36 @@
  * History row whose transaction came from a proposal is named by the proposal's note and links to
  * it. Read from the background's own list (nothing is fetched for it); a vault without proposals
  * between devices simply has none.
+ *
+ * A proposal whose working data the worker let go (45 days after it closed) is read from its
+ * permanent record (GV-112), so a transaction keeps its memo, proposer and signers for good.
  */
 import { shallowRef, watch, type Ref, type ShallowRef } from 'vue';
-import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
+import { useProposalClient, type ProposalListing } from '@/modules/gerovault/proposals/proposalClient';
 import { useProposalPush } from '@/modules/gerovault/proposals/useVaultProposals';
 import type { HistoryProposal } from './historyDisplay';
+
+/**
+ * The proposals of a listing by transaction id: the ones held whose bundle is whole, then the
+ * records (GV-112). A proposal held wins over a record of the same transaction. Pure.
+ */
+export function historyProposalsOf(listing: Pick<ProposalListing, 'proposals' | 'records'>): Map<string, HistoryProposal> {
+  const byTx = new Map<string, HistoryProposal>();
+  for (const p of [...listing.proposals, ...(listing.records ?? [])]) {
+    if (!p.txId || p.status !== 'open') continue;
+    const key = p.txId.toLowerCase();
+    if (byTx.has(key)) continue;
+    byTx.set(key, {
+      proposalId: p.proposalId,
+      memo: p.memo,
+      signed: p.signed,
+      ...(p.proposer ? { proposer: p.proposer } : {}),
+      ...(p.reference ? { reference: p.reference } : {}),
+      ...(p.preparedBy ? { preparedBy: { label: p.preparedBy.label, standing: p.preparedBy.standing } } : {}),
+    });
+  }
+  return byTx;
+}
 
 export function useHistoryProposals(
   walletId: Ref<number | undefined>,
@@ -31,12 +56,7 @@ export function useHistoryProposals(
     try {
       const listing = await client.list(wallet, vault);
       if (mine !== generation) return;
-      const next = new Map<string, HistoryProposal>();
-      for (const p of listing.proposals) {
-        if (!p.txId || p.status !== 'open') continue;
-        next.set(p.txId.toLowerCase(), { proposalId: p.proposalId, memo: p.memo, signed: p.signed, ...(p.proposer ? { proposer: p.proposer } : {}) });
-      }
-      byTx.value = next;
+      byTx.value = historyProposalsOf(listing);
     } catch {
       // What was read before stays: the rows keep their plain wording otherwise.
     }

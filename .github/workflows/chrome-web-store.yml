@@ -16,6 +16,10 @@
 #    CWS_RELEASERS variable may start a release, and its store credentials exist only
 #    there. It tags the commit v<version>, attests the ZIP's build provenance, uploads that
 #    same ZIP and submits it, then publishes the ZIP and its SHA-256 on release v<version>.
+#    A listing opted in to Verified CRX uploads (environment variable CWS_VERIFIED_UPLOADS
+#    = true) takes only a CRX signed with a key that never reaches GitHub: there the job
+#    checks the store and uploads nothing, and the release owner signs that same ZIP and
+#    uploads it (scripts/sign-release-crx.mjs, runbook "Verified CRX uploads").
 #
 # Nothing is rebuilt, edited or repacked after step 1.
 # Setup and recovery: .github/runbooks/chrome-web-store.md
@@ -494,6 +498,7 @@ jobs:
           VITE_CASHBACK_IDENTIFIER: ${{ vars.VITE_CASHBACK_IDENTIFIER }}
           VITE_IS_BETA: ${{ vars.VITE_IS_BETA }}
           VITE_CIP45_DEFAULT_ENABLED: ${{ vars.VITE_CIP45_DEFAULT_ENABLED }}
+          VITE_OWNERSHIP_GUIDE_PUBLISHED: ${{ vars.VITE_OWNERSHIP_GUIDE_PUBLISHED }}
           VITE_MOONPAY_API_KEY: ${{ secrets.VITE_MOONPAY_API_KEY }}
         run: node ../.release-scripts/scripts/write-production-env.mjs .env.production
 
@@ -769,6 +774,7 @@ jobs:
           export_environment_variables: false
 
       - name: Upload and submit
+        if: ${{ vars.CWS_VERIFIED_UPLOADS != 'true' }}
         env:
           EXTENSION_ID: ${{ needs.verify.outputs.extension_id }}
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
@@ -785,11 +791,32 @@ jobs:
           if [ -n "$DEPLOY_PERCENTAGE" ]; then args+=(--deploy-percentage "$DEPLOY_PERCENTAGE"); fi
           node scripts/chrome-web-store.mjs "${args[@]}"
 
+      # Verified CRX uploads (GV-157, #1958): the store takes only a CRX signed with the release
+      # owner's key, which never reaches GitHub, so this job uploads nothing. It runs the same
+      # store checks as "Upload and submit" with a status read only; the release owner then signs
+      # the ZIP published below and uploads it (runbook: Verified CRX uploads).
+      - name: Check the store for the signed upload
+        if: ${{ vars.CWS_VERIFIED_UPLOADS == 'true' }}
+        env:
+          EXTENSION_ID: ${{ needs.verify.outputs.extension_id }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
+          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          mkdir -p store-evidence
+          node scripts/chrome-web-store.mjs preflight --version "$RELEASE_VERSION" \
+            --expected-id "$EXTENSION_ID" --report store-evidence/submission.json
+
       # Release integrity (#1731): the uploaded ZIP and its SHA-256 on the GitHub release of its
       # tag. A release that does not exist yet is made as a draft (its notes are written and
       # published when the store version goes live); one that exists gets the two files. A file
       # of the same name that is not this ZIP is never replaced: the step fails instead.
       - name: Publish the package and its SHA-256 on the GitHub release
+        id: github_release
         env:
           GH_TOKEN: ${{ github.token }}
           ZIP_SHA256: ${{ needs.verify.outputs.zip_sha256 }}
@@ -806,7 +833,7 @@ jobs:
             echo "Release ${tag} exists"
           elif printf '%s' "$view_error" | grep -qi 'release not found'; then
             printf '%s\n' \
-              "SHA-256 of ${name}, the package uploaded to the Chrome Web Store: \`${ZIP_SHA256}\`" \
+              "SHA-256 of ${name}, the package for the Chrome Web Store: \`${ZIP_SHA256}\`" \
               "" \
               "Check a copy: \`gh attestation verify ${name} --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/chrome-web-store.yml --source-ref refs/heads/development\` (build provenance: ${ATTESTATION_URL})" \
               > "${dir}/notes.md"
@@ -848,6 +875,8 @@ jobs:
 
       - name: Summary
         if: ${{ !cancelled() }}
+        env:
+          GITHUB_RELEASE_OUTCOME: ${{ steps.github_release.outcome }}
         run: |
           node --input-type=module <<'NODE' >> "$GITHUB_STEP_SUMMARY"
           import fs from 'node:fs';
@@ -855,6 +884,19 @@ jobs:
           if (!fs.existsSync(file)) { console.log('### Nothing reached the Chrome Web Store'); process.exit(0); }
           const report = JSON.parse(fs.readFileSync(file, 'utf8'));
           if (!report.ok) { console.log(`### Chrome Web Store step failed\n\n${report.error}`); process.exit(0); }
+          if (report.signedUpload) {
+            // The key holder signs the ZIP published on the GitHub release: without it, nothing is ready.
+            if (process.env.GITHUB_RELEASE_OUTCOME !== 'success') {
+              console.log(`### Gero ${report.version} is NOT ready for its signed upload\n`);
+              console.log(`The store checks passed, but "Publish the package and its SHA-256 on the GitHub release" did not succeed (${process.env.GITHUB_RELEASE_OUTCOME || 'not run'}), so release v${report.version} does not hold the package to sign. See that step's log.`);
+              process.exit(0);
+            }
+            console.log(`### Gero ${report.version} is ready for its signed upload\n`);
+            console.log(`Item \`${report.itemId}\` takes only CRX files signed with the release owner's key, so nothing was uploaded.`);
+            console.log(`The release owner signs \`Gero-v${report.version}.zip\` from release v${report.version} and uploads the CRX in the Developer Dashboard (runbook: Verified CRX uploads).`);
+            console.log('The submission and deploy_percentage inputs were not used: choose them in the dashboard.');
+            process.exit(0);
+          }
           const next = {
             staged: 'In review. Once approved, publish it from the Developer Dashboard.',
             publish: 'In review. It goes live as soon as it is approved.',

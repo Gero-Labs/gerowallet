@@ -1,7 +1,7 @@
 // Proposing a vault governance action in place: build and review, this owner signs (the worker's
 // witness file, verified here), the proposal goes to the room with that signature; without a room,
 // or for a wallet that signs on a device, the spend page instead, the signature kept.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { computed, defineComponent, h, ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -21,6 +21,10 @@ const sign = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/modules/gerovault/spend/signClient', () => ({ requestVaultWitnessFile: sign.request }));
 
 import { useVaultGovProposal, type GovProposalSpend } from './useVaultGovProposal';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 const TIP = 70_000_000;
 const WALLET_ID = 7;
@@ -121,7 +125,15 @@ describe('a governance proposal made in place', () => {
   });
 
   it('sends a wallet that signs on a device to the spend page, and builds nothing it cannot', async () => {
-    const { gov } = await host({ walletType: WalletType.Ledger });
+    // A listed Ledger (GV-106), Keystone (GV-108) or Trezor (GV-107) signs here; a device the build
+    // does not list goes to the spend page. A governance build a Trezor cannot sign is refused
+    // before the device (`proposerCheck.spec.ts`).
+    expect((await host({ walletType: WalletType.Ledger })).gov.signsHere.value).toBe(true);
+    expect((await host({ walletType: WalletType.Keystone })).gov.signsHere.value).toBe(true);
+    expect((await host({ walletType: WalletType.Trezor })).gov.signsHere.value).toBe(true);
+    vaultHardwareList.types = ['Ledger'];
+    onTestFinished(() => { vaultHardwareList.types = null; });
+    const { gov } = await host({ walletType: WalletType.Trezor });
     expect(gov.signsHere.value).toBe(false);
     expect(await gov.prepare({ kind: 'vote', actionTxId: 'zz', actionIndex: 0, vote: 'yes' }, 'x')).toBe(false);
     expect(gov.error.value).toBeTruthy();

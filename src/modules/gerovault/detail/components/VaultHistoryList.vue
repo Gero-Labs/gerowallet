@@ -9,6 +9,8 @@
         <div class="vault-history__head">
           <h2 class="t-heading">{{ $t('gerovault.tabs.history') }}</h2>
           <InfoTooltip :label="$t('gerovault.detail.history.aboutLabel')" :text="$t('gerovault.detail.history.about')" />
+          <!-- Ledger or Tax (Nexus's tax data, `VaultTaxPanel`). -->
+          <HistoryViewSwitch v-if="viewSwitch" class="vault-history__view" :model-value="'ledger'" @update:model-value="$emit('view', $event)" />
         </div>
         <!-- What this device checked, of the rows shown. -->
         <span v-if="hasRows" class="vault-history__checked">
@@ -47,6 +49,7 @@
             @click="filter = f"
           >{{ $t(`gerovault.history.filter.${f}`) }}</button>
         </div>
+        <GButton tier="tertiary" compact data-test="vault-history-activity" @click="$emit('activity')">{{ $t('gerovault.activity.open') }}</GButton>
         <GButton tier="secondary" compact data-test="vault-history-export" @click="$emit('export')">{{ $t('gerovault.export.open') }}</GButton>
       </div>
     </div>
@@ -210,6 +213,14 @@
                     <dd class="t-body-sm vault-history__fact-main">
                       <router-link class="vault-history__link" :to="proposalTo(proposal.proposalId)" data-test="vault-history-proposal-link">{{ view.title }}</router-link>
                     </dd>
+                    <!-- Prepared by a proposer device (GV-111): it holds no vault key and signed nothing. -->
+                    <!-- The proposer's reference (GV-114): their text, never a verified fact. -->
+                    <dd v-if="proposal.reference" class="t-caption" data-test="vault-history-reference">
+                      {{ $t('gerovault.notes.reference', { reference: displayLabel(proposal.reference) }) }}
+                    </dd>
+                    <dd v-if="proposal.preparedBy" class="t-caption" data-test="vault-history-prepared-by">
+                      {{ $t('gerovault.proposals.preparedBy', { name: displayLabel(proposal.preparedBy.label) }) }}
+                    </dd>
                     <dd v-if="proposal.signed.length > 0" class="t-caption">
                       {{ $t('gerovault.history.signedBy') }}
                       <span data-test="vault-history-signers">{{ proposal.signed.map(ownerName).join(', ') }}</span>
@@ -217,6 +228,17 @@
                     </dd>
                   </div>
                 </dl>
+
+                <!-- The owners' notes on this transaction (GV-114), a deposit's included. -->
+                <VaultHistoryNotes
+                  :notes="notes.get(item.txHash.toLowerCase()) ?? []"
+                  :tx-hash="item.txHash.toLowerCase()"
+                  :wallet-id="walletId"
+                  :vault-id="vaultId"
+                  :owner-name="ownerName"
+                  :can-add="canAddNote && walletId !== undefined"
+                  @added="$emit('note-added')"
+                />
 
                 <!-- Every address and amount whole, for whoever checks the diagram against the bytes. -->
                 <template v-if="entry">
@@ -279,10 +301,12 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
-import type { VaultNetwork } from '@/shared/gerovault';
+import { displayLabel, type VaultNetwork } from '@/shared/gerovault';
 import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
 import { GEROVAULT_PROPOSAL_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import VaultAssetIcon from '@/modules/gerovault/assets/VaultAssetIcon.vue';
+import VaultHistoryNotes from '@/modules/gerovault/history/VaultHistoryNotes.vue';
+import type { NoteView } from '@/modules/gerovault/proposals/proposalClient';
 import { exactQuantityText } from '@/modules/gerovault/assets/assetDisplay';
 import { useVaultAssetMeta } from '@/modules/gerovault/assets/vaultAssetMeta';
 import {
@@ -302,6 +326,7 @@ import { balanceChange, dayNet, groupByDay, monthKey, nameInitials, settlementTe
 import type { LedgerEntry, LedgerPolicyArea } from '@/modules/gerovault/history/ledger';
 import { flowUnit, ledgerFlow, ledgerFlowLabels, uncheckedInputs } from '@/modules/gerovault/history/ledgerFlow';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
+import HistoryViewSwitch, { type HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
 import { adaText, tokenName } from '@/modules/gerovault/spend/display';
 import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
@@ -334,10 +359,22 @@ const props = withDefaults(defineProps<{
   detailsVisible?: boolean;
   /** The chain tip's block height, for each row's depth; null while unknown. */
   tipHeight?: number | null;
+  /** Shows the Ledger / Tax switch. */
+  viewSwitch?: boolean;
+  /** The owners' notes by transaction id (GV-114). */
+  notes?: ReadonlyMap<string, readonly NoteView[]>;
+  /** The open wallet, for adding a note. */
+  walletId?: number;
+  /** This wallet can post a note for the vault from this device. */
+  canAddNote?: boolean;
   /** Injected in tests. */
   now?: () => number;
 }>(), {
+  viewSwitch: false,
   tipHeight: null,
+  notes: () => new Map(),
+  walletId: undefined,
+  canAddNote: false,
   vaultId: '',
   ledger: () => new Map(),
   reading: () => new Set(),
@@ -349,7 +386,7 @@ const props = withDefaults(defineProps<{
   detailsVisible: false,
   now: () => Date.now(),
 });
-defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void; (e: 'export'): void }>();
+defineEmits<{ (e: 'retry'): void; (e: 'more'): void; (e: 'open', txHash: string | null): void; (e: 'export'): void; (e: 'activity'): void; (e: 'note-added'): void; (e: 'view', view: HistoryView): void }>();
 
 const { t, tc } = useTranslation();
 const panelId = useId();
@@ -653,6 +690,9 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+.vault-history__view {
+  margin-left: var(--g-s-3);
 }
 .vault-history__head,
 .vault-history__checked {

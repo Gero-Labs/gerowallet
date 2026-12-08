@@ -108,6 +108,7 @@ jobs:
           VITE_CASHBACK_IDENTIFIER: ${{ vars.VITE_CASHBACK_IDENTIFIER }}
           VITE_IS_BETA: ${{ vars.VITE_IS_BETA }}
           VITE_CIP45_DEFAULT_ENABLED: ${{ vars.VITE_CIP45_DEFAULT_ENABLED }}
+          VITE_OWNERSHIP_GUIDE_PUBLISHED: ${{ vars.VITE_OWNERSHIP_GUIDE_PUBLISHED }}
           VITE_MOONPAY_API_KEY: ${{ secrets.VITE_MOONPAY_API_KEY }}
         run: node scripts/write-production-env.mjs .env.production
 
@@ -143,6 +144,7 @@ jobs:
           if [ -n "$EXPECTED_EXTENSION_ID" ]; then identity_args=(--expected-id "$EXPECTED_EXTENSION_ID"); fi
           node scripts/check-release-artifact.mjs extension --expected-version "$CANDIDATE_VERSION" "${identity_args[@]}" --report release-evidence/artifact.json
           node scripts/check-bundle-tdz.mjs
+          node scripts/worker-listener-guard.mjs
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
           const report = JSON.parse(fs.readFileSync('release-evidence/artifact.json', 'utf8'));

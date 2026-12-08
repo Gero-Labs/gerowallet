@@ -11,7 +11,7 @@
 // inside reassert(): with the browser switch off, nothing subscribes.
 
 import { debugLog } from '@/utils/debug';
-import { geroStore } from '@/stores/geroStore';
+import { geroStore, walletsLoaded } from '@/stores/geroStore';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
 import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
@@ -37,18 +37,21 @@ import {
   type LoggedWallet, type NotifyRegistration, type PushManagerLike, type ReassertTrigger, type WatchListingsInput, type WatchOrdersInput,
 } from './notifyRegistration';
 import { notifyHooks } from './notifyHooks';
+import { settleVaultInbox } from './vaultInboxSettle';
 import { requestSettingsTabOnLoad } from './notifyStorage';
 import { systemIntroWanted } from './notifyIntro';
 import { createNotifyPushHandlers, type ToastRequest } from './notifyPush';
 import { pushLocale, type RouteIntent, type TokenInfo } from './notifyRender';
 import type { NotifyConfig, WalletPrefsWrite } from './notifyTypes';
+import { setWorkerEventHandler } from '@/chrome/workerEventGate';
+import { installNotifyHandlers, withinLimit, WALLETS_LOAD_LIMIT_MS } from './notifyListeners';
 
 interface WorkerRegistration {
   pushManager?: PushManagerLike;
   showNotification?: (title: string, options: NotificationOptions) => Promise<void>;
   getNotifications?: (filter?: { tag?: string }) => Promise<Array<{ close(): void }>>;
 }
-declare const self: { registration?: WorkerRegistration; addEventListener: (type: string, listener: (event: never) => void) => void } & typeof globalThis;
+declare const self: { registration?: WorkerRegistration } & typeof globalThis;
 
 const log = (m: string) => debugLog('🔔', m);
 
@@ -134,7 +137,13 @@ export const notifyRegistration: NotifyRegistration = createNotifyRegistration({
   pushManager: () => self.registration?.pushManager ?? null, // read at call time (e2e patches it)
   appVersion: () => chrome.runtime.getManifest().version,
   locale: storedLocale,
-  wallets: async () => Object.values(geroStore.wallets ?? {}).map((w) => ({ id: w.id, chain: w.chain, network: w.network, type: w.type })),
+  // reconcile() unlinks every wallet this list lacks, so it must never read the empty list of a
+  // worker that is still starting (a woken pushsubscriptionchange, an early alarm): wait for the
+  // wallets, and fail the re-assert rather than reconcile against nothing.
+  wallets: async () => {
+    await withinLimit(walletsLoaded(), WALLETS_LOAD_LIMIT_MS, 'wallets not loaded');
+    return Object.values(geroStore.wallets ?? {}).map((w) => ({ id: w.id, chain: w.chain, network: w.network, type: w.type }));
+  },
   logged: loggedWallet,
   loadProof: loadDeviceRegisterProof,
   produceProof: (auth) => walletManager.produceDeviceRegisterProof(auth),
@@ -189,7 +198,12 @@ export async function getNotifyState(opts: { refreshConfig?: boolean; syncServer
 let running: Promise<unknown> | null = null;
 /** Serialise re-assertions: a login racing the start-up run must not double-register. */
 export function reassert(trigger: ReassertTrigger): Promise<void> {
-  const run = (running ?? Promise.resolve()).then(() => notifyRegistration.reassert(trigger)).then((r) => log(`reassert(${trigger}) -> ${r}`), (e) => log(`reassert(${trigger}) threw ${String(e)}`));
+  // A worker woken by pushsubscriptionchange (or an early alarm) has not read its wallets yet:
+  // wait for them before anything reaches the server (reconcile() would unlink the wallets it
+  // does not see). wallets() above waits too, for callers that do not come through here.
+  const run = (running ?? Promise.resolve())
+    .then(() => withinLimit(walletsLoaded(), WALLETS_LOAD_LIMIT_MS, 'wallets not loaded'))
+    .then(() => notifyRegistration.reassert(trigger)).then((r) => log(`reassert(${trigger}) -> ${r}`), (e) => log(`reassert(${trigger}) threw ${String(e)}`));
   running = run;
   return run;
 }
@@ -348,6 +362,7 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   announcement: (aid, kind) => announcementHooks.forPush(aid, kind),
   vaultInvite: (t, setupId) => vaultInviteHooks.forPush(t, setupId),
   vaultProposal: (roomId, seq) => vaultProposalHooks.forPush(roomId, seq),
+  vaultOfRoom: (roomId) => vaultProposalHooks.vaultOfRoom(roomId),
   settleVaultRows: () => vaultProposalHooks.settle(),
   locale: storedLocale,
   tokenInfo: storedTokenInfo,
@@ -376,26 +391,17 @@ export async function vaultReminders(): Promise<void> {
   } catch (e) { log(`vault reminders failed: ${String(e)}`); }
 }
 
-/**
- * Top-level, synchronous: an MV3 worker woken by a push only sees listeners added in
- * the first turn. Feature-detected: a no-op where the worker has no push registration.
- * `push` starts its work BEFORE waitUntil (a synthetic PushEvent has no usable one).
- */
+/** Installs the push handlers behind the worker's gate (notifyListeners.ts; called last by background.ts). */
 export function installNotifyListeners(): void {
-  if (!self.registration?.pushManager) return;
-  self.addEventListener('push', ((event: { data?: { text(): string } | null; waitUntil?: (p: Promise<unknown>) => void }) => {
-    const p = notifyPushHandlers.handlePush(event.data ? event.data.text() : null).then(() => undefined, (e) => log(`push handler failed: ${String(e)}`));
-    try { event.waitUntil?.(p); } catch { /* synthetic event */ }
-  }) as (event: never) => void);
-  self.addEventListener('notificationclick', ((event: { notification: { data?: unknown; tag?: string; close(): void }; waitUntil?: (p: Promise<unknown>) => void }) => {
-    const p = notifyPushHandlers.handleNotificationClick(event.notification).then(() => undefined, (e) => log(`notificationclick failed: ${String(e)}`));
-    try { event.waitUntil?.(p); } catch { /* synthetic event */ }
-  }) as (event: never) => void);
-  self.addEventListener('pushsubscriptionchange', ((event: { waitUntil?: (p: Promise<unknown>) => void }) => {
-    const p = reassert('pushsubscriptionchange');
-    try { event.waitUntil?.(p); } catch { /* not extendable */ }
-  }) as (event: never) => void);
-  chrome.alarms.create(NOTIFY_REASSERT_ALARM, { delayInMinutes: 24 * 60, periodInMinutes: 24 * 60 });
+  installNotifyHandlers({
+    setHandler: setWorkerEventHandler,
+    handlePush: (text) => notifyPushHandlers.handlePush(text),
+    handleNotificationClick: (notification) => notifyPushHandlers.handleNotificationClick(notification),
+    reassert: () => reassert('pushsubscriptionchange'),
+    pushSupported: () => !!self.registration?.pushManager,
+    scheduleDailyReassert: () => chrome.alarms.create(NOTIFY_REASSERT_ALARM, { delayInMinutes: 24 * 60, periodInMinutes: 24 * 60 }),
+    log,
+  });
 }
 
 /** chrome.alarms.onAlarm: returns true when the alarm was one of ours. */
@@ -435,6 +441,11 @@ export const notifyActions = {
   walletRemoved: (walletId: number) => notifyRegistration.walletRemoved(walletId),
   inboxRead: (e: string | null) => notifyStore.markInboxRead(e, Date.now()),
   inboxClear: () => notifyStore.clearInbox(),
+  /** Vault rows already answered leave "Needs you" (the bell asks when it opens). */
+  inboxSettle: () => settleVaultInbox(notifyStore, {
+    invite: (ref) => vaultInviteHooks.inboxNeedsYou(ref),
+    proposal: (vaultId, proposalId, governance) => vaultProposalHooks.inboxNeedsMe(vaultId, proposalId, governance),
+  }),
   watchOrders: (input: WatchOrdersInput) => notifyRegistration.watchOrders(input),
   watchListings: (input: WatchListingsInput) => notifyRegistration.watchListings(input),
   /** GeroVault invitations on this device, apart from browser alerts (`ensureVaultDevice`). */

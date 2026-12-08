@@ -10,6 +10,7 @@ import { NOTIFY_SIGNING_DOMAIN } from '@/services/notify/notifyAuth';
 import { buildSessionSubject } from '@/services/crossDevice/sessionBinding';
 import { DELEGATION_PREFIX, REVOCATION_PREFIX } from './signedResponseRoots';
 import { STATION_CHALLENGE_DOMAIN } from '@/chains/midnight/midnightStationConfig';
+import { TAX_PROOF_DOMAIN, taxProofPayload } from '@/modules/tax/taxGrants';
 
 const hex = (text: string) => Array.from(new TextEncoder().encode(text), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -17,7 +18,7 @@ const STAKE = 'stake1u9ylzsgxaa6xctf4juup682ar3juj85n8tx3hthnljg47zctvm3rc';
 
 describe('reservedSigningDomain', () => {
   it('covers every subject prefix Gero signs today', () => {
-    for (const domain of [DEVICE_REGISTER_DOMAIN, SUPPORT_CHALLENGE_DOMAIN, CROSS_DEVICE_SUBJECT_VERSION, PAIRING_QR_VERSION, XPROVE_VERSION, NOTIFY_SIGNING_DOMAIN, DELEGATION_PREFIX, REVOCATION_PREFIX, STATION_CHALLENGE_DOMAIN]) {
+    for (const domain of [DEVICE_REGISTER_DOMAIN, SUPPORT_CHALLENGE_DOMAIN, CROSS_DEVICE_SUBJECT_VERSION, PAIRING_QR_VERSION, XPROVE_VERSION, NOTIFY_SIGNING_DOMAIN, DELEGATION_PREFIX, REVOCATION_PREFIX, STATION_CHALLENGE_DOMAIN, TAX_PROOF_DOMAIN]) {
       expect(RESERVED_SIGNING_DOMAINS.some(prefix => domain.startsWith(prefix))).toBe(true);
       expect(reservedSigningDomain(hex(domain))).not.toBeNull();
     }
@@ -28,6 +29,8 @@ describe('reservedSigningDomain', () => {
     expect(reservedSigningDomain(hex(buildDeviceRegisterSubject('0123456789abcdef0123456789abcdef', relayKey, STAKE)))).toBe('gero-xdev/');
     expect(reservedSigningDomain(hex(buildSupportChallengeSubject(STAKE, 'AbCdEfGhIjKlMnOpQr')))).toBe('gero-support/');
     expect(reservedSigningDomain(hex(buildSessionSubject('c'.repeat(32), 'd'.repeat(32), 'mainnet', STAKE)))).toBe('gero-xdev/');
+    expect(reservedSigningDomain(taxProofPayload(STAKE, 'ab'.repeat(32)))).toBe('gero-tax/');
+    expect(signDataRefusal(taxProofPayload(STAKE, 'ab'.repeat(32)))).toBe('reserved');
   });
 
   it('refuses them as plain text, in upper case, and with a 0x prefix', () => {

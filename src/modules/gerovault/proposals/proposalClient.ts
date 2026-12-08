@@ -10,11 +10,11 @@ import { inject, type InjectionKey } from 'vue';
 import { Messaging } from '@/chrome/messaging';
 import type { VaultProposalMessage } from '@/chrome/vaultProposalMessages';
 import type { UnsignedTxBundle } from '@/modules/gerovault/contracts';
-import type { AddressBookView, LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
+import type { ActivityEntryView, AddressBookView, NoteView, LeaveResult, ProposalDetail, ProposalErrorCode, ProposalListing } from '@/services/vaultProposals/proposalService';
 import type { RejectReason } from '@/shared/gerovault/proposals/constants';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
 
-export type { AddressBookView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable } from '@/services/vaultProposals/proposalService';
+export type { ActivityEntryView, AddressBookView, NoteView, LeaveResult, ProposalDetail, ProposalListing, ProposalView, RoomView, RoomUnavailable, SealedRequestView } from '@/services/vaultProposals/proposalService';
 
 /**
  * A background code (`ProposalErrorCode`), a code of the wallet's signing flow (`wrong-password`,
@@ -41,11 +41,14 @@ interface Answer<T> {
 /**
  * How this wallet proves itself for one signature: its spending password, or (a PassKey wallet)
  * the root key bytes its PassKey just opened in this page, with the password too when the wallet
- * set one. The caller wipes the bytes once the request answered or failed.
+ * set one, or (a hardware wallet, which signs in the page) its own witness file, which the worker
+ * checks as made by this owner and posts to the room. The caller wipes the bytes once the request
+ * answered or failed.
  */
 export interface ProposalSignAuth {
   readonly password?: string;
   readonly privateKeyBytes?: number[];
+  readonly witnessFile?: string;
 }
 
 export type SendToBackground = (request: { method: string; data: unknown }) => Promise<unknown>;
@@ -56,7 +59,7 @@ export interface ProposalClient {
   /** Pulls the vault's room first. A pull that failed is in `room.syncError`. */
   sync(walletId: number, vaultId: string): Promise<ProposalListing>;
   get(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
-  propose(walletId: number, vaultId: string, input: { bundle: UnsignedTxBundle; memo: string; hints?: readonly RecipientHint[]; witnessFile?: string; rebuiltFrom?: string }): Promise<ProposalDetail>;
+  propose(walletId: number, vaultId: string, input: { bundle: UnsignedTxBundle; memo: string; reference?: string; hints?: readonly RecipientHint[]; witnessFile?: string; rebuiltFrom?: string }): Promise<ProposalDetail>;
   /** `txId` is the transaction the approval sheet showed: the worker signs only its own copy of that one. */
   sign(walletId: number, vaultId: string, proposalId: string, txId: string, auth: ProposalSignAuth): Promise<ProposalDetail>;
   addWitness(walletId: number, vaultId: string, proposalId: string, witnessFile: string): Promise<ProposalDetail>;
@@ -65,8 +68,19 @@ export interface ProposalClient {
   markSubmitted(walletId: number, vaultId: string, proposalId: string): Promise<ProposalDetail>;
   /** Posts this owner's stored DRep key announcement to the vault's room, for the co-owners' devices. */
   announceDRepKey(walletId: number, vaultId: string): Promise<{ readonly posted: true }>;
-  /** Removes the vault from this wallet (GV-90): this owner's proposals cancelled, the room left, a tombstone kept. */
-  leave(walletId: number, vaultId: string): Promise<LeaveResult>;
+  /**
+   * Removes the vault from this wallet (GV-90): this owner's proposals cancelled, the room left, a
+   * tombstone kept. Its request records go too unless `keepRecords` (GV-112).
+   */
+  leave(walletId: number, vaultId: string, keepRecords?: boolean): Promise<LeaveResult>;
+  /** The vault's activity log (GV-113). */
+  activity(walletId: number, vaultId: string): Promise<{ readonly entries: readonly ActivityEntryView[] }>;
+  /** The activity log as a file to save (`gero-vault-activity/v1`); memos only when asked. */
+  exportActivity(walletId: number, vaultId: string, memos: boolean): Promise<{ readonly text: string }>;
+  /** The notes on the vault's transactions (GV-114). */
+  notes(walletId: number, vaultId: string): Promise<{ readonly notes: readonly NoteView[] }>;
+  /** Puts this owner's note on a vault transaction; `UNSENT` when the room did not take it. */
+  addNote(walletId: number, vaultId: string, input: { txId: string; text: string; reference?: string }): Promise<NoteView>;
   /** The vault's shared address book (GV-33); `sync` reads the vault's room first. */
   addressBook(walletId: number, vaultId: string, sync?: boolean): Promise<AddressBookView>;
   /** Adds or renames an entry for every owner of the vault. */
@@ -87,7 +101,7 @@ export function createProposalClient(send: SendToBackground = request => Messagi
     list: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_LIST', { walletId, vaultId }),
     sync: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_SYNC', { walletId, vaultId }),
     get: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_GET', { walletId, vaultId, proposalId }),
-    propose: (walletId, vaultId, input) => call('GEROVAULT_PROPOSAL_PROPOSE', { walletId, vaultId, bundle: input.bundle, memo: input.memo, ...(input.hints?.length ? { hints: input.hints } : {}), ...(input.witnessFile ? { witnessFile: input.witnessFile } : {}), ...(input.rebuiltFrom ? { rebuiltFrom: input.rebuiltFrom } : {}) }),
+    propose: (walletId, vaultId, input) => call('GEROVAULT_PROPOSAL_PROPOSE', { walletId, vaultId, bundle: input.bundle, memo: input.memo, ...(input.reference ? { reference: input.reference } : {}), ...(input.hints?.length ? { hints: input.hints } : {}), ...(input.witnessFile ? { witnessFile: input.witnessFile } : {}), ...(input.rebuiltFrom ? { rebuiltFrom: input.rebuiltFrom } : {}) }),
     sign: (walletId, vaultId, proposalId, txId, auth) => call('GEROVAULT_PROPOSAL_SIGN', {
       walletId,
       vaultId,
@@ -95,13 +109,18 @@ export function createProposalClient(send: SendToBackground = request => Messagi
       txId,
       ...(auth.password ? { password: auth.password } : {}),
       ...(auth.privateKeyBytes ? { privateKeyBytes: auth.privateKeyBytes } : {}),
+      ...(auth.witnessFile ? { witnessFile: auth.witnessFile } : {}),
     }),
     addWitness: (walletId, vaultId, proposalId, witnessFile) => call('GEROVAULT_PROPOSAL_ADD_WITNESS', { walletId, vaultId, proposalId, witnessFile }),
     reject: (walletId, vaultId, proposalId, reason) => call('GEROVAULT_PROPOSAL_REJECT', { walletId, vaultId, proposalId, reason }),
     cancel: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_CANCEL', { walletId, vaultId, proposalId }),
     markSubmitted: (walletId, vaultId, proposalId) => call('GEROVAULT_PROPOSAL_SUBMITTED', { walletId, vaultId, proposalId }),
     announceDRepKey: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ANNOUNCE_DREP_KEY', { walletId, vaultId }),
-    leave: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_LEAVE', { walletId, vaultId }),
+    leave: (walletId, vaultId, keepRecords) => call('GEROVAULT_PROPOSAL_LEAVE', { walletId, vaultId, ...(keepRecords ? { keepRecords: true } : {}) }),
+    activity: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_ACTIVITY', { walletId, vaultId }),
+    exportActivity: (walletId, vaultId, memos) => call('GEROVAULT_PROPOSAL_EXPORT_ACTIVITY', { walletId, vaultId, memos }),
+    notes: (walletId, vaultId) => call('GEROVAULT_PROPOSAL_NOTES', { walletId, vaultId }),
+    addNote: (walletId, vaultId, input) => call('GEROVAULT_PROPOSAL_ADD_NOTE', { walletId, vaultId, txId: input.txId, text: input.text, ...(input.reference ? { reference: input.reference } : {}) }),
     addressBook: (walletId, vaultId, sync = false) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_GET', { walletId, vaultId, sync }),
     setAddressBookEntry: (walletId, vaultId, address, label) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_SET', { walletId, vaultId, address, label }),
     removeAddressBookEntry: (walletId, vaultId, address) => call('GEROVAULT_PROPOSAL_ADDRESS_BOOK_REMOVE', { walletId, vaultId, address }),

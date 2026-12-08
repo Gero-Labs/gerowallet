@@ -95,6 +95,16 @@
 
     <!-- Transaction list grouped by date -->
     <div v-else class="tx-list">
+      <!-- Gero Sync held back older Bitcoin history (`history_truncated`). -->
+      <GNote
+        v-if="bitcoinHistoryTruncated"
+        icon="mdi-information-outline"
+        role="status"
+        class="mx-4 mt-3"
+        data-test="btc-history-incomplete"
+      >
+        {{ $t('bitcoin.historyIncomplete') }}
+      </GNote>
       <div v-for="group in groupedTransactions" :key="group.label" class="tx-group">
         <div class="t-label px-4 pt-3 pb-1">{{ group.label }}</div>
         <div
@@ -145,6 +155,7 @@ import type { StoredTransaction, TxAsset } from '@/models/transaction.types';
 import { isCardanoTx } from '@/models/transaction.types';
 import filters from '@/shared/utils/filters';
 import TxDetailSheet from '../components/flows/TxDetailSheet.vue';
+import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 
@@ -178,6 +189,8 @@ function shortSignature(signature: string): string {
 
 // ── Midnight branch ───────────────────────────────────────────────────────────
 const isMidnight = computed(() => walletStore.loggedWallet?.chain === Blockchain.MIDNIGHT);
+const bitcoinHistoryTruncated = computed(() =>
+  walletStore.loggedWallet?.chain === Blockchain.BITCOIN && !!walletStore.bitcoinHistoryTruncated);
 // While Midnight data is rebuilt the list is the last one the wallet knew, greyed.
 const { refreshing: midnightRefreshing } = useMidnightRefresh();
 const isMidnightMainnet = computed(() => isMidnight.value && walletStore.loggedWallet?.network === Network.MAINNET);

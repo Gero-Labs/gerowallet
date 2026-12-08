@@ -73,7 +73,7 @@
                  with logo + Welcome! + create CTA; the storefront variant
                  (wallets exist, signed out) leads with the product pitch,
                  since the left sign-in panel already carries the branding. -->
-            <div v-if="!started" key="intro" class="right-panel">
+            <div v-if="!started" key="intro" class="right-panel right-panel--intro">
               <OnboardingHero
                 :variant="hasWallets ? 'storefront' : 'first-run'"
                 @get-started="started = true"
@@ -289,6 +289,12 @@ const onWalletListNetwork = (n: NetworkInfo): void => {
   min-height: 0;
   overflow-y: auto; /* the onboarding hero can exceed short viewports */
   padding: var(--g-s-4);
+}
+
+/* The hero is centered while it fits; `safe` pins it to the top (scrollable,
+   never clipped) once a short window makes it overflow. */
+.right-panel--intro {
+  align-items: safe center;
 }
 
 /* Reveal transition: only the intro fades OUT. The onboarding card mounts fully

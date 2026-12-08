@@ -4,7 +4,7 @@
 // device's page talks to its own worker service (the real one, through the real handlers) over one
 // fake gero-sync; only the messaging, the spending password and the wallet's key are stood in for.
 // Template text shows its keys; text composed in script is the English message.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished as afterTest, vi } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, KeepAlive, ref, type VNode } from 'vue';
 import { Serialization } from '@cardano-sdk/core';
@@ -28,11 +28,16 @@ import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testRead
 import GerovaultSpend from '@/modules/gerovault/views/GerovaultSpend.vue';
 import { FakeRooms } from '@/services/vaultProposals/__fixtures__/fakeRooms';
 import { RIGHT, TIP, TIP_MS, makeDevice, witnessBy, type HarnessDevice } from '@/services/vaultProposals/__fixtures__/proposalHarness';
+import { PROPOSAL_RETENTION_MS } from '@/services/vaultProposals/proposalService';
 import { testRoom, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import ProposalsTab from './ProposalsTab.vue';
 import { GEROVAULT_PROPOSAL_CLIENT, createProposalClient } from './proposalClient';
 import { shortAddress } from './proposalDisplay';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 const store = vi.hoisted(() => ({ records: new Map<number, VaultRecord[]>() }));
 vi.mock('@/db/vaultStore', () => ({
@@ -46,6 +51,8 @@ vi.mock('@/db/vaultStore', () => ({
 const signer = vi.hoisted(() => ({
   sign: undefined as undefined | ((bundle: unknown, password: string) => unknown),
   requests: [] as { password?: string; privateKeyBytes?: number[] }[],
+  /** The wallet is a Ledger: the device signs, no credential is asked. */
+  ledger: false,
 }));
 vi.mock('@/modules/gerovault/spend/signClient', async (original) => {
   const { VaultSpendError } = await import('@/modules/gerovault/spend/errors');
@@ -54,7 +61,7 @@ vi.mock('@/modules/gerovault/spend/signClient', async (original) => {
     requestVaultWitnessFile: async (input: { bundle: unknown; password?: string; privateKeyBytes?: number[] }) => {
       signer.requests.push({ password: input.password, privateKeyBytes: input.privateKeyBytes ? [...input.privateKeyBytes] : undefined });
       const keyBytes = Array.isArray(input.privateKeyBytes) && input.privateKeyBytes.length === 96;
-      if ((input.password !== 'right' && !keyBytes) || !signer.sign) throw new VaultSpendError('WRONG_PASSWORD', 'wrong');
+      if ((!signer.ledger && input.password !== 'right' && !keyBytes) || !signer.sign) throw new VaultSpendError('WRONG_PASSWORD', 'wrong');
       return signer.sign(input.bundle, input.password ?? '');
     },
   };
@@ -90,6 +97,7 @@ beforeEach(async () => {
   vi.setSystemTime(TIP_MS + 60_000);
   files.saved.length = 0;
   signer.requests.length = 0;
+  signer.ledger = false;
   rooms = new FakeRooms(() => Date.now());
   devices = await Promise.all(room.people.map((_, i) => makeDevice(rooms, () => Date.now(), room, i, room.devices[i])));
   base = (await spendContextOf(devices[0].records.get(room.id) as VaultRecord)).baseAddress;
@@ -751,6 +759,46 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(danaKey.every(b => b === 0)).toBe(true);
   });
 
+  it('posts a Ledger owner’s signature to the room, so the co-owner’s device counts it (GV-106)', async () => {
+    const adam = await proposeFromSpend('December rent');
+    adam.wrapper.unmount();
+    const dana = await proposalOf(1, adam.proposalId);
+    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Ledger' } as never;
+    signer.ledger = true;
+    await settle();
+    const before = signer.requests.length;
+    await click('[data-test="sign-ledger-button"]');
+    // One request to the device, with no credential.
+    expect(signer.requests.slice(before)).toEqual([{ password: undefined, privateKeyBytes: undefined }]);
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
+    // The worker signed nothing itself: the device did, and the worker posted it as Dana's signature.
+    expect(devices[1].signs).toBe(0);
+    expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign', 'sign']);
+    dana.wrapper.unmount();
+
+    // Adam's device reads the room: both signatures, and he can submit.
+    await proposalOf(0, adam.proposalId);
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
+    expect(screen().find('[data-test="submit-proposal"]').exists()).toBe(true);
+  });
+
+  it('posts a Keystone owner’s signature to the room too, not as an imported file (GV-108)', async () => {
+    const adam = await proposeFromSpend('January rent');
+    adam.wrapper.unmount();
+    const dana = await proposalOf(1, adam.proposalId);
+    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Keystone', xfp: 'a1b2c3d4' } as never;
+    signer.ledger = true;
+    await settle();
+    const before = signer.requests.length;
+    await click('[data-test="sign-keystone-button"]');
+    expect(signer.requests.slice(before)).toEqual([{ password: undefined, privateKeyBytes: undefined }]);
+    expect(screen().get('[data-test="signers-progress"]').text()).toBe('2/2');
+    expect(devices[1].signs).toBe(0);
+    // A sign frame, as for any owner: the co-owner's device counts it.
+    expect([...rooms.rooms.values()][0].items.map(i => i.kind)).toEqual(['freeze', 'chunk', 'sign', 'sign']);
+    dana.wrapper.unmount();
+  });
+
   it('asks a PassKey wallet for its spending password as well once the background says it has one', async () => {
     const adam = await proposeFromSpend('');
     adam.wrapper.unmount();
@@ -779,7 +827,10 @@ describe('GeroVault proposals, two owners on two devices', () => {
     const adam = await proposeFromSpend('December rent');
     adam.wrapper.unmount();
     const dana = await tabOf(1);
-    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Ledger' } as never;
+    // A device this build does not list for vault keys (`vaultHardware.ts`): signing on it comes later.
+    vaultHardwareList.types = ['Ledger'];
+    afterTest(() => { vaultHardwareList.types = null; });
+    walletStore.loggedWallet = { id: devices[1].walletId, network: 'Preprod', type: 'Trezor' } as never;
     await settle();
     const row = dana.wrapper.get(`[data-test="proposal-row-${adam.proposalId}"]`);
     expect(row.find('[data-test="proposal-action-sign"]').exists()).toBe(false);
@@ -837,6 +888,37 @@ describe('GeroVault proposals, two owners on two devices', () => {
     expect(screen().get('[data-test="proposal-message"]').classes()).toContain('proposal-dialog__message--error');
     expect(screen().find('[data-test="proposal-sign"] [data-test="sign-error"]').exists()).toBe(false);
     expect(devices[1].signs).toBe(0);
+  });
+
+  it('lists a request whose working data was let go under Closed, and opens its record: who proposed and signed, nothing to do (GV-112)', async () => {
+    const adam = await proposeFromSpend('Q4 payroll');
+    adam.wrapper.unmount();
+    const { expiresAt } = await devices[0].service.get({ walletId: devices[0].walletId, vaultId: room.id, proposalId: adam.proposalId });
+    // It expired, and 45 days later the worker let its working data go.
+    vi.setSystemTime((expiresAt as number) * 1000 + PROPOSAL_RETENTION_MS + 60_000);
+    networkStore.tip = { slot: TIP + 60 + 60 * 24 * 3600, time: 0, epoch: 1, epoch_slot: 0 } as never;
+    await devices[0].service.syncAll();
+    expect((await devices[0].service.list({ walletId: devices[0].walletId, vaultId: room.id })).proposals).toEqual([]);
+
+    const tab = await tabOf(0);
+    // Not under All: under Closed, with View as its only action.
+    expect(screen().find(`[data-test="proposal-row-${adam.proposalId}"]`).exists()).toBe(false);
+    await click('[data-test="proposals-filter-closed"]');
+    const row = screen().get(`[data-test="proposal-row-${adam.proposalId}"]`);
+    expect(row.get('[data-test="proposal-title"]').text()).toContain('Q4 payroll');
+    expect(row.get('[data-test="proposal-state"]').text()).toBe('gerovault.proposals.state.expired');
+    expect(row.find('[data-test="proposal-action-view"]').exists()).toBe(true);
+    expect(row.find('[data-test="proposal-action-rebuild"]').exists()).toBe(false);
+    tab.wrapper.unmount();
+
+    await proposalOf(0, adam.proposalId);
+    const record = screen().get('[data-test="proposal-record"]');
+    expect(record.get('[data-test="proposal-record-signers"]').text()).toContain('gerovault.proposals.record.signers');
+    expect(screen().get('[data-test="proposal-note"]').text()).toContain('Q4 payroll');
+    for (const action of ['proposal-sign', 'reject-proposal', 'cancel-proposal', 'revoke-proposal', 'rebuild-proposal', 'save-bundle', 'add-signatures']) {
+      expect(screen().find(`[data-test="${action}"]`).exists()).toBe(false);
+    }
+    expect(screen().find('[data-test="close-proposal"]').exists()).toBe(true);
   });
 
   it('says a proposal is not on this device', async () => {

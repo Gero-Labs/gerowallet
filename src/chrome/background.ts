@@ -1,4 +1,8 @@
-// Keep first: lands every locale before its reader (see backgroundLocales.ts).
+// Keep first: adds the push, onConnect and onMessage listeners before the bundle's first top-level
+// await, or the push, port or request that wakes the worker is lost (workerEventGate.ts;
+// scripts/worker-listener-guard.mjs).
+import { addWorkerConnectHandler, openWorkerGates } from './workerEventGate';
+// Then: lands every locale before its reader (see backgroundLocales.ts).
 import './backgroundLocales';
 // Next: wraps fetch before anything can call it (signed-response check).
 import '@/api/signedFetchInstall';
@@ -68,7 +72,7 @@ import {
   submitTx,
   urlScan,
 } from '@/chrome/serialization';
-import { Blockchain, coin_type, Paginate, purpose } from '@/models/types';
+import { Blockchain, coin_type, Paginate, purpose, WalletType } from '@/models/types';
 import { canReplaceWalletKey } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import { isOnRemovedNetwork } from '@/shared/utils/supportedWallet';
@@ -79,11 +83,13 @@ import { signInWithGoogle } from '@/chrome/auth';
 import { loadConfig, loadWallets } from '@/plugins/geroLoader';
 import i18n, { loadLanguage } from '@/plugins/i18n';
 import { installLocaleFor } from '@/chrome/installLocale';
+import { clearRetiredOwnershipPairing } from '@/chrome/ownershipUpgrade';
 import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
 import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport, vaultReminders } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
+import { createLedgerAttesterRegistry } from '@/services/vaultInvites/ledgerAttesters';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
@@ -127,10 +133,17 @@ import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/u
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+import { createOwnershipProofPort } from '@/chrome/ownershipProof';
+import { runOwnershipProof } from '@/chrome/ownershipRunner';
+import { isOwnershipEnabled, onOwnershipEnabledChange } from '@/chains/cardano/ownership/preference';
+import { decryptPrivateKey as decryptOwnershipRoot } from '@/shared/utils/crypto';
 import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
-import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
+import { keylessVaultStore } from '@/db/keylessVaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 // Static, deliberately. The background is bundled as ONE iife
 // (vite.config.background.mts: format 'iife', manualChunks undefined), so a
@@ -258,11 +271,6 @@ loadConfig().then(() => {
 // instead). Every chrome.sidePanel touch must be gated on this — an unguarded
 // call throws and, at top level, would kill the whole service worker.
 const sidePanelSupported = !!chrome.sidePanel;
-
-// Push notifications (handover B2/B3): service-worker listeners must be added in the
-// worker's first turn, synchronously, or a push wake never sees them. Feature-detected
-// inside (no-op where the worker has no push registration).
-installNotifyListeners();
 
 // Broadcast announcements: read the public feed once per worker start. Not awaited, and behind no
 // login: it is the same public feed for everyone, and only what verifies against the keys pinned
@@ -482,10 +490,10 @@ if (!isBeta) {
   });
 }
 
-// A fresh install starts in the browser's language when we speak it; updates
-// never touch an existing user's choice (see installLocale.ts). setLocale is the
-// selector's own path (memory, storage, gero-db).
+// Run lifecycle tasks in beta and release builds. Only a fresh install adopts
+// the browser language through the selector's normal storage path.
 chrome.runtime.onInstalled.addListener((details) => {
+  void clearRetiredOwnershipPairing(details.reason);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
@@ -600,9 +608,35 @@ function syncDappRequestBadge(): void {
 }
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
-chrome.runtime.onConnect.addListener((port) => { acceptMidnightProverPort(port); });
+addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
 
-chrome.runtime.onConnect.addListener((port) => {
+// Dedicated, one-shot dashboard channel. Never route a spending password or a
+// master key through a dApp handler, the generic message bus or the store.
+if (OWNERSHIP_ENABLED) addWorkerConnectHandler(createOwnershipProofPort({
+  own: ownExtension(),
+  booted,
+  store: walletStore,
+  current: () => walletManager.getWallet(),
+  wallets: async () => (await import('@/db/gero-db')).getAllWallets(),
+  enabled: isOwnershipEnabled,
+  watchEnabled: onOwnershipEnabledChange,
+  secondFactor: async (groupId, code, password) => {
+    const { getDb } = await import('@/db/wallet-db');
+    return verifySecondFactor((await getDb(groupId)).table('config'), code, password);
+  },
+  decryptRootKey: decryptOwnershipRoot,
+  prove: runOwnershipProof,
+}));
+
+// The vault pages that reach a Ledger wallet's device, for its vault key's attestations (GV-105,
+// services/vaultInvites/ledgerAttesters.ts). Our own extension pages only.
+const ledgerAttesters = createLedgerAttesterRegistry({
+  own: ownExtension,
+  random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+});
+addWorkerConnectHandler((port) => { ledgerAttesters.accept(port); });
+
+addWorkerConnectHandler((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative
   // key (see admitPanelPort), which never collides with a real chrome tab id.
   const tabId = admitPanelPort(port, ownExtension(), () => syntheticPortSeq--);
@@ -3109,6 +3143,28 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
 
+// GeroVault on a Ledger (GV-106): the vault owner's device signs only through these three steps, for
+// the one transaction the worker checked and allowed (ledgerSignFlow.ts). The generic Ledger signer
+// keeps refusing every vault key (vaultSignGuard.ts).
+const ledgerVaultAllowances = createLedgerVaultAllowances();
+const ledgerVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: ledgerVaultAllowances });
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await ledgerVaultSignDeps())));
+// GeroVault on a Keystone (GV-108): the same three steps, for a Keystone wallet only, with allowances
+// of their own. The generic Keystone signer keeps refusing every vault key (vaultSignGuard.ts).
+const keystoneVaultAllowances = createLedgerVaultAllowances();
+const keystoneVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: keystoneVaultAllowances, walletType: WalletType.Keystone });
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await keystoneVaultSignDeps())));
+// A Trezor signs through the same three steps (GV-107), under its own messages and allowances.
+const trezorVaultAllowances = createLedgerVaultAllowances();
+const trezorVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: trezorVaultAllowances, walletType: WalletType.Trezor });
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await trezorVaultSignDeps())));
+
 // GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
 // key's attestation, from the same key material as invitations. Never log request.data.
 app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRepKeyHandler(async () => {
@@ -3122,6 +3178,8 @@ app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRep
       decryptRootKey: decryptPrivateKey,
       // A wrong password counts toward the wallet's unlock back-off, and a wait refuses.
       throttle: (id, attempt, outcome) => withUnlockThrottle(id, attempt, outcome),
+      // A Ledger wallet's device signs through its page (GV-109).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     }),
     storeDRepKey: (walletId, vaultId, announcement) => vaultStore.update(walletId, vaultId, { drepKey: announcement }),
   };
@@ -3140,6 +3198,8 @@ const vaultInvites = createVaultInviteBackground({
       sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
       decryptRootKey: decryptPrivateKey,
       throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
+      // A Ledger wallet's vault key signs on the device, through the page that reaches it (GV-105).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     };
   },
   publishDevice: () => { void notifyReassert('settings'); },
@@ -3162,6 +3222,7 @@ const vaultProposals = createVaultProposalBackground({
     return (Object.values((await getAllWallets()) ?? {}) as { id?: unknown }[]).map(wallet => wallet.id).filter((id): id is number => typeof id === 'number');
   },
   vaults: vaultStore,
+  keylessVaults: keylessVaultStore,
   manifestVerified: async (walletId, vaultId) => (await vaultInvites()).fundingVerifiedFor({ walletId, vaultId }),
   signBundle: async (input) => signVaultBundleFlow(input, await vaultSignDeps()),
   log: (message) => debugLog('🔐', message),
@@ -3613,6 +3674,17 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
   try {
     const prefs = await announcementActions.setPrefs(request.data?.off);
     sendResponse(crossDeviceReply(request.id, { success: true, result: prefs }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+// The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
+app.addToOptions(MessageTypes.NOTIFY_INBOX_SETTLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    await notifyActions.inboxSettle();
+    sendResponse(crossDeviceReply(request.id, { success: true }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }
@@ -5316,7 +5388,10 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
         signatureHex: string;
         signingPublicKeyHex: string;
         addressFieldHex: string;
-      } = await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
+      } = request.data.rewardAddressHeader === true
+        // Only Gero's own proofs ask for it (History › Tax); a dApp's signData never does.
+        ? await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, { protocolMagic: network.networkParams.networkMagic })
+        : await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
 
       assertCip45SigningRequest(request.data);
       sendResponse({
@@ -9147,3 +9222,13 @@ chrome.action.onClicked.addListener(openUI);
 app.listen();
 // A badge left over from a previous service-worker life would point at nothing.
 syncDappRequestBadge();
+
+// Keep last. workerEventGate.ts holds what woke the worker until here:
+// - push events, until the notify handlers are installed. They reach the vault and
+//   announcement hooks bound above (vaultInviteHooks, vaultProposalHooks), so a push
+//   released earlier would get the default hooks and show only the generic line;
+// - ports, until every connect handler above (and storeMessagingBg's) is registered;
+// - requests (sendMessage), until app.listen() above and every handler it dispatches to.
+// All are released in this turn's last statements, so nothing above may await first.
+installNotifyListeners();
+openWorkerGates();

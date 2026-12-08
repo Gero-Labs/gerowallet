@@ -20,6 +20,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { ownershipBuildEnv } from './ownership-build.mjs';
 import { DERIVED, derivedEnv } from './derived-env.mjs';
 
 export const VARIABLES = [
@@ -32,6 +33,7 @@ export const VARIABLES = [
   'VITE_CASHBACK_IDENTIFIER',
   'VITE_IS_BETA',
   'VITE_CIP45_DEFAULT_ENABLED',
+  'VITE_OWNERSHIP_GUIDE_PUBLISHED',
 ];
 
 export const SECRETS = ['VITE_MOONPAY_API_KEY'];
@@ -44,9 +46,10 @@ export const REQUIRED = ['VITE_BACKEND_URL', 'VITE_SYNC_WS_URL'];
 
 /**
  * Pinned whatever the variables say. debugLog() output includes wallet records, unlock
- * responses and PRF metadata, so a release must never enable it.
+ * responses and PRF metadata, so a release must never enable it. Ownership
+ * availability is reviewed with the source and reproduced from the same commit.
  */
-export const PINNED = { VITE_DEBUG_STORES: 'false' };
+export const PINNED = { VITE_DEBUG_STORES: 'false', ...ownershipBuildEnv() };
 
 export function productionEnv(env) {
   const missing = REQUIRED.filter(name => !(env[name] ?? '').trim());
@@ -62,6 +65,9 @@ export function productionEnv(env) {
   return entries.map(([name, value]) => {
     const text = (value ?? '').replace(/[\r\n]+$/, '');
     if (/[\r\n]/.test(text)) throw new Error(`${name} holds a line break`);
+    // Require an explicit opt-in before linking to the public guide. Normalize
+    // before dotenv can strip quotes and whitespace from a mistyped variable.
+    if (name === 'VITE_OWNERSHIP_GUIDE_PUBLISHED') return name + '=' + (value === 'true');
     return `${name}=${text}`;
   }).join('\n') + '\n';
 }

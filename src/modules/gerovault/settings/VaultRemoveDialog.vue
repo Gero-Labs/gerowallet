@@ -70,6 +70,20 @@
         </ul>
       </div>
 
+      <!-- The vault's request records (GV-112): removed with it unless the owner keeps them on this device. -->
+      <v-checkbox
+        v-if="record.status === 'accepted'"
+        v-model="keepRecords"
+        density="compact"
+        hide-details="auto"
+        color="primary"
+        :disabled="removing"
+        :label="$t('gerovault.remove.keepRecords')"
+        :hint="$t('gerovault.remove.keepRecordsHint')"
+        persistent-hint
+        data-test="vault-remove-keep-records"
+      />
+
       <v-text-field
         v-if="holds"
         v-model="typed"
@@ -102,7 +116,7 @@
  * with funds, tokens or stake left (or any of them unknown) it warns, offers to move the funds out,
  * and asks for the vault's name typed. The worker does the rest (`proposalService.leave`): this
  * owner's open proposals cancelled for everyone, a tombstone that keeps the signing guard and the
- * key index, the room left.
+ * key index, the room left, and the vault's request records removed unless the owner keeps them.
  */
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -149,6 +163,7 @@ const client = useProposalClient();
 
 const facts = shallowRef<RemoveFacts>({ balance: UNKNOWN, stake: UNKNOWN, proposals: UNKNOWN });
 const typed = ref('');
+const keepRecords = ref(false);
 const removing = ref(false);
 const problem = ref<string | null>(null);
 
@@ -243,6 +258,7 @@ async function load(): Promise<void> {
 watch(() => props.isOpen, open => {
   if (!open) return;
   typed.value = '';
+  keepRecords.value = false;
   problem.value = null;
   void load();
 }, { immediate: true });
@@ -252,7 +268,7 @@ async function remove(): Promise<void> {
   removing.value = true;
   problem.value = null;
   try {
-    await client.leave(props.walletId, props.record.vaultId);
+    await client.leave(props.walletId, props.record.vaultId, props.record.status === 'accepted' && keepRecords.value);
     emit('removed');
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;

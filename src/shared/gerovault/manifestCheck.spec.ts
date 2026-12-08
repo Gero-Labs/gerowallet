@@ -43,6 +43,7 @@ import {
   testParticipants,
   vectorFixture,
 } from './__fixtures__/manifest';
+import { testRoom } from './proposals/__fixtures__/room';
 
 const T = VECTOR_REVISED_AT;
 
@@ -161,6 +162,22 @@ describe('checks before acknowledging a manifest', () => {
     expect(await check(base, { kind: 'viewer', device: await testDevice(8) })).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
   });
 
+  it('let a keyless device (GV-153) acknowledge only in the role it joined in, while it stands', async () => {
+    const keyless = (role: 'viewer' | 'proposer', device: { ed25519Pub: string; x25519Pub: string }) => ({ kind: 'keyless' as const, role, device });
+    expect(await check(base, keyless('viewer', await testDevice(9)))).toMatchObject({ ok: true, ownRole: 'viewer' });
+    // The viewer's device is not a proposer, and a device the manifest does not hold is nobody.
+    expect(await check(base, keyless('proposer', await testDevice(9)))).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
+    expect(await check(base, keyless('viewer', await testDevice(8)))).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
+    expect(await check(base, { kind: 'keyless', role: 'owner', device: await testDevice(9) } as never)).toEqual({ ok: false, code: 'INVALID_INPUT' });
+    // A proposer, admitted by both owner devices of a 2-of-2 room.
+    const room = await testRoom(2, 2, [], [{ n: 9 }]);
+    const proposer = { ed25519Pub: room.proposers[0].ed25519Pub, x25519Pub: room.proposers[0].binding.x25519Pub };
+    const ack = await check(room.manifest, keyless('proposer', proposer));
+    expect(ack).toMatchObject({ ok: true, ownRole: 'proposer' });
+    expect(ack.ok === true && 'ownCredential' in ack).toBe(false);
+    expect(await check(room.manifest, keyless('viewer', proposer))).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
+  });
+
   it('give one vault id whatever indexes the participants used, and carry none', async () => {
     const indexes = [21, 1, 3, 1];
     const mixed = await testParticipants(indexes);
@@ -224,6 +241,25 @@ describe('signatures', () => {
     const admitted = await signedBinding({ vaultId: id, role: 'viewer', device: 77, label: 'Accountant', admitter: 1 });
     const ok = normalizeManifest({ ...base, roles: { ...base.roles, viewers: [...base.roles.viewers, { devices: [admitted] }] } });
     expect(await check(ok, owner(0))).toMatchObject({ ok: true });
+  });
+
+  it('refuse a proposer whose admission signature does not verify, and accept one the owner threshold signed (GV-111)', async () => {
+    // The owners' bound devices, as test device numbers: the proposer is admitted by all of them.
+    const ownerDevices = new Set(base.roles.owners.flatMap(e => e.devices.map(d => d.deviceId)));
+    const admitters: number[] = [];
+    for (let n = 1; n <= 16; n++) if (ownerDevices.has(deviceIdOf((await testDevice(n)).ed25519Pub))) admitters.push(n);
+    const admitted = await signedBinding({ vaultId: id, role: 'proposer', device: 78, label: 'Bookkeeper', admitters });
+    const ok = normalizeManifest({ ...base, roles: { ...base.roles, proposers: [{ devices: [admitted] }] } });
+    expect(await check(ok, owner(0))).toMatchObject({ ok: true });
+    // One admission carries another owner device's signature: it names a device that did not sign.
+    const admissions = admitted.admissions ?? [];
+    const swapped = { ...admitted, admissions: admissions.map((a, i) => (i === 0 ? { ...a, signature: admissions[1].signature } : a)) };
+    const forged = normalizeManifest({ ...base, roles: { ...base.roles, proposers: [{ devices: [swapped] }] } });
+    expect(await check(forged, owner(0))).toEqual({ ok: false, code: 'ADMISSION_INVALID' });
+    // An admission made for this binding in another vault does not verify here.
+    const elsewhere = await signedBinding({ vaultId: 'ab'.repeat(32), role: 'proposer', device: 78, label: 'Bookkeeper', admitters });
+    const replayed = normalizeManifest({ ...base, roles: { ...base.roles, proposers: [{ devices: [{ ...admitted, admissions: elsewhere.admissions }] }] } });
+    expect(await check(replayed, owner(0))).toEqual({ ok: false, code: 'ADMISSION_INVALID' });
   });
 
   it('refuse an external entry whose import attestation does not verify', async () => {
@@ -462,6 +498,9 @@ describe('device removal on the acknowledging device', () => {
     // The viewer still checks its own binding, and learns its admission lapsed.
     expect(await check(removed, { kind: 'viewer', device: await testDevice(9) }, { accepted: [await historyOf([base])] }))
       .toMatchObject({ ok: true, ownRole: 'viewer', lapsedViewers: [viewer.deviceId] });
+    // As a keyless record's device it no longer stands, so it acknowledges nothing (GV-153).
+    expect(await check(removed, { kind: 'keyless', role: 'viewer', device: await testDevice(9) }, { accepted: [await historyOf([base])] }))
+      .toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
   });
 
   it('refuses a removal attested by anyone but the device\'s participant', async () => {
