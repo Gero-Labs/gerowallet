@@ -24,10 +24,21 @@
           </li>
         </ul>
         <p class="t-body-sm mb-2">{{ t('settings.ownership.intro.limit') }}</p>
-        <GButton compact tier="tertiary" class="proof-guide-open" @click="guide = true">
-          <v-icon start size="17" aria-hidden="true">mdi-book-open-page-variant-outline</v-icon>
-          {{ t('settings.ownership.guide.why') }}
-        </GButton>
+        <div class="proof-help">
+          <GButton compact tier="tertiary" class="proof-guide-open" @click="guide = true">
+            <v-icon start size="17" aria-hidden="true">mdi-book-open-page-variant-outline</v-icon>
+            {{ t('settings.ownership.guide.why') }}
+          </GButton>
+          <GButton compact tier="tertiary" class="proof-eli5-open" :aria-expanded="eli5 ? 'true' : 'false'" @click="eli5 = !eli5">
+            <v-icon start size="17" aria-hidden="true">mdi-human-child</v-icon>
+            {{ t('settings.ownership.eli5.open') }}
+          </GButton>
+        </div>
+        <!-- The same check as eight pictures, in a drawer beside the dialog so the
+             introduction never scrolls for it. It belongs to this first screen only. -->
+        <DialogDrawer :open="eli5" :label="t('settings.ownership.eli5.title')">
+          <OwnershipEli5 @close="eli5 = false" />
+        </DialogDrawer>
         <div class="proof-actions mt-5">
           <GButton tier="secondary" @click="close">{{ t('settings.ownership.intro.later') }}</GButton>
           <GButton tier="primary" class="proof-explore" @click="explore">
@@ -173,8 +184,10 @@ import { evaluateWalletPrf, type PrfWalletRef } from '@/shared/utils/passkeyPrf'
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import DialogDrawer from '@/shared/dialogs/DialogDrawer.vue';
 import OwnershipProofSetup from './OwnershipProofSetup.vue';
 import OwnershipGuide from './OwnershipGuide.vue';
+import OwnershipEli5 from './OwnershipEli5.vue';
 import { clearOwnershipAssets, hasOwnershipAssets, prepareOwnershipAssets } from '@/chains/cardano/ownership/prepare';
 
 const props = defineProps<{ walletId: number; secretsId: number; walletName: string; prf?: boolean }>();
@@ -182,6 +195,7 @@ const emit = defineEmits<{ close: []; verified: [] }>();
 const { t } = useTranslation();
 const intro = ref(true);
 const guide = ref(false);
+const eli5 = ref(false);
 const facts = [
   { key: 'local', icon: 'mdi-laptop' },
   { key: 'words', icon: 'mdi-shield-lock-outline' },
@@ -229,6 +243,7 @@ let prompt: AbortController | undefined;
 // This read controls only the prompt. The background verifies the current policy independently.
 async function explore(): Promise<void> {
   intro.value = false;
+  eli5.value = false;
   void inventory();
   try {
     const db = await getDb(props.secretsId);
@@ -453,6 +468,7 @@ async function prove(): Promise<void> {
 .proof-facts li { display: flex; gap: var(--g-s-3); align-items: center; }
 .proof-facts .v-icon { color: var(--g-accent); }
 .proof-intro h3, .proof-prepared h3 { font-weight: 600; }
+.proof-help { display: flex; flex-wrap: wrap; gap: var(--g-s-1) var(--g-s-3); }
 .proof-cache { display: flex; align-items: center; justify-content: space-between; gap: var(--g-s-2); flex-wrap: wrap; }
 .proof-cache p { margin: 0; }
 .proof-success, .proof-actions { display: flex; gap: var(--g-s-2); }
