@@ -2,7 +2,7 @@
 // state shows, the Create and Spend links, the locked UTxOs, the funding banner, the Details layer,
 // the tabs, and accepting a restored candidate.
 import { TIP_RECHECK_MS, TIP_SETTLE_MS } from './useVaultChain';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type RouteLocationNormalized } from 'vue-router';
@@ -212,7 +212,7 @@ describe('vault screen', () => {
     expect(value.findAll('b').map(b => b.text())).toEqual([f.address.slice(0, f.address.lastIndexOf('1') + 1), f.address.slice(-6)]);
   });
 
-  it('offers Deposit before and after everyone is verified, and it opens Send to the vault address', async () => {
+  it('offers Deposit before and after everyone is verified; it shows the address, and Send from this wallet opens Send to it', async () => {
     const dialogs = useQuickActionDialogs();
     dialogs.closeDialog();
     const record = withManifest(f.record, f.manifest);
@@ -222,13 +222,52 @@ describe('vault screen', () => {
     expect(unverified.wrapper.find('[data-test="vault-deposit"]').exists()).toBe(true);
     unverified.wrapper.unmount();
 
+    const before = walletStore.loggedWallet;
+    walletStore.loggedWallet = { id: 7, name: 'W', chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, accountIndex: 0 } as never;
+    onTestFinished(() => { walletStore.loggedWallet = before; });
     const { wrapper } = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: true });
     expect(wrapper.find('[data-test="vault-funding-blocked"]').exists()).toBe(false);
     await wrapper.get('[data-test="vault-deposit"]').trigger('click');
+    await flushPromises();
+    // Deposit (issue 1989): the vault's address and QR to pay in from anywhere; Send is not opened by itself.
+    expect(dialogs.state.activeDialog).not.toBe('SEND');
+    expect(document.body.querySelector('[data-test="vault-receive-intro"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-test="vault-address-qr-value"]')?.textContent).toContain(f.address);
+    const send = document.body.querySelector<HTMLElement>('[data-test="vault-receive-send"]');
+    expect(send).not.toBeNull();
+    send!.click();
+    await flushPromises();
     expect(dialogs.state.activeDialog).toBe('SEND');
     expect(dialogs.state.sendAddress).toBe(f.address);
+    expect(document.body.querySelector('[data-test="vault-receive-intro"]')).toBeNull();
     dialogs.closeDialog();
     expect(dialogs.state.sendAddress).toBeNull();
+  });
+
+  it('Deposit offers no Send from this wallet when the wallet has no ADA, or is a watch wallet', async () => {
+    const record = withManifest(f.record, f.manifest);
+    const before = { logged: walletStore.loggedWallet, account: walletStore.account };
+    try {
+      walletStore.loggedWallet = { id: 7, name: 'W', chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, accountIndex: 0 } as never;
+      walletStore.account = { controlled_amount: '0' } as never;
+      const empty = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: true });
+      await empty.wrapper.get('[data-test="vault-deposit"]').trigger('click');
+      await flushPromises();
+      expect(document.body.querySelector('[data-test="vault-address-qr-value"]')).not.toBeNull();
+      expect(document.body.querySelector('[data-test="vault-receive-send"]')).toBeNull();
+      empty.wrapper.unmount();
+
+      walletStore.account = { controlled_amount: '5000000' } as never;
+      walletStore.loggedWallet = { id: 7, name: 'W', chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Watch, accountIndex: 0 } as never;
+      const watch = await mountAt(`/vaults/${f.id}/proposals`, { store: memoryStore([record]), fundingVerified: true });
+      await watch.wrapper.get('[data-test="vault-deposit"]').trigger('click');
+      await flushPromises();
+      expect(document.body.querySelector('[data-test="vault-address-qr-value"]')).not.toBeNull();
+      expect(document.body.querySelector('[data-test="vault-receive-send"]')).toBeNull();
+    } finally {
+      walletStore.loggedWallet = before.logged;
+      walletStore.account = before.account;
+    }
   });
 
   it('reads the balance again a moment after a new block, without a loading flash', async () => {
