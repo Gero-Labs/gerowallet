@@ -25,11 +25,11 @@ building/signing; sync and orchestration live in `src/services/midnight-*.ts`.
 Canonical npm scope is `@midnightntwrk/*` (see ADR 0007 in midnightntwrk/midnight-wallet).
 Pinned versions live in `package.json` — don't trust docs' version tables, they drift.
 
-- Ledger 9 runs on `@midnightntwrk/ledger-v9` (exact pin) and wallet SDK 2.0.0,
+- Ledger 9 runs on `@midnightntwrk/ledger-v9` (exact pin) and wallet SDK 2.0.1,
   installed under the `midnight-v9-*` aliases so they sit beside the wallet SDK
   1.x packages the ledger 8 modules still import (`midnight-v9-dust-wallet` is
-  `wallet-sdk-dust-wallet` 5.0.0, `-shielded` and `-unshielded-wallet` 4.0.0,
-  `-address-format` 4.0.0, `-abstractions` 3.0.0, all exact).
+  `wallet-sdk-dust-wallet` 5.1.0, `-shielded` and `-unshielded-wallet` 4.0.1,
+  `-address-format` 4.0.1, `-abstractions` 3.0.0, all exact).
 - In SDK 2 each wallet package has two variants: `…/v1` runs ledger 8
   (`@midnightntwrk/ledger-v8`) and `…/v2` runs ledger 9. Ledger 9 modules import
   `…/v2` only. `tsconfig.json` maps each `/v2` subpath, because the repository's
@@ -250,12 +250,14 @@ addition: the browser route below.
   ZKIR generations are handled (`midnightZkirVersion.ts`: v2 and v3 IR, zkir-v3
   for compactc 0.37 output). The DApp's preimage never leaves the browser; a
   failure is described to the DApp by `describeDappProvingFailure`.
-- **Local proof server**: `midnightntwrk/proof-server:9.0.0` for ledger 9 on
+- **Local proof server**: `midnightntwrk/proof-server:9.0.2` for ledger 9 on
   `127.0.0.1:6301`, the ledger 8 server (8.1.0) on 6300. Ledger 9 keeps 6301
   on every network so a ledger 8 server still running on 6300 never gets
   ledger 9 jobs; the default URL follows the chain's ledger
-  (`defaultLocalProofServerUrl`). Cross-device proving serves the ledger 9
-  server and advertises `9.0.0`.
+  (`defaultLocalProofServerUrl`). The version check accepts any 9.0.x; 9.0.2 is
+  suggested because 9.0.0 and 9.0.1 crash on some circuits. Cross-device
+  proving serves the ledger 9 server and advertises `9.0.0` whatever the
+  release (`midnightProverWireTag`): paired phones pin that exact value.
 - A proven transaction goes to `/tx/submit-proven`, which carries no witness.
   `/tx/submit` (Gero Cloud proves) is left for an unsealed transaction a dapp
   submits itself.

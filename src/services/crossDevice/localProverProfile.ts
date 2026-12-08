@@ -1,4 +1,4 @@
-import { midnightProofServerTagForLedger } from '@/chains/midnight/midnightConfig';
+import { midnightProverWireTag } from '@/chains/midnight/midnightConfig';
 import type { UnprovenTransaction as Ledger8UnprovenTransaction } from '@midnight-ntwrk/ledger-v8';
 import type { UnprovenTransaction as Ledger9UnprovenTransaction } from '@midnightntwrk/ledger-v9';
 
@@ -15,9 +15,12 @@ export function localProverProfile(value: unknown): LocalProverProfile {
   return value === 'ledger9' || value === 'stagenet' ? 'ledger9' : 'legacy';
 }
 
-/** One explicitly configured server; Cardano pairing does not choose its ledger. */
+/**
+ * One explicitly configured server; Cardano pairing does not choose its ledger.
+ * The wire value, not the suggested docker release (see `midnightProverWireTag`).
+ */
 export function localProverTag(profile: LocalProverProfile): string {
-  return midnightProofServerTagForLedger(profile === 'ledger9' ? 9 : 8);
+  return midnightProverWireTag(profile === 'ledger9' ? 9 : 8);
 }
 
 /**
