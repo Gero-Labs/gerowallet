@@ -231,7 +231,8 @@ describe('vault screen', () => {
     await flushPromises();
     // Deposit (issue 1989): the vault's address and QR to pay in from anywhere; Send is not opened by itself.
     expect(dialogs.state.activeDialog).not.toBe('SEND');
-    expect(document.body.querySelector('[data-test="vault-receive-intro"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-test="vault-address-qr-dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('gerovault.deposit.intro');
     expect(document.body.querySelector('[data-test="vault-address-qr-value"]')?.textContent).toContain(f.address);
     const send = document.body.querySelector<HTMLElement>('[data-test="vault-receive-send"]');
     expect(send).not.toBeNull();
@@ -239,7 +240,7 @@ describe('vault screen', () => {
     await flushPromises();
     expect(dialogs.state.activeDialog).toBe('SEND');
     expect(dialogs.state.sendAddress).toBe(f.address);
-    expect(document.body.querySelector('[data-test="vault-receive-intro"]')).toBeNull();
+    expect(document.body.querySelector('[data-test="vault-address-qr-dialog"]')).toBeNull();
     dialogs.closeDialog();
     expect(dialogs.state.sendAddress).toBeNull();
   });
