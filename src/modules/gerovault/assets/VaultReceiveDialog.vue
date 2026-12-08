@@ -1,8 +1,9 @@
 <template>
   <!-- Receive into the vault (GV-98): the address and its QR, what the address takes, and what arrived
        lately. Mounted only while open, as the vault's other dialogs are. -->
-  <BaseDialog :is-open="isOpen" size="sm" :min-height="0" :title="$t('gerovault.receive.title')" @close="$emit('close')">
+  <BaseDialog :is-open="isOpen" size="sm" :min-height="0" :title="title ?? $t('gerovault.receive.title')" @close="$emit('close')">
     <div class="vault-receive" data-test="vault-address-qr-dialog">
+      <p v-if="intro" class="t-body vault-receive__intro" data-test="vault-receive-intro">{{ intro }}</p>
       <VaultQr :value="address" :label="$t('gerovault.detail.address.qrLabel')" />
       <ChunkedValue :value="address" bech32 copy :copy-label="$t('gerovault.detail.address.copy')" testid="vault-address-qr-value" />
 
@@ -33,6 +34,10 @@
         <p class="t-caption vault-receive__muted">{{ $t('gerovault.receive.counts') }}</p>
       </section>
 
+      <!-- Deposit: paying from the open wallet is one way among others, so it comes second. -->
+      <GButton v-if="sendFromWallet" tier="secondary" data-test="vault-receive-send" @click="$emit('send')">
+        <v-icon size="small" start aria-hidden="true">mdi-send-outline</v-icon>{{ $t('gerovault.deposit.sendFromWallet') }}
+      </GButton>
       <GButton tier="primary" data-test="vault-address-qr-done" @click="$emit('close')">{{ $t('common.done') }}</GButton>
     </div>
   </BaseDialog>
@@ -59,8 +64,14 @@ withDefaults(defineProps<{
   arrivals?: readonly Arrival[];
   /** How many owners must sign to spend, said beside what the address takes. */
   threshold?: { threshold: number; owners: number };
-}>(), { arrivals: () => [], threshold: undefined });
-defineEmits<{ (e: 'close'): void }>();
+  /** The dialog's title; Receive's when not given. */
+  title?: string;
+  /** A line above the QR (Deposit: where funds can come from). */
+  intro?: string;
+  /** Offer "Send from this wallet", which emits `send` (Deposit, when the open wallet can pay). */
+  sendFromWallet?: boolean;
+}>(), { arrivals: () => [], threshold: undefined, title: undefined, intro: undefined, sendFromWallet: false });
+defineEmits<{ (e: 'close'): void; (e: 'send'): void }>();
 
 const { t } = useTranslation();
 const arrivalsId = useId();
@@ -86,7 +97,8 @@ const statusTone = (arrival: Arrival) => (arrival.status.key === 'counting' || a
 
 <style scoped>
 .vault-receive { display: flex; flex-direction: column; gap: var(--g-s-4); align-items: stretch; }
-.vault-receive > :first-child { align-self: center; }
+.vault-receive > .vault-qr { align-self: center; }
+.vault-receive__intro { margin: 0; color: var(--g-text-2); }
 .vault-receive__limit :deep(.glass-panel) { padding: var(--g-s-3) var(--g-s-4); }
 .vault-receive__takes { display: flex; flex-direction: column; gap: var(--g-s-2); padding: var(--g-s-3) var(--g-s-4); }
 .vault-receive__chips { display: flex; flex-wrap: wrap; gap: var(--g-s-2); }
