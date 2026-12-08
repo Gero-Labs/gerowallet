@@ -209,7 +209,11 @@
         </v-tab>
       </v-tabs>
 
-      <router-view />
+      <!-- At least one screen tall, so a short tab never makes the page shorter than where it is
+           scrolled: the browser would pull the page up for a frame on every switch. -->
+      <div class="gerovault-vault__tab-area">
+        <router-view />
+      </div>
     </template>
 
     <VaultLookDialog
@@ -620,6 +624,12 @@ async function accept(): Promise<void> {
 }
 .gerovault-vault__drill-actions {
   margin-top: var(--g-s-2);
+}
+.gerovault-vault__tab-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-4);
+  min-height: 100vh;
 }
 .gerovault-vault__summary {
   display: grid;
