@@ -10,6 +10,16 @@ import { OWNERSHIP_GUARD_SHA256 } from './ownership-build.mjs';
 // GO-LICENSE is golang/go@go1.26.5/LICENSE for the bundled wasm_exec.js and Go runtime.
 const RELEASE = 'd489bb56442dadeef50ab8dabd491eb7c6bd2c43a64c120dd77ad9449cfdf376';
 
+// The Chrome Web Store fails a package that holds a second file named manifest.json, wherever it
+// is ("More than one manifest found in package": Gero 2.8.2 was refused for this one). The pin
+// above is over upstream's names; only the packaged names differ, and the signature moves with
+// its file. The wallet reads the pair as KEY_MANIFEST (runtimeIntegrity.ts) and guard.js allows
+// both names. The signature is over the file's bytes, not its name.
+export const PACKAGED_AS = {
+  'assets/manifest.json': 'assets/key-manifest.json',
+  'assets/manifest.sig': 'assets/key-manifest.sig',
+};
+
 export function ownershipAssets(root) {
   let enabled = false;
   return {
@@ -31,7 +41,7 @@ export function ownershipAssets(root) {
       for (const path of files) {
         const source = readFileSync(join(dir, path));
         hash.update(path + ' ' + createHash('sha256').update(source).digest('hex') + '\n');
-        this.emitFile({ type: 'asset', fileName: 'ownership/' + path, source });
+        this.emitFile({ type: 'asset', fileName: 'ownership/' + (PACKAGED_AS[path] ?? path), source });
       }
       if (hash.digest('hex') !== RELEASE) this.error('Unexpected ownership proof runtime or public parameters.');
       // Keep GeroWallet's credits separate from Midgard Labs' pinned release and original NOTICE.

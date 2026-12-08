@@ -30,6 +30,9 @@ it('replaces stale GPU assets with the exact CPU package and rejects a modified 
     });
     generate();
     expect(emitted.sort()).toEqual(browserFiles.map(name => 'ownership/' + name).sort());
+    // The store fails a package with a second manifest.json: upstream's is packaged under another name.
+    expect(emitted.filter(name => name.split('/').at(-1) === 'manifest.json')).toEqual([]);
+    expect(emitted).toContain('ownership/assets/key-manifest.json');
     for (const name of retiredGpuFiles) expect(existsSync(join(outDir, 'ownership', name))).toBe(false);
     writeFileSync(join(root, local, 'guard.js'), 'self.onmessage = () => {};');
     expect(generate).toThrow('Unexpected ownership CPU worker guard');
