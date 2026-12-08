@@ -161,6 +161,12 @@ export async function proveOwnership(input: OwnershipProofInput): Promise<Owners
     await checkRuntime(controller.signal);
     clearTimeout(deadline);
     if (controller.signal.aborted) throw new Error();
+    // One retry, broad on purpose. The guard reports every worker failure as the same bare
+    // error, so a fault in the worker pool cannot be told from any other. Whatever fails while
+    // the pool is in use (init with the pool requested, or prove on shared memory) is tried
+    // once more in a fresh worker on a single thread: the pool is the only difference between
+    // the two attempts. A timeout or a cancel is final, a failed preflight or an invalid result
+    // never retries, and the second attempt has no retry of its own.
     for (let attempt = 0; ; attempt++) {
       worker = new Worker(runtime('guard.js'));
       const config = configuration();

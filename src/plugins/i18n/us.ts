@@ -7447,6 +7447,7 @@ export default {
   // Bitcoin dashboard
   'bitcoin.walletBalance': 'Bitcoin Wallet',
   'bitcoin.unconfirmed': 'unconfirmed',
+  'bitcoin.historyIncomplete': 'Older transactions are not listed here. Your balance includes them.',
   'bitcoin.addressCopied': 'Address copied!',
   'bitcoin.priceHistory': 'BTC / USD',
   'bitcoin.twentyFourHourChange': '24h change',
