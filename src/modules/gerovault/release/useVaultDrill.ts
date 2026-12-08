@@ -1,14 +1,16 @@
 /**
- * The first-spend drill (`firstSpendDrill.ts`, GV-21) of the vault on screen: read from its own
+ * The recommended first test (`firstSpendDrill.ts`, GV-21) of the vault on screen: read from its own
  * history through the page's chain reader while deposits are open, and again whenever the newest
- * transaction of that history changes (the drill spend confirming ends it).
+ * transaction of that history changes (the test spend confirming ends it).
  *
- * `inDrill` is true until the drill is known to be over: while it is read, when it cannot be read,
- * and while it is in force. Receive and the address stay hidden until then, never shown for a moment.
+ * `suggestTest` is true only while the vault is known not to have spent yet, the wallet is one of its
+ * owners and the owner has not skipped the suggestion on this device. It is a suggestion only:
+ * nothing is limited or hidden while it shows.
  */
 import { computed, getCurrentScope, onScopeDispose, shallowRef, watch, type Ref } from 'vue';
 import type { VaultChainReader, VaultHistoryEntry, VaultRecord } from '@/modules/gerovault/contracts';
-import { isOwnerWallet, recordDrillState, type DrillState } from './firstSpendDrill';
+import { recordDrillState, type DrillState } from './firstSpendDrill';
+import { firstTestSkipped, skipFirstTest } from './firstTestMemory';
 
 export function useVaultDrill(
   record: Ref<VaultRecord | undefined>,
@@ -48,9 +50,21 @@ export function useVaultDrill(
   );
   if (getCurrentScope()) onScopeDispose(() => { generation++; });
 
-  const inDrill = computed(() => active.value && state.value?.kind !== 'done');
-  /** Whether this wallet may make the drill deposit: an owner's own wallet only. */
-  const mayDeposit = computed(() => !inDrill.value || (!!record.value && isOwnerWallet(record.value)));
+  /** Bumped when the owner skips the suggestion, so it hides at once. */
+  const skips = shallowRef(0);
+  const isOwner = computed(() => (record.value?.participants ?? []).some(p => p.self && p.role === 'owner'));
+  const suggestTest = computed(() => {
+    void skips.value;
+    const vaultId = record.value?.vaultId;
+    return active.value && isOwner.value && state.value?.kind === 'in_force' && !!vaultId && !firstTestSkipped(vaultId);
+  });
+  /** The owner chose not to make the test on this device: the suggestion stays hidden here. */
+  function skipTest(): void {
+    const vaultId = record.value?.vaultId;
+    if (!vaultId) return;
+    skipFirstTest(vaultId);
+    skips.value++;
+  }
 
-  return { state, inDrill, mayDeposit };
+  return { state, suggestTest, skipTest };
 }

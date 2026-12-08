@@ -127,7 +127,7 @@ describe('the vault Staking tab', () => {
     const { wrapper } = await mountPanel({ active: true, pool_id: POOL, drep_id: null, withdrawable_amount: '4200000' });
     expect(wrapper.get('[data-test="vault-staking-withdraw"]').attributes('disabled')).toBeDefined();
     expect(wrapper.get('[data-test="vault-staking-stop"]').attributes('disabled')).toBeDefined();
-    expect(wrapper.get('[data-test="vault-staking-block"]').text()).toBe('Withdrawing and stopping wait for a vote delegate.');
+    expect(wrapper.get('[data-test="vault-staking-block"]').text()).toBe('Set a vote delegate first. Until then, the vault can\'t withdraw rewards or stop staking.');
     expect(wrapper.get('[data-test="vault-staking-vote"]').text()).toContain('gerovault.staking.voteMissing');
   });
 
