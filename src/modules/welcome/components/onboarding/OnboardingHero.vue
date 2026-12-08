@@ -98,8 +98,10 @@ defineEmits<{ (e: 'get-started'): void }>();
   gap: clamp(var(--g-s-1), 1vh, var(--g-s-2));
 }
 
+/* Grows faster than the other height-driven sizes: full size from ~860px tall,
+   down to 56px at ~560px, so short windows still fit without a scrollbar. */
 .onb-hero__logo {
-  width: clamp(56px, 9vh, 96px);
+  width: clamp(56px, calc(28vh - 100px), 140px);
   height: auto;
   margin-bottom: var(--g-s-1);
 }
