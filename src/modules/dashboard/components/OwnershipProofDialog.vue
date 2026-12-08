@@ -6,6 +6,7 @@
     :subtitle="walletName"
     :min-height="0"
     height="min(960px, calc(100dvh - 48px))"
+    drawer-size="lg"
     icon="mdi-shield-key-outline"
     @close="close"
   >
@@ -36,7 +37,7 @@
         </div>
         <!-- The same check as eight pictures, in a drawer beside the dialog so the
              introduction never scrolls for it. It belongs to this first screen only. -->
-        <DialogDrawer :open="eli5" :label="t('settings.ownership.eli5.title')">
+        <DialogDrawer :open="eli5" fill :label="t('settings.ownership.eli5.title')">
           <OwnershipEli5 @close="eli5 = false" />
         </DialogDrawer>
         <div class="proof-actions mt-5">

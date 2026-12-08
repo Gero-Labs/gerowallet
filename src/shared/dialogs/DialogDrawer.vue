@@ -4,7 +4,7 @@
        top once, so it is seen without anything looping. Otherwise it opens in place. -->
   <Teleport :to="host?.el.value ?? 'body'" :disabled="!beside">
     <Transition :name="beside ? 'dialog-drawer-side' : 'dialog-drawer-inline'" appear>
-      <aside v-if="open" class="dialog-drawer" :class="{ 'dialog-drawer--side': beside }" :aria-label="label">
+      <aside v-if="open" class="dialog-drawer" :class="{ 'dialog-drawer--side': beside, 'dialog-drawer--fill': beside && fill }" :aria-label="label">
         <span v-if="beside" class="dialog-drawer__accent" aria-hidden="true"></span>
         <slot></slot>
       </aside>
@@ -20,6 +20,9 @@ const props = defineProps<{
   open: boolean;
   /** The drawer's accessible name. */
   label?: string;
+  /** Beside the dialog, be as tall as the dialog instead of as tall as the content. The
+   *  content decides what the room is for: give its root `flex: 1 1 auto` to take it. */
+  fill?: boolean;
 }>();
 
 const host = inject(DIALOG_DRAWER_HOST, null);
@@ -38,7 +41,8 @@ onBeforeUnmount(() => host?.setOpen(id, false));
   text-align: left;
 }
 
-/* Beside the dialog: a sheet of its own, as tall as it needs up to the dialog's height. */
+/* Beside the dialog: a sheet of its own, as tall as it needs up to the dialog's height,
+   or exactly the dialog's height when it is asked to fill. */
 .dialog-drawer--side {
   @include g-glass-overlay();
   position: relative;
@@ -47,6 +51,10 @@ onBeforeUnmount(() => host?.setOpen(id, false));
   padding: var(--g-s-5) var(--g-s-4) var(--g-s-4);
   border-radius: var(--g-r-sheet);
   pointer-events: auto;
+}
+
+.dialog-drawer--fill {
+  flex: 1 1 auto;
 }
 
 /* The header hairline, in the accent gradient: drawn left to right once as the drawer lands. */
