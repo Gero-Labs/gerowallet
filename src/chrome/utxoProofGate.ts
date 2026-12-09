@@ -117,15 +117,16 @@ export class UtxoProofGate {
   }
 
   /**
-   * Try to prove `pending`. Resolves true when at least one output was newly proven. One proof
-   * round runs at a time; a call while one runs waits for it and then proves what is still open.
+   * Try to prove `pending`, from `sources` (default: every source the gate was given). Resolves
+   * true when at least one output was newly proven. One proof round runs at a time; a call while
+   * one runs waits for it and then proves what is still open.
    */
-  async prove(pending: readonly Cardano.Utxo[]): Promise<boolean> {
+  async prove(pending: readonly Cardano.Utxo[], sources?: TxCborSource[]): Promise<boolean> {
     while (this.inFlight) await this.inFlight.catch(() => false);
     const open = pending.filter((utxo) =>
       this.proven.get(outputRef(utxo[0])) !== outputDigest(utxo[1]) && !this.isContradicted(utxo));
     if (open.length === 0) return false;
-    const run = this.proveOpen(open);
+    const run = this.proveOpen(open, sources ?? this.deps.sources());
     this.inFlight = run;
     try {
       return await run;
@@ -134,11 +135,11 @@ export class UtxoProofGate {
     }
   }
 
-  private async proveOpen(open: readonly Cardano.Utxo[]): Promise<boolean> {
+  private async proveOpen(open: readonly Cardano.Utxo[], sources: TxCborSource[]): Promise<boolean> {
     await this.ready();
     let result;
     try {
-      result = await proveOutputs(open.map((utxo) => outputRef(utxo[0])), this.deps.sources());
+      result = await proveOutputs(open.map((utxo) => outputRef(utxo[0])), sources);
     } catch (e) {
       debugLog('UTxO proofs: a proof round failed', e);
       return false;
