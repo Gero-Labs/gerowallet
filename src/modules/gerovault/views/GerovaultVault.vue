@@ -12,7 +12,7 @@
       </div>
       <div class="gerovault-vault__actions" data-test="vault-header-actions">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
-        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open. -->
+        <!-- Deposit: the vault's address and QR, to pay in from anywhere; the open wallet's Send is one option in it. -->
         <GButton
           v-if="canDeposit && !closedOut"
           tier="secondary"
@@ -209,9 +209,28 @@
         </v-tab>
       </v-tabs>
 
-      <router-view />
+      <!-- At least one screen tall, so a short tab never makes the page shorter than where it is
+           scrolled: the browser would pull the page up for a frame on every switch. -->
+      <div class="gerovault-vault__tab-area">
+        <router-view />
+      </div>
     </template>
 
+    <!-- Deposit (issue 1989): mounted only while open, as the vault's other dialogs are. -->
+    <VaultReceiveDialog
+      v-if="depositOpen && record && facts"
+      :is-open="depositOpen"
+      :address="facts.addresses.base"
+      :title="depositTitle"
+      :intro="$t('gerovault.deposit.intro')"
+      :send-from-wallet="walletCanPay"
+      @send="depositFromWallet()"
+      @close="depositOpen = false"
+    >
+      <template v-if="capMeter" #limit>
+        <VaultCapMeter :network="capMeter.network" :lovelace="capMeter.lovelace" :assets="capMeter.assets" />
+      </template>
+    </VaultReceiveDialog>
     <VaultLookDialog
       v-if="lookOpen && record && walletId !== undefined"
       :is-open="lookOpen"
@@ -276,6 +295,8 @@ import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
 import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
+import VaultReceiveDialog from '@/modules/gerovault/assets/VaultReceiveDialog.vue';
+import { WalletType } from '@/models/types';
 import { useVaultDrill } from '@/modules/gerovault/release/useVaultDrill';
 import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from '@/modules/gerovault/detail/contextKeys';
 import { nativeChainFacts } from '@/modules/gerovault/recovery/chainFacts';
@@ -373,8 +394,30 @@ watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async 
 const injectedDrill = inject(GEROVAULT_DRILL_INPUTS, null);
 const drill = useVaultDrill(record, chain.reader, chain.history, computed(() => canDeposit.value && !closedOut.value), injectedDrill ? r => injectedDrill.state(r) : undefined);
 const { openSendDialog } = useQuickActionDialogs();
+/** Deposit (issue 1989): where to pay in from, any wallet or exchange, with the open wallet's Send as one option. */
+const depositOpen = ref(false);
 function deposit(): void {
+  if (canDeposit.value && facts.value) depositOpen.value = true;
+}
+const depositTitle = computed(() => t('gerovault.deposit.title', { name: record.value?.name ? displayLabel(record.value.name) : t('gerovault.vault.title') }));
+/**
+ * Whether Deposit offers "Send from this wallet": never for a watch wallet, which cannot sign, nor for
+ * one whose spendable ADA is known to be zero. An account not read yet still offers it.
+ */
+const walletCanPay = computed(() => {
+  const logged = walletStore.loggedWallet as { type?: unknown } | null | undefined;
+  if (!logged || logged.type === WalletType.Watch) return false;
+  const amount = walletStore.account?.controlled_amount;
+  if (amount === undefined || amount === null) return true;
+  try {
+    return BigInt(amount) > 0n;
+  } catch {
+    return true;
+  }
+});
+function depositFromWallet(): void {
   const address = facts.value?.addresses.base;
+  depositOpen.value = false;
   if (canDeposit.value && address) openSendDialog(address);
 }
 
@@ -620,6 +663,12 @@ async function accept(): Promise<void> {
 }
 .gerovault-vault__drill-actions {
   margin-top: var(--g-s-2);
+}
+.gerovault-vault__tab-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-4);
+  min-height: 100vh;
 }
 .gerovault-vault__summary {
   display: grid;
