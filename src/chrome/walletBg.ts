@@ -595,10 +595,16 @@ export class WalletBg {
   private reportedSpendable: Cardano.Utxo[] = [];
   private proofAttempt = 0;
   private proofTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The unconfirmed outputs the backoff is counting for (openProofKey). */
+  /**
+   * The unconfirmed outputs the backoff is counting for (openProofKey). Not reset on logout or a
+   * switch: another wallet has another key, and a re-login of this one finds no timer and no
+   * round running, so it proves at once.
+   */
   private lastOpenProofKey = '';
   /** Proof rounds started and not yet settled. */
   private proofRounds = 0;
+  /** Number of the latest round started; only that round schedules the retry. */
+  private proofRoundSeq = 0;
 
   /** The reported outputs still waiting for a proof that could still come, as one key. */
   private openProofKey(): string {
@@ -668,11 +674,14 @@ export class WalletBg {
     const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
     if (open.length === 0) return;
     this.proofRounds++;
+    const round = ++this.proofRoundSeq;
     void gate.prove(open).then(async (added) => {
       if (!this.servesLoggedWallet()) return;
       if (added) await this.publishSpendable();
+      // An older round that settles after a newer one started leaves the retry to that one,
+      // so the backoff takes one step per scheduled retry.
+      if (round !== this.proofRoundSeq) return;
       const still = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
-      // Overlapping rounds (a push with new outputs during one) keep a single retry.
       if (this.proofTimer) clearTimeout(this.proofTimer);
       this.proofTimer = null;
       if (still.length === 0) return;
