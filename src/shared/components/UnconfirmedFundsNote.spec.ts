@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils';
 import UnconfirmedFundsNote from './UnconfirmedFundsNote.vue';
 import { walletStore } from '@/stores/walletStore';
 
-const t = (key: string, params?: Record<string, unknown>) => `${key}|${params?.amount ?? ''}`;
+const t = (key: string, params?: Record<string, unknown>) => `${key}|${params?.['amount'] ?? ''}`;
 const render = () => mount(UnconfirmedFundsNote, {
   global: { mocks: { $t: t }, stubs: { 'v-icon': true } },
 });
