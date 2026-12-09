@@ -1057,6 +1057,15 @@ export class WalletBg {
   }
 
   /**
+   * The script hashes of the allowlisted dApp staking contracts on this network
+   * (dappStakingDeployments.ts, validated in networks.ts). Empty where none is configured,
+   * which leaves the partition and `subscriptionCredentials()` as they were.
+   */
+  dappStakingScriptHashes(): Set<string> {
+    return new Set(networks.resolveDappStakingDeployments(this.chain, this.network).map((d) => d.scriptHash));
+  }
+
+  /**
    * How `transaction` touches the Gero market: an output at a deployed listing script, or an input
    * that is one of this wallet's own listings (marketGuard.ts). Non-empty means the transaction
    * must not be witnessed unless its exact id holds an allowance (a market prepare handler
@@ -1902,6 +1911,8 @@ export class WalletBg {
     // so a payment-key allowlist can never return the user's own listings. With it configured,
     // the server resolves by stake address and classifyUtxoAddress filters client-side.
     if (this.listedScriptHashes().size > 0) return [];
+    // Same for an allowlisted dApp staking contract: a script hash is never a payment key hash.
+    if (this.dappStakingScriptHashes().size > 0) return [];
     return this.derivePaymentCredentials();
   }
 

@@ -220,6 +220,19 @@ describe('listedScriptHashes and the subscription', () => {
     expect(bootWallet(makeWallet()).subscriptionCredentials()).toEqual([]);
   });
 
+  it('sends no credentials when only a dApp staking contract is configured', () => {
+    vi.spyOn(networks, 'resolveProgrammableLogicBaseScriptHashes').mockReturnValue([]);
+    vi.spyOn(networks, 'resolveNftMarketDeployments').mockReturnValue([]);
+    vi.spyOn(networks, 'resolveDappStakingDeployments').mockReturnValue([
+      { id: 'x', dappName: 'X', scriptHash: 'aa'.repeat(28), stakedUnits: ['bb'.repeat(28)], proofPolicy: 'cc'.repeat(28),
+        evidence: { stakingTx: '1'.repeat(64), source: 'test', reviewedAt: '2026-12-09' } },
+    ]);
+    const bg = bootWallet(makeWallet());
+
+    expect(bg.dappStakingScriptHashes()).toEqual(new Set(['aa'.repeat(28)]));
+    expect(bg.subscriptionCredentials()).toEqual([]);
+  });
+
   it('keeps the payment-credential allowlist where neither is configured', () => {
     vi.spyOn(networks, 'resolveProgrammableLogicBaseScriptHashes').mockReturnValue([]);
     vi.spyOn(networks, 'resolveNftMarketDeployments').mockReturnValue([]);
