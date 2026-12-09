@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 export const browserFiles = [
   'guard.js', 'prover-worker.js', 'wasm_exec.js', 'msm-worker.js', 'msmworker.wasm', 'proof-destination.wasm', 'runtime-manifest.json',
 ].map(name => 'runtime/' + name).concat([
-  'manifest.json', 'manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
+  'key-manifest.json', 'key-manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
   'manifest-public-key.hex', 'chunk-manifest-public-key.hex',
   'reclaim-deployment.json', 'ownership.pk.idx.json', 'ownership.vk',
 ].map(name => 'assets/' + name), ['LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt']);

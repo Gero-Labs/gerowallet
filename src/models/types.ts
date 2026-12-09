@@ -88,6 +88,13 @@ export interface Wallet {
    * one last paired reported. Non-indexed: no schema bump.
    */
   firmwareVersion?: string;
+  /**
+   * Trezor Cardano wallets: Connect's derivation type the wallet was paired with
+   * (LEDGER 0, ICARUS 1, ICARUS_TREZOR 2), named on every Cardano call to the device.
+   * Absent on a wallet paired before it was stored (issue 1495), which was paired with
+   * ICARUS_TREZOR: read it only through trezorDerivationOf(). Non-indexed: no schema bump.
+   */
+  trezorDerivationType?: number;
   userId?: string; // Google `sub` for Google/MPC wallets (NOT email)
   mpcDeviceShare?: string; // AES-encrypted encoded device share (non-indexed)
   mpcDeviceShareNext?: string; // Staged next device share during crash-safe re-split (non-indexed)

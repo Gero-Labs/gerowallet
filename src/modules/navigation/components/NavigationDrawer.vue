@@ -441,16 +441,18 @@ const items = computed((): NavigationItemUnion[] => {
     // Midnight and Solana histories live in their own stores (walletStore.transactions is Cardano/Bitcoin).
     { title: t('navigation.transactions'), icon: 'mdi-swap-horizontal', link: '/transactions', enabled: networks.resolveTransactionHistorySupport(loggedWallet.value?.chain, loggedWallet.value?.network) && historyCount.value > 0, notificationDot: hasNewFeaturesInPath(['transactions']) },
     // Midnight P2P swap: a Midnight wallet on a swap network only (midnightSwapConfig.ts), as the route guard.
-    { title: t('midnight.swap.title'), icon: 'mdi-swap-horizontal', link: '/midnight-swap', enabled: isMidnight.value && isMidnightSwapNetwork(loggedWallet.value?.network), new: true },
+    { title: t('midnight.swap.title'), icon: 'mdi-swap-horizontal', link: '/midnight-swap', enabled: isMidnight.value && isMidnightSwapNetwork(loggedWallet.value?.network) },
     { title: t('navigation.midnightProofServer'), icon: 'mdi-server-security', link: '/proof-server', enabled: isMidnight.value },
     { title: t('navigation.staking'), icon: assts.coinsStacked, link: '/staking', enabled: isStakingEnabled },
     // RealFi Earn — a yield product, so it sits beside Staking in Financial Hub.
     // Mirrors the router's `realfi` guard exactly (network support AND the master
     // flag). Keep the two in step: an item visible here that the guard redirects
     // away from is worse than no item at all.
-    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: networks.resolveRealFiSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isRealFiEnabled(), new: true },
+    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: networks.resolveRealFiSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isRealFiEnabled() },
     // GeroVault (multisig vaults). Mirrors the router's GeroVault guard exactly: a
-    // Cardano wallet AND the isVaultsEnabled flag (ships dark).
+    // Cardano wallet AND the isVaultsEnabled flag (a kill switch, on unless set to false).
+    // `new` is a NEW chip that never expires on its own: it is on the rows that are new in
+    // the release being prepared (2.8.2: Multisig) and comes off in the release after.
     { title: t('gerovault.title'), icon: 'mdi-shield-lock-outline', link: '/vaults', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled(), new: true },
     {
       title: t('navigation.geroCard'),
@@ -465,7 +467,6 @@ const items = computed((): NavigationItemUnion[] => {
       icon: assts.gominingIcon,
       link: '/gomining',
       enabled: networks.resolveGoMiningSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-      new: true,
       underMaintenance: !isGoMiningEnabledByFeatureFlag.value,
       loading: loadingFFs.value
     },
@@ -474,35 +475,30 @@ const items = computed((): NavigationItemUnion[] => {
       icon: assts.coinsStacked,
       link: '/babylon',
       enabled: networks.resolveBabylonSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-      new: true,
     },
     {
       title: t('navigation.ordinals'),
       icon: 'mdi-image-multiple-outline',
       link: '/ordinals',
       enabled: networks.resolveOrdinalsSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-      new: true,
     },
     {
       title: t('navigation.thorchain'),
       icon: 'mdi-swap-horizontal',
       link: '/thorchain',
       enabled: networks.resolveThorchainSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-      new: true,
     },
     {
       title: t('navigation.mempool'),
       icon: 'mdi-database-clock',
       link: '/mempool',
       enabled: networks.resolveMempoolSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-      new: true,
     },
     {
       title: t('navigation.lightning'),
       icon: 'mdi-lightning-bolt',
       link: '/lightning',
       enabled: networks.resolveLightningSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-      new: true,
     },
     // ── Governance ───────────────────────────────────────────────────────
     // A section of its own rather than one expandable row. `governanceEnabled`
@@ -534,7 +530,7 @@ const items = computed((): NavigationItemUnion[] => {
     // an empty player is dead weight (and the Media header auto-hides with it).
     { title: t('navigation.mediaPlayer'), icon: assts.mediaPlayer, link: '/media-player', enabled: loggedWallet.value?.chain !== Blockchain.BITCOIN && (musicPlaylist.value?.length ?? 0) > 0 },
     { header: t('navigation.developers'), enabled: true },
-    { title: t('navigation.poolOperator'), icon: 'mdi-server-network', link: '/pool-operator', enabled: networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isPoolOperatorEnabled(), new: true },
+    { title: t('navigation.poolOperator'), icon: 'mdi-server-network', link: '/pool-operator', enabled: networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isPoolOperatorEnabled() },
     // Nexus infra product spotlight: colored brand logo + animated gradient border.
     { title: t('navigation.nexus'), icon: assts.nexusLogo, link: '/nexus', enabled: true, special: true },
     // Uncomment to add more items:

@@ -1,6 +1,8 @@
 export enum MessageTypes {
   SIGN_DATA = 'SIGN_DATA',
   SIGN_TX = 'SIGN_TX',
+  // CIP-103: the transactions of one dApp batch, signed together in the worker (issue 1108)
+  SIGN_TXS = 'SIGN_TXS',
   /** Register a Nexus-pool collateral ref the SERVER lent (first-party dust flows),
    *  so SIGN_TX's cosign loop treats a co-sign failure on it as fatal. */
   MARK_NEXUS_LENT = 'MARK_NEXUS_LENT',

@@ -178,7 +178,7 @@ describe.each(TREZOR_SIGNERS)('%s', (_, connect, signTransaction) => {
 
   async function deviceRequest(txCbor: string): Promise<Trezor.CardanoSignTransaction & { additionalWitnessRequests?: string[] }> {
     connect.cardanoSignTransaction.mockResolvedValueOnce({ success: true, payload: { hash: fromCbor(txCbor).getId(), witnesses: [] } });
-    await signTransaction(fromCbor(txCbor).toCore(), KEYS, UTXOS, false, PREPROD, TEST_WALLET_XPUB, txCbor);
+    await signTransaction(fromCbor(txCbor).toCore(), KEYS, UTXOS, false, PREPROD, TEST_WALLET_XPUB, 2, txCbor);
     return connect.cardanoSignTransaction.mock.lastCall![0];
   }
 

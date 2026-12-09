@@ -94,7 +94,7 @@ describe('NFT market signing wiring', () => {
       const whitelist = entry.indexOf('WalletStore.isWhitelisted(request.origin)');
       const cip113 = entry.indexOf('dappSignRefusal(request.data?.tx)');
       const open = entry.indexOf('openDappMarketPass(walletManager.getWallet(), request.data?.tx)');
-      const firstPrompt = entry.indexOf('const handleMiniGeroSignTx');
+      const firstPrompt = entry.indexOf('routeDappSignPrompt(');
       expect(whitelist).toBeGreaterThan(-1);
       expect(cip113).toBeGreaterThan(whitelist);
       expect(open).toBeGreaterThan(cip113);
@@ -125,10 +125,23 @@ describe('NFT market signing wiring', () => {
       expect(entry).toMatch(/\} finally \{\n\s+dropMarketPass\(\);/);
     });
 
-    it('those three are the only places a pass is opened', () => {
-      expect(calls).toHaveLength(3);
+    it('CIP-103 signTxs opens one per transaction after its whitelist and per-transaction refusals, and drops them all when answered', () => {
+      const entry = bg.slice(bg.indexOf('app.add(METHOD.signTxs,'), bg.indexOf('\n});', bg.indexOf('app.add(METHOD.signTxs,')));
+      const whitelist = entry.indexOf('WalletStore.isWhitelisted(request.origin)');
+      const refusal = entry.indexOf('dappSignRefusal(parsed.txs[i].cbor)');
+      const open = entry.indexOf('parsed.txs.map((t) => openDappMarketPass(walletManager.getWallet(), t.cbor))');
+      expect(whitelist).toBeGreaterThan(-1);
+      expect(refusal).toBeGreaterThan(whitelist);
+      expect(open).toBeGreaterThan(refusal);
+      expect(open).toBeLessThan(entry.indexOf('routeDappSignPrompt('));
+      expect(entry).toMatch(/signTxsReply = \(opts\) => \{\n\s+drops\.forEach\(\(drop\) => drop\(\)\);\n\s+answer\(opts\);/);
+    });
+
+    it('those four are the only places a pass is opened', () => {
+      expect(calls).toHaveLength(4);
       expect(calls.map((index) => enclosing(bg, index)).sort()).toEqual([
         'app.add(METHOD.signTx, async (request, sendResponse) => {',
+        'app.add(METHOD.signTxs, async (request, sendResponse) => {',
         'app.addToOptions(MessageTypes.CIP45_INVOKE, async (request, sendResponse) => {',
         'wcService.onSessionRequest = async (event) => {',
       ]);

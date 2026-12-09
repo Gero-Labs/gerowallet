@@ -15,6 +15,9 @@ import { ref, computed } from 'vue';
 // Share the version used by the UI footer and extension manifest.
 import { version as currentAppVersion } from '../../../package.json';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { walletStore } from '@/stores/walletStore';
+import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 // Feature definitions - add new features here
 export interface FeatureDefinition {
@@ -99,6 +102,14 @@ const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     version: '2.8.0',
     path: ['settings', 'advanced', 'submitApi'],
     isEnabled: () => featureFlagsStore.isSubmitApiEnabled()
+  },
+  // Settings > Security > Wallet ownership proof (beta). New only where the row is shown:
+  // a build that has the check, and a wallet that can run it.
+  {
+    id: 'settings.security.ownershipProof',
+    version: '2.8.2',
+    path: ['settings', 'security', 'ownershipProof'],
+    isEnabled: () => OWNERSHIP_ENABLED && isOwnershipWallet(walletStore.loggedWallet)
   },
   // Add more features here as needed
 ];

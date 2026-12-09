@@ -29,6 +29,7 @@ import { bodyShapeProblem, canonicalProblem, scriptOnlyProblem } from '@/modules
 import { txToTrezor } from '@/shared/utils/trezorTxMapping';
 import { trezorKeyContext } from '@/shared/utils/trezorWitnesses';
 import { governanceProblem } from './trezorVaultRules';
+import { vaultDerivationType } from './trezorVaultDevice';
 
 export { governanceProblem, trezorGovernanceRefused } from './trezorVaultRules';
 
@@ -56,9 +57,6 @@ const CHAIN: Readonly<Record<VaultNetwork, Cardano.ChainId>> = {
 /** No wallet keys: the request names no path of the wallet's own (multisig mode allows none). */
 const NO_KEYS: Keys = { ccCold: [], ccHot: [], change: [], drep105: [], drep129: [], payment: [], script: [], stake: [] };
 
-/** ICARUS_TREZOR, the derivation every Gero Trezor wallet is paired with (`trezor.ts`). */
-const DERIVATION = PROTO.CardanoDerivationType.ICARUS_TREZOR;
-
 /**
  * The Connect request for a vault transaction body, in multisig mode, asking for `roles` at `index`.
  * Throws when the body does not map (a combined certificate, a vote).
@@ -85,7 +83,8 @@ export async function trezorVaultSignRequest(
     ...tx,
     signingMode: PROTO.CardanoTxSigningMode.MULTISIG_TRANSACTION,
     additionalWitnessRequests: vault.roles.map(role => pathString(trezorWitnessPath(role, vault.ownIndex))),
-    derivationType: DERIVATION,
+    // The wallet's own, as every call of the device names it (issue 1495).
+    derivationType: vaultDerivationType(),
   } as Trezor.CardanoSignTransaction;
 }
 
