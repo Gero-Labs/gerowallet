@@ -115,6 +115,17 @@
           <span class="text-body-2 white--text">{{ formatDetailValue(selectedToken) }}</span>
         </div>
 
+        <!-- Part (or all) of the balance is staked in a dApp: what can be sent, what each dApp
+             holds, and where to unstake it. -->
+        <DappStakedBreakdown
+          v-if="selectedStaked"
+          :available="selectedStaked.available"
+          :parts="selectedStaked.parts"
+          :ticker="selectedToken.ticker || selectedToken.name || ''"
+          :hide-amounts="!!walletStore.config?.hideBalances"
+          class="mt-4"
+        />
+
         <!-- Gero's own Send (CIP-113): only on the locked row of a registered token. -->
         <div v-if="canSendSelected" class="mt-4">
           <p class="t-caption grey--text mb-2">{{ $t('programmableTokens.noSwapCanSend') }}</p>
@@ -168,7 +179,10 @@ import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { Blockchain, Network } from '@/models/types';
 import { useMarketData } from '@/modules/market/composables/useMarketData';
 import { useAdaLovelace } from '../composables/useAdaLovelace';
-import { listedTokens, tokenRowDecimals, type ListableToken } from '../composables/listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals, type ListableToken } from '../composables/listedTokens';
+import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
+import type { StakedPart } from '@/shared/utils/holdingRow';
+import DappStakedBreakdown from '@/shared/components/DappStakedBreakdown.vue';
 import AdaPriceHeroCard from '@/modules/portfolio/components/AdaPriceHeroCard.vue';
 import FundingCard from '@/modules/portfolio/components/FundingCard.vue';
 import PerkTeasers from '@/modules/portfolio/components/PerkTeasers.vue';
@@ -220,6 +234,8 @@ interface HomeTokenRow {
   /** The locked (CIP-113) row of a token, which TokenList lists apart from an ordinary holding. */
   isProgrammable?: boolean;
   cip113Registered?: boolean;
+  /** Raw quantities of the unit staked in dApps; `quantity` stays the available part. */
+  stakedInDapps?: StakedPart[];
 }
 
 const selectedToken = ref<HomeTokenRow | null>(null);
@@ -259,6 +275,7 @@ const isEmptyMainnet = computed(() =>
 const ftCount = computed(() => listedTokens(
   walletStore.tokens as Record<string, ListableToken> | null,
   walletStore.programmableTokens as Record<string, ListableToken> | null,
+  stakedPartsByUnit(walletStore.dappStaked),
 ).length);
 
 // Midnight shows NIGHT + DUST rows. For Cardano, match TokenList: a truly empty
@@ -305,6 +322,16 @@ function handleTokenSelect(token: HomeTokenRow) {
   showTokenDetail.value = true;
 }
 
+/** The selected row's split when part of it is staked in a dApp, in whole units. */
+const selectedStaked = computed(() => {
+  const token = selectedToken.value;
+  if (!token?.stakedInDapps?.length) return null;
+  return {
+    available: wholeUnits(token, Number(token.quantity ?? 0)),
+    parts: token.stakedInDapps.map(part => ({ dappName: part.dappName, balance: wholeUnits(token, part.quantity) })),
+  };
+});
+
 // Look up market data for the selected token
 const marketDetail = computed(() => {
   if (!selectedToken.value) return null;
@@ -329,12 +356,15 @@ function rowDecimals(token: HomeTokenRow): number {
   return tokenRowDecimals(token) ?? 0;
 }
 
-function formatDetailAmount(token: HomeTokenRow): string {
+/** A raw quantity of this row's token in whole units. */
+function wholeUnits(token: HomeTokenRow, raw: number): number {
   const decimals = rowDecimals(token);
-  let amount = Number(token.quantity);
-  if (decimals > 0) {
-    amount = amount / Math.pow(10, decimals);
-  }
+  return decimals > 0 ? raw / Math.pow(10, decimals) : raw;
+}
+
+// The balance and value count what is staked in dApps too, as the list row does.
+function formatDetailAmount(token: HomeTokenRow): string {
+  const amount = wholeUnits(token, rowTotalQuantity(token));
   return amount.toLocaleString('en-US', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 6,
@@ -343,11 +373,7 @@ function formatDetailAmount(token: HomeTokenRow): string {
 
 function formatDetailValue(token: HomeTokenRow): string {
   if (!token.price) return '--';
-  const decimals = rowDecimals(token);
-  let amount = Number(token.quantity);
-  if (decimals > 0) {
-    amount = amount / Math.pow(10, decimals);
-  }
+  const amount = wholeUnits(token, rowTotalQuantity(token));
   const value = amount * token.price;
   return '$' + value.toLocaleString('en-US', {
     minimumFractionDigits: 2,

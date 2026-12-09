@@ -69,6 +69,17 @@
     <!-- The issuer is winding this token down (issue 1780). -->
     <TokenSunsetNotice :sunset="token.sunset" class="mx-4 mb-2" />
 
+    <!-- Part (or all) of this holding is staked in a dApp: what can be sent, what the dApp holds,
+         and where to unstake it. -->
+    <DappStakedBreakdown
+      v-if="stakedBreakdown"
+      :available="stakedBreakdown.available"
+      :parts="stakedBreakdown.parts"
+      :ticker="token.ticker"
+      :hide-amounts="!!walletStore.config?.hideBalances"
+      class="mx-4 mb-2"
+    />
+
     <!-- Two-column layout -->
     <div class="panel-columns">
       <!-- ═══ LEFT COLUMN: Chart + Recent Trades ═══ -->
@@ -349,6 +360,7 @@ import DepthChart from './DepthChart.vue';
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
+import DappStakedBreakdown from '@/shared/components/DappStakedBreakdown.vue';
 import { isWoundDown } from '@/shared/utils/tokenSunset';
 import RecentTrades from './RecentTrades.vue';
 import BuySellVolume from './BuySellVolume.vue';
@@ -405,6 +417,21 @@ defineEmits<{
 // Reset per token, or the next token selected inherits this one's failure.
 const imgFailed = ref(false);
 watch(() => props.token?.img, () => { imgFailed.value = false; });
+
+/**
+ * A holdings row staked in a dApp, split for the breakdown. A token row: its available part
+ * (`availableBalance`, the only part a Send can spend) and each dApp's part. A staked-ADA row:
+ * all of it is the one dApp's, so there is no available line (the spendable ADA is its own row).
+ */
+const stakedBreakdown = computed<{ available: number | null; parts: { dappName: string; balance: number }[] } | null>(() => {
+  const tok = props.token;
+  if (tok.isDappStaked) {
+    const dappName = walletStore.dappStaked?.[tok.dappDeploymentId ?? '']?.dappName;
+    return dappName ? { available: null, parts: [{ dappName, balance: tok.balance ?? 0 }] } : null;
+  }
+  if (!tok.stakedInDapps?.length) return null;
+  return { available: tok.availableBalance ?? 0, parts: tok.stakedInDapps };
+});
 
 // Gero's own Send of a CIP-113 token; closes when another token is selected.
 const showProgrammableSend = ref(false);

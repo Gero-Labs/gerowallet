@@ -15,33 +15,17 @@
  * mainnet-Cardano page concern, not part of valuation.
  */
 import { computed, toRefs } from 'vue';
-import { holdingRow, sortHoldings, type HoldingContext, type HoldingInput, type RegistryToken, type StakedPart } from '@/shared/utils/holdingRow';
+import { holdingRow, sortHoldings, type HoldingContext, type HoldingInput, type RegistryToken } from '@/shared/utils/holdingRow';
+import { stakedPartsByUnit, stakedOnlyToken } from '@/shared/utils/dappStakedUnits';
 import { walletStore, totalProgrammableLockedLovelace, totalListedLockedLovelace } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { getBalance } from '@/chrome/serialization';
-import { cip68Label } from '@/shared/utils/resolver';
 import type { Cardano } from '@cardano-sdk/core';
 import { useMarketData, type MarketToken } from '@/modules/market/composables/useMarketData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { useTranslation } from '@/shared/composables/useTranslation';
-
-const ASSET_NAME_DECODER = new TextDecoder('utf-8', { fatal: true });
-
-/** A staked-only unit has no wallet token record: its asset name as text when it is printable. */
-function assetNameText(unit: string): string | undefined {
-  const name = unit.slice(56);
-  const hex = cip68Label(name) === null ? name : name.slice(8);
-  if (!hex || hex.length % 2 !== 0) return undefined;
-  try {
-    const text = ASSET_NAME_DECODER.decode(Uint8Array.from(hex.match(/../g)!.map(b => parseInt(b, 16))));
-    // eslint-disable-next-line no-control-regex
-    return /^[^\u0000-\u001f\u007f]+$/.test(text) ? text : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export function useHoldingsValuation() {
   const { utxos, collateral, tokens: walletTokens, programmableTokens, dappStaked } = toRefs(walletStore);
@@ -85,20 +69,10 @@ export function useHoldingsValuation() {
     ];
 
     // Tokens staked in an allowlisted dApp are the user's but sit at the dApp's script: they fold
-    // into the unit's spendable row (one row, available + staked, the parts kept apart so Send
-    // and max read only the available one), or make a plain row of their own when none is
-    // available. A CIP-113 row of the same unit stays its own row.
-    const stakedHoldings = Object.values(dappStaked.value || {});
-    const stakedByUnit = new Map<string, StakedPart[]>();
-    for (const holding of stakedHoldings) {
-      for (const [unit, raw] of Object.entries(holding?.units || {})) {
-        const quantity = Number(raw);
-        if (unit === 'lovelace' || !Number.isFinite(quantity) || quantity <= 0) continue;
-        const parts = stakedByUnit.get(unit) ?? [];
-        parts.push({ dappName: holding.dappName, quantity });
-        stakedByUnit.set(unit, parts);
-      }
-    }
+    // into the unit's spendable row (one row, available + staked, the parts kept apart; Send and
+    // max size from walletStore.tokens, which holds only the available part), or make a plain row
+    // of their own when none is available. A CIP-113 row of the same unit stays its own row.
+    const stakedByUnit = stakedPartsByUnit(dappStaked.value);
     for (const entry of entries) {
       if (entry.isProgrammable) continue;
       const parts = stakedByUnit.get(entry.unit);
@@ -107,7 +81,7 @@ export function useHoldingsValuation() {
       stakedByUnit.delete(entry.unit);
     }
     for (const [unit, parts] of stakedByUnit) {
-      entries.push({ unit, token: { quantity: 0, policy_id: unit.slice(0, 56), name: assetNameText(unit) }, stakedInDapps: parts });
+      entries.push({ unit, token: stakedOnlyToken(unit), stakedInDapps: parts });
     }
 
     // ADA riding along in the programmable UTxOs. It is the user's, but Gero cannot

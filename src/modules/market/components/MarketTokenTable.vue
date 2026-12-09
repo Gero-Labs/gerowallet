@@ -272,22 +272,34 @@
 
     <!-- Holdings columns (when showHoldingsColumns) -->
     <template v-slot:[`item.balance`]="{ item }">
-      <div class="d-flex align-center" style="gap: 4px;">
-        <v-tooltip location="top" v-if="item.balance"  content-class="custom-tooltip">
-          <template v-slot:activator="{ props: activatorProps }">
-            <span v-bind="activatorProps"  style="font-size: 12px">{{ hideBalances ? '••••••' : formatBalance(item.balance) }}</span>
-          </template>
-          {{ hideBalances ? '••••••' : item.balance.toLocaleString('en-US', { maximumFractionDigits: 20 }) }}
-        </v-tooltip>
-        <span v-else style="font-size: 12px">—</span>
-        <!-- Decimals couldn't be resolved from any source — the balance above is
-             raw units, not divided by decimals (issue 1003). -->
-        <v-tooltip location="top" v-if="item.decimalsUnknown"  content-class="custom-tooltip">
-          <template v-slot:activator="{ props: activatorProps }">
-            <v-icon size="x-small" color="warning" v-bind="activatorProps" >mdi-help-circle-outline</v-icon>
-          </template>
-          {{ $t('market.decimalsUnknown') }}
-        </v-tooltip>
+      <div class="holdings-balance">
+        <div class="d-flex align-center" style="gap: 4px;">
+          <v-tooltip location="top" v-if="item.balance"  content-class="custom-tooltip">
+            <template v-slot:activator="{ props: activatorProps }">
+              <span v-bind="activatorProps"  style="font-size: 12px">{{ hideBalances ? '••••••' : formatBalance(item.balance) }}</span>
+            </template>
+            {{ hideBalances ? '••••••' : item.balance.toLocaleString('en-US', { maximumFractionDigits: 20 }) }}
+          </v-tooltip>
+          <span v-else style="font-size: 12px">—</span>
+          <!-- Decimals couldn't be resolved from any source — the balance above is
+               raw units, not divided by decimals (issue 1003). -->
+          <v-tooltip location="top" v-if="item.decimalsUnknown"  content-class="custom-tooltip">
+            <template v-slot:activator="{ props: activatorProps }">
+              <v-icon size="x-small" color="warning" v-bind="activatorProps" >mdi-help-circle-outline</v-icon>
+            </template>
+            {{ $t('market.decimalsUnknown') }}
+          </v-tooltip>
+        </div>
+        <!-- The part of the balance staked in a dApp: the balance above counts it, Send does not. -->
+        <template v-if="!hideBalances">
+          <DappStakedChip
+            v-for="part in item.stakedInDapps ?? []"
+            :key="part.dappName"
+            :dapp-name="part.dappName"
+            :balance="part.balance"
+            :ticker="item.ticker"
+          />
+        </template>
       </div>
     </template>
 
@@ -684,6 +696,7 @@ function handleImgError(e: Event) {
 }
 
 import { formatPrice, formatCompact, formatBalance, formatChange, changeColor, formatInt } from '@/modules/market/utils/formatters';
+import DappStakedChip from '@/shared/components/DappStakedChip.vue';
 
 /** Build an SVG polyline points string scaled to a 72x22 viewbox from a price series */
 function sparklinePoints(series: number[]): string {
@@ -775,6 +788,14 @@ function customSort(items: MarketToken[], sortByArr: string[], sortDescArr: bool
 </script>
 
 <style scoped>
+/* A balance cell: the quantity, then any dApp-staked chips under it. */
+.holdings-balance {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
 .market-token-table :deep(.v-table__wrapper) {
   overflow-x: auto;
 }

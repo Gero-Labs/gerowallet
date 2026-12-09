@@ -9122,7 +9122,6 @@ export default {
   'nftMarket.badge.listed': 'Angeboten · {price} {ticker}',
   'nftMarket.badge.listedCount': '{count} angeboten | {count} angeboten',
   'nftMarket.holdings.listedAda': 'ADA in Ihren Angeboten',
-  'dappStaked.adaRow': 'In {dapp} gestakte ADA',
   'nftMarket.holdings.listedBadge': 'In Angeboten',
   'nftMarket.list.subtitle': 'Solange es angeboten wird, liegt Ihr NFT im Marktvertrag. Sie können das Angebot jederzeit zurückziehen, um es zurückzuerhalten.',
   'nftMarket.list.priceInvalid': 'Geben Sie einen Preis in ADA mit höchstens 6 Nachkommastellen ein.',
@@ -9565,4 +9564,10 @@ export default {
   'settings.ownership.eli5.s7.text': 'Passt der frisch gemachte kleine Schlüssel, dann ist der Hauptschlüssel der echte.',
   'settings.ownership.eli5.s8.title': 'Nur die Antwort verlässt den Raum',
   'settings.ownership.eli5.s8.text': 'Heraus kommt ein Wort: passt. Es kommt nur heraus, wenn der echte Hauptschlüssel hineingegangen ist, und es verrät nichts über den Schlüssel. Eine Kopie besteht nicht.',
+
+  // dApp-staked holdings: tokens and ADA staked in an allowlisted dApp, the user's but held by its contract.
+  'dappStaked.chip': '{amount} gestakt · {dapp}',
+  'dappStaked.stakedIn': 'Gestakt · {dapp}',
+  'dappStaked.unstakeHint': 'Diese Token liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
+  'dappStaked.adaRow': 'In {dapp} gestakte ADA',
 }

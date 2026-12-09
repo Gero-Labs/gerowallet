@@ -92,7 +92,7 @@
     <template v-if="filteredTokens.length > 0">
       <div
         v-for="token in filteredTokens"
-        :key="tokenRowKey(token.unit, token.isProgrammable)"
+        :key="tokenRowKey(token.unit ?? '', token.isProgrammable, token.isListed, token.dappDeploymentId)"
         class="token-item"
         @click="handleSelect(token)"
       >
@@ -135,6 +135,17 @@
             <div class="token-amount text-caption grey--text">
               {{ hideBalances ? '••••••' : formatTokenAmount(token) }}
             </div>
+            <!-- The part of the amount above staked in a dApp: shown, never sendable. -->
+            <template v-if="!hideBalances">
+              <DappStakedChip
+                v-for="part in token.stakedInDapps ?? []"
+                :key="part.dappName"
+                :dapp-name="part.dappName"
+                :balance="wholeUnits(token, part.quantity)"
+                :ticker="getTokenName(token)"
+                class="token-staked-chip"
+              />
+            </template>
           </div>
         </div>
         <div class="token-right">
@@ -189,7 +200,10 @@ import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import { formatTokenQuantity, formatUsd } from '@/shared/utils/format';
-import { listedTokens, tokenRowDecimals } from '../composables/listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals } from '../composables/listedTokens';
+import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
+import type { StakedPart } from '@/shared/utils/holdingRow';
+import DappStakedChip from '@/shared/components/DappStakedChip.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const { t } = useTranslation();
@@ -297,6 +311,10 @@ interface TokenLike {
   isProgrammable?: boolean;
   /** Locked at the PLB address AND listed in the CIP-113 registry (issue 1267). */
   cip113Registered?: boolean;
+  isListed?: boolean;
+  dappDeploymentId?: string;
+  /** Raw quantities of the unit staked in dApps (listedTokens); `quantity` stays the available part. */
+  stakedInDapps?: StakedPart[];
   metadata?: TokenMetadata;
   [key: string]: unknown;
 }
@@ -365,11 +383,13 @@ const adaToken = computed(() => ({
 }));
 
 // walletStore.tokens (enriched with img, verified, isScam from resolver) plus the CIP-113
-// holdings, filtered by the rule HomePage's header count uses too (listedTokens).
+// holdings and the tokens staked in dApps, filtered by the rule HomePage's header count uses too
+// (listedTokens). The rows are copies: the store's records, which Send reads, are untouched.
 const filteredTokens = computed(() =>
   listedTokens(
     rawTokens.value as Record<string, TokenLike> | null,
     rawProgrammableTokens.value as Record<string, TokenLike> | null,
+    stakedPartsByUnit(walletStore.dappStaked),
   ).sort((a: TokenLike, b: TokenLike) => getTokenFiatValue(b) - getTokenFiatValue(a)),
 );
 
@@ -401,20 +421,21 @@ function getTokenChange(token: TokenLike): number | null {
   return marketToken?.change24h ?? null;
 }
 
+/** A raw quantity of this row's token in whole units. */
+function wholeUnits(token: TokenLike, raw: number): number {
+  const decimals = tokenRowDecimals(token) ?? 0;
+  return decimals > 0 ? raw / Math.pow(10, decimals) : raw;
+}
+
+// A row's amount and value count what is staked in dApps too, as the dashboard's holdings do.
 function getTokenFiatValue(token: TokenLike): number {
   const price = getTokenPrice(token);
   if (!price) return 0;
-  const decimals = tokenRowDecimals(token) ?? 0;
-  let amount = Number(token.quantity || 0);
-  if (decimals > 0) amount = amount / Math.pow(10, decimals);
-  return amount * price;
+  return wholeUnits(token, rowTotalQuantity(token)) * price;
 }
 
 function formatTokenAmount(token: TokenLike): string {
-  const decimals = tokenRowDecimals(token) ?? 0;
-  let amount = Number(token.quantity || 0);
-  if (decimals > 0) amount = amount / Math.pow(10, decimals);
-  return formatTokenQuantity(amount, decimals);
+  return formatTokenQuantity(wholeUnits(token, rowTotalQuantity(token)), tokenRowDecimals(token) ?? 0);
 }
 
 function formatFiatValue(token: TokenLike): string {
@@ -514,6 +535,10 @@ function onImgError(event: Event) {
 
 .token-amount {
   font-size: 11px !important;
+}
+
+.token-staked-chip {
+  margin-top: 2px;
 }
 
 .token-right {

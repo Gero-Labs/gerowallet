@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { listedTokens, tokenRowDecimals, type ListableToken } from './listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals, type ListableToken } from './listedTokens';
 
 const token = (fields: ListableToken & { unit: string }) => fields;
 
@@ -54,5 +54,45 @@ describe('tokenRowDecimals', () => {
     for (const decimals of [-1, 1.5, Number.NaN, '2.5', '', true]) {
       expect(tokenRowDecimals({ metadata: { decimals } })).toBeUndefined();
     }
+  });
+});
+
+describe('listedTokens with dApp-staked holdings', () => {
+  const tokens = {
+    fldt: token({ unit: 'fldt', policy_id: 'p7', verified: false, quantity: 100 } as ListableToken & { unit: string }),
+    snek: token({ unit: 'snek', policy_id: 'p1', verified: true }),
+  };
+  const staked = new Map([
+    ['fldt', [{ dappName: 'FluidTokens', quantity: 900 }]],
+    ['only', [{ dappName: 'FluidTokens', quantity: 5 }]],
+  ]);
+
+  // The allowlist is reviewed: a token it proves staked is listed even when unverified.
+  it('lists an unverified token with a staked part, carrying the parts, without touching the record', () => {
+    const rows = listedTokens(tokens, null, staked);
+    const fldt = rows.find((t) => t.unit === 'fldt');
+    expect(fldt?.stakedInDapps).toEqual([{ dappName: 'FluidTokens', quantity: 900 }]);
+    expect((fldt as { quantity?: number }).quantity).toBe(100);
+    expect((tokens.fldt as { stakedInDapps?: unknown }).stakedInDapps).toBeUndefined();
+  });
+
+  it('gives a unit held only staked a row of its own with nothing available', () => {
+    const only = listedTokens(tokens, null, staked).find((t) => t.unit === 'only');
+    expect(only).toMatchObject({ unit: 'only', quantity: 0, stakedInDapps: [{ dappName: 'FluidTokens', quantity: 5 }] });
+  });
+
+  it('is unchanged without staked holdings', () => {
+    expect(listedTokens(tokens, null).map((t) => t.unit)).toEqual(['snek']);
+  });
+});
+
+describe('rowTotalQuantity', () => {
+  it('adds the staked parts to the available quantity', () => {
+    expect(rowTotalQuantity({ quantity: '100', stakedInDapps: [{ dappName: 'A', quantity: 900 }, { dappName: 'B', quantity: 5 }] })).toBe(1005);
+  });
+
+  it('is the record\'s quantity when nothing is staked', () => {
+    expect(rowTotalQuantity({ quantity: 42 })).toBe(42);
+    expect(rowTotalQuantity({})).toBe(0);
   });
 });
