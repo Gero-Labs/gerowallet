@@ -667,3 +667,64 @@ describe('own listings across a service-worker restart', () => {
     expect(totalListedLockedLovelace().toString()).toBe(DEPOSIT.toString());
   });
 });
+
+describe('dApp-staked UTxOs: the partition', () => {
+  const STAKING_SCRIPT = 'aa'.repeat(28);
+  const STAKED_UNIT = `${'dd'.repeat(28)}464c4454`;
+  const PROOF_POLICY = 'cc'.repeat(28);
+  const STAKED_TX = '4'.repeat(64);
+  const OTHER_TX = '5'.repeat(64);
+
+  beforeEach(() => {
+    WalletStore.clearForWalletSwitch();
+    vi.spyOn(networks, 'resolveDappStakingDeployments').mockReturnValue([
+      { id: 'fx', dappName: 'Fixture', scriptHash: STAKING_SCRIPT, stakedUnits: [STAKED_UNIT], proofPolicy: PROOF_POLICY,
+        evidence: { stakingTx: '1'.repeat(64), source: 'test', reviewedAt: '2026-12-09' } },
+    ]);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a proven staking UTxO out of the spendable set and reduces it', async () => {
+    const bg = bootWallet(makeWallet());
+    const staked = utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), 2_000_000n, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+
+    await bg.applyUtxos([spendableUtxo(), staked]);
+
+    expect(refs(walletStore.utxos)).toEqual([`${SPENDABLE_TX}#0`]);
+    expect(bg.dappStaked).toEqual({ fx: { dappName: 'Fixture', lovelace: '2000000', units: { [STAKED_UNIT]: '500' } } });
+    expect(bg.syncService.syncAssets).toHaveBeenCalledWith(expect.arrayContaining([STAKED_UNIT]));
+    expect((bg.syncService.syncAssets as ReturnType<typeof vi.fn>).mock.calls[0][0]).not.toContain(`${PROOF_POLICY}01`);
+  });
+
+  it('warns with a count only for a staking UTxO under another stake key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const bg = bootWallet(makeWallet());
+    const other = utxo(OTHER_TX, scriptAddress(STAKING_SCRIPT, STRANGER_STAKE), 2_000_000n, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+
+    await bg.applyUtxos([spendableUtxo(), other]);
+
+    expect(refs(walletStore.utxos)).toEqual([`${SPENDABLE_TX}#0`]);
+    expect(bg.dappStaked).toEqual({});
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropped 1 staking UTxO(s)'));
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(STRANGER_STAKE);
+  });
+
+  it('clears the reduction when a push arrives with no UTxOs', async () => {
+    const bg = bootWallet(makeWallet());
+    await bg.applyUtxos([
+      spendableUtxo(),
+      utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), 2_000_000n, { assets: [[STAKED_UNIT, 5n], [`${PROOF_POLICY}01`, 1n]] }),
+    ]);
+    expect(Object.keys(bg.dappStaked)).toEqual(['fx']);
+
+    await bg.applyUtxos([]);
+
+    expect(bg.dappStaked).toEqual({});
+  });
+});

@@ -1,0 +1,98 @@
+import { describe, it, expect } from 'vitest';
+import { Cardano } from '@cardano-sdk/core';
+import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
+import { reduceDappStaked } from './dappStaked';
+import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
+
+const SCRIPT = 'aa'.repeat(28);
+const OTHER_SCRIPT = 'ab'.repeat(28);
+const PROOF = 'cc'.repeat(28);
+const STAKE = '01'.repeat(28);
+const FLDT = `${'dd'.repeat(28)}464c4454`;
+const EXTRA = `${'ee'.repeat(28)}58`;
+
+const DEPLOYMENT: DappStakingDeployment = {
+  id: 'fx',
+  dappName: 'Fixture',
+  scriptHash: SCRIPT,
+  stakedUnits: [FLDT],
+  proofPolicy: PROOF,
+  evidence: { stakingTx: '0'.repeat(64), source: 'fixture', reviewedAt: '2026-12-09' },
+};
+
+function addr(script: string): Cardano.PaymentAddress {
+  return Cardano.BaseAddress.fromCredentials(
+    Cardano.NetworkId.Mainnet,
+    { hash: Hash28ByteBase16(script), type: Cardano.CredentialType.ScriptHash },
+    { hash: Hash28ByteBase16(STAKE), type: Cardano.CredentialType.KeyHash },
+  ).toAddress().toBech32() as Cardano.PaymentAddress;
+}
+
+let seq = 0;
+function utxo(script: string, lovelace: bigint, assets: Record<string, bigint>): Cardano.Utxo {
+  seq += 1;
+  return [
+    { txId: seq.toString(16).padStart(64, '0') as Cardano.TransactionId, index: 0, address: addr(script) },
+    {
+      address: addr(script),
+      value: {
+        coins: lovelace,
+        assets: new Map(Object.entries(assets).map(([k, v]) => [k as Cardano.AssetId, v])),
+      },
+    },
+  ] as unknown as Cardano.Utxo;
+}
+
+const proof = (n: string) => `${PROOF}${n}`;
+
+describe('reduceDappStaked', () => {
+  it('sums one proven UTxO', () => {
+    const r = reduceDappStaked(
+      [utxo(SCRIPT, 2_611_860n, { [FLDT]: 2_083_786_213n, [proof('01')]: 1n })],
+      [DEPLOYMENT],
+    );
+    expect(r).toEqual({ fx: { dappName: 'Fixture', lovelace: '2611860', units: { [FLDT]: '2083786213' } } });
+  });
+
+  it('sums several UTxOs per unit and lovelace', () => {
+    const r = reduceDappStaked(
+      [
+        utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('01')]: 1n }),
+        utxo(SCRIPT, 3_000_000n, { [FLDT]: 5n, [proof('02')]: 1n }),
+      ],
+      [DEPLOYMENT],
+    );
+    expect(r['fx'].lovelace).toBe('5000000');
+    expect(r['fx'].units[FLDT]).toBe('15');
+  });
+
+  it('does not count a UTxO without a proof token', () => {
+    expect(reduceDappStaked([utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n })], [DEPLOYMENT])).toEqual({});
+  });
+
+  it('does not count two proof tokens or a proof quantity of two', () => {
+    expect(
+      reduceDappStaked(
+        [
+          utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('01')]: 1n, [proof('02')]: 1n }),
+          utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('03')]: 2n }),
+        ],
+        [DEPLOYMENT],
+      ),
+    ).toEqual({});
+  });
+
+  it('ignores unknown tokens and never lists the proof token', () => {
+    const r = reduceDappStaked(
+      [utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [EXTRA]: 99n, [proof('01')]: 1n })],
+      [DEPLOYMENT],
+    );
+    expect(Object.keys(r['fx'].units)).toEqual([FLDT]);
+  });
+
+  it('ignores a UTxO at a script not in the list', () => {
+    expect(
+      reduceDappStaked([utxo(OTHER_SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('01')]: 1n })], [DEPLOYMENT]),
+    ).toEqual({});
+  });
+});

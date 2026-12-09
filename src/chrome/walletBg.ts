@@ -1,4 +1,5 @@
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
+import { reduceDappStaked, type DappStakedHoldings } from './dappStaked';
 import type Dexie from 'dexie';
 import { type StoredTransaction } from '@/models/transaction.types';
 import { Api } from '@/api/api';
@@ -442,6 +443,7 @@ export class WalletBg {
       if (partitionKnown) {
         this.setProgrammableAssets([]);
         this.setListedUtxos([]);
+        this.dappStaked = {};
         if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed']);
       }
       return;
@@ -465,6 +467,13 @@ export class WalletBg {
     // returns it for this wallet), so it is not listed and not subtracted. No stake key to derive
     // means no listing is recognised as own.
     const listedOwners = listedBases.size > 0 ? this.listedOwnerCredentials() : new Set<string>();
+    // An allowlisted dApp staking contract's UTxOs: the same shape under the wallet's own stake key,
+    // display only. The proof token decides what counts (reduceDappStaked), not the partition.
+    const dappStakingDeployments = networks.resolveDappStakingDeployments(this.chain, this.network);
+    const dappStakingBases = new Set(dappStakingDeployments.map((d) => d.scriptHash));
+    const dappStakingOwners = dappStakingBases.size > 0 ? this.listedOwnerCredentials() : new Set<string>();
+    const dappStaked: Cardano.Utxo[] = [];
+    let dappStakedOther = 0;
     const programmable: Cardano.Utxo[] = [];
     const listedCandidates: Cardano.Utxo[] = [];
     // Tripwire: gero-sync scopes results to the subscribed stake address, so a
@@ -479,8 +488,14 @@ export class WalletBg {
         programmableOwners,
         listedBases,
         listedOwners,
+        dappStakingBases,
+        dappStakingOwners,
       );
-      if (partition === 'programmable') {
+      if (partition === 'dapp-staked') {
+        dappStaked.push(utxo);
+      } else if (partition === 'dapp-staked-other') {
+        dappStakedOther++;
+      } else if (partition === 'programmable') {
         programmable.push(utxo);
       } else if (partition === 'programmable-other') {
         programmableOther++;
@@ -505,6 +520,12 @@ export class WalletBg {
         `gero-sync is returning listings that are not ours`
       );
     }
+    if (dappStakedOther > 0) {
+      console.warn(
+        `dApp staking: dropped ${dappStakedOther} staking UTxO(s) under other stake keys — ` +
+        `gero-sync is returning holdings that are not ours`
+      );
+    }
     if (filtered.length !== utxos.length) {
       debugLog(`🔒 Credential filter: ${utxos.length} → ${filtered.length} UTxOs (${utxos.length - filtered.length} Franken removed, ${programmable.length} CIP-113, ${listedCandidates.length} listed candidates)`);
     }
@@ -527,6 +548,13 @@ export class WalletBg {
         txOut.value.assets.keys().forEach((key: string) => uniqueAssets.add(key));
       }
     }
+    // dApp-staked UTxOs: the staked units only (the proof token needs no metadata).
+    const stakedUnits = dappStakingDeployments.flatMap((d) => d.stakedUnits);
+    for (const [, txOut] of dappStaked) {
+      txOut.value.assets?.keys().forEach((key: string) => {
+        if (stakedUnits.some((s) => key === s || (s.length === 56 && key.startsWith(s)))) uniqueAssets.add(key);
+      });
+    }
 
     debugLog(
       `📦 applyUtxos: ${utxos.length} UTxOs, ${uniqueAssets.size} assets, persist=${persist}` +
@@ -538,6 +566,9 @@ export class WalletBg {
     // findProgrammableInputs() reports clean, which is a window for an external transfer.
     if (partitionKnown) {
       this.setProgrammableAssets(programmable);
+      // Display only; the store forwards it (never persisted: the proof-token rule is re-run on
+      // every push, and a stale cache has no dApp-staked half).
+      this.dappStaked = reduceDappStaked(dappStaked, dappStakingDeployments);
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
@@ -593,6 +624,8 @@ export class WalletBg {
 
   /** The spendable half as last reported (proven or not). The cache keeps this whole set. */
   private reportedSpendable: Cardano.Utxo[] = [];
+  /** The wallet's proven dApp-staked holdings as of the last full partition (display only). */
+  dappStaked: DappStakedHoldings = {};
   private proofAttempt = 0;
   private proofTimer: ReturnType<typeof setTimeout> | null = null;
   /**
