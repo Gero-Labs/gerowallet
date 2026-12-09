@@ -25,8 +25,6 @@
 // Only WalletBg.signTx consumes either; the hardware refusal (hardwareSignRefusal) honours them
 // without consuming, because the device may still be declined. A page cannot create a pass: the
 // only callers of grantDappMarketPass are the dApp signing entries in background.ts.
-import { MAX_SIGN_TXS } from '@/shared/utils/cip103Batch';
-
 /** How long a verified market transaction may wait for its signature. */
 export const NFT_MARKET_ALLOWANCE_TTL_MS = 5 * 60_000;
 
@@ -77,16 +75,16 @@ export function clearMarketSignAllowance(): void {
 /** How long a dApp's signing request may stay open with its pass. */
 export const DAPP_MARKET_PASS_TTL_MS = 10 * 60_000;
 
-/** Single-transaction requests the side panel may hold passes for at once. */
-const DAPP_MARKET_PASS_SINGLE_ROOM = 16;
-
 /**
- * The most passes held at once: past it, the oldest is dropped. A CIP-103 batch opens one pass
- * per transaction (up to MAX_SIGN_TXS) in one go, so the cap leaves room for a full batch on top
- * of the single requests: otherwise a batch of market transactions queued behind other requests
- * could lose an early pass and fail at signing with the market refusal (issue 1108).
+ * The most passes held at once: past it, the oldest is dropped. 16 single-transaction requests
+ * plus one full CIP-103 batch, which opens one pass per transaction (up to MAX_SIGN_TXS, 10, in
+ * cip103Batch.ts) in one go: otherwise a batch of market transactions queued behind other
+ * requests could lose an early pass and fail at signing with the market refusal (issue 1108).
+ * A literal, so this module imports nothing; marketAllowance.spec.ts holds it to
+ * 16 + MAX_SIGN_TXS. Two full batches queued at once behind 16 single requests can still evict
+ * the oldest pass: that request then fails at signing and the dApp can ask again.
  */
-export const DAPP_MARKET_PASS_MAX = DAPP_MARKET_PASS_SINGLE_ROOM + MAX_SIGN_TXS;
+export const DAPP_MARKET_PASS_MAX = 26;
 
 interface Pass {
   hits: ReadonlySet<string>;
