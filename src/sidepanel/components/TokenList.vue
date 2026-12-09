@@ -200,7 +200,7 @@ import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import { formatTokenQuantity, formatUsd } from '@/shared/utils/format';
-import { listedTokens, rowTotalQuantity, tokenRowDecimals } from '../composables/listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits } from '../composables/listedTokens';
 import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
 import DappStakedChip from '@/shared/components/DappStakedChip.vue';
@@ -390,6 +390,9 @@ const filteredTokens = computed(() =>
     rawTokens.value as Record<string, TokenLike> | null,
     rawProgrammableTokens.value as Record<string, TokenLike> | null,
     stakedPartsByUnit(walletStore.dappStaked),
+    // A unit held only staked has no wallet record: its decimals, ticker and logo come from the
+    // network store, then this market data, then the registry (stakedOnlyToken).
+    { market: unit => marketTokens.value.find(t => t.unit === unit) },
   ).sort((a: TokenLike, b: TokenLike) => getTokenFiatValue(b) - getTokenFiatValue(a)),
 );
 
@@ -419,12 +422,6 @@ function getTokenPrice(token: TokenLike): number {
 function getTokenChange(token: TokenLike): number | null {
   const marketToken = marketTokens.value.find(t => t.unit === token.unit);
   return marketToken?.change24h ?? null;
-}
-
-/** A raw quantity of this row's token in whole units. */
-function wholeUnits(token: TokenLike, raw: number): number {
-  const decimals = tokenRowDecimals(token) ?? 0;
-  return decimals > 0 ? raw / Math.pow(10, decimals) : raw;
 }
 
 // A row's amount and value count what is staked in dApps too, as the dashboard's holdings do.

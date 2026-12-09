@@ -1,4 +1,4 @@
-import { stakedOnlyToken } from '@/shared/utils/dappStakedUnits';
+import { stakedOnlyToken, type StakedOnlySources } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
 
 /** The fields that decide whether a token gets a row in the side panel's token list. */
@@ -37,6 +37,15 @@ export function tokenRowDecimals(row: DecimalsRow | null | undefined): number | 
 }
 
 /**
+ * A raw quantity of this row's token in whole units: the one conversion the list and the token
+ * sheet use. A row that states no decimals is shown in base units, as it always was.
+ */
+export function wholeUnits(row: DecimalsRow | null | undefined, raw: number): number {
+  const decimals = tokenRowDecimals(row) ?? 0;
+  return decimals > 0 ? raw / Math.pow(10, decimals) : raw;
+}
+
+/**
  * The tokens the side panel lists below the pinned ADA row: the wallet's spendable tokens and
  * its CIP-113 holdings, minus ADA itself, scams and unverified tokens. A registered CIP-113
  * token is exempt from verified-only (it is inherently unverified); a token merely sent to the
@@ -46,7 +55,8 @@ export function tokenRowDecimals(row: DecimalsRow | null | undefined): number | 
  * in: a spendable row of the unit carries them as `stakedInDapps` (a copy: `quantity` stays the
  * record's, the available part, which is all a Send can spend), and a unit held only staked gets
  * a row of its own with nothing available. Such a row is exempt from verified-only, as the
- * dashboard's is: the allowlist is a reviewed constant.
+ * dashboard's is: the allowlist is a reviewed constant. It has no wallet record, so it takes the
+ * unit's metadata from `sources` (stakedOnlyToken), decimals included.
  *
  * The one rule for both the list and the header's count above it, so the two never disagree.
  */
@@ -54,6 +64,7 @@ export function listedTokens<T extends ListableToken>(
   tokens: Record<string, T> | null | undefined,
   programmableTokens: Record<string, T> | null | undefined,
   staked?: ReadonlyMap<string, StakedPart[]>,
+  sources?: StakedOnlySources,
 ): StakedRow<T>[] {
   if (!tokens) return [];
   const rows: StakedRow<T>[] = Object.entries(tokens).map(([unit, token]) => {
@@ -64,7 +75,7 @@ export function listedTokens<T extends ListableToken>(
     if (parts.length === 0 || unit in tokens) continue;
     // No record to copy: the row carries only what a listed row reads (every T field is optional
     // where this is called: the side panel's token rows).
-    rows.push({ ...stakedOnlyToken(unit), unit, stakedInDapps: parts } as unknown as StakedRow<T>);
+    rows.push({ ...stakedOnlyToken(unit, sources), stakedInDapps: parts } as unknown as StakedRow<T>);
   }
   const programmable: StakedRow<T>[] = Object.values(programmableTokens || {});
   return [...rows, ...programmable].filter((token) => {

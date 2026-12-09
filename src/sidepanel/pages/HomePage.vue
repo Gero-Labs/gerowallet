@@ -179,7 +179,7 @@ import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { Blockchain, Network } from '@/models/types';
 import { useMarketData } from '@/modules/market/composables/useMarketData';
 import { useAdaLovelace } from '../composables/useAdaLovelace';
-import { listedTokens, rowTotalQuantity, tokenRowDecimals, type ListableToken } from '../composables/listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, type ListableToken } from '../composables/listedTokens';
 import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
 import DappStakedBreakdown from '@/shared/components/DappStakedBreakdown.vue';
@@ -354,12 +354,6 @@ function formatPrice(price: number): string {
  */
 function rowDecimals(token: HomeTokenRow): number {
   return tokenRowDecimals(token) ?? 0;
-}
-
-/** A raw quantity of this row's token in whole units. */
-function wholeUnits(token: HomeTokenRow, raw: number): number {
-  const decimals = rowDecimals(token);
-  return decimals > 0 ? raw / Math.pow(10, decimals) : raw;
 }
 
 // The balance and value count what is staked in dApps too, as the list row does.

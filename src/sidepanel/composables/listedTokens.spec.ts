@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { listedTokens, rowTotalQuantity, tokenRowDecimals, type ListableToken } from './listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, type DecimalsRow, type ListableToken } from './listedTokens';
+import { formatTokenQuantity } from '@/shared/utils/format';
 import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 
 const token = (fields: ListableToken & { unit: string }) => fields;
@@ -94,6 +95,32 @@ describe('listedTokens with dApp-staked holdings', () => {
 
   it('is unchanged without staked holdings', () => {
     expect(listedTokens(tokens, null).map((t) => t.unit)).toEqual(['snek']);
+  });
+
+  // A token held only staked has no wallet record: without the unit's decimals the list showed
+  // 2,083,786,213 FLDT valued at raw x price, and sorted it to the top.
+  it('gives a staked-only row the unit\'s decimals, so it shows whole units', () => {
+    const FLDT = `${'57'.repeat(28)}464c4454`;
+    const rows = listedTokens<ListableToken & DecimalsRow>({}, null, new Map([[FLDT, [{ dappName: 'FluidTokens', quantity: 2083786213 }]]]), {
+      asset: () => undefined,
+      registry: () => undefined,
+      market: (unit) => (unit === FLDT ? { decimals: 6, ticker: 'FLDT', img: 'fldt.png' } : undefined),
+    });
+    const row = rows.find((t) => t.unit === FLDT)!;
+    expect(tokenRowDecimals(row)).toBe(6);
+    expect(wholeUnits(row, rowTotalQuantity(row))).toBeCloseTo(2083.786213, 6);
+    expect(formatTokenQuantity(wholeUnits(row, rowTotalQuantity(row)), tokenRowDecimals(row) ?? 0)).toBe('2,083.79');
+  });
+});
+
+describe('wholeUnits', () => {
+  it('divides by the row\'s decimals, top level or metadata', () => {
+    expect(wholeUnits({ metadata: { decimals: 6 } }, 2083786213)).toBeCloseTo(2083.786213, 6);
+    expect(wholeUnits({ decimals: 2 }, 150)).toBe(1.5);
+  });
+
+  it('is the raw quantity when the row states no decimals', () => {
+    expect(wholeUnits({}, 42)).toBe(42);
   });
 });
 

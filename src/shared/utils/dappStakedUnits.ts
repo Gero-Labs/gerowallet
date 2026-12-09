@@ -5,7 +5,9 @@
  */
 import type { DappStakedHoldings } from '@/chrome/dappStaked';
 import type { StakedPart } from '@/shared/utils/holdingRow';
-import { cip68Label } from '@/shared/utils/resolver';
+import { cip68Label, resolveAssetWithRow } from '@/shared/utils/resolver';
+import { networkStore } from '@/stores/networkStore';
+import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 
 const ASSET_NAME_DECODER = new TextDecoder('utf-8', { fatal: true });
 
@@ -40,7 +42,66 @@ export function stakedPartsByUnit(holdings: DappStakedHoldings | null | undefine
   return byUnit;
 }
 
-/** The token record of a unit held only staked (none available): nothing spendable, its name decoded. */
-export function stakedOnlyToken(unit: string): { quantity: number; policy_id: string; name?: string } {
-  return { quantity: 0, policy_id: unit.slice(0, 56), name: assetNameText(unit) };
+/** Market data for a unit, as the market API reports it. */
+export interface StakedOnlyMarket {
+  decimals?: number;
+  ticker?: string;
+  name?: string;
+  img?: string;
+}
+
+/**
+ * Where a staked-only unit's metadata comes from, in the dashboard row's order: the asset row
+ * `syncAssets` fetched for the staked unit (the network store), then market data, then the token
+ * registry (tokenMetadataStore). Defaults read the two stores; there is no default market source.
+ */
+export interface StakedOnlySources {
+  asset?: (unit: string) => unknown;
+  market?: (unit: string) => StakedOnlyMarket | null | undefined;
+  registry?: (unit: string) => { decimals?: number } | null | undefined;
+}
+
+/** The token record of a unit held only staked (none available). */
+export interface StakedOnlyToken {
+  quantity: number;
+  unit: string;
+  policy_id: string;
+  name?: string;
+  img?: string;
+  metadata?: { name?: string; ticker?: string; decimals?: number; logo?: string };
+}
+
+function decimalsCount(value: unknown): number | undefined {
+  const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+/**
+ * The token record of a unit held only staked: nothing spendable, with the unit's metadata
+ * (decimals, name, ticker, logo) from the sources the wallet already has, so every surface shows
+ * whole units, not the raw on-chain quantity. The one builder the dashboard and side panel share.
+ */
+export function stakedOnlyToken(unit: string, sources: StakedOnlySources = {}): StakedOnlyToken {
+  const assetRow = (sources.asset ?? ((u: string) => networkStore.assets?.[u]))(unit);
+  const registry = (sources.registry
+    ?? ((u: string) => (tokenMetadataStore.tokens as Record<string, { decimals?: number } | undefined>)?.[u]))(unit);
+  const market = sources.market?.(unit) ?? undefined;
+  const resolved = assetRow ? resolveAssetWithRow({ unit }, assetRow) : null;
+  const own = (resolved?.metadata ?? {}) as { name?: string; ticker?: string; decimals?: unknown; logo?: string };
+
+  const decimals = decimalsCount(own.decimals) ?? decimalsCount(market?.decimals) ?? decimalsCount(registry?.decimals);
+  const ticker = own.ticker || market?.ticker || undefined;
+  const fullName = own.name || market?.name || undefined;
+  const metadata = Object.fromEntries(Object.entries({ name: fullName, ticker, decimals, logo: own.logo || undefined })
+    .filter(([, value]) => value !== undefined)) as StakedOnlyToken['metadata'];
+  const img = (resolved?.img as string | undefined) || market?.img || undefined;
+
+  return {
+    quantity: 0,
+    unit,
+    policy_id: unit.slice(0, 56),
+    name: ticker || fullName || assetNameText(unit),
+    ...(img ? { img } : {}),
+    ...(Object.keys(metadata ?? {}).length > 0 ? { metadata } : {}),
+  };
 }
