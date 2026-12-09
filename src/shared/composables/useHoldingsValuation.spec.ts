@@ -366,6 +366,23 @@ describe('useHoldingsValuation — dApp-staked holdings', () => {
     expect(row.isDappStaked).toBeFalsy();
   });
 
+  // Two allowlisted deployments of one dApp: one part, summed, so the row names the dApp once.
+  it('merges two deployments of the same dApp into one staked part', () => {
+    fldtMarket();
+    walletStore.tokens = { [FLDT]: { unit: FLDT, name: 'FLDT', quantity: '1190256298', policy_id: FLDT.slice(0, 56) } };
+    walletStore.dappStaked = {
+      'fluidtokens-staking': { dappName: 'FluidTokens', lovelace: '0', units: { [FLDT]: '2000000000' } },
+      'fluidtokens-staking-v2': { dappName: 'FluidTokens', lovelace: '0', units: { [FLDT]: '83786213' } },
+    };
+
+    const row = useHoldingsValuation().holdings.value.find(r => r.unit === FLDT)!;
+    expect(row.stakedInDapps).toHaveLength(1);
+    expect(row.stakedInDapps![0].dappName).toBe('FluidTokens');
+    expect(row.stakedInDapps![0].balance).toBeCloseTo(2083.786213, 6);
+    expect(row.stakedInDapps![0].value).toBeCloseTo(2083.786213 * 0.021627, 6);
+    expect(row.balance).toBeCloseTo(3274.042511, 6);
+  });
+
   it('gives a unit held only staked a row with nothing available', () => {
     fldtMarket();
     staked({ [FLDT]: '2083786213' });

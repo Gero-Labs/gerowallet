@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { listedTokens, rowTotalQuantity, tokenRowDecimals, type ListableToken } from './listedTokens';
+import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 
 const token = (fields: ListableToken & { unit: string }) => fields;
 
@@ -79,6 +80,16 @@ describe('listedTokens with dApp-staked holdings', () => {
   it('gives a unit held only staked a row of its own with nothing available', () => {
     const only = listedTokens(tokens, null, staked).find((t) => t.unit === 'only');
     expect(only).toMatchObject({ unit: 'only', quantity: 0, stakedInDapps: [{ dappName: 'FluidTokens', quantity: 5 }] });
+  });
+
+  it('names a dApp with two deployments once, with the sum', () => {
+    const merged = stakedPartsByUnit({
+      v1: { dappName: 'FluidTokens', lovelace: '0', units: { fldt: '900' } },
+      v2: { dappName: 'FluidTokens', lovelace: '0', units: { fldt: '100' } },
+    });
+    const fldt = listedTokens(tokens, null, merged).find((t) => t.unit === 'fldt');
+    expect(fldt?.stakedInDapps).toEqual([{ dappName: 'FluidTokens', quantity: 1000 }]);
+    expect(rowTotalQuantity(fldt!)).toBe(1100);
   });
 
   it('is unchanged without staked holdings', () => {

@@ -1,6 +1,6 @@
 /**
  * The tokens (not ADA) a wallet has staked in allowlisted dApps, by unit: one part per dApp, in
- * raw on-chain quantities. The one fold every holdings surface reads, so the dashboard rows
+ * raw on-chain quantities (deployments of the same dApp summed). The one fold every holdings surface reads, so the dashboard rows
  * (useHoldingsValuation) and the side panel's token list (listedTokens) never disagree.
  */
 import type { DappStakedHoldings } from '@/chrome/dappStaked';
@@ -29,8 +29,11 @@ export function stakedPartsByUnit(holdings: DappStakedHoldings | null | undefine
     for (const [unit, raw] of Object.entries(holding?.units || {})) {
       const quantity = Number(raw);
       if (unit === 'lovelace' || !Number.isFinite(quantity) || quantity <= 0) continue;
+      // One part per dApp: two deployments of the same dApp add up, so a row never names it twice.
       const parts = byUnit.get(unit) ?? [];
-      parts.push({ dappName: holding.dappName, quantity });
+      const same = parts.find(part => part.dappName === holding.dappName);
+      if (same) same.quantity += quantity;
+      else parts.push({ dappName: holding.dappName, quantity });
       byUnit.set(unit, parts);
     }
   }
