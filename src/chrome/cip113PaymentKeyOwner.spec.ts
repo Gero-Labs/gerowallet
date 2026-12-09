@@ -20,6 +20,7 @@ vi.mock('@/api/cip113-registry-api', () => ({ fetchAllPolicyAssets: vi.fn(async 
 
 import Dexie from 'dexie';
 import { WalletBg, PROGRAMMABLE_SUBSCRIPTION_ADDRESS_CAP } from './walletBg';
+import { trustingProofGate } from '@/chrome/utxoProofGate.testing';
 import WalletStore, { walletStore, totalProgrammableLockedLovelace, type Account } from '@/stores/walletStore';
 import { TransactionsLoader } from '@/db/loaders/walletLoader';
 import { getAddress, getPaymentKeyExternal, getPaymentKeyInternal, getRewardAddress, getStakeKey } from './serialization';
@@ -81,6 +82,8 @@ function bootWallet(overrides: Record<string, unknown> = {}): WalletBg {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture stands in for the persisted Wallet record
   const bg = new WalletBg(wallet as any);
   bg.syncService.syncAssets = vi.fn().mockResolvedValue(undefined);
+  // These specs are about the partition, not about proofs: take every report as proven.
+  bg.utxoProofGate = trustingProofGate();
   return bg;
 }
 

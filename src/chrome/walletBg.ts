@@ -79,6 +79,9 @@ import {
   type BitcoinWatchDepth,
 } from '@/chains/bitcoin/bitcoinWatchDepth';
 import WalletStore, { spendableControlledAmount, type Account } from '@/stores/walletStore';
+import { getPrivate, setPrivate } from '@/utils/privateStore';
+import { backendSource, historySource } from '@/shared/utils/provenInputs';
+import { UtxoProofGate, proofRetryDelayMs, summarizeUnconfirmed } from '@/chrome/utxoProofGate';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import {
   analyzeTransactionForSignatures,
@@ -538,8 +541,13 @@ export class WalletBg {
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
-    this.setAssets(utxos);
-    WalletStore.setUtxos(utxos);
+    // Only outputs proven to exist on chain become spendable (issue 1515); the rest wait,
+    // unconfirmed, while the proofs run in the background.
+    this.reportedSpendable = utxos;
+    this.proofAttempt = 0;
+    await this.publishSpendable();
+    void this.utxoProofGate.retainOnly(utxos);
+    this.runUtxoProofs();
 
     // Re-aggregate so metadata fetched above is picked up. Best-effort — syncAssets()
     // does not await its write — but without it decimals/ticker stay stale forever.
@@ -567,6 +575,70 @@ export class WalletBg {
         await this.clearPersistedUtxos();
       }
     }
+  }
+
+  // Proof that synced UTxOs exist on chain (issue 1515, utxoProofGate.ts).
+
+  /** The spendable half as last reported (proven or not). The cache keeps this whole set. */
+  private reportedSpendable: Cardano.Utxo[] = [];
+  private proofAttempt = 0;
+  private proofTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Overridable in tests; the real gate proves from the wallet's records, then gero-backend. */
+  utxoProofGate: UtxoProofGate = new UtxoProofGate({
+    sources: () => [
+      historySource(WalletStore.state.transactions as unknown[]),
+      backendSource(this.network),
+    ],
+    store: {
+      load: async () => (await getPrivate<string[]>(this.utxoProofKey())) ?? [],
+      save: (entries) => setPrivate(this.utxoProofKey(), entries),
+    },
+  });
+
+  private utxoProofKey(): string {
+    return `utxoProofs:${this.id}`;
+  }
+
+  /**
+   * Whether this instance still serves the logged, unlocked wallet. A proof can land after a
+   * switch, a lock or a logout, and must not put UTxOs back into a store that was cleared.
+   */
+  private servesLoggedWallet(): boolean {
+    const logged = WalletStore.state.loggedWallet as { id?: unknown } | null;
+    return !!logged && logged.id === this.id && !WalletStore.state.isLocked;
+  }
+
+  /** Put the proven part of the reported set in the store, and summarize the rest. */
+  private async publishSpendable(): Promise<void> {
+    await this.utxoProofGate.ready();
+    const { proven, pending } = this.utxoProofGate.partition(this.reportedSpendable);
+    this.setAssets(proven);
+    WalletStore.setUtxos(proven);
+    // setUtxos keeps the old collateral for an empty set; an empty proven set has none.
+    if (proven.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
+    WalletStore.setUnconfirmedFunds(summarizeUnconfirmed(pending));
+  }
+
+  /** Prove what is still open; publish what got proven; ask again later for the rest. */
+  private runUtxoProofs(): void {
+    if (this.proofTimer) {
+      clearTimeout(this.proofTimer);
+      this.proofTimer = null;
+    }
+    const gate = this.utxoProofGate;
+    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    if (open.length === 0) return;
+    void gate.prove(open).then(async (added) => {
+      if (!this.servesLoggedWallet()) return;
+      if (added) await this.publishSpendable();
+      const still = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+      if (still.length === 0) return;
+      this.proofTimer = setTimeout(() => {
+        this.proofTimer = null;
+        if (this.servesLoggedWallet()) this.runUtxoProofs();
+      }, proofRetryDelayMs(this.proofAttempt++));
+    }).catch((e) => debugLog('UTxO proofs: could not publish', e));
   }
 
   /** Drop the whole UTxO cache. Used when a partial write would be read as authoritative. */

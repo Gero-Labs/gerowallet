@@ -9060,6 +9060,8 @@ export default {
   'assets.bitcoin': 'Bitcoin',
   'bitcoin.ecosystem': 'Bitcoin ecosystem',
   'bitcoin.unconfirmedAmount': '+{amount} unconfirmed',
+  'wallet.unconfirmedFunds.note': '{amount} is still being confirmed, so you can\'t spend it yet. This usually takes a few minutes.',
+  'wallet.unconfirmedFunds.noteTokens': '{amount} and some tokens are still being confirmed, so you can\'t spend them yet. This usually takes a few minutes.',
   'bitcoin.etaMinutes': '~{minutes} min',
   'bitcoin.feeSpeed': 'Fee speed',
   'bitcoin.feeRatesLoading': 'Getting current network fees...',

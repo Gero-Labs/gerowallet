@@ -8953,6 +8953,8 @@ export default {
   'assets.bitcoin': 'Bitcoin',
   'bitcoin.ecosystem': 'Bitcoin-Ökosystem',
   'bitcoin.unconfirmedAmount': '+{amount} unbestätigt',
+  'wallet.unconfirmedFunds.note': '{amount} wird noch bestätigt, deshalb kannst du den Betrag noch nicht ausgeben. Das dauert meist nur ein paar Minuten.',
+  'wallet.unconfirmedFunds.noteTokens': '{amount} und einige Token werden noch bestätigt, deshalb kannst du sie noch nicht ausgeben. Das dauert meist nur ein paar Minuten.',
   'bitcoin.etaMinutes': '~{minutes} Min.',
   'bitcoin.feeSpeed': 'Gebührenstufe',
   'bitcoin.feeRatesLoading': 'Aktuelle Netzwerkgebühren werden abgerufen...',
