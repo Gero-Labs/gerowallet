@@ -1,5 +1,5 @@
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
-import { reduceDappStaked, type DappStakedHoldings } from './dappStaked';
+import { reduceDappStaked, isStakedUnit, type DappStakedHoldings } from './dappStaked';
 import type Dexie from 'dexie';
 import { type StoredTransaction } from '@/models/transaction.types';
 import { Api } from '@/api/api';
@@ -443,7 +443,7 @@ export class WalletBg {
       if (partitionKnown) {
         this.setProgrammableAssets([]);
         this.setListedUtxos([]);
-        this.dappStaked = {};
+        this.setDappStakedHoldings({});
         if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed']);
       }
       return;
@@ -552,7 +552,7 @@ export class WalletBg {
     const stakedUnits = dappStakingDeployments.flatMap((d) => d.stakedUnits);
     for (const [, txOut] of dappStaked) {
       txOut.value.assets?.keys().forEach((key: string) => {
-        if (stakedUnits.some((s) => key === s || (s.length === 56 && key.startsWith(s)))) uniqueAssets.add(key);
+        if (isStakedUnit(key, stakedUnits)) uniqueAssets.add(key);
       });
     }
 
@@ -566,9 +566,9 @@ export class WalletBg {
     // findProgrammableInputs() reports clean, which is a window for an external transfer.
     if (partitionKnown) {
       this.setProgrammableAssets(programmable);
-      // Display only; the store forwards it (never persisted: the proof-token rule is re-run on
-      // every push, and a stale cache has no dApp-staked half).
-      this.dappStaked = reduceDappStaked(dappStaked, dappStakingDeployments);
+      // Display and locked-ADA netting; forwarded to the store (the proof-token rule is re-run
+      // on every push, and a stale cache has no dApp-staked half).
+      this.setDappStakedHoldings(reduceDappStaked(dappStaked, dappStakingDeployments));
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
@@ -625,7 +625,14 @@ export class WalletBg {
   /** The spendable half as last reported (proven or not). The cache keeps this whole set. */
   private reportedSpendable: Cardano.Utxo[] = [];
   /** The wallet's proven dApp-staked holdings as of the last full partition (display only). */
-  dappStaked: DappStakedHoldings = {};
+  private dappStakedHoldings: DappStakedHoldings = {};
+  get dappStaked(): DappStakedHoldings {
+    return this.dappStakedHoldings;
+  }
+  private setDappStakedHoldings(holdings: DappStakedHoldings) {
+    this.dappStakedHoldings = holdings;
+    WalletStore.setDappStaked(holdings);
+  }
   private proofAttempt = 0;
   private proofTimer: ReturnType<typeof setTimeout> | null = null;
   /**

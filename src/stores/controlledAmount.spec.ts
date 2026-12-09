@@ -26,6 +26,7 @@ import WalletStore, {
   hasLockedLovelace,
   totalProgrammableLockedLovelace,
   totalListedLockedLovelace,
+  totalDappStakedLovelace,
   type Account,
 } from './walletStore';
 import type { OwnListing } from '@/chrome/nftMarket/ownListings';
@@ -249,5 +250,62 @@ describe('spendable controlled_amount with own listings', () => {
     WalletStore.logout();
     expect(walletStore.listedListings).toEqual([]);
     expect(totalListedLockedLovelace()).toBe(0n);
+  });
+});
+
+describe('dApp-staked holdings', () => {
+  const held = (lovelace: string) => ({ fx: { dappName: 'Fixture', lovelace, units: {} } });
+
+  beforeEach(() => {
+    WalletStore.setProgrammableTokens({}, '0');
+    WalletStore.setListedListings([]);
+    WalletStore.setDappStaked({});
+    WalletStore.setAccount(null);
+  });
+
+  it('nets the staked lovelace from the provider total', () => {
+    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.setAccount(account('12706195971'));
+
+    expect(walletStore.account?.controlled_amount).toBe('12703584111');
+    expect(walletStore.account?.controlled_amount_total).toBe('12706195971');
+  });
+
+  it('is idempotent when applied twice', () => {
+    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.setAccount(account('12706195971'));
+    WalletStore.setAccount(walletStore.account);
+
+    expect(walletStore.account?.controlled_amount).toBe('12703584111');
+  });
+
+  it('re-derives an account that landed before the holdings', () => {
+    WalletStore.setAccount(account('12706195971'));
+    WalletStore.setDappStaked(held('2611860'));
+
+    expect(walletStore.account?.controlled_amount).toBe('12703584111');
+  });
+
+  it('counts a malformed lovelace as zero without throwing', () => {
+    WalletStore.setDappStaked(held('x'));
+    expect(totalDappStakedLovelace()).toBe(0n);
+    WalletStore.setAccount(account('5000000'));
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
+  });
+
+  it('is locked lovelace on its own', () => {
+    WalletStore.setDappStaked(held('2611860'));
+    expect(hasLockedLovelace()).toBe(true);
+  });
+
+  it('clears on logout and on a wallet switch', () => {
+    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.clearForWalletSwitch();
+    expect(walletStore.dappStaked).toEqual({});
+
+    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.logout();
+    expect(walletStore.dappStaked).toEqual({});
+    expect(totalDappStakedLovelace()).toBe(0n);
   });
 });

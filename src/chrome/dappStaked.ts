@@ -28,7 +28,7 @@ function paymentScriptHash(address: string): string | null {
   }
 }
 
-function isStakedUnit(unit: string, stakedUnits: readonly string[]): boolean {
+export function isStakedUnit(unit: string, stakedUnits: readonly string[]): boolean {
   return stakedUnits.some((s) => unit === s || (s.length === POLICY_LENGTH && unit.startsWith(s)));
 }
 
