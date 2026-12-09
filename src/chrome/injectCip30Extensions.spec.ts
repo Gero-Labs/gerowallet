@@ -39,6 +39,12 @@ describe('CIP-30 getExtensions()', () => {
     expect(attached(api)).toEqual([]);
   });
 
+  it('reports CIP-103 when it is requested, and attaches signTxs', async () => {
+    const api = await provider.enable({ extensions: [{ cip: 103 }] });
+    expect(await reported(api)).toEqual([103]);
+    expect(typeof (api['cip103'] as { signTxs?: unknown })?.signTxs).toBe('function');
+  });
+
   it('reports CIP-142 when it is requested, and attaches it', async () => {
     const api = await provider.enable({ extensions: [{ cip: 142 }] });
     expect(await reported(api)).toEqual([142]);
@@ -103,7 +109,7 @@ describe('CIP-30 getExtensions()', () => {
 
 describe('CIP-30 supportedExtensions', () => {
   it('advertises the extensions enable() can attach, and not CIP-30 itself', () => {
-    expect(provider.supportedExtensions.map(e => e.cip).sort((a, b) => a - b)).toEqual([95, 104, 142]);
+    expect(provider.supportedExtensions.map(e => e.cip).sort((a, b) => a - b)).toEqual([95, 103, 104, 142]);
   });
 
   it('attaches every extension it advertises', async () => {

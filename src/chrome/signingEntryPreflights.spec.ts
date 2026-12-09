@@ -48,7 +48,17 @@ function checksBefore(block: string, check: string, route: string) {
 }
 
 describe('signTx entry points run the entry refusal first', () => {
-  it('CIP-30 signTx', () => checksBefore(handler('METHOD.signTx'), 'dappSignRefusal(request.data?.tx)', 'sendToMiniGero('));
+  it('CIP-30 signTx', () => checksBefore(handler('METHOD.signTx'), 'dappSignRefusal(request.data?.tx)', 'routeDappSignPrompt('));
+  // CIP-103 (issue 1108): every transaction of the batch, and the software-wallet gate, before the prompt.
+  it('CIP-103 signTxs', () => {
+    const block = handler('METHOD.signTxs');
+    checksBefore(block, 'isWhitelisted(', 'routeDappSignPrompt(');
+    checksBefore(block, 'parseSignTxsRequest(', 'routeDappSignPrompt(');
+    checksBefore(block, 'decodeBatch(', 'routeDappSignPrompt(');
+    checksBefore(block, 'CIP103_HARDWARE_REFUSAL_MESSAGE', 'routeDappSignPrompt(');
+    checksBefore(block, 'dappSignRefusal(', 'routeDappSignPrompt(');
+    checksBefore(block, 'openDappMarketPass(', 'routeDappSignPrompt(');
+  });
   it('WalletConnect cardano_signTx', () => checksBefore(caseBlock(walletConnect, 'cardano_signTx'), 'dappSignRefusal(wcTx)', 'routeWcSigningRequest('));
   it('CIP-45 signTx', () => {
     const block = caseBlock(cip45, 'signTx');

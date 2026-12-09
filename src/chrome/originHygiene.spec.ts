@@ -191,7 +191,8 @@ describe('embedding-site warning on popup approvals (PR #2 review)', () => {
   it('the background hands the popup the browser-derived embedding site, overriding anything in the request', () => {
     const bg = read('chrome/background.ts');
     expect(bg).toContain('Messaging.sendToPopupInternal(newTab.id, { ...request, embeddedIn: enablePayload.embeddedIn })');
-    expect(bg).toContain('{ ...JSON.parse(JSON.stringify(request)), embeddedIn: signTxPayload.embeddedIn }');
+    // signTx and signTxs share routeDappSignPrompt, which hands the popup its payload's embedding site.
+    expect(bg).toContain('{ ...JSON.parse(JSON.stringify(request)), embeddedIn: payload.embeddedIn }');
     expect(bg).toContain('Messaging.sendToPopupInternal(tab.id, { ...request, embeddedIn: signDataPayload.embeddedIn })');
   });
 
