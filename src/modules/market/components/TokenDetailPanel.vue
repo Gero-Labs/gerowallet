@@ -77,6 +77,7 @@
       :parts="stakedBreakdown.parts"
       :ticker="token.ticker"
       :hide-amounts="!!walletStore.config?.hideBalances"
+      :ada="!!token.isDappStaked"
       class="mx-4 mb-2"
     />
 

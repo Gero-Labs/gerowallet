@@ -16,7 +16,7 @@
       </div>
     </dl>
     <p v-for="dapp in dappNames" :key="dapp" class="dapp-staked-breakdown__hint t-caption">
-      {{ $t('dappStaked.unstakeHint', { dapp }) }}
+      {{ $t(ada ? 'dappStaked.adaUnstakeHint' : 'dappStaked.unstakeHint', { dapp }) }}
     </p>
   </div>
 </template>
@@ -33,6 +33,8 @@ const props = defineProps<{
   ticker: string;
   /** The wallet hides its balances: the lines keep their labels, the amounts are masked. */
   hideAmounts?: boolean;
+  /** What is staked is ADA (a staked-ADA row), not tokens: the hint says so. */
+  ada?: boolean;
 }>();
 
 const amount = (value: number) => (props.hideAmounts ? '••••••' : `${formatAmount2(value)} ${props.ticker}`.trim());

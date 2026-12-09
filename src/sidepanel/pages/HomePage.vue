@@ -123,6 +123,7 @@
           :parts="selectedStaked.parts"
           :ticker="selectedToken.ticker || selectedToken.name || ''"
           :hide-amounts="!!walletStore.config?.hideBalances"
+          :ada="selectedToken.unit === 'lovelace'"
           class="mt-4"
         />
 

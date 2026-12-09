@@ -9677,4 +9677,5 @@ export default {
   'dappStaked.stakedIn': 'Staked · {dapp}',
   'dappStaked.unstakeHint': 'These tokens are held by {dapp}\'s contract. Unstake them in {dapp} to send them.',
   'dappStaked.adaRow': 'ADA staked in {dapp}',
+  'dappStaked.adaUnstakeHint': 'This ADA is held by {dapp}\'s contract. Unstake it in {dapp} to send it.',
 }
