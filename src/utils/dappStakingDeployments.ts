@@ -22,9 +22,35 @@ export interface DappStakingDeployment {
 }
 
 export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
-  // FluidTokens staking. Evidence: staking tx
-  // 749f00eefd1b8d414894c9ee04277f8f9f97ff14157e1737d000ca6e228ac919
-  // Ships when the hash and proof-policy minting are confirmed (spec: Blocker).
+  // FluidTokens FLDT staking. COMMENTED OUT: mainnet stays empty until every item below is
+  // confirmed and recorded in the review (spec: Blocker). Read so far from one staking
+  // transaction only.
+  //
+  // Review checklist, before this entry is uncommented:
+  //  1. Confirm the script hash on an independent source (FluidTokens' published contracts or
+  //     docs, or a second staking transaction found without this one), not only the tx below.
+  //  2. Confirm who can mint under the proof policy: it must be the staking contract alone
+  //     (minting validator or native script read on chain). If anyone can mint it, the proof
+  //     token proves nothing and any stray FLDT at the script counts as staked.
+  //  3. Confirm whether a staker can choose the output's stake credential, and whether the
+  //     contract requires the datum owner to match it. If the stake part is free and the owner
+  //     is not checked, a third party can stake their own FLDT under someone else's stake key:
+  //     real, priced tokens would appear staked in that wallet, which can never unstake them.
+  //     Either the contract binds the two, or reduceDappStaked must check the datum owner first.
+  //  4. Record the source and set `reviewedAt` to the review date.
+  //
+  // {
+  //   id: 'fluidtokens-fldt-v1',
+  //   dappName: 'FluidTokens',
+  //   scriptHash: 'feaa5db64fbf8e2ec9d9913af3ceac45139ae0ca608966412eadb4f1',
+  //   stakedUnits: ['577f0b1342f8f8f4aed3388b80a8535812950c7a892495c0ecdf0f1e0014df10464c4454'],
+  //   proofPolicy: '6cbe83f55737c61f654d5e8f7a0c04fb6e208e76aaa0a7dc4519d36e',
+  //   evidence: {
+  //     stakingTx: '749f00eefd1b8d414894c9ee04277f8f9f97ff14157e1737d000ca6e228ac919',
+  //     source: 'staking tx 749f00ee...: FLDT and one proof token paid to the script under the staker\'s own stake key',
+  //     reviewedAt: 'YYYY-MM-DD',
+  //   },
+  // },
 ];
 
 export const DAPP_STAKING_PREPROD: readonly DappStakingDeployment[] = [];
@@ -33,11 +59,25 @@ export const DAPP_STAKING_PREVIEW: readonly DappStakingDeployment[] = [];
 
 const HASH_56 = /^[0-9a-f]{56}$/;
 const UNIT = /^[0-9a-f]{56}(?:[0-9a-f]{2})*$/;
+const TX_ID = /^[0-9a-f]{64}$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The review evidence, trimmed, or null when any part is missing or malformed. */
+function validEvidence(evidence: DappStakingDeployment['evidence'] | undefined): DappStakingDeployment['evidence'] | null {
+  if (!evidence || typeof evidence !== 'object') return null;
+  const stakingTx = String(evidence.stakingTx ?? '').trim().toLowerCase();
+  const source = String(evidence.source ?? '').trim();
+  const reviewedAt = String(evidence.reviewedAt ?? '').trim();
+  if (!TX_ID.test(stakingTx) || !source || !DATE.test(reviewedAt)) return null;
+  return { stakingTx, source, reviewedAt };
+}
 
 /**
  * Keeps only well-formed entries: script hash and proof policy are 56 lowercase hex, every
- * staked unit is 56+ hex (policy id plus optional asset name), ids are unique (the first
- * wins). Values are trimmed and lower-cased. Everything downstream takes the result as granted.
+ * staked unit is 56+ hex (policy id plus optional asset name), the dApp name is not blank, the
+ * evidence names a 64-hex staking tx, a non-empty source and a YYYY-MM-DD review date (an entry
+ * without review evidence is not reviewed), ids are unique (the first wins). Values are trimmed
+ * and hashes lower-cased. Everything downstream takes the result as granted.
  */
 export function validDappStakingDeployments(
   list: readonly DappStakingDeployment[],
@@ -49,11 +89,14 @@ export function validDappStakingDeployments(
     const scriptHash = String(entry.scriptHash ?? '').trim().toLowerCase();
     const proofPolicy = String(entry.proofPolicy ?? '').trim().toLowerCase();
     const units = (entry.stakedUnits ?? []).map((u) => String(u).trim().toLowerCase());
+    const dappName = String(entry.dappName ?? '').trim();
+    const evidence = validEvidence(entry.evidence);
     if (!id || ids.has(id)) continue;
+    if (!dappName || !evidence) continue;
     if (!HASH_56.test(scriptHash) || !HASH_56.test(proofPolicy)) continue;
     if (units.length === 0 || !units.every((u) => UNIT.test(u))) continue;
     ids.add(id);
-    out.push({ ...entry, id, scriptHash, proofPolicy, stakedUnits: units });
+    out.push({ ...entry, id, dappName, scriptHash, proofPolicy, stakedUnits: units, evidence });
   }
   return out;
 }

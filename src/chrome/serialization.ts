@@ -248,9 +248,9 @@ export type UtxoPartition =
   | 'foreign';
 
 /**
- * Classify a UTxO's address for the CIP-113 and Gero-listing partitions, kept standalone so the
- * security-critical branches are directly testable: a mistake either exposes a locked token or
- * a listed NFT to spending, or makes ordinary funds invisible and unspendable.
+ * Classify a UTxO's address for the CIP-113, Gero-listing and dApp-staking partitions, kept
+ * standalone so the security-critical branches are directly testable: a mistake either exposes a
+ * locked token or a listed NFT to spending, or makes ordinary funds invisible and unspendable.
  *
  * Order matters — the spendable checks run first, including keeping non-base and
  * unparseable addresses spendable, so nothing spendable can be demoted by the
@@ -272,6 +272,14 @@ export type UtxoPartition =
  *        a different reward address that gero-sync never returns for this wallet, and is not
  *        this wallet's to show or to subtract from its balance. Unlike the CIP-113 owner set,
  *        which accepts payment keys too. Empty (the default) recognises no listing as own.
+ * @param dappStakingScriptHashes the payment script hashes of the allowlisted dApp staking
+ *        contracts on this network (dappStakingDeployments.ts, re-validated in networks.ts).
+ *        Checked after the CIP-113 and listed branches, so a hash on either of those lists keeps
+ *        that meaning. Empty (the default) disables the branch.
+ * @param dappStakingOwnerCredentials what counts as "own stake" for the dApp staking branch:
+ *        the wallet's STAKE key credential only, as for listings. A staking UTxO under any other
+ *        stake key is `dapp-staked-other`. This decides the partition only: what is shown is
+ *        decided by the proof token (reduceDappStaked). Empty (the default) recognises none.
  */
 export function classifyUtxoAddress(
   address: string,

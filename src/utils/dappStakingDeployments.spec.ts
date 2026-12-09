@@ -51,6 +51,26 @@ describe('validDappStakingDeployments', () => {
     expect(out[0].scriptHash).toBe(H);
   });
 
+  it('drops an entry with an empty or whitespace dApp name', () => {
+    expect(validDappStakingDeployments([entry({ dappName: '' })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ dappName: '   ' })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ dappName: undefined as unknown as string })])).toEqual([]);
+  });
+
+  it('drops an entry with missing or malformed review evidence', () => {
+    const evidence = entry().evidence;
+    expect(validDappStakingDeployments([entry({ evidence: undefined as unknown as DappStakingDeployment['evidence'] })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ evidence: { ...evidence, stakingTx: '1'.repeat(63) } })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ evidence: { ...evidence, stakingTx: 'g'.repeat(64) } })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ evidence: { ...evidence, source: '  ' } })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ evidence: { ...evidence, reviewedAt: '' } })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ evidence: { ...evidence, reviewedAt: '9 Dec 2026' } })])).toEqual([]);
+  });
+
+  it('trims the dApp name', () => {
+    expect(validDappStakingDeployments([entry({ dappName: ' FluidTokens ' })])[0].dappName).toBe('FluidTokens');
+  });
+
   it('lower-cases and trims valid entries', () => {
     const out = validDappStakingDeployments([
       entry({
