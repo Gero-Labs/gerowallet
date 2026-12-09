@@ -149,6 +149,31 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
     expect(walletStore.unconfirmedFunds.count).toBe(0);
   });
 
+  it('keeps its backoff across pushes that bring the same unconfirmed outputs', async () => {
+    const bg = bootWallet();
+    // gero-backend's CBOR writer lags: every ask comes back empty.
+    const asked = vi.fn(async () => new Map<string, string>());
+    const { UtxoProofGate } = await import('./utxoProofGate');
+    bg.utxoProofGate = new UtxoProofGate({ sources: () => [asked], store: { load: async () => [], save: async () => {} } });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const waiting = utxo('a'.repeat(64), 3_000_000n);
+
+    await bg.applyUtxos([waiting]);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    // New blocks, same unconfirmed output: the scheduled retry is left to run, no ask per block.
+    await bg.applyUtxos([waiting]);
+    await bg.applyUtxos([waiting]);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    // A push with a new unconfirmed output asks at once.
+    await bg.applyUtxos([waiting, utxo('b'.repeat(64), 4_000_000n)]);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
   it('remembers a proof across a restart, so a login does not wait for it again', async () => {
     const real = creatingTx('4');
     WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);

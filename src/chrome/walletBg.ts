@@ -544,10 +544,22 @@ export class WalletBg {
     // Only outputs proven to exist on chain become spendable (issue 1515); the rest wait,
     // unconfirmed, while the proofs run in the background.
     this.reportedSpendable = utxos;
-    this.proofAttempt = 0;
     await this.publishSpendable();
     void this.utxoProofGate.retainOnly(utxos);
-    this.runUtxoProofs();
+    // A push that brings new unconfirmed outputs proves them now and starts the backoff again.
+    // A push with the same ones (each new block while gero-backend's CBOR writer lags) leaves
+    // a scheduled retry alone, so the backoff can reach its cap; it only checks the wallet's own
+    // records, which cost nothing and may now hold the transaction (a send's change).
+    const openKey = this.openProofKey();
+    if (openKey !== this.lastOpenProofKey) {
+      this.lastOpenProofKey = openKey;
+      this.proofAttempt = 0;
+      this.runUtxoProofs();
+    } else if (!this.proofTimer && this.proofRounds === 0) {
+      this.runUtxoProofs();
+    } else {
+      this.proveFromOwnRecords();
+    }
 
     // Re-aggregate so metadata fetched above is picked up. Best-effort — syncAssets()
     // does not await its write — but without it decimals/ticker stay stale forever.
@@ -583,13 +595,24 @@ export class WalletBg {
   private reportedSpendable: Cardano.Utxo[] = [];
   private proofAttempt = 0;
   private proofTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The unconfirmed outputs the backoff is counting for (openProofKey). */
+  private lastOpenProofKey = '';
+  /** Proof rounds started and not yet settled. */
+  private proofRounds = 0;
+
+  /** The reported outputs still waiting for a proof that could still come, as one key. */
+  private openProofKey(): string {
+    const gate = this.utxoProofGate;
+    return gate.partition(this.reportedSpendable).pending
+      .filter((utxo) => !gate.isContradicted(utxo))
+      .map(([txIn]) => `${txIn.txId}#${txIn.index}`)
+      .sort()
+      .join(',');
+  }
 
   /** Overridable in tests; the real gate proves from the wallet's records, then gero-backend. */
   utxoProofGate: UtxoProofGate = new UtxoProofGate({
-    sources: () => [
-      historySource(WalletStore.state.transactions as unknown[]),
-      backendSource(this.network),
-    ],
+    sources: () => [...this.ownRecordSources(), backendSource(this.network)],
     store: {
       load: async () => (await getPrivate<string[]>(this.utxoProofKey())) ?? [],
       save: (entries) => setPrivate(this.utxoProofKey(), entries),
@@ -620,6 +643,21 @@ export class WalletBg {
     WalletStore.setUnconfirmedFunds(summarizeUnconfirmed(pending));
   }
 
+  /** The proof sources that read only what the wallet already holds. */
+  private ownRecordSources() {
+    return [historySource(WalletStore.state.transactions as unknown[])];
+  }
+
+  /** Prove what the wallet's own records can, without asking gero-backend or touching the retry. */
+  private proveFromOwnRecords(): void {
+    const gate = this.utxoProofGate;
+    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    if (open.length === 0) return;
+    void gate.prove(open, this.ownRecordSources()).then(async (added) => {
+      if (added && this.servesLoggedWallet()) await this.publishSpendable();
+    }).catch((e) => debugLog('UTxO proofs: could not publish', e));
+  }
+
   /** Prove what is still open; publish what got proven; ask again later for the rest. */
   private runUtxoProofs(): void {
     if (this.proofTimer) {
@@ -629,16 +667,21 @@ export class WalletBg {
     const gate = this.utxoProofGate;
     const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
     if (open.length === 0) return;
+    this.proofRounds++;
     void gate.prove(open).then(async (added) => {
       if (!this.servesLoggedWallet()) return;
       if (added) await this.publishSpendable();
       const still = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+      // Overlapping rounds (a push with new outputs during one) keep a single retry.
+      if (this.proofTimer) clearTimeout(this.proofTimer);
+      this.proofTimer = null;
       if (still.length === 0) return;
       this.proofTimer = setTimeout(() => {
         this.proofTimer = null;
         if (this.servesLoggedWallet()) this.runUtxoProofs();
       }, proofRetryDelayMs(this.proofAttempt++));
-    }).catch((e) => debugLog('UTxO proofs: could not publish', e));
+    }).catch((e) => debugLog('UTxO proofs: could not publish', e))
+      .finally(() => { this.proofRounds--; });
   }
 
   /** Drop the whole UTxO cache. Used when a partial write would be read as authoritative. */
