@@ -428,9 +428,9 @@ export class WalletBg {
    * Called on login (from DB) and when server UTxOs arrive.
    *
    * @param partitionKnown whether this set accounts for ALL halves of the partition
-   *   (spendable, CIP-113, the wallet's own Gero listings). False only for a cache written
-   *   before the programmable half was persisted: aggregating from it would report zero
-   *   locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
+   *   (spendable, CIP-113, the wallet's own Gero listings, dApp-staked holdings). False only
+   *   for a cache written before the programmable half was persisted: aggregating from it would
+   *   report zero locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
    */
   async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true) {
     if (!utxos || utxos.length === 0) {
@@ -444,7 +444,7 @@ export class WalletBg {
         this.setProgrammableAssets([]);
         this.setListedUtxos([]);
         this.setDappStakedHoldings({});
-        if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed']);
+        if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed', 'dapp-staked']);
       }
       return;
     }
@@ -566,8 +566,8 @@ export class WalletBg {
     // findProgrammableInputs() reports clean, which is a window for an external transfer.
     if (partitionKnown) {
       this.setProgrammableAssets(programmable);
-      // Display and locked-ADA netting; forwarded to the store (the proof-token rule is re-run
-      // on every push, and a stale cache has no dApp-staked half).
+      // Display and locked-ADA netting; forwarded to the store. The proof-token rule is re-run on
+      // every push and on every cache replay (the cache keeps these rows tagged `dapp-staked`).
       this.setDappStakedHoldings(reduceDappStaked(dappStaked, dappStakingDeployments));
     }
 
@@ -609,6 +609,7 @@ export class WalletBg {
           ...serializeUtxoRows(utxos, 'spendable'),
           ...serializeUtxoRows(programmable, 'programmable'),
           ...serializeUtxoRows(listed, 'listed'),
+          ...serializeUtxoRows(dappStaked, 'dapp-staked'),
         ]);
       } catch (e) {
         // Half a partition is worse than none: a cache holding only the spendable rows

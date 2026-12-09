@@ -727,4 +727,55 @@ describe('dApp-staked UTxOs: the partition', () => {
 
     expect(bg.dappStaked).toEqual({});
   });
+
+  describe('across a service-worker restart', () => {
+    const STAKED_COINS = 3_000_000n;
+    const stakedUtxo = () => utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), STAKED_COINS, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+
+    it('persists the staking UTxO tagged `dapp-staked`', async () => {
+      const bg = bootWallet(makeWallet());
+      await bg.applyUtxos([spendableUtxo(), stakedUtxo()], true);
+
+      const rows = await (await bg.getDb()).table('utxos').toArray();
+      expect(rows.map((r) => `${r.partition}:${r.txId}`).sort()).toEqual([
+        `dapp-staked:${STAKED_TX}`,
+        `spendable:${SPENDABLE_TX}`,
+      ]);
+    });
+
+    it('restores the holdings and the netting with no live sync', async () => {
+      const wallet = makeWallet();
+      const bg = bootWallet(wallet);
+      await bg.applyUtxos([spendableUtxo(), stakedUtxo()], true);
+      await bg.setAccountInfo({ controlled_amount: (SPENDABLE_COINS + STAKED_COINS).toString() });
+
+      WalletStore.clearForWalletSwitch();
+      expect(walletStore.dappStaked).toEqual({});
+      const restored = bootWallet(wallet);
+      await loginFromCache(restored);
+
+      const expected = { fx: { dappName: 'Fixture', lovelace: STAKED_COINS.toString(), units: { [STAKED_UNIT]: '500' } } };
+      expect(restored.dappStaked).toEqual(expected);
+      expect(walletStore.dappStaked).toEqual(expected);
+      expect(walletStore.account?.controlled_amount).toBe(SPENDABLE_COINS.toString());
+      expect(refs(walletStore.utxos)).toEqual([`${SPENDABLE_TX}#0`]);
+    });
+
+    it('does not resurrect staked holdings after an empty push', async () => {
+      const wallet = makeWallet();
+      const bg = bootWallet(wallet);
+      await bg.applyUtxos([spendableUtxo(), stakedUtxo()], true);
+      await bg.applyUtxos([], true);
+
+      const rows = await (await bg.getDb()).table('utxos').toArray();
+      expect(rows.filter((r) => r.partition === 'dapp-staked')).toEqual([]);
+
+      WalletStore.clearForWalletSwitch();
+      const restored = bootWallet(wallet);
+      await loginFromCache(restored);
+      expect(restored.dappStaked).toEqual({});
+    });
+  });
 });
