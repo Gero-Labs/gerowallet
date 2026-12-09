@@ -50,6 +50,19 @@ describe('Copy link', () => {
     }
   });
 
+  it('after the clipboard refused, copies the same link on the next press', async () => {
+    const setup = shallowRef<SetupViewModel | null>(setupWith([row('aa')]));
+    const makeLink = vi.fn(async () => answer('aa'));
+    const { copy, copied } = useCopyLink({ setup, makeLink });
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    await expect(copy()).rejects.toThrow('denied');
+    expect(copied.value).toBeNull();
+    await copy();
+    expect(makeLink).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenLastCalledWith(answer('aa').url);
+    expect(copied.value).toBe(NOW + 60_000);
+  });
+
   it('never hands one cosigner card\'s link to another', async () => {
     const setup = shallowRef<SetupViewModel | null>(setupWith([row('aa'), row('bb')]));
     const makeLink = vi.fn().mockResolvedValueOnce(answer('aa')).mockResolvedValueOnce(answer('bb'));
