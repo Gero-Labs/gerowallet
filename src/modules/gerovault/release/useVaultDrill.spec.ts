@@ -51,6 +51,43 @@ describe('the recommended first test on the vault page', () => {
     scope.stop();
   });
 
+  it('keeps the suggestion on screen while it is read again for the same vault (no blink on sync)', async () => {
+    let release: (value: DrillState) => void = () => undefined;
+    const source = vi.fn()
+      .mockResolvedValueOnce({ kind: 'in_force' })
+      .mockImplementationOnce(() => new Promise<DrillState>(resolve => { release = resolve; }));
+    const record = shallowRef<VaultRecord | undefined>(owner);
+    const scope = effectScope();
+    const drill = scope.run(() => useVaultDrill(record, ref(reader), shallowRef<readonly VaultHistoryEntry[]>([]), ref(true), source))!;
+    await flushPromises();
+    expect(drill.suggestTest.value).toBe(true);
+    record.value = { ...owner } as VaultRecord;
+    await nextTick();
+    expect(drill.suggestTest.value).toBe(true);
+    release({ kind: 'in_force' });
+    await flushPromises();
+    expect(drill.suggestTest.value).toBe(true);
+    expect(source).toHaveBeenCalledTimes(2);
+    scope.stop();
+  });
+
+  it('drops the last answer at once when another vault is shown', async () => {
+    const other = { vaultId: 'ad'.repeat(32), participants: [{ self: true, role: 'owner' }] } as unknown as VaultRecord;
+    const source = vi.fn()
+      .mockResolvedValueOnce({ kind: 'in_force' })
+      .mockImplementationOnce(() => new Promise<DrillState>(() => undefined));
+    const record = shallowRef<VaultRecord | undefined>(owner);
+    const scope = effectScope();
+    const drill = scope.run(() => useVaultDrill(record, ref(reader), shallowRef<readonly VaultHistoryEntry[]>([]), ref(true), source))!;
+    await flushPromises();
+    expect(drill.suggestTest.value).toBe(true);
+    record.value = other;
+    await nextTick();
+    expect(drill.state.value).toBeNull();
+    expect(drill.suggestTest.value).toBe(false);
+    scope.stop();
+  });
+
   it('suggests nothing when the history cannot be read, or to a backup holder', async () => {
     const unknown = drillOn([{ kind: 'unknown' }]);
     await flushPromises();

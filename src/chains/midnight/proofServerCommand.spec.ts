@@ -38,7 +38,7 @@ describe('suggested proof server command', () => {
     useMidnightChains({ mainnet: [L9, L8], preprod: [L9, L8] });
     expect(PROOF_SERVER_DOCKER_COMMAND).toBe(midnightProofServerCommand(Network.MAINNET));
     expect(PROOF_SERVER_DOCKER_COMMAND).toBe(midnightProofServerCommand(Network.PREPROD));
-    expect(PROOF_SERVER_DOCKER_COMMAND).toContain('midnightntwrk/proof-server:9.0.0 ');
+    expect(PROOF_SERVER_DOCKER_COMMAND).toContain('midnightntwrk/proof-server:9.0.2 ');
     expect(PROOF_SERVER_DOCKER_COMMAND).not.toMatch(/(?:^|\s)-v(?:\s|$)/);
   });
 });

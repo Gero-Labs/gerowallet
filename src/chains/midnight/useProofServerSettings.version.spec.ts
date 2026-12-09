@@ -105,7 +105,7 @@ describe('ProofServerLedger9Notice', () => {
   it('shows local-mode users the 9.0.x command until they dismiss it', async () => {
     const wrapper = mount(ProofServerLedger9Notice, { props: { network: 'Preprod' }, global });
     expect(wrapper.text()).toContain('midnight.proofServer.ledger9Notice:{"required":"9.0.x"}');
-    expect(wrapper.find('[data-test="cmd"]').text()).toContain('midnightntwrk/proof-server:9.0.0');
+    expect(wrapper.find('[data-test="cmd"]').text()).toContain('midnightntwrk/proof-server:9.0.2');
     await wrapper.find('[data-test="proof-server-ledger9-notice-done"]').trigger('click');
     await nextTick();
     expect(wrapper.find('[data-test="proof-server-ledger9-notice"]').exists()).toBe(false);

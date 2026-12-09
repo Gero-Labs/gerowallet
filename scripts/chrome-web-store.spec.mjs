@@ -22,13 +22,21 @@ const TOKEN = 'ya29.synthetic-access-token';
 const reply = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
 
 /** A fake store: records every request and answers from per-endpoint queues. */
-function fakeStore({ status = {}, upload = { uploadState: 'SUCCEEDED', crxVersion: '2.8.0' }, publish = { state: 'PENDING_REVIEW' }, polls = [] } = {}) {
+const inReview = crxVersion => ({ submittedItemRevisionStatus: { state: 'PENDING_REVIEW', distributionChannels: [{ crxVersion, deployPercentage: 100 }] } });
+
+/**
+ * `polls` are the fetchStatus answers in order (then `status`), until publish is called; after it
+ * `afterPublish` are (then `submitted`, by default this release's version in review).
+ */
+function fakeStore({ status = {}, upload = { uploadState: 'SUCCEEDED', crxVersion: '2.8.0' }, publish = { state: 'PENDING_REVIEW' }, polls = [], submitted = inReview('2.8.0'), afterPublish = [] } = {}) {
   const calls = [];
+  let published = false;
   const fetch = vi.fn(async (url, init) => {
     calls.push({ url, method: init.method, headers: init.headers, body: init.body });
+    if (url.endsWith(':fetchStatus') && published) return reply(200, afterPublish.length ? afterPublish.shift() : submitted);
     if (url.endsWith(':fetchStatus')) return reply(200, polls.length ? polls.shift() : status);
     if (url.endsWith(':upload')) return reply(200, upload);
-    if (url.endsWith(':publish')) return reply(200, publish);
+    if (url.endsWith(':publish')) { published = true; return reply(200, publish); }
     return reply(404, { error: { message: 'unexpected endpoint' } });
   });
   return { calls, client: storeClient({ publisherId: 'publisher-1', itemId: ITEM, token: TOKEN, fetch }) };
@@ -172,7 +180,7 @@ describe('releaseToStore', () => {
     expect(calls[1].body).toBe(zip);
     expect(calls[1].headers).toMatchObject({ Authorization: `Bearer ${TOKEN}`, 'X-Goog-Upload-Protocol': 'raw' });
     expect(JSON.parse(calls[2].body)).toEqual({ publishType: 'STAGED_PUBLISH' });
-    expect(result).toMatchObject({ submission: 'staged', upload: { uploadState: 'SUCCEEDED', crxVersion: '2.8.0' }, submissionState: 'PENDING_REVIEW' });
+    expect(result).toMatchObject({ submission: 'staged', upload: { uploadState: 'SUCCEEDED', crxVersion: '2.8.0', answered: 'SUCCEEDED' }, submissionState: 'PENDING_REVIEW' });
   });
 
   it('publishes on approval by default, to everyone when no percentage is given', async () => {
@@ -223,6 +231,148 @@ describe('releaseToStore', () => {
     const { calls, client } = fakeStore({ status: { submittedItemRevisionStatus: { state: 'PENDING_REVIEW' } } });
     await expect(release(client)).rejects.toThrow('in review');
     expect(calls).toHaveLength(1);
+  });
+
+  // lastAsyncUploadState keeps the result of the upload before this one.
+  describe('after an earlier upload that succeeded', () => {
+    const earlier = { lastAsyncUploadState: 'SUCCEEDED' };
+    const stillReading = { uploadState: 'IN_PROGRESS' };
+    const statusCallsBeforePublish = calls => calls.findIndex(call => call.url.endsWith(':publish')) - 1;
+
+    it('does not take the earlier result for this upload', async () => {
+      const { calls, client } = fakeStore({
+        upload: stillReading,
+        polls: [earlier, earlier, { lastAsyncUploadState: 'IN_PROGRESS' }, { lastAsyncUploadState: 'IN_PROGRESS' }, { lastAsyncUploadState: 'SUCCEEDED' }],
+      });
+      const result = await release(client);
+      // Before the upload, the stale answer, two in progress, then this upload's own.
+      expect(statusCallsBeforePublish(calls)).toBe(5);
+      expect(result.upload).toEqual({ uploadState: 'SUCCEEDED', crxVersion: null, answered: 'IN_PROGRESS' });
+    });
+
+    it('lets an unchanged result stand for the settle time before it counts', async () => {
+      const { calls, client } = fakeStore({ upload: stillReading, status: earlier });
+      await release(client, { pollMs: 1, settleMs: 6 });
+      // One before the upload, then six polls a millisecond apart.
+      expect(statusCallsBeforePublish(calls)).toBe(7);
+    });
+
+    it('takes a result that changed as this upload\'s', async () => {
+      const { calls, client } = fakeStore({ upload: stillReading, polls: [earlier, { lastAsyncUploadState: 'FAILED' }] });
+      await expect(release(client)).rejects.toThrow('did not accept the upload (FAILED)');
+      expect(calls.some(call => call.url.endsWith(':publish'))).toBe(false);
+    });
+
+    // An upload-only release has no submission to check, so the store's last word on the upload
+    // is the check: the unchanged result that stood for the settle time can still be the earlier one.
+    it('fails an upload-only release when the store then reports the upload as failed', async () => {
+      const { calls, client } = fakeStore({ upload: stillReading, polls: [earlier, earlier, earlier], status: { lastAsyncUploadState: 'FAILED' } });
+      const failure = await release(client, { submission: 'upload-only', pollMs: 1, settleMs: 2 }).catch(error => error);
+      expect(failure.message).toContain('reported the upload as FAILED');
+      expect(failure.evidence).toMatchObject({
+        submission: 'upload-only', upload: { uploadState: 'SUCCEEDED', answered: 'IN_PROGRESS' }, submissionState: null,
+        before: { lastAsyncUploadState: 'SUCCEEDED' }, after: { lastAsyncUploadState: 'FAILED' },
+      });
+      expect(calls.some(call => call.url.endsWith(':publish'))).toBe(false);
+    });
+  });
+
+  it('does not read an earlier failure into an upload the store answered at once', async () => {
+    // The upload call itself said SUCCEEDED, so lastAsyncUploadState is an earlier upload's.
+    const { client } = fakeStore({ status: { lastAsyncUploadState: 'FAILED' } });
+    await expect(release(client, { submission: 'upload-only' })).resolves.toMatchObject({ submissionState: null });
+  });
+
+  it('keeps asking while the store has no state for the upload yet', async () => {
+    const { calls, client } = fakeStore({
+      upload: { uploadState: 'IN_PROGRESS' },
+      polls: [{}, {}, { lastAsyncUploadState: 'NOT_FOUND' }, { lastAsyncUploadState: 'IN_PROGRESS' }, { lastAsyncUploadState: 'SUCCEEDED' }],
+    });
+    const result = await release(client);
+    expect(result.upload.uploadState).toBe('SUCCEEDED');
+    expect(calls.filter(call => call.url.endsWith(':publish'))).toHaveLength(1);
+  });
+
+  describe('what the store put in review', () => {
+    // 2.8.2, 8 Dec 2026: the upload was still being read, the earlier SUCCEEDED was all the store
+    // showed, and publish submitted the draft it still held. The run printed OK.
+    it('fails when the store submitted the draft from before this upload', async () => {
+      const { client } = fakeStore({
+        status: { lastAsyncUploadState: 'SUCCEEDED', publishedItemRevisionStatus: { state: 'PUBLISHED', distributionChannels: [{ crxVersion: '2.7.2', deployPercentage: 100 }] } },
+        upload: { uploadState: 'IN_PROGRESS' },
+        submitted: { lastAsyncUploadState: 'SUCCEEDED', ...inReview('2.7.2') },
+      });
+      const failure = await release(client, { pollMs: 1, settleMs: 2, confirmMs: 3 }).catch(error => error);
+      expect(failure.message).toContain('The store put 2.7.2 in review, not 2.8.0');
+      // The failure keeps what the store answered, for the run's evidence.
+      expect(failure.evidence).toMatchObject({
+        version: '2.8.0', upload: { uploadState: 'SUCCEEDED', crxVersion: null, answered: 'IN_PROGRESS' }, submissionState: 'PENDING_REVIEW',
+        before: { lastAsyncUploadState: 'SUCCEEDED' },
+        after: { submitted: { state: 'PENDING_REVIEW', channels: [{ crxVersion: '2.7.2', deployPercentage: 100 }] } },
+      });
+    });
+
+    it('does not take another version right after publish for the answer', async () => {
+      // The status lags: it still lists the earlier submission, then this one.
+      const { calls, client } = fakeStore({ afterPublish: [inReview('2.7.2'), inReview('2.7.2')] });
+      const result = await release(client);
+      expect(calls.filter(call => call.url.endsWith(':fetchStatus'))).toHaveLength(4);
+      expect(result.after.submitted.channels).toEqual([{ crxVersion: '2.8.0', deployPercentage: 100 }]);
+    });
+
+    it('does not call an earlier submission that was rejected a review', async () => {
+      const rejected = { submittedItemRevisionStatus: { state: 'REJECTED', distributionChannels: [{ crxVersion: '2.7.2', deployPercentage: 100 }] } };
+      const { client } = fakeStore({ submitted: rejected });
+      const failure = await release(client, { pollMs: 1, confirmMs: 3 }).catch(error => error);
+      expect(failure.message).toContain('shows no submission of 2.8.0');
+      expect(failure.message).not.toContain('in review, not');
+    });
+
+    // The store lists a revision with its state. This version listed as rejected or cancelled is
+    // not in review, whatever the publish call answered.
+    const listedAs = state => ({ submittedItemRevisionStatus: { state, distributionChannels: [{ crxVersion: '2.8.0', deployPercentage: 100 }] } });
+
+    it.each(['REJECTED', 'CANCELLED'])('does not take this version listed as %s for a submission', async state => {
+      const { client } = fakeStore({ submitted: listedAs(state) });
+      const failure = await release(client, { pollMs: 1, confirmMs: 3 }).catch(error => error);
+      expect(failure.message).toContain(`The store lists 2.8.0 as ${state}`);
+      expect(failure.evidence).toMatchObject({ after: { submitted: { state, channels: [{ crxVersion: '2.8.0', deployPercentage: 100 }] } } });
+    });
+
+    it('keeps waiting while this version is still listed as cancelled from an earlier try', async () => {
+      const { calls, client } = fakeStore({ afterPublish: [listedAs('CANCELLED'), listedAs('CANCELLED')] });
+      const result = await release(client);
+      expect(calls.filter(call => call.url.endsWith(':fetchStatus'))).toHaveLength(4);
+      expect(result.after.submitted.state).toBe('PENDING_REVIEW');
+    });
+
+    it('accepts this version approved and waiting to be published', async () => {
+      const { client } = fakeStore({ submitted: listedAs('STAGED') });
+      await expect(release(client)).resolves.toMatchObject({ after: { submitted: { state: 'STAGED' } } });
+    });
+
+    it('waits for the submission to show', async () => {
+      const { calls, client } = fakeStore({ afterPublish: [{}, {}] });
+      const result = await release(client);
+      expect(calls.filter(call => call.url.endsWith(':fetchStatus'))).toHaveLength(4);
+      expect(result.after.submitted).toEqual({ state: 'PENDING_REVIEW', channels: [{ crxVersion: '2.8.0', deployPercentage: 100 }] });
+    });
+
+    it('fails when no submission of this version ever shows', async () => {
+      const { client } = fakeStore({ submitted: {} });
+      await expect(release(client, { pollMs: 1, confirmMs: 3 })).rejects.toThrow('shows no submission of 2.8.0');
+    });
+
+    it('accepts a version the store published without a review', async () => {
+      const { client } = fakeStore({ submitted: { publishedItemRevisionStatus: { state: 'PUBLISHED', distributionChannels: [{ crxVersion: '2.8.0', deployPercentage: 100 }] } } });
+      await expect(release(client, { submission: 'publish' })).resolves.toMatchObject({ version: '2.8.0' });
+    });
+
+    it('does not ask about a draft that was only uploaded', async () => {
+      const { calls, client } = fakeStore({ submitted: inReview('2.7.2') });
+      await expect(release(client, { submission: 'upload-only' })).resolves.toMatchObject({ submissionState: null });
+      expect(calls.filter(call => call.url.endsWith(':fetchStatus'))).toHaveLength(2);
+    });
   });
 });
 

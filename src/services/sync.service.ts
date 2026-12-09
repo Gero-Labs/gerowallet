@@ -23,6 +23,7 @@ import WalletStore, {
   emptySolanaState,
   flushWalletStorePersistence,
   totalListedLockedLovelace,
+  totalUnconfirmedLovelace,
   walletStore,
   type SolanaWalletState,
 } from '@/stores/walletStore';
@@ -819,8 +820,8 @@ export class SyncService {
    *
    * The `account` row holds the stake-level total the provider would report, which the
    * store then reduces by the CIP-113 locked share and by the deposits of the wallet's own
-   * Gero listings. `utxos` is already the spendable partition, so both are added back here to
-   * keep the row on that meaning.
+   * Gero listings, and by outputs still waiting for proof. `utxos` is already the spendable,
+   * proven partition, so all three are added back here to keep the row on that meaning.
    */
   private async reconcileControlledAmountFromUtxos(): Promise<void> {
     try {
@@ -834,6 +835,7 @@ export class SyncService {
         sum
         + BigInt(WalletStore.state.programmableLockedLovelace || '0')
         + totalListedLockedLovelace()
+        + totalUnconfirmedLovelace()
       ).toString();
       const prev = (await this.walletBg.getAccountInfo()) || {};
       if (prev.controlled_amount === controlled) return; // no change — skip a redundant write

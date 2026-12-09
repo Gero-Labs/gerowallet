@@ -20,7 +20,7 @@ const ownershipFiles = new Set([
   'LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt',
   'runtime/guard.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js', 'runtime/runtime-manifest.json',
   'runtime/proof-destination.wasm', 'runtime/msm-worker.js', 'runtime/msmworker.wasm',
-  'assets/manifest.json', 'assets/manifest.sig', 'assets/chunk-manifest.json',
+  'assets/key-manifest.json', 'assets/key-manifest.sig', 'assets/chunk-manifest.json',
   'assets/chunk-manifest.sig', 'assets/reclaim-deployment.json',
   'assets/manifest-public-key.hex', 'assets/chunk-manifest-public-key.hex',
   'assets/ownership.pk.idx.json', 'assets/ownership.vk',
@@ -71,6 +71,11 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId,
   const files = readdirSync(root, { recursive: true }).filter(name => statSync(join(root, name)).isFile()).map(name => name.split(sep).join('/')).sort();
   const present = new Set(files);
   const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+  // The Chrome Web Store fails a package that holds another file named manifest.json, at any
+  // depth ("More than one manifest found in package"). Chrome loads such a package, so no test
+  // on the built extension notices: Gero 2.8.2 passed every gate and was refused by the store.
+  const manifests = files.filter(file => file.split('/').at(-1).toLowerCase() === 'manifest.json');
+  if (manifests.length !== 1) problems.push(`The store takes a package with one manifest.json; this one has ${manifests.join(', ')}`);
   checkOwnership({ root, files, present, manifest, env, problems });
   const requireLocal = (resource, label, glob = false) => {
     if (typeof resource !== 'string' || !resource || /[\\?#]/.test(resource) || resource.startsWith('/') || isAbsolute(resource) || resource.split('/').includes('..') || /^[a-z]+:/i.test(resource)) {

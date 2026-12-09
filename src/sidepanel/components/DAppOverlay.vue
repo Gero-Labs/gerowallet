@@ -277,6 +277,55 @@
         </template>
       </div>
 
+      <!-- CIP-103 batch (issue 1108): every transaction reviewed in order, one approval for all.
+           Software wallets only: the worker refuses a batch for a hardware wallet before the prompt. -->
+      <div v-else-if="currentRequest.method === 'signTxs'" class="dapp-sign-tx" data-test="dapp-sign-txs">
+        <div class="dapp-identity mb-4">
+          <div class="favicon-wrapper">
+            <img
+              :src="faviconUrl"
+              class="favicon-img"
+              @error="onFaviconError"
+              v-if="!faviconFailed"
+            />
+            <v-icon v-else size="32" color="warning">mdi-file-document-edit-outline</v-icon>
+          </div>
+          <div class="dapp-domain-info">
+            <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('signTxs.title') }}</h3>
+            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+          </div>
+        </div>
+
+        <BatchTxReview
+          :tx-cbors="signTxsCbors"
+          :website="String(currentRequest.payload?.website ?? '')"
+          :token-info="resolveAssetInfo"
+          :primary-color="primaryColor"
+          @update:blocked="(value: boolean) => { signTxsBlocked = value; }"
+        />
+
+        <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
+          <v-text-field
+            v-if="!isPrfWallet && !isMpcWallet"
+            v-model="spendingPassword"
+            :type="showPassword ? 'text' : 'password'"
+            :label="$t('miniGero.spendingPassword')"
+            :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
+            :error-messages="signError"
+            variant="outlined" density="compact" theme="dark"
+            class="password-input"
+            @click:append-inner="showPassword = !showPassword"
+            @keyup.enter="signNormal"
+          />
+          <p v-else-if="isMpcWallet && signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
+          <template v-else-if="isPrfWallet">
+            <p class="grey--text text-body-2 text-center mb-2">{{ $t('miniGero.passKeyRequired') }}</p>
+            <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
+          </template>
+        </template>
+        <p v-else class="error--text text-caption text-center mb-2" data-test="sign-txs-hardware">{{ $t('signTxs.hardwareUnsupported') }}</p>
+      </div>
+
       <!-- Sign Data -->
       <div v-else-if="currentRequest.method === 'signData'" class="dapp-sign-data">
         <!-- Favicon + domain (same style as connect) -->
@@ -1304,7 +1353,7 @@
          time-critical value are never scrolled out of view on a long
          decoded transaction. Other methods (enable/signData/midnight_*) have
          short enough content that this wasn't the ergonomics problem. -->
-    <template v-if="currentRequest && (currentRequest.method === 'signTx' || currentRequest.method === 'btcSignPsbt')" #footer>
+    <template v-if="currentRequest && (currentRequest.method === 'signTx' || currentRequest.method === 'signTxs' || currentRequest.method === 'btcSignPsbt')" #footer>
       <template v-if="currentRequest.method === 'signTx'">
         <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
           <div class="action-buttons">
@@ -1358,6 +1407,25 @@
         </v-tooltip>
       </template>
 
+      <!-- CIP-103 batch: software wallets only (see the pane above) -->
+      <template v-else-if="currentRequest.method === 'signTxs'">
+        <div class="action-buttons">
+          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
+            <v-btn
+              v-if="!isPrfWallet"
+              class="geroButton" rounded variant="flat" :loading="signing"
+              :disabled="(!spendingPassword && !isMpcWallet) || signTxsBlocked" data-test="sign-txs-sign" @click="signNormal"
+            >{{ $t('miniGero.sign') }}</v-btn>
+            <v-btn
+              v-else
+              class="geroButton" rounded variant="flat" :loading="signing"
+              :disabled="signTxsBlocked" data-test="sign-txs-sign" @click="signPrf"
+            >{{ $t('miniGero.sign') }}</v-btn>
+          </template>
+        </div>
+      </template>
+
       <!-- Bitcoin PSBT: Normal/PRF only, matching the pane above -->
       <template v-else-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && !isPrfWallet">
         <div class="action-buttons">
@@ -1407,6 +1475,7 @@ import TransactionDetailsCard, {
 } from '@/shared/components/TransactionDetailsCard.vue';
 import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
 import TxApprovalFlow from '@/shared/components/TxApprovalFlow.vue';
+import BatchTxReview from '@/shared/components/BatchTxReview.vue';
 import BitcoinPsbtReview from '@/shared/components/BitcoinPsbtReview.vue';
 import { useBitcoinPsbtReview } from '@/shared/composables/useBitcoinPsbtReview';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
@@ -2576,10 +2645,47 @@ function rejectSign() {
 // ── Normal wallet: password signing ──
 // MPC (Google) wallets reach here too — they carry no spending password (the
 // background resolves the session-cached key), so only require one for non-MPC.
+// ── CIP-103 batch (issue 1108) ──
+// The batch's transactions as the worker will sign them, and whether any of them is blocked
+// (BatchTxReview: every gate of the single-transaction screen, per transaction).
+const signTxsCbors = computed<string[]>(() => {
+  if (currentRequest.value?.method !== 'signTxs') return [];
+  const txs = (currentRequest.value.payload as { txs?: unknown } | undefined)?.txs;
+  return Array.isArray(txs) ? txs.map((t) => String((t as { tx?: unknown })?.tx ?? '')) : [];
+});
+const signTxsBlocked = ref(true);
+// The gate of whichever sign request is up, for the entries that are not the button.
+const currentSignBlocked = computed(() =>
+  currentRequest.value?.method === 'signTxs' ? signTxsBlocked.value : signTxBlocked.value);
+
+/** The SIGN_TX or SIGN_TXS message for the request on screen, and how its answer reaches the dApp. */
+function signMessageFor(request: NonNullable<typeof currentRequest.value>, password: string, privateKeyBytes?: number[]) {
+  const payload = request.payload as ApprovalPayload;
+  if (request.method === 'signTxs') {
+    return {
+      method: MessageTypes.SIGN_TXS,
+      data: { txCbors: signTxsCbors.value, password, ...(privateKeyBytes ? { privateKeyBytes } : {}) },
+    };
+  }
+  return {
+    method: MessageTypes.SIGN_TX,
+    data: {
+      cip45Authorization: payload?.cip45Authorization,
+      txCbor: payload.tx,
+      partialSign: payload.partialSign,
+      password,
+      utxos: utxos.value,
+      addresses: keys.value,
+      mergeWitnesses: payload.mergeWitnesses || false,
+      ...(privateKeyBytes ? { privateKeyBytes } : {}),
+    },
+  };
+}
+
 async function signNormal() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  if (currentSignBlocked.value) return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2591,19 +2697,9 @@ async function signNormal() {
 
   try {
     await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
-    const payload = signingRequest.payload;
-    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SIGN_TX,
-      data: {
-        cip45Authorization: signingRequest?.payload?.cip45Authorization,
-        txCbor: payload.tx,
-        partialSign: payload.partialSign,
-        password: spendingPassword.value,
-        utxos: utxos.value,
-        addresses: keys.value,
-        mergeWitnesses: payload.mergeWitnesses || false,
-      }
-    })), approvalCurrent) as { data: { witnesses?: string; error?: string } };
+    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions(
+      signMessageFor(signingRequest, spendingPassword.value),
+    )), approvalCurrent) as { data: { witnesses?: string | string[]; error?: string } };
 
     if (witnessResult.data.error) throw new Error(witnessResult.data.error);
     await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
@@ -2625,7 +2721,7 @@ async function signNormal() {
 async function signPrf() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  if (currentSignBlocked.value) return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2657,20 +2753,9 @@ async function signPrf() {
       }, 60000);
     })), approvalCurrent);
 
-    const payload = signingRequest.payload;
-    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SIGN_TX,
-      data: {
-        cip45Authorization: signingRequest?.payload?.cip45Authorization,
-        txCbor: payload.tx,
-        partialSign: payload.partialSign,
-        password: '',
-        utxos: utxos.value,
-        addresses: keys.value,
-        mergeWitnesses: payload.mergeWitnesses || false,
-        privateKeyBytes: Array.from(pkBytes),
-      }
-    })), approvalCurrent) as { data: { witnesses?: string; error?: string } };
+    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions(
+      signMessageFor(signingRequest, '', Array.from(pkBytes)),
+    )), approvalCurrent) as { data: { witnesses?: string | string[]; error?: string } };
 
     if (witnessResult.data.error) throw new Error(witnessResult.data.error);
     await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
@@ -2784,7 +2869,8 @@ async function signLedgerViaBleWindow(txCbor: string, cip45Authorization?: Cip45
 async function signLedger() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  // Hardware wallets sign single transactions only: a CIP-103 batch is software-only (issue 1108).
+  if (signTxBlocked.value || currentRequest.value?.method !== 'signTx') return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2842,7 +2928,8 @@ async function signLedger() {
 async function signTrezor() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  // Hardware wallets sign single transactions only: a CIP-103 batch is software-only (issue 1108).
+  if (signTxBlocked.value || currentRequest.value?.method !== 'signTx') return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2896,7 +2983,8 @@ async function signTrezor() {
 async function signKeystone() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  // Hardware wallets sign single transactions only: a CIP-103 batch is software-only (issue 1108).
+  if (signTxBlocked.value || currentRequest.value?.method !== 'signTx') return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();

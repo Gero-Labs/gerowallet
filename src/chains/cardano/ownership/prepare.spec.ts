@@ -6,6 +6,11 @@ import {
   clearOwnershipAssets, hasOwnershipAssets, OWNERSHIP_ASSET_BASE, OWNERSHIP_ASSET_BYTES, prepareOwnershipAssets,
 } from './prepare';
 import { cachePublicFile, publicFiles } from './publicCache';
+import { PACKAGED_AS } from '../../../../scripts/ownership-assets.mjs';
+
+// The package as the build writes it: upstream's files under their packaged names, and nothing
+// under a name the build renamed away.
+const VENDORED: Record<string, string> = Object.fromEntries(Object.entries(PACKAGED_AS).map(([vendored, packagedAs]) => [packagedAs, vendored]));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -17,8 +22,10 @@ function packaged(tamper = '') {
   const fetch = vi.fn(async (url: string) => {
     const { pathname } = new URL(url);
     if (!pathname.startsWith('/ownership/')) throw new Error('Unexpected external request');
-    const bytes = Uint8Array.from(readFileSync(pathname === '/ownership/runtime/guard.js'
-      ? 'src/chains/cardano/ownership/guard.js' : 'src/vendor' + pathname));
+    const file = pathname.slice('/ownership/'.length);
+    if (Object.hasOwn(PACKAGED_AS, file)) return new Response(null, { status: 404 });
+    const bytes = Uint8Array.from(readFileSync(file === 'runtime/guard.js'
+      ? 'src/chains/cardano/ownership/guard.js' : 'src/vendor/ownership/' + (VENDORED[file] ?? file)));
     if (tamper && pathname.endsWith(tamper)) bytes[0] ^= 1;
     return new Response(bytes);
   });
@@ -35,9 +42,14 @@ describe('pinned public release', () => {
     expect(files.reduce((n, file) => n + file.size, 0)).toBe(OWNERSHIP_ASSET_BYTES);
     expect(files[0].sha256).toBe('bb0bc9891e4ed73c408f0f5d781040c542753540c6baad44b1419506451d209b');
     expect(fetch.mock.calls.every(([url]) => !url.startsWith('https://proof-assets.'))).toBe(true);
+    // The store fails a package with a second manifest.json, so none is asked for.
+    const asked = fetch.mock.calls.map(([url]) => new URL(url).pathname);
+    expect(asked).toContain('/ownership/assets/key-manifest.json');
+    expect(asked).toContain('/ownership/assets/key-manifest.sig');
+    expect(asked.filter(path => path.endsWith('/manifest.json') || path.endsWith('/manifest.sig'))).toEqual([]);
   });
 
-  it.each(['guard.js', 'chunk-manifest.sig', '/manifest.sig', 'ownership.vk', 'ownership.pk.idx.json'])(
+  it.each(['guard.js', 'chunk-manifest.sig', '/key-manifest.sig', '/key-manifest.json', 'ownership.vk', 'ownership.pk.idx.json'])(
     'fails on a substituted %s before external requests', async file => {
       const fetch = packaged(file);
       await expect(publicFiles()).rejects.toThrow();
