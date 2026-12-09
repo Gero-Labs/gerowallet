@@ -59,6 +59,14 @@ describe('signTx entry points run the entry refusal first', () => {
     checksBefore(block, 'dappSignRefusal(', 'routeDappSignPrompt(');
     checksBefore(block, 'openDappMarketPass(', 'routeDappSignPrompt(');
   });
+  it('SIGN_TXS re-runs the entry refusal on every transaction before signing', () => {
+    const start = source.indexOf('app.addToOptions(MessageTypes.SIGN_TXS');
+    checksBefore(source.slice(start, source.indexOf('\napp.', start + 10)), 'dappSignRefusal(batch[i].cbor)', 'walletBg.signTx(');
+  });
+  it('the signTxs popup gets the validated payload, not the raw request data', () => {
+    const router = source.slice(source.indexOf('function routeDappSignPrompt('), source.indexOf('\napp.add(METHOD.signTx,'));
+    expect(router).toContain("...(panelMethod === 'signTxs' ? { data: payload } : {}),");
+  });
   it('WalletConnect cardano_signTx', () => checksBefore(caseBlock(walletConnect, 'cardano_signTx'), 'dappSignRefusal(wcTx)', 'routeWcSigningRequest('));
   it('CIP-45 signTx', () => {
     const block = caseBlock(cip45, 'signTx');

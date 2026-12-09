@@ -2034,7 +2034,13 @@ function routeDappSignPrompt(
   // response back to the dApp. Used as the fallback when opening the side panel fails.
   const openPopup = async () => {
     // embeddedIn: the browser-derived embedding site, so the popup warns like the side panel.
-    const requestCopy = { ...JSON.parse(JSON.stringify(request)), embeddedIn: payload.embeddedIn };
+    // A CIP-103 batch popup gets the validated payload as its data, never the dApp's raw `txs`,
+    // so it reviews and sends exactly the CBOR the entry checks were run on.
+    const requestCopy = {
+      ...JSON.parse(JSON.stringify(request)),
+      ...(panelMethod === 'signTxs' ? { data: payload } : {}),
+      embeddedIn: payload.embeddedIn,
+    };
     // A pending sign prompt belongs to its origin: another origin's request
     // is refused rather than allowed to close it and take its place. The same
     // origin may supersede its own pending prompt on the same route. Both sign
@@ -3521,6 +3527,12 @@ app.addToOptions(MessageTypes.SIGN_TXS, async (request, sendResponse) => {
     const parsed = parseSignTxsRequest(Array.isArray(cbors) ? cbors.map((cbor) => ({ cbor })) : cbors);
     if ('reason' in parsed) return reply({ error: parsed.reason });
     const batch = decodeBatch(parsed.txs.map((t) => t.cbor));
+    // The entry refusals again, on the CBOR this handler signs: the page is not trusted to send
+    // back only what the dApp entry checked.
+    for (let i = 0; i < batch.length; i++) {
+      const refusal = dappSignRefusal(batch[i].cbor);
+      if (refusal) return reply({ error: batchFailureMessage(i, refusal) });
+    }
 
     const keys = WalletStore.state.keys;
     if (!keys) return reply({ error: 'Wallet keys not available' });
