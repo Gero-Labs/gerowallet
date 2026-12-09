@@ -8997,6 +8997,7 @@ export default {
   'nftMarket.badge.listed': 'Publicado · {price} {ticker}',
   'nftMarket.badge.listedCount': '{count} publicado | {count} publicados',
   'nftMarket.holdings.listedAda': 'ADA en tus publicaciones',
+  'dappStaked.adaRow': 'ADA en staking en {dapp}',
   'nftMarket.holdings.listedBadge': 'En publicaciones',
   'nftMarket.list.subtitle': 'Mientras esté publicado, tu NFT queda en el contrato del mercado. Puedes cancelar la publicación en cualquier momento para recuperarlo.',
   'nftMarket.list.priceInvalid': 'Ingresa un precio en ADA con hasta 6 decimales.',

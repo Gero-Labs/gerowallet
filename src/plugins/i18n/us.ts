@@ -9229,6 +9229,7 @@ export default {
   'nftMarket.badge.listed': 'Listed · {price} {ticker}',
   'nftMarket.badge.listedCount': '{count} listed | {count} listed',
   'nftMarket.holdings.listedAda': 'ADA in your listings',
+  'dappStaked.adaRow': 'ADA staked in {dapp}',
   'nftMarket.holdings.listedBadge': 'In listings',
   'nftMarket.list.subtitle': 'While it is listed, your NFT is held by the market contract. You can unlist it at any time to get it back.',
   'nftMarket.list.priceInvalid': 'Enter a price in ADA with up to 6 decimals.',

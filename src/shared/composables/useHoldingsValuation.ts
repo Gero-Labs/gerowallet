@@ -15,19 +15,36 @@
  * mainnet-Cardano page concern, not part of valuation.
  */
 import { computed, toRefs } from 'vue';
-import { holdingRow, sortHoldings, type HoldingContext, type RegistryToken } from '@/shared/utils/holdingRow';
+import { holdingRow, sortHoldings, type HoldingContext, type HoldingInput, type RegistryToken, type StakedPart } from '@/shared/utils/holdingRow';
 import { walletStore, totalProgrammableLockedLovelace, totalListedLockedLovelace } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { getBalance } from '@/chrome/serialization';
+import { cip68Label } from '@/shared/utils/resolver';
 import type { Cardano } from '@cardano-sdk/core';
 import { useMarketData, type MarketToken } from '@/modules/market/composables/useMarketData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
+const ASSET_NAME_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+/** A staked-only unit has no wallet token record: its asset name as text when it is printable. */
+function assetNameText(unit: string): string | undefined {
+  const name = unit.slice(56);
+  const hex = cip68Label(name) === null ? name : name.slice(8);
+  if (!hex || hex.length % 2 !== 0) return undefined;
+  try {
+    const text = ASSET_NAME_DECODER.decode(Uint8Array.from(hex.match(/../g)!.map(b => parseInt(b, 16))));
+    // eslint-disable-next-line no-control-regex
+    return /^[^\u0000-\u001f\u007f]+$/.test(text) ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function useHoldingsValuation() {
-  const { utxos, collateral, tokens: walletTokens, programmableTokens } = toRefs(walletStore);
+  const { utxos, collateral, tokens: walletTokens, programmableTokens, dappStaked } = toRefs(walletStore);
   const { allTokens } = useMarketData();
   const { usdToEurRate } = useCurrencyConverter();
   const { currencyName: nativeCurrencyName, currencyTicker: nativeCurrencyTicker } = useNativeCurrency();
@@ -62,11 +79,36 @@ export function useHoldingsValuation() {
     // Programmable tokens live in their own store map so nothing that selects
     // transaction inputs can reach them; merged here because this composable is the
     // one place both the dashboard and mini-Gero read holdings from.
-    type HoldingEntry = [string, { quantity?: number | string; amount?: string; name?: string; policy_id?: string; metadata?: { name?: string; ticker?: string; decimals?: number } }, boolean, boolean?];
-    const entries: HoldingEntry[] = [
-      ...Object.entries(tokens).map(([unit, token]) => [unit, token, false] as HoldingEntry),
-      ...Object.entries(programmableTokens.value || {}).map(([unit, token]) => [unit, token, true] as HoldingEntry),
+    const entries: HoldingInput[] = [
+      ...Object.entries(tokens).map(([unit, token]) => ({ unit, token })),
+      ...Object.entries(programmableTokens.value || {}).map(([unit, token]) => ({ unit, token, isProgrammable: true })),
     ];
+
+    // Tokens staked in an allowlisted dApp are the user's but sit at the dApp's script: they fold
+    // into the unit's spendable row (one row, available + staked, the parts kept apart so Send
+    // and max read only the available one), or make a plain row of their own when none is
+    // available. A CIP-113 row of the same unit stays its own row.
+    const stakedHoldings = Object.values(dappStaked.value || {});
+    const stakedByUnit = new Map<string, StakedPart[]>();
+    for (const holding of stakedHoldings) {
+      for (const [unit, raw] of Object.entries(holding?.units || {})) {
+        const quantity = Number(raw);
+        if (unit === 'lovelace' || !Number.isFinite(quantity) || quantity <= 0) continue;
+        const parts = stakedByUnit.get(unit) ?? [];
+        parts.push({ dappName: holding.dappName, quantity });
+        stakedByUnit.set(unit, parts);
+      }
+    }
+    for (const entry of entries) {
+      if (entry.isProgrammable) continue;
+      const parts = stakedByUnit.get(entry.unit);
+      if (!parts) continue;
+      entry.stakedInDapps = parts;
+      stakedByUnit.delete(entry.unit);
+    }
+    for (const [unit, parts] of stakedByUnit) {
+      entries.push({ unit, token: { quantity: 0, policy_id: unit.slice(0, 56), name: assetNameText(unit) }, stakedInDapps: parts });
+    }
 
     // ADA riding along in the programmable UTxOs. It is the user's, but Gero cannot
     // spend it, so it gets its own locked row instead of joining adaBalance, keyed apart
@@ -74,12 +116,13 @@ export function useHoldingsValuation() {
     // tokens, this row keeps its real price and counts toward totals — see below. Both
     // owner conventions (stake key and payment key) land in this one row.
     const lockedLovelace = Number(totalProgrammableLockedLovelace());
+    const nativeHolding = (quantity: number) => ({
+      quantity,
+      name: nativeCurrencyName.value,
+      metadata: { name: nativeCurrencyName.value, ticker: nativeCurrencyTicker.value, decimals: 6 },
+    });
     if (lockedLovelace > 0) {
-      entries.push(['lovelace', {
-        quantity: lockedLovelace,
-        name: nativeCurrencyName.value,
-        metadata: { name: nativeCurrencyName.value, ticker: nativeCurrencyTicker.value, decimals: 6 },
-      }, true] as HoldingEntry);
+      entries.push({ unit: 'lovelace', token: nativeHolding(lockedLovelace), isProgrammable: true });
     }
 
     // ADA held by the wallet's own Gero listings (their deposits): the user's as well, and just
@@ -87,11 +130,19 @@ export function useHoldingsValuation() {
     // kept apart from the spendable row and from the CIP-113 one, at the native price.
     const listedLovelace = Number(totalListedLockedLovelace());
     if (listedLovelace > 0) {
-      entries.push(['lovelace', {
-        quantity: listedLovelace,
-        name: nativeCurrencyName.value,
-        metadata: { name: nativeCurrencyName.value, ticker: nativeCurrencyTicker.value, decimals: 6 },
-      }, false, true] as HoldingEntry);
+      entries.push({ unit: 'lovelace', token: nativeHolding(listedLovelace), isListed: true });
+    }
+
+    // ADA staked in a dApp: the user's, not spendable until unstaked there. One row per dApp
+    // ('lovelace#dapp'), at the native price, so it counts in the totals like the two above.
+    for (const holding of stakedHoldings) {
+      const lovelace = Number(holding?.lovelace);
+      if (!Number.isFinite(lovelace) || lovelace <= 0) continue;
+      entries.push({
+        unit: 'lovelace',
+        token: nativeHolding(lovelace),
+        dappStakedAda: { name: t('dappStaked.adaRow', { dapp: holding.dappName }) },
+      });
     }
 
     const context: HoldingContext = {
@@ -102,8 +153,8 @@ export function useHoldingsValuation() {
       nativeTicker: nativeCurrencyTicker.value,
       listedAdaName: t('nftMarket.holdings.listedAda'),
     };
-    entries.forEach(([unit, token, isProgrammable, isListed = false]: HoldingEntry) => {
-      const row = holdingRow({ unit, token, isProgrammable, isListed }, context);
+    entries.forEach(entry => {
+      const row = holdingRow(entry, context);
       if (row) rows.push(row);
     });
 

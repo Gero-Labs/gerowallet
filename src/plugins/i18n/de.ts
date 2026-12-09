@@ -9122,6 +9122,7 @@ export default {
   'nftMarket.badge.listed': 'Angeboten · {price} {ticker}',
   'nftMarket.badge.listedCount': '{count} angeboten | {count} angeboten',
   'nftMarket.holdings.listedAda': 'ADA in Ihren Angeboten',
+  'dappStaked.adaRow': 'In {dapp} gestakte ADA',
   'nftMarket.holdings.listedBadge': 'In Angeboten',
   'nftMarket.list.subtitle': 'Solange es angeboten wird, liegt Ihr NFT im Marktvertrag. Sie können das Angebot jederzeit zurückziehen, um es zurückzuerhalten.',
   'nftMarket.list.priceInvalid': 'Geben Sie einen Preis in ADA mit höchstens 6 Nachkommastellen ein.',

@@ -43,6 +43,7 @@ function resetStore() {
   walletStore.programmableTokens = {};
   walletStore.programmableLockedLovelace = '0';
   walletStore.listedListings = [];
+  walletStore.dappStaked = {};
   tokenMetadataStore.tokens = {};
   market.tokens = [];
 }
@@ -329,5 +330,111 @@ describe('useHoldingsValuation — a token being wound down (issue 1780)', () =>
   it('leaves it null for a token with no wind-down', () => {
     walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'Other', quantity: '5' } };
     expect(useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT)?.sunset).toBeNull();
+  });
+});
+
+// Tokens staked in an allowlisted dApp (FluidTokens) are the user's but sit at the dApp's script:
+// the holding shows available + staked, priced as the token, with the parts kept apart so
+// Send and max read only the available quantity. Staked ADA gets its own row, like the locked
+// CIP-113 and listed ADA rows.
+describe('useHoldingsValuation — dApp-staked holdings', () => {
+  beforeEach(resetStore);
+
+  const FLDT = '577f0b1342f8f8f4aed3388b80a8535812950c7a892495c0ecdf0f1e0014df10464c4454';
+  const fldtMarket = () => { market.tokens = [{ unit: FLDT, ticker: 'FLDT', name: 'FLDT', price: 0.021627, decimals: 6 }]; };
+  const staked = (units: Record<string, string>, lovelace = '0') => {
+    walletStore.dappStaked = { 'fluidtokens-staking': { dappName: 'FluidTokens', lovelace, units } };
+  };
+
+  it('folds the staked quantity into the one spendable row', () => {
+    fldtMarket();
+    walletStore.tokens = { [FLDT]: { unit: FLDT, name: 'FLDT', quantity: '1190256298', policy_id: FLDT.slice(0, 56) } };
+    staked({ [FLDT]: '2083786213' });
+
+    const rows = useHoldingsValuation().holdings.value.filter(r => r.unit === FLDT);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.balance).toBeCloseTo(3274.042511, 6);
+    expect(row.availableBalance).toBeCloseTo(1190.256298, 6);
+    expect(row.stakedInDapps).toHaveLength(1);
+    expect(row.stakedInDapps![0].dappName).toBe('FluidTokens');
+    expect(row.stakedInDapps![0].balance).toBeCloseTo(2083.786213, 6);
+    expect(row.stakedInDapps![0].value).toBeCloseTo(2083.786213 * 0.021627, 6);
+    expect(row.value).toBeCloseTo(3274.042511 * 0.021627, 6);
+    expect(row.rowKey).toBe(FLDT);
+    expect(row.isDappStaked).toBeFalsy();
+  });
+
+  it('gives a unit held only staked a row with nothing available', () => {
+    fldtMarket();
+    staked({ [FLDT]: '2083786213' });
+
+    const row = useHoldingsValuation().holdings.value.find(r => r.unit === FLDT);
+    expect(row, 'staked-only unit produced no row').toBeDefined();
+    expect(row!.availableBalance).toBe(0);
+    expect(row!.balance).toBeCloseTo(2083.786213, 6);
+    expect(row!.decimals).toBe(6);
+  });
+
+  it('names a staked-only unit from its asset name when no market source knows it', () => {
+    staked({ [FLDT]: '2083786213' });
+    const row = useHoldingsValuation().holdings.value.find(r => r.unit === FLDT);
+    expect(row!.ticker).toBe('FLDT');
+  });
+
+  it('shows the staked ADA as its own row at the native price, counted in the totals', () => {
+    fldtMarket();
+    staked({ [FLDT]: '2083786213' }, '2611860');
+
+    const { holdings, totals } = useHoldingsValuation();
+    const ada = holdings.value.find(r => r.rowKey === 'lovelace#dapp');
+    expect(ada, 'staked lovelace produced no row').toBeDefined();
+    expect(ada!.unit).toBe('lovelace');
+    expect(ada!.isDappStaked).toBe(true);
+    expect(ada!.balance).toBeCloseTo(2.61186, 6);
+    expect(ada!.availableBalance).toBe(0);
+    expect(ada!.price).toBe(0.4);
+    expect(ada!.name).toBe('ADA staked in FluidTokens');
+    expect(ada!.ticker).toBe('ADA');
+    expect(totals.value.usd).toBeCloseTo(2.61186 * 0.4 + 2083.786213 * 0.021627, 6);
+  });
+
+  it('keeps a CIP-113 row of the same unit as its own row', () => {
+    fldtMarket();
+    walletStore.programmableTokens = { [FLDT]: { unit: FLDT, name: 'FLDT', quantity: '5000000' } };
+    staked({ [FLDT]: '2083786213' });
+
+    const rows = useHoldingsValuation().holdings.value.filter(r => r.unit === FLDT);
+    expect(rows).toHaveLength(2);
+    expect(rows.find(r => r.isProgrammable)!.balance).toBe(5);
+    expect(rows.find(r => r.isProgrammable)!.stakedInDapps).toBeUndefined();
+    expect(rows.find(r => !r.isProgrammable)!.availableBalance).toBe(0);
+  });
+
+  it('leaves the rows exactly as before when nothing is staked', () => {
+    fldtMarket();
+    walletStore.tokens = {
+      [FLDT]: { unit: FLDT, name: 'FLDT', quantity: '1190256298', policy_id: FLDT.slice(0, 56) },
+      [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'Plain', quantity: '5' },
+    };
+    walletStore.programmableTokens = { [PROGRAMMABLE_UNIT]: { unit: PROGRAMMABLE_UNIT, name: 'Test123', quantity: '10' } };
+    walletStore.programmableLockedLovelace = '2500000';
+    walletStore.dappStaked = {};
+
+    const { holdings, totals } = useHoldingsValuation();
+    expect(holdings.value).toMatchSnapshot();
+    expect(totals.value).toMatchSnapshot();
+  });
+
+  it('ignores a malformed staked quantity', () => {
+    fldtMarket();
+    walletStore.tokens = { [FLDT]: { unit: FLDT, name: 'FLDT', quantity: '1190256298', policy_id: FLDT.slice(0, 56) } };
+    staked({ [FLDT]: 'not-a-number' }, 'nope');
+
+    const rows = useHoldingsValuation().holdings.value;
+    expect(rows.find(r => r.rowKey === 'lovelace#dapp')).toBeUndefined();
+    const row = rows.find(r => r.unit === FLDT)!;
+    expect(row.balance).toBeCloseTo(1190.256298, 6);
+    expect(row.stakedInDapps).toBeUndefined();
   });
 });
