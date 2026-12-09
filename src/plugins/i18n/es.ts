@@ -8828,6 +8828,8 @@ export default {
   'assets.bitcoin': 'Bitcoin',
   'bitcoin.ecosystem': 'Ecosistema Bitcoin',
   'bitcoin.unconfirmedAmount': '+{amount} sin confirmar',
+  'wallet.unconfirmedFunds.note': '{amount} todavía se está confirmando, así que aún no puedes gastarlo. Suele tardar unos minutos.',
+  'wallet.unconfirmedFunds.noteTokens': '{amount} y algunos tokens todavía se están confirmando, así que aún no puedes gastarlos. Suele tardar unos minutos.',
   'bitcoin.etaMinutes': '~{minutes} min',
   'bitcoin.feeSpeed': 'Velocidad de la comisión',
   'bitcoin.feeRatesLoading': 'Obteniendo las comisiones de red actuales...',

@@ -30,6 +30,8 @@
       <MidnightNoticeSlot v-if="isMidnight" layout="panel" class="home-upgrade-banner" @send-again="showMidnightSend = true" />
 
       <BalanceSection @buy-sell="handleBuySell" />
+      <!-- Funds the wallet has not yet proven exist on chain (issue 1515): not in the balance. -->
+      <UnconfirmedFundsNote class="mb-3" />
 
       <QuickActions
         :disabled-ids="midnightSendPaused ? ['send'] : []"
@@ -191,6 +193,7 @@ import BuySellSheet from '../components/flows/BuySellSheet.vue';
 import ProgrammableSendSheet from '../components/flows/ProgrammableSendSheet.vue';
 import { canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
+import UnconfirmedFundsNote from '@/shared/components/UnconfirmedFundsNote.vue';
 const router = useRouter();
 const { getTokenByUnit } = useMarketData();
 const { adaLovelace } = useAdaLovelace();

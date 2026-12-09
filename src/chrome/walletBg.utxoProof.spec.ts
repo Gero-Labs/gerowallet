@@ -1,0 +1,170 @@
+// src/chrome/walletBg.utxoProof.spec.ts
+//
+// Issue 1515: a UTxO reported at an own address becomes spendable only once the transaction that
+// created it proves it, with that value and those tokens. Until then it is unconfirmed: not in
+// `utxos` (so not offered to coin selection and not in the balance summed from them), and its
+// lovelace is off the spendable `controlled_amount`.
+import 'fake-indexeddb/auto';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { Cardano, Serialization } from '@cardano-sdk/core';
+
+vi.mock('@/chrome/storeMessagingBg', () => ({ default: { broadcastUpdate: vi.fn() } }));
+vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.fn() } }));
+vi.mock('@/stores/priceStore', () => ({ default: { initialize: vi.fn(), disconnect: vi.fn() } }));
+
+import { WalletBg } from './walletBg';
+import { getAddress } from './serialization';
+import WalletStore, { walletStore, hasLockedLovelace, type Account } from '@/stores/walletStore';
+import { Blockchain, WalletType } from '@/models/types';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- minimal stand-in for the chrome namespace
+(globalThis as any).chrome = {
+  alarms: {
+    getAll: (cb: (alarms: unknown[]) => void) => cb([]),
+    clear: vi.fn(),
+    create: vi.fn(),
+    onAlarm: { addListener: vi.fn(), removeListener: vi.fn(), hasListener: () => false },
+  },
+  storage: { local: { set: vi.fn(), get: vi.fn() } },
+  runtime: {},
+};
+
+const XPUB = 'acct_xvk14hczmhwlqeadp0f3m7vzgda9suxdpl73hvwzk9jhmfm3kzv05hwhyxdd40a0hac6u39ws58ek3y0kkcvwx08ds6s80qhasqqgmtgyzcreur64';
+const NETWORK = 'Preview';
+const ownAddress = getAddress(XPUB, Blockchain.CARDANO, NETWORK, 0).toBech32();
+const TOKEN = `${'a'.repeat(56)}474552` as Cardano.AssetId;
+
+let walletSeq = 0;
+
+function bootWallet(): WalletBg {
+  walletSeq += 1;
+  const wallet = { id: 930_000 + walletSeq, name: `proof-${walletSeq}`, chain: Blockchain.CARDANO, network: NETWORK, publicKey: XPUB, type: WalletType.Normal };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture stands in for the persisted Wallet record
+  const bg = new WalletBg(wallet as any);
+  bg.syncService.syncAssets = vi.fn().mockResolvedValue(undefined);
+  WalletStore.setLoggedWallet({ id: wallet.id });
+  return bg;
+}
+
+/** Real transaction paying 10 ADA and 7 TOKEN to the wallet (output 0). */
+function creatingTx(seed: string) {
+  const core = {
+    id: '0'.repeat(64),
+    body: {
+      inputs: [{ txId: seed.repeat(64), index: 0 }],
+      outputs: [{ address: ownAddress, value: { coins: 10_000_000n, assets: new Map([[TOKEN, 7n]]) } }],
+      fee: 200_000n,
+    },
+    witness: { signatures: new Map() },
+  } as unknown as Cardano.Tx;
+  const tx = Serialization.Transaction.fromCore(core);
+  return { cbor: tx.toCbor(), hash: String(tx.getId()) };
+}
+
+function utxo(txId: string, coins: bigint, assets?: [Cardano.AssetId, bigint][]): Cardano.Utxo {
+  return [
+    { txId: Cardano.TransactionId(txId), index: 0, address: ownAddress as Cardano.PaymentAddress },
+    { address: ownAddress as Cardano.PaymentAddress, value: { coins, ...(assets ? { assets: new Map(assets) } : {}) } },
+  ] as Cardano.Utxo;
+}
+
+const refs = () => (walletStore.utxos as Cardano.Utxo[]).map(([txIn]) => String(txIn.txId));
+
+describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
+  beforeEach(() => {
+    WalletStore.clearForWalletSwitch();
+    WalletStore.setLocked(false);
+  });
+
+  it('keeps a made-up output unconfirmed and spends only the proven one', async () => {
+    const real = creatingTx('1');
+    // The wallet's own record of the transaction carries its CBOR (a send it submitted, or a synced one).
+    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
+    const bg = bootWallet();
+    const madeUp = utxo('f'.repeat(64), 500_000_000n);
+
+    await bg.applyUtxos([utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]), madeUp]);
+
+    await vi.waitFor(() => expect(refs()).toEqual([real.hash]));
+    expect(walletStore.unconfirmedFunds).toEqual({ count: 1, lovelace: '500000000', units: [] });
+    expect(Object.keys(walletStore.tokens)).toContain(TOKEN);
+
+    // The provider's stake-level total counts the made-up output too; it is not spendable.
+    WalletStore.setAccount({ controlled_amount: '510000000' } as Account);
+    expect(walletStore.account?.controlled_amount).toBe('10000000');
+    expect(hasLockedLovelace()).toBe(true);
+  });
+
+  it('shows nothing as spendable before the proof lands, then publishes it', async () => {
+    const real = creatingTx('2');
+    const bg = bootWallet();
+    const report = utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]);
+
+    await bg.applyUtxos([report]);
+    // No source has the transaction yet (gero-backend lags the tip): unconfirmed, not spendable.
+    await vi.waitFor(() => expect(walletStore.unconfirmedFunds.count).toBe(1));
+    expect(refs()).toEqual([]);
+    expect(walletStore.tokens).toEqual({});
+
+    // The transaction reaches the wallet's records; the next push proves it.
+    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
+    await bg.applyUtxos([report]);
+    await vi.waitFor(() => expect(refs()).toEqual([real.hash]));
+    expect(walletStore.unconfirmedFunds.count).toBe(0);
+  });
+
+  it('never spends a real output reported with an inflated value', async () => {
+    const real = creatingTx('3');
+    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bg = bootWallet();
+
+    await bg.applyUtxos([utxo(real.hash, 900_000_000n, [[TOKEN, 7n]])]);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(refs()).toEqual([]);
+    expect(walletStore.unconfirmedFunds.lovelace).toBe('900000000');
+    warn.mockRestore();
+  });
+
+  it('does not put UTxOs back into the store when the proof lands after a logout', async () => {
+    const real = creatingTx('5');
+    let release: (found: Map<string, string>) => void = () => {};
+    const bg = bootWallet();
+    const report = utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]);
+    // A backend that answers only once the wallet is gone.
+    const { UtxoProofGate } = await import('./utxoProofGate');
+    bg.utxoProofGate = new UtxoProofGate({
+      sources: () => [() => new Promise((resolve) => { release = resolve; })],
+      store: { load: async () => [], save: async () => {} },
+    });
+
+    await bg.applyUtxos([report]);
+    expect(walletStore.unconfirmedFunds.count).toBe(1);
+    WalletStore.setLoggedWallet(null);
+    WalletStore.clearForWalletSwitch();
+    release(new Map([[real.hash, real.cbor]]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(refs()).toEqual([]);
+    expect(walletStore.unconfirmedFunds.count).toBe(0);
+  });
+
+  it('remembers a proof across a restart, so a login does not wait for it again', async () => {
+    const real = creatingTx('4');
+    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
+    const first = bootWallet();
+    const report = utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]);
+    await first.applyUtxos([report]);
+    await vi.waitFor(() => expect(refs()).toEqual([real.hash]));
+
+    // A new worker: same wallet id, no transaction records, no source that could prove anything.
+    WalletStore.clearForWalletSwitch();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture stands in for the persisted Wallet record
+    const second = new WalletBg({ id: first.id, name: 'proof', chain: Blockchain.CARDANO, network: NETWORK, publicKey: XPUB, type: WalletType.Normal } as any);
+    WalletStore.setLoggedWallet({ id: first.id });
+    second.syncService.syncAssets = vi.fn().mockResolvedValue(undefined);
+    await second.applyUtxos([report]);
+    expect(refs()).toEqual([real.hash]);
+    expect(walletStore.unconfirmedFunds.count).toBe(0);
+  });
+});
