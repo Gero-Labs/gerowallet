@@ -52,8 +52,8 @@ export interface HoldingInput {
   token: HoldingToken;
   isProgrammable?: boolean;
   isListed?: boolean;
-  /** The ADA staked in one dApp: its own row, named `name`, nothing of it spendable. */
-  dappStakedAda?: { name: string };
+  /** The ADA staked in one dApp deployment: its own row, named `name`, nothing of it spendable. */
+  dappStakedAda?: { name: string; deploymentId: string };
   /** Raw quantities of this unit staked in dApps, folded into the row beside `token.quantity`
    *  (the available part, possibly 0). */
   stakedInDapps?: StakedPart[];
@@ -120,6 +120,7 @@ export function holdingRow(input: HoldingInput, context: HoldingContext): Market
   const partition: Partial<MarketToken> = {};
   if (isDappStaked) {
     partition.isDappStaked = true;
+    partition.dappDeploymentId = dappStakedAda.deploymentId;
     partition.availableBalance = 0;
   } else if (staked.length > 0) {
     partition.availableBalance = toWhole(availableRaw);
@@ -167,7 +168,7 @@ export function holdingRow(input: HoldingInput, context: HoldingContext): Market
     isProgrammable,
     isListed,
     cip113Registered,
-    rowKey: tokenRowKey(unit, isProgrammable, isListed, isDappStaked),
+    rowKey: tokenRowKey(unit, isProgrammable, isListed, dappStakedAda?.deploymentId),
     isScam: token.isScam ?? false,
     price: priceUsd,
     priceAda,

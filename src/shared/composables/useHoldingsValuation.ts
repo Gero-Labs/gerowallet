@@ -134,14 +134,15 @@ export function useHoldingsValuation() {
     }
 
     // ADA staked in a dApp: the user's, not spendable until unstaked there. One row per dApp
-    // ('lovelace#dapp'), at the native price, so it counts in the totals like the two above.
-    for (const holding of stakedHoldings) {
+    // ('lovelace#dapp:<deploymentId>'), at the native price, so it counts in the totals like the
+    // two above.
+    for (const [deploymentId, holding] of Object.entries(dappStaked.value || {})) {
       const lovelace = Number(holding?.lovelace);
       if (!Number.isFinite(lovelace) || lovelace <= 0) continue;
       entries.push({
         unit: 'lovelace',
         token: nativeHolding(lovelace),
-        dappStakedAda: { name: t('dappStaked.adaRow', { dapp: holding.dappName }) },
+        dappStakedAda: { name: t('dappStaked.adaRow', { dapp: holding.dappName }), deploymentId },
       });
     }
 

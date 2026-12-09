@@ -68,6 +68,8 @@ export interface MarketToken {
   /** Holdings rows only: the ADA staked in an allowlisted dApp (`lovelace#dapp`), owned but not
    *  spendable until unstaked in that dApp. */
   isDappStaked?: boolean;
+  /** Holdings rows only: the deployment the `isDappStaked` row belongs to (one row per deployment). */
+  dappDeploymentId?: string;
   /** Holdings rows only: the part of `balance` staked in each dApp (decimals applied), valued at
    *  the row's price. Absent when nothing of the unit is staked. */
   stakedInDapps?: { dappName: string; balance: number; value: number }[];

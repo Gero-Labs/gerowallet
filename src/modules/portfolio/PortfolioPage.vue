@@ -927,7 +927,7 @@ const displayedTokens = computed(() => {
   // too, or the locked row is dropped and the balance reads short.
   const seen = new Set<string>();
   tokens = tokens.filter(t => {
-    const key = tokenRowKey(t.unit, t.isProgrammable, t.isListed);
+    const key = tokenRowKey(t.unit, t.isProgrammable, t.isListed, t.dappDeploymentId);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
