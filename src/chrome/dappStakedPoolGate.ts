@@ -193,6 +193,7 @@ export class DappStakedPoolGate {
         pools,
         proofPolicy: position.deployment.proofPolicy,
         receiptPolicy: position.deployment.receiptPolicy,
+        scriptHash: position.deployment.scriptHash,
         cbor: (txId) => cbors.get(txId),
       });
       if (result.verdict !== 'need') return result.verdict;

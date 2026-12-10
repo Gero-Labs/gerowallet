@@ -19,6 +19,23 @@
 //     credential is the config script and holds exactly one unit of the pool NFT policy,
 //     quantity 1, named in the reviewed list.
 //
+// FluidTokens also RE-CREATES positions (rewards added): a later transaction spends the position
+// and pays the same proof token back to the staking script, minting nothing. Such a position is
+// followed back to its mint, one hash-proven out-ref at a time, never by its name alone (names
+// collide: consByteString wraps idx, so (txid, i) and (txid, i + 256) give the same name):
+//  5. a transaction T that has NO mint entry for the proof token N (nor for the receipt N) must
+//     spend exactly one input whose output, per its creating transaction's own bytes, holds N; that
+//     output must sit at the deployment's staking script (payment credential `scriptHash`) and
+//     hold exactly 1 of N. Zero holders (a token from nowhere) or two (one could be a fake twin)
+//     is a rejection. The walk then continues at that input's creating transaction;
+//  6. a transaction with ANY mint entry for N gets checks 2 to 4 (a burn of N is a rejection);
+//  7. an input out-ref the caller remembers as an ancestor of a position already verified for the
+//     same deployment, holding N, ends the walk there (out-refs are immutable, so its history is
+//     the one already checked). The other inputs are still read: there must be no second holder;
+//  8. at most MAX_HOPS moves and MAX_TX_READS distinct transactions per check. Beyond either the
+//     answer is the final `too-deep`: the history of an out-ref never changes, so asking again
+//     could only read the same transactions again.
+//
 // Bytes that are not the transaction asked for (undecodable, or hashing to another id) prove
 // nothing either way: the answer is `need` that transaction again, never a rejection, because a
 // source that serves the wrong bytes says nothing about the chain. The same goes for a
@@ -28,7 +45,7 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
-import { provenTxOutput, sameOutput } from '@/shared/utils/provenInputs';
+import { outputRef, sameOutput } from '@/shared/utils/provenInputs';
 import type { DappStakingPools } from '@/utils/dappStakingDeployments';
 
 /** Why a position is not from one of the reviewed pools. Final for the reported UTxO. */
@@ -37,7 +54,7 @@ export type PoolRejection =
   | 'no-such-output'
   /** The transaction's output is not the reported UTxO (address or value). */
   | 'output-mismatch'
-  /** The transaction did not mint exactly one proof token (and receipt) of the position's name. */
+  /** The transaction minted (or burned) the proof token, but not exactly one (and one receipt). */
   | 'proof-not-minted'
   /** No input (or more than one) of the transaction is the out-ref the proof token names. */
   | 'no-config-input'
@@ -48,13 +65,40 @@ export type PoolRejection =
   /** The config input was not at the config script. */
   | 'not-config-script'
   /** The config input did not hold exactly one reviewed pool NFT. */
-  | 'not-a-pool';
+  | 'not-a-pool'
+  /** A transaction that did not mint the proof token spent no input holding it. */
+  | 'no-proof-input'
+  /** A transaction that did not mint the proof token spent more than one input holding it. */
+  | 'many-proof-inputs'
+  /** The input holding the proof token was not at the staking script, or held more than one. */
+  | 'proof-input-not-staked'
+  /** An input's creating transaction has no output at its index. */
+  | 'input-no-such-output'
+  /** More than MAX_HOPS moves, or more than MAX_TX_READS transactions, back to the mint. */
+  | 'too-deep';
+
+/** One out-ref on a verified chain, from the position down to the output its mint created. */
+export interface ChainLink {
+  ref: string;
+  output: Cardano.TxOut;
+}
 
 export type PoolCheck =
-  | { verdict: 'verified' }
+  | { verdict: 'verified'; chain: ChainLink[] }
   | { verdict: 'rejected'; reason: PoolRejection }
   /** The bytes of this transaction are needed (missing, or not that transaction). */
   | { verdict: 'need'; txId: string };
+
+/** Re-created positions followed back to the mint: the most seen on mainnet was 11 (2026-12-10). */
+export const MAX_HOPS = 16;
+/**
+ * Distinct transactions one check reads. A FluidTokens move spends the position, the config UTxO
+ * and a few wallet inputs, so a hop reads about four: 11 moves read about 46.
+ */
+export const MAX_TX_READS = 64;
+
+/** Parsed transactions, kept between the calls of one check so a re-run does not parse again. */
+export type ParsedTxMemo = Map<string, { cbor: string; tx: Serialization.Transaction }>;
 
 const TX_ID = /^[0-9a-f]{64}$/;
 const PROOF_NAME = /^[0-9a-f]{64}$/;
@@ -70,11 +114,15 @@ export function proofNameOf(ref: { txId: string; index: number }): string {
 }
 
 /** The transaction `txId` from `cbor`, only if the bytes are that transaction. */
-function transactionFrom(cbor: string | undefined, txId: string): { tx: Serialization.Transaction; cbor: string } | null {
+function transactionFrom(cbor: string | undefined, txId: string, memo?: ParsedTxMemo): Serialization.Transaction | null {
   if (typeof cbor !== 'string' || !cbor) return null;
+  const known = memo?.get(txId);
+  if (known && known.cbor === cbor) return known.tx;
   try {
     const tx = Serialization.Transaction.fromCbor(HexBlob(cbor));
-    return String(tx.getId()).toLowerCase() === txId ? { tx, cbor } : null;
+    if (String(tx.getId()).toLowerCase() !== txId) return null;
+    memo?.set(txId, { cbor, tx });
+    return tx;
   } catch {
     return null;
   }
@@ -105,10 +153,19 @@ function mintedOnce(mint: Cardano.TokenMap | undefined, policy: string, name: st
   return under.length === 1 && String(under[0][0]) === `${policy}${name}` && under[0][1] === 1n;
 }
 
+/** Output `index` of a valid transaction, or undefined when it created none there. */
+function outputAt(tx: Serialization.Transaction, index: number): Cardano.TxOut | undefined {
+  return tx.body().outputs()[index]?.toCore();
+}
+
+const TOO_DEEP: PoolCheck = { verdict: 'rejected', reason: 'too-deep' };
+
 /**
- * Decide whether `position` (as reported) was staked through one of `pools`. `cbor` returns the
- * raw transaction CBOR a source has for a tx id, or undefined; nothing it returns is trusted
- * until it hashes to that id.
+ * Decide whether `position` (as reported) was staked through one of `pools`, following a
+ * re-created position back to its mint. `cbor` returns the raw transaction CBOR a source has for a
+ * tx id, or undefined; nothing it returns is trusted until it hashes to that id. `ancestor`
+ * returns the proof token name the caller remembers for an out-ref on a chain it verified for
+ * this deployment, or undefined.
  */
 export function checkPoolPosition(args: {
   position: Cardano.Utxo;
@@ -118,41 +175,112 @@ export function checkPoolPosition(args: {
   proofPolicy: string;
   /** The deployment's receipt policy, when it has one: minted under the same name. */
   receiptPolicy?: string;
+  /** The deployment's staking script: where every earlier holder of the proof token must sit. */
+  scriptHash: string;
   cbor: (txId: string) => string | undefined;
+  ancestor?: (ref: string) => string | undefined;
+  memo?: ParsedTxMemo;
 }): PoolCheck {
-  const { position, pools, cbor } = args;
+  const { position, cbor, memo } = args;
   const [txIn, reported] = position;
-  const stakeTxId = String(txIn.txId).toLowerCase();
   const proofName = String(args.proofName).toLowerCase();
-
-  const stake = transactionFrom(cbor(stakeTxId), stakeTxId);
-  if (!stake) return { verdict: 'need', txId: stakeTxId };
-  if (!stake.tx.isValid()) return { verdict: 'need', txId: stakeTxId };
-  const output = provenTxOutput(stake.cbor, stakeTxId, Number(txIn.index));
-  if (!output.output) return { verdict: 'rejected', reason: 'no-such-output' };
-  if (!sameOutput(reported, output.output.toCore())) return { verdict: 'rejected', reason: 'output-mismatch' };
-
-  if (!PROOF_NAME.test(proofName)) return { verdict: 'rejected', reason: 'no-config-input' };
-  const mint = stake.tx.body().toCore().mint;
   const proofPolicy = String(args.proofPolicy).toLowerCase();
   const receiptPolicy = args.receiptPolicy ? String(args.receiptPolicy).toLowerCase() : '';
-  if (!mintedOnce(mint, proofPolicy, proofName) || (receiptPolicy && !mintedOnce(mint, receiptPolicy, proofName))) {
+  const scriptHash = String(args.scriptHash).toLowerCase();
+  const proofUnit = `${proofPolicy}${proofName}`;
+
+  const reads = new Set<string>();
+  /** A valid transaction `txId`, or why it cannot be used yet. */
+  const read = (txId: string): Serialization.Transaction | PoolCheck => {
+    reads.add(txId);
+    if (reads.size > MAX_TX_READS) return TOO_DEEP;
+    const tx = transactionFrom(cbor(txId), txId, memo);
+    // The is-valid flag is outside the body the id hashes: a flipped one proves nothing.
+    if (!tx || !tx.isValid()) return { verdict: 'need', txId };
+    return tx;
+  };
+
+  const stakeTxId = String(txIn.txId).toLowerCase();
+  const first = read(stakeTxId);
+  if (!(first instanceof Serialization.Transaction)) return first;
+  const output = outputAt(first, Number(txIn.index));
+  if (!output) return { verdict: 'rejected', reason: 'no-such-output' };
+  if (!sameOutput(reported, output)) return { verdict: 'rejected', reason: 'output-mismatch' };
+  if (!PROOF_NAME.test(proofName)) return { verdict: 'rejected', reason: 'no-config-input' };
+
+  const chain: ChainLink[] = [{ ref: outputRef({ txId: stakeTxId, index: Number(txIn.index) }), output }];
+  let tx = first;
+  for (let hops = 0; ; hops++) {
+    const mint = tx.body().toCore().mint;
+    const mintsName = mint?.has(proofUnit as Cardano.AssetId)
+      || (receiptPolicy !== '' && mint?.has(`${receiptPolicy}${proofName}` as Cardano.AssetId));
+    if (mintsName) {
+      const minted = checkMint(tx, args.pools, { mint, proofPolicy, receiptPolicy, proofName }, read);
+      return minted === null ? { verdict: 'verified', chain } : minted;
+    }
+    if (hops >= MAX_HOPS) return TOO_DEEP;
+
+    // Which inputs held the proof token. Every input is read: a second holder must be seen.
+    let holder: { ref: string; txId: string; output?: Cardano.TxOut } | null = null;
+    let holders = 0;
+    for (const input of tx.body().inputs().toCore()) {
+      const inputTxId = String(input.txId).toLowerCase();
+      const ref = outputRef({ txId: inputTxId, index: input.index });
+      if (args.ancestor?.(ref) === proofName) {
+        holders++;
+        holder = { ref, txId: inputTxId };
+        continue;
+      }
+      const creating = read(inputTxId);
+      if (!(creating instanceof Serialization.Transaction)) return creating;
+      const spent = outputAt(creating, input.index);
+      if (!spent) return { verdict: 'rejected', reason: 'input-no-such-output' };
+      const qty = spent.value.assets?.get(proofUnit as Cardano.AssetId) ?? 0n;
+      if (qty === 0n) continue;
+      holders++;
+      holder = { ref, txId: inputTxId, output: spent };
+    }
+    if (holders === 0 || !holder) return { verdict: 'rejected', reason: 'no-proof-input' };
+    if (holders > 1) return { verdict: 'rejected', reason: 'many-proof-inputs' };
+    // A remembered ancestor: its history down to a reviewed pool was already checked.
+    if (!holder.output) return { verdict: 'verified', chain };
+    if (paymentScriptHash(String(holder.output.address)) !== scriptHash
+      || holder.output.value.assets?.get(proofUnit as Cardano.AssetId) !== 1n) {
+      return { verdict: 'rejected', reason: 'proof-input-not-staked' };
+    }
+    chain.push({ ref: holder.ref, output: holder.output });
+    const next = read(holder.txId);
+    if (!(next instanceof Serialization.Transaction)) return next;
+    tx = next;
+  }
+}
+
+/**
+ * Checks 2 to 4 on the transaction that minted the proof token: null when it was minted through
+ * one of `pools`, otherwise the answer.
+ */
+function checkMint(
+  tx: Serialization.Transaction,
+  pools: DappStakingPools,
+  m: { mint: Cardano.TokenMap | undefined; proofPolicy: string; receiptPolicy: string; proofName: string },
+  read: (txId: string) => Serialization.Transaction | PoolCheck,
+): PoolCheck | null {
+  if (!mintedOnce(m.mint, m.proofPolicy, m.proofName) || (m.receiptPolicy && !mintedOnce(m.mint, m.receiptPolicy, m.proofName))) {
     return { verdict: 'rejected', reason: 'proof-not-minted' };
   }
-  const named = stake.tx.body().inputs().toCore()
-    .filter((input) => proofNameOf({ txId: String(input.txId), index: input.index }) === proofName);
+  const named = tx.body().inputs().toCore()
+    .filter((input) => proofNameOf({ txId: String(input.txId), index: input.index }) === m.proofName);
   if (named.length !== 1) return { verdict: 'rejected', reason: 'no-config-input' };
   const configRef = { txId: String(named[0].txId).toLowerCase(), index: named[0].index };
   if (configRef.index > 255) return { verdict: 'rejected', reason: 'index-too-large' };
 
-  const configTx = transactionFrom(cbor(configRef.txId), configRef.txId);
-  if (!configTx) return { verdict: 'need', txId: configRef.txId };
-  const config = provenTxOutput(configTx.cbor, configRef.txId, configRef.index);
-  if (!config.output) return { verdict: 'rejected', reason: 'config-no-such-output' };
-  const configOut = config.output.toCore();
+  const configTx = read(configRef.txId);
+  if (!(configTx instanceof Serialization.Transaction)) return configTx;
+  const configOut = outputAt(configTx, configRef.index);
+  if (!configOut) return { verdict: 'rejected', reason: 'config-no-such-output' };
   if (paymentScriptHash(String(configOut.address)) !== pools.configScriptHash) {
     return { verdict: 'rejected', reason: 'not-config-script' };
   }
   if (!holdsOnePoolNft(configOut.value.assets, pools)) return { verdict: 'rejected', reason: 'not-a-pool' };
-  return { verdict: 'verified' };
+  return null;
 }
