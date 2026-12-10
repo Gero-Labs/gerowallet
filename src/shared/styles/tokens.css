@@ -406,11 +406,16 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* Chain accent default until useChainAccent runs: Cardano's light pair
-     (src/config/themes.ts), so the first frame is not dark cyan on white. */
+  /* Chain accent default until useChainAccent runs: Cardano's light colours exactly as
+     accentFor(cardano, 'light') writes them (src/config/themes.ts). The CTA keeps the
+     chain's own bright pair and its dark on-grad text (11:1); only the flat accent and
+     the gradient's UI parts (nav indicator, chain dot, header hairline) take the darker
+     stops. scripts/design/contrast.mjs fails if these drift from themes.ts. */
   --g-accent: #0B7285;
-  --g-grad-1: #0891B2;
-  --g-grad-2: #0D9488;
+  --g-grad-1: #00DFF3;
+  --g-grad-2: #00FAD5;
+  --g-grad-ui-1: #0891B2;
+  --g-grad-ui-2: #0D9488;
 
   --g-canvas: #FFFFFF;
   --g-surface: #F6F8FA;
