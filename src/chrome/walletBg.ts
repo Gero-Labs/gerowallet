@@ -471,6 +471,7 @@ export class WalletBg {
     // display only. The proof token decides what counts (reduceDappStaked), not the partition.
     const dappStakingDeployments = networks.resolveDappStakingDeployments(this.chain, this.network);
     const dappStakingBases = new Set(dappStakingDeployments.map((d) => d.scriptHash));
+    // Same owner rule as listings: the wallet's stake key hash only, never a payment key.
     const dappStakingOwners = dappStakingBases.size > 0 ? this.listedOwnerCredentials() : new Set<string>();
     const dappStaked: Cardano.Utxo[] = [];
     let dappStakedOther = 0;

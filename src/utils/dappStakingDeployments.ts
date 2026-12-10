@@ -37,7 +37,12 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     is not checked, a third party can stake their own FLDT under someone else's stake key:
   //     real, priced tokens would appear staked in that wallet, which can never unstake them.
   //     Either the contract binds the two, or reduceDappStaked must check the datum owner first.
-  //  4. Record the source and set `reviewedAt` to the review date.
+  //  4. On a real staked wallet, confirm the provider's stake-level `controlled_amount`
+  //     includes the lovelace at the script (as it does for CIP-113 and listings). If it does
+  //     not, spendableControlledAmount() subtracts that ADA twice and the balance reads low.
+  //  5. Say in the release notes that this network's wallets move to the stake-anchored
+  //     subscription (subscriptionCredentials() sends []), the same change CIP-113 made.
+  //  6. Record the source and set `reviewedAt` to the review date.
   //
   // {
   //   id: 'fluidtokens-fldt-v1',
