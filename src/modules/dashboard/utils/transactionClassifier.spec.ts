@@ -23,6 +23,7 @@ import {
   isInternalTransfer,
   isJpgStore,
   isMinswap,
+  isSundaeSwap,
   isPendingTooLong,
   withMinusSign,
 } from './transactionClassifier';
@@ -67,6 +68,14 @@ function tx(overrides: Record<string, unknown>): StoredTransaction {
 }
 
 describe('transaction titles and types', () => {
+  it('titles a SundaeSwap V4 order (per-user order address, mainnet e99e9538…) a DEX order', () => {
+    // The order script 07eb2fb0… with the owner's own stake part.
+    const v4Order = 'addr1zyr7ktasnkwavcpcwr8xlpxglpgxyjg4y9eamux80u0s0mr7ma82zsm3cr8wwdpqd88sktlgjx4944uj6qw8ynt4694qampjyz';
+    const item = tx({ utxo: { inputs: [io(OTHER)], outputs: [io(v4Order), io(OTHER)] } });
+    expect(isSundaeSwap(item)).toBe(true);
+    expect(buildTxTitle(item, ctx, t)).toBe('transactions.dexOrder');
+  });
+
   it('gives a transaction that moved nothing for the wallet a title, never an empty one', () => {
     const item = tx({
       utxo: { inputs: [io(OTHER), io(OWN_PAYMENT)], outputs: [io(OTHER), io(OWN_PAYMENT)] },

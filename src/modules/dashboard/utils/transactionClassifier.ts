@@ -153,6 +153,12 @@ export const MINSWAP_V2_ORDER_SCRIPT_HASH = 'c3e28c36c3447315ba5a56f33da6a6ddc17
 // Not addr1w9e7ft4…9lvhq7: that is the cNIGHT→DUST mapping validator
 // (DUST_MAPPING_VALIDATOR); matching it once titled every DUST registration "DEX Order".
 export const MINSWAP_V2_POOL_SCRIPT_HASH = 'ea07b733d932129c378af627436e7cbc2ef0bf96e0036bb51b3bde6b';
+/** SundaeSwap V3 and V4 order scripts (the same hashes orderRecipients.ts verifies orders against). */
+const SUNDAESWAP_ORDER_SCRIPT_HASHES = new Set([
+  'fa6a58bbe2d0ff05534431c8e2f0ef2cbdc1602a8456e4b13c8f3077', // V3
+  '07eb2fb09d9dd6603870ce6f84c8f8506249152173ddf0c77f1f07ec', // V4
+]);
+
 const MINSWAP_SCRIPT_HASHES = new Set([
   MINSWAP_V1_ORDER_SCRIPT_HASH,
   MINSWAP_V2_ORDER_SCRIPT_HASH,
@@ -456,6 +462,12 @@ export const isSundaeSwap = (item: StoredTransaction): boolean => {
   // SundaeSwap V3 pool address (primary indicator)
   const SUNDAESWAP_V3_POOL_ADDRESS =
     'addr1x8srqftqemf0mjlukfszd97ljuxdp44r372txfcr75wrz26rnxqnmtv3hdu2t6chcfhl2zzjh36a87nmd6dwsu3jenqsslnz7e';
+
+  // V3 and V4 orders sit at a per-user address (the order script with the owner's own
+  // stake part), so they are matched by payment script hash, as in orderRecipients.ts.
+  if (addressesOf(item).some((address) => SUNDAESWAP_ORDER_SCRIPT_HASHES.has(paymentScriptHash(address) ?? ''))) {
+    return true;
+  }
 
   // Check for SundaeSwap contract addresses (indicates DEX interaction)
   return (
