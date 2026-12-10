@@ -9,6 +9,9 @@
  *   recovery-version prints that recovery package's version for --version.
  *   release  uploads that ZIP through the Chrome Web Store API v2 and, if asked, submits
  *            it for review. (v1.1 stopped being supported on October 15, 2026.)
+ *   preflight runs release's store checks and uploads nothing: for an item opted in to
+ *            Verified CRX uploads, whose release owner signs and uploads the ZIP as a CRX on
+ *            their own machine (scripts/sign-release-crx.mjs, GV-157).
  *
  * Neither step builds, edits or repacks anything: the bytes uploaded are the bytes the
  * release run tested. Only Node built-ins are used, so the job that holds the store
@@ -297,32 +300,115 @@ export function checkBeforeUpload(status, { itemId, version }) {
 
 const wait = ms => new Promise(resolve => { setTimeout(resolve, ms); });
 
-/** Upload the ZIP and wait until the store has finished reading it. */
-export async function uploadPackage(client, zip, { version, sleep = wait, pollMs = 5000, timeoutMs = 10 * 60_000 }) {
+const FINISHED_UPLOAD = new Set(['SUCCEEDED', 'FAILED']);
+
+/**
+ * Upload the ZIP and wait until the store has finished reading it.
+ *
+ * The store reads a large package after the upload call has returned (`IN_PROGRESS`), and the only
+ * sign that it is done is `lastAsyncUploadState` in fetchStatus. That field also keeps the result of
+ * the upload BEFORE this one, so a `SUCCEEDED` there can be the last release's. The 2.8.2 run
+ * reported success through that: the store went on to refuse the package, but five seconds after
+ * the upload the old `SUCCEEDED` was read as its own, and publish then submitted the draft the
+ * store still held, 2.8.1.
+ *
+ * `previous` is that field as it stood before this upload. A finished state is this upload's once
+ * the store has shown `IN_PROGRESS` in between, or when it is not what `previous` was. The same
+ * state as before, never seen in progress, has to stand for `settleMs` first. Nothing here can see
+ * the draft's version (fetchStatus has no such field): `confirmSubmitted` checks what went to review.
+ */
+export async function uploadPackage(client, zip, { version, previous = null, sleep = wait, pollMs = 5000, timeoutMs = 10 * 60_000, settleMs = 2 * 60_000 }) {
   const uploaded = await client.upload(zip);
   if (uploaded.crxVersion && uploaded.crxVersion !== version) {
     throw new Error(`The store read version ${uploaded.crxVersion} from the package, not ${version}`);
   }
+  // A finished state in the upload's own answer is this upload's: `previous` is only for the wait.
   let state = uploaded.uploadState;
-  for (let waited = 0; state === 'IN_PROGRESS'; waited += pollMs) {
-    if (waited >= timeoutMs) throw new Error('The store is still processing the upload; check the Developer Dashboard before running this again');
-    await sleep(pollMs);
-    state = (await client.status()).lastAsyncUploadState;
+  if (state === 'IN_PROGRESS') {
+    let seenInProgress = false;
+    for (let waited = pollMs; ; waited += pollMs) {
+      if (waited > timeoutMs) throw new Error('The store is still processing the upload; check the Developer Dashboard before running this again');
+      await sleep(pollMs);
+      state = (await client.status()).lastAsyncUploadState;
+      if (state === 'IN_PROGRESS') seenInProgress = true;
+      // Anything but a finished state (none yet, NOT_FOUND) is the store not having caught up.
+      if (!FINISHED_UPLOAD.has(state)) continue;
+      if (seenInProgress || state !== previous || waited >= settleMs) break;
+    }
   }
   if (state !== 'SUCCEEDED') throw new Error(`The store did not accept the upload (${state ?? 'no upload state'})`);
-  return { uploadState: state, crxVersion: uploaded.crxVersion ?? null };
+  // `answered` is what the upload call itself said, kept so the run's report shows whether the
+  // final state was the upload's own answer or came from the wait.
+  return { uploadState: state, crxVersion: uploaded.crxVersion ?? null, answered: uploaded.uploadState ?? null };
 }
 
-/** Check the item, upload the ZIP, then submit it as `submission` asks. */
+const versionsOf = revisionStatus => (revisionStatus?.distributionChannels ?? []).map(channel => channel.crxVersion).filter(Boolean);
+
+/**
+ * After a submission, the revision the store put in review must be `version` (or the published
+ * one, where no review was needed). The store submits whatever its draft holds: if that was still
+ * the package from before this upload, the wrong version is in review and only a person can cancel
+ * it.
+ *
+ * A listed revision is a submission only while its state says so: `PENDING_REVIEW` or `STAGED`. The
+ * store keeps a submission it rejected, or one that was cancelled, listed with its version, and that
+ * can be this very version from an earlier try. So the version alone is not the answer.
+ *
+ * Nor is what stands there right after publish: the status can lag. So this waits `confirmMs` for
+ * `version` to show as submitted or published, and only then reads what stands there. Returns the
+ * status that showed it; an error carries the last status as `status`.
+ */
+export async function confirmSubmitted(client, { version, sleep = wait, pollMs = 5000, confirmMs = 60_000 }) {
+  for (let waited = 0; ; waited += pollMs) {
+    const status = await client.status();
+    const state = status.submittedItemRevisionStatus?.state;
+    const submitted = versionsOf(status.submittedItemRevisionStatus);
+    const live = BUSY_STATES.has(state);
+    if ((live && submitted.includes(version)) || versionsOf(status.publishedItemRevisionStatus).includes(version)) return status;
+    if (waited >= confirmMs) {
+      let problem = `The store shows no submission of ${version}; check the Developer Dashboard before running this again`;
+      if (live && submitted.length > 0) {
+        problem = `The store put ${submitted.join(', ')} in review, not ${version}: it submitted the draft it held before this upload was read. `
+          + `Cancel that review in the Developer Dashboard before anything else; ${version} is not in review`;
+      } else if (submitted.includes(version)) {
+        problem = `The store lists ${version} as ${state ?? 'a revision with no state'}, not as in review; check the Developer Dashboard before running this again`;
+      }
+      throw Object.assign(new Error(problem), { status });
+    }
+    await sleep(pollMs);
+  }
+}
+
+/** Check the item, upload the ZIP, submit it as `submission` asks, then check the store submitted this version. */
 export async function releaseToStore({ client, zip, itemId, version, submission, deployPercentage, ...timing }) {
   if (!Object.hasOwn(PUBLISH_TYPES, submission)) throw new Error(`Unknown submission "${submission}"`);
   const before = await client.status();
   const problems = checkBeforeUpload(before, { itemId, version });
   if (problems.length) throw new Error(problems.join('\n'));
-  const upload = await uploadPackage(client, zip, { version, ...timing });
+  const upload = await uploadPackage(client, zip, { version, previous: before.lastAsyncUploadState ?? null, ...timing });
   const publishType = PUBLISH_TYPES[submission];
   const submitted = publishType ? await client.publish(publishType, deployPercentage) : null;
-  const after = await client.status();
+  let after;
+  try {
+    if (publishType) {
+      after = await confirmSubmitted(client, { version, ...timing });
+    } else {
+      // An upload-only draft cannot be checked by version: the store reports none for a draft. What
+      // it can still say is that the upload failed. After a wait, the result taken for this upload's
+      // can have been the one before it (see uploadPackage), and the store's own answer comes later.
+      after = await client.status();
+      if (upload.answered === 'IN_PROGRESS' && after.lastAsyncUploadState === 'FAILED') {
+        throw Object.assign(new Error('The store reported the upload as FAILED after it had looked finished; check the Developer Dashboard before running this again'), { status: after });
+      }
+    }
+  } catch (error) {
+    // What the store answered is the only record of what it submitted instead: keep it with the failure.
+    error.evidence = {
+      itemId, version, submission, upload, submissionState: submitted?.state ?? null,
+      before: summarizeStatus(before), ...(error.status ? { after: summarizeStatus(error.status) } : {}),
+    };
+    throw error;
+  }
   return {
     itemId,
     version,
@@ -332,6 +418,17 @@ export async function releaseToStore({ client, zip, itemId, version, submission,
     before: summarizeStatus(before),
     after: summarizeStatus(after),
   };
+}
+
+/**
+ * The store checks of `releaseToStore`, without the upload: for an item opted in to Verified CRX
+ * uploads, which refuses the ZIP. The status is read only; nothing is uploaded or submitted.
+ */
+export async function preflightStore({ client, itemId, version }) {
+  const before = await client.status();
+  const problems = checkBeforeUpload(before, { itemId, version });
+  if (problems.length) throw new Error(problems.join('\n'));
+  return { itemId, version, signedUpload: true, before: summarizeStatus(before) };
 }
 
 function parseArgs(argv) {
@@ -376,7 +473,7 @@ async function main({ command, options }, env) {
     if (problems.length) throw new Error(problems.join('\n'));
     return `${options['old-version']} → ${options.version} → ${expected} passed in place for ${UPGRADE_REHEARSAL_METHODS.join(' and ')}`;
   }
-  if (command !== 'verify' && command !== 'release') throw new Error('Usage: chrome-web-store.mjs verify|e2e-gate|upgrade-gate|recovery-version|release …');
+  if (!['verify', 'release', 'preflight'].includes(command)) throw new Error('Usage: chrome-web-store.mjs verify|e2e-gate|upgrade-gate|recovery-version|release|preflight …');
   if (!VERSION.test(options.version ?? '')) throw new Error('--version must be a Chrome extension version such as 2.8.0');
   if (command === 'verify') {
     const result = verifyStoreCandidate({
@@ -392,9 +489,9 @@ async function main({ command, options }, env) {
     return `package ${options.version} for ${result.extensionId} matches what was tested`;
   }
   if (options['expected-id'] !== env.CWS_ITEM_ID) throw new Error("CWS_ITEM_ID is not the extension ID the tested package was built for; check this channel's environment");
-  const deployPercentage = percentage(options['deploy-percentage']);
+  const deployPercentage = command === 'release' ? percentage(options['deploy-percentage']) : undefined;
   if (deployPercentage && options.submission === 'upload-only') throw new Error('A rollout percentage needs a submission');
-  const zip = readFileSync(options.zip);
+  const zip = command === 'release' ? readFileSync(options.zip) : null;
   const token = await accessToken({
     accessToken: env.CWS_ACCESS_TOKEN,
     serviceAccountJson: env.CWS_SERVICE_ACCOUNT_JSON,
@@ -405,6 +502,11 @@ async function main({ command, options }, env) {
   // GitHub hides any later occurrence of a masked value in the job log.
   if (env.GITHUB_ACTIONS === 'true') console.log(`::add-mask::${token}`);
   const client = storeClient({ publisherId: env.CWS_PUBLISHER_ID, itemId: env.CWS_ITEM_ID, token });
+  if (command === 'preflight') {
+    const result = await preflightStore({ client, itemId: env.CWS_ITEM_ID, version: options.version });
+    if (options.report) writeFileSync(options.report, `${JSON.stringify({ ok: true, ...result, completedAt: new Date().toISOString() }, null, 2)}\n`);
+    return `${env.CWS_ITEM_ID} is ready for ${options.version}; nothing uploaded (Verified CRX uploads: the release owner signs and uploads it)`;
+  }
   const result = await releaseToStore({ client, zip, itemId: env.CWS_ITEM_ID, version: options.version, submission: options.submission, deployPercentage });
   if (options.report) writeFileSync(options.report, `${JSON.stringify({ ok: true, ...result, completedAt: new Date().toISOString() }, null, 2)}\n`);
   return `${options.version} uploaded to ${env.CWS_ITEM_ID}; submission: ${options.submission}${result.submissionState ? ` (${result.submissionState})` : ''}`;
@@ -419,8 +521,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (parsed.command === 'recovery-version') console.log(recoveryVersion(parsed.options.version));
     else console.log(`chrome-web-store ${parsed.command}: OK — ${await main(parsed, process.env)}`);
   } catch (error) {
-    if (parsed.command === 'release' && parsed.options.report) {
-      writeFileSync(parsed.options.report, `${JSON.stringify({ ok: false, error: error.message, failedAt: new Date().toISOString() }, null, 2)}\n`);
+    if ((parsed.command === 'release' || parsed.command === 'preflight') && parsed.options.report) {
+      writeFileSync(parsed.options.report, `${JSON.stringify({ ok: false, error: error.message, ...error.evidence, failedAt: new Date().toISOString() }, null, 2)}\n`);
     }
     console.error(`chrome-web-store ${parsed.command}: FAIL\n${error.message}`);
     process.exitCode = 1;

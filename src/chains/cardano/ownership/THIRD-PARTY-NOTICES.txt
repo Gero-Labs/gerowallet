@@ -1,0 +1,17 @@
+Cardano ownership proof
+
+GeroWallet uses the destination-v3 circuit, browser prover, verification key
+and public file manifests from Midgard Labs' Proof ZK Recovery (proof-tool).
+Release: proof-assets-ownership-v3-mainnet-8471106-6eff
+Source: https://github.com/Anastasia-Labs/proof-tool/tree/b73a225fa0e1f717182709be02c7573edd87bcfa
+
+The proof-tool authors credit Charles Hoskinson and the contributors to
+proof-zk-recovery for the original proof and Cardano recovery work.
+Earlier project: https://github.com/CharlesHoskinson/proof-zk-recovery
+Upstream credits: https://github.com/Anastasia-Labs/proof-tool/blob/b73a225fa0e1f717182709be02c7573edd87bcfa/docs/README.md#credit
+
+GeroWallet integrates the prover with wallet authorization and checks a
+fresh local challenge. This feature does not submit a recovery transaction.
+
+The accompanying LICENSE and NOTICE cover proof-tool (Apache-2.0).
+GO-LICENSE covers the Go runtime and WebAssembly support code.

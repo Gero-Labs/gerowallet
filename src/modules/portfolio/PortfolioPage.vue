@@ -136,6 +136,12 @@
 
     <!-- Main unified portfolio + market view -->
     <template v-else>
+      <!-- Funds the wallet has not yet proven exist on chain (issue 1515): not in the balance. -->
+      <v-row v-if="walletStore.unconfirmedFunds?.count" no-gutters>
+        <v-col cols="12" class="pa-2">
+          <UnconfirmedFundsNote />
+        </v-col>
+      </v-row>
       <!-- Empty mainnet wallet: market-first hero. The ADA price chart takes
            the portfolio chart's slot and the funding CTAs take the
            transactions slot; the live market below is the page content. -->
@@ -450,6 +456,7 @@ import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation'
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useCollectibleCollections } from '@/shared/composables/useCollectibleCollections';
 import { walletStore, hasLockedLovelace } from '@/stores/walletStore';
+import UnconfirmedFundsNote from '@/shared/components/UnconfirmedFundsNote.vue';
 import { isClickInsidePanel } from '@/shared/utils/outsideClick';
 import { Blockchain, Network } from '@/models/types';
 import { midnightStore } from '@/stores/midnightStore';

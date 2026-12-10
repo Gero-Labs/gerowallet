@@ -1,6 +1,8 @@
 export enum MessageTypes {
   SIGN_DATA = 'SIGN_DATA',
   SIGN_TX = 'SIGN_TX',
+  // CIP-103: the transactions of one dApp batch, signed together in the worker (issue 1108)
+  SIGN_TXS = 'SIGN_TXS',
   /** Register a Nexus-pool collateral ref the SERVER lent (first-party dust flows),
    *  so SIGN_TX's cosign loop treats a co-sign failure on it as fatal. */
   MARK_NEXUS_LENT = 'MARK_NEXUS_LENT',
@@ -55,6 +57,18 @@ export enum MessageTypes {
   GEROVAULT_DERIVE_ACCOUNT_KEY = 'GEROVAULT_DERIVE_ACCOUNT_KEY',
   /** GeroVault: the wallet's own witness file for a vault spend, signed in the background. */
   GEROVAULT_SIGN_VAULT_BUNDLE = 'GEROVAULT_SIGN_VAULT_BUNDLE',
+  // GV-106: a vault owner's Ledger signs one checked transaction (ledgerSignFlow.ts)
+  GEROVAULT_LEDGER_SIGN_PREPARE = 'GEROVAULT_LEDGER_SIGN_PREPARE',
+  GEROVAULT_LEDGER_SIGN_BEGIN = 'GEROVAULT_LEDGER_SIGN_BEGIN',
+  GEROVAULT_LEDGER_SIGN_FINISH = 'GEROVAULT_LEDGER_SIGN_FINISH',
+  // GV-108: the same three steps for a vault owner's Keystone (ledgerSignFlow.ts, walletType Keystone)
+  GEROVAULT_KEYSTONE_SIGN_PREPARE = 'GEROVAULT_KEYSTONE_SIGN_PREPARE',
+  GEROVAULT_KEYSTONE_SIGN_BEGIN = 'GEROVAULT_KEYSTONE_SIGN_BEGIN',
+  GEROVAULT_KEYSTONE_SIGN_FINISH = 'GEROVAULT_KEYSTONE_SIGN_FINISH',
+  // GV-107: the same three steps for a vault owner's Trezor (ledgerSignFlow.ts, walletType Trezor)
+  GEROVAULT_TREZOR_SIGN_PREPARE = 'GEROVAULT_TREZOR_SIGN_PREPARE',
+  GEROVAULT_TREZOR_SIGN_BEGIN = 'GEROVAULT_TREZOR_SIGN_BEGIN',
+  GEROVAULT_TREZOR_SIGN_FINISH = 'GEROVAULT_TREZOR_SIGN_FINISH',
   /** GeroVault: this wallet's DRep key announcement for a vault (GV-93), signed in the background. */
   GEROVAULT_ANNOUNCE_DREP_KEY = 'GEROVAULT_ANNOUNCE_DREP_KEY',
   // Live support chat: one-time-per-wallet identity handshake. BG asks Nexus for a
@@ -241,6 +255,7 @@ export enum MessageTypes {
   NOTIFY_PRESENT = 'NOTIFY_PRESENT', // worker -> page (B-M2)
   NOTIFY_INBOX_READ = 'NOTIFY_INBOX_READ', // page -> worker: one e, or all (B-M3 bell)
   NOTIFY_INBOX_CLEAR = 'NOTIFY_INBOX_CLEAR',
+  NOTIFY_INBOX_SETTLE = 'NOTIFY_INBOX_SETTLE', // page -> worker: the bell opened; answered vault rows leave "Needs you"
   NOTIFY_WATCH_ORDERS = 'NOTIFY_WATCH_ORDERS', // swap widget -> worker: register a submitted swap for fill/cancel alerts
   // Market dialog -> worker, after a list, reprice or move went through: have gero-sync watch the new Gero
   // listing for a sale (`nft_sold`). `{ walletId?, ownerPkh?, listingRefs }`; the worker uses the LOGGED wallet and

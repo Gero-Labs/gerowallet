@@ -25,7 +25,7 @@ describe('sentences that templates used to join', () => {
     expect(en('security.lockSummaryWithPassKey', { method: 'PIN', autoLock: '5 minutes', passKey: 'Unlock' })).toBe('Wallet Unlock Method: PIN • Auto-Lock: 5 minutes • PassKey: Unlock');
     expect(en('midnight.sponsor.feePaidByName', { name: 'Savings' })).toBe('Fee paid by: Savings');
     expect(en('bitcoin.psbtReview.walletReceives', { amount: '0.001', ticker: 'BTC' })).toBe('Your wallet receives: 0.001 BTC');
-    expect(en('gerovault.detail.sync.summary', { state: 'Fresh', read: 'read 40s ago' })).toBe('Your sync: Fresh, read 40s ago');
+    expect(en('gerovault.detail.sync.summary', { state: 'Up to date', read: 'updated 40s ago' })).toBe('Sync: Up to date, updated 40s ago');
     expect(en('gerovault.payout.rowProblem', { row: 'Row 2 can\'t be paid:', problem: 'it needs an address and an ADA amount.' })).toBe('Row 2 can\'t be paid: it needs an address and an ADA amount.');
     expect(en('lightning.expiryMinutes', { minutes: 60 })).toBe('60 min');
     expect(en('poolOperator.retiringInEpoch', { epoch: 512 })).toBe('Retiring Epoch 512');

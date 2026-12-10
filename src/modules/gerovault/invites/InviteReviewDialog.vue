@@ -91,6 +91,13 @@
           {{ $t('gerovault.invite.review.switchWallet', { names: invite.wallets.map(w => w.name).join(', ') }) }}
         </GNote>
         <!-- Known before anything is asked: this wallet, or another one on this device, already holds a place in this vault. -->
+        <GNote v-else-if="deviceClosed && !answering.joined" icon="mdi-lock-outline" role="status" data-test="invite-device-closed">
+          {{ $t('gerovault.create.unavailable.device') }}
+        </GNote>
+        <!-- The limited release's vault count (GV-37): joining makes this device part of one more vault. -->
+        <GNote v-else-if="stageRefusal && !answering.joined" icon="mdi-lock-outline" role="status" data-test="invite-stage-full">
+          {{ $t(stageRefusal) }}
+        </GNote>
         <GNote v-else-if="answering.joined" tone="error" icon="mdi-alert-circle-outline" role="status" data-test="invite-already-joined">
           {{ $t(inviteProblemKey(answering.joined === 'device' ? 'DEVICE_ALREADY_JOINED' : 'ALREADY_JOINED')) }}
         </GNote>
@@ -144,7 +151,7 @@
             <GButton v-if="!invite.known && invite.source === 'mailbox'" tier="tertiary" :disabled="busy" data-test="invite-block" @click="block()">{{ $t('gerovault.invite.review.block') }}</GButton>
           </span>
           <GButton tier="primary" :disabled="!canJoin" :loading="busy" data-test="invite-join" @click="join()">
-            {{ keySource === 'passkey' ? $t('gerovault.invite.review.joinPassKey') : $t('gerovault.invite.review.join') }}
+            {{ $t((keySource && JOIN_KEYS[keySource]) || 'gerovault.invite.review.join') }}
           </GButton>
         </div>
         </div>
@@ -167,6 +174,7 @@ import { ROLE, displayLabel, formatVaultKeyPath } from '@/shared/gerovault';
 import { allocateOwnIndex } from '@/modules/gerovault/create/createVault';
 import type { KeySource } from '@/modules/gerovault/create/eligibility';
 import type { VaultStore } from '@/modules/gerovault/contracts';
+import { stageVaultRoom, vaultCountRefusal, type StageRoom, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { InviteClientError, inviteErrorCode, type InviteAuth, type InviteClient, type ReceivedView } from './inviteClient';
 import { timeLeft, type RelativeTime } from './inviteTime';
 import { inviteProblemKey } from './messages';
@@ -184,14 +192,27 @@ const props = defineProps<{
   /** The logged wallet: the one that answers when the invitation names it or came by link. */
   loggedWalletId: number | null;
   keySource: KeySource | null;
+  /**
+   * A hardware wallet whose device type is not open to new vault keys yet (its flag is off): it
+   * cannot accept. Everything after an accept (storing the vault, verifying) stays open.
+   */
+  deviceClosed?: boolean;
   client: Pick<InviteClient, 'accept' | 'decline' | 'block' | 'getInvite' | 'holds'> & Partial<Pick<InviteClient, 'unblock'>>;
   /** The credential of the accept from what was typed (`passKeyAuth` for a PassKey wallet). */
   auth: (password: string) => Promise<InviteAuth>;
   store: Pick<VaultStore, 'indexes'>;
+  /** The release stage's vault count on this device (`stageVaultCount.ts`); a test hands in its own. */
+  vaultRoom?: StageRoom;
 }>();
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed', view: ReceivedView): void; (e: 'verify', view: ReceivedView): void }>();
 const { t } = useTranslation();
+const JOIN_KEYS: Readonly<Partial<Record<KeySource, string>>> = {
+  passkey: 'gerovault.invite.review.joinPassKey',
+  ledger: 'gerovault.ledger.join',
+  keystone: 'gerovault.keystone.join',
+  trezor: 'gerovault.trezor.join',
+};
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.invite');
 
 const now = ref(Date.now());
@@ -214,7 +235,17 @@ const busy = ref(false);
 const problem = ref<string | null>(null);
 const backupOpen = ref(false);
 
-const canJoin = computed(() => !busy.value && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
+// Read as the dialog opens to say so before anything is typed; Join stays closed until it is read.
+// The decision is the worker's: it counts again as it joins, in the same step that takes the place,
+// so two windows cannot both take the last one (`STAGE_FULL` comes back from `accept` then). An
+// invitation that may succeed a vault (`successorOf`) frees no place: that is a hint, not proof.
+const stageRoom = ref<VaultCountCheck | null>(null);
+const stageAnswer = ref<string | null>(null);
+void (props.vaultRoom ?? stageVaultRoom)(props.invite.network, {}).then(room => { stageRoom.value = room; });
+const stageRefusal = computed(() => stageAnswer.value ?? (stageRoom.value ? vaultCountRefusal(stageRoom.value) : null));
+const STAGE_CODES: Readonly<Record<string, string>> = { STAGE_FULL: 'gerovault.release.countFull', COUNT_UNKNOWN: 'gerovault.release.countUnknown' };
+
+const canJoin = computed(() => !busy.value && !props.deviceClosed && stageRoom.value?.ok === true && !stageAnswer.value && !!answering.value?.backedUp && !answering.value.joined && props.keySource !== null && (props.keySource !== 'password' || password.value !== ''));
 
 /** The header chip: time left while open, else the invitation's state. */
 const stateChip = computed(() => {
@@ -275,6 +306,12 @@ async function join(): Promise<void> {
   const typed = password.value;
   password.value = '';
   await run(async () => props.client.accept({ ref: props.invite.ref, walletId: wallet.walletId }, await props.auth(typed)));
+  // The worker's count refused: said where the stage is said, not as an error.
+  const stageKey = problem.value ? STAGE_CODES[problem.value] : undefined;
+  if (stageKey) {
+    stageAnswer.value = stageKey;
+    problem.value = null;
+  }
 }
 
 const decline = () => run(() => props.client.decline(props.invite.ref));

@@ -99,7 +99,8 @@ describe('isOwnExtensionPageSender', () => {
   it('gates the GeroVault key requests: a content script is refused (they open the root key with the spending password)', () => {
     const contentScript = { id: OWN, url: 'https://evil.example/', tab: { id: 7 } } as unknown as S;
     const page = { id: OWN, url: `chrome-extension://${OWN}/options.html` } as unknown as S;
-    for (const method of ['GEROVAULT_DERIVE_ACCOUNT_KEY', 'GEROVAULT_SIGN_VAULT_BUNDLE']) {
+    // The Ledger signing steps too (GV-106): PREPARE and BEGIN grant the allowance FINISH spends.
+    for (const method of ['GEROVAULT_DERIVE_ACCOUNT_KEY', 'GEROVAULT_SIGN_VAULT_BUNDLE', 'GEROVAULT_LEDGER_SIGN_PREPARE', 'GEROVAULT_LEDGER_SIGN_BEGIN', 'GEROVAULT_LEDGER_SIGN_FINISH']) {
       expect(EXTENSION_PAGE_ONLY_METHODS.has(method), method).toBe(true);
       expect(CONTENT_SCRIPT_OPTIONS_METHODS.has(method), method).toBe(false);
       expect(isOptionsSenderAllowed(method, contentScript, CHROME), method).toBe(false);

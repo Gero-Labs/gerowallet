@@ -130,6 +130,7 @@
                 color="primary"
                 class="ml-1 flex-shrink-0"
               >mdi-check-decagram</v-icon>
+              <TokenSunsetBadge :sunset="tokenSunset(token.unit)" />
             </div>
             <div class="token-amount text-caption grey--text">
               {{ hideBalances ? '••••••' : formatTokenAmount(token) }}
@@ -186,11 +187,14 @@ import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
 import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
+import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import { formatTokenQuantity, formatUsd } from '@/shared/utils/format';
 import { listedTokens, tokenRowDecimals } from '../composables/listedTokens';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const { t } = useTranslation();
+/** The issuer is winding this token down (issue 1780): the row carries the badge. */
+const tokenSunset = (unit: string) => getTokenByUnit(unit)?.sunset ?? null;
 const adaLogo = assetsUtil.cardanoBlueLogo;
 
 // Native currency of the logged wallet's chain: the pinned native row shows

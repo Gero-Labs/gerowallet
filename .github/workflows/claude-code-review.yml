@@ -33,7 +33,7 @@ jobs:
       # couldn't execute anything, trusting the PR description". Install first
       # so its verdicts are backed by runs (matches dev-bundle-gate.yml).
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           cache: 'npm'
@@ -90,7 +90,7 @@ jobs:
           echo "latest_id=${latest}" >> "$GITHUB_OUTPUT"
 
       - name: Run Claude Code Review
-        uses: anthropics/claude-code-action@4fa93a88de49bbef68b10eb15aabedf28ca0e1ed # v1
+        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           track_progress: true

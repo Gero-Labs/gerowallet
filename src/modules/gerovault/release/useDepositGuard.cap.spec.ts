@@ -8,12 +8,13 @@ import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import { GEROVAULT_CAP_INPUTS, GEROVAULT_DRILL_INPUTS, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_NETWORK_GATE, GEROVAULT_STORE, GEROVAULT_WALLET, type GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
-import { depositBlockMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
+import { depositBlockMessage, isDepositWarning, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
 import type { DrillInputs, DrillState } from '@/modules/gerovault/release/firstSpendDrill';
 
 enableAutoUnmount(afterEach);
 
 const ADA = 1_000_000n;
+const PRICE = 0.5;
 let address: string;
 let record: VaultRecord;
 
@@ -28,9 +29,9 @@ beforeAll(() => {
 
 /** The vault has spent once already (the first-spend drill is over): only the cap is left. */
 const DRILL_DONE: DrillState = { kind: 'done', txId: 'cd'.repeat(32) };
-const drillOf = (state: DrillState, heldLovelace = 0n): DrillInputs => ({ state: async () => state, held: async () => ({ lovelace: heldLovelace, assets: 0 }) });
+const drillOf = (state: DrillState): DrillInputs => ({ state: async () => state });
 
-function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record) {
+function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInputs = drillOf(DRILL_DONE), vault: VaultRecord = record, verified: boolean | (() => Promise<boolean>) = true) {
   let api!: ReturnType<typeof useDepositGuard>;
   const Host = defineComponent({ setup() { api = useDepositGuard(() => []); return () => h('div'); } });
   mount(Host, {
@@ -38,9 +39,9 @@ function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInput
       provide: {
         [GEROVAULT_STORE as symbol]: { list: async () => [vault] } as unknown as VaultStore,
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'mainnet' }),
-        [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => true,
+        [GEROVAULT_FUNDING_VERIFIER as symbol]: typeof verified === 'function' ? verified : async () => verified,
         [GEROVAULT_CAP_INPUTS as symbol]: inputs,
-        // Stage 0: the mainnet flag is on (the cap binds only then; off, nothing is sent at all).
+        // The mainnet flag is on (off, nothing is sent at all: the kill switch).
         [GEROVAULT_NETWORK_GATE as symbol]: () => mainnetOpen,
         [GEROVAULT_DRILL_INPUTS as symbol]: drill,
       },
@@ -52,31 +53,18 @@ function guard(inputs: GerovaultCapInputs, mainnetOpen = true, drill: DrillInput
 const out = (lovelace: bigint, assets = 0) => ({ address, value: { coins: lovelace, assets: new Map(Array.from({ length: assets }, (_, i) => [`t${i}`, 1n])) } });
 const t = (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key);
 
-describe('the deposit guard with the release cap', () => {
-  it('refuses a send that takes a vault past its cap, and says how much more fits', async () => {
-    const api = guard({ held: async () => ({ lovelace: 1_480n * ADA, assets: 0 }), adaUsd: () => 0.5 });
-    const block = await api.check([address], [out(1_000n * ADA)]);
-    await flushPromises();
-    expect(block).toMatchObject({ reason: 'OVER_CAP', capUsd: 1_000, afterUsd: 1_240, roomUsd: 260 });
-    expect(depositBlockMessage(block!, t)).toBe('gerovault.release.overCap {"name":"⁨Ops treasury⁩","after":"$1,240","cap":"$1,000","room":"$260"}');
-    expect(api.block.value).toEqual(block);
-  });
-
-  it('lets a send within the cap through, and counts the tokens it carries', async () => {
-    const api = guard({ held: async () => ({ lovelace: 100n * ADA, assets: 0 }), adaUsd: () => 0.5 });
-    expect(await api.check([address], [out(200n * ADA, 2)])).toBeNull();
-    expect(api.unpricedAssets.value).toBe(2);
-  });
-
-  it('refuses while ADA has no price, and never caps on addresses alone', async () => {
-    const api = guard({ held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => null });
-    expect(await api.check([address], [out(ADA)])).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: 1_000 });
-    expect(await api.check([address])).toBeNull();
+describe('the deposit guard with no dollar cap', () => {
+  it('lets any amount and tokens into a mainnet vault, with or without an ADA price, and reads no holding', async () => {
+    let read = 0;
+    const held = async () => { read++; return { lovelace: 0n, assets: 0 }; };
+    expect(await guard({ held, adaUsd: () => PRICE }).check([address], [out(5_000_000n * ADA, 2)])).toBeNull();
+    expect(await guard({ held, adaUsd: () => null }).check([address], [out(ADA)])).toBeNull();
+    expect(read).toBe(0);
   });
 
   it('with the mainnet flag off sends nothing to the vault at all, before any cap is read', async () => {
     let read = 0;
-    const api = guard({ held: async () => { read++; return { lovelace: 0n, assets: 0 }; }, adaUsd: () => 0.5 }, false);
+    const api = guard({ held: async () => { read++; return { lovelace: 0n, assets: 0 }; }, adaUsd: () => PRICE }, false);
     const block = await api.check([address], [out(ADA)]);
     expect(block).toMatchObject({ reason: 'RELEASE_CLOSED', vaultId: record.vaultId });
     expect(depositBlockMessage(block!, t)).toBe('gerovault.release.depositsClosed {"name":"⁨Ops treasury⁩"}');
@@ -85,33 +73,79 @@ describe('the deposit guard with the release cap', () => {
   });
 });
 
-describe('the deposit guard with the first-spend drill (GV-21)', () => {
-  const cap = { held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => 0.5 };
+describe('the deposit guard and the funding gate: a warning to confirm, never a refusal', () => {
+  const cap = { held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => PRICE };
+
+  it('warns for a vault not verified on this device until the user confirms it, then lets it through', async () => {
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, false);
+    const warning = await api.check([address], [out(10n * ADA)]);
+    expect(warning).toMatchObject({ blocked: true, reason: 'NOT_VERIFIED', vaultId: record.vaultId });
+    expect(isDepositWarning(warning!)).toBe(true);
+    api.confirm(record.vaultId);
+    expect(api.block.value).toBeNull();
+    expect(await api.check([address], [out(10n * ADA)])).toBeNull();
+  });
+
+  it('holds a confirmation to that warning on that address: another address of the vault asks again', async () => {
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, false);
+    expect(await api.check([address])).toMatchObject({ reason: 'NOT_VERIFIED' });
+    api.confirm(record.vaultId);
+    expect(await api.check([address])).toBeNull();
+    // The same payment script without the vault's stake part: funds no vault screen would show.
+    const otherStake = Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, { type: Cardano.CredentialType.ScriptHash, hash: Hash28ByteBase16('a1'.repeat(28)) }).toAddress().toBech32();
+    expect(await api.check([otherStake], [out(10n * ADA)].map(o => ({ ...o, address: otherStake })))).toMatchObject({ reason: 'OTHER_ADDRESS', vaultId: record.vaultId });
+  });
+
+  it('forgets every confirmation when a new payment starts (reset)', async () => {
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, false);
+    await api.check([address]);
+    api.confirm(record.vaultId);
+    expect(await api.check([address])).toBeNull();
+    api.reset();
+    expect(await api.check([address])).toMatchObject({ reason: 'NOT_VERIFIED' });
+  });
+
+  it('never shows, in a new payment, an answer asked for the one before (a check still running at reset)', async () => {
+    let answer = (_: boolean) => undefined as void;
+    const slow = () => new Promise<boolean>(resolve => { answer = resolve; });
+    const api = guard(cap, true, drillOf(DRILL_DONE), record, slow);
+    await flushPromises();
+    const earlier = api.check([address]);
+    await flushPromises();
+    api.reset();
+    answer(false);
+    expect(await earlier).toMatchObject({ reason: 'NOT_VERIFIED' });
+    expect(api.block.value).toBeNull();
+  });
+
+  it('warns for a candidate and a vault with no manifest too, and never for the release gate', async () => {
+    const candidate = await guard(cap, true, drillOf(DRILL_DONE), { ...record, status: 'candidate' } as VaultRecord).check([address]);
+    expect(candidate).toMatchObject({ reason: 'CANDIDATE' });
+    expect(isDepositWarning(candidate!)).toBe(true);
+    const bare = await guard(cap, true, drillOf(DRILL_DONE), { ...record, manifest: null } as unknown as VaultRecord).check([address]);
+    expect(bare).toMatchObject({ reason: 'NO_MANIFEST' });
+    expect(isDepositWarning(bare!)).toBe(true);
+    const closed = guard(cap, false, drillOf(DRILL_DONE), record, false);
+    const refusal = await closed.check([address]);
+    expect(refusal).toMatchObject({ reason: 'RELEASE_CLOSED' });
+    expect(isDepositWarning(refusal!)).toBe(false);
+    closed.confirm(record.vaultId);
+    expect(await closed.check([address])).toMatchObject({ reason: 'RELEASE_CLOSED' });
+  });
+});
+
+describe('the deposit guard and a vault that has not spent yet (GV-21, a suggestion only)', () => {
+  // The funding gate is answered here by the test (`guard` provides a verifier that says yes): the
+  // point is that the guard no longer reads the first spend, or who pays, on top of that gate.
+  const cap = { held: async () => ({ lovelace: 0n, assets: 0 }), adaUsd: () => PRICE };
   // This wallet's own entry is an owner, or a backup holder.
   const as = (role: 'owner' | 'backupHolder') => ({ ...record, participants: [{ role, self: true }] } as unknown as VaultRecord);
 
-  it('takes at most 100 ADA in all from an owner\'s own wallet, and says how much more fits', async () => {
-    const api = guard(cap, true, drillOf({ kind: 'in_force' }, 60n * ADA), as('owner'));
-    expect(await api.check([address], [out(40n * ADA)])).toBeNull();
-    const block = await api.check([address], [out(30n * ADA), out(20n * ADA)]);
-    expect(block).toMatchObject({ reason: 'DRILL_OVER', vaultId: record.vaultId, roomLovelace: 40n * ADA });
-    expect(depositBlockMessage(block!, t)).toBe('gerovault.drill.over {"name":"⁨Ops treasury⁩","room":"40"}');
-  });
-
-  it('refuses tokens, another wallet than an owner\'s, and a drill it cannot read', async () => {
-    expect(await guard(cap, true, drillOf({ kind: 'in_force' }), as('owner')).check([address], [out(2n * ADA, 1)])).toMatchObject({ reason: 'DRILL_ASSETS' });
-    expect(await guard(cap, true, drillOf({ kind: 'in_force' }), as('backupHolder')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_NOT_OWNER' });
-    expect(await guard(cap, true, drillOf({ kind: 'unknown' }), as('owner')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_UNKNOWN' });
-    const failing: DrillInputs = { state: async () => { throw new Error('offline'); }, held: async () => ({ lovelace: 0n, assets: 0 }) };
-    expect(await guard(cap, true, failing, as('owner')).check([address], [out(2n * ADA)])).toMatchObject({ reason: 'DRILL_UNKNOWN' });
-  });
-
-  it('holds nothing to it once the vault has spent, and never reads it for addresses alone', async () => {
+  it('adds no limit of its own: any amount and tokens, whoever pays, and never reads the first spend', async () => {
     let reads = 0;
-    const counting: DrillInputs = { state: async () => { reads++; return DRILL_DONE; }, held: async () => ({ lovelace: 0n, assets: 0 }) };
-    const api = guard(cap, true, counting, as('backupHolder'));
-    expect(await api.check([address], [out(500n * ADA, 2)])).toBeNull();
-    expect(await api.check([address])).toBeNull();
-    expect(reads).toBe(1);
+    const counting: DrillInputs = { state: async () => { reads++; return { kind: 'in_force' }; } };
+    expect(await guard(cap, true, counting, as('owner')).check([address], [out(500n * ADA, 2)])).toBeNull();
+    expect(await guard(cap, true, counting, as('backupHolder')).check([address], [out(500n * ADA)])).toBeNull();
+    expect(reads).toBe(0);
   });
 });

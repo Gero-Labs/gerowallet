@@ -2,7 +2,7 @@ import { ref } from 'vue';
 
 export interface DAppRequest {
   type: 'dapp-request';
-  method: 'enable' | 'signTx' | 'signData' | 'midnight_connect' | 'midnight_signData' | 'midnight_makeTransfer'
+  method: 'enable' | 'signTx' | 'signTxs' | 'signData' | 'midnight_connect' | 'midnight_signData' | 'midnight_makeTransfer'
     | 'midnight_balanceUnsealedTransaction' | 'midnight_makeIntent' | 'midnight_privateBalanceAccess' | 'midnight_provingServer'
     | 'btcSignPsbt' | 'btcSignMessage' | 'wcSessionProposal' | 'solana_connect' | 'solana_signMessage' | 'solana_signTransaction' | 'solana_signIn';
   requestId: string;
@@ -25,7 +25,7 @@ type DAppResponseData = unknown;
 // btcSignPsbt/btcSignMessage directly — same rendering, different origin
 // metadata — so only the session *proposal* (pairing) needs its own method.
 const VALID_METHODS = new Set([
-  'enable', 'signTx', 'signData', 'midnight_connect', 'midnight_signData',
+  'enable', 'signTx', 'signTxs', 'signData', 'midnight_connect', 'midnight_signData',
   'midnight_makeTransfer', 'midnight_balanceUnsealedTransaction', 'midnight_makeIntent', 'midnight_privateBalanceAccess', 'midnight_provingServer',
   'btcSignPsbt', 'btcSignMessage', 'wcSessionProposal', 'solana_connect', 'solana_signMessage', 'solana_signTransaction', 'solana_signIn',
 ]);

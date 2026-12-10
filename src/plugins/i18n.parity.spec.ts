@@ -59,6 +59,15 @@ describe('i18n parity', () => {
     expect([...PUSH_LOCALES].sort()).toEqual([...READY_LANGUAGES].sort());
   });
 
+  it.each(READY_LANGUAGES)('describes CPU ownership checks without a method picker or hybrid benchmarks in %s', lang => {
+    const dict = locale(lang);
+    expect(dict['settings.ownership.cpu']).toMatch(/CPU/);
+    expect(dict['settings.ownership.guide.cpu']).toMatch(/CPU/);
+    const ownership = Object.entries(dict).filter(([key]) => key.startsWith('settings.ownership.'));
+    expect(ownership.some(([key]) => key.startsWith('settings.ownership.method.'))).toBe(false);
+    for (const [, text] of ownership) expect(text).not.toMatch(/WebGPU|RTX 5090|9800X3D/i);
+  });
+
   // The rescue card's limit hints (one cancel transaction takes one marketplace version, and
   // each version has its own cap): the cap is a placeholder, never a baked-in number, and the
   // copy never names the closed marketplace.

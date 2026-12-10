@@ -54,6 +54,24 @@ export function drepWitnessNeeded(bodyCbor: string, context: Pick<VaultSpendCont
   return (body.votingProcedures ?? []).some(v => v.voter.__typename === Cardano.VoterType.dRepScriptHash && own(v.voter.credential));
 }
 
+/**
+ * Whether `bodyCbor` acts as any script DRep: a DRep certificate of a script credential, or a vote
+ * by a script DRep. What a device that knows no DRep script of the vault (a keyless proposer,
+ * GV-153) cannot tell apart from the vault's own, so it does not prepare one. An unreadable body is
+ * true: it is not prepared either.
+ */
+export function actsAsScriptDRep(bodyCbor: string): boolean {
+  let body: Cardano.TxBody;
+  try {
+    body = Serialization.TransactionBody.fromCbor(HexBlob(bodyCbor)).toCore();
+  } catch {
+    return true;
+  }
+  const script = (credential: Cardano.Credential): boolean => credential.type === Cardano.CredentialType.ScriptHash;
+  if ((body.certificates ?? []).some(c => DREP_CERTIFICATES.includes(c.__typename) && script((c as { dRepCredential: Cardano.Credential }).dRepCredential))) return true;
+  return (body.votingProcedures ?? []).some(v => v.voter.__typename === Cardano.VoterType.dRepScriptHash);
+}
+
 /** Whether `bodyCbor` needs the owners' stake witnesses and the vault's stake script. */
 export function stakeWitnessNeeded(bodyCbor: string, context: Pick<VaultSpendContext, 'stakeScriptHash'>): boolean {
   let body: Cardano.TxBody;

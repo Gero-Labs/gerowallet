@@ -254,19 +254,33 @@ export function nexusMidnightPathFor(network: string, subpath: string): string {
  * generation).
  *
  * Lives here rather than in useProofServerSettings.ts (which re-exports it for
- * the UI) because the BACKGROUND worker needs it too: Cross-Device Proving
- * advertises this tag as `proverLedgerVersion` in DEVICE_REGISTER and refuses
- * jobs whose requester pinned a different one, and the BG cannot import a Vue
- * composable.
+ * the UI) because the BACKGROUND worker needs the ledger's release too: see
+ * `midnightProverWireTag` for what Cross-Device Proving advertises.
  */
 export const PROOF_SERVER_DOCKER_TAG = '8.1.0';
 
 /**
- * The ledger 9 proof-server release: 9.0.0, the version upstream lists for
- * ledger 9.1.0.1 on mainnet, preprod and Preview (patch releases of 9.0.x
- * serve the same circuits). Mainnet, preprod and Preview all run ledger 9 now.
+ * The ledger 9 proof-server release the wallet suggests: 9.0.2. Midnight's
+ * support matrix lists 9.0.2 as the release the networks are tested with;
+ * 9.0.0 and 9.0.1 crash on some circuits (issue 1891). Patch releases of 9.0.x
+ * serve the same circuits, so the version check still accepts any 9.0.x.
+ * Mainnet, preprod and Preview all run ledger 9 now.
  */
-export const PROOF_SERVER_DOCKER_TAG_LEDGER9 = '9.0.0';
+export const PROOF_SERVER_DOCKER_TAG_LEDGER9 = '9.0.2';
+
+/**
+ * The value Cross-Device Proving carries for each ledger (`proverLedgerVersion`
+ * in DEVICE_REGISTER, `ledgerVersion` in PROVE_INIT and PROVE_ACCEPT). It names
+ * the circuit line, not the docker release a user runs: `proveService` refuses
+ * a requester whose value differs by even one character, and paired phones pin
+ * '9.0.0'. Change it only together with the iOS and Android requesters.
+ */
+const PROVER_WIRE_TAG = { 8: '8.1.0', 9: '9.0.0' } as const satisfies Record<MidnightLedger, string>;
+
+/** What Cross-Device Proving advertises for a server proving `ledger`. */
+export function midnightProverWireTag(ledger: MidnightLedger): string {
+  return PROVER_WIRE_TAG[ledger];
+}
 
 /**
  * True when `network`'s chain runs ledger 9: what the chain last reported,
@@ -308,7 +322,7 @@ export function midnightProofServerVersionLine(ledger: MidnightLedger): string {
  * on 6300 then never receives ledger 9 jobs (it would fail them with
  * opaque circuit errors), the ledger 9 URL users already set is kept, and
  * moving mainnet and preprod users to a new server is one instruction ("start
- * the 9.0.0 server", the migration notice of #1475).
+ * the 9.0.x server", the migration notice of #1475).
  */
 export function midnightProofServerPortForLedger(ledger: MidnightLedger): number {
   return ledger === 9 ? 6301 : 6300;

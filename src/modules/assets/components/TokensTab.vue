@@ -147,8 +147,9 @@
 
   <!-- Token Detail Dialog -->
   <v-dialog v-model="showTokenDetail" max-width="900px" content-class="token-detail-dialog">
+    <!-- Mounted only while the dialog shows it: the panel hides the companion's button while mounted. -->
     <TokenDetailPanel
-      v-if="selectedToken"
+      v-if="selectedToken && showTokenDetail"
       :token="selectedToken"
       @close="showTokenDetail = false"
     />

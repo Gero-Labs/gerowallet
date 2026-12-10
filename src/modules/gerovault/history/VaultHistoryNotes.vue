@@ -93,7 +93,7 @@ const referenceError = computed(() => (reference.value.trim() === '' || isRefere
 const canSave = computed(() => !busy.value && isNoteText(text.value.trim()) && !referenceError.value);
 
 /** What a refusal means here: no room for this wallet on this device, a full vault, or anything else. */
-const ERROR_KEYS: Readonly<Record<string, string>> = { NO_ROOM: 'gerovault.notes.noRoom', NOT_OWN_DEVICE: 'gerovault.notes.noRoom', PROPOSER_DEVICE: 'gerovault.notes.noRoom' };
+const ERROR_KEYS: Readonly<Record<string, string>> = { NO_ROOM: 'gerovault.notes.noRoom', NOT_OWN_DEVICE: 'gerovault.notes.noRoom', PROPOSER_DEVICE: 'gerovault.notes.noRoom', VIEWER_DEVICE: 'gerovault.notes.noRoom' };
 
 async function save(): Promise<void> {
   if (!canSave.value || props.walletId === undefined) return;

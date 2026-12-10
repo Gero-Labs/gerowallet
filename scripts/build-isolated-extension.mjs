@@ -2,6 +2,7 @@ import { readdir, readFile, writeFile, access } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { generateKeyPairSync } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { ownershipBuildEnv } from './ownership-build.mjs';
 
 // Derived from Gero-Labs/gerowallet-e2e-tests at 4f277fea (the merged E2E #45).
 // Run only in a clean, disposable wallet checkout with npm ci already complete.
@@ -27,6 +28,7 @@ await scan(join(root, 'src'));
 await scan(join(root, 'scripts'));
 const values = Object.fromEntries([...variables].sort().map(name => [name, '']));
 Object.assign(values, {
+  ...ownershipBuildEnv(),
   VITE_NEXUS_URL: 'https://api.gerowallet.io/api/nexus',
   VITE_BACKEND_URL: 'https://api.gerowallet.io',
   VITE_FLAGS_BASE_URL: 'https://sync.gerowallet.io',

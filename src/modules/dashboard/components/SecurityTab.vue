@@ -289,6 +289,16 @@
       </v-list-item>
     </v-list>
 
+    <OwnershipProofSettingsRow
+      v-if="OWNERSHIP_ENABLED && active && !walletStore.isLocked && !backupWalletDialog && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
+      :key="[loggedWallet.id, loggedWallet.publicKey, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
+      :wallet-id="loggedWallet.id"
+      :account-public-key="loggedWallet.publicKey"
+      :secrets-id="secretsWalletId(loggedWallet)"
+      :prf="(managedBy ?? loggedWallet).encryptionMethod === 'prf'"
+      :wallet-name="walletDisplayName(loggedWallet, geroStore.wallets)"
+    />
+
     <!-- Verification Overlay -->
     <v-overlay
       :model-value="showVerificationOverlay"
@@ -452,7 +462,7 @@
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
-import { ref, computed, onMounted, nextTick, toRefs, watch } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, nextTick, toRefs, watch } from 'vue';
 import BackupWalletDialog from '@/modules/navigation/dialogs/BackupWalletDialog.vue';
 import ChangePasswordDialog from '@/modules/dashboard/dialogs/ChangePasswordDialog.vue';
 import RemoteSigningDialog from '@/modules/dashboard/dialogs/RemoteSigningDialog.vue';
@@ -482,8 +492,13 @@ import NotificationDot from '@/shared/components/NotificationDot.vue';
 import { isFeatureNew } from '@/shared/composables/useFeatureNotifications';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { geroStore } from '@/stores/geroStore';
-import { accountGroup, parentWallet, secretsWalletId } from '@/shared/utils/walletAccount';
+import { accountGroup, parentWallet, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 
+import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+
+// The settings window keeps inactive tabs mounted. End the session on exit.
+defineProps<{ active?: boolean }>();
 const { t } = useTranslation();
 const backupWalletDialog = ref<boolean>(false);
 const changePasswordDialog = ref<boolean>(false);
@@ -501,6 +516,8 @@ const twoFactorDialog = ref<boolean>(false);
 // Reload trigger for LockSettingsDialog
 const lockSettingsReloadTrigger = ref<number>(0);
 
+const OwnershipProofSettingsRow = OWNERSHIP_ENABLED
+  ? defineAsyncComponent(() => import('./OwnershipProofSettingsRow.vue')) : undefined;
 const { loggedWallet, config } = toRefs(walletStore);
 
 // Security config from wallet database

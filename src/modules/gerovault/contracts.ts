@@ -46,7 +46,7 @@ export interface VaultReleaseFlags {
 /**
  * The networks open to NEW value under `flags`: creating or joining a vault, importing one never
  * used on chain, and this wallet's own Send into a vault. Preprod always; mainnet only while
- * `isVaultsMainnetEnabled` is exactly true (Stage 0, and the kill switch); preview never.
+ * `isVaultsMainnetEnabled` is exactly true (the release, and its kill switch); preview never.
  * Unknown flags are closed. This is not the gate of the way out: see `isVaultNetwork`.
  */
 export function openVaultNetworks(flags: VaultReleaseFlags | null | undefined): readonly VaultNetwork[] {
@@ -368,6 +368,84 @@ export interface VaultStore {
   /** Moves a candidate to accepted. Funding and signing gates stay the caller's (`fundingVerified`). */
   accept(walletId: number, vaultId: string, input?: VaultAcceptInput): Promise<VaultRecord>;
   update(walletId: number, vaultId: string, patch: VaultRecordPatch): Promise<VaultRecord>;
+}
+
+/**
+ * A keyless participation (GV-153 #1928): this device is bound in a vault's manifest as a viewer or
+ * a proposer and holds no vault key, so nothing here signs for the vault. A row of the wallet's
+ * `keyless_vaults` table (`src/db/keylessVaultStore.ts`), kept apart from `VaultRecord`, whose
+ * readers (signing, spending, index allocation) all assume this wallet's own keyed entry.
+ *
+ * Everything but the name and `verified` comes from the manifest and is checked against it on
+ * every write: the scripts are the manifest's, and the manifest binds `deviceId` in `role`.
+ */
+export interface KeylessVaultRecord {
+  readonly recordVersion: 1;
+  readonly kind: 'keyless';
+  readonly vaultId: string;
+  readonly network: VaultNetwork;
+  readonly role: KeylessRole;
+  /** This device's id in the manifest (16 bytes of lowercase hex): its binding in `role`. */
+  readonly deviceId: string;
+  /** A local name for the vault, read rule of `labels.ts`. Show it only through `displayLabel`. */
+  readonly name?: string;
+  readonly paymentScriptCbor: string;
+  readonly stakeScriptCbor: string;
+  readonly paymentScriptHash: string;
+  readonly stakeScriptHash: string;
+  /**
+   * The vault's first manifest (version 1): a keyless device knows the vault only through it. Later
+   * revisions wait for the revision channel (#1936).
+   */
+  readonly manifest: StoredManifest;
+  /**
+   * The user compared this vault's verification number with the person who invited them: when
+   * (milliseconds) and the verification digest they compared. Until it matches the stored
+   * manifest's digest the device does not join the vault's room (`keylessManifestVerified`).
+   */
+  readonly verified?: KeylessVerification;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export type KeylessRole = 'viewer' | 'proposer';
+
+export interface KeylessVerification {
+  /** Milliseconds since the epoch. */
+  readonly at: number;
+  /** `verificationDigest(manifest)` of the manifest whose number was compared, lowercase hex. */
+  readonly digest: string;
+}
+
+export interface KeylessVaultInput {
+  readonly vaultId: string;
+  readonly network: VaultNetwork;
+  readonly role: KeylessRole;
+  readonly deviceId: string;
+  /** The manifest that binds this device, canonical CBOR in lowercase hex. */
+  readonly manifest: string;
+  readonly name?: string;
+  readonly verified?: KeylessVerification;
+}
+
+export interface KeylessVaultPatch {
+  /** Null removes the name. */
+  readonly name?: string | null;
+  /** Must name the stored manifest's verification digest. */
+  readonly verified?: KeylessVerification;
+}
+
+/**
+ * The keyless participations of one wallet. Every call throws a `VaultStoreError`; reads never
+ * answer empty when the database cannot be read. A wallet holds a vault keyed or keyless, never both.
+ */
+export interface KeylessVaultStore {
+  list(walletId: number): Promise<readonly KeylessVaultRecord[]>;
+  get(walletId: number, vaultId: string): Promise<KeylessVaultRecord | undefined>;
+  add(walletId: number, input: KeylessVaultInput): Promise<KeylessVaultRecord>;
+  update(walletId: number, vaultId: string, patch: KeylessVaultPatch): Promise<KeylessVaultRecord>;
+  /** Deletes the row: a keyless device holds no index or key the signing guard must keep refusing. True when there was one. */
+  remove(walletId: number, vaultId: string): Promise<boolean>;
 }
 
 // -------------------------------------------------------------------------------------------------

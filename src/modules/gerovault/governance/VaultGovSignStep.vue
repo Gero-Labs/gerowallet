@@ -26,6 +26,7 @@
       <VaultSignPanel
         v-if="gov.signsHere.value"
         :support="gov.support.value"
+        :body-cbor="prepared.bundle.bodyCbor"
         :disabled="prepared.review.status !== 'ready'"
         :busy="gov.phase.value === 'signing'"
         :error="gov.error.value"

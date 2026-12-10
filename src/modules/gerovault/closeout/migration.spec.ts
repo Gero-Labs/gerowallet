@@ -116,7 +116,7 @@ describe('the old vault’s notice', () => {
     const record = { ...oldVault, closeOut: { destination: addressOf(newVault), startedAt: 1, closedAt: 1_799_000_000_000, toVaultId: newVault.vaultId } };
     const wrapper = await mountBanner(record, [], { lovelace: 3_120_000n, utxoCount: 1 });
     expect(wrapper.get('[data-test="vault-closed-title"]').text().replace(/[⁦-⁩]/g, '')).toBe('Migrated to Ops treasury 2027');
-    expect(wrapper.text()).toContain('stays watched until');
+    expect(wrapper.text()).toContain('Gero watches this address until');
     expect(wrapper.get('[data-test="vault-closed-deposit"]').text()).toContain('gerovault.migrated.deposit');
     expect(wrapper.find('[data-test="vault-closed-empty"]').exists()).toBe(false);
   });

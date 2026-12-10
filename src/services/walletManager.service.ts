@@ -91,11 +91,13 @@ import { applyPendingPreviewMove } from '@/chains/midnight/midnightPreviewMoveCl
  * (GROUP_SECRET_FIELDS): the wallet's keys and account. When the record lacks one,
  * the login object must not supply it either (resolveGroupSecrets). A Keystone's
  * firmwareVersion is one: a pairing refreshes it on the record (refreshKeystoneFirmware),
- * and the Keystone signer gates pool registrations on it.
+ * and the Keystone signer gates pool registrations on it. A Trezor's trezorDerivationType
+ * is one: it decides which keys the device signs with (issue 1495).
  */
+// OX Agent: [javascript-authorization-security] A Trezor's derivation type is read from the stored record only, never from the login request
 const RECORD_IDENTITY_FIELDS: readonly string[] = [
   'publicKey', 'accountIndex', 'parentWalletId', 'type', 'chain', 'network', 'addressType', 'watchAddress', 'xfp',
-  'firmwareVersion',
+  'firmwareVersion', 'trezorDerivationType',
 ];
 
 /**
@@ -221,6 +223,7 @@ export class WalletManager {
           btSupported: walletBg.btSupported,
           xfp: walletBg.xfp,
           firmwareVersion: walletBg.firmwareVersion,
+          trezorDerivationType: walletBg.trezorDerivationType,
           // PRF encryption fields
           encryptionMethod: walletBg.encryptionMethod,
           prfEncryptedPrivateKey: walletBg.prfEncryptedPrivateKey,
@@ -416,6 +419,7 @@ export class WalletManager {
           btSupported: walletBg.btSupported,
           xfp: walletBg.xfp,
           firmwareVersion: walletBg.firmwareVersion,
+          trezorDerivationType: walletBg.trezorDerivationType,
           // PRF encryption fields
           encryptionMethod: walletBg.encryptionMethod,
           prfEncryptedPrivateKey: walletBg.prfEncryptedPrivateKey,
@@ -817,13 +821,12 @@ export class WalletManager {
       // (applyBitcoinSync), reorgs are handled by handleBitcoinRollback, and the
       // Esplora poller does NOT run in this mode. Flip the kill-switch
       // (isBitcoinGeroSyncEnabled=false) to fall back to the poller.
+      // A set grown in an earlier session is subscribed whole from the start.
+      await walletBg.loadBitcoinWatchDepth();
       const btcAddressSet = walletBg.deriveBitcoinAddressSet();
       let btcLastSyncedHeight = 0;
       try {
-        const lastSyncInfo = await walletBg.getLastSyncInfo();
-        if (lastSyncInfo && !Array.isArray(lastSyncInfo)) {
-          btcLastSyncedHeight = (lastSyncInfo as { height?: number }).height || 0;
-        }
+        btcLastSyncedHeight = await walletBg.syncService.resetStaleBitcoinCheckpoint();
       } catch {
         btcLastSyncedHeight = 0;
       }
@@ -854,11 +857,20 @@ export class WalletManager {
             // race a concurrent SYNC apply. `rollback_to_height` is snake_case (BTC-specific).
             debugLog('🔶 [BTC gero-sync] ROLLBACK received:', { height: data['rollback_to_height'] });
             if (data['rollback_to_height'] !== undefined) {
+              const rollbackTo = data['rollback_to_height'] as number;
               await this.tipMutex.runExclusive(async () => {
-                await walletBg.syncService.handleBitcoinRollback(data['rollback_to_height'] as number);
+                await walletBg.syncService.handleBitcoinRollback(rollbackTo);
               });
+              // The rollback height is the cursor now (gero-sync docs/bitcoin-wire.md):
+              // a SYNC_CHECK must not keep claiming the dropped blocks.
+              if (typeof rollbackTo === 'number' && rollbackTo >= 0) {
+                webSocketService.lowerLastSyncedBlock(rollbackTo);
+              }
             }
           },
+          // A failed server read: keep the last complete data, the server retries.
+          onIncomplete: () => debugLog('🔶 [BTC gero-sync] BTC_INCOMPLETE: keeping last complete data'),
+          onError: (code: string) => debugLog(`🔶 [BTC gero-sync] SUBSCRIBE refused: ${code}`),
           onForceResync: async () => {
             // Phase 4: deep reorg (beyond the server's window). Clear in-memory state,
             // reset the checkpoint to 0, and resubscribe from scratch (BTC branch of

@@ -54,7 +54,7 @@
           class="mb-1 mt-0"
         >
           <template v-slot:label>
-            <span class="t-body">{{ $t('welcome.understandPasswordRecovery') }}</span>
+            <span class="t-body">{{ $t('welcome.understandPrfRecovery') }}</span>
           </template>
         </v-checkbox>
 
@@ -156,6 +156,7 @@
         </v-checkbox>
       </v-form>
     </template>
+
     </div>
 
     <!-- Navigation buttons -->
@@ -445,6 +446,7 @@ const addCreatedAccounts = async (wallet: Wallet | undefined, accounts: AccountX
 // only set line height and lift each value to the primary tone.
 .summary-label { line-height: 1.2; }
 .summary-value { color: var(--g-text-1); line-height: 1.3; }
+
 
 // Terms link
 .terms-link {
