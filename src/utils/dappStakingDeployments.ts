@@ -102,6 +102,8 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     rewards, and `utxoBalance` is the sum of all five UTxOs under the stake key, the
   //     position's 2.61186 ADA at the staking script included (matches Koios account_utxos).
   //     So subtracting that lovelace in spendableControlledAmount() is right, not a double count.
+  //     Same result on two more mainnet wallets with seven positions each (18 and 94 UTxOs):
+  //     `utxoBalance` equals the sum of every UTxO under the stake key, all seven included.
   //  5. Release note: no subscription change to announce. CIP-113 is live on mainnet, preprod
   //     and preview, so subscriptionCredentials() already sends [] on every network (checked
   //     2026-12-10). Announce the feature with the line drafted in PR 2004's description.
