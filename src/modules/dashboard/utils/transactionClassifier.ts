@@ -159,7 +159,17 @@ const SUNDAESWAP_ORDER_SCRIPT_HASHES = new Set([
   '07eb2fb09d9dd6603870ce6f84c8f8506249152173ddf0c77f1f07ec', // V4
 ]);
 
+/**
+ * Minswap's Forward Adapter: its aggregator places an order here, and a later
+ * transaction forwards it into another DEX's own order (mainnet e99e9538…, 674
+ * message "Minswap: Forward Adapter Order", spends this script's order placed by
+ * 2c29988f… and pays a SundaeSwap V4 order). The swap is Minswap's route, filled on
+ * the other DEX.
+ */
+const MINSWAP_FORWARD_ADAPTER_SCRIPT_HASH = '0e56d46a48f95c7ef5105d23001429543afacd293e5c4ef8efe9fdd8';
+
 const MINSWAP_SCRIPT_HASHES = new Set([
+  MINSWAP_FORWARD_ADAPTER_SCRIPT_HASH,
   MINSWAP_V1_ORDER_SCRIPT_HASH,
   MINSWAP_V2_ORDER_SCRIPT_HASH,
   MINSWAP_V2_POOL_SCRIPT_HASH,
@@ -975,6 +985,30 @@ export const classifyTxKind = (item: StoredTransaction, ctx: TxClassifyContext, 
 // Tags: protocol events, venues and contacts, drawn as neutral outlined tags
 // ---------------------------------------------------------------------------
 
+/** A transaction through Minswap's Forward Adapter (by its script or its 674 message). */
+export const isMinswapForward = (item: StoredTransaction): boolean =>
+  metadataMessages(item).some((m) => m.includes('Minswap: Forward Adapter')) ||
+  addressesOf(item).some((address) => paymentScriptHash(address) === MINSWAP_FORWARD_ADAPTER_SCRIPT_HASH);
+
+/** DEX venue tags another aggregator can route an order into. */
+const ROUTED_VENUE_KEYS = new Set(['sundaeswap', 'wingriders', 'muesliswap', 'vyfi', 'splash']);
+
+/**
+ * Minswap's Forward Adapter routes an order into another DEX, so such a transaction
+ * matched both: two equal venue tags ("Minswap", "SundaeSwap") read as two swaps.
+ * They become one tag naming the DEX it was filled on and the route
+ * ("SundaeSwap via Minswap"). Without a routed venue the Minswap tag stays.
+ */
+const routeThroughMinswap = (item: StoredTransaction, tags: TxTag[], t: Translator): void => {
+  if (!isMinswapForward(item)) return;
+  const routed = tags.filter((tag) => ROUTED_VENUE_KEYS.has(tag.key));
+  if (routed.length === 0) return;
+  const router = t('transactions.minswap');
+  for (const tag of routed) tag.label = t('transactions.routedVia', { venue: tag.label, router });
+  const minswap = tags.findIndex((tag) => tag.key === 'minswap');
+  if (minswap !== -1) tags.splice(minswap, 1);
+};
+
 export interface TxTag {
   key: string;
   label: string;
@@ -1012,6 +1046,7 @@ export const buildTxTags = (item: StoredTransaction, ctx: TxClassifyContext, t: 
   if (isVyFi(item)) tags.push({ key: 'vyfi', label: 'VyFi' });
   if (isSundaeSwap(item)) tags.push({ key: 'sundaeswap', label: t('transactions.sundaeswap') });
   if (isSplash(item)) tags.push({ key: 'splash', label: t('transactions.splash') });
+  routeThroughMinswap(item, tags, t);
   for (const action of geroMarketActions(item, ctx)) {
     tags.push({ key: `gero-market-${action}`, label: t(`nftMarket.activity.${action}`) });
   }

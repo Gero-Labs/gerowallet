@@ -6020,6 +6020,7 @@ export default {
   'transactions.strike': 'Strike',
   'transactions.dustRegistration': 'DUST registration',
   'transactions.sundaeswap': 'SundaeSwap',
+  'transactions.routedVia': '{venue} via {router}',
   'transactions.title': 'Transactions',
   'transactions.transactionAmount': 'Transaction Amount',
   'transactions.transactionDate': 'Transaction Date',

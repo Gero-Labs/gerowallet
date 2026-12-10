@@ -6642,6 +6642,7 @@ export default {
   'transactions.strike': 'Strike',
   'transactions.dustRegistration': 'DUST-Registrierung',
   'transactions.sundaeswap': 'SundaeSwap',
+  'transactions.routedVia': '{venue} über {router}',
   'transactions.title': 'Transaktionen',
   'transactions.transaction': 'Transaktion',
   'transactions.transactionAmount': 'Transaktionsbetrag',
