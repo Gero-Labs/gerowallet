@@ -264,7 +264,12 @@ onBeforeUnmount(() => {
 .portal-frame {
   flex: 1; width: 100%; min-height: 0; border: 0; display: block;
   color-scheme: normal;
-  background: transparent;
+  /* Bring's portal is dark whatever theme it is asked for (the backend does not
+     pass it on yet), so in light it sits on a dark panel instead of the page. */
+  background: var(--g-portal-backdrop);
+}
+:root[data-theme='light'] .portal-frame {
+  border-radius: var(--g-r-card);
 }
 /* Normal flex-flow (not absolute) so the loading/error state stays inside the
    portal's own box and never overlaps sibling chrome (e.g. quick actions). */

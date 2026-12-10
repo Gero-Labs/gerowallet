@@ -340,6 +340,9 @@
   --g-logo-plate: transparent;
   /* Global search dialog: its card fill and the category headings */
   --g-search-card: #1A2035;
+  /* Backdrop behind the Bring cashback portal, which only ships a dark design:
+     none in dark (the page shows through), a dark panel in light. */
+  --g-portal-backdrop: transparent;
   --g-search-heading: #8E99A4;
   /* Perps account row labels (one step dimmer than --g-perps-muted) */
   --g-perps-faint: #5E6673;
@@ -585,6 +588,7 @@
   --g-alloc-fill: color-mix(in srgb, var(--g-accent) 28%, var(--g-canvas));
   --g-logo-plate: var(--g-text-1);
   --g-search-card: var(--g-canvas);
+  --g-portal-backdrop: #0C0E12;
   --g-search-heading: var(--g-text-3);
   --g-perps-faint: var(--g-text-3);
   --g-danger-soft: var(--g-error);
