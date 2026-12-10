@@ -82,7 +82,7 @@ describe('the Change owners dialog', () => {
   it('starts with nothing changed, and Continue waits for a change', async () => {
     await mountDialog();
     expect(q('[data-test="change-owners-continue"]')?.hasAttribute('disabled')).toBe(true);
-    expect(q('[data-test="change-owners-problem"]')?.textContent).toContain('Choose what changes');
+    expect(q('[data-test="change-owners-problem"]')?.textContent).toContain('Choose what to change');
     // This wallet can be kept or move its key; it never removes itself.
     expect(q(`[data-test="${rowOf('Owner 1')}-remove"]`)).toBeNull();
     expect(q(`[data-test="${rowOf('Owner 2')}-remove"]`)).not.toBeNull();
@@ -211,7 +211,7 @@ describe('where a change of owners stands', () => {
   it('says so when the setup cannot be read, and never starts a second draft from that', async () => {
     const rec = { ...record, ownerChange: { ...change(), setupId: 'a'.repeat(32) } };
     await mountStatus(rec, { getSetupFails: true });
-    expect(q('[data-test="change-owners-stage"]')?.textContent).toContain('read where this change stands');
+    expect(q('[data-test="change-owners-stage"]')?.textContent).toContain('check the status of this change');
     expect(q('[data-test="change-owners-continue-create"]')).toBeNull();
     expect(q('[data-test="change-owners-stop"]')).not.toBeNull();
   });
@@ -219,7 +219,7 @@ describe('where a change of owners stands', () => {
   it('offers the move once the new vault is accepted here, its first spend named first', async () => {
     const rec = { ...record, ownerChange: { ...change(), successorVaultId: successor.vaultId } };
     await mountStatus(rec, { rows: [rec, successor] });
-    expect(q('[data-test="change-owners-stage"]')?.textContent).toContain('is ready. Next: it sends once');
+    expect(q('[data-test="change-owners-stage"]')?.textContent).toContain('is ready. Gero recommends a small test first');
     expect(q('[data-test="change-owners-move"]')?.getAttribute('href')).toBe(`/vaults/${record.vaultId}/settings?migrate=1&to=${successor.vaultId}`);
   });
 

@@ -180,6 +180,8 @@ export interface NotifyStore {
   addInbox(item: NotifyInboxItem): Promise<void>;
   /** Mark one row (`e`) or every row (null) read. */
   markInboxRead(e: string | null, now: number): Promise<void>;
+  /** Moves these rows out of "Needs you": what they asked for was answered. */
+  settleInbox(es: readonly string[]): Promise<void>;
   clearInbox(): Promise<void>;
   /**
    * Vault request rows (GV-30) whose request no longer asks anything of this owner leave "Needs
@@ -288,6 +290,12 @@ export function createNotifyStore(storage: NotifyStorage = privateNotifyStorage,
       const all = await getInbox();
       if (!all.some((i) => (e === null || i.e === e) && i.readAt === null)) return;
       await write(KEYS.inbox, all.map((i) => ((e === null || i.e === e) && i.readAt === null ? { ...i, readAt: now } : i)));
+    }),
+    settleInbox: (es) => serial(KEYS.inbox, async () => {
+      const settled = new Set(es);
+      const all = await getInbox();
+      if (!all.some((i) => i.needsYou && settled.has(i.e))) return;
+      await write(KEYS.inbox, all.map((i) => (i.needsYou && settled.has(i.e) ? { ...i, needsYou: false } : i)));
     }),
     clearInbox: () => serial(KEYS.inbox, () => write(KEYS.inbox, null)),
     settleVaultRows: (open) => serial(KEYS.inbox, async () => {

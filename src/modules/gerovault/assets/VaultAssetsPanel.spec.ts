@@ -80,7 +80,7 @@ describe('the Assets tab', () => {
     expect(wrapper.findAll('[data-test="vault-assets-unverified"]')).toHaveLength(1);
     // Built in the script, so the real English strings.
     expect(wrapper.get('[data-test="vault-assets-not-counted"]').text()).toContain('Tokens without a market price are not counted (1).');
-    expect(wrapper.get('[data-test="vault-assets-not-counted"]').text()).toContain('NFTs are not in the total');
+    expect(wrapper.get('[data-test="vault-assets-not-counted"]').text()).toContain('NFTs are not included in the total');
   });
 
   it('keeps exact amounts and shows no value while prices are down', () => {

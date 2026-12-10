@@ -5,6 +5,9 @@
  */
 export const CIP113_SIGN_REFUSAL_MESSAGE = 'Gero cannot sign transfers of CIP-113 programmable tokens';
 
+/** CIP-103 `signTxs` on a hardware wallet: a batch is signed by software wallets only for now (issue 1108). */
+export const CIP103_HARDWARE_REFUSAL_MESSAGE = 'Gero signs several transactions at once only with a software wallet';
+
 /**
  * What every Gero NFT market signing path reports once a transaction touching a Gero listing is
  * refused (WalletBg.signTx, the hardware preflight, the dApp paths). Fixed English, thrown from the
@@ -103,6 +106,8 @@ export const METHOD = {
   signData: 'signData',
   popupLogin: 'popupLogin',
   signTx: 'signTx',
+  // CIP-103: several transactions signed in one approval (issue 1108)
+  signTxs: 'signTxs',
   submitTx: 'submitTx',
   //internal
   requestData: 'requestData',
@@ -247,6 +252,8 @@ export const BITCOIN_METHOD = {
 export const POPUP = {
   main: 'mainPopup',
   signTx: 'sign-tx',
+  // CIP-103 batch prompt (issue 1108)
+  signTxs: 'sign-txs',
   dappConnect: 'dapp-connect',
   dappSignData: 'dapp-sign',
   bitcoinSignPsbt: 'sign-bitcoin-psbt',

@@ -22,7 +22,7 @@ const sign = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/modules/gerovault/spend/signClient', () => ({ requestVaultWitnessFile: sign.request }));
 
 import VaultCloseOutDialog from './VaultCloseOutDialog.vue';
-import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
+import { GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
 
 enableAutoUnmount(afterEach);
 
@@ -76,13 +76,11 @@ async function mountDialog(extra: Record<string, unknown> = {}, held: () => Vaul
     props: { isOpen: true, vaultId: record.vaultId, spend, accountSource, drepSource, store: { update } as unknown as VaultStore, now: () => NOW, mode: 'migrate', ...extra },
     global: {
       plugins: [createTestVuetify(), router],
-      // The new vault has spent once already: its first-spend drill (GV-21) takes no payment from a vault before that.
       provide: {
         [GEROVAULT_PROPOSAL_CLIENT as symbol]: client as unknown as ProposalClient,
-        // The wallet's vaults, read for the drill of the vault it moves to.
+        // The wallet's vaults, read for the destination check of the vault it moves to.
         [GEROVAULT_STORE as symbol]: { list: async () => [record, target] } as unknown as VaultStore,
         [GEROVAULT_WALLET as symbol]: () => ({ walletId: WALLET_ID, network: 'preprod' }),
-        [GEROVAULT_DRILL_INPUTS as symbol]: { state: async () => ({ kind: 'done' as const, txId: 'cd'.repeat(32) }), held: async () => ({ lovelace: 0n, assets: 0 }) },
       },
       config: { globalProperties: mockGlobalProperties({ $t }) },
     },

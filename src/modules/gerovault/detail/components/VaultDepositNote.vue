@@ -1,7 +1,19 @@
 <template>
-  <!-- A Send screen refuses a destination that is one of this wallet's vaults while its deposit
-       gate is closed (useDepositGuard.ts): why, and a way to the vault. -->
-  <GNote tone="error" icon="mdi-cash-lock" role="alert" data-test="vault-deposit-blocked">
+  <!-- A deposit the user can confirm (useDepositGuard.ts, `DEPOSIT_WARNINGS`): what the risk is, and
+       Send anyway. Anyone can deposit into a vault (decided 8 Dec 2026); this only says what to check. -->
+  <GNote v-if="warning" tone="warning" icon="mdi-alert-outline" role="alert" data-test="vault-deposit-warning">
+    <span>{{ warningText }}</span>
+    <div class="vault-deposit-note__actions">
+      <GButton tier="secondary" compact data-test="vault-deposit-confirm" @click="confirm()">
+        {{ $t('gerovault.sendGuard.sendAnyway') }}
+      </GButton>
+      <GButton v-if="canOpen" tier="tertiary" compact data-test="vault-deposit-open" @click="openVault()">
+        {{ $t('gerovault.create.openVault') }}
+      </GButton>
+    </div>
+  </GNote>
+  <!-- A Send screen refuses a destination it cannot pay: why, and a way to the vault. -->
+  <GNote v-else tone="error" icon="mdi-cash-lock" role="alert" data-test="vault-deposit-blocked">
     <template v-if="block.reason === 'STORE_UNAVAILABLE'">{{ $t('gerovault.sendGuard.unavailable') }}</template>
     <!-- The release gate: this network takes no new funds from Gero builds for now. The way out stays open. -->
     <template v-else-if="block.reason === 'RELEASE_CLOSED'">
@@ -14,7 +26,6 @@
     </template>
     <template v-else>
       <strong>{{ headline }}</strong>
-      {{ $t(`gerovault.detail.funding.${block.reason}`) }}
       <div v-if="canOpen && block.vaultId" class="vault-deposit-note__actions">
         <GButton tier="tertiary" compact data-test="vault-deposit-open" @click="openVault()">
           {{ $t('gerovault.create.openVault') }}
@@ -29,7 +40,7 @@ import { computed } from 'vue';
 import GNote from '@/shared/components/GNote.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { depositBlockMessage, type DepositBlock } from '../useDepositGuard';
+import { depositBlockMessage, depositNoteMessage, isDepositWarning, type DepositBlock } from '../useDepositGuard';
 
 defineOptions({ name: 'VaultDepositNote' });
 
@@ -38,14 +49,24 @@ const props = defineProps<{
   /** Whether the vault screens can be opened from here (the vaults flag is on). */
   canOpen?: boolean;
 }>();
-const emit = defineEmits<{ (event: 'open', vaultId: string): void }>();
+const emit = defineEmits<{
+  (event: 'open', vaultId: string): void;
+  /** The user read the warning and sends anyway (`useDepositGuard().confirm`). */
+  (event: 'confirm', vaultId: string): void;
+}>();
 
 const { t } = useTranslation();
 
+const warning = computed(() => isDepositWarning(props.block));
+const warningText = computed(() => depositNoteMessage(props.block, t));
 const headline = computed(() => depositBlockMessage(props.block, t));
 
 function openVault(): void {
   if (props.block.vaultId) emit('open', props.block.vaultId);
+}
+
+function confirm(): void {
+  if (props.block.vaultId) emit('confirm', props.block.vaultId);
 }
 </script>
 
@@ -57,6 +78,9 @@ function openVault(): void {
   opacity: 0.85;
 }
 .vault-deposit-note__actions {
-  margin-top: var(--g-s-1);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+  margin-top: var(--g-s-2);
 }
 </style>

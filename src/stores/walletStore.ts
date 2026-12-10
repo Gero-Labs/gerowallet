@@ -16,6 +16,7 @@ import type { SolanaTransaction } from '@/chains/solana/solanaWireSync';
 import type { SolanaNft } from '@/chains/solana/solanaNfts';
 import { listedLovelace, reviveOwnListings, type OwnListing } from '@/chrome/nftMarket/ownListings';
 import { VAULT_REMINDER_ALARM } from '@/services/vaultProposals/proposalReminders';
+import type { UnconfirmedFunds } from '@/chrome/utxoProofGate';
 
 interface WhitelistedEntry {
   domain: string;
@@ -148,6 +149,11 @@ export interface WalletStore {
    *  field (IndexedDB). In a context other than the worker the datum's bigints are decimal
    *  strings: read through reviveOwnListings(). */
   listedListings: OwnListing[];
+  /** Outputs reported at an own address that the worker has not yet proven exist on chain
+   *  (utxoProofGate.ts, issue 1515). Kept out of `utxos`, so out of coin selection and the
+   *  balance summed from them; their lovelace comes off the spendable `controlled_amount`.
+   *  Display only: the worker's partition, not this summary, is what keeps them unspent. */
+  unconfirmedFunds: UnconfirmedFunds;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- config is a dynamic settings bag (~20 varied fields read/written across the app); see GeroStore.config
   config: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reward history entries come straight from the provider payload
@@ -157,6 +163,11 @@ export interface WalletStore {
   connectedDapps?: any[];
   // Bitcoin-specific state
   bitcoinBalance?: IBalance;  // Bitcoin balance (available, total, locked)
+  /**
+   * Gero Sync said older Bitcoin history exists that it did not send (`history_truncated`,
+   * gero-sync docs/bitcoin-wire.md): the History must say it is incomplete.
+   */
+  bitcoinHistoryTruncated?: boolean;
   // Solana-specific state (Gero Sync SOLANA, docs/solana-wire.md). Kept apart from the
   // Cardano-shaped `transactions` / `account` so no Cardano consumer ever reads it.
   solana?: SolanaWalletState;
@@ -201,13 +212,17 @@ export const emptySolanaState = (): SolanaWalletState => ({ lamports: null, toke
  * The wallet's own Gero listings are the same case: the listing script carries the seller's
  * stake key, so their deposits are in the total too, and `totalListedLockedLovelace()` (derived
  * from `listedListings`, never stored beside them) comes off with the CIP-113 share.
+ *
+ * So does the lovelace of outputs not yet proven to exist on chain (`unconfirmedFunds`): the
+ * provider's total counts them, and they cannot be spent until they are proven.
  */
 export function spendableControlledAmount(total: string | number | null | undefined): string {
   if (total == null) return '0';
   try {
     const remaining = BigInt(total)
       - BigInt(walletStore.programmableLockedLovelace || '0')
-      - totalListedLockedLovelace();
+      - totalListedLockedLovelace()
+      - totalUnconfirmedLovelace();
     return (remaining > 0n ? remaining : 0n).toString();
   } catch {
     return String(total);
@@ -253,6 +268,15 @@ export function totalListedLockedLovelace(): bigint {
   return listedLovelace(walletStore.listedListings ?? []);
 }
 
+/** Lovelace in outputs still waiting for proof (`unconfirmedFunds`). A malformed value counts as zero. */
+export function totalUnconfirmedLovelace(): bigint {
+  try {
+    return BigInt(walletStore.unconfirmedFunds?.lovelace || '0');
+  } catch {
+    return 0n;
+  }
+}
+
 /** True when this wallet holds lovelace in its own Gero listings (see hasProgrammableLockedLovelace). */
 export function hasListedLockedLovelace(): boolean {
   return totalListedLockedLovelace() > 0n;
@@ -260,11 +284,11 @@ export function hasListedLockedLovelace(): boolean {
 
 /**
  * True when any of this wallet's lovelace is owned but locked away from spending: in CIP-113
- * UTxOs or in its own Gero listings. What the empty-state gates ask, since `controlled_amount`
+ * UTxOs, in its own Gero listings, or in outputs still waiting for proof. What the empty-state gates ask, since `controlled_amount`
  * is spendable-only and a wallet whose ADA is all locked reads exactly '0' there.
  */
 export function hasLockedLovelace(): boolean {
-  return hasProgrammableLockedLovelace() || hasListedLockedLovelace();
+  return hasProgrammableLockedLovelace() || hasListedLockedLovelace() || totalUnconfirmedLovelace() > 0n;
 }
 
 /** Re-derive `controlled_amount` from the provider total, tolerating repeated application. */
@@ -291,6 +315,7 @@ export const walletStore = reactive<WalletStore>({
   programmableLockedLovelace: '0',
   programmableLockedLovelaceOutsideStake: '0',
   listedListings: [],
+  unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
   config: {
     tokenAllocationSort: {
       by: 'allocation',
@@ -311,6 +336,7 @@ export const walletStore = reactive<WalletStore>({
   connectedDapps: [],
   // Bitcoin state
   bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+  bitcoinHistoryTruncated: false,
   // Solana state
   solana: emptySolanaState(),
   solanaTransactions: [],
@@ -560,6 +586,12 @@ export default {
     broadcastFromBackground({ transactions });
   },
 
+  setBitcoinHistoryTruncated(bitcoinHistoryTruncated: boolean) {
+    if (walletStore.bitcoinHistoryTruncated === bitcoinHistoryTruncated) return;
+    walletStore.bitcoinHistoryTruncated = bitcoinHistoryTruncated;
+    broadcastFromBackground({ bitcoinHistoryTruncated });
+  },
+
   /** Solana history, deduped and newest first (see mergeSolanaTransactions). */
   setSolanaTransactions(solanaTransactions: SolanaTransaction[]) {
     walletStore.solanaTransactions = solanaTransactions;
@@ -670,6 +702,16 @@ export default {
     broadcastFromBackground({ listedListings });
     // The account can land before the listings are known (one SYNC push carries both).
     // Re-derive it against the share just set.
+    this.setAccount(walletStore.account);
+  },
+
+  /** Outputs still waiting for proof (utxoProofGate.ts). Re-derives the spendable account. */
+  setUnconfirmedFunds(unconfirmedFunds: UnconfirmedFunds) {
+    const held = walletStore.unconfirmedFunds;
+    if (held && held.count === unconfirmedFunds.count && held.lovelace === unconfirmedFunds.lovelace
+      && held.units.join() === unconfirmedFunds.units.join()) return;
+    walletStore.unconfirmedFunds = unconfirmedFunds;
+    broadcastFromBackground({ unconfirmedFunds });
     this.setAccount(walletStore.account);
   },
 
@@ -823,10 +865,12 @@ export default {
       programmableLockedLovelace: '0',
       programmableLockedLovelaceOutsideStake: '0',
       listedListings: [],
+      unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
       config: {},
       rewards: [],
       connectedDapps: [],
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+      bitcoinHistoryTruncated: false,
       solana: emptySolanaState(),
       solanaTransactions: [],
       solanaNfts: {},
@@ -864,10 +908,12 @@ export default {
       programmableLockedLovelace: '0',
       programmableLockedLovelaceOutsideStake: '0',
       listedListings: [],
+      unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
       rewards: [],
       contacts: {},
       connectedDapps: [],
       bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+      bitcoinHistoryTruncated: false,
       solana: emptySolanaState(),
       solanaTransactions: [],
       solanaNfts: {},

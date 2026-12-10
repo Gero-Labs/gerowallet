@@ -675,6 +675,32 @@ export function isCanonicalAttestation(attestation: OwnerAttestation): boolean {
 }
 
 /**
+ * A key's own CIP-8 signature over `digest`, in the stored form: the COSE_Key is exactly
+ * `publicKey`, the protected header is exactly `{ 1: -8, "address": blake2b-224(publicKey) }` (what
+ * a Ledger signs with the key hash as its address field), the payload is the digest itself, not
+ * hashed, and the signature verifies over the Sig_structure with the strict Ed25519 check. The
+ * possession proof of a DRep key announcement made on a device (`drepKeys.ts`, v2). Never throws.
+ */
+export async function verifyKeyPossession(proof: string, publicKey: string, digest: string): Promise<boolean> {
+  try {
+    const key = hexToBytes(publicKey);
+    const payload = hexToBytes(digest);
+    if (key?.length !== 32 || payload?.length !== 32) return false;
+    const bytes = proofBytes({ method: ATTESTATION_METHOD.CIP8, proof });
+    const { sign1Bytes, x } = cip8Key(bytes);
+    if (!sameBytes(x, key)) return false;
+    const sign1 = parse(sign1Bytes).value;
+    if (sign1.type !== 'array' || sign1.value.length !== 4) return false;
+    const header = encodeCanonicalCbor(new Map<number | string, CborWritable>([[1, -8], ['address', blake2b(key, { dkLen: 28 })]]));
+    if (!sameBytes(bytesOf(sign1.value[0].value), header)) return false;
+    await verifyCip8(bytes, keyHashOf(key), payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The credential (blake2b-224 key hash) of the key that made a stored attestation: the COSE_Key of
  * a CIP-8 proof, the witness key of an expired transaction. Nothing is verified here; `undefined`
  * when the proof is not in the stored form. Never throws.

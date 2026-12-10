@@ -112,9 +112,12 @@ describe('consent wiring tripwires', () => {
     }
   });
 
+  // signTx and the CIP-103 signTxs share one prompt router (routeDappSignPrompt).
   it('the signTx popup path asks the popup policy instead of force-closing other prompts', () => {
-    const body = handler(bg, 'METHOD.signTx');
-    expect(body).toContain('decideSignTxPopup(');
+    expect(handler(bg, 'METHOD.signTx')).toContain('routeDappSignPrompt(');
+    expect(handler(bg, 'METHOD.signTxs')).toContain('routeDappSignPrompt(');
+    const router = bg.slice(bg.indexOf('function routeDappSignPrompt('), bg.indexOf('\napp.add(METHOD.signTx,'));
+    expect(router).toContain('decideSignTxPopup(');
   });
 
   it('the side-panel signData preview shows only the signed payload', () => {

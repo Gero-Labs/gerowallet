@@ -2,8 +2,10 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findRemoteCode, isScannable } from './remote-code-guard.mjs';
+import { OWNERSHIP_GUARD_SHA256, ownershipBuildEnv } from './ownership-build.mjs';
 import { gerovaultSwitchIn } from './check-gerovault-switch.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -12,12 +14,69 @@ export function extensionIdForKey(key) {
   return sha256(Buffer.from(key, 'base64')).slice(0, 32).replace(/[0-9a-f]/g, digit => String.fromCharCode(97 + parseInt(digit, 16)));
 }
 
-export function inspectReleaseArtifact(directory, { expectedVersion, expectedId } = {}) {
+// The release checker also runs on extracted ZIPs, without a source checkout.
+// Check the actual files the browser loads, independently of the Vite plugin.
+const ownershipFiles = new Set([
+  'LICENSE', 'NOTICE', 'GO-LICENSE', 'THIRD-PARTY-NOTICES.txt',
+  'runtime/guard.js', 'runtime/prover-worker.js', 'runtime/wasm_exec.js', 'runtime/runtime-manifest.json',
+  'runtime/proof-destination.wasm', 'runtime/msm-worker.js', 'runtime/msmworker.wasm',
+  'assets/key-manifest.json', 'assets/key-manifest.sig', 'assets/chunk-manifest.json',
+  'assets/chunk-manifest.sig', 'assets/reclaim-deployment.json',
+  'assets/manifest-public-key.hex', 'assets/chunk-manifest-public-key.hex',
+  'assets/ownership.pk.idx.json', 'assets/ownership.vk',
+].map(path => 'ownership/' + path));
+const retiredOwnershipFiles = new Set(['native-verify.wasm', 'nativeverifyworker.js', 'native-frame.html']);
+
+function checkOwnership({ root, files, present, manifest, env, problems }) {
+  const enabled = env.VITE_OWNERSHIP_ENABLED === 'true';
+  const parallel = enabled && env.VITE_OWNERSHIP_PARALLEL === '1';
+
+  if (!enabled && files.some(file => /^ownership\//i.test(file))) {
+    problems.push('Packaged ownership/ assets require VITE_OWNERSHIP_ENABLED=true');
+  }
+  if (enabled) {
+    for (const file of ownershipFiles) {
+      if (!present.has(file) || statSync(join(root, file)).size === 0) {
+        problems.push(`Missing or empty ownership asset: ${file}`);
+      } else if (file === 'ownership/runtime/guard.js' && sha256(readFileSync(join(root, file))) !== OWNERSHIP_GUARD_SHA256) {
+        problems.push(`Unrecognized ownership CPU worker: ${file}`);
+      }
+    }
+  }
+  for (const file of files) {
+    if (retiredOwnershipFiles.has(file.split('/').at(-1).toLowerCase())) {
+      problems.push(file + ' contains a retired native ownership component');
+    } else if (enabled && /^ownership\//i.test(file) && !ownershipFiles.has(file)) {
+      problems.push(`Unexpected ownership asset: ${file}`);
+    }
+  }
+
+  // Midnight can independently request this permission in any release.
+  if (manifest.permissions?.includes('nativeMessaging')) problems.push('nativeMessaging must never be a required permission');
+  for (const [policy, value] of [
+    ['cross_origin_embedder_policy', 'require-corp'],
+    ['cross_origin_opener_policy', 'same-origin'],
+  ]) {
+    if (!parallel && Object.hasOwn(manifest, policy)) {
+      problems.push(`${policy} requires VITE_OWNERSHIP_ENABLED=true and VITE_OWNERSHIP_PARALLEL=1`);
+    } else if (parallel && manifest[policy]?.value !== value) {
+      problems.push(`Parallel ownership requires ${policy} set to ${value}`);
+    }
+  }
+}
+
+export function inspectReleaseArtifact(directory, { expectedVersion, expectedId, env = ownershipBuildEnv(process.env) } = {}) {
   const root = resolve(directory);
   const problems = [];
   const files = readdirSync(root, { recursive: true }).filter(name => statSync(join(root, name)).isFile()).map(name => name.split(sep).join('/')).sort();
   const present = new Set(files);
   const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+  // The Chrome Web Store fails a package that holds another file named manifest.json, at any
+  // depth ("More than one manifest found in package"). Chrome loads such a package, so no test
+  // on the built extension notices: Gero 2.8.2 passed every gate and was refused by the store.
+  const manifests = files.filter(file => file.split('/').at(-1).toLowerCase() === 'manifest.json');
+  if (manifests.length !== 1) problems.push(`The store takes a package with one manifest.json; this one has ${manifests.join(', ')}`);
+  checkOwnership({ root, files, present, manifest, env, problems });
   const requireLocal = (resource, label, glob = false) => {
     if (typeof resource !== 'string' || !resource || /[\\?#]/.test(resource) || resource.startsWith('/') || isAbsolute(resource) || resource.split('/').includes('..') || /^[a-z]+:/i.test(resource)) {
       problems.push(`${label} must be a packaged relative path`);
@@ -76,6 +135,13 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId 
     if (/\.(?:zip|crx)$/i.test(file)) problems.push(`Nested archive must not enter the release directory: ${file}`);
     if (!isScannable(file)) continue;
     const code = bytes.toString('utf8');
+    if (/["'`]io\.gerowallet\.ownership["'`]/.test(code)) {
+      problems.push(file + ' references the retired native ownership host');
+    }
+    // Catch the old Cardano bridges even if a bundler moves them outside ownership/.
+    if (/\b(?:openOwnershipGPU|createOwnershipMSM|finishOwnershipMSM|ownershipCurveWGSL|msmPort)\b/.test(code)) {
+      problems.push(file + ' references a retired ownership GPU bridge');
+    }
     for (const hit of findRemoteCode(code)) problems.push(`${file}: ${hit.reason}`);
     // A local test switch (check-gerovault-switch.mjs): no release carries GeroVault forced on.
     if (/\.(?:js|mjs|cjs)$/.test(file) && gerovaultSwitchIn(code) === 'on') problems.push(`${file}: built with VITE_GEROVAULT_FORCE_ON on`);

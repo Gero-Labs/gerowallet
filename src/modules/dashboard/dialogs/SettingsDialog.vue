@@ -50,7 +50,7 @@
         <CollateralTab />
         <ContactsTab />
         <ConnectedDappsTab />
-        <SecurityTab />
+        <SecurityTab :active="isOpen && tab === securityTabIndex" />
         <NotificationsTab :active="isOpen && tab === notificationsTabIndex" />
         <AdvancedSettingsTab @loading="loadingChange" />
       </v-window>
@@ -115,6 +115,7 @@ const tabs = computed(() => [
   { label: t('settings.advanced'), value: 'advanced', disabled: false, badge: hasNewAdvancedFeatures.value },
 ])
 
+const securityTabIndex = computed(() => tabs.value.findIndex(t => t.value === 'security'));
 const notificationsTabIndex = computed(() => tabs.value.findIndex(t => t.value === 'notifications'));
 
 // Track when user visits the Advanced tab

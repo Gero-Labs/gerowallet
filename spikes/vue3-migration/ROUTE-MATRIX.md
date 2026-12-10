@@ -19,14 +19,14 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 
 ## Summary
 
-- 58 routes: 49 options, 9 sidepanel.
-- By owner: V04 5, V08 10, V09 9, V10 5, V11 29.
-- 53 routes render a view; 5 are redirects or catch-alls, covered by the guard spec or a manual step.
-- 39 of the 53 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
+- 59 routes: 50 options, 9 sidepanel.
+- By owner: V04 5, V08 11, V09 9, V10 5, V11 29.
+- 54 routes render a view; 5 are redirects or catch-alls, covered by the guard spec or a manual step.
+- 40 of the 54 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
 - 14 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/dev-tools`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/mempool`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
 - Of those, 3 have the guard spec, which proves where the router lands but not that the view renders, and no check that renders them: `options:/ledger-ble-sign`, `sidepanel:/staking`, `sidepanel:/feed`.
 - 4 routes have browser coverage only in specs that skip without a funded wallet: `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/vaults`.
-- 39 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
+- 40 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
 
 ## Options page
 
@@ -65,6 +65,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/dapp-connect` | `dapp-connect` | V08 | auth | unit: `popup/modules/views/DappConnect.spec.ts`<br>e2e: `08-post-v27/dapp-connect-account.spec.ts` | - |
 | `/dapp-sign` | `dapp-sign` | V08 | auth | e2e: `08-post-v27/signing-cancellation.spec.ts` | signData from a live dApp with Ledger and Keystone. |
 | `/sign-tx` | `sign-tx` | V08 | auth | unit: `popup/modules/views/SignTx.spec.ts`<br>unit: `shared/components/txApprovalSurfaces.spec.ts`<br>e2e: `08-post-v27/popup-sign-refusals.spec.ts` | signTx from a live dApp with Ledger, Trezor and Keystone (QA #1518). |
+| `/sign-txs` | `sign-txs` | V08 | auth | unit: `popup/modules/views/SignTxs.spec.ts`<br>unit: `shared/components/BatchTxReview.spec.ts` | CIP-103 signTxs from a live dApp with a password, PassKey and Google wallet; a hardware wallet is refused. |
 | `/sign-bitcoin-psbt` | `sign-bitcoin-psbt` | V08 | auth | unit: `popup/modules/views/BitcoinSignPsbt.spec.ts`<br>unit: `popup/modules/views/BitcoinPassKeySigning.spec.ts` | Sign a PSBT from a Bitcoin dApp on testnet. |
 | `/sign-bitcoin-message` | `sign-bitcoin-message` | V08 | auth | unit: `popup/modules/views/BitcoinPassKeySigning.spec.ts` | Sign a message from a Bitcoin dApp on testnet. |
 | `/wc-session-proposal` | `wc-session-proposal` | V08 | auth | - | Pair with a WalletConnect dApp (Minswap) and approve, then reject, a session. |

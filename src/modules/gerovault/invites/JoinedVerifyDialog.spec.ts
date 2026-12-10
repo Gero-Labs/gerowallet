@@ -9,6 +9,7 @@ import JoinedVerifyDialog from './JoinedVerifyDialog.vue';
 import { encodeManifest } from '@/shared/gerovault';
 import { vectorFixture } from '@/shared/gerovault/__fixtures__/manifest';
 import type { ReceivedView } from './inviteClient';
+import { KeystoneVaultError } from '@/modules/gerovault/keystone/keystoneVaultRules';
 
 enableAutoUnmount(afterEach);
 
@@ -75,8 +76,22 @@ describe('JoinedVerifyDialog', () => {
     (document.querySelector('[data-test="joined-link"]') as HTMLButtonElement).click();
     await flushPromises();
     expect(auth).toHaveBeenCalledWith('secret');
-    expect(linkDevice).toHaveBeenCalledWith('b2'.repeat(16), { password: 'secret' });
+    // No proposer named in the round: the admit list is empty (GV-153, fail closed).
+    expect(linkDevice).toHaveBeenCalledWith('b2'.repeat(16), { password: 'secret' }, []);
     expect(w.emitted('changed')).toHaveLength(1);
+  });
+
+  it('three owners: while vaults are not open to this hardware wallet, linking asks nothing of the device', async () => {
+    const linkDevice = vi.fn(async () => threeOwners({ link: 'sent' }));
+    const auth = vi.fn(async () => ({ ledger: {} }));
+    const w = mountWith(threeOwners({ link: 'needsApproval' }), { keySource: 'ledger', deviceClosed: true, auth, client: { markJoined: async () => null, linkDevice } });
+    await flushPromises();
+    expect(document.querySelector('[data-test="joined-link-device-closed"]')?.textContent).toContain('gerovault.invite.link.deviceClosed');
+    const button = document.querySelector('[data-test="joined-link"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    await (w.vm as unknown as { link: () => Promise<void> }).link();
+    expect(auth).not.toHaveBeenCalled();
+    expect(linkDevice).not.toHaveBeenCalled();
   });
 
   it('lists every other owner of the stored vault and records the number for the one verified', async () => {
@@ -102,5 +117,14 @@ describe('JoinedVerifyDialog', () => {
     expect(update.mock.calls[0][2].verifications).toMatchObject([{ method: 'number', credential: people[2].credential }]);
     // One owner is still unverified: the invitation is not marked finished yet.
     expect(markJoined).not.toHaveBeenCalled();
+  });
+
+  // Review of #1903: a Keystone's own failure (closed QR sheet, another device) says what happened.
+  it('says why a Keystone did not give the vault keys', async () => {
+    mountWith(invite(), { keySource: 'keystone', unlockAccountKey: async () => { throw new KeystoneVaultError('KEYSTONE_CANCELLED'); } });
+    await flushPromises();
+    (document.querySelector('[data-test="joined-verify-unlock"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(document.querySelector('[data-test="joined-verify-problem"]')?.textContent).toContain('gerovault.keystone.error.cancelled');
   });
 });

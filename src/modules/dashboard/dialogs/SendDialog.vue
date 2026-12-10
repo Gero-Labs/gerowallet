@@ -220,6 +220,7 @@
           :can-open="canOpenVaults"
           class="mb-2"
           @open="openVault"
+          @confirm="deposits.confirm"
         />
         <!-- Under a "require remote" policy, local signing (password AND passkey)
              is disabled; only "Sign on another device" remains. -->
@@ -383,7 +384,7 @@ import { loadingState } from '@/stores/loading';
 import { routerKey } from 'vue-router';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import VaultDepositNote from '@/modules/gerovault/detail/components/VaultDepositNote.vue';
-import { depositBlockMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
+import { depositNoteMessage, useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
 import { GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 
 const props = defineProps({
@@ -631,7 +632,7 @@ const {
   onClose: () => emit('close'),
   beforeSign: async (signed) => {
     const blocked = await deposits.check(signed.body.outputs.map((output) => String(output.address)), signed.body.outputs);
-    return blocked ? depositBlockMessage(blocked, t) : null;
+    return blocked ? depositNoteMessage(blocked, t) : null;
   },
 });
 
@@ -1595,6 +1596,8 @@ async function sendEntireWallet(recipientId: string) {
 watch(() => props.isOpen, (val) => {
   if (val) {
     resetData();
+    // A new payment: a vault warning confirmed for the last one asks again.
+    deposits.reset();
     const address = props.initialAddress?.trim();
     if (address) recipients.value = [{ ...recipients.value[0], address, resolvedAddress: isPaymentAddress(address) ? address : null }];
   }

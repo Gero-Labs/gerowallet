@@ -43,6 +43,7 @@ import {
   testParticipants,
   vectorFixture,
 } from './__fixtures__/manifest';
+import { testRoom } from './proposals/__fixtures__/room';
 
 const T = VECTOR_REVISED_AT;
 
@@ -159,6 +160,22 @@ describe('checks before acknowledging a manifest', () => {
     expect(viewer).toMatchObject({ ok: true, ownRole: 'viewer' });
     expect(viewer.ok === true && 'ownCredential' in viewer).toBe(false);
     expect(await check(base, { kind: 'viewer', device: await testDevice(8) })).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
+  });
+
+  it('let a keyless device (GV-153) acknowledge only in the role it joined in, while it stands', async () => {
+    const keyless = (role: 'viewer' | 'proposer', device: { ed25519Pub: string; x25519Pub: string }) => ({ kind: 'keyless' as const, role, device });
+    expect(await check(base, keyless('viewer', await testDevice(9)))).toMatchObject({ ok: true, ownRole: 'viewer' });
+    // The viewer's device is not a proposer, and a device the manifest does not hold is nobody.
+    expect(await check(base, keyless('proposer', await testDevice(9)))).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
+    expect(await check(base, keyless('viewer', await testDevice(8)))).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
+    expect(await check(base, { kind: 'keyless', role: 'owner', device: await testDevice(9) } as never)).toEqual({ ok: false, code: 'INVALID_INPUT' });
+    // A proposer, admitted by both owner devices of a 2-of-2 room.
+    const room = await testRoom(2, 2, [], [{ n: 9 }]);
+    const proposer = { ed25519Pub: room.proposers[0].ed25519Pub, x25519Pub: room.proposers[0].binding.x25519Pub };
+    const ack = await check(room.manifest, keyless('proposer', proposer));
+    expect(ack).toMatchObject({ ok: true, ownRole: 'proposer' });
+    expect(ack.ok === true && 'ownCredential' in ack).toBe(false);
+    expect(await check(room.manifest, keyless('viewer', proposer))).toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
   });
 
   it('give one vault id whatever indexes the participants used, and carry none', async () => {
@@ -481,6 +498,9 @@ describe('device removal on the acknowledging device', () => {
     // The viewer still checks its own binding, and learns its admission lapsed.
     expect(await check(removed, { kind: 'viewer', device: await testDevice(9) }, { accepted: [await historyOf([base])] }))
       .toMatchObject({ ok: true, ownRole: 'viewer', lapsedViewers: [viewer.deviceId] });
+    // As a keyless record's device it no longer stands, so it acknowledges nothing (GV-153).
+    expect(await check(removed, { kind: 'keyless', role: 'viewer', device: await testDevice(9) }, { accepted: [await historyOf([base])] }))
+      .toEqual({ ok: false, code: 'OWN_DEVICE_MISMATCH' });
   });
 
   it('refuses a removal attested by anyone but the device\'s participant', async () => {

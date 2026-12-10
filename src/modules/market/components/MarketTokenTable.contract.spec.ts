@@ -6,7 +6,8 @@ import type { MarketToken } from '../composables/useMarketData';
 
 vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: { chain: 'Cardano', network: 'mainnet', stakeAddress: 'stake_fixture' }, config: {}, tokens: {} } }));
 vi.mock('@/modules/market/composables/useWatchlist', () => ({ useWatchlist: () => ({ isWatched: () => false, toggleWatchlist: vi.fn() }) }));
-vi.mock('@/modules/market/composables/useColumnPreferences', () => ({ useColumnPreferences: () => ({ isColumnVisible: (key: string) => ['mcap', 'allocation'].includes(key) }) }));
+const columns = vi.hoisted(() => ({ visible: ['mcap', 'allocation'] }));
+vi.mock('@/modules/market/composables/useColumnPreferences', () => ({ useColumnPreferences: () => ({ isColumnVisible: (key: string) => columns.visible.includes(key) }) }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({ useCurrencyConverter: () => ({ convertFiat: (value: number) => value, getCurrencySymbol: () => '$' }) }));
 vi.mock('@/modules/market/composables/useNativeCurrency', () => ({ useNativeCurrency: () => ({ currencySymbol: 'ADA' }) }));
 vi.mock('@/utils/networks', () => ({ default: { resolveCurrencyImage: () => '' } }));
@@ -96,5 +97,24 @@ describe('market table real Vuetify 4 contract', () => {
     expect(marked).toHaveLength(1);
     expect(marked[0]!.get('[data-testid="holdings-listed-badge"]').text()).toBe('In listings');
     expect(wrapper.findAll('[data-testid="holdings-listed-badge"]')).toHaveLength(1);
+  });
+
+  // The line takes the 24H column's colour, so a token up over the week but down today no longer
+  // draws a green line beside a red 24H (as on the mobile apps).
+  it('colours the sparkline by the 24H change, then the 7D change, then the series', () => {
+    columns.visible = ['mcap', 'allocation', 'sparkline'];
+    const rising = [1, 1.1, 1.2];
+    const wrapper = render([
+      token('DOWN24', 3, { change24h: -6, change7d: 10, sparkline: rising }),
+      token('UP24', 2, { change24h: 9.9, change7d: -3.3, sparkline: [1.2, 1.1, 1] }),
+      token('NO24', 1, { change24h: null as unknown as number, change7d: -2, sparkline: rising }),
+    ]);
+    const stroke = (ticker: string) => wrapper.findAll('tbody tr')
+      .find(tr => tr.find('.token-ticker').text() === ticker)!
+      .get('polyline').attributes('stroke');
+    expect(stroke('DOWN24')).toBe('#F97066');
+    expect(stroke('UP24')).toBe('#47CD89');
+    expect(stroke('NO24')).toBe('#F97066');
+    columns.visible = ['mcap', 'allocation'];
   });
 });

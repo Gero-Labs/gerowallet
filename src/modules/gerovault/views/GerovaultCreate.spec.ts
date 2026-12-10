@@ -5,7 +5,7 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { defineComponent, h, reactive } from 'vue';
+import { defineComponent, h, KeepAlive, reactive } from 'vue';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   account: undefined as unknown,
   history: vi.fn(),
   request: vi.fn(),
+  room: null as null | ((network: string, request?: unknown) => Promise<unknown>),
 }));
 
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: null as unknown }) }));
@@ -45,6 +46,11 @@ vi.mock('@/modules/gerovault/invites/inviteClient', async importOriginal => {
       holds: async () => ({ held: [], released: [] }),
     },
   };
+});
+// The stage's vault count reads the real stores unless a test hands in its own answer.
+vi.mock('@/modules/gerovault/release/stageVaultCount', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/release/stageVaultCount')>();
+  return { ...actual, stageVaultRoom: (network: never, request?: never) => (mocks.room ? mocks.room(network, request) : actual.stageVaultRoom(network, request)) as never };
 });
 vi.mock('@/modules/gerovault/create/RegistrationDialog.vue', () => ({ default: { template: '<div data-test="registration-dialog" />' } }));
 vi.mock('@/shared/components/AnimatedQRScanner.vue', () => ({ default: { template: '<div />' } }));
@@ -137,7 +143,9 @@ describe('who may create a vault here', () => {
   it.each([
     ['a mainnet wallet the staged release has not reached', { network: Network.MAINNET }, 'gerovault.create.unavailable.staged'],
     ['a preview wallet', { network: Network.PREVIEW }, 'gerovault.create.unavailable.network'],
-    ['a hardware wallet', { type: WalletType.Ledger }, 'gerovault.create.unavailable.wallet'],
+    ['a watch wallet', { type: WalletType.Watch }, 'gerovault.create.unavailable.wallet'],
+    // Listed (`vaultHardware.ts`), but a new Trezor key waits on its flag, off here (GV-107).
+    ['a Trezor wallet before its flag', { type: WalletType.Trezor, encryptionMethod: undefined }, 'gerovault.create.unavailable.device'],
     ['an added account', { accountIndex: 1 }, 'gerovault.create.unavailable.wallet'],
   ])('refuses %s and says why', async (_name, overrides, key) => {
     Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, overrides);
@@ -148,10 +156,39 @@ describe('who may create a vault here', () => {
   });
 });
 
-describe('creating a vault on mainnet (Stage 0)', () => {
+describe('a Ledger wallet and its gero-sync flag', () => {
+  it('opens Create when the flag arrives after the page did, and closes it again with the flag', async () => {
+    const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
+    const flags = featureFlagsStore.state.flags as unknown as Record<string, unknown>;
+    const before = flags['isVaultsLedgerEnabled'];
+    try {
+      flags['isVaultsLedgerEnabled'] = false;
+      Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { type: WalletType.Ledger, encryptionMethod: undefined });
+      const { wrapper } = await mountCreate();
+      expect(byTest(wrapper, 'create-unavailable').exists()).toBe(true);
+      expect(wrapper.text()).toContain('gerovault.create.unavailable.device');
+
+      // The flags load: the same page opens, without a reload.
+      flags['isVaultsLedgerEnabled'] = true;
+      await flushPromises();
+      expect(byTest(wrapper, 'create-unavailable').exists()).toBe(false);
+      expect(wrapper.text()).toContain('gerovault.create.template.title');
+
+      flags['isVaultsLedgerEnabled'] = false;
+      await flushPromises();
+      expect(wrapper.text()).toContain('gerovault.create.unavailable.device');
+    } finally {
+      flags['isVaultsLedgerEnabled'] = before;
+    }
+  });
+});
+
+describe('creating a vault on mainnet (the limited release)', () => {
   it('opens for a mainnet wallet only while isVaultsMainnetEnabled is on', async () => {
     const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
     const flag = vi.spyOn(featureFlagsStore, 'isVaultsMainnetEnabled');
+    // Room in the stage's vault count: this test is about the flag.
+    mocks.room = async () => ({ ok: true, max: 5, held: 0 });
     try {
       Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { network: Network.MAINNET });
       flag.mockReturnValue(false);
@@ -166,9 +203,102 @@ describe('creating a vault on mainnet (Stage 0)', () => {
       expect(byTest(open.wrapper, 'create-unavailable').exists()).toBe(false);
       expect(open.wrapper.text()).toContain('gerovault.create.template.title');
       expect(byTest(open.wrapper, 'create-continue').exists()).toBe(true);
+      // The limited release is said before anything is made: stage, cap per vault, vault count.
+      expect(byTest(open.wrapper, 'create-release-limits').text()).toContain('gerovault.release.createNote');
+      expect(byTest(open.wrapper, 'create-release-limits').text()).toContain('"count":5');
     } finally {
+      mocks.room = null;
       flag.mockRestore();
     }
+  });
+
+  // The stage's vault count (GV-37), with the flag on and the count handed in.
+  const FULL = { ok: false, reason: 'STAGE_FULL', stage: 0, max: 5, held: 5 };
+  const ROOM = { ok: true, max: 5, held: 4 };
+  async function onMainnet(room: (network: string, request?: unknown) => Promise<unknown>, run: () => Promise<void>): Promise<void> {
+    const { featureFlagsStore } = await import('@/stores/featureFlagsStore');
+    const flag = vi.spyOn(featureFlagsStore, 'isVaultsMainnetEnabled').mockReturnValue(true);
+    mocks.room = room;
+    try {
+      Object.assign((walletStore as unknown as { loggedWallet: object }).loggedWallet, { network: Network.MAINNET });
+      await run();
+    } finally {
+      mocks.room = null;
+      flag.mockRestore();
+    }
+  }
+
+  it('closes when this device already takes part in the vault count of the stage (GV-37)', async () => {
+    const room = vi.fn(async () => FULL);
+    await onMainnet(room, async () => {
+      const { wrapper } = await mountCreate();
+      expect(room).toHaveBeenCalledWith('mainnet', { adding: [] });
+      expect(byTest(wrapper, 'create-unavailable').text()).toContain('gerovault.release.countFull');
+      expect(byTest(wrapper, 'create-continue').exists()).toBe(false);
+    });
+  });
+
+  it('frees no place for a renewal link alone: only a renewal this wallet holds (review finding 3)', async () => {
+    const room = vi.fn(async () => FULL);
+    await onMainnet(room, async () => {
+      // An accepted vault of nobody here: the link is only shaped right.
+      const { wrapper } = await mountCreate({ renew: 'ab'.repeat(32) });
+      await flushPromises();
+      for (const call of room.mock.calls as unknown as [string, { replacing?: string }][]) expect(call[1].replacing).toBeUndefined();
+      expect(byTest(wrapper, 'create-unavailable').text()).toContain('gerovault.release.countFull');
+    });
+  });
+
+  it('stays closed while the count is being read', async () => {
+    await onMainnet(() => new Promise(() => undefined), async () => {
+      const { wrapper } = await mountCreate();
+      expect(byTest(wrapper, 'create-stage-loading').exists()).toBe(true);
+      expect(byTest(wrapper, 'create-continue').exists()).toBe(false);
+    });
+  });
+
+  it('counts again when the keys are unlocked, and starts nothing once the count is full (review finding 1)', async () => {
+    const room = vi.fn(async () => ROOM).mockResolvedValueOnce(ROOM).mockResolvedValue(FULL);
+    await onMainnet(room, async () => {
+      const { wrapper } = await mountCreate();
+      await click(wrapper, 'create-continue');
+      await type(wrapper, '[data-test="create-password"]', 'right');
+      await click(wrapper, 'create-unlock');
+      await vi.waitFor(() => expect(wrapper.text()).toContain('gerovault.release.countFull'));
+      expect(mocks.request).not.toHaveBeenCalled();
+    });
+  });
+
+  it('counts again each time the kept-alive page is shown', async () => {
+    const room = vi.fn(async () => ROOM);
+    await onMainnet(room, async () => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: '/vaults', name: 'gerovault', component: { render: () => null } },
+          { path: '/vaults/create', name: 'gerovaultCreate', component: GerovaultCreate },
+        ],
+      });
+      await router.push('/vaults/create');
+      await router.isReady();
+      const Shell = defineComponent({
+        render: () => h(RouterView, null, { default: ({ Component }: { Component: unknown }) => h(KeepAlive, null, [Component ? h(Component as never) : null]) }),
+      });
+      mount(Shell, { global: { plugins: [createTestVuetify(), router], config: { globalProperties: mockGlobalProperties({ $t }) } } });
+      await flushPromises();
+      const opened = room.mock.calls.length;
+      await router.push('/vaults');
+      await flushPromises();
+      await router.push('/vaults/create');
+      await flushPromises();
+      expect(room.mock.calls.length).toBeGreaterThan(opened);
+    });
+  });
+
+  it('says nothing about the limited release on preprod', async () => {
+    const { wrapper } = await mountCreate();
+    expect(byTest(wrapper, 'create-release-limits').exists()).toBe(false);
+    expect(byTest(wrapper, 'create-continue').exists()).toBe(true);
   });
 });
 
@@ -222,28 +352,36 @@ describe('creating a vault', () => {
     expect(byTest(wrapper, 'create-continue').attributes('disabled')).toBeDefined();
   });
 
-  it('verifies, keeps funding closed, saves, and shows the technical layer on demand', async () => {
+  it('verifies, warns while not everyone is verified, saves, and shows the technical layer on demand', async () => {
     mocks.history.mockResolvedValue([{ txHash: 'ab'.repeat(32), blockHeight: 1, blockTime: 1 }]);
     const { wrapper } = await toCosigners();
     await fillCosigners(wrapper);
     await click(wrapper, 'create-continue');
 
-    const groups = byTest(wrapper, 'create-verify-number').findAll('li');
+    // The check of the first cosigner is open by itself: the eight groups are shown once, in it.
+    const check = byTest(wrapper, 'verify-together-initiator');
+    const groups = check.findAll('.g-num').map(group => group.text());
     expect(groups).toHaveLength(8);
-    for (const group of groups) expect(group.text()).toMatch(/^[0-9]{5}$/);
-    expect(wrapper.text()).toContain('gerovault.create.verify.notRecoveryWords');
+    for (const group of groups) expect(group).toMatch(/^[0-9]{5}$/);
+    expect(byTest(wrapper, 'create-verify-number').exists()).toBe(false);
+    expect(wrapper.text()).toContain('gerovault.invite.verify.notRecoveryWords');
     expect(byTest(wrapper, 'create-verify-qr').exists()).toBe(true);
     await vi.waitFor(() => expect(byTest(wrapper, 'create-address-used').exists()).toBe(true));
 
-    // Dana read the same number: read in turns, this side ticks groups 5 to 8, then confirms.
+    // Closed, it stays closed until opened again from the cosigner's row.
+    await click(wrapper, 'create-number-close');
+    expect(byTest(wrapper, 'verify-together-initiator').exists()).toBe(false);
     await click(wrapper, 'create-number-match');
+
+    // Dana read the same number: read in turns, this side ticks groups 5 to 8, then confirms.
     expect(byTest(wrapper, 'create-number-yes').attributes('disabled')).toBeDefined();
     for (const n of [5, 6, 7, 8]) await click(wrapper, `verify-tick-${n}`);
     await click(wrapper, 'create-number-yes');
     expect(wrapper.text()).toContain('gerovault.create.holders.state.byNumber');
     expect(wrapper.text()).toContain('gerovault.create.holders.progress {"verified":1,"total":2}');
-    expect(byTest(wrapper, 'create-fund').attributes('disabled')).toBeDefined();
+    // Not everyone is verified: a warning, and Save is still offered (anyone can fund a vault).
     expect(wrapper.text()).toContain('gerovault.create.funding.closed');
+    expect(byTest(wrapper, 'create-funding-save').exists()).toBe(true);
 
     // The technical layer: the full vault id and the scripts.
     expect(byTest(wrapper, 'create-vault-details').exists()).toBe(false);
@@ -291,6 +429,19 @@ describe('the new vault of a change of owners (GV-110)', () => {
     const { wrapper } = await mountCreate({ successor: old.vaultId, change });
     await flushPromises();
     expect(byTest(wrapper, 'create-successor').exists()).toBe(false);
+  });
+
+  it('claims the old vault for the count as the change stored on it, by its start time (review 3, finding 2)', async () => {
+    const { old, change } = await storeOld(true);
+    const room = vi.fn(async () => ({ ok: true, max: 5, held: 4 }));
+    mocks.room = room;
+    try {
+      const { wrapper } = await mountCreate({ successor: old.vaultId, change });
+      await vi.waitFor(() => expect(byTest(wrapper, 'create-successor').exists()).toBe(true));
+      await vi.waitFor(() => expect(room).toHaveBeenCalledWith('preprod', { adding: [], replacing: { kind: 'ownerChange', walletId: WALLET_ID, vaultId: old.vaultId, startedAt: 1 } }));
+    } finally {
+      mocks.room = null;
+    }
   });
 
   it('links a setup reopened by "Continue setup", whose link names only the setup, to its change', async () => {

@@ -18,7 +18,7 @@
  * Pages never read these keys: they get views without secrets through the background
  * (`inviteService.ts`). Storage is injected so the service runs in a test without IndexedDB.
  */
-import type { InviteNetwork } from '@/shared/gerovault/invite';
+import type { InviteNetwork, KeylessInviteRole } from '@/shared/gerovault/invite';
 import type { VaultNetwork } from '@/shared/gerovault';
 import type { InviteState, LinkState } from './inviteApi';
 
@@ -114,6 +114,15 @@ export interface StoredRelay {
   readonly sent: Readonly<Record<string, number>>;
   /** When the final manifest was built (ms). */
   readonly finalAt?: number;
+  /** When the `bindings` state was first built (ms): keyless joiners have until `KEYLESS_SIGN_WAIT_MS` after it to sign (GV-153). */
+  readonly bindingsAt?: number;
+  /** The proposers the `bindings` state names for the cosigners to admit, by device id (GV-153): fixed when the relay starts. */
+  readonly proposers?: readonly string[];
+  /** The initiator chose to finish without the keyless joiners still to sign (GV-153). */
+  readonly finishNow?: true;
+  /** Keyless joiners the final manifest holds, and those it left out, by device id (GV-153). */
+  readonly keylessIncluded?: readonly string[];
+  readonly keylessLeftOut?: readonly string[];
   /** gero-sync no longer takes states for this setup (it expired, or is gone): nothing more is sent. */
   readonly stopped?: 'expired' | 'not_found';
 }
@@ -172,6 +181,35 @@ export interface StoredLink {
   readonly inviteExpiresAt: number;
   readonly state: LinkState;
   readonly createdAt: number;
+  /** A viewer's or proposer's link (GV-153): its ACCEPT is a keyless one, and it fills no owner slot. */
+  readonly role?: KeylessInviteRole;
+}
+
+/** A viewer or proposer who joined the setup by link (GV-153, PROTOCOL 12): from its checked keyless ACCEPT. */
+export interface StoredKeyless {
+  readonly role: KeylessInviteRole;
+  readonly label: string;
+  readonly device: StoredDevice;
+  /** Its device id (16 bytes hex): how its keyless BINDING names it. */
+  readonly deviceId: string;
+  readonly digest: string;
+  /** Unix seconds, as signed. */
+  readonly acceptedAt: number;
+  readonly receivedAt: number;
+  /** gero-sync's id of the ACCEPT: where setup states for it are filed. */
+  readonly responseId: string;
+  readonly joinTokenHash: string;
+  /** The revoke secret of the link copy it answered, hex: secret. Proves a cancel to it. */
+  readonly revokeSecret?: string;
+  /** Its signature over its binding body, once its keyless BINDING checked out (hex). */
+  readonly deviceSig?: string;
+  /**
+   * The initiator admitted it (GV-153): ticked on the create screen before the round. This device's
+   * own admission is made at the round's start for those only; anyone not ticked is never ready.
+   */
+  readonly initiatorAdmits?: true;
+  /** Admissions by owner devices (this device's own included), by admitting device id: signature hex. */
+  readonly admissions?: Readonly<Record<string, string>>;
 }
 
 /** A cosigner's opened and checked ACCEPT. */
@@ -239,8 +277,20 @@ export interface StoredSetup {
   readonly duplicates?: readonly DuplicateJoin[];
   readonly state: 'open' | 'closed' | 'expired' | 'completed';
   readonly vaultId?: string;
+  /**
+   * The vault this setup's new vault replaces, as the release stage's count validated it when the
+   * setup started (GV-37, `stageReservations.ts`): no other reservation may claim it meanwhile.
+   */
+  readonly replacing?: string;
   /** The setup state relay, once every cosigner joined and this device made its binding. */
   readonly relay?: StoredRelay;
+  /** Viewers and proposers who joined by link (GV-153), in the order they joined. */
+  readonly keyless?: readonly StoredKeyless[];
+  /**
+   * Keyless ACCEPTs not taken, or joiners the initiator removed (GV-153): each is told once, with a
+   * `cancelled` state proven by its link's revoke secret, so its device stops waiting.
+   */
+  readonly keylessRefused?: readonly { readonly responseId: string; readonly x25519Pub: string; readonly revokeSecret?: string; readonly told?: true }[];
   /** BINDING responses already handled, by response id: the `receivedAt` handled. */
   readonly seenBindings?: Readonly<Record<string, number>>;
   /**
@@ -267,6 +317,8 @@ export interface ReceivedSummary {
   readonly issuedAt: number;
   readonly expiresAt: number;
   readonly revokeHash: string;
+  /** The role the invitation names when it is not owner (GV-153): it is answered with a keyless ACCEPT. */
+  readonly role?: KeylessInviteRole;
 }
 
 export interface ReceivedJoin {
@@ -289,8 +341,22 @@ export interface ReceivedJoin {
   readonly binding?: string;
   /** The `seq` gero-sync took this device's BINDING for (three or more owners). */
   readonly bindingSentSeq?: number;
-  /** The newest setup state this device checked and applied. */
-  readonly setupState?: { readonly seq: number; readonly status: 'bindings' | 'final'; readonly vaultId: string; readonly manifest: string };
+  /**
+   * The newest setup state this device checked and applied. `proposers`: those a `bindings` state
+   * asked this owner to admit (GV-153), by Ed25519 key, label and invite key.
+   */
+  readonly setupState?: {
+    readonly seq: number;
+    readonly status: 'bindings' | 'final';
+    readonly vaultId: string;
+    readonly manifest: string;
+    readonly proposers?: readonly { readonly ed25519Pub: string; readonly x25519Pub: string; readonly label: string }[];
+  };
+  /**
+   * The proposers this owner admitted for the `bindings` state at `seq` (GV-153), by device id: what
+   * its BINDING carries. Set when the owner approves the round (`linkDevice`); until then no BINDING goes.
+   */
+  readonly admitted?: { readonly seq: number; readonly proposers: readonly string[] };
   /** A setup state arrived that did not check out (never applied): the last refusal code. */
   readonly setupStateRefused?: string;
   /** The inviter's `cancelled` state, proven by the invitation's revoke secret: the `seq` it came with. */
@@ -326,6 +392,30 @@ export interface StoredReceived {
   /** The REVOKE gero-sync relayed opened against this invitation's revoke hash. */
   readonly revokeProven?: boolean;
   readonly join?: ReceivedJoin;
+  /** This device joined as a viewer or a proposer (GV-153): no vault key, no index. */
+  readonly keylessJoin?: ReceivedKeylessJoin;
+}
+
+/** A keyless join (GV-153, PROTOCOL 12): what this device sent and what came back. */
+export interface ReceivedKeylessJoin {
+  /** The wallet that holds the keyless record once the vault is final. */
+  readonly walletId: number;
+  readonly role: KeylessInviteRole;
+  readonly label: string;
+  readonly acceptDigest: string;
+  readonly acceptedAt: number;
+  readonly responseId: string;
+  readonly device: StoredDevice;
+  /** The newest setup state checked and applied. */
+  readonly setupState?: { readonly seq: number; readonly status: 'bindings' | 'final'; readonly vaultId: string; readonly manifest: string };
+  /** The `seq` gero-sync took this device's keyless BINDING for. */
+  readonly bindingSentSeq?: number;
+  readonly setupStateRefused?: string;
+  /** The final manifest left this device out (it did not sign in time, or was not admitted). */
+  readonly leftOut?: true;
+  /** The keyless record was stored (`keylessVaultStore.add`). */
+  readonly stored?: true;
+  readonly cancelledSeq?: number;
 }
 
 export interface InviteRecords {

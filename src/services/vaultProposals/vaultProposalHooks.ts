@@ -18,12 +18,18 @@ export const vaultProposalHooks: {
    * owner signed, rejected, or that closed leaves "Needs you"). Run after every proposal operation.
    */
   settle: () => Promise<void>;
+  /** Whether a bell row still waits for this device's owner; null when unknown (the row stays). */
+  inboxNeedsMe: (vaultId: unknown, proposalId: unknown, governance: boolean) => Promise<boolean | null>;
+  /** The vault a room belongs to on this device, or null. */
+  vaultOfRoom: (roomId: unknown) => Promise<string | null>;
 } = {
   forPush: async () => null,
   resume: async () => undefined,
   waiting: async () => null,
   reminders: async () => [],
   settle: async () => undefined,
+  inboxNeedsMe: async () => null,
+  vaultOfRoom: async () => null,
 };
 
 /**
@@ -42,4 +48,20 @@ export function joiningRooms<S extends { addCandidate: (...args: never[]) => Pro
     return result;
   }) as unknown as F;
   return { ...store, addCandidate: then(store.addCandidate), accept: then(store.accept), update: then(store.update) };
+}
+
+/**
+ * The keyless store (GV-153) with the same effect: a viewer's or proposer's vault kept, or its
+ * number confirmed, makes the worker join its room now rather than at the next sync.
+ */
+export function joiningKeylessRooms<S extends { add: (...args: never[]) => Promise<unknown>; update: (...args: never[]) => Promise<unknown> }>(
+  store: S,
+  resume: () => Promise<void> = () => vaultProposalHooks.resume(),
+): S {
+  const then = <F extends (...args: never[]) => Promise<unknown>>(write: F): F => (async (...args: Parameters<F>) => {
+    const result = await write(...args);
+    void resume().catch(() => undefined);
+    return result;
+  }) as unknown as F;
+  return { ...store, add: then(store.add), update: then(store.update) };
 }

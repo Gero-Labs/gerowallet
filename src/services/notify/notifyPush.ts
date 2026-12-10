@@ -124,6 +124,8 @@ export interface NotifyPushDeps {
    * failing or null: the generic line ("A vault has a new signing request").
    */
   vaultProposal?: (roomId: string, seq: number) => Promise<VaultProposalPushLookup | null>;
+  /** The vault a proposal room belongs to on this device: where a push that opened nothing leads. */
+  vaultOfRoom?: (roomId: string) => Promise<string | null>;
   /**
    * Holds the bell's vault request rows to what each request still asks of this owner (GV-30),
    * after a vault push added its row: a cancel, a send or a signature it pulled may close a request
@@ -337,7 +339,13 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
         .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     }
     // A DRep key opens the vault's Governance tab, where the keys are listed; anything else its proposal.
-    const x = !found ? {} : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' }
+    // A push that opened nothing still names its room: it leads to that vault's requests, not the list.
+    let roomVault: string | null = null;
+    if (!found && roomId && deps.vaultOfRoom) {
+      try { roomVault = await deps.vaultOfRoom(roomId); } catch (e) { log(`vault room lookup failed: ${String(e)}`); }
+    }
+    const x = !found ? (roomVault ? { vaultId: roomVault } : {})
+      : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' }
       : found.kind === 'note' ? { vaultId: found.vaultId, vaultTab: 'history' }
         : { vaultId: found.vaultId, proposalId: found.proposalId, ...(found.needsMe && found.need ? { need: found.need } : {}) };
     const route = routeFor('vault', x, true);
