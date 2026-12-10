@@ -123,18 +123,19 @@
           @success="credentials.sendWithPassKey"
           @error="credentials.onPassKeyError"
         />
-        <!-- Signed here with the spending password: slide, or Enter on the control, to send. The
-             test id is on the control (data-test) and on its track (data-testid, passed through).
-             A hardware or Google wallet keeps its button: the device, or the session, signs. -->
+        <!-- Signed here (the spending password, or a Google wallet's unlocked session): slide, or
+             Enter on the control, to send. The test id is on the control (data-test) and on its
+             track (data-testid, passed through). A hardware wallet keeps its button: the device
+             confirms. -->
         <GSlideConfirm
-          v-else-if="credentials.usesPassword.value"
+          v-else-if="signsHere"
           class="programmable-send__slide"
           :label="t('slideConfirm.send')"
           :state="sendState"
           :pending-label="t('slideConfirm.sending')"
           :success-label="t('slideConfirm.sent')"
           :error-label="t('slideConfirm.tryAgain')"
-          :disabled="busy || !credentials.password.value"
+          :disabled="busy || (credentials.usesPassword.value && !credentials.password.value)"
           data-test="programmable-send-confirm"
           data-testid="programmable-send-confirm"
           @confirm="credentials.send()"
@@ -204,6 +205,7 @@ import PreparedTxCredentials from '@/shared/components/PreparedTxCredentials.vue
 import CopyButton from '@/shared/components/CopyButton.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import { walletStore } from '@/stores/walletStore';
+import { WalletType } from '@/models/types';
 import networks from '@/utils/networks';
 
 /**
@@ -287,6 +289,9 @@ watch(busy, (value) => emit('busy', value));
  * returns to the form. A submitted transfer leaves the review for the done step, so the control
  * is never live after it.
  */
+/** The wallet signs in the extension, with no device to confirm on: the spending password, or a
+ *  Google wallet's unlocked session. These slide; PassKey and hardware wallets keep their buttons. */
+const signsHere = computed(() => credentials.usesPassword.value || walletStore.loggedWallet?.type === WalletType.Google);
 const sendState = computed<GSlideConfirmState>(() => {
   if (flow.stage.value === 'done') return 'success';
   if (busy.value) return 'pending';

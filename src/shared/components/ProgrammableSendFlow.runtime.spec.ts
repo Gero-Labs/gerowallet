@@ -512,19 +512,32 @@ describe('ProgrammableSendFlow', () => {
       expect((send.mock.calls[4][0] as { data: unknown }).data).toEqual({ txCbor: TX_CBOR, witnessHex: 'WITNESSES' });
     });
 
-    it.each([
-      ['a PassKey wallet keeps its PassKey button', { encryptionMethod: 'prf', type: 'Normal' }, '[data-test="passkey"]'],
-      ['a Google wallet keeps its Send button: the unlocked session signs', { type: 'Google' }, 'button[data-testid="programmable-send-confirm"]'],
-    ])('%s', async (_name, wallet, control) => {
-      store.loggedWallet = { id: 1, chain: 'Cardano', network: 'Preprod', ...wallet };
+    it('a PassKey wallet keeps its PassKey button', async () => {
+      store.loggedWallet = { id: 1, chain: 'Cardano', network: 'Preprod', encryptionMethod: 'prf', type: 'Normal' };
       respond({
         [MessageTypes.CIP113_PREPARE_TRANSFER]: () => ({ success: true, result: { txCbor: TX_CBOR, txId: TX_ID, summary: SUMMARY } }),
       });
       const wrapper = render();
       await toReview(wrapper);
       expect(wrapper.find('[data-testid="programmable-send-review"]').exists()).toBe(true);
-      expect(wrapper.find(control).exists()).toBe(true);
+      expect(wrapper.find('[data-test="passkey"]').exists()).toBe(true);
       expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    });
+
+    it('a Google wallet slides with nothing to type: the unlocked session signs', async () => {
+      store.loggedWallet = { id: 1, chain: 'Cardano', network: 'Preprod', type: 'Google' };
+      respond({
+        [MessageTypes.CIP113_PREPARE_TRANSFER]: () => ({ success: true, result: { txCbor: TX_CBOR, txId: TX_ID, summary: SUMMARY } }),
+        [MessageTypes.SIGN_TX]: () => ({ witnesses: 'WITNESSES' }),
+        [MessageTypes.SUBMIT_TX]: () => ({ txId: TX_ID }),
+      });
+      const wrapper = render();
+      await toReview(wrapper);
+      expect(wrapper.find('button[data-testid="programmable-send-confirm"]').exists()).toBe(false);
+      expect(slide(wrapper).attributes('aria-disabled')).toBeUndefined();
+      await slideToSend(wrapper);
+      await flushPromises();
+      expect(methods()).toEqual([MessageTypes.CIP113_PREPARE_TRANSFER, MessageTypes.SIGN_TX, MessageTypes.SUBMIT_TX]);
     });
   });
 });

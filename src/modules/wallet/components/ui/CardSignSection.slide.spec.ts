@@ -199,9 +199,18 @@ describe('CardSignSection slide to pay', () => {
     expect(wrapper.text()).toContain('card.transactionSigned');
   });
 
+  it('a Google wallet slides with nothing to type: the unlocked session signs', async () => {
+    walletStore.loggedWallet = { type: 'Google' } as never;
+    const { wrapper, prepare } = render();
+    expect(button(wrapper).exists()).toBe(false);
+    expect(wrapper.get('[role="slider"]').attributes('aria-disabled')).toBeUndefined();
+    await slideToPay(wrapper);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(signing.handleSign).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['a hardware wallet keeps its button: the device confirms', 'Ledger'],
-    ['a Google wallet keeps its button: the unlocked session signs', 'Google'],
   ])('%s', async (_name, type) => {
     walletStore.loggedWallet = { type } as never;
     const { wrapper, prepare } = render();

@@ -30,9 +30,9 @@
     />
     <p v-if="isSubmit && !isPrfWallet" class="t-caption card-sign__note">{{ t('card.transactionSigned') }}</p>
     <p v-else-if="awaitingLedger" class="t-caption card-sign__note">{{ t('card.pleaseReviewLedger') }}</p>
-    <!-- A payment the host opted in for (`slideLabel`), signed here with the spending password:
-         slide, or Enter on the control, to pay. PassKey, Google and hardware wallets, and the
-         Submit step of a transaction already signed, keep the button. -->
+    <!-- A payment the host opted in for (`slideLabel`), signed here (the spending password, or a
+         Google wallet's unlocked session): slide, or Enter on the control, to pay. PassKey and
+         hardware wallets, and the Submit step of a transaction already signed, keep the button. -->
     <GSlideConfirm
       v-if="slideText"
       :label="slideText"
@@ -162,8 +162,10 @@ const awaitingLedger = computed(() => loggedWallet.value?.type === WalletType.Le
 const canConfirm = computed(() =>
   !props.disabled && !busy.value && (isSubmit.value || !isPasswordWallet.value || spendingPassword.value !== ''),
 );
-/** The slide's instruction when the host opted in and the wallet signs here with its password; null keeps the button. */
-const slideText = computed(() => (props.slideLabel && isPasswordWallet.value && !isSubmit.value ? props.slideLabel : null));
+/** Signs in the extension with no device to confirm on: the spending password, or a Google wallet's unlocked session. */
+const signsHere = computed(() => isPasswordWallet.value || loggedWallet.value?.type === WalletType.Google);
+/** The slide's instruction when the host opted in and the wallet signs here; null keeps the button. */
+const slideText = computed(() => (props.slideLabel && signsHere.value && !isSubmit.value ? props.slideLabel : null));
 const slideState = computed<GSlideConfirmState>(() => {
   if (submitted.value) return 'success';
   if (busy.value || attempting.value) return 'pending';
