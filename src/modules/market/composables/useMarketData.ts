@@ -140,10 +140,6 @@ let consumerCount = 0;
 
 // --- Helper: enrich API data with store data (token registry as fallback) ---
 
-function policyLockedOf(apiToken: TokenPriceResponse): unknown {
-  return (apiToken as TokenPriceResponse & { policyLocked?: unknown }).policyLocked;
-}
-
 /**
  * Stamp the API-backed extras (useMarketTableData) on market rows: RSI and 24h flow on tokens,
  * the 7d/30d changes on the native row. Rows the extras do not cover lose any earlier stamp, so
@@ -248,10 +244,9 @@ function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<st
     // bulk endpoint, or proxy /api/dex/tokens/{p}/{n}/holders.)
     holders: apiToken.holders ?? dhToken?.holders ?? null,
     isNew: apiToken.isNew ?? false,
-    // The engine's TokenPrice carries policyLocked (left out of the JSON while unknown);
-    // TokenPriceResponse does not declare it yet, so read it defensively.
-    policyLocked: policyLockedOf(apiToken) === true,
-    policyLockKnown: typeof policyLockedOf(apiToken) === 'boolean',
+    // The engine's TokenPrice carries policyLocked, left out of the JSON while unknown.
+    policyLocked: apiToken.policyLocked === true,
+    policyLockKnown: typeof apiToken.policyLocked === 'boolean',
     fingerprint,
     decimals: apiToken.decimals ?? dhToken?.decimals ?? 0,
     organicVolume24h: apiToken.organicVolume24h ?? 0,

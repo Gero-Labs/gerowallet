@@ -249,6 +249,47 @@ describe('TokenDetailPanel market insights', () => {
     expect(tile?.text()).toContain('25%');
   });
 
+  it('adds an RSI tile only when the token carries a 1h RSI, emphasised at an extreme', async () => {
+    const rsiTile = (wrapper: ReturnType<typeof render>) =>
+      wrapper.findAll('.info-item').find(item => item.find('.info-label').text() === 'market.rsi');
+
+    const none = render(token('01'));
+    await flushPromises();
+    expect(rsiTile(none)).toBeUndefined();
+    none.unmount();
+
+    const calm = render(token('02', { rsi1h: 51.4 }));
+    await flushPromises();
+    expect(rsiTile(calm)?.find('.info-value').text()).toBe('51');
+    expect(rsiTile(calm)?.find('.info-value').classes()).not.toContain('info-value--extreme');
+    calm.unmount();
+
+    const hot = render(token('03', { rsi1h: 78 }));
+    await flushPromises();
+    const value = rsiTile(hot)!.find('.info-value');
+    expect(value.classes()).toContain('info-value--extreme');
+    expect(value.attributes('title')).toBe('market.rsiOverbought');
+  });
+
+  it('says locked or open only when the lock state is known', async () => {
+    const lockText = (wrapper: ReturnType<typeof render>) => wrapper.get('[data-testid="policy-lock"]').text();
+
+    const unknown = render(token('01', { policyLocked: false }));
+    await flushPromises();
+    expect(lockText(unknown)).toBe('market.policy');
+    expect(unknown.find('[data-testid="policy-lock"] .mdi-lock-open-variant').exists()).toBe(false);
+    unknown.unmount();
+
+    const open = render(token('02', { policyLocked: false, policyLockKnown: true }));
+    await flushPromises();
+    expect(lockText(open)).toContain('market.open');
+    open.unmount();
+
+    const locked = render(token('03', { policyLocked: true, policyLockKnown: true }));
+    await flushPromises();
+    expect(lockText(locked)).toContain('market.locked');
+  });
+
   it('loads 4H candles through the 4-hour loader, between 1H and 1D', async () => {
     const asset = token();
     const wrapper = render(asset);

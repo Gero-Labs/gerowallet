@@ -123,7 +123,8 @@ const trades = ref<TradeRow[]>([]);
 const loading = ref(false);
 const autoRefresh = ref(false);
 const newTradeCount = ref(0);
-const lastSeenTime = ref('');
+/** blockTime (epoch seconds) of the newest trade shown; 0 before the first load. */
+const lastSeenTime = ref(0);
 let pollInterval: ReturnType<typeof setInterval> | null = null;
 
 async function loadTrades() {
@@ -230,7 +231,7 @@ watch(autoRefresh, (enabled) => {
 });
 
 watch([() => props.policyId, () => props.assetName], () => {
-  lastSeenTime.value = '';
+  lastSeenTime.value = 0;
   newTradeCount.value = 0;
   loadTrades();
 });

@@ -48,6 +48,8 @@ export interface TokenPriceResponse {
   decimals: number | null;
   verified: boolean | null;
   isNew: boolean | null;
+  /** Whether the minting policy can no longer mint; left out of the JSON while unknown. */
+  policyLocked?: boolean | null;
   updatedAt: string;
   /** Category label, e.g. "Stable"; "Wind-down" for a token its issuer is ending (issue 1780). */
   label?: string | null;
@@ -341,7 +343,8 @@ export interface SwapHistory {
   priceAda: number;
   volumeAda: number;
   dex: string;
-  blockTime: string;
+  /** Epoch SECONDS (cardano-market-data SwapHistory.blockTime is a long). */
+  blockTime: number;
 }
 
 // ── API Methods ─────────────────────────────────────────────────────────────────

@@ -14,27 +14,16 @@
  */
 import { computed, ref, watch } from 'vue';
 import terminalApi, { type DexOrder, type DexOrderPage } from '@/api/market-terminal-api';
-import { walletStore } from '@/stores/walletStore';
-import { resolvePaymentKeyHash } from '@/shared/utils/resolver';
+import { ownerPaymentKeyHash } from '@/modules/market/utils/ownerPaymentKeyHash';
+import { orderKey, sortOrders } from '@/modules/market/utils/dexOrders';
 import { ADA_DECIMALS, isAdaUnit, isMarketViewWallet, unitOf, type TokenLabel } from './useMarketViewTokens';
 
 export const ORDERS_PAGE_SIZE = 25;
 /** Open orders read in one go (the route's maximum page size). */
 export const OPEN_ORDERS_LIMIT = 100;
 
-export function orderKey(order: Pick<DexOrder, 'txHash' | 'outputIndex'>): string {
-  return `${order.txHash}#${order.outputIndex}`;
-}
-
-/** Open first; inside each group newest first. Returns a copy. */
-export function sortOrders(orders: readonly DexOrder[]): DexOrder[] {
-  return [...orders].sort((a, b) => {
-    const openA = a.status === 'OPEN' ? 0 : 1;
-    const openB = b.status === 'OPEN' ? 0 : 1;
-    if (openA !== openB) return openA - openB;
-    return (b.blockTime || 0) - (a.blockTime || 0);
-  });
-}
+/** The order's output reference, and open-first newest-first order (shared with the drawer). */
+export { orderKey, sortOrders };
 
 /**
  * The rows of one page: every open order (from the open read, plus any the history page holds),
@@ -90,15 +79,12 @@ export function orderPriceAda(order: DexOrder, offer: TokenLabel, request: Token
   return (adaRaw / Math.pow(10, ADA_DECIMALS)) / (tokenRaw / Math.pow(10, tokenDecimals));
 }
 
-/** The payment key hash the Swap page's widget reads orders with, or '' (never throws). */
+/**
+ * The payment key hash the Swap page's widget reads orders with, or '' (never throws). Off Cardano
+ * mainnet '' as well: every caller asks only for a market-view wallet anyway.
+ */
 export function ownerKeyHash(): string {
-  const address = walletStore.loggedWallet?.baseAddress;
-  if (!address) return '';
-  try {
-    return resolvePaymentKeyHash(address).toString();
-  } catch {
-    return '';
-  }
+  return ownerPaymentKeyHash() ?? '';
 }
 
 export function useMarketViewOrders() {

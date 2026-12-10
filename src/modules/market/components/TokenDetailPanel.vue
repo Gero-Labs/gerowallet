@@ -248,7 +248,7 @@
           <div class="token-info-grid mt-4">
             <div class="info-item" v-for="stat in compactStats" :key="stat.label">
               <span class="info-label">{{ stat.label }}</span>
-              <span class="info-value">
+              <span class="info-value" :class="{ 'info-value--extreme': stat.extreme }" :title="stat.hint">
                 {{ stat.value }}
               </span>
             </div>
@@ -256,12 +256,18 @@
 
           <!-- Policy ID row -->
           <div v-if="tokenPolicyId" class="policy-row mt-2">
-            <div class="d-flex align-center" style="gap: 4px">
-              <v-icon size="x-small" :color="token.policyLocked ? 'success' : 'error'">
+            <!-- Locked / open only when the price feed said so (policyLockKnown); otherwise
+                 no claim either way. -->
+            <div class="d-flex align-center" style="gap: 4px" data-testid="policy-lock">
+              <v-icon v-if="token.policyLockKnown" size="x-small" :color="token.policyLocked ? 'success' : 'error'">
                 {{ token.policyLocked ? 'mdi-lock' : 'mdi-lock-open-variant' }}
               </v-icon>
               <span class="info-label">{{ $t('market.policy') }}</span>
-              <span class="text-caption" :style="{ color: token.policyLocked ? 'var(--g-success)' : 'var(--g-error)' }">
+              <span
+                v-if="token.policyLockKnown"
+                class="text-caption"
+                :style="{ color: token.policyLocked ? 'var(--g-success)' : 'var(--g-error)' }"
+              >
                 {{ token.policyLocked ? $t('market.locked') : $t('market.open') }}
               </span>
             </div>
@@ -630,7 +636,28 @@ async function loadCandles() {
 loadCandles();
 
 // Compact stats for the right column grid (removed liquidity, kept essentials)
-const compactStats = computed(() => {
+interface CompactStat {
+  label: string;
+  value: string;
+  /** RSI at an extreme: emphasised as the market table does (marketTableMetrics.rsiZone). */
+  extreme?: boolean;
+  hint?: string;
+}
+
+/** The 1h RSI tile, only when the RSI route stamped a figure on the token. */
+function rsiStat(tok: MarketToken): CompactStat[] {
+  const rsi = tok.rsi1h;
+  if (typeof rsi !== 'number' || !Number.isFinite(rsi)) return [];
+  const zone = rsiZone(rsi);
+  return [{
+    label: t('market.rsi'),
+    value: rsi.toFixed(0),
+    extreme: zone !== null,
+    hint: zone === 'overbought' ? t('market.rsiOverbought') : zone === 'oversold' ? t('market.rsiOversold') : t('market.rsiTooltip'),
+  }];
+}
+
+const compactStats = computed<CompactStat[]>(() => {
   const tok = props.token;
   const sym = currencySymbol.value;
   return [
@@ -642,6 +669,7 @@ const compactStats = computed(() => {
       value: tok.verified ? '✓' : t('market.no'),
     },
     ...(tok.unit === 'lovelace' ? [] : [{ label: t('tokenInsights.organicVolume'), value: organicVolumeShare(tok) }]),
+    ...rsiStat(tok),
   ];
 });
 
@@ -692,7 +720,7 @@ function formatPnlSigned(adaValue: number): string {
 
 import { formatPriceRaw, formatPrice, formatCompact, formatSignedChange } from '@/modules/market/utils/formatters';
 import { formatPercentOfFraction } from '@/shared/utils/format';
-import { organicShareOf } from '@/modules/market/composables/useTokenInsightFormat';
+import { organicShareOf, rsiZone } from '@/modules/market/utils/marketTableMetrics';
 
 // Market tokens are Cardano-native. ADA itself has no fingerprint, so it gets
 // no link.
@@ -978,6 +1006,11 @@ watch(selectedCurrency, () => {
   font-weight: 600;
   color: var(--g-text-1);
   font-variant-numeric: tabular-nums;
+}
+
+/* RSI at or below 30 / at or above 70: the market table's emphasis. */
+.info-value--extreme {
+  color: var(--g-warning);
 }
 
 /* ═══ Policy row ═══ */

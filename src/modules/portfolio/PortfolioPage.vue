@@ -246,9 +246,7 @@
               <!-- Visible search bar (primary) — sits left, right after the chips -->
               <v-text-field
                 v-model="searchQuery"
-                :placeholder="activeView === 'collectibles'
-                  ? $t('assets.searchCollections')
-                  : $t('market.searchPlaceholder')"
+                :placeholder="searchPlaceholder"
                 prepend-inner-icon="mdi-magnify"
                 density="compact"  variant="solo" rounded hide-details clearable
                 bg-color="var(--g-hairline-1)"
@@ -267,8 +265,8 @@
                 </v-btn>
               </div>
 
-              <!-- Live indicator -->
-              <v-tooltip location="bottom" v-if="isMainnetCardano"  content-class="custom-tooltip">
+              <!-- Live indicator (the price feed of the token tables; the card views poll on their own) -->
+              <v-tooltip location="bottom" v-if="isMainnetCardano && !isMarketCardView(activeView)"  content-class="custom-tooltip">
                 <template v-slot:activator="{ props: activatorProps }">
                   <div class="live-indicator flex-shrink-0 d-flex align-center" v-bind="activatorProps" >
                     <span class="live-dot" :class="{ 'live-dot--active': marketWsConnected }"></span>
@@ -278,8 +276,9 @@
                 <span>{{ marketWsConnected ? $t('market.liveUpdates') : $t('market.connecting') }}</span>
               </v-tooltip>
 
-              <!-- Unified filter menu (filters + columns) -->
-              <v-menu location="start"
+              <!-- Unified filter menu (filters + columns). The Orders, Pools and Large trades
+                   views are not token tables: none of its entries applies to them. -->
+              <v-menu v-if="!isMarketCardView(activeView)" location="start"
                 v-model="filterMenuOpen"
 
 
@@ -373,9 +372,9 @@
               @token-click="openTokenByUnit"
             />
 
-            <!-- Token table (all views except collectibles) -->
+            <!-- Token table (holdings, market, watchlist) -->
             <MarketTokenTable
-              v-if="activeView !== 'collectibles'"
+              v-if="activeView !== 'collectibles' && !isMarketCardView(activeView)"
               :tokens="displayedTokens"
               :show-holdings-columns="activeView === 'holdings'"
               :show-owned-badge="activeView !== 'holdings'"
@@ -384,6 +383,27 @@
               @token-click="openToken"
               @dust-setup="cnightDialogOpen = true"
             />
+
+            <!-- Market card views (Cardano mainnet, each only once its route answered). Until the
+                 availability probe answers, a thin bar; an unavailable view falls back (script). -->
+            <template v-else-if="isMarketCardView(activeView)">
+              <MarketOrdersView
+                v-if="activeView === 'orders' && marketCardViewOffered('orders')"
+                :search-term="debouncedSearchQuery"
+                @token-click="openTokenByUnit"
+              />
+              <MarketPoolsView
+                v-else-if="activeView === 'pools' && marketCardViewOffered('pools')"
+                :search-term="debouncedSearchQuery"
+                @token-click="openTokenByUnit"
+              />
+              <MarketLargeTradesView
+                v-else-if="activeView === 'largeTrades' && marketCardViewOffered('largeTrades')"
+                :search-term="debouncedSearchQuery"
+                @token-click="openTokenByUnit"
+              />
+              <v-progress-linear v-else indeterminate color="primary" height="2" />
+            </template>
 
             <!-- Collectibles: Table view (default) -->
             <NftCollectionTable
@@ -413,6 +433,10 @@
                 {{ $t('common.showAll') }}
               </v-btn>
             </div>
+
+            <!-- The wallet's DEX liquidity positions, under the holdings (only when it has some
+                 and the route answered; never added to the portfolio total). -->
+            <LiquidityPositionsBlock v-if="activeView === 'holdings' && isMainnetCardano && liquidityAvailable" />
 
             <!-- NFT Dialog (for table view clicks) -->
             <TokensDialog @close="closeNftCollection" :modalData="nftDialogData" />
@@ -499,6 +523,12 @@ import BitcoinEcosystemWidget from '@/modules/dashboard/components/BitcoinEcosys
 import DustRegistrationDialog from '@/modules/dashboard/dialogs/DustRegistrationDialog.vue';
 import MarketTokenTable from '@/modules/market/components/MarketTokenTable.vue';
 import MarketStatBar from '@/modules/market/components/MarketStatBar.vue';
+import MarketOrdersView from '@/modules/market/components/views/MarketOrdersView.vue';
+import MarketPoolsView from '@/modules/market/components/views/MarketPoolsView.vue';
+import MarketLargeTradesView from '@/modules/market/components/views/MarketLargeTradesView.vue';
+import LiquidityPositionsBlock from '@/modules/market/components/views/LiquidityPositionsBlock.vue';
+import { useMarketViewAvailability } from '@/modules/market/composables/useMarketViewAvailability';
+import { isMarketCardView, shouldLeaveMarketCardView, type MarketCardView } from '@/modules/market/utils/marketCardViews';
 import TokenDetailPanel from '@/modules/market/components/TokenDetailPanel.vue';
 import CollectiblesTab from '@/modules/assets/components/CollectiblesTab.vue';
 import NftCollectionTable from '@/modules/market/components/NftCollectionTable.vue';
@@ -600,8 +630,18 @@ const isCardanoNonMainnet = computed(() =>
   loggedWallet.value?.chain === Blockchain.CARDANO && loggedWallet.value?.network !== Network.MAINNET
 );
 
-type ViewMode = 'holdings' | 'collectibles' | 'market' | 'watchlist' | 'snekfun';
+// Orders, Pools and Large trades: the card's market views that are not token tables. Each is
+// offered only on Cardano mainnet and once its route answered (useMarketViewAvailability: the
+// routes may not be deployed, and then the view stays hidden).
+type ViewMode = 'holdings' | 'collectibles' | 'market' | 'watchlist' | 'snekfun' | MarketCardView;
 const activeView = ref<ViewMode>('holdings');
+
+const marketViewAvailability = useMarketViewAvailability();
+const liquidityAvailable = marketViewAvailability.liquidity;
+
+function marketCardViewOffered(view: MarketCardView): boolean {
+  return isMainnetCardano.value && marketViewAvailability[view].value;
+}
 
 // Stuck items at a closed marketplace (NFT rescue): the card on the Collectibles view lists them
 // and hands the picked refs here; the dialog gets them back. The lookup itself is gated on the
@@ -865,8 +905,24 @@ const filterChips = computed(() => {
       { value: 'market' as ViewMode, label: t('navigation.market'), icon: 'mdi-chart-line' },
       { value: 'watchlist' as ViewMode, label: t('portfolio.watchlist'), icon: 'mdi-star' },
     );
+    if (marketCardViewOffered('orders')) {
+      chips.push({ value: 'orders', label: t('tokenInsights.ordersTab'), icon: 'mdi-clipboard-list-outline' });
+    }
+    if (marketCardViewOffered('pools')) {
+      chips.push({ value: 'pools', label: t('marketViews.chip.pools'), icon: 'mdi-waves' });
+    }
+    if (marketCardViewOffered('largeTrades')) {
+      chips.push({ value: 'largeTrades', label: t('marketViews.chip.largeTrades'), icon: 'mdi-swap-horizontal' });
+    }
   }
   return chips;
+});
+
+const searchPlaceholder = computed(() => {
+  if (activeView.value === 'collectibles') return t('assets.searchCollections');
+  // The Pools view also matches the DEX name.
+  if (activeView.value === 'pools') return t('marketViews.pools.search');
+  return t('market.searchPlaceholder');
 });
 
 const watchlistedTokens = computed(() => allTokens.value.filter(tok => isWatched(tok.unit)));
@@ -919,7 +975,11 @@ const displayedTokens = computed(() => {
       tokens = [...allTokens.value.filter(t => t.isSnekFun && !t.isNative), ...snekTokens.value];
       break;
     case 'collectibles':
-      // Collectibles use NftCollectionTable, not MarketTokenTable
+    case 'orders':
+    case 'pools':
+    case 'largeTrades':
+      // Collectibles use NftCollectionTable and the market card views their own tables,
+      // not MarketTokenTable.
       tokens = [];
       break;
     default:
@@ -1207,7 +1267,7 @@ watch(() => transactions.value?.length, (len, oldLen) => {
 });
 
 // Handle /?view= deep-link and nav drawer clicks
-const validViews: ViewMode[] = ['holdings', 'collectibles', 'market', 'watchlist'];
+const validViews: ViewMode[] = ['holdings', 'collectibles', 'market', 'watchlist', 'orders', 'pools', 'largeTrades'];
 watch(
   () => instance?.proxy?.$route?.query?.['view'],
   (view) => {
@@ -1240,6 +1300,31 @@ watch(isEmptyMainnet, (empty) => {
     autoDefaulted = false;
   }
 }, { immediate: true });
+
+// A market card view that is not offered here (a deep link or a kept-alive page after a wallet
+// switch): leave it for the page's default view once that is known. Off Cardano mainnet at once;
+// on mainnet only when its probe answered "unavailable" (while it is still checking, the card
+// shows a thin bar; a probe that failed counts as available, and the view shows its own error).
+watch(
+  () => {
+    const view = activeView.value;
+    return shouldLeaveMarketCardView(view, {
+      walletKnown: !!loggedWallet.value,
+      mainnetCardano: isMainnetCardano.value,
+      state: isMarketCardView(view) ? marketViewAvailability.state(view) : null,
+    });
+  },
+  (leave) => {
+    if (!leave) return;
+    const fallback: ViewMode = isEmptyMainnet.value ? 'market' : 'holdings';
+    activeView.value = fallback;
+    const query = instance?.proxy?.$route?.query;
+    if (query?.['view'] && query['view'] !== fallback) {
+      instance?.proxy?.$router?.replace({ query: { ...query, view: fallback } }).catch(() => {});
+    }
+  },
+  { immediate: true },
+);
 
 // Cardano unit/policyId validation — only hex characters, reasonable length
 const CARDANO_ID_RE = /^[0-9a-f]{1,120}$/i;

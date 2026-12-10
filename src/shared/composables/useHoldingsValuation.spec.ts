@@ -331,3 +331,35 @@ describe('useHoldingsValuation — a token being wound down (issue 1780)', () =>
     expect(useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT)?.sunset).toBeNull();
   });
 });
+
+describe('useHoldingsValuation — market figures the feed may not know', () => {
+  beforeEach(resetStore);
+  const holding = () => useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT);
+
+  it('keeps an unknown 1h/7d/30d change unknown instead of reading it as 0 %', () => {
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', change1h: null, change24h: 1.5, change7d: null, change30d: null }];
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'TOK', quantity: '5' } };
+    expect(holding()).toMatchObject({ change1h: null, change24h: 1.5, change7d: null, change30d: null });
+  });
+
+  it('carries a known change, a real zero included', () => {
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', change1h: 0, change24h: 0, change7d: -3.2, change30d: 12 }];
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'TOK', quantity: '5' } };
+    expect(holding()).toMatchObject({ change1h: 0, change7d: -3.2, change30d: 12 });
+  });
+
+  it('has no change at all for a token the market does not list', () => {
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'Other', quantity: '5' } };
+    expect(holding()).toMatchObject({ change1h: null, change24h: 0, change7d: null, change30d: null });
+  });
+
+  it('reports the policy lock only where the feed knew it', () => {
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'TOK', quantity: '5' } };
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', policyLocked: false, policyLockKnown: true }];
+    expect(holding()).toMatchObject({ policyLocked: false, policyLockKnown: true });
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', policyLocked: false, policyLockKnown: false }];
+    expect(holding()?.policyLockKnown).toBe(false);
+    market.tokens = [];
+    expect(holding()?.policyLockKnown).toBe(false);
+  });
+});

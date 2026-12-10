@@ -20,13 +20,9 @@ export const LARGE_TRADE_ADA = 10_000;
 
 /**
  * Organic (non-arbitrage) share of a token's 24h volume as a fraction 0..1; null without a
- * volume or an organic figure. Both come from the same price feed, in the same unit.
+ * volume or an organic figure. One implementation, shared with the market table.
  */
-export function organicShareOf(organic: number | null | undefined, volume: number | null | undefined): number | null {
-  if (typeof organic !== 'number' || typeof volume !== 'number') return null;
-  if (!Number.isFinite(organic) || !Number.isFinite(volume) || volume <= 0 || organic < 0) return null;
-  return Math.min(organic / volume, 1);
-}
+export { organicShareOf } from '@/modules/market/utils/marketTableMetrics';
 
 export function isLargeTrade(volumeAda: number | null | undefined): boolean {
   return typeof volumeAda === 'number' && Number.isFinite(volumeAda) && volumeAda >= LARGE_TRADE_ADA;

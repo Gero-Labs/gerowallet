@@ -23,10 +23,8 @@ export function isAdaUnit(unit: string | null | undefined): boolean {
   return !unit || unit === ADA_UNIT;
 }
 
-/** policy id + hex asset name, or 'lovelace' for ADA (empty policy id). */
-export function unitOf(policyId: string, assetName: string): string {
-  return policyId ? policyId + (assetName || '') : ADA_UNIT;
-}
+/** policy id + hex asset name, or 'lovelace' for ADA (empty policy id). One rule with the drawer's orders. */
+export { assetUnit as unitOf } from '@/modules/market/utils/dexOrders';
 
 /** The wallet the market views read for: Cardano mainnet only (the market data has no testnet). */
 export function isMarketViewWallet(): boolean {

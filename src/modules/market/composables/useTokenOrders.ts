@@ -1,8 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import terminalApi, { type DexOrder } from '@/api/market-terminal-api';
-import { walletStore } from '@/stores/walletStore';
-import { Blockchain, Network } from '@/models/types';
-import { resolvePaymentKeyHash } from '@/shared/utils/resolver';
+import { ownerPaymentKeyHash } from '@/modules/market/utils/ownerPaymentKeyHash';
+import { assetUnit, orderKey, sortOrders } from '@/modules/market/utils/dexOrders';
 import { isTokenRouteUnavailable, markTokenRouteUnavailable } from '@/modules/market/composables/useTokenRouteAvailability';
 
 /** Orders asked for per read (the route's maximum page size). */
@@ -12,9 +11,7 @@ export const OWNER_ORDERS_PAGE_SIZE = 100;
 export type OrdersState = 'loading' | 'ready' | 'unavailable' | 'failed' | 'noKey';
 
 /** policy id + hex name of an order side; ADA (empty policy and name) is 'lovelace'. */
-export function orderSideUnit(policyId: string, assetName: string): string {
-  return policyId ? policyId + assetName : 'lovelace';
-}
+export const orderSideUnit = assetUnit;
 
 /** The orders that offer or request this token. */
 export function ordersForToken(orders: readonly DexOrder[], unit: string): DexOrder[] {
@@ -24,39 +21,22 @@ export function ordersForToken(orders: readonly DexOrder[], unit: string): DexOr
 }
 
 /** Open orders first, then newest first. Does not mutate. */
-export function sortOrders(orders: readonly DexOrder[]): DexOrder[] {
-  return [...orders].sort((a, b) =>
-    Number(b.status === 'OPEN') - Number(a.status === 'OPEN') || (b.blockTime || 0) - (a.blockTime || 0));
-}
+export { sortOrders };
 
 /** One list from several pages, each order (tx hash + output index) once. */
 export function mergeOrders(...pages: readonly (readonly DexOrder[])[]): DexOrder[] {
   const seen = new Map<string, DexOrder>();
   for (const page of pages) {
     for (const order of page) {
-      const key = `${order.txHash}#${order.outputIndex}`;
+      const key = orderKey(order);
       if (!seen.has(key)) seen.set(key, order);
     }
   }
   return [...seen.values()];
 }
 
-/**
- * The logged wallet's payment key hash, read exactly as the swap widget does for its order
- * history (GeroSwapEmbed resolveOwnerPkh): from the wallet's base address. Only for a Cardano
- * mainnet wallet, the one network the order index covers. Never logged.
- */
-export function ownerPaymentKeyHash(): string | null {
-  const wallet = walletStore.loggedWallet;
-  if (!wallet || wallet.chain !== Blockchain.CARDANO || wallet.network !== Network.MAINNET) return null;
-  const address = wallet.baseAddress;
-  if (!address) return null;
-  try {
-    return resolvePaymentKeyHash(address).toString();
-  } catch {
-    return null;
-  }
-}
+/** The logged wallet's payment key hash (Cardano mainnet only): one helper, shared with the Orders view. */
+export { ownerPaymentKeyHash };
 
 /** The logged wallet's DEX orders for one token, read-only, for the drawer's Orders tab. */
 export function useTokenOrders(unit: Ref<string>) {
