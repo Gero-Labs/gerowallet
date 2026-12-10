@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
-import { reduceDappStaked } from './dappStaked';
+import { dappStakedLockedLovelace, dappStakedPositions, reduceDappStaked } from './dappStaked';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 
 const SCRIPT = 'aa'.repeat(28);
@@ -118,5 +118,55 @@ describe('reduceDappStaked', () => {
     it('needs no receipt for a deployment without a receipt policy', () => {
       expect(reduceDappStaked([position], [DEPLOYMENT], new Set())['fx'].units[FLDT]).toBe('10');
     });
+  });
+
+  describe('with reviewed pools', () => {
+    const POOLS = { configScriptHash: 'ef'.repeat(28), poolNftPolicy: 'fe'.repeat(28), poolNftNames: ['01'] };
+    const WITH_POOLS = { ...DEPLOYMENT, pools: POOLS };
+    const position = utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('aa')]: 1n });
+
+    it('hides a position with no verdict', () => {
+      expect(reduceDappStaked([position], [WITH_POOLS])).toEqual({});
+    });
+
+    it('counts a position only when its pool is verified', () => {
+      const asked: string[] = [];
+      const r = reduceDappStaked([position], [WITH_POOLS], new Set(), (p) => {
+        asked.push(`${p.deployment.id}:${p.proofName}`);
+        return true;
+      });
+      expect(asked).toEqual(['fx:aa']);
+      expect(r['fx'].units[FLDT]).toBe('10');
+      expect(reduceDappStaked([position], [WITH_POOLS], new Set(), () => false)).toEqual({});
+    });
+
+    it('does not ask about a deployment without pools', () => {
+      let asked = 0;
+      const r = reduceDappStaked([position], [DEPLOYMENT], new Set(), () => {
+        asked++;
+        return false;
+      });
+      expect(asked).toBe(0);
+      expect(r['fx'].units[FLDT]).toBe('10');
+    });
+  });
+});
+
+describe('dappStakedPositions', () => {
+  it('lists each UTxO that passes the proof and receipt rules, with its deployment and proof name', () => {
+    const good = utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('0a0b')]: 1n });
+    const stray = utxo(SCRIPT, 1_000_000n, { [FLDT]: 10n });
+    const positions = dappStakedPositions([good, stray], [DEPLOYMENT]);
+    expect(positions).toEqual([{ utxo: good, deployment: DEPLOYMENT, proofName: '0a0b' }]);
+  });
+});
+
+describe('dappStakedLockedLovelace', () => {
+  it('sums the lovelace of every UTxO, counted or not', () => {
+    expect(dappStakedLockedLovelace([
+      utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('01')]: 1n }),
+      utxo(SCRIPT, 1_500_000n, { [FLDT]: 10n }),
+    ])).toBe('3500000');
+    expect(dappStakedLockedLovelace([])).toBe('0');
   });
 });

@@ -1,5 +1,13 @@
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
-import { reduceDappStaked, isStakedUnit, type DappStakedHoldings } from './dappStaked';
+import {
+  dappStakedLockedLovelace,
+  dappStakedPositions,
+  reduceDappStaked,
+  isStakedUnit,
+  type DappStakedHoldings,
+} from './dappStaked';
+import { DappStakedPoolGate, type DappStakedPoolGateDeps, type PoolVerdict } from './dappStakedPoolGate';
+import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 import type Dexie from 'dexie';
 import { type StoredTransaction } from '@/models/transaction.types';
 import { Api } from '@/api/api';
@@ -443,7 +451,8 @@ export class WalletBg {
       if (partitionKnown) {
         this.setProgrammableAssets([]);
         this.setListedUtxos([]);
-        this.setDappStakedHoldings({});
+        this.latestDappStaked = { utxos: [], deployments: [], heldUnits: new Set() };
+        this.setDappStakedHoldings({}, '0');
         if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed', 'dapp-staked']);
       }
       return;
@@ -570,9 +579,15 @@ export class WalletBg {
       // Display and locked-ADA netting; forwarded to the store. The proof-token rule is re-run on
       // every push and on every cache replay (the cache keeps these rows tagged `dapp-staked`).
       // A receipt NFT, where the deployment names one, must sit in the wallet's own spendable UTxOs.
+      // A deployment with reviewed pools shows a position only once the pool gate has verified it
+      // (the remembered verdicts are read first; unknown ones are checked in the background).
       const heldUnits = new Set<string>();
       for (const [, txOut] of utxos) txOut.value.assets?.keys().forEach((key: string) => heldUnits.add(key));
-      this.setDappStakedHoldings(reduceDappStaked(dappStaked, dappStakingDeployments, heldUnits));
+      this.latestDappStaked = { utxos: dappStaked, deployments: dappStakingDeployments, heldUnits };
+      await this.dappStakedPoolGate.ready();
+      this.publishDappStaked();
+      this.dappStakedPoolGate.request(dappStakedPositions(dappStaked, dappStakingDeployments, heldUnits));
+      void this.dappStakedPoolGate.retainOnly(dappStaked);
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
@@ -634,9 +649,56 @@ export class WalletBg {
   get dappStaked(): DappStakedHoldings {
     return this.dappStakedHoldings;
   }
-  private setDappStakedHoldings(holdings: DappStakedHoldings) {
+  private setDappStakedHoldings(holdings: DappStakedHoldings, lockedLovelace: string) {
     this.dappStakedHoldings = holdings;
-    WalletStore.setDappStaked(holdings);
+    WalletStore.setDappStaked(holdings, lockedLovelace);
+  }
+  /** The dApp-staked half of the last full partition: what a landing pool verdict reduces again. */
+  private latestDappStaked: {
+    utxos: Cardano.Utxo[];
+    deployments: readonly DappStakingDeployment[];
+    heldUnits: ReadonlySet<string>;
+  } = { utxos: [], deployments: [], heldUnits: new Set() };
+
+  /**
+   * Reduce the latest dApp-staked set with the pool verdicts known now. Every dApp-staked UTxO's
+   * lovelace is netted from the spendable balance, shown or not.
+   */
+  private publishDappStaked(): void {
+    const { utxos, deployments, heldUnits } = this.latestDappStaked;
+    const gate = this.dappStakedPoolGate;
+    this.setDappStakedHoldings(
+      reduceDappStaked(utxos, deployments, heldUnits, (position) => gate.isVerified(position)),
+      dappStakedLockedLovelace(utxos),
+    );
+  }
+
+  /**
+   * The pool gate for this wallet (dappStakedPoolGate.ts): verdicts in the private store under this
+   * wallet's id, transaction bytes from the wallet's own records, then gero-backend. Specs pass
+   * overrides.
+   */
+  makeDappStakedPoolGate(overrides: Partial<DappStakedPoolGateDeps> = {}): DappStakedPoolGate {
+    return new DappStakedPoolGate({
+      sources: () => [...this.ownRecordSources(), backendSource(this.network)],
+      store: {
+        load: () => getPrivate<Record<string, PoolVerdict>>(this.dappStakedPoolKey()),
+        save: (entries) => setPrivate(this.dappStakedPoolKey(), entries),
+      },
+      // A verdict that lands after a switch, a lock or a logout must not reach the store.
+      active: () => this.servesLoggedWallet(),
+      onVerdict: () => {
+        if (this.servesLoggedWallet()) this.publishDappStaked();
+      },
+      ...overrides,
+    });
+  }
+
+  /** Overridable in tests (makeDappStakedPoolGate). */
+  dappStakedPoolGate: DappStakedPoolGate = this.makeDappStakedPoolGate();
+
+  private dappStakedPoolKey(): string {
+    return `dappStakedPools:${this.id}`;
   }
   private proofAttempt = 0;
   private proofTimer: ReturnType<typeof setTimeout> | null = null;
