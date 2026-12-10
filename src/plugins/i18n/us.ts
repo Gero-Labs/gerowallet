@@ -9674,6 +9674,7 @@ export default {
 
   // dApp-staked holdings: tokens and ADA staked in an allowlisted dApp, the user's but held by its contract.
   'dappStaked.chip': '{amount} staked · {dapp}',
+  'dappStaked.chipShort': '{amount} staked',
   'dappStaked.stakedIn': 'Staked · {dapp}',
   'dappStaked.unstakeHint': 'These tokens are held by {dapp}\'s contract. Unstake them in {dapp} to send them.',
   'dappStaked.adaRow': 'ADA staked in {dapp}',

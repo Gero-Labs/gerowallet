@@ -298,7 +298,7 @@
             :dapp-name="part.dappName"
             :balance="part.balance"
             :ticker="item.ticker"
-            wrap
+            compact
           />
         </template>
       </div>
@@ -792,10 +792,9 @@ function customSort(items: MarketToken[], sortByArr: string[], sortDescArr: bool
 </script>
 
 <style scoped>
-/* A balance cell: the quantity, then any dApp-staked chips under it. Capped so a chip's text
-   ("2,083.79 staked · FluidTokens") wraps inside the column instead of widening it, which pushed
-   the table past its card at 1440px and hid the columns on the right. `max-content` keeps the
-   table from squeezing the cell below that cap (a chip a word wide). */
+/* A balance cell: the quantity, then any dApp-staked chips under it (compact: "2,083.79 staked",
+   the dApp in its title). Capped so a long amount truncates instead of widening the column, which
+   pushed the table past its card at 1440px and hid the columns on the right. */
 .holdings-balance {
   display: flex;
   flex-direction: column;

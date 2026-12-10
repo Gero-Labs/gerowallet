@@ -1,18 +1,19 @@
 <template>
   <!-- Under a holdings row's quantity: how much of it is staked in an allowlisted dApp, and where.
        The quantity above is available + staked; only the available part can be sent.
-       By default the text truncates (the full text is in the title and label); with `wrap` it
-       breaks onto more lines instead, for a column sized to its number. -->
+       By default it names the amount and the dApp, truncating if it must. `compact` (a table
+       column) shows only the lock and the amount, without the chip's box; the dApp is in the
+       title and label, and in the token's detail. -->
   <span
-    class="dapp-staked-chip glass-tier t-caption g-num"
-    :class="{ 'dapp-staked-chip--wrap': wrap }"
+    class="dapp-staked-chip t-caption g-num"
+    :class="compact ? 'dapp-staked-chip--compact' : 'glass-tier'"
     role="note"
     :aria-label="label"
     :title="label"
     data-test="dapp-staked-chip"
   >
     <v-icon size="x-small" class="dapp-staked-chip__icon" aria-hidden="true">mdi-lock-outline</v-icon>
-    <span :class="wrap ? 'dapp-staked-chip__text' : 'text-truncate'">{{ text }}</span>
+    <span class="text-truncate">{{ text }}</span>
   </span>
 </template>
 
@@ -25,14 +26,16 @@ const props = defineProps<{
   dappName: string;
   balance: number;
   ticker: string;
-  /** Break onto more lines instead of truncating (a narrow table column). */
-  wrap?: boolean;
+  /** Only the lock and the amount, no box (a table column); the dApp stays in the title. */
+  compact?: boolean;
 }>();
 const { t } = useTranslation();
 
 // Balances show two decimals (house rule).
 const amount = computed(() => formatAmount2(props.balance));
-const text = computed(() => t('dappStaked.chip', { amount: amount.value, dapp: props.dappName }));
+const text = computed(() => (props.compact
+  ? t('dappStaked.chipShort', { amount: amount.value })
+  : t('dappStaked.chip', { amount: amount.value, dapp: props.dappName })));
 const label = computed(() => t('dappStaked.chip', { amount: `${amount.value} ${props.ticker}`.trim(), dapp: props.dappName }));
 </script>
 
@@ -50,18 +53,9 @@ const label = computed(() => t('dappStaked.chip', { amount: `${amount.value} ${p
   white-space: nowrap;
 }
 
-// Wrapped: the lock stays on the first line, beside the start of the text.
-.dapp-staked-chip--wrap {
-  align-items: flex-start;
-  white-space: normal;
-}
-
-.dapp-staked-chip--wrap .dapp-staked-chip__icon {
-  height: 18px;
-}
-
-.dapp-staked-chip__text {
-  min-width: 0;
+// Compact: a caption line under the quantity, no box.
+.dapp-staked-chip--compact {
+  padding: 0;
 }
 
 .dapp-staked-chip__icon {
