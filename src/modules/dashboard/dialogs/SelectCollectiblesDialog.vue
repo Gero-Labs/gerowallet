@@ -51,7 +51,7 @@
                     color="error"
                     class="scam-badge"
                   >
-                    <v-icon color="white" size="x-small" class="mr-1">mdi-alert-decagram</v-icon> <!-- theme-invariant: scam chip drawn over NFT artwork -->
+                    <v-icon color="var(--g-on-error-chip)" size="x-small" class="mr-1">mdi-alert-decagram</v-icon>
                     {{ $t('assets.scamToken') }}
                   </v-chip>
 
@@ -63,7 +63,7 @@
                       size="18"
                       class="check-badge"
                     >
-                      <v-icon color="black" size="x-small">mdi-check-bold</v-icon> <!-- theme-invariant: black check on the chain-accent badge -->
+                      <v-icon color="var(--g-on-accent)" size="x-small">mdi-check-bold</v-icon>
                     </v-avatar>
                   </v-scroll-y-transition>
 

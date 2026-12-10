@@ -231,6 +231,22 @@
   --g-sticky-head: rgba(6, 8, 10, 0.72);
   --g-card-solid: rgba(18, 20, 26, 0.92);
   --g-card-solid-hi: rgba(18, 20, 26, 0.96);
+  /* Glyph on a flat chain-accent fill (selection check badges): black on the
+     bright dark-theme accents, white on the darker light-theme accents. */
+  --g-on-accent: #000000;
+  /* Transaction risk badge text and border (Send summary) */
+  --g-risk-high: #FDA29B;
+  --g-risk-medium: #FFD54F;
+  --g-risk-low: #94CFA8;
+  /* Icon in a tonal error chip (scam badge): white in dark, the chip's label
+     colour in light. */
+  --g-on-error-chip: #FFFFFF;
+  /* Perps terminal greys */
+  --g-perps-muted: #848E9C;
+  --g-perps-line: #2B2F36;
+  /* 2FA backup-code grid: a light-grey wash and a light-grey cell border */
+  --g-tint-f5-08: rgba(245, 245, 245, 0.08);
+  --g-line-e0-42: rgba(224, 224, 224, 0.42);
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -398,6 +414,15 @@
   --g-sticky-head: rgba(255, 255, 255, 0.85);
   --g-card-solid: rgba(255, 255, 255, 0.92);
   --g-card-solid-hi: rgba(255, 255, 255, 0.96);
+  --g-on-accent: #FFFFFF;
+  --g-risk-high: #C4281C;
+  --g-risk-medium: #835600;
+  --g-risk-low: #12703F;
+  --g-on-error-chip: #C4281C;
+  --g-perps-muted: #53606C;
+  --g-perps-line: rgba(15, 26, 36, 0.12);
+  --g-tint-f5-08: rgba(15, 26, 36, 0.06);
+  --g-line-e0-42: rgba(15, 26, 36, 0.24);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

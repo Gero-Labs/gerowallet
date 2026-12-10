@@ -105,6 +105,8 @@ for (const [name, min] of [
   ['g-text-soft', 4.5], ['g-text-cool', 4.5], ['g-text-muted', 4.5], ['g-text-dim', 4.5],
   ['g-text-a80', 4.5], ['g-text-a55', 4.5], ['g-text-a45', 4.5], ['g-text-a35', 4.5],
   ['g-icon-muted', 3.0],
+  ['g-risk-high', 4.5], ['g-risk-medium', 4.5], ['g-risk-low', 4.5], ['g-perps-muted', 4.5],
+  ['g-on-error-chip', 3.0],
 ]) {
   const hex = tok(name, 'light');
   for (const s of ['canvas', 'surface', 'raised', 'overlay']) checks.push([`[light] ${name} on ${s}`, hex, L[s], min]);
@@ -138,6 +140,9 @@ for (const [ck, c] of Object.entries(CHAINS)) {
     checks.push([`[light] ${ck}GradUi1 on ${s}`, c.light.uiGradient1, L[s], 3.0]);
     checks.push([`[light] ${ck}GradUi2 on ${s}`, c.light.uiGradient2, L[s], 3.0]);
   }
+  // A check glyph on the flat accent fill (selection badges) is a UI part: 3:1.
+  checks.push([`[dark] on-accent on ${ck}Accent`, tok('g-on-accent'), c.accent, 3.0]);
+  checks.push([`[light] on-accent on ${ck}Accent`, tok('g-on-accent', 'light'), c.light.accent, 3.0]);
   for (const theme of ['dark', 'light']) {
     const on = theme === 'light' ? c.light.onGrad : c.onGrad;
     checks.push([`[${theme}] onGrad on ${ck}Grad1`, on, c.gradient1, 4.5]);

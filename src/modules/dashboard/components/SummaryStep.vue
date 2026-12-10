@@ -190,9 +190,9 @@ const txRiskBadge = computed<TxDetailsRiskBadge | null>(() => {
   const isHigh = score === DappScore.high || scoreStr === 'high' || score === 2;
   const isMedium = score === DappScore.medium || scoreStr === 'medium' || score === 1;
   const isLow = score === DappScore.low || scoreStr === 'low' || score === 0;
-  if (isHigh) return { color: '#FDA29B', icon: 'mdi-shield-alert', label: 'high' };
-  if (isMedium) return { color: '#FFD54F', icon: 'mdi-shield-half-full', label: 'medium' };
-  if (isLow) return { color: '#94CFA8', icon: 'mdi-shield-check', label: 'low' };
+  if (isHigh) return { color: 'var(--g-risk-high)', icon: 'mdi-shield-alert', label: 'high' };
+  if (isMedium) return { color: 'var(--g-risk-medium)', icon: 'mdi-shield-half-full', label: 'medium' };
+  if (isLow) return { color: 'var(--g-risk-low)', icon: 'mdi-shield-check', label: 'low' };
   return { color: 'var(--g-text-muted)', icon: 'mdi-shield-outline', label: 'unverified' };
 });
 

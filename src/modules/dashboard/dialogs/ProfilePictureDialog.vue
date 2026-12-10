@@ -192,7 +192,7 @@
                   size="18"
                   class="nft-check"
                 >
-                  <v-icon color="black" style="font-size: 11px;">mdi-check-bold</v-icon> <!-- theme-invariant: black check on the chain-accent badge -->
+                  <v-icon color="var(--g-on-accent)" style="font-size: 11px;">mdi-check-bold</v-icon>
                 </v-avatar>
               </transition>
             </div>

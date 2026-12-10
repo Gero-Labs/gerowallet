@@ -584,7 +584,7 @@ function resetForm() {
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   padding: 12px;
-  background: rgba(245, 245, 245, 0.08);
+  background: var(--g-tint-f5-08);
   border-radius: 8px;
   max-width: 350px;
   margin: 0 auto;
@@ -598,7 +598,7 @@ function resetForm() {
   text-align: center;
   font-family: monospace;
   font-size: 12px;
-  border: 1px solid rgba(224, 224, 224, 0.42);
+  border: 1px solid var(--g-line-e0-42);
 }
 
 .password-step {
