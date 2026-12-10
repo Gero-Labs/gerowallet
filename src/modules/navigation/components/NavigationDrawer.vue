@@ -231,7 +231,7 @@
             <v-tooltip location="top"  content-class="custom-tooltip">
               <template v-slot:activator="{ props: activatorProps }">
                 <v-btn icon variant="text" :aria-label="t('wallet.logout')" @click="submitLogout" v-bind="activatorProps" >
-                  <v-avatar rounded="0" size="18">
+                  <v-avatar rounded="0" size="18" class="g-ink-in-light">
                     <v-img :src="assts.logout" alt="logout"></v-img>
                   </v-avatar>
                 </v-btn>

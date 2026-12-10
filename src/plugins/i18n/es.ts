@@ -5502,6 +5502,8 @@ export default {
   'settings.appearanceLight': 'Claro',
   'settings.appearanceSystem': 'Como el sistema',
   'settings.appearanceSaveFailed': 'No se pudo guardar tu elección de apariencia. Inténtalo de nuevo.',
+  'settings.appearanceSwitchToLight': 'Cambiar al tema claro',
+  'settings.appearanceSwitchToDark': 'Cambiar al tema oscuro',
   'settings.removeCollateral': 'Quitar colateral',
   'settings.removeDappAccess': 'Quitar acceso de la dApp',
   'settings.removeDappConfirm': '¿Seguro que quieres quitar el acceso de {domain} a esta billetera? Esta acción no se puede deshacer.',

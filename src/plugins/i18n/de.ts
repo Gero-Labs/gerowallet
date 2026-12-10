@@ -6126,6 +6126,8 @@ export default {
   'settings.appearanceLight': 'Hell',
   'settings.appearanceSystem': 'Systemstandard',
   'settings.appearanceSaveFailed': 'Die Darstellung konnte nicht gespeichert werden. Versuchen Sie es erneut.',
+  'settings.appearanceSwitchToLight': 'Zum hellen Design wechseln',
+  'settings.appearanceSwitchToDark': 'Zum dunklen Design wechseln',
   'settings.removeCollateral': 'Sicherheitsleistung entfernen',
   'settings.removeDappAccess': 'Dapp-Zugriff entfernen',
   'settings.removeDappConfirm': 'Möchten Sie wirklich den Dapp-Zugriff für {domain} entfernen? Diese Aktion kann nicht rückgängig gemacht werden.',

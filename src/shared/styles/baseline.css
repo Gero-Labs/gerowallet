@@ -407,9 +407,11 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
   filter: brightness(0);
 }
 
-/* Light: the header's image icons (Mini mode, Settings) are pale SVGs drawn as <img>,
-   so they cannot take a text colour; draw them as ink. Dark keeps the files as they are. */
-:root[data-theme='light'] .toolbar-icon-btn img {
+/* Light: pale SVG icons drawn as <img> (the header's Mini mode and Settings, and any
+   icon marked .g-ink-in-light, such as the drawer's Log out) cannot take a text
+   colour; draw them as ink. Dark keeps the files as they are. */
+:root[data-theme='light'] .toolbar-icon-btn img,
+:root[data-theme='light'] .g-ink-in-light img {
   filter: brightness(0);
   opacity: 0.8;
 }

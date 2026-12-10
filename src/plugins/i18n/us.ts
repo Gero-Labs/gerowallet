@@ -5568,6 +5568,8 @@ export default {
   'settings.appearanceLight': 'Light',
   'settings.appearanceSystem': 'Match system',
   'settings.appearanceSaveFailed': "Couldn't save your appearance choice. Try again.",
+  'settings.appearanceSwitchToLight': 'Switch to light theme',
+  'settings.appearanceSwitchToDark': 'Switch to dark theme',
   'settings.removeCollateral': 'Remove Collateral',
   'settings.removeDappAccess': 'Remove Dapp Access',
   'settings.removeDappConfirm': 'Are you sure you want to remove Dapp access for {domain}? This action cannot be undone.',

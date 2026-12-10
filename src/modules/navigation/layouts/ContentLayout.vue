@@ -205,6 +205,8 @@
                       <span>{{ t('miniGero.miniMode') }}</span>
                     </v-tooltip>
 
+                    <ThemeToggleButton class="ml-3 toolbar-icon-btn" />
+
                     <v-btn @click="currentDialog = dialogs.SETTINGS" class="ml-3 toolbar-icon-btn" icon variant="text">
                       <v-badge bordered color="error" dot floating v-if="shouldBackup || hasNewSettingsFeatures">
                         <v-avatar size="20">
@@ -309,6 +311,7 @@ import RouteContent from '../RouteContent.vue';
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue';
 import NavigationDrawer from '../components/NavigationDrawer.vue';
 import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
+import ThemeToggleButton from '@/shared/components/ThemeToggleButton.vue';
 import Player from '@/modules/media-player/Player.vue';
 import QuickActionsBox from '@/modules/navigation/components/QuickActionsBox.vue';
 import WelcomeDialog from '@/shared/dialogs/WelcomeDialog.vue';
