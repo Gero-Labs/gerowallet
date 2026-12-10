@@ -11,6 +11,7 @@
 // the pre-commit hook and CI. 682 files / ~7 MB scans in well under a second.
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix, sep } from 'node:path';
+import { countRawMono } from './rawMono.mjs';
 
 const BASE_EXT = ['.vue', '.scss', '.css'];
 // Excluded by PATH, not by bare directory name: a `node_modules` or `vendor`
@@ -61,6 +62,11 @@ const hexes = matches(HEX);
 
 const formatForkFiles = TS_FILES.filter((f) => rel(f) !== 'src/shared/utils/format.ts');
 
+// Token definition files hold the raw values on purpose; everything else counts.
+const RAW_MONO_SKIP = new Set(['src/shared/styles/tokens.css', 'src/shared/styles/_tokens.scss']);
+const rawMonoColors = BASE_FILES.filter((f) => !RAW_MONO_SKIP.has(rel(f)))
+  .reduce((n, f) => n + countRawMono(read(f)), 0);
+
 const metrics = {
   hexOccurrences: hexes.length,
   hexDistinct: distinct(hexes),
@@ -82,6 +88,9 @@ const metrics = {
   outlineNone: matches(/outline:\s*none/gi).length,
   // trust-surface tripwires
   corruptedMdiNames: matches(/mdi-[a-z-]*[^\x00-\x7F][^"' ]*/gi).length, // e.g. mdi-information-outlƒine
+  // rawMonoColors: white/black/neutral colors that do not follow the theme
+  // (rules and the `theme-invariant` line marker: scripts/design/rawMono.mjs).
+  rawMonoColors,
   formatFnForks: matches(/(function|const)\s+(formatPrice|formatBalance|formatUsd)\b/g, formatForkFiles).length,
 };
 
@@ -135,13 +144,14 @@ if (process.argv.includes('--rebaseline')) {
     console.error('refusing --rebaseline: pass --reason="why this tree legitimately has more debt"');
     process.exit(1);
   }
-  const raises = Object.entries(metrics).filter(([k, v]) => budgets[k] !== undefined && v > budgets[k]);
+  // A metric with no budget yet counts as a raise: adding one is a rebaseline.
+  const raises = Object.entries(metrics).filter(([k, v]) => budgets[k] === undefined || v > budgets[k]);
   if (!raises.length) {
     console.error('refusing --rebaseline: nothing is over budget. Use --write to ratchet down.');
     process.exit(1);
   }
   console.error(`\nREBASELINE (${reason})`);
-  for (const [k, v] of raises) console.error(`  RAISED  ${k}: ${budgets[k]} -> ${v}`);
+  for (const [k, v] of raises) console.error(`  RAISED  ${k}: ${budgets[k] ?? 'unset'} -> ${v}`);
   for (const [k, v] of Object.entries(metrics)) budgets[k] = v;
   writeFileSync('scripts/design/budgets.json', JSON.stringify(budgets, null, 2) + '\n');
   console.error(`\n${raises.length} budget(s) raised, ${Object.keys(metrics).length - raises.length} re-pinned at or below. Justify this in the commit message.`);
