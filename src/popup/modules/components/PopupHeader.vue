@@ -1,14 +1,14 @@
 <template>
   <v-card variant="outlined" class="pa-4 d-flex flex-column justify-space-between fill-height transparent" :disabled="disabled">
-    <v-card-title class="justify-center text-center py-0" style="font-size: 20px; font-weight: bold; color: white; word-break: break-word">{{ title }}</v-card-title>
+    <v-card-title class="justify-center text-center py-0" style="font-size: 20px; font-weight: bold; color: var(--g-text-0); word-break: break-word">{{ title }}</v-card-title>
     <v-card-title class="justify-center py-0" style="font-size: 16px;" v-if="showWebsite">
-      <span style="color: #ccc">{{ $t('navigation.websiteLabel') }}:&nbsp;</span>
+      <span style="color: var(--g-text-label)">{{ $t('navigation.websiteLabel') }}:&nbsp;</span>
       <div v-if="domain" style="display: contents;">
         <v-avatar size="16">
           <img :src="favicon" :alt="t('common.dappWebsiteFavicon')" @error="faviconFailed = true" />
         </v-avatar>&nbsp;
-        <span style="color: white">{{ domain }}</span>
-        <v-progress-circular size="16" class="ml-1" indeterminate v-if="loading" color="white" width="3" />
+        <span style="color: var(--g-text-0)">{{ domain }}</span>
+        <v-progress-circular size="16" class="ml-1" indeterminate v-if="loading" color="var(--g-text-0)" width="3" />
         <v-avatar v-else rounded="0" size="16" class="ml-1 text-center">
           <v-img  :src="websiteRiskIcon" :alt="$t('common.websiteRiskIcon')" />
         </v-avatar>

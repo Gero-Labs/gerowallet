@@ -171,6 +171,12 @@ export const sharedConfig: UserConfig = {
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const url = (req.url ?? '').split('?')[0];
+          // The blocking head theme script (src/boot/theme-boot.js), at its built path.
+          if (url === '/boot/theme-boot.js') {
+            res.setHeader('Content-Type', 'application/javascript');
+            createReadStream(r('src/boot/theme-boot.js')).pipe(res);
+            return;
+          }
           if (!url.startsWith('/vendor/gero-swap/')) return next();
           const rel = url.slice('/vendor/gero-swap/'.length);
           if (!rel || rel.includes('..')) return next();
@@ -481,6 +487,10 @@ export default defineConfig(({ command }) => {
                 dest: 'extension/vendor/gero-swap',
                 flatten: true,
               },
+              // The blocking head script that sets <html data-theme> before the first
+              // frame (/boot/theme-boot.js in options and side panel index.html). A plain
+              // classic script, so it is copied, not bundled.
+              { src: 'src/boot/theme-boot.js', dest: 'extension/boot', flatten: true },
             ],
             hook: 'writeBundle',
             copySync: false, // Async copying

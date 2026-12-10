@@ -228,7 +228,7 @@ const props = defineProps({
   },
   titleColor: {
     type: String,
-    default: 'white',
+    default: 'var(--g-text-0)',
   },
   modelValue: {
     type: Object,
@@ -246,7 +246,7 @@ const props = defineProps({
   },
   backgroundColor: {
     type: String,
-    default: '#292929',
+    default: 'var(--g-control)',
   },
   maxButtonEnabled: {
     type: Boolean,

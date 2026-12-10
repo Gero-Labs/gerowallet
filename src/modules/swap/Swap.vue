@@ -56,18 +56,6 @@ import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
   background: transparent;
 }
 
-.text-white input {
-  color: white !important;
-}
-
-.text-black input {
-  color: black !important;
-}
-
-.text-white.opacity {
-  opacity: 0.3;
-}
-
 @keyframes metronome-example {
   from {
     transform: scale(.5);

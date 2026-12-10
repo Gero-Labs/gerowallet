@@ -1,4 +1,13 @@
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
+import {
+  dappStakedLockedLovelace,
+  dappStakedPositions,
+  reduceDappStaked,
+  isStakedUnit,
+  type DappStakedHoldings,
+} from './dappStaked';
+import { DappStakedPoolGate, type DappStakedPoolGateDeps, type PoolGateRecord } from './dappStakedPoolGate';
+import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 import type Dexie from 'dexie';
 import { type StoredTransaction } from '@/models/transaction.types';
 import { Api } from '@/api/api';
@@ -427,9 +436,9 @@ export class WalletBg {
    * Called on login (from DB) and when server UTxOs arrive.
    *
    * @param partitionKnown whether this set accounts for ALL halves of the partition
-   *   (spendable, CIP-113, the wallet's own Gero listings). False only for a cache written
-   *   before the programmable half was persisted: aggregating from it would report zero
-   *   locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
+   *   (spendable, CIP-113, the wallet's own Gero listings, dApp-staked holdings). False only
+   *   for a cache written before the programmable half was persisted: aggregating from it would
+   *   report zero locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
    */
   async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true) {
     if (!utxos || utxos.length === 0) {
@@ -442,7 +451,9 @@ export class WalletBg {
       if (partitionKnown) {
         this.setProgrammableAssets([]);
         this.setListedUtxos([]);
-        if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed']);
+        this.latestDappStaked = { utxos: [], deployments: [], heldUnits: new Set() };
+        this.setDappStakedHoldings({}, '0');
+        if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed', 'dapp-staked']);
       }
       return;
     }
@@ -465,6 +476,14 @@ export class WalletBg {
     // returns it for this wallet), so it is not listed and not subtracted. No stake key to derive
     // means no listing is recognised as own.
     const listedOwners = listedBases.size > 0 ? this.listedOwnerCredentials() : new Set<string>();
+    // An allowlisted dApp staking contract's UTxOs: the same shape under the wallet's own stake key,
+    // display only. The proof token decides what counts (reduceDappStaked), not the partition.
+    const dappStakingDeployments = networks.resolveDappStakingDeployments(this.chain, this.network);
+    const dappStakingBases = new Set(dappStakingDeployments.map((d) => d.scriptHash));
+    // Same owner rule as listings: the wallet's stake key hash only, never a payment key.
+    const dappStakingOwners = dappStakingBases.size > 0 ? this.listedOwnerCredentials() : new Set<string>();
+    const dappStaked: Cardano.Utxo[] = [];
+    let dappStakedOther = 0;
     const programmable: Cardano.Utxo[] = [];
     const listedCandidates: Cardano.Utxo[] = [];
     // Tripwire: gero-sync scopes results to the subscribed stake address, so a
@@ -479,8 +498,14 @@ export class WalletBg {
         programmableOwners,
         listedBases,
         listedOwners,
+        dappStakingBases,
+        dappStakingOwners,
       );
-      if (partition === 'programmable') {
+      if (partition === 'dapp-staked') {
+        dappStaked.push(utxo);
+      } else if (partition === 'dapp-staked-other') {
+        dappStakedOther++;
+      } else if (partition === 'programmable') {
         programmable.push(utxo);
       } else if (partition === 'programmable-other') {
         programmableOther++;
@@ -505,6 +530,12 @@ export class WalletBg {
         `gero-sync is returning listings that are not ours`
       );
     }
+    if (dappStakedOther > 0) {
+      console.warn(
+        `dApp staking: dropped ${dappStakedOther} staking UTxO(s) under other stake keys — ` +
+        `gero-sync is returning holdings that are not ours`
+      );
+    }
     if (filtered.length !== utxos.length) {
       debugLog(`🔒 Credential filter: ${utxos.length} → ${filtered.length} UTxOs (${utxos.length - filtered.length} Franken removed, ${programmable.length} CIP-113, ${listedCandidates.length} listed candidates)`);
     }
@@ -527,6 +558,13 @@ export class WalletBg {
         txOut.value.assets.keys().forEach((key: string) => uniqueAssets.add(key));
       }
     }
+    // dApp-staked UTxOs: the staked units only (the proof token needs no metadata).
+    const stakedUnits = dappStakingDeployments.flatMap((d) => d.stakedUnits);
+    for (const [, txOut] of dappStaked) {
+      txOut.value.assets?.keys().forEach((key: string) => {
+        if (isStakedUnit(key, stakedUnits)) uniqueAssets.add(key);
+      });
+    }
 
     debugLog(
       `📦 applyUtxos: ${utxos.length} UTxOs, ${uniqueAssets.size} assets, persist=${persist}` +
@@ -538,6 +576,18 @@ export class WalletBg {
     // findProgrammableInputs() reports clean, which is a window for an external transfer.
     if (partitionKnown) {
       this.setProgrammableAssets(programmable);
+      // Display and locked-ADA netting; forwarded to the store. The proof-token rule is re-run on
+      // every push and on every cache replay (the cache keeps these rows tagged `dapp-staked`).
+      // A receipt NFT, where the deployment names one, must sit in the wallet's own spendable UTxOs.
+      // A deployment with reviewed pools shows a position only once the pool gate has verified it
+      // (the remembered verdicts are read first; unknown ones are checked in the background).
+      const heldUnits = new Set<string>();
+      for (const [, txOut] of utxos) txOut.value.assets?.keys().forEach((key: string) => heldUnits.add(key));
+      this.latestDappStaked = { utxos: dappStaked, deployments: dappStakingDeployments, heldUnits };
+      await this.dappStakedPoolGate.ready();
+      this.publishDappStaked();
+      this.dappStakedPoolGate.request(dappStakedPositions(dappStaked, dappStakingDeployments, heldUnits));
+      void this.dappStakedPoolGate.retainOnly(dappStaked);
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
@@ -578,6 +628,7 @@ export class WalletBg {
           ...serializeUtxoRows(utxos, 'spendable'),
           ...serializeUtxoRows(programmable, 'programmable'),
           ...serializeUtxoRows(listed, 'listed'),
+          ...serializeUtxoRows(dappStaked, 'dapp-staked'),
         ]);
       } catch (e) {
         // Half a partition is worse than none: a cache holding only the spendable rows
@@ -593,6 +644,62 @@ export class WalletBg {
 
   /** The spendable half as last reported (proven or not). The cache keeps this whole set. */
   private reportedSpendable: Cardano.Utxo[] = [];
+  /** The wallet's proven dApp-staked holdings as of the last full partition (display only). */
+  private dappStakedHoldings: DappStakedHoldings = {};
+  get dappStaked(): DappStakedHoldings {
+    return this.dappStakedHoldings;
+  }
+  private setDappStakedHoldings(holdings: DappStakedHoldings, lockedLovelace: string) {
+    this.dappStakedHoldings = holdings;
+    WalletStore.setDappStaked(holdings, lockedLovelace);
+  }
+  /** The dApp-staked half of the last full partition: what a landing pool verdict reduces again. */
+  private latestDappStaked: {
+    utxos: Cardano.Utxo[];
+    deployments: readonly DappStakingDeployment[];
+    heldUnits: ReadonlySet<string>;
+  } = { utxos: [], deployments: [], heldUnits: new Set() };
+
+  /**
+   * Reduce the latest dApp-staked set with the pool verdicts known now. Every dApp-staked UTxO's
+   * lovelace is netted from the spendable balance, shown or not.
+   */
+  private publishDappStaked(): void {
+    const { utxos, deployments, heldUnits } = this.latestDappStaked;
+    const gate = this.dappStakedPoolGate;
+    this.setDappStakedHoldings(
+      reduceDappStaked(utxos, deployments, heldUnits, (position) => gate.isVerified(position)),
+      dappStakedLockedLovelace(utxos),
+    );
+  }
+
+  /**
+   * The pool gate for this wallet (dappStakedPoolGate.ts): verdicts in the private store under this
+   * wallet's id, transaction bytes from the wallet's own records, then gero-backend. Specs pass
+   * overrides.
+   */
+  makeDappStakedPoolGate(overrides: Partial<DappStakedPoolGateDeps> = {}): DappStakedPoolGate {
+    return new DappStakedPoolGate({
+      sources: () => [...this.ownRecordSources(), backendSource(this.network)],
+      store: {
+        load: () => getPrivate<PoolGateRecord>(this.dappStakedPoolKey()),
+        save: (record) => setPrivate(this.dappStakedPoolKey(), record),
+      },
+      // A verdict that lands after a switch, a lock or a logout must not reach the store.
+      active: () => this.servesLoggedWallet(),
+      onVerdict: () => {
+        if (this.servesLoggedWallet()) this.publishDappStaked();
+      },
+      ...overrides,
+    });
+  }
+
+  /** Overridable in tests (makeDappStakedPoolGate). */
+  dappStakedPoolGate: DappStakedPoolGate = this.makeDappStakedPoolGate();
+
+  private dappStakedPoolKey(): string {
+    return `dappStakedPools:${this.id}`;
+  }
   private proofAttempt = 0;
   private proofTimer: ReturnType<typeof setTimeout> | null = null;
   /**
@@ -1054,6 +1161,15 @@ export class WalletBg {
    */
   listedScriptHashes(): Set<string> {
     return new Set(networks.resolveNftMarketDeployments(this.chain, this.network).map((d) => d.scriptHash));
+  }
+
+  /**
+   * The script hashes of the allowlisted dApp staking contracts on this network
+   * (dappStakingDeployments.ts, validated in networks.ts). Empty where none is configured,
+   * which leaves the partition and `subscriptionCredentials()` as they were.
+   */
+  dappStakingScriptHashes(): Set<string> {
+    return new Set(networks.resolveDappStakingDeployments(this.chain, this.network).map((d) => d.scriptHash));
   }
 
   /**
@@ -1902,6 +2018,8 @@ export class WalletBg {
     // so a payment-key allowlist can never return the user's own listings. With it configured,
     // the server resolves by stake address and classifyUtxoAddress filters client-side.
     if (this.listedScriptHashes().size > 0) return [];
+    // Same for an allowlisted dApp staking contract: a script hash is never a payment key hash.
+    if (this.dappStakingScriptHashes().size > 0) return [];
     return this.derivePaymentCredentials();
   }
 

@@ -5,9 +5,15 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const appearance = vi.hoisted(() => ({ state: { mode: 'dark', theme: 'dark' } }));
+vi.mock('@/shared/appearance/useAppearance', async () => {
+  const { computed, reactive } = await import('vue');
+  const state = (appearance.state = reactive(appearance.state));
+  return { appearanceMode: computed(() => state.mode), resolvedTheme: computed(() => state.theme) };
+});
 vi.mock('@/stores/geroStore', () => ({
   geroStore: Vue.reactive({ config: { locale: 'us' }, wallets: {} }),
-  default: { setConfig: vi.fn(), setWalletName: vi.fn() },
+  default: { setConfig: vi.fn(), setWalletName: vi.fn(), setAppearance: vi.fn(async () => undefined) },
 }));
 vi.mock('@/stores/walletStore', async () => {
   const { geroStore } = await import('@/stores/geroStore');
@@ -28,6 +34,7 @@ vi.mock('@/modules/dashboard/dialogs/ProfilePictureDialog.vue', () => ({ default
 import ProfileTabSfc from './ProfileTab.vue';
 import { geroStore } from '@/stores/geroStore';
 import WalletStore from '@/stores/walletStore';
+import GeroStore from '@/stores/geroStore';
 
 enableAutoUnmount(afterEach);
 
@@ -104,5 +111,72 @@ describe('wallet settings language selection', () => {
     await nextTick();
     expect(select.props('modelValue')).toBe('us');
     expect(select.text()).toContain('English (US)');
+  });
+});
+
+describe('wallet settings appearance', () => {
+  const option = (wrapper: ReturnType<typeof mount>, mode: 'dark' | 'light' | 'system') => wrapper.find(`[data-test="appearance-${mode}"]`);
+
+  beforeEach(() => {
+    appearance.state.mode = 'dark';
+    appearance.state.theme = 'dark';
+    vi.mocked(GeroStore.setAppearance).mockReset();
+    vi.mocked(GeroStore.setAppearance).mockResolvedValue(undefined);
+  });
+
+  it('offers Dark, Light and Match system as a labelled radio group', () => {
+    const wrapper = mountProfile();
+    const group = wrapper.find('[data-test="appearance-options"]');
+    expect(group.attributes('role')).toBe('radiogroup');
+    expect(group.attributes('aria-label')).toBe('settings.appearance');
+    const radios = group.findAll('[role="radio"]');
+    expect(radios.map(r => r.attributes('aria-label'))).toEqual(['settings.appearanceDark', 'settings.appearanceLight', 'settings.appearanceSystem']);
+    expect(option(wrapper, 'dark').attributes('aria-checked')).toBe('true');
+  });
+
+  it('saves Light when it is clicked', async () => {
+    const wrapper = mountProfile();
+    await option(wrapper, 'light').trigger('click');
+    await flushPromises();
+    expect(GeroStore.setAppearance).toHaveBeenCalledWith('light');
+  });
+
+  it('moves the choice with the arrow keys and wraps around', async () => {
+    const wrapper = mountProfile();
+    await option(wrapper, 'dark').trigger('keydown', { key: 'ArrowRight' });
+    await flushPromises();
+    expect(GeroStore.setAppearance).toHaveBeenLastCalledWith('light');
+    await option(wrapper, 'dark').trigger('keydown', { key: 'ArrowLeft' });
+    await flushPromises();
+    expect(GeroStore.setAppearance).toHaveBeenLastCalledWith('system');
+  });
+
+  it('checks Match system when the mode follows the system', () => {
+    appearance.state.mode = 'system';
+    appearance.state.theme = 'light';
+    const wrapper = mountProfile();
+    expect(option(wrapper, 'system').attributes('aria-checked')).toBe('true');
+    expect(option(wrapper, 'light').attributes('aria-checked')).toBe('false');
+  });
+
+  it('says the choice was not saved and keeps the previous option checked', async () => {
+    vi.mocked(GeroStore.setAppearance).mockRejectedValueOnce(new Error('db'));
+    const wrapper = mountProfile();
+    expect(wrapper.find('[data-test="appearance-error"]').exists()).toBe(false);
+    await option(wrapper, 'light').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-test="appearance-error"]').text()).toBe('settings.appearanceSaveFailed');
+    expect(option(wrapper, 'dark').attributes('aria-checked')).toBe('true');
+    expect(option(wrapper, 'light').attributes('aria-checked')).toBe('false');
+  });
+
+  it('clears the failure once a later choice is saved', async () => {
+    vi.mocked(GeroStore.setAppearance).mockRejectedValueOnce(new Error('db'));
+    const wrapper = mountProfile();
+    await option(wrapper, 'light').trigger('click');
+    await flushPromises();
+    await option(wrapper, 'system').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-test="appearance-error"]').exists()).toBe(false);
   });
 });

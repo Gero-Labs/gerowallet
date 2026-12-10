@@ -8,7 +8,6 @@
         prepend-inner-icon="mdi-magnify"
         variant="outlined"
         density="compact"
-        theme="dark"
         hide-details
         clearable
         class="search-input"
@@ -133,7 +132,7 @@
           </div>
         </div>
 
-        <v-divider theme="dark" class="my-4" />
+        <v-divider class="my-4" />
 
         <!-- Market data rows -->
         <div class="detail-row" v-if="selectedToken.mcap">
@@ -162,7 +161,7 @@
         </div>
 
         <!-- Change timeframes -->
-        <v-divider theme="dark" class="my-3" />
+        <v-divider class="my-3" />
         <div class="change-row">
           <div class="change-item" v-if="selectedToken.change1h">
             <span class="text-caption grey--text">1h</span>
@@ -195,7 +194,7 @@
 
         <!-- Holdings (if user owns this token) -->
         <template v-if="selectedTokenBalance">
-          <v-divider theme="dark" class="my-3" />
+          <v-divider class="my-3" />
           <div class="detail-row">
             <span class="text-caption grey--text">{{ $t('miniGero.yourBalance') }}</span>
             <span class="text-body-2 white--text">{{ selectedTokenBalance }}</span>

@@ -423,7 +423,7 @@ const exportToCSV = async (startDate: Date, endDate: Date) => {
   color: $text-secondary !important;
 
   &:hover {
-    background: lighten($background-card, 2%) !important;
+    background: $background-card-hover !important;
     border-color: $border-primary !important;
   }
 

@@ -33,6 +33,6 @@ const tabs = computed(() => [
 /* The one gradient slot a tab row owns: the current-tab indicator. */
 .help-tab--current::after {
   content: ''; position: absolute; left: var(--g-s-3); right: var(--g-s-3); bottom: 0;
-  height: 2px; border-radius: 2px; background: var(--g-grad);
+  height: 2px; border-radius: 2px; background: var(--g-grad-ui);
 }
 </style>

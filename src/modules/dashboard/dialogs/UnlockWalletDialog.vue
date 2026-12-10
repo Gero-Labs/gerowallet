@@ -10,7 +10,7 @@
   >
     <v-card-text class="pt-6 unlock-dialog">
       <div class="text-center mb-8">
-        <v-avatar size="64" color="black">
+        <v-avatar size="64" color="var(--g-canvas)">
           <v-img :src="resolveIcon(walletIcon)" />
         </v-avatar>
         <div class="mt-2 title white--text font-weight-bold">{{ walletName }}</div>
@@ -1013,7 +1013,7 @@ watch(() => props.modelValue, async (newVal) => {
 
 .mpc-google-btn {
   text-transform: none;
-  border-color: rgba(255, 255, 255, 0.2) !important;
+  border-color: var(--g-tint-20) !important;
 }
 
 /* Loading overlay during unlock */

@@ -89,8 +89,8 @@ export const buildBasicStatus = (item: StoredTransaction, t: Translator): string
 };
 
 export const getTransactionColor = (item: StoredTransaction): string => {
-  if (item.pending) return '#FEC84B';
-  if (item.ada > 0) return '#47cd89';
-  if (item.ada < 0) return '#F97066';
+  if (item.pending) return 'var(--g-pending)';
+  if (item.ada > 0) return 'var(--g-success)';
+  if (item.ada < 0) return 'var(--g-error)';
   return '';
 };

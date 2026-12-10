@@ -39,6 +39,12 @@ import CashbackPortal from './CashbackPortal.vue';
 import { walletStore } from '@/stores/walletStore';
 import snackbar from '@/plugins/snackbar';
 import cashbackApi from '@/api/cashback-api';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
+
+vi.mock('@/shared/appearance/useAppearance', async () => {
+  const { ref } = await import('vue');
+  return { resolvedTheme: ref<'dark' | 'light'>('dark') };
+});
 
 const ORIGIN = 'https://portal.bringweb3.io';
 const ADDRESS = 'addr1qy44ytv354nqrs0f3hfsecj45w623wgqskt7nx84qd8v6lgxeg90kc8dfzpcg9xl8nuhvdesgq5cz6ejq83vk60hpns2c2kwh';
@@ -275,6 +281,17 @@ describe('cashback portal across visits (keep-alive)', () => {
   afterEach(() => {
     host?.unmount();
     vi.clearAllMocks();
+  });
+
+  it('asks for the theme shown now, and reloads the portal when it changes', async () => {
+    expect(cashbackApi.portal).toHaveBeenLastCalledWith(expect.anything(), 'dark');
+    (resolvedTheme as unknown as Vue.Ref<'dark' | 'light'>).value = 'light';
+    await settle();
+    expect(cashbackApi.portal).toHaveBeenCalledTimes(2);
+    expect(cashbackApi.portal).toHaveBeenLastCalledWith(expect.anything(), 'light');
+    expect(host.find('iframe').attributes('src')).toBe('https://portal.bringweb3.io/?token=t2');
+    (resolvedTheme as unknown as Vue.Ref<'dark' | 'light'>).value = 'dark';
+    await settle();
   });
 
   it('bootstraps once on the first visit', () => {

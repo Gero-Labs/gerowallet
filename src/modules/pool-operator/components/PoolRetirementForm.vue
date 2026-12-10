@@ -30,7 +30,7 @@
           :label="$t('poolOperator.retirementEpoch')"
           :rules="[requiredRule, minValue(minEpoch), maxValue(maxEpoch)]"
           type="number"
-          variant="outlined" density="compact" theme="dark" hide-details="auto"
+          variant="outlined" density="compact" hide-details="auto"
           class="glass-input mt-3"
         />
       </div>

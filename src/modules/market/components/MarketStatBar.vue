@@ -165,12 +165,12 @@ import { formatCompact, formatSignedChange } from '@/modules/market/utils/format
 
 .stat-ticker--link {
   cursor: pointer;
-  border-bottom: 1px dotted rgba(255, 255, 255, 0.25);
+  border-bottom: 1px dotted var(--g-tint-25);
 }
 
 .stat-ticker--link:hover {
-  color: #90caf9;
-  border-bottom-color: #90caf9;
+  color: var(--g-link-hover);
+  border-bottom-color: var(--g-link-hover);
 }
 
 .stat-value {
@@ -181,7 +181,7 @@ import { formatCompact, formatSignedChange } from '@/modules/market/utils/format
 .stat-divider {
   width: 1px;
   align-self: stretch;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-08);
   margin: 8px 8px;
   flex-shrink: 0;
 }
@@ -196,7 +196,7 @@ import { formatCompact, formatSignedChange } from '@/modules/market/utils/format
 }
 
 .stat-expand-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--g-tint-04);
 }
 
 .stat-expand-row:last-child {

@@ -5,20 +5,20 @@
       'security-method-card',
       { 'security-method-card--selected': selected }
     ]"
-    :style="{ backgroundColor: '#00000080' }"
+    :style="{ backgroundColor: 'var(--g-veil-50)' }"
     @click="$emit('select')"
   >
     <!-- Icon + Title as list-item row -->
     <v-list-item class="px-4 pt-0" :class="benefits && benefits.length ? 'pb-1' : 'pb-3'" style="background: transparent;">
       <v-avatar :color="iconColor" size="24" class="mr-3 my-0 align-self-center">
-        <v-icon theme="dark" size="small">{{ icon }}</v-icon>
+        <v-icon :theme="glyphTheme" size="small">{{ icon }}</v-icon>
       </v-avatar>
       <div class="py-0 g-list-content">
         <v-list-item-title class="text-subtitle-1 white--text font-weight-medium d-flex align-center" style="white-space: normal;">
           {{ title }}
           <v-tooltip location="bottom" v-if="learnMoreContent"  max-width="300" content-class="custom-tooltip">
             <template v-slot:activator="{ props: activatorProps }">
-              <v-icon v-bind="activatorProps" size="x-small" class="ml-1 info-icon" color="grey lighten-1"  @click.stop>mdi-information-outline</v-icon>
+              <v-icon v-bind="activatorProps" size="x-small" class="ml-1 info-icon" color="var(--g-icon-faint)"  @click.stop>mdi-information-outline</v-icon>
             </template>
             <span class="text-body-2">{{ learnMoreContent }}</span>
           </v-tooltip>
@@ -68,6 +68,10 @@ withDefaults(defineProps<Props>(), {
   selected: false,
   recommended: false,
 });
+
+// The glyph sits on the colored avatar, so it keeps the dark theme's
+// foreground in both appearances.
+const glyphTheme = 'dark'; // theme-invariant: glyph on the coloured avatar
 
 defineEmits(['select']);
 </script>

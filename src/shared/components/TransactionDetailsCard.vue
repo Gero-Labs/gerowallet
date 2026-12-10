@@ -24,7 +24,7 @@
           indeterminate
           size="12"
           width="2"
-          color="grey"
+          color="var(--g-icon-faint)"
         />
         <v-divider class="ml-2 mr-1" vertical />
         <v-tooltip location="top" v-if="cborHex"  content-class="custom-tooltip">

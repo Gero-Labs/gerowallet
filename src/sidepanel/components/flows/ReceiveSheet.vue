@@ -144,8 +144,8 @@ async function generateQrCode(address: string) {
       width: 220,
       margin: 2,
       color: {
-        dark: '#ffffff',
-        light: '#141414',
+        dark: '#ffffff', // theme-invariant: QR keeps its fixed colours in both themes
+        light: '#141414', // theme-invariant: QR keeps its fixed colours in both themes
       },
     });
   } catch (e) {

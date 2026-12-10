@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useTheme } from 'vuetify';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 interface Dot {
   x: number;
@@ -48,6 +49,13 @@ const emit = defineEmits<{
 const theme = useTheme();
 const primaryColor = computed(() => String(theme.current.value.colors['primary']));
 watch(primaryColor, () => draw());
+
+// Dots are painted with the --g-text-0 token (ink in light), read from the
+// page because a canvas cannot take a CSS variable. Redrawn when the theme flips.
+function dotFill(el: HTMLCanvasElement): string {
+  return getComputedStyle(el).getPropertyValue('--g-text-0').trim();
+}
+watch(resolvedTheme, () => draw(), { flush: 'post' });
 
 // Template refs
 const canvas = ref<HTMLCanvasElement | null>(null);
@@ -114,13 +122,13 @@ function draw() {
   ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
 
   // Draw dots
+  const fill = dotFill(canvasEl);
   dots.value.forEach(dot => {
     if (dot.active) {
-      // Active/linked dots: white filled dot with teal outer perimeter circle
-      // Draw filled inner dot (white)
+      // Active/linked dots: a filled dot with the primary-colour outer circle
       ctx.beginPath();
       ctx.arc(dot.x, dot.y, props.dotRadius * 0.5, 0, 2 * Math.PI);
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = fill;
       ctx.fill();
 
       // Draw outer perimeter circle (primary color)
@@ -130,10 +138,10 @@ function draw() {
       ctx.lineWidth = 3;
       ctx.stroke();
     } else {
-      // Inactive/unlinked dots: white filled dots
+      // Inactive/unlinked dots: filled dots only
       ctx.beginPath();
       ctx.arc(dot.x, dot.y, props.dotRadius * 0.5, 0, 2 * Math.PI);
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = fill;
       ctx.fill();
     }
   });
@@ -260,7 +268,7 @@ function reset() {
 }
 
 canvas {
-  border: 1px solid #E0E0E0;
+  border: 1px solid var(--g-line-e0);
   border-radius: 8px;
   touch-action: none;
   cursor: pointer;

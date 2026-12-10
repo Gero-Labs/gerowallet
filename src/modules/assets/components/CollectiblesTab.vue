@@ -21,7 +21,7 @@
               :gradient="
                 collection.isScam
                   ? 'to bottom, transparent 60%, var(--g-error) 100%'
-                  : 'to bottom, transparent 60%, rgba(0,0,0,0.8) 100%'
+                  : 'to bottom, transparent 60%, var(--nft-shade) 100%'
               "
             >
               <!-- Overlay badges -->
@@ -295,11 +295,11 @@ onUnmounted(() => {
 
 .liquid-glass-card,
 .v-card.liquid-glass-card {
-  background-color: rgba(255, 255, 255, 0.05) !important;
+  background-color: var(--g-tint-05) !important;
   background-image: none !important;
   backdrop-filter: blur(10px) !important;
   -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border: 1px solid var(--g-tint-10) !important;
   border-radius: 12px !important;
   transition: background-color var(--g-dur-slow) ease, border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease, box-shadow var(--g-dur-slow) ease !important;
   cursor: pointer !important;
@@ -308,15 +308,18 @@ onUnmounted(() => {
 
 .liquid-glass-card:hover,
 .v-card.liquid-glass-card:hover {
-  background-color: rgba(255, 255, 255, 0.08) !important;
+  background-color: var(--g-tint-08) !important;
   backdrop-filter: blur(15px) !important;
   -webkit-backdrop-filter: blur(15px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border: 1px solid var(--g-tint-20) !important;
   transform: translateY(-2px) !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3) !important;
+  box-shadow: var(--g-shadow-lift) !important;
 }
 
 .nft-collection-card {
+  /* Shade over the collection artwork, under the name and badges, dark in
+     both themes, so that text stays --g-on-media. */
+  --nft-shade: rgba(0, 0, 0, 0.8); /* theme-invariant: shade over artwork */
   position: relative;
   height: 100%;
   border-radius: var(--g-r-card);
@@ -355,9 +358,9 @@ onUnmounted(() => {
 }
 
 .quantity-chip {
-  background: rgba(0, 0, 0, 0.7) !important;
+  background: rgba(0, 0, 0, 0.7) !important; /* theme-invariant: chip over artwork */
   border: 1px solid var(--g-hairline-3) !important;
-  color: var(--g-text-1) !important;
+  color: var(--g-on-media) !important;
 }
 
 /* A chip is a control: a solid token reads on any collection picture. */
@@ -372,7 +375,7 @@ onUnmounted(() => {
   bottom: 0;
   left: 0;
   right: 0;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.8));
+  background: linear-gradient(transparent, var(--nft-shade));
   padding: 8px;
   border-top: 1px solid var(--g-hairline-2);
   display: flex;
@@ -383,11 +386,11 @@ onUnmounted(() => {
 }
 
 .collection-name-glass {
-  color: var(--g-text-1);
+  color: var(--g-on-media);
   font-size: 12px;
   font-weight: 600;
   margin: 0;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5); /* theme-invariant: text over artwork */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

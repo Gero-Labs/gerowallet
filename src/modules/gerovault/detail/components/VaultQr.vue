@@ -1,5 +1,5 @@
 <template>
-  <!-- A QR code needs contrast: a justified solid (white), not glass. -->
+  <!-- A QR code needs contrast: a justified solid, not glass. -->
   <div class="vault-qr" role="img" :aria-label="label">
     <canvas ref="canvas" :width="size" :height="size" data-test="vault-qr"></canvas>
   </div>
@@ -28,7 +28,7 @@ watch(() => props.value, draw, { flush: 'post' });
   display: inline-flex;
   padding: var(--g-s-3);
   border-radius: var(--g-r-card);
-  background: white;
+  background: white; /* theme-invariant: scanners need the QR on white */
   line-height: 0;
 }
 </style>

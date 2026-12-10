@@ -192,7 +192,7 @@ function copyText(text: string) {
 
 .pp-item {
   padding: 10px;
-  background: rgba(0,0,0,0.12);
+  background: var(--g-veil-12);
   text-align: center;
 }
 

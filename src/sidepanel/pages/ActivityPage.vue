@@ -15,7 +15,7 @@
           class="tx-item"
         >
           <div class="tx-icon-wrapper" :class="tx.type === 'receive' ? 'icon-receive' : tx.type === 'send' ? 'icon-send' : 'icon-neutral'">
-            <v-icon size="18" color="white">
+            <v-icon size="18" color="var(--g-text-0)">
               {{ tx.type === 'receive' ? 'mdi-arrow-bottom-left' : tx.type === 'register_dust' ? 'mdi-shield-star' : tx.type === 'self' ? 'mdi-swap-horizontal' : 'mdi-arrow-top-right' }}
             </v-icon>
           </div>
@@ -55,7 +55,7 @@
           :title="tx.signature"
         >
           <div class="tx-icon-wrapper" :class="tx.success ? 'icon-neutral' : 'icon-send'">
-            <v-icon size="18" color="white">{{ tx.success ? 'mdi-swap-vertical' : 'mdi-alert-circle-outline' }}</v-icon>
+            <v-icon size="18" color="var(--g-text-0)">{{ tx.success ? 'mdi-swap-vertical' : 'mdi-alert-circle-outline' }}</v-icon>
           </div>
           <div class="tx-info">
             <div class="tx-title text-body-2 g-mono">{{ shortSignature(tx.signature) }}</div>
@@ -83,7 +83,7 @@
 
     <!-- Loading skeleton -->
     <div v-else-if="loading" class="pa-4">
-      <v-skeleton-loader v-for="i in 6" :key="i" type="list-item-two-line" theme="dark" class="mb-2" />
+      <v-skeleton-loader v-for="i in 6" :key="i" type="list-item-two-line" class="mb-2" />
     </div>
 
     <!-- Empty state -->
@@ -114,7 +114,7 @@
           @click="openTxDetail(tx)"
         >
           <div class="tx-icon-wrapper" :class="getTxIconClass(tx)">
-            <v-icon size="18" color="white">{{ getTxIcon(tx) }}</v-icon>
+            <v-icon size="18" color="var(--g-text-0)">{{ getTxIcon(tx) }}</v-icon>
           </div>
           <div class="tx-info">
             <div class="tx-title white--text text-body-2">{{ getTxLabel(tx) }}</div>

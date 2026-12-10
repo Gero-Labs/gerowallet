@@ -20,6 +20,7 @@ import {
 } from '@/chains/bitcoin/bitcoinWatchDepth';
 import { convertNexusUtxos } from '@/services/nexusUtxo';
 import WalletStore, {
+  dappStakedLockedLovelace,
   emptySolanaState,
   flushWalletStorePersistence,
   totalListedLockedLovelace,
@@ -820,8 +821,9 @@ export class SyncService {
    *
    * The `account` row holds the stake-level total the provider would report, which the
    * store then reduces by the CIP-113 locked share and by the deposits of the wallet's own
-   * Gero listings, and by outputs still waiting for proof. `utxos` is already the spendable,
-   * proven partition, so all three are added back here to keep the row on that meaning.
+   * Gero listings, by outputs still waiting for proof, and by every dApp-staked UTxO's lovelace.
+   * `utxos` is already the spendable, proven partition, so all four are added back here to keep
+   * the row on that meaning.
    */
   private async reconcileControlledAmountFromUtxos(): Promise<void> {
     try {
@@ -836,6 +838,7 @@ export class SyncService {
         + BigInt(WalletStore.state.programmableLockedLovelace || '0')
         + totalListedLockedLovelace()
         + totalUnconfirmedLovelace()
+        + dappStakedLockedLovelace()
       ).toString();
       const prev = (await this.walletBg.getAccountInfo()) || {};
       if (prev.controlled_amount === controlled) return; // no change — skip a redundant write

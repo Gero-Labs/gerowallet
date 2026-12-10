@@ -70,7 +70,7 @@
           </span>
           <span
             class="trade-type"
-            :style="{ color: trade.type === 'BUY' ? '#47CD89' : '#F97066' }"
+            :style="{ color: trade.type === 'BUY' ? 'var(--g-success)' : 'var(--g-error)' }"
           >{{ trade.type === 'BUY' ? $t('market.buy') : $t('market.sell') }}</span>
           <span class="text-right">{{ formatTradePrice(trade.priceAda) }}</span>
           <span class="text-right">{{ formatCompact(trade.volumeAda) }}</span>
@@ -246,9 +246,9 @@ onBeforeUnmount(() => {
   grid-template-columns: 1fr 0.6fr 1fr 0.8fr 1fr;
   gap: 4px;
   padding: 4px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--g-tint-08);
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--g-text-a40);
 }
 
 .trades-body {
@@ -263,12 +263,12 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 3px 0;
   font-size: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--g-tint-03);
   transition: background 0.2s;
 }
 
 .trade-row:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--g-tint-03);
 }
 
 .trade-row.new-trade {
@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
 }
 
 .trade-time {
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
 }
 
 .trade-type {

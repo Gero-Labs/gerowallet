@@ -5,7 +5,7 @@
         <span>{{ $t('settings.whatIsCollateral') }}</span>
         <v-tooltip location="end"  max-width="320" content-class="custom-tooltip">
           <template v-slot:activator="{ props: activatorProps }">
-            <v-icon size="small" class="ml-2" color="grey lighten-1" v-bind="activatorProps" >
+            <v-icon size="small" class="ml-2" color="var(--g-icon-faint)" v-bind="activatorProps" >
               mdi-information-outline
             </v-icon>
           </template>
@@ -224,7 +224,7 @@ const onCollateralSubmitted = () => {
   font-weight: 400;
   line-height: 20px;
   text-align: left;
-  color: #94969C;
+  color: var(--g-text-muted);
 }
 
 </style>

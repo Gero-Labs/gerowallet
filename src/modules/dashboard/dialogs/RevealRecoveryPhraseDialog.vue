@@ -200,7 +200,7 @@ function handleClose() {
 
 <style scoped>
 .phrase-box {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--g-tint-04);
   line-height: 1.9;
   font-family: 'Roboto Mono', monospace;
   transition: filter 0.2s ease;

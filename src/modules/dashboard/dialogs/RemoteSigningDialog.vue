@@ -565,9 +565,9 @@ async function renderQr(payload: PairingQrPayload) {
     // Level M (not Q): the payload embeds the wallet-control proof (~1-1.5 KB), so
     // trade some redundancy for capacity. No center logo, for the same reason.
     qrOptions: { typeNumber: 0, mode: 'Byte', errorCorrectionLevel: 'M' },
-    backgroundOptions: { color: '#ffffff' },
-    dotsOptions: { color: '#0a0c10' },
-    cornersSquareOptions: { type: 'extra-rounded', color: '#0a0c10' },
+    backgroundOptions: { color: '#ffffff' }, // theme-invariant: scanners need the QR on white
+    dotsOptions: { color: '#0a0c10' }, // theme-invariant: QR modules stay dark
+    cornersSquareOptions: { type: 'extra-rounded', color: '#0a0c10' }, // theme-invariant: QR modules stay dark
     cornersDotOptions: { type: 'dot', color: '#00b6d4' },
   });
   el.innerHTML = '';
@@ -671,7 +671,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .remote-signing-card {
-  background: rgba(18, 20, 26, 0.92) !important;
+  background: var(--g-card-solid) !important;
   color: var(--g-text-1);
 }
 .rs-title { font-size: 20px; font-weight: 600; color: var(--g-text-1); }
@@ -706,7 +706,7 @@ onBeforeUnmount(() => {
 .rs-empty { text-align: center; padding: 20px 8px; }
 .rs-note { border: 1px solid var(--g-hairline-1) !important; }
 .rs-note-text { font-size: 12px; color: var(--g-text-3); line-height: 1.4; }
-.rs-confirm-card { background: rgba(18, 20, 26, 0.96) !important; color: var(--g-text-1); }
+.rs-confirm-card { background: var(--g-card-solid-hi) !important; color: var(--g-text-1); }
 .rs-error { font-size: 12px; color: var(--g-error); line-height: 1.35; }
 .rs-confirm-code {
   font-family: var(--g-font-mono);
@@ -731,7 +731,7 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   border-radius: var(--g-r-card);
   overflow: hidden;
-  background: #fff;
+  background: #fff; /* theme-invariant: scanners need the QR on white */
 }
 .rs-qr { display: block; line-height: 0; }
 .rs-qr :deep(svg) { display: block; width: 100%; height: auto; }

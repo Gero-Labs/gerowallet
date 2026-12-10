@@ -173,6 +173,11 @@ export function formatLovelaceAsAda2(lovelace: bigint): string {
   return `${negative && absolute >= 10_000n ? '-' : ''}${whole}.${cents}`;
 }
 
+/** A balance already in whole units, with exactly two decimals, grouped: 2083.786213 -> "2,083.79". */
+export function formatAmount2(value: number): string {
+  return (Number.isFinite(value) ? value : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 /** Format a percentage change (absolute value + %) */
 export function formatChange(change: number): string {
   return Math.abs(change).toFixed(1) + '%';
@@ -200,6 +205,6 @@ export function toPickerDay(value: Date | string | null): string | null {
 
 /** Return a color string for positive/negative/zero change. Canon token values. */
 export function changeColor(change: number): string {
-  if (change === 0) return '#7A8088'; // --g-text-3 (was #A3A3A3)
-  return change > 0 ? '#47CD89' : '#F97066';
+  if (change === 0) return 'var(--g-text-3)';
+  return change > 0 ? 'var(--g-success)' : 'var(--g-error)';
 }

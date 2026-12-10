@@ -474,7 +474,7 @@ onBeforeUnmount(() => {
   inset: 0;
   padding: 0;
   border: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--g-scrim-45);
   cursor: default;
 }
 .whelp-sheet {
@@ -492,7 +492,7 @@ onBeforeUnmount(() => {
   border-radius: var(--g-r-sheet) var(--g-r-sheet) 0 0;
   border-bottom: 0;
   /* Same top-edge highlight and lift as the glass-overlay class. */
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), var(--g-shadow-sheet);
+  box-shadow: inset 0 1px 0 var(--g-glass-overlay-highlight), var(--g-shadow-sheet);
 }
 .whelp-grabber {
   flex: none;

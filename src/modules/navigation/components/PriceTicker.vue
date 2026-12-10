@@ -5,7 +5,7 @@
         <span class="gero-label" style="font-size: 12px; font-weight: 600" :style="{ color: primaryColor }">{{
           tokenName
         }}</span>
-        <span class="gero-price" style="font-size: 10px; color: #fff"
+        <span class="gero-price" style="font-size: 10px; color: var(--g-text-0)"
           >{{ currentCurrencySymbol }}{{ displayPrice }}</span
         >
       </div>

@@ -549,7 +549,7 @@ const walletCreationStep2 = async (): Promise<void> => {
   &__qr {
     flex: none;
     padding: var(--g-s-2);
-    background: white;
+    background: white; /* theme-invariant: scanners need the QR on white */
     border-radius: var(--g-r-control);
     line-height: 0;
   }

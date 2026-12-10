@@ -231,7 +231,7 @@
             <v-tooltip location="top"  content-class="custom-tooltip">
               <template v-slot:activator="{ props: activatorProps }">
                 <v-btn icon variant="text" :aria-label="t('wallet.logout')" @click="submitLogout" v-bind="activatorProps" >
-                  <v-avatar rounded="0" size="18">
+                  <v-avatar rounded="0" size="18" class="g-ink-in-light">
                     <v-img :src="assts.logout" alt="logout"></v-img>
                   </v-avatar>
                 </v-btn>
@@ -837,9 +837,9 @@ onUnmounted(() => {
     from var(--nx-angle, 0deg),
     #4A9ADA, #7B6CDC, #44A8B4, #5F78D0, #4A9ADA
   );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); /* theme-invariant: mask alpha, not a color */
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); /* theme-invariant: mask alpha, not a color */
   mask-composite: exclude;
   animation: nexus-border-wave 4s linear infinite;
   pointer-events: none;
