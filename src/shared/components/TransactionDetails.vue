@@ -451,7 +451,7 @@ import TxTag from '@/modules/transactions/components/TxTag.vue';
 import TxFlowDiagram from '@/shared/components/TxFlowDiagram.vue';
 import { useTxFlow } from '@/shared/composables/useTxFlow';
 import filters from '@/shared/utils/filters';
-import { resolveAsset } from '@/shared/utils/resolver';
+import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import ReportDialog from '@/shared/dialogs/ReportDialog.vue';
 import { Cardano, Serialization } from '@cardano-sdk/core';
@@ -680,7 +680,11 @@ const ioSummary = computed(() =>
  */
 const withMarketImage = (info: ReturnType<typeof resolveAsset>) => {
   const marketImg = info?.unit ? getTokenByUnit(info.unit)?.img : undefined;
-  return marketImg ? { ...info, img: marketImg } : info;
+  const withMarket = marketImg ? { ...info, img: marketImg } : info;
+  // NIGHT wears the bundled Midnight mark, which the light theme draws black.
+  if (!withMarket?.img) return withMarket;
+  const img = applyTokenImageOverride(withMarket.ticker || withMarket.name, withMarket.img);
+  return img === withMarket.img ? withMarket : { ...withMarket, img };
 };
 
 const txAssets = computed(() => {

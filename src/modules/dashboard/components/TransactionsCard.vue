@@ -392,7 +392,7 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import debounce from 'lodash/debounce';
 import { isCardanoTx, StoredTransaction, TxAsset } from '@/models/transaction.types';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
-import { resolveAsset } from '@/shared/utils/resolver';
+import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
 import {
@@ -806,7 +806,10 @@ const rowToken = (asset: TxAsset): RowToken => {
     // Gero's market logo first, as the holdings list shows it: a token's own metadata can
     // carry an old image (GERO's did). Then that image, then the placeholder.
     const img = getTokenByUnit(asset.unit)?.img || resolved?.img || assts.questionMarkDark;
-    return { key: asset.unit, img, name: resolved?.name || '' };
+    // NIGHT wears the bundled Midnight mark (as the holdings list shows it), which the
+    // light theme draws black; the market logo is a pale ring that vanishes on white.
+    const overridden = applyTokenImageOverride(resolved?.ticker || resolved?.name, img);
+    return { key: asset.unit, img: overridden, name: resolved?.name || '' };
   } catch {
     return { key: asset.unit, img: assts.questionMarkDark, name: '' };
   }
