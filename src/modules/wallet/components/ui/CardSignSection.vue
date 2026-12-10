@@ -30,7 +30,21 @@
     />
     <p v-if="isSubmit && !isPrfWallet" class="t-caption card-sign__note">{{ t('card.transactionSigned') }}</p>
     <p v-else-if="awaitingLedger" class="t-caption card-sign__note">{{ t('card.pleaseReviewLedger') }}</p>
-    <GButton v-if="!isPrfWallet" tier="primary" block :loading="busy" :disabled="!canConfirm" @click="confirm()">
+    <!-- A payment the host opted in for (`slideLabel`), signed here with the spending password:
+         slide, or Enter on the control, to pay. PassKey, Google and hardware wallets, and the
+         Submit step of a transaction already signed, keep the button. -->
+    <GSlideConfirm
+      v-if="slideText"
+      :label="slideText"
+      :state="slideState"
+      :pending-label="t('slideConfirm.sending')"
+      :success-label="t('slideConfirm.sent')"
+      :error-label="t('slideConfirm.tryAgain')"
+      :disabled="!canConfirm"
+      data-test="card-sign-slide"
+      @confirm="confirm()"
+    />
+    <GButton v-else-if="!isPrfWallet" tier="primary" block :loading="busy" :disabled="!canConfirm" @click="confirm()">
       {{ isSubmit ? t('card.submitTransaction') : label }}
     </GButton>
     <KeystoneSignDialog
@@ -55,6 +69,7 @@ import { walletStore } from '@/stores/walletStore';
 import { WalletType } from '@/models/types';
 import snackbar from '@/plugins/snackbar';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 
@@ -69,7 +84,12 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   /** A sweep's merges, signed with and sent before the payment `prepare` builds (see usePaymentSweep). */
   prerequisites?: SweepPrerequisites | null;
-}>(), { disabled: false, prerequisites: null });
+  /**
+   * Opt in to slide to confirm, with this instruction ("Slide to pay"), for a payment the user
+   * started. Only a spending-password wallet gets the slide; every other signer keeps the button.
+   */
+  slideLabel?: string;
+}>(), { disabled: false, prerequisites: null, slideLabel: undefined });
 
 const emit = defineEmits<{
   (e: 'submitted', txId: string): void;
@@ -89,6 +109,12 @@ const { loggedWallet } = toRefs(walletStore);
 const tx = shallowRef<Cardano.Tx | undefined>(undefined);
 const txRef = computed(() => tx.value);
 const preparing = ref(false);
+/** The payment went out: the slide holds at its check until the host shows its done view. */
+const submitted = ref(false);
+/** An attempt is in flight, between its build and its signature too (`busy` is false there for a tick). */
+const attempting = ref(false);
+/** The last attempt ended with nothing sent and nothing waiting to be submitted: the slide offers to try again. */
+const failed = ref(false);
 
 const {
   loading,
@@ -116,7 +142,10 @@ const {
   active: () => !props.disabled,
   tx: txRef,
   successMessageKey: 'notifications.transactionSubmitted',
-  onSuccess: (txId: string) => emit('submitted', txId),
+  onSuccess: (txId: string) => {
+    submitted.value = true;
+    emit('submitted', txId);
+  },
   prerequisites: computed(() => props.prerequisites),
   onProgress: (progress) => emit('progress', progress),
   onInterrupted: (stop) => emit('interrupted', stop),
@@ -133,6 +162,13 @@ const awaitingLedger = computed(() => loggedWallet.value?.type === WalletType.Le
 const canConfirm = computed(() =>
   !props.disabled && !busy.value && (isSubmit.value || !isPasswordWallet.value || spendingPassword.value !== ''),
 );
+/** The slide's instruction when the host opted in and the wallet signs here with its password; null keeps the button. */
+const slideText = computed(() => (props.slideLabel && isPasswordWallet.value && !isSubmit.value ? props.slideLabel : null));
+const slideState = computed<GSlideConfirmState>(() => {
+  if (submitted.value) return 'success';
+  if (busy.value || attempting.value) return 'pending';
+  return failed.value ? 'error' : 'idle';
+});
 
 /** The last busy state the parent was told about. */
 let reportedBusy = false;
@@ -168,10 +204,18 @@ async function build(): Promise<boolean> {
 
 async function confirm(): Promise<void> {
   if (!canConfirm.value) return;
-  const approvedPassword = spendingPassword.value;
-  if (!isSubmit.value && !(await build())) return;
-  spendingPassword.value = approvedPassword;
-  await handleSign();
+  failed.value = false;
+  attempting.value = true;
+  try {
+    const approvedPassword = spendingPassword.value;
+    if (!isSubmit.value && !(await build())) return;
+    spendingPassword.value = approvedPassword;
+    await handleSign();
+  } finally {
+    attempting.value = false;
+    // Neither sent nor signed and waiting for Submit: the reason is in the snackbar.
+    failed.value = !submitted.value && !isSubmit.value;
+  }
 }
 
 async function onPassKeySuccess(pk: Uint8Array): Promise<void> {
@@ -185,6 +229,8 @@ async function onPassKeySuccess(pk: Uint8Array): Promise<void> {
 function reset(): void {
   resetState();
   tx.value = undefined;
+  submitted.value = false;
+  failed.value = false;
 }
 
 defineExpose({ reset, canSweep });
