@@ -1,5 +1,7 @@
 // Keep first: wraps fetch before anything can call it (signed-response check).
 import '@/api/signedFetchInstall';
+// Before Vue mounts, so the first frame has the right theme (MV3 CSP forbids an inline script).
+import '../shared/appearance/appearanceBoot';
 import '../shared/styles/tokens.css';
 import '@fontsource-variable/inter';            // family: 'Inter Variable', wght axis 100-900
 import '@fontsource/jetbrains-mono/400.css';    // family: 'JetBrains Mono'
