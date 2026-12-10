@@ -16,7 +16,7 @@
  */
 import { computed, toRefs } from 'vue';
 import { holdingRow, sortHoldings, type HoldingContext, type HoldingInput, type RegistryToken } from '@/shared/utils/holdingRow';
-import { stakedPartsByUnit, stakedOnlyToken } from '@/shared/utils/dappStakedUnits';
+import { stakedPartsByUnit, stakedLovelaceParts, stakedOnlyToken } from '@/shared/utils/dappStakedUnits';
 import { walletStore, totalProgrammableLockedLovelace, totalListedLockedLovelace } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
@@ -68,11 +68,21 @@ export function useHoldingsValuation() {
       ...Object.entries(programmableTokens.value || {}).map(([unit, token]) => ({ unit, token, isProgrammable: true })),
     ];
 
-    // Tokens staked in an allowlisted dApp are the user's but sit at the dApp's script: they fold
-    // into the unit's spendable row (one row, available + staked, the parts kept apart; Send and
-    // max size from walletStore.tokens, which holds only the available part), or make a plain row
-    // of their own when none is available. A CIP-113 row of the same unit stays its own row.
+    const nativeHolding = (quantity: number) => ({
+      quantity,
+      name: nativeCurrencyName.value,
+      metadata: { name: nativeCurrencyName.value, ticker: nativeCurrencyTicker.value, decimals: 6 },
+    });
+
+    // Tokens and ADA staked in an allowlisted dApp are the user's but sit at the dApp's script: they
+    // fold into the unit's spendable row (one row, available + staked, the parts kept apart; Send
+    // and max size from walletStore.tokens and the UTxOs, which hold only the available part), or
+    // make a plain row of their own when none is available. The staked ADA counts in the totals
+    // through that row, at the native price. A CIP-113 row of the same unit stays its own row, and
+    // so do the locked and listed ADA rows below.
     const stakedByUnit = stakedPartsByUnit(dappStaked.value);
+    const stakedLovelace = stakedLovelaceParts(dappStaked.value);
+    if (stakedLovelace.length > 0) stakedByUnit.set('lovelace', stakedLovelace);
     for (const entry of entries) {
       if (entry.isProgrammable) continue;
       const parts = stakedByUnit.get(entry.unit);
@@ -81,7 +91,8 @@ export function useHoldingsValuation() {
       stakedByUnit.delete(entry.unit);
     }
     for (const [unit, parts] of stakedByUnit) {
-      entries.push({ unit, token: stakedOnlyToken(unit), stakedInDapps: parts });
+      const token = unit === 'lovelace' ? nativeHolding(0) : stakedOnlyToken(unit);
+      entries.push({ unit, token, stakedInDapps: parts });
     }
 
     // ADA riding along in the programmable UTxOs. It is the user's, but Gero cannot
@@ -90,11 +101,6 @@ export function useHoldingsValuation() {
     // tokens, this row keeps its real price and counts toward totals — see below. Both
     // owner conventions (stake key and payment key) land in this one row.
     const lockedLovelace = Number(totalProgrammableLockedLovelace());
-    const nativeHolding = (quantity: number) => ({
-      quantity,
-      name: nativeCurrencyName.value,
-      metadata: { name: nativeCurrencyName.value, ticker: nativeCurrencyTicker.value, decimals: 6 },
-    });
     if (lockedLovelace > 0) {
       entries.push({ unit: 'lovelace', token: nativeHolding(lockedLovelace), isProgrammable: true });
     }
@@ -105,19 +111,6 @@ export function useHoldingsValuation() {
     const listedLovelace = Number(totalListedLockedLovelace());
     if (listedLovelace > 0) {
       entries.push({ unit: 'lovelace', token: nativeHolding(listedLovelace), isListed: true });
-    }
-
-    // ADA staked in a dApp: the user's, not spendable until unstaked there. One row per dApp
-    // ('lovelace#dapp:<deploymentId>'), at the native price, so it counts in the totals like the
-    // two above.
-    for (const [deploymentId, holding] of Object.entries(dappStaked.value || {})) {
-      const lovelace = Number(holding?.lovelace);
-      if (!Number.isFinite(lovelace) || lovelace <= 0) continue;
-      entries.push({
-        unit: 'lovelace',
-        token: nativeHolding(lovelace),
-        dappStakedAda: { name: t('dappStaked.adaRow', { dapp: holding.dappName }), deploymentId, dappName: holding.dappName },
-      });
     }
 
     const context: HoldingContext = {

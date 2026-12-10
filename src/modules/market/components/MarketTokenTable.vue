@@ -765,9 +765,9 @@ function customSort(items: MarketToken[], sortByArr: string[], sortDescArr: bool
   const sortKey = sortByArr[0];
   const desc = sortDescArr[0];
 
-  // The spendable ADA row leads; ADA that is locked (CIP-113, listings, dApp staking) follows it,
-  // in the order the rows came in (Array.prototype.sort is stable).
-  const locked = (i: MarketToken) => (i.isProgrammable || i.isListed || i.isDappStaked ? 1 : 0);
+  // The spendable ADA row (with any ADA staked in a dApp folded in) leads; locked ADA (CIP-113,
+  // listings) follows it, in the order the rows came in (Array.prototype.sort is stable).
+  const locked = (i: MarketToken) => (i.isProgrammable || i.isListed ? 1 : 0);
   const native = items.filter(i => i.isNative).sort((a, b) => locked(a) - locked(b));
   const rest = [...items.filter(i => !i.isNative)];
 

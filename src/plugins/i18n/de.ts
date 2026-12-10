@@ -9570,6 +9570,5 @@ export default {
   'dappStaked.chipShort': '{amount} gestakt',
   'dappStaked.stakedIn': 'Gestakt · {dapp}',
   'dappStaked.unstakeHint': 'Diese Token liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
-  'dappStaked.adaRow': 'In {dapp} gestakte ADA',
   'dappStaked.adaUnstakeHint': 'Diese ADA liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
 }

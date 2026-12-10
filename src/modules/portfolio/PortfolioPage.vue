@@ -930,7 +930,7 @@ const displayedTokens = computed(() => {
   // too, or the locked row is dropped and the balance reads short.
   const seen = new Set<string>();
   tokens = tokens.filter(t => {
-    const key = tokenRowKey(t.unit, t.isProgrammable, t.isListed, t.dappDeploymentId);
+    const key = tokenRowKey(t.unit, t.isProgrammable, t.isListed);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -971,10 +971,10 @@ function openToken(token: MarketToken) {
 function openTokenByUnit(unit: string) {
   // Holdings first: a held token the market feed does not list has no row in
   // allTokens, and global search links to it all the same.
-  // A unit can have several holdings rows (locked CIP-113, listed ADA, staked ADA per dApp): open
+  // A unit can have several holdings rows (locked CIP-113, listed ADA): open
   // the plain spendable one, the row whose key is the unit alone, before any of those.
   const holdingsOfUnit = myHoldings.value.filter(t => t.unit === unit);
-  const token = holdingsOfUnit.find(t => tokenRowKey(t.unit, t.isProgrammable, t.isListed, t.dappDeploymentId) === unit)
+  const token = holdingsOfUnit.find(t => tokenRowKey(t.unit, t.isProgrammable, t.isListed) === unit)
     ?? holdingsOfUnit[0]
     ?? allTokens.value.find(t => t.unit === unit);
   if (token) {

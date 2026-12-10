@@ -363,7 +363,6 @@ describe('useHoldingsValuation — dApp-staked holdings', () => {
     expect(row.stakedInDapps![0].value).toBeCloseTo(2083.786213 * 0.021627, 6);
     expect(row.value).toBeCloseTo(3274.042511 * 0.021627, 6);
     expect(row.rowKey).toBe(FLDT);
-    expect(row.isDappStaked).toBeFalsy();
   });
 
   // Two allowlisted deployments of one dApp: one part, summed, so the row names the dApp once.
@@ -400,26 +399,54 @@ describe('useHoldingsValuation — dApp-staked holdings', () => {
     expect(row!.ticker).toBe('FLDT');
   });
 
-  it('shows the staked ADA as its own row at the native price, counted in the totals', () => {
+  /** The wallet's spendable ADA, as walletBg records it in walletStore.tokens. */
+  const spendableAda = (lovelace: string) => {
+    walletStore.tokens = {
+      ...walletStore.tokens,
+      lovelace: { unit: 'lovelace', name: 'Cardano', quantity: lovelace, policy_id: '', metadata: { name: 'Cardano', ticker: 'ADA', decimals: 6 } },
+    };
+  };
+
+  it('folds the staked ADA into the one spendable ADA row, counted once in the totals', () => {
     fldtMarket();
+    spendableAda('10000000');
     staked({ [FLDT]: '2083786213' }, '2611860');
 
     const { holdings, totals } = useHoldingsValuation();
-    const ada = holdings.value.find(r => r.rowKey === 'lovelace#dapp:fluidtokens-staking');
-    expect(ada, 'staked lovelace produced no row').toBeDefined();
-    expect(ada!.unit).toBe('lovelace');
-    expect(ada!.isDappStaked).toBe(true);
-    expect(ada!.balance).toBeCloseTo(2.61186, 6);
-    expect(ada!.availableBalance).toBe(0);
-    expect(ada!.price).toBe(0.4);
-    expect(ada!.name).toBe('ADA staked in FluidTokens');
-    expect(ada!.ticker).toBe('ADA');
-    // The whole row is staked, so it carries the staked chip (the table shows the ticker only).
-    expect(ada!.stakedInDapps).toEqual([{ dappName: 'FluidTokens', balance: ada!.balance, value: ada!.value }]);
-    expect(totals.value.usd).toBeCloseTo(2.61186 * 0.4 + 2083.786213 * 0.021627, 6);
+    const rows = holdings.value.filter(r => r.unit === 'lovelace');
+    expect(rows).toHaveLength(1);
+    const ada = rows[0];
+    expect(ada.rowKey).toBe('lovelace');
+    expect(ada.balance).toBeCloseTo(12.61186, 6);
+    expect(ada.availableBalance).toBeCloseTo(10, 6);
+    expect(ada.price).toBe(0.4);
+    expect(ada.ticker).toBe('ADA');
+    expect(ada.stakedInDapps).toHaveLength(1);
+    expect(ada.stakedInDapps![0].dappName).toBe('FluidTokens');
+    expect(ada.stakedInDapps![0].balance).toBeCloseTo(2.61186, 6);
+    expect(ada.stakedInDapps![0].value).toBeCloseTo(2.61186 * 0.4, 6);
+    expect(ada.value).toBeCloseTo(12.61186 * 0.4, 6);
+    expect(totals.value.usd).toBeCloseTo(12.61186 * 0.4 + 2083.786213 * 0.021627, 6);
   });
 
-  it('gives each deployment its own staked-ADA row, all counted in the totals', () => {
+  it('sums the staked ADA of two deployments of one dApp into one part', () => {
+    spendableAda('10000000');
+    walletStore.dappStaked = {
+      'fluidtokens-staking': { dappName: 'FluidTokens', lovelace: '2000000', units: {} },
+      'fluidtokens-staking-v2': { dappName: 'FluidTokens', lovelace: '611860', units: {} },
+    };
+
+    const { holdings, totals } = useHoldingsValuation();
+    const ada = holdings.value.filter(r => r.unit === 'lovelace');
+    expect(ada).toHaveLength(1);
+    expect(ada[0].stakedInDapps).toHaveLength(1);
+    expect(ada[0].stakedInDapps![0].balance).toBeCloseTo(2.61186, 6);
+    expect(ada[0].balance).toBeCloseTo(12.61186, 6);
+    expect(totals.value.usd).toBeCloseTo(12.61186 * 0.4, 6);
+  });
+
+  it('gives each dApp its own part of the ADA row, beside the locked ADA row', () => {
+    spendableAda('10000000');
     walletStore.dappStaked = {
       'fluidtokens-staking': { dappName: 'FluidTokens', lovelace: '2611860', units: {} },
       'other-staking': { dappName: 'Other', lovelace: '1500000', units: {} },
@@ -427,16 +454,35 @@ describe('useHoldingsValuation — dApp-staked holdings', () => {
     walletStore.programmableLockedLovelace = '1000000';
 
     const { holdings, totals } = useHoldingsValuation();
-    const ada = holdings.value.filter(r => r.isDappStaked);
-    expect(ada.map(r => r.rowKey).sort()).toEqual(['lovelace#dapp:fluidtokens-staking', 'lovelace#dapp:other-staking']);
-    expect(ada.find(r => r.dappDeploymentId === 'other-staking')!.name).toBe('ADA staked in Other');
-    expect(totals.value.usd).toBeCloseTo((2.61186 + 1.5 + 1) * 0.4, 6);
+    const ada = holdings.value.find(r => r.rowKey === 'lovelace')!;
+    expect(ada.stakedInDapps!.map(p => p.dappName)).toEqual(['FluidTokens', 'Other']);
+    expect(ada.stakedInDapps!.map(p => p.balance)).toEqual([2.61186, 1.5]);
+    expect(ada.availableBalance).toBe(10);
+    // The CIP-113 locked ADA stays its own row; nothing staked joins it.
+    const locked = holdings.value.find(r => r.rowKey === 'lovelace#locked')!;
+    expect(locked.balance).toBe(1);
+    expect(locked.stakedInDapps).toBeUndefined();
+    expect(totals.value.usd).toBeCloseTo((10 + 2.61186 + 1.5 + 1) * 0.4, 6);
 
-    // PortfolioPage dedupes holdings by tokenRowKey(unit, isProgrammable, isListed, dappDeploymentId):
-    // every lovelace row must survive it.
-    const keys = holdings.value.map(r => tokenRowKey(r.unit, r.isProgrammable, r.isListed, r.dappDeploymentId));
+    // PortfolioPage dedupes holdings by tokenRowKey(unit, isProgrammable, isListed): every row must
+    // survive it.
+    const keys = holdings.value.map(r => tokenRowKey(r.unit, r.isProgrammable, r.isListed));
     expect(new Set(keys).size).toBe(holdings.value.length);
     expect(keys.every((key, i) => key === holdings.value[i].rowKey)).toBe(true);
+  });
+
+  it('makes a staked-only ADA row when nothing of the ADA is spendable', () => {
+    staked({}, '2611860');
+
+    const { holdings, totals } = useHoldingsValuation();
+    const ada = holdings.value.filter(r => r.unit === 'lovelace');
+    expect(ada).toHaveLength(1);
+    expect(ada[0].rowKey).toBe('lovelace');
+    expect(ada[0].availableBalance).toBe(0);
+    expect(ada[0].balance).toBeCloseTo(2.61186, 6);
+    expect(ada[0].ticker).toBe('ADA');
+    expect(ada[0].decimals).toBe(6);
+    expect(totals.value.usd).toBeCloseTo(2.61186 * 0.4, 6);
   });
 
   it('keeps a CIP-113 row of the same unit as its own row', () => {
@@ -472,7 +518,7 @@ describe('useHoldingsValuation — dApp-staked holdings', () => {
     staked({ [FLDT]: 'not-a-number' }, 'nope');
 
     const rows = useHoldingsValuation().holdings.value;
-    expect(rows.find(r => r.isDappStaked)).toBeUndefined();
+    expect(rows.find(r => r.unit === 'lovelace')).toBeUndefined();
     const row = rows.find(r => r.unit === FLDT)!;
     expect(row.balance).toBeCloseTo(1190.256298, 6);
     expect(row.stakedInDapps).toBeUndefined();

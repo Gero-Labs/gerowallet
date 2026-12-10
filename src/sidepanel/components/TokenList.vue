@@ -92,7 +92,7 @@
     <template v-if="filteredTokens.length > 0">
       <div
         v-for="token in filteredTokens"
-        :key="tokenRowKey(token.unit ?? '', token.isProgrammable, token.isListed, token.dappDeploymentId)"
+        :key="tokenRowKey(token.unit ?? '', token.isProgrammable, token.isListed)"
         class="token-item"
         @click="handleSelect(token)"
       >
@@ -312,7 +312,6 @@ interface TokenLike {
   /** Locked at the PLB address AND listed in the CIP-113 registry (issue 1267). */
   cip113Registered?: boolean;
   isListed?: boolean;
-  dappDeploymentId?: string;
   /** Raw quantities of the unit staked in dApps (listedTokens); `quantity` stays the available part. */
   stakedInDapps?: StakedPart[];
   metadata?: TokenMetadata;

@@ -77,7 +77,7 @@
       :parts="stakedBreakdown.parts"
       :ticker="token.ticker"
       :hide-amounts="!!walletStore.config?.hideBalances"
-      :ada="!!token.isDappStaked"
+      :ada="token.unit === 'lovelace'"
       class="mx-4 mb-2"
     />
 
@@ -420,16 +420,11 @@ const imgFailed = ref(false);
 watch(() => props.token?.img, () => { imgFailed.value = false; });
 
 /**
- * A holdings row staked in a dApp, split for the breakdown. A token row: its available part
- * (`availableBalance`, the only part a Send can spend) and each dApp's part. A staked-ADA row:
- * all of it is the one dApp's, so there is no available line (the spendable ADA is its own row).
+ * A holdings row staked in a dApp (a token's, or ADA's), split for the breakdown: its available
+ * part (`availableBalance`, the only part a Send can spend) and each dApp's part.
  */
-const stakedBreakdown = computed<{ available: number | null; parts: { dappName: string; balance: number }[] } | null>(() => {
+const stakedBreakdown = computed<{ available: number; parts: { dappName: string; balance: number }[] } | null>(() => {
   const tok = props.token;
-  if (tok.isDappStaked) {
-    const dappName = walletStore.dappStaked?.[tok.dappDeploymentId ?? '']?.dappName;
-    return dappName ? { available: null, parts: [{ dappName, balance: tok.balance ?? 0 }] } : null;
-  }
   if (!tok.stakedInDapps?.length) return null;
   return { available: tok.availableBalance ?? 0, parts: tok.stakedInDapps };
 });

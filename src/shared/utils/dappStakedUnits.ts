@@ -1,7 +1,8 @@
 /**
  * The tokens (not ADA) a wallet has staked in allowlisted dApps, by unit: one part per dApp, in
  * raw on-chain quantities (deployments of the same dApp summed). The one fold every holdings surface reads, so the dashboard rows
- * (useHoldingsValuation) and the side panel's token list (listedTokens) never disagree.
+ * (useHoldingsValuation) and the side panel's token list (listedTokens) never disagree. The ADA
+ * locked with the positions is `stakedLovelaceParts`.
  */
 import type { DappStakedHoldings } from '@/chrome/dappStaked';
 import type { StakedPart } from '@/shared/utils/holdingRow';
@@ -33,13 +34,33 @@ export function stakedPartsByUnit(holdings: DappStakedHoldings | null | undefine
       if (unit === 'lovelace' || !Number.isFinite(quantity) || quantity <= 0) continue;
       // One part per dApp: two deployments of the same dApp add up, so a row never names it twice.
       const parts = byUnit.get(unit) ?? [];
-      const same = parts.find(part => part.dappName === holding.dappName);
-      if (same) same.quantity += quantity;
-      else parts.push({ dappName: holding.dappName, quantity });
+      addPart(parts, holding.dappName, quantity);
       byUnit.set(unit, parts);
     }
   }
   return byUnit;
+}
+
+/** One part per dApp, adding up a dApp's deployments, the order of first appearance kept. */
+function addPart(parts: StakedPart[], dappName: string, quantity: number): void {
+  const same = parts.find(part => part.dappName === dappName);
+  if (same) same.quantity += quantity;
+  else parts.push({ dappName, quantity });
+}
+
+/**
+ * The lovelace locked with the wallet's dApp staking positions, one part per dApp (deployments of
+ * the same dApp summed), in lovelace. Folded into the spendable ADA row as a token's staked parts
+ * fold into its row.
+ */
+export function stakedLovelaceParts(holdings: DappStakedHoldings | null | undefined): StakedPart[] {
+  const parts: StakedPart[] = [];
+  for (const holding of Object.values(holdings || {})) {
+    const quantity = Number(holding?.lovelace);
+    if (!Number.isFinite(quantity) || quantity <= 0) continue;
+    addPart(parts, holding.dappName, quantity);
+  }
+  return parts;
 }
 
 /** Market data for a unit, as the market API reports it. */

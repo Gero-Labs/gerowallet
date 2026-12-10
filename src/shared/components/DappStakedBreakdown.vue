@@ -3,9 +3,9 @@
        back. Shown only where something is staked. -->
   <div class="dapp-staked-breakdown" data-test="dapp-staked-breakdown">
     <dl class="dapp-staked-breakdown__rows glass-tier">
-      <div v-if="available !== null" class="dapp-staked-breakdown__row">
+      <div class="dapp-staked-breakdown__row">
         <dt class="t-caption">{{ $t('common.available') }}</dt>
-        <dd class="t-body-sm g-num" data-test="dapp-staked-available">{{ amount(available ?? 0) }}</dd>
+        <dd class="t-body-sm g-num" data-test="dapp-staked-available">{{ amount(available) }}</dd>
       </div>
       <div v-for="part in parts" :key="part.dappName" class="dapp-staked-breakdown__row">
         <dt class="t-caption">
@@ -26,14 +26,14 @@ import { computed } from 'vue';
 import { formatAmount2 } from '@/shared/utils/format';
 
 const props = defineProps<{
-  /** The spendable part, in whole units; null for a row with no spendable part of its own. */
-  available: number | null;
+  /** The spendable part, in whole units. */
+  available: number;
   /** Each dApp's part, in whole units. */
   parts: { dappName: string; balance: number }[];
   ticker: string;
   /** The wallet hides its balances: the lines keep their labels, the amounts are masked. */
   hideAmounts?: boolean;
-  /** What is staked is ADA (a staked-ADA row), not tokens: the hint says so. */
+  /** What is staked is ADA (the ADA row), not tokens: the hint says so. */
   ada?: boolean;
 }>();
 

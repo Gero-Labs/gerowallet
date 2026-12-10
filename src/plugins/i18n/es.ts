@@ -9445,6 +9445,5 @@ export default {
   'dappStaked.chipShort': '{amount} en staking',
   'dappStaked.stakedIn': 'En staking · {dapp}',
   'dappStaked.unstakeHint': 'Estos tokens están en el contrato de {dapp}. Retíralos del staking en {dapp} para enviarlos.',
-  'dappStaked.adaRow': 'ADA en staking en {dapp}',
   'dappStaked.adaUnstakeHint': 'Estos ADA están en el contrato de {dapp}. Retíralos del staking en {dapp} para enviarlos.',
 }

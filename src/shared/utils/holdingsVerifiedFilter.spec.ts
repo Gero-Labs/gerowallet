@@ -19,10 +19,6 @@ describe('passesVerifiedFilter', () => {
     expect(passesVerifiedFilter({ verified: false, stakedInDapps: [{ dappName: 'FluidTokens', balance: 1, value: 0 }] })).toBe(true);
   });
 
-  it('keeps a staked-ADA row', () => {
-    expect(passesVerifiedFilter({ verified: false, isDappStaked: true })).toBe(true);
-  });
-
   it('does not exempt an empty staked list', () => {
     expect(passesVerifiedFilter({ verified: false, stakedInDapps: [] })).toBe(false);
   });

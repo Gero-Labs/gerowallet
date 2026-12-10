@@ -52,8 +52,6 @@ export interface HoldingInput {
   token: HoldingToken;
   isProgrammable?: boolean;
   isListed?: boolean;
-  /** The ADA staked in one dApp deployment: its own row, named `name`, nothing of it spendable. */
-  dappStakedAda?: { name: string; deploymentId: string; dappName: string };
   /** Raw quantities of this unit staked in dApps, folded into the row beside `token.quantity`
    *  (the available part, possibly 0). */
   stakedInDapps?: StakedPart[];
@@ -61,12 +59,11 @@ export interface HoldingInput {
 
 /** The row, or null for a holding of nothing. */
 export function holdingRow(input: HoldingInput, context: HoldingContext): MarketToken | null {
-  const { unit, token, isProgrammable = false, isListed = false, dappStakedAda } = input;
+  const { unit, token, isProgrammable = false, isListed = false } = input;
   const staked = (input.stakedInDapps ?? []).filter(part => Number.isFinite(part.quantity) && part.quantity > 0);
   const availableRaw = Number(token.quantity) > 0 ? Number(token.quantity) : 0;
   const stakedRaw = staked.reduce((sum, part) => sum + part.quantity, 0);
   if (staked.length === 0 && (!token.quantity || Number(token.quantity) <= 0)) return null;
-  const isDappStaked = dappStakedAda !== undefined;
 
   // Find in market data for enrichment
   const marketToken = context.marketToken(unit);
@@ -118,14 +115,7 @@ export function holdingRow(input: HoldingInput, context: HoldingContext): Market
 
   // The partition fields appear only on rows that have them, so every other row is unchanged.
   const partition: Partial<MarketToken> = {};
-  if (isDappStaked) {
-    partition.isDappStaked = true;
-    partition.dappDeploymentId = dappStakedAda.deploymentId;
-    partition.availableBalance = 0;
-    // The whole row is staked in that dApp, so it carries the same chip as a token's staked part
-    // (without it the row reads as a second spendable ADA row beside the real one).
-    partition.stakedInDapps = [{ dappName: dappStakedAda.dappName, balance: quantity, value }];
-  } else if (staked.length > 0) {
+  if (staked.length > 0) {
     partition.availableBalance = toWhole(availableRaw);
     partition.stakedInDapps = staked.map(part => {
       const balance = toWhole(part.quantity);
@@ -135,11 +125,9 @@ export function holdingRow(input: HoldingInput, context: HoldingContext): Market
 
   return {
     unit,
-    // The ADA in the wallet's own listings (or staked in a dApp) is a second ADA row beside the
-    // spendable one: it says what it is, wherever a holdings row renders its name.
-    name: dappStakedAda
-      ? dappStakedAda.name
-      : isListed
+    // The ADA in the wallet's own listings is a second ADA row beside the spendable one: it says
+    // what it is, wherever a holdings row renders its name.
+    name: isListed
       ? context.listedAdaName
       : marketToken?.name || token.name || token.metadata?.name || (isNativeToken ? context.nativeName : unit),
     // The table renders `ticker` as the row label, so an empty one leaves a
@@ -171,7 +159,7 @@ export function holdingRow(input: HoldingInput, context: HoldingContext): Market
     isProgrammable,
     isListed,
     cip113Registered,
-    rowKey: tokenRowKey(unit, isProgrammable, isListed, dappStakedAda?.deploymentId),
+    rowKey: tokenRowKey(unit, isProgrammable, isListed),
     isScam: token.isScam ?? false,
     price: priceUsd,
     priceAda,
