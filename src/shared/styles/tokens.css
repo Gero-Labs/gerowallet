@@ -161,15 +161,15 @@
   --g-text-3: #53606C;
 
   --g-error: #C4281C;
-  --g-success: #157A45;
-  --g-warning: #8F5F00;
+  --g-success: #12703F;
+  --g-warning: #835600;
   --g-info: #1F55C0;
   --g-error-fill: rgba(196, 40, 28, 0.10);
   --g-error-line: rgba(196, 40, 28, 0.28);
-  --g-success-fill: rgba(21, 122, 69, 0.10);
-  --g-success-line: rgba(21, 122, 69, 0.28);
-  --g-warning-fill: rgba(143, 95, 0, 0.10);
-  --g-warning-line: rgba(143, 95, 0, 0.28);
+  --g-success-fill: rgba(18, 112, 63, 0.10);
+  --g-success-line: rgba(18, 112, 63, 0.28);
+  --g-warning-fill: rgba(131, 86, 0, 0.10);
+  --g-warning-line: rgba(131, 86, 0, 0.28);
 
   --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
   --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);

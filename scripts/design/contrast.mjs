@@ -65,12 +65,15 @@ const checks = [];
 // gradients are still dark-only (light chain accents come with their own task).
 function themeChecks(theme, TT, withAccent) {
   const label = `[${theme}] `;
+  // Dark keeps its accepted relaxed floors; light holds everything to AA-normal (4.5:1).
+  const light = theme === 'light';
+  const semMin = light ? 4.5 : 3.0;
   for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
     checks.push([`${label}text1 on ${s}`, TT.text1, TT[s], 4.5]);
     checks.push([`${label}text2 on ${s}`, TT.text2, TT[s], 4.5]);
-    checks.push([`${label}text3 on ${s}`, TT.text3, TT[s], s === 'raised' || s === 'overlay' ? 3.0 : 4.5]);
+    checks.push([`${label}text3 on ${s}`, TT.text3, TT[s], !light && (s === 'raised' || s === 'overlay') ? 3.0 : 4.5]);
     for (const sem of withAccent ? ['error', 'success', 'warning', 'info', 'accent'] : ['error', 'success', 'warning', 'info']) {
-      checks.push([`${label}${sem} on ${s}`, TT[sem], TT[s], 3.0]); // semantic text is >=13px/500 or paired with a glyph
+      checks.push([`${label}${sem} on ${s}`, TT[sem], TT[s], semMin]); // semantic text is >=13px/500 or paired with a glyph
     }
   }
 }
