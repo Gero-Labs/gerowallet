@@ -385,6 +385,24 @@ describe('DappStakedPoolGate', () => {
     expect(Object.values(verdictsOf(h.store.saved))).toEqual(['rejected']);
   }, 60_000);
 
+  it('drops a stored frontier that no longer matches, so the walk can store a new one', async () => {
+    const { position, source } = syntheticChain(40);
+    const h = harness({ sources: [source] });
+    h.gate.request([position]);
+    await h.gate.settled();
+    const saved = JSON.parse(JSON.stringify(h.store.saved));
+    const [key] = Object.keys(frontiersOf(saved));
+    const [ref, hops] = frontiersOf(saved)[key].split('|');
+    const corrupted = `${ref}|${hops}|${'0'.repeat(16)}`;
+    saved.frontiers[key] = corrupted;
+
+    const second = harness({ sources: [source], store: memoryStore(saved) });
+    second.gate.request([position]);
+    await second.gate.settled();
+    expect(frontiersOf(second.store.saved)[key]).toBeDefined();
+    expect(frontiersOf(second.store.saved)[key]).not.toBe(corrupted);
+  });
+
   it('backs off further when a run makes no progress', async () => {
     const { position, source } = syntheticChain(40);
     let calls = 0;

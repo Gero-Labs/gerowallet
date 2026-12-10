@@ -97,6 +97,8 @@ export interface ResumePoint {
   ref: string;
   hops: number;
   matches: (output: Cardano.TxOut) => boolean;
+  /** Called when the frontier's own transaction was read and its output is not the stored one. */
+  refused?: () => void;
 }
 
 export type PoolCheck =
@@ -249,6 +251,8 @@ export function checkPoolPosition(args: {
       hops = args.resume.hops;
       chain.push({ ref, output });
       frontier = { ref, output, hops };
+    } else {
+      args.resume.refused?.();
     }
   }
   if (!current) {

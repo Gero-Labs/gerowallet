@@ -308,10 +308,20 @@ export class DappStakedPoolGate {
     const fp = fingerprint(position.deployment);
     const name = String(position.proofName).toLowerCase();
     const stored = FRONTIER_VALUE.exec(this.frontiers.get(key) ?? '');
-    const resume: ResumePoint | undefined = stored
-      ? { ref: stored[1], hops: Number(stored[2]), matches: (output) => digestHash(output) === stored[3] }
-      : undefined;
     let progressed = false;
+    // A frontier whose output no longer matches is dropped, so the walk from the position can
+    // store a new one (it could never store one deeper than a frontier it cannot pass).
+    const resume: ResumePoint | undefined = stored
+      ? {
+        ref: stored[1],
+        hops: Number(stored[2]),
+        matches: (output) => digestHash(output) === stored[3],
+        refused: () => {
+          this.frontiers.delete(key);
+          progressed = true;
+        },
+      }
+      : undefined;
     const cbors = new Map<string, string>();
     const memo: ParsedTxMemo = new Map();
     for (let fetches = 0; ; fetches++) {
@@ -334,7 +344,7 @@ export class DappStakedPoolGate {
       }
       if (result.verdict === 'rejected') return { verdict: 'rejected', progressed };
       const frontier = result.frontier;
-      if (frontier && frontier.hops > (resume?.hops ?? 0) && frontier.hops > this.frontierHops(key)) {
+      if (frontier && frontier.hops > this.frontierHops(key)) {
         this.frontiers.delete(key);
         this.frontiers.set(key, `${frontier.ref}|${frontier.hops}|${digestHash(frontier.output)}`);
         trim(this.frontiers, MAX_FRONTIERS);
