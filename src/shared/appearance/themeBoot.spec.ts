@@ -116,10 +116,10 @@ describe('UI HTML entries load theme-boot.js first', () => {
     expect(at).toBeGreaterThan(-1);
     const firstOther = head
       .replace(SCRIPT_TAG, '')
-      .search(/<link[^>]*rel=["']stylesheet|<script\b|<style\b/);
+      .search(/<link[^>]*rel=["']stylesheet|<script\b|<style\b/i);
     // Everything else in <head> that loads styles or code comes after the tag.
     const before = head.slice(0, at);
-    expect(before).not.toMatch(/<link[^>]*rel=["']stylesheet|<script\b|<style\b/);
+    expect(before).not.toMatch(/<link[^>]*rel=["']stylesheet|<script\b|<style\b/i);
     expect(firstOther).toBeGreaterThan(-1);
   });
 });
