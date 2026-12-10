@@ -426,8 +426,8 @@ watch(
 </script>
 <style scoped>
 .drep-info-card {
-  border-color: rgba(255, 255, 255, 0.12) !important;
-  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--g-tint-12) !important;
+  background: var(--g-tint-03);
 }
 
 .drep-stat {
@@ -439,13 +439,13 @@ watch(
 .drep-stat-value {
   font-size: 14px;
   font-weight: 600;
-  color: white;
+  color: var(--g-text-0);
   line-height: 1.2;
 }
 
 .drep-stat-label {
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   letter-spacing: 0.3px;
 }
 </style>

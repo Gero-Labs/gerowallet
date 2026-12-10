@@ -1,18 +1,18 @@
 {
-  "hexOccurrences": 517,
-  "hexDistinct": 225,
+  "hexOccurrences": 499,
+  "hexDistinct": 222,
   "fontSizeDistinct": 61,
   "radiusDistinct": 42,
   "zIndexDistinct": 16,
   "backdropFilters": 69,
   "uppercase": 81,
   "infiniteAnimations": 55,
-  "importantCount": 1439,
-  "lowAlphaText": 9,
+  "importantCount": 1435,
+  "lowAlphaText": 3,
   "transitionAll": 1,
   "corruptedMdiNames": 0,
   "formatFnForks": 13,
   "clickableDivs": 88,
   "outlineNone": 16,
-  "rawMonoColors": 355
+  "rawMonoColors": 194
 }

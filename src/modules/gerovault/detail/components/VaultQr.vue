@@ -1,5 +1,5 @@
 <template>
-  <!-- A QR code needs contrast: a justified solid (white), not glass. -->
+  <!-- A QR code needs contrast: a justified solid, not glass. -->
   <div class="vault-qr" role="img" :aria-label="label">
     <canvas ref="canvas" :width="size" :height="size" data-test="vault-qr"></canvas>
   </div>
