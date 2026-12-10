@@ -16,7 +16,7 @@ const light = {
   canvas: '#FFFFFF',
   surface: '#F6F8FA',
   raised: '#EEF1F4',
-  overlay: '#E4E8EC',
+  overlay: '#E8ECEF',
   text1: '#0F1A24',
   text2: '#3C4955',
   text3: '#53606C',

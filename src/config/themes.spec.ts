@@ -52,11 +52,18 @@ describe('chain accents', () => {
     expect(chainAccents.solana.light.accent).toBe('#047857');
   });
 
-  it('holds the light UI gradient stops to 3:1 on white', () => {
+  // Light canvas, surface, raised and overlay (tokens.css light block; the
+  // contrast gate reads them from the file itself).
+  const LIGHT_SURFACES = ['#FFFFFF', '#F6F8FA', '#EEF1F4', '#E8ECEF'];
+
+  it('holds the light accent to 4.5:1 and the UI gradient stops to 3:1 on every light surface', () => {
     for (const key of CHAINS) {
-      const { gradient1, gradient2 } = chainAccents[key].light;
-      expect(contrast(gradient1, '#FFFFFF')).toBeGreaterThanOrEqual(3);
-      expect(contrast(gradient2, '#FFFFFF')).toBeGreaterThanOrEqual(3);
+      const { accent, gradient1, gradient2 } = chainAccents[key].light;
+      for (const bg of LIGHT_SURFACES) {
+        expect(contrast(accent, bg)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(gradient1, bg)).toBeGreaterThanOrEqual(3);
+        expect(contrast(gradient2, bg)).toBeGreaterThanOrEqual(3);
+      }
     }
   });
 });

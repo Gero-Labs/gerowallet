@@ -9,9 +9,9 @@ export type ChainKey = 'cardano' | 'bitcoin' | 'midnight' | 'solana';
  *  (and its on-grad text); only the flat accent and the gradient's UI parts
  *  (active nav indicator, chain dot, header hairline) get darker stops. */
 export interface ChainAccentLight {
-  /** Flat accent on light surfaces: AA-normal (4.5:1) on canvas, surface and raised. */
+  /** Flat accent on light surfaces: AA-normal (4.5:1) on every one of them. */
   accent: string;
-  /** UI-part gradient stops (--g-grad-ui-1/2): each at least 3:1 on #FFFFFF. */
+  /** UI-part gradient stops (--g-grad-ui-1/2): each at least 3:1 on every light surface. */
   gradient1: string;
   gradient2: string;
   /** On-gradient text in light. Omit to keep the chain's dark onGrad. */
@@ -40,7 +40,7 @@ export const chainAccents: Record<ChainKey, ChainAccent> = {
   },
   bitcoin: {
     accent: '#F7931A', gradient1: '#F7931A', gradient2: '#FFB84D',
-    light: { accent: '#A64B06', gradient1: '#C2410C', gradient2: '#D97706' },
+    light: { accent: '#A64B06', gradient1: '#C2410C', gradient2: '#B45309' },
   },
   // Midnight: black-and-white base with a moonlit-purple accent. Bright violet
   // for flat use (icons/links/active); a DARK black->purple gradient for CTAs

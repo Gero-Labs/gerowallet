@@ -106,18 +106,17 @@ for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
 // CTA text must survive every chain's gradient stops, in both themes, using
 // THAT chain's own on-grad color (Midnight uses white on its purple gradient).
 // Light chain accents. The flat accent is text (links, active tab labels), so it
-// is AA-normal on canvas, surface and raised; overlay (menus, sheets) carries it
-// at the 3:1 floor the dark theme gives text-3 there. The UI gradient stops
-// (--g-grad-ui-1/2: tab indicator, header hairline, progress) are non-text parts,
-// 3:1 on the light canvas. The CTA keeps the chain's own gradient in light, so
-// its text is checked on those stops again with light's on-grad.
+// is AA-normal on every light surface. The UI gradient stops (--g-grad-ui-1/2:
+// tab indicator, header hairline, progress) are non-text parts drawn on any
+// surface, so each is 3:1 on every light surface. The CTA keeps the chain's own
+// gradient in light, so its text is checked on those stops again with light's on-grad.
 const CHAINS = { cardano, bitcoin, midnight, solana };
 for (const [ck, c] of Object.entries(CHAINS)) {
   for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
-    checks.push([`[light] ${ck}Accent on ${s}`, c.light.accent, L[s], s === 'overlay' ? 3.0 : 4.5]);
+    checks.push([`[light] ${ck}Accent on ${s}`, c.light.accent, L[s], 4.5]);
+    checks.push([`[light] ${ck}GradUi1 on ${s}`, c.light.uiGradient1, L[s], 3.0]);
+    checks.push([`[light] ${ck}GradUi2 on ${s}`, c.light.uiGradient2, L[s], 3.0]);
   }
-  checks.push([`[light] ${ck}GradUi1 on canvas`, c.light.uiGradient1, L.canvas, 3.0]);
-  checks.push([`[light] ${ck}GradUi2 on canvas`, c.light.uiGradient2, L.canvas, 3.0]);
   for (const theme of ['dark', 'light']) {
     const on = theme === 'light' ? c.light.onGrad : c.onGrad;
     checks.push([`[${theme}] onGrad on ${ck}Grad1`, on, c.gradient1, 4.5]);

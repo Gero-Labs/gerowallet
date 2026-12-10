@@ -30,6 +30,7 @@ vi.mock('@/shared/composables/useAvailableWallets', () => ({ useAvailableWallets
 vi.mock('@/shared/composables/useChainAccent', () => ({ applyChainAccent: vi.fn() }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, tc: (key: string) => key }) }));
 vi.mock('@/plugins/i18n', () => ({ default: { locale: 'us' } }));
+vi.mock('@/plugins/vuetify', () => ({ updateVuetifyTheme: vi.fn() }));
 vi.mock('@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue', () => ({ default: h.stubChild('WalletOnboarding', ['network', 'devMode', 'addAccountTo']) }));
 vi.mock('@/modules/welcome/components/WalletCreation/WalletCreation.vue', () => ({ default: h.stubChild('WalletCreation') }));
 vi.mock('@/modules/welcome/components/LegalFooter/LegalFooter.vue', () => ({ default: h.stubChild('LegalFooter') }));

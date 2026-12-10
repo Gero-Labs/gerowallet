@@ -113,6 +113,8 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import WelcomeHelpPanel from '@/modules/welcome/components/WelcomeHelp/WelcomeHelpPanel.vue';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
 import { applyChainAccent } from '@/shared/composables/useChainAccent';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
+import { updateVuetifyTheme } from '@/plugins/vuetify';
 
 // Help panel: one toggle button in the corner. The panel itself owns focus, Escape and its fallbacks.
 const helpOpen = ref(false);
@@ -143,7 +145,16 @@ watch(devMode, (val) => {
 // the welcome background already follows the previewed network. Drive the same
 // --g-* slots here from selectedNetwork so the Get Started CTA gradient and any
 // accent-tinted chrome match the chosen chain.
-watch(selectedNetwork, (n) => applyChainAccent(n?.blockchain), { immediate: true });
+// A theme flip re-runs useChainAccent's watcher, which writes the signed-in
+// chain (Cardano when none) into the CSS slots and Vuetify. Watching the theme
+// too, with flush 'post' so this runs after that global watcher, keeps the
+// previewed chain, here and in onboarding's "Add account" preview (it shares
+// selectedNetwork). Vuetify is re-pointed only on a flip: on a network change
+// the network selector already does it.
+watch([selectedNetwork, resolvedTheme], ([n, theme], previous) => {
+  applyChainAccent(n?.blockchain, theme);
+  if (previous && previous[1] !== theme) updateVuetifyTheme(n?.blockchain ?? 'Cardano', theme);
+}, { immediate: true, flush: 'post' });
 // The preview writes the shared slots, but useChainAccent writes them again only
 // when the signed-in wallet's CHAIN changes. A page that opens before the worker's
 // login reaches it lands here first, and the wallet's chain is already set (or is

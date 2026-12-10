@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/plugins/i18n', () => ({ default: { locale: 'us' }, getLocaleCode: () => 'en-US' }));
@@ -44,21 +46,36 @@ describe('vuetify themes', () => {
     }
   });
 
-  it('has a light theme built from the light tokens', () => {
+  it('has a light theme whose copied neutrals and semantics equal tokens.css', () => {
+    // vuetify.ts repeats the light block's hex values; read the canonical file so
+    // the two copies can never drift.
+    const css = readFileSync(resolve(process.cwd(), 'src/shared/styles/tokens.css'), 'utf8');
+    const block = css.match(/^:root\[data-theme='light'\]\s*\{([\s\S]*?)^\}/m)?.[1] ?? '';
+    const tok = (name: string): string => {
+      const m = block.match(new RegExp(`^\\s*--${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`, 'm'));
+      if (!m) throw new Error(`--${name} missing from the light block of tokens.css`);
+      return m[1];
+    };
     const light = vuetify.theme.themes.value['light'];
     expect(light.dark).toBe(false);
     expect(light.colors).toMatchObject({
-      background: '#FFFFFF',
-      surface: '#F6F8FA',
-      'surface-light': '#EEF1F4',
-      overlayBackground: '#E4E8EC',
-      textPrimary: '#0F1A24',
-      textSecondary: '#3C4955',
-      textMuted: '#53606C',
-      error: '#C4281C',
-      success: '#12703F',
-      warning: '#835600',
-      info: '#1F55C0',
+      background: tok('g-canvas'),
+      contentBackground: tok('g-canvas'),
+      navigationDrawerBackground: tok('g-canvas'),
+      surface: tok('g-surface'),
+      appBarBackground: tok('g-surface'),
+      cardBackground: tok('g-surface'),
+      'surface-light': tok('g-raised'),
+      raisedBackground: tok('g-raised'),
+      overlayBackground: tok('g-overlay'),
+      'surface-bright': tok('g-text-1'),
+      textPrimary: tok('g-text-1'),
+      textSecondary: tok('g-text-2'),
+      textMuted: tok('g-text-3'),
+      error: tok('g-error'),
+      success: tok('g-success'),
+      warning: tok('g-warning'),
+      info: tok('g-info'),
     });
   });
 
