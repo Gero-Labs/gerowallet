@@ -7,171 +7,79 @@
     :min-height="639"
     :subtitle="t('staking.delegateSubtitle', { currency: networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network) })"
   >
-    <v-card-text class="px-0 justify-center text-center" style="z-index: 1" v-if="pool">
-      <v-alert border="start" color="primary" type="info" prominent class="text-left">
-        <ul>
-          <li>{{ $t('staking.youCanOnlyDelegateToOne') }}</li>
-          <li>{{ $t('staking.canSwitchPools') }}</li>
-          <li>{{ $t('staking.canCancelDelegation') }}</li>
-        </ul>
-      </v-alert>
-      <v-list-item lines="three" class="px-0">
-        <div class="text-left g-list-content">
-          <v-list-item-title class="text-h5 mb-1">
-            {{ `[${pool.ticker}] ${pool.name}` }}
-          </v-list-item-title>
-          <v-list-item-subtitle>{{ pool.description }}</v-list-item-subtitle>
-          <v-list-item-subtitle v-if="pool"
-            >{{ filters.truncate(pool.pool_id_bech32)
-            }}<CopyButton class="ml-1" :value="pool.pool_id_bech32" x-small></CopyButton
-          ><ExplorerLink type="pool" :id="pool.pool_id_bech32" x-small
-          /></v-list-item-subtitle>
+    <v-card-text class="px-0 dlg-body" style="z-index: 1" v-if="pool">
+      <!-- The pool: who you delegate to, with the figures that matter for choosing. -->
+      <div class="dlg-pool">
+        <div class="dlg-pool-text">
+          <div class="t-heading dlg-pool-name">{{ `[${pool.ticker}] ${pool.name}` }}</div>
+          <div v-if="pool.description" class="t-body-sm">{{ pool.description }}</div>
+          <div class="dlg-pool-id g-mono">
+            {{ filters.truncate(pool.pool_id_bech32) }}<CopyButton class="ml-1" :value="pool.pool_id_bech32" x-small></CopyButton><ExplorerLink type="pool" :id="pool.pool_id_bech32" x-small />
+          </div>
         </div>
-
-        <v-avatar size="80" v-if="poolExtendedInfo(pool)?.info?.url_png_icon_64x64">
+        <v-avatar size="56" v-if="poolExtendedInfo(pool)?.info?.url_png_icon_64x64">
           <img :src="poolExtendedInfo(pool).info.url_png_icon_64x64" alt="" @error="fallbackImage" />
         </v-avatar>
-      </v-list-item>
-      <v-layout>
-        <v-row no-gutters>
-          <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{
-              pool.block_count?.toLocaleString('en-US')
-            }}</v-card-title>
-            <v-card-subtitle class="text-left pb-2">{{ $t('staking.lifetimeBlocks') }}</v-card-subtitle>
-          </v-col>
-          <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{ pool.live_delegators }}</v-card-title>
-            <v-card-subtitle class="text-left pb-2">{{ $t('staking.liveDelegators') }}</v-card-subtitle>
-          </v-col>
-          <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{
-              filters.toCurrency(
-                pool.live_stake,
-                false,
-                0,
-                networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)
-              )
-            }}</v-card-title>
-            <v-card-subtitle class="text-left pb-2">{{ $t('staking.liveStake') }}</v-card-subtitle>
-          </v-col>
-          <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white"
-              >{{ pool.ros?.toLocaleString('en-US', { maximumFractionDigits: 2 }) }}%
-            </v-card-title>
-            <v-card-subtitle class="text-left pb-2">{{ $t('staking.ros') }}</v-card-subtitle>
-          </v-col>
-        </v-row>
-      </v-layout>
-      <v-card-title class="pt-0 px-0" style="color: white">
-        <v-progress-linear
-          rounded
-          :color="filters.getColor(pool.live_saturation)"
-          height="32"
-          :model-value="pool.live_saturation"
-          striped
-        >
-          <template v-slot:default="{ value }">
-            <strong>{{ Math.ceil(value) }}%</strong>
-          </template>
-        </v-progress-linear>
-      </v-card-title>
-      <v-card-subtitle class="text-left pb-0 px-0">{{ $t('staking.liveSaturation') }}</v-card-subtitle>
+      </div>
+
+      <dl class="dlg-tiles">
+        <div class="dlg-tile glass-tier">
+          <dt class="t-label">{{ $t('staking.ros') }}</dt>
+          <dd class="g-num">{{ pool.ros?.toLocaleString('en-US', { maximumFractionDigits: 2 }) }}%</dd>
+        </div>
+        <div class="dlg-tile glass-tier">
+          <dt class="t-label">{{ $t('staking.liveSaturation') }}</dt>
+          <dd class="g-num" :style="{ color: Number(pool.live_saturation) >= 90 ? 'var(--g-warning)' : 'var(--g-success)' }">{{ Math.ceil(Number(pool.live_saturation ?? 0)) }}%</dd>
+        </div>
+        <div class="dlg-tile glass-tier">
+          <dt class="t-label">{{ $t('staking.lifetimeBlocks') }}</dt>
+          <dd class="g-num">{{ pool.block_count?.toLocaleString('en-US') }}</dd>
+        </div>
+        <div class="dlg-tile glass-tier">
+          <dt class="t-label">{{ $t('staking.liveDelegators') }}</dt>
+          <dd class="g-num">{{ pool.live_delegators?.toLocaleString('en-US') }}</dd>
+        </div>
+      </dl>
+
+      <!-- The vote delegate is a separate choice, made in Governance: shown here only when none is set. -->
+      <div v-if="account && !account.drep_id" class="dlg-note" role="status" data-test="delegate-vote-note">
+        <v-icon size="18" class="dlg-note-icon">mdi-information-outline</v-icon>
+        <span>
+          <strong>{{ $t('staking.voteSeparateTitle') }}</strong>
+          {{ $t('staking.voteSeparateDesc') }}
+          <router-link :to="{ name: 'governanceMe' }" @click="emit('close')">{{ $t('staking.voteSet') }}</router-link>
+        </span>
+      </div>
+
+      <!-- What the delegation does, as a receipt (the Withdraw dialog's pattern). -->
+      <div v-if="account" class="dlg-receipt glass-tier" data-test="delegate-receipt">
+        <div class="dlg-row">
+          <span class="dlg-k">{{ $t('staking.staked') }}<small>{{ $t('staking.stakedDesc') }}</small></span>
+          <span class="dlg-v g-num">{{ filters.toCurrency(account.controlled_amount, false, 2, currency, '', true) }}</span>
+        </div>
+        <div class="dlg-row" v-if="depositFee > 0">
+          <span class="dlg-k">{{ $t('staking.depositFee') }}<small>{{ $t('staking.depositReturned') }}</small></span>
+          <span class="dlg-v g-num">{{ filters.toCurrency(depositFee, false, 2, currency, '', true) }}</span>
+        </div>
+        <div class="dlg-row">
+          <span class="dlg-k">{{ $t('signTx.networkFee') }}</span>
+          <span class="dlg-v g-num">{{ filters.toCurrency(tx?.body?.fee?.toString() || '0', false, 2, currency, '', true) }}</span>
+        </div>
+        <div class="dlg-row dlg-row--total">
+          <span class="dlg-k">{{ $t('staking.leavesWalletNow') }}</span>
+          <span class="dlg-v g-num">{{ filters.toCurrency(depositFee + Number(tx?.body?.fee?.toString() || '0'), false, 2, currency, '', true) }}</span>
+        </div>
+      </div>
+
+      <p v-if="account" class="t-caption dlg-caption">
+        {{ $t('staking.epochYieldLine', { amount: filters.toCurrency((Number(account.controlled_amount) * Number(pool.ros ?? 0)) / 100 / 73, false, 2, currency) }) }}
+        {{ $t('staking.canSwitchPools') }}
+      </p>
     </v-card-text>
     <v-card-actions class="justify-center text-center pt-0 px-0" v-if="pool && account" style="display: block">
       <v-form ref="formRef" v-model="valid">
         <v-row no-gutters>
-          <v-col :cols="cols">
-            <h4>
-              <v-tooltip location="bottom"  content-class="custom-tooltip">
-                <template v-slot:activator="{ props: activatorProps }">
-                  <span v-bind="activatorProps"  class="underline-tooltip">{{ $t('staking.delegationAmt') }}</span>
-                </template>
-                <div>
-                  {{ $t('staking.delegationAmtTooltip') }}
-                </div>
-              </v-tooltip>
-            </h4>
-            <h4>
-              <strong>{{
-                filters.toCurrency(
-                  account.controlled_amount,
-                  false,
-                  0,
-                  networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)
-                )
-              }}</strong>
-            </h4>
-          </v-col>
-          <v-col :cols="cols">
-            <h4>
-              <v-tooltip location="bottom"  content-class="custom-tooltip">
-                <template v-slot:activator="{ props: activatorProps }">
-                  <span v-bind="activatorProps"  class="underline-tooltip">{{ $t('staking.epochYield') }}</span>
-                </template>
-                <div>
-                  {{ $t('staking.epochYieldTooltip') }}
-                </div>
-              </v-tooltip>
-            </h4>
-            <h4>
-              ~<strong>{{
-                filters.toCurrency(
-                  (Number(account?.controlled_amount) * pool.ros) / 100 / 73,
-                  false,
-                  2,
-                  networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)
-                )
-              }}</strong>
-            </h4>
-          </v-col>
-          <v-col :cols="cols" v-if="depositFee > 0">
-            <h4>
-              <v-tooltip location="bottom"  content-class="custom-tooltip">
-                <template v-slot:activator="{ props: activatorProps }">
-                  <span v-bind="activatorProps"  class="underline-tooltip">{{ $t('staking.depositFee') }}</span>
-                </template>
-                <div>
-                  <div>{{ $t('staking.depositFeeDesc1') }}</div>
-                  <div>{{ $t('staking.depositFeeDesc2') }}</div>
-                  <div>{{ $t('staking.depositFeeDesc3') }}</div>
-                </div>
-              </v-tooltip>
-            </h4>
-            <h4>
-              <strong>{{
-                filters.toCurrency(
-                  depositFee,
-                  false,
-                  0,
-                  networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)
-                )
-              }}</strong>
-            </h4>
-          </v-col>
-          <v-col :cols="cols">
-            <h4>
-              <v-tooltip location="bottom"  content-class="custom-tooltip">
-                <template v-slot:activator="{ props: activatorProps }">
-                  <span v-bind="activatorProps"  class="underline-tooltip">{{ $t('staking.txFee') }}</span>
-                </template>
-                <div>
-                  {{ $t('staking.txFeeTooltip') }}
-                </div>
-              </v-tooltip>
-            </h4>
-            <h4>
-              <strong>{{
-                filters.toCurrency(
-                  tx?.body?.fee?.toString() || '0',
-                  false,
-                  0,
-                  networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)
-                )
-              }}</strong>
-            </h4>
-          </v-col>
-          <v-col cols="12" class="pt-6" style="display: flex; justify-content: space-evenly">
+          <v-col cols="12" class="pt-2" style="display: flex; justify-content: space-evenly">
             <!-- Transaction Authentication Section -->
             <TransactionAuthSection
               :wallet-type="loggedWallet.type"
@@ -358,13 +266,7 @@ const depositFee = computed(() => {
   return deposit ? Number(deposit) : 0;
 });
 
-const cols = computed(() => {
-  if (depositFee.value > 0) {
-    return 3;
-  } else {
-    return 4;
-  }
-});
+const currency = computed(() => networks.resolveCurrencySymbol(loggedWallet.value?.chain, loggedWallet.value?.network));
 
 const signDelegationTx = async () => {
   await handleSign(formRef.value || undefined);
@@ -388,15 +290,25 @@ const fallbackImage = (e: Event): void => {
 };
 </script>
 <style scoped>
-.underline-tooltip {
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-underline-offset: 2px;
-  transition: opacity 0.2s ease;
-}
-
-.underline-tooltip:hover {
-  opacity: 0.8;
-}
+.dlg-body { display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
+.dlg-pool { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--g-s-4); }
+.dlg-pool-text { display: flex; flex-direction: column; gap: var(--g-s-1); min-width: 0; }
+.dlg-pool-id { display: flex; align-items: center; color: var(--g-text-3); }
+.dlg-tiles { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--g-s-3); }
+.dlg-tile { padding: var(--g-s-3) var(--g-s-4); display: flex; flex-direction: column; gap: var(--g-s-1); }
+.dlg-tile dd { margin: 0; font-size: 16px; font-weight: 600; color: var(--g-text-1); }
+.dlg-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-control); border: 1px solid var(--g-hairline-2); font-size: 13px; color: var(--g-text-2); }
+.dlg-note strong { color: var(--g-text-1); font-weight: 600; }
+.dlg-note a { color: var(--g-accent); }
+.dlg-note-icon { color: var(--g-info); flex: none; }
+.dlg-receipt { padding: var(--g-s-2) var(--g-s-4); display: flex; flex-direction: column; }
+.dlg-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--g-s-4); padding: var(--g-s-2) 0; border-bottom: 1px solid var(--g-hairline-1); }
+.dlg-row:last-child { border-bottom: 0; }
+.dlg-k { display: flex; flex-direction: column; gap: var(--g-s-1); font-size: 14px; color: var(--g-text-2); }
+.dlg-k small { font-size: 12px; color: var(--g-text-3); }
+.dlg-v { font-size: 14px; color: var(--g-text-1); text-align: right; }
+.dlg-row--total .dlg-k { color: var(--g-text-1); font-weight: 500; }
+.dlg-row--total .dlg-v { font-size: 18px; font-weight: 600; }
+.dlg-caption { margin: 0; }
+@media (max-width: 700px) { .dlg-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
