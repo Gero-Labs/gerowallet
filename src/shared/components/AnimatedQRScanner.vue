@@ -409,7 +409,7 @@ defineExpose({
 }
 
 .status-message.error {
-  color: #ff5252;
+  color: var(--g-error-bright);
 }
 
 .status-message.permission-needed {

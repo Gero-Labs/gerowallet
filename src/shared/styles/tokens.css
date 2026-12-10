@@ -115,6 +115,9 @@
   /* Modal scrim (v-dialog / v-overlay `scrim`); Vuetify applies its own opacity.
      Black in dark, as --g-canvas and `black` were; a dark ink in light. */
   --g-scrim: #000;
+  /* Scrim of a dialog stacked over a dialog: the overlay grey in dark (as it
+     rendered), the ink scrim in light. */
+  --g-scrim-soft: var(--g-overlay);
   /* Cover: an overlay whose own content (a form, QR instructions, the camera
      scanner) is drawn on the scrim. Black in dark, as it rendered; a pale cover
      in light so that content keeps the ink text ramp. */
@@ -309,6 +312,15 @@
   /* DUST battery gold: the charging icon and value */
   --g-dust-gold: #ECC985;
   --g-dust-gold-hi: #F3DDAE;
+  /* A pending amount (recent transactions), and the full-battery DUST value */
+  --g-pending: #FEC84B;
+  --g-dust-pale: #FFE9B2;
+  /* Bright cyan for a checked consent box, and the error / perps greens and reds
+     that were literals: each dark value is the literal it replaced */
+  --g-cyan-bright: #00DFF3;
+  --g-error-bright: #FF5252;
+  --g-perps-up: #26FAB0;
+  --g-perps-down: #F6465D;
   /* The Cardano cyan as an icon (pending dApp request banner) */
   --g-cyan-icon: #33C7DD;
   /* Midnight navy wells: the proof-server toggle track and the DUST bar track */
@@ -361,6 +373,12 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
+  /* Chain accent default until useChainAccent runs: Cardano's light pair
+     (src/config/themes.ts), so the first frame is not dark cyan on white. */
+  --g-accent: #0B7285;
+  --g-grad-1: #0891B2;
+  --g-grad-2: #0D9488;
+
   --g-canvas: #FFFFFF;
   --g-surface: #F6F8FA;
   --g-raised: #EEF1F4;
@@ -388,6 +406,7 @@
   --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
   --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
   --g-scrim: #0F1A24;
+  --g-scrim-soft: var(--g-scrim);
   --g-scrim-cover: #F6F8FA;
   --g-ribbon-text: #FFFFFF;
 
@@ -532,6 +551,12 @@
   --g-icon-dim: #53606C;
   --g-dust-gold: #7A5300;
   --g-dust-gold-hi: #7A5300;
+  --g-pending: var(--g-warning);
+  --g-dust-pale: var(--g-dust-text);
+  --g-cyan-bright: var(--g-cyan-text);
+  --g-error-bright: var(--g-error);
+  --g-perps-up: var(--g-success);
+  --g-perps-down: var(--g-error);
   --g-cyan-icon: #0B7285;
   --g-navy-well-35: rgba(15, 26, 36, 0.06);
   --g-navy-well-55: rgba(15, 26, 36, 0.10);

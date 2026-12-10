@@ -33,7 +33,7 @@
         <v-checkbox
           v-model="acknowledged"
           :disabled="submitting"
-          color="#00c7f3"
+          color="var(--g-cyan-text)"
           hide-details
           class="mt-0 mb-3 consent-checkbox"
         >

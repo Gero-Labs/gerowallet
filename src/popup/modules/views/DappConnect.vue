@@ -12,7 +12,7 @@
             <div id="dapp-consent-check">
               <v-checkbox
                 class="check"
-                color="#00DFF3"
+                color="var(--g-cyan-bright)"
                 v-model="consent"
                 hide-details
                 :label="$t('navigation.viewAddressAndBalance')"

@@ -1,7 +1,7 @@
 <template>
   <div class="col-account">
     <div class="of-deposit-row">
-      <v-btn size="small" variant="outlined" class="of-deposit-btn" color="#26FAB0" @click="showDepositDialog = true">
+      <v-btn size="small" variant="outlined" class="of-deposit-btn" color="var(--g-perps-up)" @click="showDepositDialog = true">
         {{ $t('perpetuals.deposit') }}
       </v-btn>
       <v-btn size="small" variant="outlined" class="of-deposit-btn" color="var(--g-perps-muted)" @click="showWithdrawDialog = true">
@@ -156,6 +156,6 @@ function onWithdrawn() {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
-.clr-green { color: #26FAB0 !important; }
-.clr-red { color: #F6465D !important; }
+.clr-green { color: var(--g-perps-up) !important; }
+.clr-red { color: var(--g-perps-down) !important; }
 </style>

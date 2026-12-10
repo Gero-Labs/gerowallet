@@ -24,10 +24,14 @@ function block(theme) {
   return m[1];
 }
 const BLOCKS = { dark: block('dark'), light: block('light') };
-function tok(name, theme = 'dark') {
+function tok(name, theme = 'dark', depth = 0) {
   const m = BLOCKS[theme].match(new RegExp(`^\\s*--${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`, 'm'));
-  if (!m) { console.error(`FATAL: --${name} not found (or not a 6-digit hex) in the ${theme} block of tokens.css`); process.exit(2); }
-  return m[1];
+  if (m) return m[1];
+  // A token may alias another one (`--g-pending: var(--g-warning)`): follow it.
+  const alias = BLOCKS[theme].match(new RegExp(`^\\s*--${name}:\\s*var\\(--([a-z0-9-]+)\\)\\s*;`, 'm'));
+  if (alias && depth < 3) return tok(alias[1], theme, depth + 1);
+  console.error(`FATAL: --${name} not found (or not a 6-digit hex) in the ${theme} block of tokens.css`);
+  process.exit(2);
 }
 function chain(key) {
   const m = THEMES.match(
@@ -111,6 +115,8 @@ for (const [name, min] of [
   ['g-icon-faint', 3.0],
   ['g-text-a60', 4.5], ['g-success-soft', 4.5], ['g-chart-cyan-axis', 4.5], ['g-chart-amber-axis', 4.5],
   ['g-icon-dim', 3.0], ['g-dust-gold', 4.5], ['g-dust-gold-hi', 4.5], ['g-cyan-icon', 3.0],
+  ['g-pending', 4.5], ['g-dust-pale', 4.5], ['g-error-bright', 4.5], ['g-perps-up', 4.5], ['g-perps-down', 4.5],
+  ['g-cyan-bright', 3.0],
 ]) {
   const hex = tok(name, 'light');
   for (const s of ['canvas', 'surface', 'raised', 'overlay']) checks.push([`[light] ${name} on ${s}`, hex, L[s], min]);
