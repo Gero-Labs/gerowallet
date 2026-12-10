@@ -208,6 +208,8 @@
           <v-tab value="swap">{{ $t('market.swap') }}</v-tab>
           <v-tab value="depth">{{ $t('market.depth') }}</v-tab>
           <v-tab v-if="token.unit !== 'lovelace'" value="markets">{{ $t('market.markets') }}</v-tab>
+          <!-- Shown only when the token's metadata or price row has something to add. -->
+          <v-tab v-if="aboutTabShown" value="about">{{ $t('tokenInsights.aboutTab') }}</v-tab>
           <!-- Shown only once their routes answer (not deployed yet = never shown). -->
           <v-tab v-if="holdersTabShown" value="holders">{{ $t('market.holders') }}</v-tab>
           <v-tab v-if="ordersTabShown" value="orders">{{ $t('tokenInsights.ordersTab') }}</v-tab>
@@ -323,6 +325,11 @@
           <CrossDexPrices :asset-id="token.unit" />
         </div>
 
+        <!-- About tab: category, description, links, supply (issuer metadata is untrusted) -->
+        <div v-else-if="rightTab === 'about' && tokenProfile" key="about">
+          <TokenAboutTab :profile="tokenProfile" :withheld="tokenProfileWithheld" :format-usd="formatUsdInCurrency" />
+        </div>
+
         <!-- Holders tab: most active traders and top holders -->
         <div v-else-if="rightTab === 'holders'" key="holders">
           <TokenHoldersTab
@@ -392,6 +399,8 @@ import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 import { FOUR_HOUR_TIMEFRAME, TOKEN_CHART_TIMEFRAMES, loadFourHourCandles } from '@/modules/market/composables/useTokenCandles';
 import { useTokenHolders } from '@/modules/market/composables/useTokenHolders';
 import { useTokenOrders } from '@/modules/market/composables/useTokenOrders';
+import { useTokenProfile } from '@/modules/market/composables/useTokenProfile';
+import TokenAboutTab from './TokenAboutTab.vue';
 
 const chainLogo = computed(() =>
   networks.resolveCurrencyImage(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network) || ''
@@ -557,9 +566,14 @@ const ownOrdersUnit = computed(() => (tokenPolicyId.value && tokenAssetName.valu
 const { orders: ownOrders, tabVisible: ordersTabVisible, reload: reloadOwnOrders } = useTokenOrders(ownOrdersUnit);
 const holdersTabShown = computed(() => !!tokenPolicyId.value && holdersTabVisible.value);
 const ordersTabShown = computed(() => !!tokenPolicyId.value && ordersTabVisible.value);
+// About tab: nothing is fetched for ADA (no unit) or off a Cardano wallet.
+const {
+  profile: tokenProfile, withheld: tokenProfileWithheld, tabVisible: aboutTabShown,
+} = useTokenProfile(computed(() => props.token.unit), computed(() => !!props.token.verified));
 // A tab that goes away while open (its token changed under it) falls back to Swap.
-watch([holdersTabShown, ordersTabShown], ([holders, orders]) => {
-  if ((rightTab.value === 'holders' && !holders) || (rightTab.value === 'orders' && !orders)) rightTab.value = 'swap';
+watch([holdersTabShown, ordersTabShown, aboutTabShown], ([holders, orders, about]) => {
+  if ((rightTab.value === 'holders' && !holders) || (rightTab.value === 'orders' && !orders)
+    || (rightTab.value === 'about' && !about)) rightTab.value = 'swap';
 });
 // Orders change as the user trades: read them again each time the tab is opened.
 watch(rightTab, tab => { if (tab === 'orders') void reloadOwnOrders(); });
@@ -672,6 +686,11 @@ const compactStats = computed<CompactStat[]>(() => {
     ...rsiStat(tok),
   ];
 });
+
+/** A USD amount in the selected currency, as the stats tiles show it (the About tab's FDV). */
+function formatUsdInCurrency(usd: number): string {
+  return currencySymbol.value + formatCompact(convertUsd(usd));
+}
 
 /** Share of the 24h volume that is organic (arbitrage left out); N/A without a volume. */
 function organicVolumeShare(tok: MarketToken): string {

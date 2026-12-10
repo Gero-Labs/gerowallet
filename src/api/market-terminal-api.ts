@@ -3,6 +3,7 @@ import {
   marketAxiosInstance,
   toWalletAnalyticsResult,
   type CostBasisMethod,
+  type TokenPriceResponse,
   type WalletPnlSummary,
 } from './market-api';
 
@@ -584,6 +585,50 @@ export interface LossHarvestReport {
   tokens: LossHarvestToken[];
 }
 
+// ── Token metadata: GET /api/market/tokens/{assetId}/metadata ───────────────────────────────────
+
+/**
+ * Social and project links of a token (cardano-market-data MarketController#getTokenMetadata).
+ * Every value is whatever the source list holds, written by the token's issuer: UNTRUSTED, never
+ * bind one to an href without checking it. Keys are left out while unknown.
+ */
+export interface TokenSocialLinks {
+  website?: string;
+  twitter?: string;
+  discord?: string;
+  telegram?: string;
+  coinMarketCap?: string;
+  coinGecko?: string;
+}
+
+/**
+ * One token's metadata. Sources: name, ticker, decimals, description and url from the Cardano
+ * token registry (CIP-26: submitted by whoever holds the policy key; the registry checks the
+ * signature and format, not the text or the link). project, categories, verified and socialLinks
+ * from the Minswap token list (minswap-tokens, merged by Minswap after review); null when the token
+ * is not on it. All text is issuer-written.
+ */
+export interface TokenMetadataProfile {
+  assetId: string;
+  policyId: string;
+  assetName: string;
+  fingerprint: string | null;
+  name: string | null;
+  ticker: string | null;
+  decimals: number | null;
+  description: string | null;
+  /** The registry's `url`. */
+  url: string | null;
+  /** Logo as a URL or a data URL. */
+  imageUrl: string | null;
+  project: string | null;
+  /** Comma-joined category names. */
+  categories: string | null;
+  /** The Minswap token list's own `verified` flag; null when not listed. */
+  verified: boolean | null;
+  socialLinks?: TokenSocialLinks;
+}
+
 // ── API Methods ─────────────────────────────────────────────────────────────────────────────────
 
 const http = marketAxiosInstance;
@@ -651,6 +696,23 @@ export default {
   /** GET /api/prices/rsi: RSI(14) of every token, highest first. resolution '1h' (default) or '1D'. */
   async getRsi(resolution?: '1h' | '1D'): Promise<MarketReadResult<RsiEntry[]>> {
     return readMarket(() => http.get<RsiEntry[]>('/api/prices/rsi', { params: definedParams({ resolution }) }));
+  },
+
+  /**
+   * GET /api/market/tokens/{assetId}/metadata: registry and token-list metadata of one token.
+   * The engine answers 404 for a token it has no metadata for, so here 'unavailable' with status
+   * 404 means "nothing for THIS token", and only 403/405/501 mean the route is not served.
+   */
+  async getTokenMetadata(assetId: string): Promise<MarketReadResult<TokenMetadataProfile>> {
+    return readMarket(() => http.get<TokenMetadataProfile>(`/api/market/tokens/${assetId}/metadata`));
+  },
+
+  /**
+   * GET /api/market/prices/{assetId}: the token's own price row, which carries circulating supply,
+   * FDV, holders and firstSeen that the bulk list leaves out. 404 = no price row for this token.
+   */
+  async getTokenPriceRow(assetId: string): Promise<MarketReadResult<TokenPriceResponse>> {
+    return readMarket(() => http.get<TokenPriceResponse>(`/api/market/prices/${assetId}`));
   },
 
   /** GET /api/prices/currency-rate: ADA/USD now and 24 h / 7 d / 30 d ago, plus other currencies. */

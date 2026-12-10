@@ -7,7 +7,10 @@ import type { MarketToken } from '../composables/useMarketData';
 const mocks = vi.hoisted(() => ({
   candles: vi.fn(),
   fourHour: vi.fn(),
-  terminal: { getFlows: vi.fn(), getTopTraders: vi.fn(), getTokenHolders: vi.fn(), getOwnerOrders: vi.fn() },
+  terminal: {
+    getFlows: vi.fn(), getTopTraders: vi.fn(), getTokenHolders: vi.fn(), getOwnerOrders: vi.fn(),
+    getTokenMetadata: vi.fn(), getTokenPriceRow: vi.fn(),
+  },
 }));
 // The terminal routes are not deployed yet: every one answers "unavailable" unless a test says otherwise.
 vi.mock('@/api/market-terminal-api', () => ({ default: mocks.terminal }));
@@ -63,6 +66,7 @@ import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 import { resetTokenRouteAvailability } from '@/modules/market/composables/useTokenRouteAvailability';
+import { resetTokenProfileState } from '@/modules/market/composables/useTokenProfile';
 
 const unavailable = { state: 'unavailable', status: 404 } as const;
 
@@ -72,6 +76,7 @@ beforeEach(() => {
   mocks.fourHour.mockReset().mockResolvedValue([]);
   Object.values(mocks.terminal).forEach(fn => fn.mockReset().mockResolvedValue(unavailable));
   resetTokenRouteAvailability();
+  resetTokenProfileState();
 });
 afterEach(() => { document.body.innerHTML = ''; });
 
@@ -240,6 +245,54 @@ describe('TokenDetailPanel market insights', () => {
     await flushPromises();
     expect(wrapper.findAll('[data-test="token-trader-row"]')).toHaveLength(1);
     expect(wrapper.find('[data-test="token-top-holders"]').exists()).toBe(false);
+  });
+
+  describe('About tab', () => {
+    const profileMeta = {
+      assetId: 'a'.repeat(58), policyId: 'a'.repeat(56), assetName: '01', fingerprint: null, name: 'Fixture',
+      ticker: 'FIX', decimals: 0, description: 'Fixture token <b>for</b> tests', url: 'https://fixture.example/',
+      imageUrl: null, project: null, categories: null, verified: null,
+    };
+
+    it('shows About after Markets once the token has a profile, and opens it', async () => {
+      mocks.terminal.getTokenMetadata.mockResolvedValue({ state: 'ready', data: profileMeta });
+      const wrapper = render(token('01', { verified: true }));
+      await flushPromises();
+      expect(tabNames(wrapper)).toEqual(['market.swap', 'market.depth', 'market.markets', 'tokenInsights.aboutTab']);
+
+      await wrapper.findAll('[role="tab"]').find(item => item.text() === 'tokenInsights.aboutTab')!.trigger('click');
+      await flushPromises();
+      expect(wrapper.get('[data-test="token-about-description-text"]').text()).toBe('Fixture token <b>for</b> tests');
+      expect(wrapper.get('[data-test="token-about-link"]').attributes('href')).toBe('https://fixture.example/');
+      expect(wrapper.find('[data-test="swap-widget"]').exists()).toBe(false);
+    });
+
+    it('has no About tab for ADA, and asks nothing for it', async () => {
+      const wrapper = render(token('01', { unit: 'lovelace', ticker: 'ADA', verified: true }));
+      await flushPromises();
+      expect(tabNames(wrapper)).not.toContain('tokenInsights.aboutTab');
+      expect(mocks.terminal.getTokenMetadata).not.toHaveBeenCalled();
+    });
+
+    it('withholds an unverified token\'s description and links, and hides About when nothing else is left', async () => {
+      mocks.terminal.getTokenMetadata.mockResolvedValue({ state: 'ready', data: profileMeta });
+      const wrapper = render(token('01', { verified: false }));
+      await flushPromises();
+      expect(tabNames(wrapper)).not.toContain('tokenInsights.aboutTab');
+    });
+
+    it('shows an unverified token\'s figures without its links, with the withheld note', async () => {
+      mocks.terminal.getTokenMetadata.mockResolvedValue({ state: 'ready', data: profileMeta });
+      mocks.terminal.getTokenPriceRow.mockResolvedValue({ state: 'ready', data: { assetId: 'a'.repeat(58), holders: 12, label: 'Meme' } });
+      const wrapper = render(token('01', { verified: false }));
+      await flushPromises();
+      await wrapper.findAll('[role="tab"]').find(item => item.text() === 'tokenInsights.aboutTab')!.trigger('click');
+      await flushPromises();
+      expect(wrapper.get('[data-test="token-about-label"]').text()).toBe('Meme');
+      expect(wrapper.find('[data-test="token-about-link"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="token-about-description"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="token-about-withheld"]').exists()).toBe(true);
+    });
   });
 
   it('adds the organic share of the 24h volume to the stats', async () => {

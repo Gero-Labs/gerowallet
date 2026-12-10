@@ -37,6 +37,17 @@ export interface TokenPriceResponse {
   txnCount24h: number | null;
   makerCount24h: number | null;
   totalSupply: number | null;
+  /** Display units; left out of the JSON while unknown (the single-token row carries it). */
+  circulatingSupply?: number | null;
+  /** Total supply x price, USD; left out while unknown. */
+  fdv?: number | null;
+  /** How marketCap was derived: 'CIRCULATING', or 'TOTAL_SUPPLY' (then an upper bound equal to fdv). */
+  marketCapBasis?: string | null;
+  /**
+   * When the engine first saw a pool of this token, ISO date-time WITHOUT zone (server UTC).
+   * Not a listing date: tokens listed before the engine's history began show that start.
+   */
+  firstSeen?: string | null;
   marketCap: number | null;
   liquidity: number | null;
   holders: number | null;
