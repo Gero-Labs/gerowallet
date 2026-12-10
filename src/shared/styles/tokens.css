@@ -445,9 +445,9 @@
   --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.15) 45%, rgba(255, 255, 255, 0.4) 100%);
   --g-glass-liquid-fill: rgba(255, 255, 255, 0.55);
   --g-glass-highlight: rgba(255, 255, 255, 0.9);
-  --g-glass-fill-tier: rgba(255, 255, 255, 0.5);
-  --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.7);
-  --g-glass-fill-tier-active: rgba(255, 255, 255, 0.82);
+  --g-glass-fill-tier: rgba(255, 255, 255, 0.22);
+  --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.42);
+  --g-glass-fill-tier-active: rgba(255, 255, 255, 0.6);
 
   --g-shimmer: rgba(15, 26, 36, 0.06);
   --g-scrollbar-hover: rgba(15, 26, 36, 0.28);

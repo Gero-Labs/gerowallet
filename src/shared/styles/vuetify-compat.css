@@ -259,3 +259,14 @@
 :is(.v-application, .v-overlay-container) .white--text { color: var(--g-text-1); }
 :is(.v-application, .v-overlay-container) .black--text { color: var(--g-canvas); }
 :is(.v-application, .v-overlay-container) .transparent { background-color: transparent; }
+
+/* Light: a card marked `transparent` (the settings tabs) still took App.vue's
+   forced card fill, a pale slab on the dialog's frosted glass. Emptying the
+   variable that rule reads lets the glass show through, with no new forced
+   declaration; its tables follow. Dark keeps its fill: the selector needs light. */
+:root[data-theme='light'] .v-card.transparent {
+  --v-cardBackground-base: transparent;
+}
+:root[data-theme='light'] .v-card.transparent .v-table {
+  background: transparent;
+}
