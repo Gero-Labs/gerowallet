@@ -96,6 +96,17 @@ for (const [k, n] of Object.entries({
   error: 'g-error', success: 'g-success', warning: 'g-warning', info: 'g-info',
 })) L[k] = tok(n, 'light');
 themeChecks('light', L, false);
+// Component neutrals: in dark they are the exact white/grey literals the components
+// carried (alpha or not, so not checked here); in light they are solid and must be
+// AA-normal text, or 3:1 for the muted icon, on every light surface.
+for (const [name, min] of [
+  ['g-text-0', 4.5], ['g-text-a87', 4.5], ['g-text-a70', 4.5], ['g-text-a50', 4.5],
+  ['g-text-label', 4.5], ['g-note-text-success', 4.5], ['g-note-text-error', 4.5],
+  ['g-icon-muted', 3.0],
+]) {
+  const hex = tok(name, 'light');
+  for (const s of ['canvas', 'surface', 'raised', 'overlay']) checks.push([`[light] ${name} on ${s}`, hex, L[s], min]);
+}
 checks.push(['onGrad on grad1', T.onGrad, T.grad1, 4.5]);
 checks.push(['onGrad on grad2', T.onGrad, T.grad2, 4.5]);
 for (const s of ['canvas', 'surface', 'raised', 'overlay']) {

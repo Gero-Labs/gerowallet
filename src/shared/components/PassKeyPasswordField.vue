@@ -444,13 +444,13 @@ defineExpose({
 
 .passkey-icon-wrapper:hover {
   transform: scale(1.1);
-  background-color: rgba(255, 255, 255, 0.05);
+  background-color: var(--g-tint-05);
 }
 
 /* Active/pressed state for touch feedback */
 .passkey-icon-wrapper:active {
   transform: scale(0.95);
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: var(--g-tint-10);
 }
 
 .passkey-icon {

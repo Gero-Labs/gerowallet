@@ -49,7 +49,7 @@
 
     <!-- Hardware Wallet: BT Toggle -->
     <div v-else-if="showBtToggle" class="py-0" style="align-content: center;">
-      <v-card-subtitle class="pa-0 text-center justify-center pt-0" style="color: white">
+      <v-card-subtitle class="pa-0 text-center justify-center pt-0" style="color: var(--g-text-0)">
         <ToggleSwitch
           :text-left="usbText"
           icon-left="mdi-usb"

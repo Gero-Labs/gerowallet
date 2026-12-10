@@ -294,11 +294,11 @@ watch(isOpen, (val) => {
 
 .global-search-item:hover,
 .global-search-item-active {
-  background-color: rgba(255, 255, 255, 0.06) !important;
+  background-color: var(--g-tint-06) !important;
 }
 
 .global-search-footer {
-  background-color: rgba(0, 0, 0, 0.15);
+  background-color: var(--g-recess);
 }
 
 .monospace {

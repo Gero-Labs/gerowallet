@@ -26,6 +26,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { IChartApi, ISeriesApi, MouseEventParams, SolidColor, Time } from 'lightweight-charts';
 import { CandlestickSeries, createChart } from 'lightweight-charts';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 interface CandlestickDataPoint {
   time: Time;
@@ -58,13 +59,15 @@ const props = withDefaults(defineProps<Props>(), {
   symbol: 'ADA/USD',
   width: '100%',
   height: '200px',
-  theme: 'dark',
   enableRealtime: false,
   realtimeData: undefined,
   candleInterval: 300,
   pricePrecision: 4,
   priceMinMove: 0.0001,
 });
+
+// An explicit theme wins; otherwise the chart follows the appearance.
+const chartTheme = computed(() => props.theme ?? resolvedTheme.value);
 
 // Define emit with proper function signature
 interface Emits {
@@ -159,27 +162,27 @@ const initChart = async () => {
         attributionLogo: false,
         background: {
           type: 'solid' as const,
-          color: props.theme === 'dark' ? 'transparent' : '#FFFFFF'
+          color: 'transparent'
         } as SolidColor,
-        textColor: props.theme === 'dark' ? '#D1D4DC' : '#191919',
+        textColor: chartTheme.value === 'dark' ? '#D1D4DC' : '#3C4955',
       },
       grid: {
         vertLines: {
-          color: props.theme === 'dark' ? 'rgba(197, 203, 206, 0.1)' : 'rgba(197, 203, 206, 0.5)'
+          color: chartTheme.value === 'dark' ? 'rgba(197, 203, 206, 0.1)' : 'rgba(197, 203, 206, 0.5)'
         },
         horzLines: {
-          color: props.theme === 'dark' ? 'rgba(197, 203, 206, 0.1)' : 'rgba(197, 203, 206, 0.5)'
+          color: chartTheme.value === 'dark' ? 'rgba(197, 203, 206, 0.1)' : 'rgba(197, 203, 206, 0.5)'
         },
       },
       crosshair: {
         mode: 1, // CrosshairMode.Normal
       },
       rightPriceScale: {
-        borderColor: props.theme === 'dark' ? 'rgba(197, 203, 206, 0.2)' : 'rgba(197, 203, 206, 0.8)',
+        borderColor: chartTheme.value === 'dark' ? 'rgba(197, 203, 206, 0.2)' : 'rgba(197, 203, 206, 0.8)',
         visible: true,
       },
       timeScale: {
-        borderColor: props.theme === 'dark' ? 'rgba(197, 203, 206, 0.2)' : 'rgba(197, 203, 206, 0.8)',
+        borderColor: chartTheme.value === 'dark' ? 'rgba(197, 203, 206, 0.2)' : 'rgba(197, 203, 206, 0.8)',
         timeVisible: true,
         secondsVisible: false,
       },
@@ -385,7 +388,7 @@ watch(() => props.realtimeData, (newRealtimeData) => {
 }, { deep: true });
 
 // Watch for theme changes
-watch(() => props.theme, () => {
+watch(chartTheme, () => {
   initChart();
 });
 
@@ -448,7 +451,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.3);
+  background: var(--g-veil-30);
   border-radius: var(--g-r-control);
 }
 

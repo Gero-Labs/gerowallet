@@ -413,17 +413,17 @@ defineExpose({
 }
 
 .status-message.permission-needed {
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--g-text-a70);
 }
 
 .status-message.permission-needed .permission-text {
-  color: rgba(255, 255, 255, 0.87);
+  color: var(--g-text-a87);
   font-size: 16px;
   font-weight: 500;
 }
 
 .status-message.permission-needed .permission-hint {
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   font-size: 13px;
 }
 

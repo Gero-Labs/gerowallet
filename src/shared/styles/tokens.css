@@ -138,6 +138,50 @@
   /* Vuetify 2's dark neutral chip fill, kept for legacy chips */
   --g-chip-neutral: rgb(85, 85, 85);
 
+  /* Component neutrals. Each dark value is the exact literal a component
+     carried before themes (white, black or grey), so dark renders unchanged.
+     Text: pure and alpha white; light maps them onto the text ramp. */
+  --g-text-0: #FFFFFF;
+  --g-text-a87: rgba(255, 255, 255, 0.87);
+  --g-text-a70: rgba(255, 255, 255, 0.7);
+  --g-text-a50: rgba(255, 255, 255, 0.5);
+  --g-text-label: #CCCCCC;
+  --g-icon-muted: #C4C4C4;
+  /* Toast text on the glass notification */
+  --g-note-text-success: #F5FBF8;
+  --g-note-text-error: #F5FFF6;
+  /* Tints: white over dark for hovers, fills and lines; dark ink in light */
+  --g-tint-03: rgba(255, 255, 255, 0.03);
+  --g-tint-05: rgba(255, 255, 255, 0.05);
+  --g-tint-06: rgba(255, 255, 255, 0.06);
+  --g-tint-07: #FFFFFF12;
+  --g-tint-08: rgba(255, 255, 255, 0.08);
+  --g-tint-10: rgba(255, 255, 255, 0.1);
+  --g-tint-15: rgba(255, 255, 255, 0.15);
+  --g-tint-17: #FFFFFF2B;
+  --g-tint-20: rgba(255, 255, 255, 0.2);
+  --g-tint-27: #FFFFFF44;
+  /* Veils: black panes and backdrops in dark; white frost in light */
+  --g-veil-30: rgba(0, 0, 0, 0.3);
+  --g-veil-50: #00000080;
+  --g-veil-67: #000000AB;
+  --g-veil-88: #000000E0;
+  --g-veil-90: rgba(0, 0, 0, 0.90);
+  --g-veil-93: #000000EE;
+  /* A band set into a menu (search footer) */
+  --g-recess: rgba(0, 0, 0, 0.15);
+  /* The legacy see-through card (liquid-glass-card) */
+  --g-glass-card-fill: rgba(255, 255, 255, 0.18);
+  /* Legacy solid fields and wells */
+  --g-field: #0F0F0F;
+  --g-field-line: #272930;
+  --g-control: #292929;
+  --g-well: #141414;
+  --g-seed-chip: #5553;
+  /* Floating glass: drop shadow plus a top highlight */
+  --g-shadow-glass: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --g-shadow-lift: 0 8px 32px rgba(0, 0, 0, 0.3);
+
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
   --g-iso-cyan-s1: rgb(134, 233, 245);
@@ -232,6 +276,42 @@
   --g-scrollbar-hover: rgba(15, 26, 36, 0.28);
   /* Vuetify 2's light neutral chip fill */
   --g-chip-neutral: rgb(224, 224, 224);
+
+  /* Component neutrals: text lands on the light text ramp (AA, contrast.mjs),
+     tints become dark ink, veils become white frost. */
+  --g-text-0: #0F1A24;
+  --g-text-a87: #0F1A24;
+  --g-text-a70: #3C4955;
+  --g-text-a50: #53606C;
+  --g-text-label: #3C4955;
+  --g-icon-muted: #53606C;
+  --g-note-text-success: #0F1A24;
+  --g-note-text-error: #0F1A24;
+  --g-tint-03: rgba(15, 26, 36, 0.03);
+  --g-tint-05: rgba(15, 26, 36, 0.05);
+  --g-tint-06: rgba(15, 26, 36, 0.06);
+  --g-tint-07: rgba(15, 26, 36, 0.07);
+  --g-tint-08: rgba(15, 26, 36, 0.08);
+  --g-tint-10: rgba(15, 26, 36, 0.10);
+  --g-tint-15: rgba(15, 26, 36, 0.14);
+  --g-tint-17: rgba(15, 26, 36, 0.16);
+  --g-tint-20: rgba(15, 26, 36, 0.18);
+  --g-tint-27: rgba(15, 26, 36, 0.22);
+  --g-veil-30: rgba(255, 255, 255, 0.5);
+  --g-veil-50: rgba(255, 255, 255, 0.5);
+  --g-veil-67: rgba(255, 255, 255, 0.67);
+  --g-veil-88: rgba(255, 255, 255, 0.88);
+  --g-veil-90: rgba(255, 255, 255, 0.90);
+  --g-veil-93: rgba(255, 255, 255, 0.93);
+  --g-recess: rgba(15, 26, 36, 0.04);
+  --g-glass-card-fill: rgba(255, 255, 255, 0.6);
+  --g-field: #F6F8FA;
+  --g-field-line: rgba(15, 26, 36, 0.12);
+  --g-control: #EEF1F4;
+  --g-well: #F6F8FA;
+  --g-seed-chip: rgba(15, 26, 36, 0.08);
+  --g-shadow-glass: 0 8px 32px rgba(15, 26, 36, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --g-shadow-lift: 0 8px 32px rgba(15, 26, 36, 0.12);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

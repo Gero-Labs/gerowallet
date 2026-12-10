@@ -5,13 +5,13 @@
       'security-method-card',
       { 'security-method-card--selected': selected }
     ]"
-    :style="{ backgroundColor: '#00000080' }"
+    :style="{ backgroundColor: 'var(--g-veil-50)' }"
     @click="$emit('select')"
   >
     <!-- Icon + Title as list-item row -->
     <v-list-item class="px-4 pt-0" :class="benefits && benefits.length ? 'pb-1' : 'pb-3'" style="background: transparent;">
       <v-avatar :color="iconColor" size="24" class="mr-3 my-0 align-self-center">
-        <v-icon theme="dark" size="small">{{ icon }}</v-icon>
+        <v-icon :theme="glyphTheme" size="small">{{ icon }}</v-icon>
       </v-avatar>
       <div class="py-0 g-list-content">
         <v-list-item-title class="text-subtitle-1 white--text font-weight-medium d-flex align-center" style="white-space: normal;">
@@ -68,6 +68,10 @@ withDefaults(defineProps<Props>(), {
   selected: false,
   recommended: false,
 });
+
+// The glyph sits on the colored avatar, so it keeps the dark theme's
+// foreground in both appearances.
+const glyphTheme = 'dark';
 
 defineEmits(['select']);
 </script>
