@@ -5987,6 +5987,7 @@ export default {
   'transactions.delegatingToPool': 'Delegating to Pool',
   'transactions.delegation': 'Delegation',
   'transactions.swap': 'Swap',
+  'transactions.swapSteps': '{count} steps',
   'transactions.dexhunter': 'DexHunter',
   'transactions.steelswap': 'SteelSwap',
   'transactions.epoch': 'Epoch',
