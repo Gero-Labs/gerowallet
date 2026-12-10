@@ -5,7 +5,7 @@
         <v-container class="dashboard-container pa-0" style="position: relative">
           <!-- Background - Confined to dashboard working area -->
           <div
-            :class="dashboardBackground.className"
+            :class="[dashboardBackground.className, { 'is-light': resolvedTheme === 'light' }]"
             :style="{ backgroundImage: `url(${dashboardBackground.image})` }"
           ></div>
 
@@ -913,6 +913,16 @@ onBeforeUnmount(() => {
   &[style*='url('] {
     opacity: 1;
   }
+}
+
+/* Light (Frost): the same artwork, inverted with the hues turned back, so the black
+   sky becomes white and the chain colours stay. Replaces each dark brightness filter;
+   `is-light` is bound only in the light theme, so dark is untouched. */
+.cardano-background-dashboard.is-light,
+.solana-background-dashboard.is-light,
+.midnight-background-dashboard.is-light,
+.bitcoin-background-dashboard.is-light {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 /* Force progress bar colors to use CSS variables with higher specificity */

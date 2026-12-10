@@ -1,7 +1,7 @@
 <template>
   <div class="welcome-root">
     <!-- Full-width crisp background image -->
-    <div class="welcome-background">
+    <div class="welcome-background" :class="{ 'is-light': resolvedTheme === 'light' }">
       <!-- Two separate images for cross-fade transition -->
       <img
         :src="assets.cardanoBg"
@@ -235,6 +235,12 @@ const onWalletListNetwork = (n: NetworkInfo): void => {
    the welcome canvas wants the original orientation. */
 .welcome-background-image--cardano {
   transform: scale(-1, -1);
+}
+
+/* Light (Frost): the same artwork, inverted with the hues turned back (black sky
+   becomes white). `is-light` is bound only in the light theme. */
+.welcome-background.is-light .welcome-background-image {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .language-selector-container {

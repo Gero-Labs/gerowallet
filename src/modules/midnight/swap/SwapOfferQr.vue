@@ -47,7 +47,7 @@ watch(() => props.offer, draw, { flush: 'post' });
 .swap-qr__box {
   padding: var(--g-s-3);
   border-radius: var(--g-r-card);
-  background: white;
+  background: white; /* theme-invariant: scanners need the QR on white */
   line-height: 0;
 }
 </style>

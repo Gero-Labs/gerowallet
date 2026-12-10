@@ -375,10 +375,10 @@ function renderQRCode() {
       errorCorrectionLevel: 'M',
     },
     backgroundOptions: {
-      color: '#ffffff',
+      color: '#ffffff', // theme-invariant: scanners need the QR on white
     },
     dotsOptions: {
-      color: '#000000',
+      color: '#000000', // theme-invariant: QR modules stay black
       type: 'rounded'
     },
     cornersSquareOptions: {
@@ -571,7 +571,7 @@ function resetForm() {
 
 .qr-code-container {
   padding: 5px;
-  background: white;
+  background: white; /* theme-invariant: scanners need the QR on white */
   border-radius: 8px;
   display: inline-block;
   margin: 0 auto;

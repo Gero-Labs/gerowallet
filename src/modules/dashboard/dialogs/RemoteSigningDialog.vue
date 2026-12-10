@@ -565,9 +565,9 @@ async function renderQr(payload: PairingQrPayload) {
     // Level M (not Q): the payload embeds the wallet-control proof (~1-1.5 KB), so
     // trade some redundancy for capacity. No center logo, for the same reason.
     qrOptions: { typeNumber: 0, mode: 'Byte', errorCorrectionLevel: 'M' },
-    backgroundOptions: { color: '#ffffff' },
-    dotsOptions: { color: '#0a0c10' },
-    cornersSquareOptions: { type: 'extra-rounded', color: '#0a0c10' },
+    backgroundOptions: { color: '#ffffff' }, // theme-invariant: scanners need the QR on white
+    dotsOptions: { color: '#0a0c10' }, // theme-invariant: QR modules stay dark
+    cornersSquareOptions: { type: 'extra-rounded', color: '#0a0c10' }, // theme-invariant: QR modules stay dark
     cornersDotOptions: { type: 'dot', color: '#00b6d4' },
   });
   el.innerHTML = '';
@@ -731,7 +731,7 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   border-radius: var(--g-r-card);
   overflow: hidden;
-  background: #fff;
+  background: #fff; /* theme-invariant: scanners need the QR on white */
 }
 .rs-qr { display: block; line-height: 0; }
 .rs-qr :deep(svg) { display: block; width: 100%; height: auto; }

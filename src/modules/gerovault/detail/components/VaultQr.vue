@@ -28,7 +28,7 @@ watch(() => props.value, draw, { flush: 'post' });
   display: inline-flex;
   padding: var(--g-s-3);
   border-radius: var(--g-r-card);
-  background: white;
+  background: white; /* theme-invariant: scanners need the QR on white */
   line-height: 0;
 }
 </style>

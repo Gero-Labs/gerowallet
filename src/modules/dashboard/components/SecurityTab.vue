@@ -1030,7 +1030,7 @@ const options = computed((): Partial<Options> => ({
     crossOrigin: 'anonymous',
   },
   backgroundOptions: {
-    color: '#ffffff',
+    color: '#ffffff', // theme-invariant: scanners need the QR on white
   },
   cornersSquareOptions: {
     type: 'extra-rounded',

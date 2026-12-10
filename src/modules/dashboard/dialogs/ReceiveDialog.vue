@@ -315,7 +315,7 @@ const DREP_FORMAT_LABELS: Record<DrepFormat, string> = { cip129: 'CIP-129', cip1
 const USED_PREVIEW_COUNT = 6;
 const QR_SIZE = 192;
 const QR_EXPORT_SIZE = 1024;
-const QR_BACKGROUND = '#ffffff';
+const QR_BACKGROUND = '#ffffff'; // theme-invariant: scanners need the QR on white
 const COPIED_FEEDBACK_MS = 1600;
 
 const selected = ref('payment');
@@ -789,7 +789,7 @@ onBeforeUnmount(() => {
   padding: var(--g-s-5);
 }
 
-/* Justified solid: a QR needs a white quiet zone to scan. */
+/* Justified solid, a QR needs a white quiet zone to scan: theme-invariant */
 .receive-qr {
   flex: 0 0 auto;
   width: 212px;
@@ -797,7 +797,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   padding: 10px;
   border-radius: var(--g-r-card);
-  background: rgb(255, 255, 255);
+  background: rgb(255, 255, 255); /* theme-invariant: scanners need the QR on white */
   display: flex;
   align-items: center;
   justify-content: center;
