@@ -125,8 +125,8 @@
         </div>
       </template>
 
-      <h2 class="text-left pb-2" style="color: #ff6464">{{ $t('settings.dangerZone') }}</h2>
-      <v-card variant="outlined" style="border-color: #ff6464; background-color: transparent!important;">
+      <h2 class="text-left pb-2" style="color: var(--g-danger-soft)">{{ $t('settings.dangerZone') }}</h2>
+      <v-card variant="outlined" style="border-color: var(--g-danger-soft); background-color: transparent!important;">
         <v-card-text>
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left pr-1">

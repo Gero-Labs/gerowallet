@@ -78,7 +78,7 @@
           <v-icon
             v-else-if="item.isSnekFun"
             class="snek-badge"
-            style="position: absolute; right: -4px; bottom: -4px; font-size: 14px; color: #A3E635; background: var(--g-surface); border-radius: 50%;"
+            style="position: absolute; right: -4px; bottom: -4px; font-size: 14px; color: var(--g-snek-lime); background: var(--g-surface); border-radius: 50%;"
             :title="$t(LAUNCHPADS.snekfun.labelKey)"
             :icon="LAUNCHPADS.snekfun.icon"
           />

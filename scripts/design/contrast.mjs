@@ -115,7 +115,7 @@ for (const [name, min] of [
   ['g-icon-faint', 3.0],
   ['g-text-a60', 4.5], ['g-success-soft', 4.5], ['g-chart-cyan-axis', 4.5], ['g-chart-amber-axis', 4.5],
   ['g-icon-dim', 3.0], ['g-dust-gold', 4.5], ['g-dust-gold-hi', 4.5], ['g-cyan-icon', 3.0],
-  ['g-pending', 4.5], ['g-dust-pale', 4.5], ['g-error-bright', 4.5], ['g-perps-up', 4.5], ['g-perps-down', 4.5],
+  ['g-pending', 4.5], ['g-dust-pale', 4.5], ['g-error-bright', 4.5], ['g-perps-up', 4.5], ['g-perps-down', 4.5], ['g-dust-warm', 4.5], ['g-search-heading', 4.5], ['g-perps-faint', 4.5], ['g-danger-soft', 4.5], ['g-seed-index', 4.5], ['g-snek-lime', 3],
   ['g-cyan-bright', 3.0],
 ]) {
   const hex = tok(name, 'light');

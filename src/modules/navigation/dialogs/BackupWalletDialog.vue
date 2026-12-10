@@ -93,7 +93,7 @@
                       <v-row no-gutters>
                         <v-col class="pa-2" cols="12" md="3" sm="4" v-for="(item,index) in seedPhrase" :key="index">
                           <v-chip color="var(--g-seed-chip)" size="large" style="width: 100%; height: 30px"><span
-                            style="color: #2f9cac">{{ (index + 1) + '.' }}</span>&nbsp;&nbsp;{{ item }}
+                            style="color: var(--g-seed-index)">{{ (index + 1) + '.' }}</span>&nbsp;&nbsp;{{ item }}
                           </v-chip>
                         </v-col>
                       </v-row>

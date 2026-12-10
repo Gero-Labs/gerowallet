@@ -343,6 +343,12 @@
   --g-search-heading: #8E99A4;
   /* Perps account row labels (one step dimmer than --g-perps-muted) */
   --g-perps-faint: #5E6673;
+  /* Settings danger zone heading and frame */
+  --g-danger-soft: #FF6464;
+  /* Recovery phrase word numbers (backup dialog) */
+  --g-seed-index: #2F9CAC;
+  /* snek.fun launchpad mark */
+  --g-snek-lime: #A3E635;
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -581,6 +587,9 @@
   --g-search-card: var(--g-canvas);
   --g-search-heading: var(--g-text-3);
   --g-perps-faint: var(--g-text-3);
+  --g-danger-soft: var(--g-error);
+  --g-seed-index: var(--g-cyan-text);
+  --g-snek-lime: var(--g-success);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

@@ -315,7 +315,7 @@
                         </v-icon>
                       </div>
                       <v-list-item-title style="font-size: 13px;">
-                        <v-icon size="x-small" color="#A3E635" class="mr-1" :icon="LAUNCHPADS.snekfun.icon" />{{ $t(LAUNCHPADS.snekfun.labelKey) }}
+                        <v-icon size="x-small" color="var(--g-snek-lime)" class="mr-1" :icon="LAUNCHPADS.snekfun.icon" />{{ $t(LAUNCHPADS.snekfun.labelKey) }}
                       </v-list-item-title>
                     </v-list-item>
                     <!-- Solada tokens (curve-stage and graduated): same contract as snek.fun -->
