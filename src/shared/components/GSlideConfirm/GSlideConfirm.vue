@@ -4,11 +4,12 @@
     class="g-slide"
     :class="rootClass"
     :style="rootStyle"
-    @pointerdown.stop
+    @pointerdown.stop="onPointerDown"
   >
     <!-- The track, the single root (a comment beside it would make a fragment, and a caller's
          class would not reach it). A pointer pressed anywhere on it stops here: the side
-         panel's BottomSheet would otherwise start a sheet drag from it. -->
+         panel's BottomSheet would otherwise start a sheet drag from it. The track takes the
+         press, so one at home grabs a thumb that is still springing back to it. -->
     <span class="g-slide__fill" aria-hidden="true" />
     <!-- Pending and success: the state's label on the full fill. Otherwise the instruction,
          wiped by the thumb as it passes, so no text ever sits under the thumb. -->
@@ -18,10 +19,10 @@
     <span v-else class="g-slide__label" aria-hidden="true" data-test="g-slide-label">
       <span class="g-slide__text">{{ trackText }}</span>
     </span>
-    <button
+    <div
       ref="thumbEl"
-      type="button"
       role="slider"
+      tabindex="0"
       class="g-slide__thumb"
       aria-valuemin="0"
       aria-valuemax="100"
@@ -32,7 +33,6 @@
       :aria-disabled="locked ? 'true' : undefined"
       :aria-busy="current === 'pending' ? 'true' : undefined"
       :data-test="dataTest"
-      @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerLost"
@@ -47,7 +47,7 @@
       <svg v-else class="g-slide__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
         <path d="M6.5 4 10.5 8 6.5 12" />
       </svg>
-    </button>
+    </div>
     <span :id="hintId" class="g-sr-only">{{ t('slideConfirm.keyboardHint') }}</span>
     <span class="g-sr-only" role="status" aria-live="polite" aria-atomic="true" data-g-slide-live="status">{{ statusText }}</span>
     <span class="g-sr-only" role="alert" aria-live="assertive" aria-atomic="true" data-g-slide-live="alert">{{ alertText }}</span>
@@ -57,9 +57,9 @@
 <script setup lang="ts">
 // Slide to confirm: the final tap of a send the user started, made deliberate. The component
 // only emits `confirm`; what is built, signed and submitted stays the parent's. The thumb is a
-// real button (focus, Enter and Space; the side panel's BottomSheet never drags from a button),
-// with the slider role so its position is announced. Enter or Space confirm at once, so the
-// gesture is never the only way.
+// focusable element with the slider role (the ARIA slider pattern: a button may not take that
+// role, and a native range input jumps to wherever it is clicked, which would make a tap near
+// the end a confirm). Enter or Space confirm at once, so the gesture is never the only way.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
@@ -97,11 +97,13 @@ const PAD = 3;
 const KNOB = 40;
 /** The thumb while held: wider, so the lens it becomes reads as glass. */
 const HELD = 56;
+/** Px past the knob's home slot that still grab it: a press at home while it springs back. */
+const HOME_SLOP = 8;
 /** Keyboard steps: tenths of the travel. */
 const STEPS = 10;
 
 const trackEl = ref<HTMLElement | null>(null);
-const thumbEl = ref<HTMLButtonElement | null>(null);
+const thumbEl = ref<HTMLElement | null>(null);
 const hintId = `g-slide-hint-${useId()}`;
 
 /** Where the thumb is while it is the user's, 0 (home) to 1 (the end). */
@@ -187,14 +189,33 @@ function onPointerDown(event: PointerEvent): void {
   // The padding box: where the thumb travels. Measured with the held width, as it is dragged held.
   travelPx = track.clientWidth - 2 * PAD - (still.value ? KNOB : HELD);
   if (travelPx <= 0) return;
+  const from = grabFrom(event, track, thumb);
+  if (from === null) return;
   pointerId = event.pointerId;
   startX = event.clientX;
-  startProgress = progress.value;
+  startProgress = from;
+  progress.value = from;
   held.value = true;
   if (typeof thumb.setPointerCapture === 'function') {
     try { thumb.setPointerCapture(event.pointerId); } catch { /* a pointer that already left: moves still arrive */ }
   }
   thumb.focus({ preventScroll: true });
+}
+
+/**
+ * Where a press takes the thumb from (0 home, 1 the end), or null for a press on the bare track
+ * (a tap never jumps the thumb). Read from where the thumb is DRAWN: after a release it springs
+ * home over --g-dur-slow while its state is already 0, so a press on the moving knob keeps it
+ * under the pointer, and a press at home grabs it there (it snaps home: held, nothing eases).
+ */
+function grabFrom(event: PointerEvent, track: HTMLElement, thumb: HTMLElement): number | null {
+  const onThumb = event.target instanceof Node && thumb.contains(event.target);
+  const drawn = thumb.getBoundingClientRect();
+  // No layout (a test without boxes): the state is the position.
+  if (drawn.width === 0) return onThumb ? progress.value : null;
+  const inner = track.getBoundingClientRect().left + track.clientLeft;
+  if (onThumb) return Math.min(1, Math.max(0, (drawn.left - inner - PAD) / travelPx));
+  return event.clientX - inner <= PAD + KNOB + HOME_SLOP ? 0 : null;
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -232,7 +253,7 @@ const KEYS = new Set(['Enter', ' ', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Arrow
 
 function onKeydown(event: KeyboardEvent): void {
   if (!KEYS.has(event.key)) return;
-  // Also stops the button's own click on Enter and Space: the click does nothing here.
+  // Also keeps Space from scrolling the page and arrows from moving it.
   event.preventDefault();
   if (locked.value || done.value || held.value) return;
   const step = Math.round(progress.value * STEPS);

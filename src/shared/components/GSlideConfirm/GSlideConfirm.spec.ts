@@ -33,7 +33,7 @@ function render(props: Props = {}) {
   return wrapper;
 }
 
-const thumb = (w: VueWrapper) => w.get<HTMLButtonElement>('[role="slider"]');
+const thumb = (w: VueWrapper) => w.get<HTMLElement>('[role="slider"]');
 const valueNow = (w: VueWrapper) => thumb(w).attributes('aria-valuenow');
 const confirms = (w: VueWrapper) => w.emitted('confirm')?.length ?? 0;
 const live = (w: VueWrapper, kind: 'status' | 'alert') => w.get(`[data-g-slide-live="${kind}"]`).text();
@@ -52,11 +52,12 @@ async function key(w: VueWrapper, name: string, init: Record<string, unknown> = 
 }
 
 describe('GSlideConfirm markup', () => {
-  it('is a real button with the slider role, named by its label', () => {
+  it('is a focusable slider that is not a button (no ARIA role exception), named by its label', () => {
     const w = render({ dataTest: 'send-submit' });
     const control = thumb(w);
-    expect(control.element.tagName).toBe('BUTTON');
-    expect(control.attributes('type')).toBe('button');
+    expect(control.element.tagName).toBe('DIV');
+    expect(control.attributes('tabindex')).toBe('0');
+    expect(control.attributes('type')).toBeUndefined();
     expect(control.attributes('aria-label')).toBe('Slide to send');
     expect(control.attributes('aria-valuemin')).toBe('0');
     expect(control.attributes('aria-valuemax')).toBe('100');
@@ -82,6 +83,59 @@ describe('GSlideConfirm markup', () => {
     await w.get('.g-slide').trigger('pointerdown', { pointerId: 1, clientX: 100, button: 0, pointerType: 'touch' });
     await w.get('[role="slider"]').trigger('pointerdown', { pointerId: 2, clientX: 0, button: 0, pointerType: 'touch' });
     expect(sheetDown).not.toHaveBeenCalled();
+  });
+});
+
+function box(left: number, width: number): DOMRect {
+  return { left, right: left + width, width, x: left, top: 0, y: 0, bottom: 48, height: 48, toJSON: () => ({}) } as DOMRect;
+}
+
+/** Where a browser has the thumb mid-transition: the track at x 0 with its 1px edge, the thumb at `left`. */
+function placeThumb(w: VueWrapper, left: number, width = 56) {
+  vi.spyOn(w.element, 'getBoundingClientRect').mockReturnValue(box(0, TRACK_WIDTH + 2));
+  Object.defineProperty(w.element, 'clientLeft', { configurable: true, value: 1 });
+  vi.spyOn(thumb(w).element, 'getBoundingClientRect').mockReturnValue(box(left, width));
+}
+
+// Seen in Chrome: the second drag of a part-way-then-full pair confirmed nothing. The press came
+// 8 ms after the first release, while the thumb was still springing home (170 px out), so it
+// landed on the bare track; a press that did land on the moving knob dragged it from home, not
+// from under the pointer, and fell short of the end.
+describe('GSlideConfirm drag while the thumb springs home', () => {
+  it('a press at home grabs the thumb that is still on its way back, and a full drag confirms', async () => {
+    const w = render();
+    await down(w, 10);
+    await move(w, 10 + TRAVEL * 0.5);
+    await up(w, 10 + TRAVEL * 0.5);
+    expect(confirms(w)).toBe(0);
+    placeThumb(w, 171);
+    await w.get('.g-slide').trigger('pointerdown', { pointerId: 2, clientX: 20, button: 0, pointerType: 'mouse' });
+    expect(w.classes()).toContain('g-slide--held');
+    expect(valueNow(w)).toBe('0');
+    await move(w, 20 + TRAVEL, 2);
+    expect(confirms(w)).toBe(1);
+  });
+
+  it('a press on the moving knob keeps it under the pointer, and a drag to the end confirms', async () => {
+    const w = render();
+    await down(w, 10);
+    await move(w, 10 + TRAVEL * 0.5);
+    await up(w, 10 + TRAVEL * 0.5);
+    // The knob's left edge 120 px into the padding box: (120 - 3) / 240 of the way.
+    placeThumb(w, 121);
+    await down(w, 140, 2);
+    expect(valueNow(w)).toBe(String(Math.round(((120 - 3) / TRAVEL) * 100)));
+    await move(w, 140 + (TRAVEL - (120 - 3)), 2);
+    expect(confirms(w)).toBe(1);
+  });
+
+  it('a press on the bare track, away from home and the knob, grabs nothing', async () => {
+    const w = render();
+    placeThumb(w, 4, 40);
+    await w.get('.g-slide').trigger('pointerdown', { pointerId: 1, clientX: 200, button: 0, pointerType: 'mouse' });
+    expect(w.classes()).not.toContain('g-slide--held');
+    await move(w, 200 + TRAVEL);
+    expect(confirms(w)).toBe(0);
   });
 });
 
