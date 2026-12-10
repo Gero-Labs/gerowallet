@@ -89,6 +89,19 @@
   @include g-glass-fallbacks(var(--g-glass-solid), $important);
 }
 
+// Material 7: lens — clear glass that bends what is behind it, for a control that is
+// moving or held (a travelling selection pill, a held thumb), never for one at rest and
+// never over an amount or address. Reads the SVG filters of GlassLensDefs.vue. Mirror of
+// .glass-lens. Opaque under reduced transparency or more contrast, like every material.
+@mixin g-glass-lens($soft: false) {
+  $lens: if($soft, 'g-lens-soft', 'g-lens');
+  background: var(--g-glass-clear);
+  border: 1px solid var(--g-glass-rim);
+  box-shadow: inset 1px 1px 0 var(--g-glass-highlight), var(--g-shadow-lens);
+  backdrop-filter: url('##{$lens}') saturate(1.6);
+  @include g-glass-fallbacks(var(--g-seg-pill));
+}
+
 // Material 1: chrome — the app frame (side-panel header / bottom nav).
 // Mirror of .glass-chrome minus its right-edge hairline (callers own edges).
 @mixin g-glass-chrome($important: false) {

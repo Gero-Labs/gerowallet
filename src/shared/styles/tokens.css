@@ -101,6 +101,9 @@
   --g-dur-slow: 350ms;
   --g-ease: cubic-bezier(0.2, 0, 0, 1);
   --g-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  /* One settle for things that travel (a selection pill, a thumb): about 2% past the
+     target, no bounce back. Feedback, never a loop. */
+  --g-ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 15.5%, 0.938 22.5%, 1.017 29.5%, 1.024 33%, 1.016 41%, 1.002 60%, 1);
 
   /* z ladder: Vuetify dialogs/menus keep their internal 2000+ stack;
      our sheets sit at 100 so a v-dialog opened from a sheet renders above it */
@@ -141,6 +144,13 @@
   --g-glass-fill-tier: rgba(18, 21, 28, 0.3);
   --g-glass-fill-tier-hover: rgba(18, 21, 28, 0.5);
   --g-glass-fill-tier-active: rgba(18, 21, 28, 0.62);
+  /* Liquid glass controls (redesign, 2026-12): the segmented control's track and its
+     resting pill, and the clear glass a moving lens is made of (`glass-lens`). */
+  --g-seg-track: rgba(255, 255, 255, 0.05);
+  --g-seg-pill: rgba(255, 255, 255, 0.12);
+  --g-glass-clear: rgba(255, 255, 255, 0.035);
+  --g-glass-rim: rgba(255, 255, 255, 0.24);
+  --g-shadow-lens: 0 4px 12px rgba(0, 0, 0, 0.4);
 
   /* Base-style neutrals (baseline.css, vuetify-compat.css) */
   --g-shimmer: rgba(255, 255, 255, 0.06);
@@ -451,6 +461,11 @@
   --g-glass-fill-tier: rgba(255, 255, 255, 0.22);
   --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.42);
   --g-glass-fill-tier-active: rgba(255, 255, 255, 0.6);
+  --g-seg-track: rgba(15, 26, 36, 0.06);
+  --g-seg-pill: #FFFFFF;
+  --g-glass-clear: rgba(255, 255, 255, 0.28);
+  --g-glass-rim: rgba(255, 255, 255, 0.75);
+  --g-shadow-lens: 0 4px 12px rgba(15, 26, 36, 0.12);
 
   --g-shimmer: rgba(15, 26, 36, 0.06);
   --g-scrollbar-hover: rgba(15, 26, 36, 0.28);

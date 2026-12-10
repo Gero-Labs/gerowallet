@@ -170,6 +170,21 @@
     var(--g-shadow-menu) !important;
 }
 
+/* Material 7: lens — clear glass that bends what is behind it, for a control that is
+   moving or held (a travelling selection pill, a held thumb). Never at rest, never over
+   an amount or an address. Reads the SVG filters mounted by GlassLensDefs.vue (Chromium
+   only; elsewhere the fill stands alone). Mirror of `g-glass-lens` in _glass.scss. */
+.glass-lens {
+  background: var(--g-glass-clear);
+  border: 1px solid var(--g-glass-rim);
+  box-shadow: inset 1px 1px 0 var(--g-glass-highlight), var(--g-shadow-lens);
+  backdrop-filter: url('#g-lens') saturate(1.6);
+}
+.glass-lens--soft { backdrop-filter: url('#g-lens-soft') saturate(1.6); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass-lens, .glass-lens--soft { background: var(--g-seg-pill); backdrop-filter: none; }
+}
+
 /* Material 6: tier — a card nested inside another glass surface (pool cards
    in the staking panel, governance action rows, blog cards, choice cards and
    summary boxes inside dialogs). A lighter pane over the parent: cooler tint

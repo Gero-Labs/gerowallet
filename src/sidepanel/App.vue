@@ -3,6 +3,8 @@
     <notifications></notifications>
     <!-- Pushes that arrive while this page is focused (B8): top right, its own host. -->
     <NotifySnackbar />
+    <!-- The lens filters the `glass-lens` material bends through. -->
+    <GlassLensDefs />
 
     <!-- Pre-switch unlock: authenticate the target MPC wallet before switching to
          it, without logging out the current wallet. -->
@@ -108,6 +110,7 @@ import { hub, initDappRequestHub } from './services/dappRequestHub';
 import HardwareSignPrompt from '@/shared/components/HardwareSignPrompt.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
+import GlassLensDefs from '@/shared/components/glass/GlassLensDefs.vue';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
