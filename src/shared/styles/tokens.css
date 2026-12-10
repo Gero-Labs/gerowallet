@@ -109,6 +109,9 @@
   /* Shadows: ONLY for true overlays */
   --g-shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.55);
   --g-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
+  /* Modal scrim (v-dialog / v-overlay `scrim`); Vuetify applies its own opacity.
+     Black in dark, as --g-canvas and `black` were; a dark ink in light. */
+  --g-scrim: #000;
 
   /* Glass materials (liquid-glass.css classes and _glass.scss mixins read these).
      Each dark value is the exact literal the materials carried before themes;
@@ -204,6 +207,7 @@
 
   --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
   --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
+  --g-scrim: #0F1A24;
 
   /* Frost: white see-through panes over the inverted chain artwork, a bright
      white top edge and a soft ink shade at the bottom. Dialogs and menus carry

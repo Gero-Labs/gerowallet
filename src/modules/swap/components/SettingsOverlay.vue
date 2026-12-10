@@ -5,7 +5,7 @@
     :model-value="modelValue"
     opacity="0.94"
     class="settingsOverlay"
-    scrim="black"
+    scrim="var(--g-scrim)"
   >
     <v-card class="fill-height transparent">
       <v-card-title>

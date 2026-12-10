@@ -46,6 +46,17 @@ const DARK_LITERALS: Record<string, string> = {
   '--g-chip-neutral': 'rgb(85, 85, 85)',
 };
 
+// Modal scrims: dark was --g-canvas (#000000) or `black`; light must stay a dark
+// ink, never the white canvas. Vuetify applies its own scrim opacity.
+const SCRIM_DARK = '#000';
+const SCRIM_SITES = [
+  '../dialogs/BaseDialog.vue',
+  '../../sidepanel/components/perps/TwapOrderDialog.vue',
+  '../../modules/help/HelpSupportAction.vue',
+  '../../modules/swap/components/SettingsOverlay.vue',
+  '../../modules/navigation/dialogs/BackupWalletDialog.vue',
+];
+
 // Any color literal: rgb()/rgba()/hsl()/hsla() or a hex.
 const COLOR_LITERAL = /(?:rgba?|hsla?)\(\s*\d|#[0-9a-f]{3,8}\b/i;
 
@@ -76,6 +87,17 @@ describe('glass and base-style theme tokens', () => {
     for (const text of [baseline, compat]) {
       expect(text).not.toMatch(/rgba?\(\s*(?:255\s*,\s*255\s*,\s*255|0\s*,\s*0\s*,\s*0|85\s*,\s*85\s*,\s*85)\b/);
     }
+  });
+
+  it('--g-scrim keeps the dark black and is a dark ink in light', () => {
+    expect(valueIn(darkBlock, '--g-scrim')).toBe(SCRIM_DARK);
+    expect(valueIn(lightBlock, '--g-scrim')).toBe('#0F1A24');
+  });
+
+  it.each(SCRIM_SITES)('%s dims with --g-scrim', (path) => {
+    const text = read(path);
+    expect(text).not.toMatch(/scrim="(?:var\(--g-canvas\)|black)"/);
+    expect(text).toContain('scrim="var(--g-scrim)"');
   });
 
   it('class and mixin of each material read the same tokens', () => {

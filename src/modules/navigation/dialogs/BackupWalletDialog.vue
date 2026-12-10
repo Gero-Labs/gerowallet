@@ -103,7 +103,7 @@
                         class="align-center justify-center"
                         :opacity="hover ? 0.4 : 1"
                         :style=" hover && overlay ? { backdropFilter: 'blur(6px)' } : {}"
-                        scrim="black"
+                        scrim="var(--g-scrim)"
                         :model-value="overlay"
                       >
                         <v-form ref="formUnlock" v-model="validUnlock" style="max-width: 340px">

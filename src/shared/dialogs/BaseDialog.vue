@@ -6,7 +6,7 @@
     :max-width="resolvedWidth"
     :scrollable="scrollable"
     transition="g-dialog-transition"
-    scrim="var(--g-canvas)"
+    scrim="var(--g-scrim)"
     opacity="0.6"
     :content-class="['base-dialog', { 'base-dialog--with-drawer': drawerBeside, 'base-dialog--drawer-lg': drawerLarge }]"
     @after-leave="restoreFocus"

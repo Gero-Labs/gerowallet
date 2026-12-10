@@ -4,7 +4,7 @@
     persistent
     max-width="420"
     theme="dark"
-    scrim="var(--g-canvas)"
+    scrim="var(--g-scrim)"
     :opacity="0.6"
     @update:model-value="onDialogInput"
   >

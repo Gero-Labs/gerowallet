@@ -3,7 +3,7 @@
     v-model="dialogOpen"
     max-width="520"
     transition="g-dialog-transition"
-    scrim="var(--g-canvas)"
+    scrim="var(--g-scrim)"
     :opacity="0.6"
     content-class="help-support-dialog"
   >
