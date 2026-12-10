@@ -229,6 +229,11 @@
             </div>
             <div class="step-info">
               <span class="step-label">{{ $t('wallet.summary') }}</span>
+              <!-- Once the review folds away: the fee it showed. With the recipient (step 1) and
+                   the amount (step 2), what step 4 confirms stays in view above its control. -->
+              <span v-if="step > 3" class="step-summary" data-test="midnight-send-fee-summary">
+                {{ $t('midnight.send.estimatedNetworkFee') }}: {{ feeEstimateDisplay }} {{ dustCurrency }}
+              </span>
             </div>
           </button>
 
@@ -328,18 +333,18 @@
                     @click:append-inner="showPassword = !showPassword"
                     @keydown.enter="signAndSubmit()"
                   />
-                  <GButton
-                    tier="primary"
-                    block
+                  <!-- Slide (or Enter on the control) to sign and send, on the handler the button
+                       had. While the send runs the timeline below takes this place. -->
+                  <GSlideConfirm
                     class="mt-4"
+                    :label="t('slideConfirm.signAndSend')"
+                    :state="sendSlideState"
+                    :pending-label="t('slideConfirm.sending')"
+                    :error-label="t('slideConfirm.tryAgain')"
                     :disabled="!spendingPassword || submitting || !!sendBlock"
-                    :loading="submitting"
                     data-test="midnight-send-submit"
-                    @click="signAndSubmit()"
-                  >
-                    <v-icon start size="small">mdi-send</v-icon>
-                    {{ sendCtaText }}
-                  </GButton>
+                    @confirm="signAndSubmit()"
+                  />
                 </template>
 
                 <!-- ── PRF wallet (PassKey) ── -->
@@ -481,6 +486,7 @@ import { isMidnightBusyCancelled, type MidnightBusyHandlers } from '@/services/m
 import { useMidnightSendHold } from '@/shared/composables/useMidnightSendHold';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 
 const { t } = useTranslation();
 const { themeColors } = useChainContext();
@@ -510,7 +516,10 @@ const showQR = ref(false);
 const spendingPassword = ref('');
 const showPassword = ref(false);
 const passwordError = ref('');
-/** The last send failed with LEDGER_MISMATCH: the CTA reads "Try again" and sends from a new build. */
+/**
+ * The last send failed with LEDGER_MISMATCH: the PassKey button reads "Try again" (the password
+ * path's slide says it in its error state), and the next send is a new build.
+ */
 const ledgerMismatch = ref(false);
 const sendCtaText = computed(() => (ledgerMismatch.value ? t('common.tryAgain') : t('miniGero.confirmSend')));
 /** Refused for a state the user can't fix here (midnightApiError.ts): a note, and the CTA is disabled. */
@@ -573,6 +582,14 @@ function showSendError(e: unknown) {
   passwordError.value = message;
 }
 const submitting = ref(false);
+/**
+ * The password path's slide control: pending while the send runs (the timeline then takes its
+ * place), error after LEDGER_MISMATCH, where sliding again sends from a new build.
+ */
+const sendSlideState = computed<GSlideConfirmState>(() => {
+  if (submitting.value) return 'pending';
+  return ledgerMismatch.value ? 'error' : 'idle';
+});
 // Turned on while the password step is open: back to the review, so no password or PassKey is asked for.
 watch(writesPaused, (paused) => {
   if (paused && step.value === 4 && !submitting.value) {

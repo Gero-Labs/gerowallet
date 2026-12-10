@@ -113,7 +113,15 @@ async function ready(sponsor = false) {
   if (!walletStore.loggedWallet.webAuthnCredentialId) await wrapper.get('input[placeholder="miniGero.enterPassword"]').setValue('sender-password');
   return wrapper;
 }
+/** A PassKey wallet's one tap on step 4: authenticate, then send. */
 function confirm(wrapper: View) { return wrapper.findAll('.stepper-step').at(-1)!.findAll('button').find(button => button.text().includes('miniGero.confirmSend'))!; }
+/** A password wallet's final tap: the slide control (role slider, not a button). */
+function slider(wrapper: View) { return wrapper.find('[role="slider"][data-test="midnight-send-submit"]'); }
+/** Sends from step 4: the PassKey button, or Enter on the slide control (its keyboard equivalent). */
+async function submit(wrapper: View) {
+  if (walletStore.loggedWallet.webAuthnCredentialId) await confirm(wrapper).trigger('click');
+  else await slider(wrapper).trigger('keydown', { key: 'Enter' });
+}
 async function authenticate(origin = extensionOrigin, source: unknown = popup) {
   const event = new MessageEvent('message', { origin, data: { type: 'PASSKEY_AUTH_RESULT', payload: { success: true, prfOutput: [1, 2, 3] } } });
   Object.defineProperty(event, 'source', { value: source });
@@ -206,25 +214,27 @@ describe('Midnight sidepanel authorization freshness', () => {
     if (reason === 'sponsor') walletStore.loggedWallet = { ...walletStore.loggedWallet, webAuthnCredentialId: undefined };
     mocks.send.mockRejectedValueOnce(reason === 'sponsor' ? new MidnightDustFeeShortfall('fee unavailable') : new Error('fee unavailable'));
     const wrapper = await ready(reason === 'sponsor');
-    await confirm(wrapper).trigger('click');
+    await submit(wrapper);
     await vi.waitFor(() => expect(window.open).toHaveBeenCalledTimes(1));
     await authenticate();
-    await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toBe('fee unavailable'));
+    // The sheet's error line (the slide control has its own, empty, alert region).
+    await vi.waitFor(() => expect(wrapper.get('p[role="alert"]').text()).toBe('fee unavailable'));
     expect(wrapper.find('[data-test="dust-fee-recovery"]').exists()).toBe(false);
   });
 
   it.each(['sender', 'sponsor'] as const)('%s popup accepts only its own window and extension origin; submits once', async role => {
     if (role === 'sponsor') walletStore.loggedWallet = { ...walletStore.loggedWallet, webAuthnCredentialId: undefined };
     const wrapper = await ready(role === 'sponsor');
-    await confirm(wrapper).trigger('click');
+    await submit(wrapper);
     await vi.waitFor(() => expect(window.open).toHaveBeenCalledTimes(1));
     expect(window.open).toHaveBeenCalledWith(expect.stringContaining(role === 'sponsor' ? 'walletId=2' : 'mode=rawPrf#/'), 'PassKeyAuth', expect.any(String));
     await authenticate('https://untrusted.example');
     await authenticate(extensionOrigin, { close: vi.fn() });
     expect(mocks.send).not.toHaveBeenCalled();
     expect(popup.close).not.toHaveBeenCalled();
-    // While the send runs the CTA is gone, so it cannot open a second popup.
+    // While the send runs the CTA is gone (the button and the slide control), so it cannot open a second popup.
     expect(confirm(wrapper)).toBeUndefined();
+    expect(slider(wrapper).exists()).toBe(false);
     expect(window.open).toHaveBeenCalledTimes(1);
     await authenticate();
     await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
@@ -247,7 +257,7 @@ describe('Midnight sidepanel authorization freshness', () => {
     it.each(['close', 'wallet', 'network', 'recipient', 'lock', 'unmount'] as const)('cancels on %s and ignores a late PRF message', async change => {
       if (role === 'sponsor') walletStore.loggedWallet = { ...walletStore.loggedWallet, webAuthnCredentialId: undefined };
       const wrapper = await ready(role === 'sponsor');
-      await confirm(wrapper).trigger('click');
+      await submit(wrapper);
       await vi.waitFor(() => expect(window.open).toHaveBeenCalledTimes(1));
       await invalidate(wrapper, change);
       await authenticate();
@@ -346,5 +356,132 @@ describe('Midnight sidepanel pending rows and Send again', () => {
     expect(vm.amount).toBe('2.5');
     expect(mocks.send).not.toHaveBeenCalled();
     expect(mocks.pending).not.toHaveBeenCalled();
+  });
+});
+
+// The final tap of a password wallet's send is the slide control (Enter on it is its keyboard
+// equivalent). It runs the handler the button ran, and the timeline takes its place while the
+// send runs, so it never sends twice.
+describe('Midnight sidepanel slide to sign and send', () => {
+  const apiError = (kind: string, message: string) => Object.assign(new Error(message), { name: 'MidnightApiError', kind });
+  const password = (wrapper: View) => wrapper.get('input[placeholder="miniGero.enterPassword"]');
+  beforeEach(() => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, webAuthnCredentialId: undefined, encryptionMethod: 'password' };
+  });
+
+  it('Confirm on the review only opens step 4; Enter on the slide signs and sends with the password', async () => {
+    const wrapper = await ready();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(wrapper.find('button[data-test="midnight-send-submit"]').exists()).toBe(false);
+    expect(slider(wrapper).attributes('aria-label')).toBe('slideConfirm.signAndSend');
+    expect(slider(wrapper).attributes('aria-disabled')).toBeUndefined();
+    await slider(wrapper).trigger('keydown', { key: 'Enter' });
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
+    expect(mocks.send).toHaveBeenCalledWith(Network.MAINNET,
+      expect.objectContaining({ fromAddress: 'mn_addr1sender', outputs: [{ address: 'mn_addr1recipient', amount: '1000000', token: 'NIGHT' }] }),
+      { password: 'sender-password' }, expect.any(Function), undefined, false, expect.any(Function),
+      expect.objectContaining({ onCountdown: expect.any(Function), onStillBusy: expect.any(Function) }));
+    await flushPromises();
+    expect(wrapper.find('.success-overlay').exists()).toBe(true);
+  });
+
+  it('a plain click on the slide sends nothing', async () => {
+    const wrapper = await ready();
+    await slider(wrapper).trigger('click');
+    await flushPromises();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps the recipient, the amount and the fee in view above the slide on step 4', async () => {
+    const wrapper = await ready();
+    const summaries = wrapper.findAll('.step-summary');
+    expect(summaries.map(summary => summary.text().replace(/\s+/g, ' '))).toEqual([
+      'mn_addr1recipient',
+      expect.stringMatching(/^1 NIGHT\b/),
+      'midnight.send.estimatedNetworkFee: < 1 DUST',
+    ]);
+    for (const summary of summaries) {
+      expect(summary.isVisible()).toBe(true);
+      expect(summary.element.compareDocumentPosition(slider(wrapper).element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('is held until the password is typed', async () => {
+    const wrapper = await ready();
+    await password(wrapper).setValue('');
+    expect(slider(wrapper).attributes('aria-disabled')).toBe('true');
+    await slider(wrapper).trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('gives way to the timeline while the send runs, and never comes back after it went out', async () => {
+    const sending = deferred<typeof result>();
+    mocks.send.mockReturnValueOnce(sending.promise);
+    const wrapper = await ready();
+    // Two presses in one tick: one send.
+    slider(wrapper).element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    slider(wrapper).element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
+    expect(slider(wrapper).exists()).toBe(false);
+    expect(wrapper.find('.mini-tl').exists()).toBe(true);
+    sending.resolve(result);
+    await flushPromises();
+    expect(wrapper.find('.success-overlay').exists()).toBe(true);
+    expect(slider(wrapper).exists()).toBe(false);
+    expect(wrapper.find('[data-test="midnight-send-submit-prf"]').exists()).toBe(false);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.success).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a ledger mismatch it says slide to try again, and sliding again sends a new build', async () => {
+    mocks.send.mockRejectedValueOnce(apiError('ledgerMismatch', 'The network ledger changed'));
+    const wrapper = await ready();
+    await slider(wrapper).trigger('keydown', { key: 'Enter' });
+    await vi.waitFor(() => expect(wrapper.get('p[role="alert"]').text()).toBe('The network ledger changed'));
+    expect(slider(wrapper).attributes('aria-label')).toBe('slideConfirm.tryAgain');
+    // The password is never kept after a send: it is asked again.
+    expect(slider(wrapper).attributes('aria-disabled')).toBe('true');
+    await password(wrapper).setValue('sender-password');
+    expect(slider(wrapper).attributes('aria-disabled')).toBeUndefined();
+    await slider(wrapper).trigger('keydown', { key: 'Enter' });
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
+    expect(mocks.send.mock.calls[1][2]).toEqual({ password: 'sender-password' });
+    await flushPromises();
+    expect(wrapper.find('.success-overlay').exists()).toBe(true);
+  });
+
+  it('stays held while sends are blocked, with the note', async () => {
+    mocks.send.mockRejectedValueOnce(apiError('networkUpgrading', 'Sends are paused'));
+    const wrapper = await ready();
+    await slider(wrapper).trigger('keydown', { key: 'Enter' });
+    await vi.waitFor(() => expect(wrapper.find('[data-test="midnight-send-blocked"]').exists()).toBe(true));
+    await password(wrapper).setValue('sender-password');
+    expect(slider(wrapper).attributes('aria-disabled')).toBe('true');
+    await slider(wrapper).trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('a PassKey wallet keeps its PassKey button, which authenticates and sends in one tap', async () => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, webAuthnCredentialId: 'sender-key', encryptionMethod: 'prf' };
+    const wrapper = await ready();
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="midnight-send-submit-prf"]').element.tagName).toBe('BUTTON');
+  });
+
+  it('a wallet that cannot sign on Midnight gets no control', async () => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: WalletType.Ledger };
+    const wrapper = render();
+    await flushPromises();
+    await wrapper.get('input[placeholder="common.recipientAddress"]').setValue('mn_addr1recipient');
+    await wrapper.findAll('button').find(button => button.text() === 'common.continue')!.trigger('click');
+    await wrapper.get('input[placeholder="0"]').setValue('1');
+    await wrapper.findAll('button').find(button => button.text() === 'miniGero.review')!.trigger('click');
+    await wrapper.findAll('button').find(button => button.text() === 'miniGero.confirmSend')!.trigger('click');
+    expect(wrapper.find('input[placeholder="miniGero.enterPassword"]').exists()).toBe(false);
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="midnight-send-submit-prf"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('midnight.connector.walletTypeUnsupported');
   });
 });
