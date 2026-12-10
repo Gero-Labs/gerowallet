@@ -23,7 +23,7 @@
         attach
         hide-details
         class="mb-5"
-        :disabled="busy"
+        :disabled="locked"
         @update:model-value="selectProvider"
       >
         <template #selection="{ item }">
@@ -117,10 +117,19 @@
       <v-alert v-if="serverError" type="error" variant="text" density="compact">{{ serverError }}</v-alert>
 
       <div class="submit-api-actions">
-        <GButton tier="secondary" :loading="testing" :disabled="busy || isDefault || !canSubmit" @click="runTest()">
+        <GButton tier="secondary" :loading="testing" :disabled="locked || isDefault || !canSubmit" @click="runTest()">
           {{ t('settings.submitApi.test') }}
         </GButton>
-        <GButton tier="primary" :loading="saving || resetting" :disabled="busy || !canSave" @click="save()">
+        <!-- The result shows on Save itself: held while saving (focus stays), Done just before the
+             dialog closes, Try again beside the error. -->
+        <GButton
+          tier="primary"
+          :state="saveState"
+          :success-label="t('common.done')"
+          :error-label="t('common.tryAgain')"
+          :disabled="saveDisabled"
+          @click="save()"
+        >
           {{ t('common.save') }}
         </GButton>
       </div>
@@ -129,7 +138,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
@@ -175,10 +184,20 @@ const busy = computed(() => saving.value || testing.value || resetting.value);
 const serverError = ref('');
 const testResult = ref<SubmitApiTestResult | null>(null);
 
+// Save carries its own result. Done stays this long before the dialog closes, so it is seen;
+// the toast remains the record once the dialog is gone.
+const SAVED_HOLD_MS = 800;
+const saveState = ref<'idle' | 'pending' | 'success' | 'error'>('idle');
+// Nothing changes while Done shows: the dialog is about to close on what was saved.
+const locked = computed(() => busy.value || saveState.value === 'success');
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => clearTimeout(closeTimer));
+
 // A result describes the values that were tested; any edit makes it stale.
 watch([url, headerName, headerValue, headerValueMode], () => {
   testResult.value = null;
   serverError.value = '';
+  if (saveState.value === 'error') saveState.value = 'idle';
 });
 
 const nexusNetwork = computed(() => nexusNetworkParam(props.network));
@@ -218,7 +237,9 @@ function failureText(result: Extract<SubmitApiSettingsResult, { success: false }
 // Default (Gero) with a saved endpoint: Save deletes it. Nothing saved: nothing to save.
 const isDefault = computed(() => provider.value === 'default');
 const canSave = computed(() => (isDefault.value ? props.hasStoredRow : canSubmit.value));
-const fieldsDisabled = computed(() => busy.value || isDefault.value);
+// Not while Done shows: a reset removes the stored row (canSave turns false) before the close.
+const saveDisabled = computed(() => saveState.value !== 'success' && (testing.value || !canSave.value));
+const fieldsDisabled = computed(() => locked.value || isDefault.value);
 // Default (Gero) has no endpoint to warn about: say what saving does, or that Gero submits.
 const noteKey = computed(() => {
   if (!isDefault.value) return 'settings.submitApi.trustNote';
@@ -233,17 +254,30 @@ async function save(): Promise<void> {
   if (props.walletId === null || !canSubmit.value) return;
   saving.value = true;
   serverError.value = '';
+  saveState.value = 'pending';
   try {
-    const result = await send(MessageTypes.SET_SUBMIT_API, form.payload(props.walletId));
-    if (result.success === false) {
-      serverError.value = failureText(result);
-    } else {
-      snackbar.fireSuccess(t('settings.submitApi.saved'));
-      emit('close');
-    }
+    settleSave(await send(MessageTypes.SET_SUBMIT_API, form.payload(props.walletId)), 'settings.submitApi.saved');
   } finally {
     saving.value = false;
+    unholdSave();
   }
+}
+
+/** A failure stays in the dialog with Try again on Save; a success shows Done, then closes. */
+function settleSave(result: SubmitApiSettingsResult, doneKey: string): void {
+  if (result.success === false) {
+    serverError.value = failureText(result);
+    saveState.value = 'error';
+    return;
+  }
+  snackbar.fireSuccess(t(doneKey));
+  saveState.value = 'success';
+  closeTimer = setTimeout(() => emit('close'), SAVED_HOLD_MS);
+}
+
+/** A request that threw has no answer: offer the retry rather than leave Save held. */
+function unholdSave(): void {
+  if (saveState.value === 'pending') saveState.value = 'error';
 }
 
 async function runTest(): Promise<void> {
@@ -264,16 +298,12 @@ async function resetToDefault(): Promise<void> {
   if (props.walletId === null) return;
   resetting.value = true;
   serverError.value = '';
+  saveState.value = 'pending';
   try {
-    const result = await send(MessageTypes.CLEAR_SUBMIT_API, { walletId: props.walletId });
-    if (result.success === false) {
-      serverError.value = failureText(result);
-    } else {
-      snackbar.fireSuccess(t('settings.submitApi.resetDone'));
-      emit('close');
-    }
+    settleSave(await send(MessageTypes.CLEAR_SUBMIT_API, { walletId: props.walletId }), 'settings.submitApi.resetDone');
   } finally {
     resetting.value = false;
+    unholdSave();
   }
 }
 
