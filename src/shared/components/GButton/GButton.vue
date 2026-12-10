@@ -1,5 +1,6 @@
 <template>
   <v-btn
+    v-if="!stateful"
     :class="['g-btn', `g-btn--${tier}`, { 'g-btn--compact': compact }]"
     :disabled="disabled || loading"
     :loading="loading"
@@ -10,6 +11,44 @@
   >
     <slot />
   </v-btn>
+  <!-- Opt-in (a `state` or a state label): the result shows on the button itself. Every label
+       sits in one grid cell, so the button is as wide as the widest and never resizes; the
+       announcements live beside the button, because a button's content is its name. -->
+  <template v-else>
+    <v-btn
+      :class="['g-btn', `g-btn--${tier}`, 'g-btn--stateful', stateClass, { 'g-btn--compact': compact }]"
+      :disabled="disabled || loading"
+      :loading="loading"
+      :block="block"
+      variant="flat"
+      v-bind="stateAttrs($attrs)"
+    >
+      <span class="g-btn__faces">
+        <span ref="idleFace" :class="faceClass('idle')" :aria-hidden="faceHidden('idle')"><slot /></span>
+        <span ref="pendingFace" :class="faceClass('pending')" :aria-hidden="faceHidden('pending')">
+          <span class="g-btn__icon" aria-hidden="true">
+            <v-progress-circular v-if="current === 'pending'" indeterminate :size="16" :width="2" />
+          </span>
+          <span v-if="pendingLabel">{{ pendingLabel }}</span><slot v-else />
+        </span>
+        <span ref="successFace" :class="faceClass('success')" :aria-hidden="faceHidden('success')">
+          <svg class="g-btn__icon g-btn__glyph g-btn__check" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M3.5 8.5 6.5 11.5 12.5 5" pathLength="1" />
+          </svg>
+          <span v-if="successLabel">{{ successLabel }}</span><slot v-else />
+        </span>
+        <span ref="errorFace" :class="faceClass('error')" :aria-hidden="faceHidden('error')">
+          <svg class="g-btn__icon g-btn__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <circle cx="8" cy="8" r="6.25" />
+            <path d="M8 4.75v3.75M8 11.25v.01" />
+          </svg>
+          <span v-if="errorLabel">{{ errorLabel }}</span><slot v-else />
+        </span>
+      </span>
+    </v-btn>
+    <span class="g-sr-only" role="status" aria-live="polite" aria-atomic="true" data-g-btn-live="status">{{ statusText }}</span>
+    <span class="g-sr-only" role="alert" aria-live="assertive" aria-atomic="true" data-g-btn-live="alert">{{ alertText }}</span>
+  </template>
 </template>
 
 <script lang="ts">
@@ -18,7 +57,11 @@ export default { inheritAttrs: false };
 </script>
 
 <script setup lang="ts">
-withDefaults(defineProps<{
+import { computed, getCurrentInstance, ref, watch } from 'vue';
+
+type ButtonState = 'idle' | 'pending' | 'success' | 'error';
+
+const props = withDefaults(defineProps<{
   /** primary: THE one gradient CTA per screen. secondary: outlined neutral.
       tertiary: text-only accent. destructive: error-tinted. */
   tier?: 'primary' | 'secondary' | 'tertiary' | 'destructive';
@@ -26,7 +69,89 @@ withDefaults(defineProps<{
   block?: boolean;
   disabled?: boolean;
   loading?: boolean;
+  /** The result of the button's own action, shown on the button. Passing it (or any label
+      below) opts in. pending: a spinner, focus stays, clicks are ignored. success: a check,
+      clicks are ignored until the parent moves the state on. error: an alert icon, clickable
+      again (a retry). The default slot stays the idle label. */
+  state?: ButtonState;
+  /** Shown while pending; the idle label when absent. */
+  pendingLabel?: string;
+  /** Shown on success; the idle label when absent. */
+  successLabel?: string;
+  /** Shown on error. Say what to do ("Not sent. Try again"); the idle label when absent. */
+  errorLabel?: string;
 }>(), { tier: 'secondary', compact: false, block: false, disabled: false, loading: false });
+
+const stateful = computed(() => props.state !== undefined
+  || props.pendingLabel !== undefined || props.successLabel !== undefined || props.errorLabel !== undefined);
+const current = computed<ButtonState>(() => props.state ?? 'idle');
+/** Pending and success hold the button: still focusable, but a press does nothing. */
+const held = computed(() => current.value === 'pending' || current.value === 'success');
+/** The state's look, only on a live button: a disabled or loading one keeps baseline's and
+    Vuetify's looks, whatever its state. */
+const stateClass = computed(() => (props.disabled || props.loading ? undefined : `g-btn--state-${current.value}`));
+
+function faceClass(face: ButtonState): string[] {
+  return ['g-btn__face', face === current.value ? 'g-btn__face--on' : 'g-btn__face--off'];
+}
+function faceHidden(face: ButtonState): 'true' | undefined {
+  return face === current.value ? undefined : 'true';
+}
+
+// Vue gives the caller's scoped-style attribute to a single-root child only. With the live
+// regions beside it this root is a fragment, so the button gets the attribute here, or a
+// caller's scoped class on a stateful button would silently stop matching.
+const callerVNode = getCurrentInstance()?.vnode;
+const callerScope: Record<string, ''> = Object.fromEntries(
+  [callerVNode?.scopeId, ...(callerVNode?.slotScopeIds ?? [])].filter((id): id is string => !!id).map(id => [id, '']),
+);
+
+function forward(handler: unknown, event: MouseEvent): unknown {
+  if (Array.isArray(handler)) return Promise.all(handler.map(h => forward(h, event)));
+  return typeof handler === 'function' ? handler(event) : undefined;
+}
+
+/** The caller's attributes, with the click held back while pending or done. Keys are only
+    set when they carry a value: an undefined one would overwrite Vuetify's own aria-busy. */
+function stateAttrs(attrs: Record<string, unknown>): Record<string, unknown> {
+  const { onClick, ...rest } = attrs;
+  const out: Record<string, unknown> = {
+    ...callerScope,
+    ...rest,
+    onClick: (event: MouseEvent) => {
+      if (!held.value) return forward(onClick, event);
+      // As a disabled button: no submit, no click reaching a row behind it.
+      event.preventDefault();
+      event.stopPropagation();
+      return undefined;
+    },
+  };
+  if (current.value === 'pending') out['aria-busy'] = 'true';
+  if (held.value) {
+    out['aria-disabled'] = 'true';
+    out.ripple = false;
+  }
+  return out;
+}
+
+// Announce the label the button now shows: polite for pending and success, an alert for an
+// error. Read from the visible face, so a state without its own label still says something.
+const idleFace = ref<HTMLElement | null>(null);
+const pendingFace = ref<HTMLElement | null>(null);
+const successFace = ref<HTMLElement | null>(null);
+const errorFace = ref<HTMLElement | null>(null);
+const statusText = ref('');
+const alertText = ref('');
+const faces = { idle: idleFace, pending: pendingFace, success: successFace, error: errorFace };
+const stateLabel = computed(() => ({
+  idle: undefined, pending: props.pendingLabel, success: props.successLabel, error: props.errorLabel,
+}[current.value]));
+
+watch([current, stateLabel], ([state, label]) => {
+  const text = (label ?? faces[state].value?.textContent ?? '').trim();
+  statusText.value = state === 'pending' || state === 'success' ? text : '';
+  alertText.value = state === 'error' ? text : '';
+}, { flush: 'post' });
 </script>
 
 <style scoped>
@@ -81,4 +206,117 @@ withDefaults(defineProps<{
 /* Disabled (and aria-disabled) for every tier lives in baseline.css, beside the
    `.geroButton` rule, so the two can't drift: raised fill, muted text,
    hairline border, full opacity, no Vuetify overlay. */
+
+/* ---- States: pending, success, error (opt-in, `.g-btn--stateful`) ----
+   Every label is a face in ONE grid cell: the button takes the widest and never
+   resizes. The visible face crossfades; the hidden ones keep their width. */
+.g-btn__faces {
+  display: grid;
+  /* Positioned so the faces paint above the state layer (::before) below. */
+  position: relative;
+}
+.g-btn__face {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--g-s-2);
+  transition: opacity var(--g-dur-fast) var(--g-ease), visibility var(--g-dur-fast) var(--g-ease);
+}
+.g-btn__face--off {
+  opacity: 0;
+  visibility: hidden;
+}
+.g-btn__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.g-btn__glyph {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* The check is drawn once, each time success is reached. */
+.g-btn__check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.g-btn__face--on .g-btn__check path {
+  animation: g-btn-draw var(--g-dur-base) var(--g-ease) both;
+}
+@keyframes g-btn-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-btn__face--on .g-btn__check path { animation: none; }
+}
+
+/* Pending and success are aria-disabled (focus stays on the button), and
+   baseline.css paints every aria-disabled g-btn raised and muted with a flag.
+   Their own look is drawn above that, with no flag: the fill (and a hairline
+   for the borderless tiers) on this layer, the text colour on the faces, the
+   border of the bordered tiers at (0,6,0), which beats baseline's (0,5,0).
+   The `g-btn--state-*` class is only set on a live button, so a disabled or
+   loading one keeps baseline's and Vuetify's looks. */
+.v-btn.g-btn.g-btn--stateful::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--g-btn-state-bg, transparent);
+  box-shadow: var(--g-btn-state-ring, none);
+}
+.v-btn.g-btn--state-pending .g-btn__faces,
+.v-btn.g-btn--state-success .g-btn__faces {
+  color: var(--g-btn-state-fg);
+}
+
+/* Pending keeps the tier's own look. */
+.v-btn.g-btn--state-pending.g-btn--primary {
+  --g-btn-state-bg: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  --g-btn-state-fg: var(--g-btn-fg, var(--g-on-grad));
+}
+.v-btn.g-btn--state-pending.g-btn--secondary { --g-btn-state-fg: var(--g-btn-fg, var(--g-text-1)); }
+.v-btn.g-btn--state-pending.g-btn--tertiary { --g-btn-state-fg: var(--g-btn-fg, var(--g-accent)); }
+.v-btn.g-btn--state-pending.g-btn--destructive {
+  --g-btn-state-bg: var(--g-error-fill);
+  --g-btn-state-fg: var(--g-btn-fg, var(--g-error));
+}
+.v-btn.g-btn.g-btn--stateful.g-btn--state-pending.g-btn--secondary { border-color: var(--g-hairline-2); }
+.v-btn.g-btn.g-btn--stateful.g-btn--state-pending.g-btn--destructive { border-color: var(--g-error-line); }
+
+/* Success: one look for every tier, success text on its fill (contrast.mjs
+   checks --g-success on raised in both themes; the 10-12% fill keeps it above). */
+.v-btn.g-btn--state-success {
+  --g-btn-state-bg: var(--g-success-fill);
+  --g-btn-state-fg: var(--g-success);
+}
+.v-btn.g-btn--state-success:is(.g-btn--primary, .g-btn--tertiary) {
+  --g-btn-state-ring: inset 0 0 0 1px var(--g-success-line);
+}
+.v-btn.g-btn.g-btn--stateful.g-btn--state-success:is(.g-btn--secondary, .g-btn--destructive) {
+  border-color: var(--g-success-line);
+}
+
+/* Error: clickable (a retry), so not aria-disabled and nothing to draw around
+   baseline: the destructive tint on the button itself, at (0,6,0) so it also
+   beats the secondary tier's hover. The borderless tiers get their hairline
+   inset, so the button does not grow. */
+.v-btn.g-btn.g-btn--stateful.g-btn--state-error:is(.g-btn--primary, .g-btn--tertiary) {
+  background: var(--g-error-fill);
+  color: var(--g-error);
+  box-shadow: inset 0 0 0 1px var(--g-error-line);
+}
+.v-btn.g-btn.g-btn--stateful.g-btn--state-error:is(.g-btn--secondary, .g-btn--destructive) {
+  background: var(--g-error-fill);
+  color: var(--g-error);
+  border-color: var(--g-error-line);
+}
 </style>
