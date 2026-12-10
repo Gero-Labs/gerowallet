@@ -99,6 +99,21 @@ describe('side-panel token sheet', () => {
     expect(detailRow(wrapper, 'miniGero.balance')).toBe('miniGero.balance5 ADA');
     expect(detailRow(wrapper, 'miniGero.value')).toBe('miniGero.value$2.00');
   });
+
+  // ADA staked in a dApp folds into the pinned row (TokenList): the sheet counts it in the
+  // balance and splits it out with the ADA unstake hint, as the dashboard's token detail does.
+  it('splits the ADA row\'s staked part out with the ADA unstake hint', async () => {
+    const ada = {
+      unit: 'lovelace', policy_id: '', name: 'ADA', ticker: 'ADA', quantity: 5_000_000, decimals: 6, price: 0.4,
+      stakedInDapps: [{ dappName: 'FluidTokens', quantity: 2_610_000 }],
+    };
+    const wrapper = await openSheet(ada);
+    expect(detailRow(wrapper, 'miniGero.balance')).toBe('miniGero.balance7.61 ADA');
+    const breakdown = wrapper.get('[data-test="dapp-staked-breakdown"]');
+    expect(breakdown.get('[data-test="dapp-staked-available"]').text()).toBe('5.00 ADA');
+    expect(breakdown.text()).toContain('2.61 ADA');
+    expect(breakdown.text()).toContain('dappStaked.adaUnstakeHint');
+  });
 });
 
 describe('side-panel token sheet: CIP-113 Send', () => {

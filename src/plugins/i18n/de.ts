@@ -9564,4 +9564,11 @@ export default {
   'settings.ownership.eli5.s7.text': 'Passt der frisch gemachte kleine Schlüssel, dann ist der Hauptschlüssel der echte.',
   'settings.ownership.eli5.s8.title': 'Nur die Antwort verlässt den Raum',
   'settings.ownership.eli5.s8.text': 'Heraus kommt ein Wort: passt. Es kommt nur heraus, wenn der echte Hauptschlüssel hineingegangen ist, und es verrät nichts über den Schlüssel. Eine Kopie besteht nicht.',
+
+  // dApp-staked holdings: tokens and ADA staked in an allowlisted dApp, the user's but held by its contract.
+  'dappStaked.chip': '{amount} gestakt · {dapp}',
+  'dappStaked.chipShort': '{amount} gestakt',
+  'dappStaked.stakedIn': 'Gestakt · {dapp}',
+  'dappStaked.unstakeHint': 'Diese Token liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
+  'dappStaked.adaUnstakeHint': 'Diese ADA liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
 }

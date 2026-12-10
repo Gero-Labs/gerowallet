@@ -26,6 +26,7 @@ import WalletStore, { totalListedLockedLovelace, walletStore, type Account } fro
 import { getAddress, getStakeKey } from './serialization';
 import { inlineDatumFromCbor } from '@/shared/utils/utxoCbor';
 import networks from '@/utils/networks';
+import type { PoolCheck } from './dappStakedPool';
 import { CIP113_BASE_PREPROD } from '@/utils/cip113Deployments';
 import { NFT_MARKET_DEPLOYMENTS_PREPROD, type NftMarketDeployment } from '@/utils/nftMarketDeployments';
 import { Blockchain, Network, type Keys } from '@/models/types';
@@ -218,6 +219,19 @@ describe('listedScriptHashes and the subscription', () => {
     vi.spyOn(networks, 'resolveNftMarketDeployments').mockReturnValue([]);
 
     expect(bootWallet(makeWallet()).subscriptionCredentials()).toEqual([]);
+  });
+
+  it('sends no credentials when only a dApp staking contract is configured', () => {
+    vi.spyOn(networks, 'resolveProgrammableLogicBaseScriptHashes').mockReturnValue([]);
+    vi.spyOn(networks, 'resolveNftMarketDeployments').mockReturnValue([]);
+    vi.spyOn(networks, 'resolveDappStakingDeployments').mockReturnValue([
+      { id: 'x', dappName: 'X', scriptHash: 'aa'.repeat(28), stakedUnits: ['bb'.repeat(28)], proofPolicy: 'cc'.repeat(28),
+        evidence: { stakingTx: '1'.repeat(64), source: 'test', reviewedAt: '2026-12-09' } },
+    ]);
+    const bg = bootWallet(makeWallet());
+
+    expect(bg.dappStakingScriptHashes()).toEqual(new Set(['aa'.repeat(28)]));
+    expect(bg.subscriptionCredentials()).toEqual([]);
   });
 
   it('keeps the payment-credential allowlist where neither is configured', () => {
@@ -652,5 +666,264 @@ describe('own listings across a service-worker restart', () => {
     expect(walletStore.listedListings.map((l) => l.unit)).toEqual([NFT]);
     expect(walletStore.programmableLockedLovelace).toBe(PLB_COINS.toString());
     expect(totalListedLockedLovelace().toString()).toBe(DEPOSIT.toString());
+  });
+});
+
+describe('dApp-staked UTxOs: the partition', () => {
+  const STAKING_SCRIPT = 'aa'.repeat(28);
+  const STAKED_UNIT = `${'dd'.repeat(28)}464c4454`;
+  const PROOF_POLICY = 'cc'.repeat(28);
+  const STAKED_TX = '4'.repeat(64);
+  const OTHER_TX = '5'.repeat(64);
+
+  beforeEach(() => {
+    WalletStore.clearForWalletSwitch();
+    vi.spyOn(networks, 'resolveDappStakingDeployments').mockReturnValue([
+      { id: 'fx', dappName: 'Fixture', scriptHash: STAKING_SCRIPT, stakedUnits: [STAKED_UNIT], proofPolicy: PROOF_POLICY,
+        evidence: { stakingTx: '1'.repeat(64), source: 'test', reviewedAt: '2026-12-09' } },
+    ]);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a proven staking UTxO out of the spendable set and reduces it', async () => {
+    const bg = bootWallet(makeWallet());
+    const staked = utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), 2_000_000n, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+
+    await bg.applyUtxos([spendableUtxo(), staked]);
+
+    expect(refs(walletStore.utxos)).toEqual([`${SPENDABLE_TX}#0`]);
+    expect(bg.dappStaked).toEqual({ fx: { dappName: 'Fixture', lovelace: '2000000', units: { [STAKED_UNIT]: '500' } } });
+    expect(bg.syncService.syncAssets).toHaveBeenCalledWith(expect.arrayContaining([STAKED_UNIT]));
+    expect((bg.syncService.syncAssets as ReturnType<typeof vi.fn>).mock.calls[0][0]).not.toContain(`${PROOF_POLICY}01`);
+  });
+
+  it('warns with a count only for a staking UTxO under another stake key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const bg = bootWallet(makeWallet());
+    const other = utxo(OTHER_TX, scriptAddress(STAKING_SCRIPT, STRANGER_STAKE), 2_000_000n, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+
+    await bg.applyUtxos([spendableUtxo(), other]);
+
+    expect(refs(walletStore.utxos)).toEqual([`${SPENDABLE_TX}#0`]);
+    expect(bg.dappStaked).toEqual({});
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropped 1 staking UTxO(s)'));
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(STRANGER_STAKE);
+  });
+
+  it('counts a position only while the wallet holds its receipt, where the deployment names one', async () => {
+    const RECEIPT_POLICY = 'ee'.repeat(28);
+    vi.mocked(networks.resolveDappStakingDeployments).mockReturnValue([
+      { id: 'fx', dappName: 'Fixture', scriptHash: STAKING_SCRIPT, stakedUnits: [STAKED_UNIT], proofPolicy: PROOF_POLICY,
+        receiptPolicy: RECEIPT_POLICY,
+        evidence: { stakingTx: '1'.repeat(64), source: 'test', reviewedAt: '2026-12-09' } },
+    ]);
+    const bg = bootWallet(makeWallet());
+    const staked = utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), 2_000_000n, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+    const withReceipt = utxo(SPENDABLE_TX, ownAddress, SPENDABLE_COINS, { assets: [[`${RECEIPT_POLICY}01`, 1n]] });
+
+    await bg.applyUtxos([spendableUtxo(), staked]);
+    expect(bg.dappStaked).toEqual({});
+
+    await bg.applyUtxos([withReceipt, staked]);
+    expect(bg.dappStaked).toEqual({ fx: { dappName: 'Fixture', lovelace: '2000000', units: { [STAKED_UNIT]: '500' } } });
+  });
+
+  it('clears the reduction when a push arrives with no UTxOs', async () => {
+    const bg = bootWallet(makeWallet());
+    await bg.applyUtxos([
+      spendableUtxo(),
+      utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), 2_000_000n, { assets: [[STAKED_UNIT, 5n], [`${PROOF_POLICY}01`, 1n]] }),
+    ]);
+    expect(Object.keys(bg.dappStaked)).toEqual(['fx']);
+
+    await bg.applyUtxos([]);
+
+    expect(bg.dappStaked).toEqual({});
+  });
+
+  describe('with reviewed pools', () => {
+    const POOLS = { configScriptHash: 'ef'.repeat(28), poolNftPolicy: 'fe'.repeat(28), poolNftNames: ['01'.repeat(32)] };
+    const STAKED_COINS = 2_000_000n;
+    const STRAY_TX = '6'.repeat(64);
+    const STRAY_COINS = 1_500_000n;
+    const position = () => utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), STAKED_COINS, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}${'ab'.repeat(32)}`, 1n]],
+    });
+    // Paid to the script under the wallet's stake key with no proof token: never a position.
+    const stray = () => utxo(STRAY_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), STRAY_COINS, { assets: [[STAKED_UNIT, 9n]] });
+    const shown = { fx: { dappName: 'Fixture', lovelace: STAKED_COINS.toString(), units: { [STAKED_UNIT]: '500' } } };
+
+    beforeEach(() => {
+      vi.mocked(networks.resolveDappStakingDeployments).mockReturnValue([
+        { id: 'fx', dappName: 'Fixture', scriptHash: STAKING_SCRIPT, stakedUnits: [STAKED_UNIT], proofPolicy: PROOF_POLICY,
+          pools: POOLS, evidence: { stakingTx: '1'.repeat(64), source: 'test', reviewedAt: '2026-12-10' } },
+      ]);
+    });
+    afterEach(() => {
+      WalletStore.setLoggedWallet(null);
+    });
+
+    /** A wallet logged in, whose pool checks answer `check` (no network). */
+    function loggedWallet(check: () => PoolCheck | Promise<PoolCheck>, wallet = makeWallet()) {
+      WalletStore.setLoggedWallet({ id: wallet.id } as never);
+      const bg = bootWallet(wallet);
+      bg.dappStakedPoolGate = bg.makeDappStakedPoolGate({ check });
+      return { bg, wallet };
+    }
+
+    it('hides a position until its pool is verified, then shows it without another push', async () => {
+      const { bg } = loggedWallet(() => ({ verdict: 'verified', chain: [] }));
+
+      await bg.applyUtxos([spendableUtxo(), position()]);
+      expect(bg.dappStaked).toEqual({});
+      expect(walletStore.dappStaked).toEqual({});
+
+      await bg.dappStakedPoolGate.settled();
+      expect(bg.dappStaked).toEqual(shown);
+      expect(walletStore.dappStaked).toEqual(shown);
+    });
+
+    it('keeps a rejected position hidden', async () => {
+      const { bg } = loggedWallet(() => ({ verdict: 'rejected', reason: 'not-a-pool' }));
+
+      await bg.applyUtxos([spendableUtxo(), position()]);
+      await bg.dappStakedPoolGate.settled();
+      expect(bg.dappStaked).toEqual({});
+    });
+
+    it('nets the lovelace of every staking UTxO from the spendable balance, shown or not', async () => {
+      const { bg } = loggedWallet(() => ({ verdict: 'rejected', reason: 'not-a-pool' }));
+
+      await bg.applyUtxos([spendableUtxo(), position(), stray()]);
+      await bg.dappStakedPoolGate.settled();
+      WalletStore.setAccount(account(SPENDABLE_COINS + STAKED_COINS + STRAY_COINS));
+
+      expect(bg.dappStaked).toEqual({});
+      expect(walletStore.dappStakedLockedLovelace).toBe((STAKED_COINS + STRAY_COINS).toString());
+      expect(walletStore.account?.controlled_amount).toBe(SPENDABLE_COINS.toString());
+    });
+
+    it('adds every staking UTxO back when the account row is rebuilt from the UTxOs', async () => {
+      const { bg } = loggedWallet(() => ({ verdict: 'rejected', reason: 'not-a-pool' }));
+      await bg.applyUtxos([spendableUtxo(), position(), stray()], true);
+
+      await bg.syncService['reconcileControlledAmountFromUtxos']();
+
+      const row = await bg.getAccountInfo();
+      expect(row.controlled_amount).toBe((SPENDABLE_COINS + STAKED_COINS + STRAY_COINS).toString());
+      WalletStore.setAccount(row as Account);
+      expect(walletStore.account?.controlled_amount).toBe(SPENDABLE_COINS.toString());
+    });
+
+    it('does not publish a verdict that lands after another wallet logged in', async () => {
+      let release: () => void = () => undefined;
+      const wait = new Promise<void>((r) => { release = r; });
+      const { bg } = loggedWallet(async () => {
+        await wait;
+        return { verdict: 'verified', chain: [] };
+      });
+
+      await bg.applyUtxos([spendableUtxo(), position()]);
+      WalletStore.clearForWalletSwitch();
+      WalletStore.setLoggedWallet({ id: makeWallet().id } as never);
+      release();
+      await bg.dappStakedPoolGate.settled();
+
+      expect(walletStore.dappStaked).toEqual({});
+    });
+
+    it('shows a remembered verdict at once on the next login, without checking again', async () => {
+      const { bg, wallet } = loggedWallet(() => ({ verdict: 'verified', chain: [] }));
+      await bg.applyUtxos([spendableUtxo(), position()], true);
+      await bg.dappStakedPoolGate.settled();
+
+      WalletStore.clearForWalletSwitch();
+      const check = vi.fn((): PoolCheck => ({ verdict: 'rejected', reason: 'not-a-pool' }));
+      const restored = bootWallet(wallet);
+      restored.dappStakedPoolGate = restored.makeDappStakedPoolGate({ check });
+      await loginFromCache(restored);
+
+      expect(restored.dappStaked).toEqual(shown);
+      await restored.dappStakedPoolGate.settled();
+      expect(check).not.toHaveBeenCalled();
+    });
+
+    it('does not carry one wallet\'s verdicts into another wallet', async () => {
+      const { bg } = loggedWallet(() => ({ verdict: 'verified', chain: [] }));
+      await bg.applyUtxos([spendableUtxo(), position()]);
+      await bg.dappStakedPoolGate.settled();
+      expect(bg.dappStaked).toEqual(shown);
+
+      WalletStore.clearForWalletSwitch();
+      // Another wallet record over the same account key: the same UTxO, its own verdict store.
+      const other = makeWallet();
+      WalletStore.setLoggedWallet({ id: other.id } as never);
+      const second = bootWallet(other);
+      second.dappStakedPoolGate = second.makeDappStakedPoolGate({ check: () => ({ verdict: 'rejected', reason: 'not-a-pool' }) });
+      await second.applyUtxos([spendableUtxo(), position()]);
+      await second.dappStakedPoolGate.settled();
+
+      expect(second.dappStaked).toEqual({});
+      expect(walletStore.dappStaked).toEqual({});
+    });
+  });
+
+  describe('across a service-worker restart', () => {
+    const STAKED_COINS = 3_000_000n;
+    const stakedUtxo = () => utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), STAKED_COINS, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+
+    it('persists the staking UTxO tagged `dapp-staked`', async () => {
+      const bg = bootWallet(makeWallet());
+      await bg.applyUtxos([spendableUtxo(), stakedUtxo()], true);
+
+      const rows = await (await bg.getDb()).table('utxos').toArray();
+      expect(rows.map((r) => `${r.partition}:${r.txId}`).sort()).toEqual([
+        `dapp-staked:${STAKED_TX}`,
+        `spendable:${SPENDABLE_TX}`,
+      ]);
+    });
+
+    it('restores the holdings and the netting with no live sync', async () => {
+      const wallet = makeWallet();
+      const bg = bootWallet(wallet);
+      await bg.applyUtxos([spendableUtxo(), stakedUtxo()], true);
+      await bg.setAccountInfo({ controlled_amount: (SPENDABLE_COINS + STAKED_COINS).toString() });
+
+      WalletStore.clearForWalletSwitch();
+      expect(walletStore.dappStaked).toEqual({});
+      const restored = bootWallet(wallet);
+      await loginFromCache(restored);
+
+      const expected = { fx: { dappName: 'Fixture', lovelace: STAKED_COINS.toString(), units: { [STAKED_UNIT]: '500' } } };
+      expect(restored.dappStaked).toEqual(expected);
+      expect(walletStore.dappStaked).toEqual(expected);
+      expect(walletStore.account?.controlled_amount).toBe(SPENDABLE_COINS.toString());
+      expect(refs(walletStore.utxos)).toEqual([`${SPENDABLE_TX}#0`]);
+    });
+
+    it('does not resurrect staked holdings after an empty push', async () => {
+      const wallet = makeWallet();
+      const bg = bootWallet(wallet);
+      await bg.applyUtxos([spendableUtxo(), stakedUtxo()], true);
+      await bg.applyUtxos([], true);
+
+      const rows = await (await bg.getDb()).table('utxos').toArray();
+      expect(rows.filter((r) => r.partition === 'dapp-staked')).toEqual([]);
+
+      WalletStore.clearForWalletSwitch();
+      const restored = bootWallet(wallet);
+      await loginFromCache(restored);
+      expect(restored.dappStaked).toEqual({});
+    });
   });
 });

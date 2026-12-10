@@ -22,6 +22,13 @@ import {
   NFT_MARKET_DEPLOYMENTS_PREPROD as NFT_MARKET_LISTED_PREPROD,
   type NftMarketDeployment,
 } from '@/utils/nftMarketDeployments';
+import {
+  DAPP_STAKING_MAINNET as DAPP_STAKING_LISTED_MAINNET,
+  DAPP_STAKING_PREPROD as DAPP_STAKING_LISTED_PREPROD,
+  DAPP_STAKING_PREVIEW as DAPP_STAKING_LISTED_PREVIEW,
+  validDappStakingDeployments,
+  type DappStakingDeployment,
+} from '@/utils/dappStakingDeployments';
 import cardanoBlueLogo from '@/assets/svg/cardano-blue.svg';
 import cardanoSvg from '@/assets/svg/cardano.svg';
 import midnightLogo from '@/assets/svg/midnight.svg';
@@ -139,6 +146,9 @@ export interface NetworkInfo {
   // Gero NFT market listing-contract deployments, newest version first (see
   // nftMarketDeployments.ts). Empty means the market is unavailable on this network.
   nftMarketDeployments?: readonly NftMarketDeployment[];
+  // dApp staking contracts whose staked tokens are shown, display only (see
+  // dappStakingDeployments.ts). Empty means none on this network.
+  dappStakingDeployments?: readonly DappStakingDeployment[];
   /**
    * RealFi Earn (USDr / sUSDr yield) availability for this network.
    *
@@ -222,6 +232,9 @@ function normalizeNftMarketDeployments(
 const MAINNET_ADDRESS = /^addr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}$/;
 const TESTNET_ADDRESS = /^addr_test1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}$/;
 const NFT_MARKET_MAINNET: NftMarketDeployment[] = normalizeNftMarketDeployments(NFT_MARKET_LISTED_MAINNET, MAINNET_ADDRESS);
+const DAPP_STAKING_MAINNET: DappStakingDeployment[] = validDappStakingDeployments(DAPP_STAKING_LISTED_MAINNET);
+const DAPP_STAKING_PREPROD: DappStakingDeployment[] = validDappStakingDeployments(DAPP_STAKING_LISTED_PREPROD);
+const DAPP_STAKING_PREVIEW: DappStakingDeployment[] = validDappStakingDeployments(DAPP_STAKING_LISTED_PREVIEW);
 const NFT_MARKET_PREPROD: NftMarketDeployment[] = normalizeNftMarketDeployments(NFT_MARKET_LISTED_PREPROD, TESTNET_ADDRESS);
 
 
@@ -274,6 +287,7 @@ export default {
       cip113GlobalScriptHashes: CIP113_GLOBAL_MAINNET,
       cip113TransferScriptHashes: CIP113_TRANSFER_MAINNET,
       nftMarketDeployments: NFT_MARKET_MAINNET,
+      dappStakingDeployments: DAPP_STAKING_MAINNET,
       // RealFi launched on mainnet 2026-10-01. Still behind isRealFiEnabled: this says
       // the network CAN reach RealFi, the flag says whether it is switched on.
       realFiSupport: true,
@@ -328,6 +342,7 @@ export default {
       cip113GlobalScriptHashes: CIP113_GLOBAL_PREPROD,
       cip113TransferScriptHashes: CIP113_TRANSFER_PREPROD,
       nftMarketDeployments: NFT_MARKET_PREPROD,
+      dappStakingDeployments: DAPP_STAKING_PREPROD,
       // RealFi runs its public testnet on Cardano preprod; this is the only
       // network the Earn surface is reachable from today.
       realFiSupport: true,
@@ -381,6 +396,7 @@ export default {
       cip113RegistryPolicyIds: CIP113_REGISTRY_PREVIEW,
       cip113GlobalScriptHashes: CIP113_GLOBAL_PREVIEW,
       cip113TransferScriptHashes: CIP113_TRANSFER_PREVIEW,
+      dappStakingDeployments: DAPP_STAKING_PREVIEW,
       networkParams: {
         networkMagic: 2
       }
@@ -820,6 +836,12 @@ export default {
       return []
     }
     return this.resolveNetwork(chain, network)?.nftMarketDeployments || []
+  },
+  resolveDappStakingDeployments(chain: string, network: string): readonly DappStakingDeployment[] {
+    if (!chain || !network) {
+      return []
+    }
+    return this.resolveNetwork(chain, network)?.dappStakingDeployments || []
   },
   isNftMarketSupported(chain: string, network: string): boolean {
     return this.resolveNftMarketDeployments(chain, network).length > 0

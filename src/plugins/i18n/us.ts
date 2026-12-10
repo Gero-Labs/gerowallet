@@ -9671,4 +9671,11 @@ export default {
   'settings.ownership.eli5.s7.text': 'If the freshly made small key fits, the master key is the real one.',
   'settings.ownership.eli5.s8.title': 'Only the answer leaves the room',
   'settings.ownership.eli5.s8.text': 'Out comes one word: match. It only comes out if the real master key went in, and it says nothing about the key. A copy can’t pass.',
+
+  // dApp-staked holdings: tokens and ADA staked in an allowlisted dApp, the user's but held by its contract.
+  'dappStaked.chip': '{amount} staked · {dapp}',
+  'dappStaked.chipShort': '{amount} staked',
+  'dappStaked.stakedIn': 'Staked · {dapp}',
+  'dappStaked.unstakeHint': 'These tokens are held by {dapp}\'s contract. Unstake them in {dapp} to send them.',
+  'dappStaked.adaUnstakeHint': 'This ADA is held by {dapp}\'s contract. Unstake it in {dapp} to send it.',
 }
