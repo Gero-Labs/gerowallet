@@ -200,7 +200,9 @@ import { formatCompact, formatSignedChange } from '@/modules/market/utils/format
   background: none;
   border: none;
   padding: 0;
-  margin: 0;
+  /* Block margins only: a horizontal reset here outranks Vuetify's ml-1 and glued the ticker
+     to its label ("NET INFLOWSNEK"). */
+  margin-block: 0;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -215,16 +217,18 @@ button.stat-expand-row {
   cursor: default;
 }
 
+/* Six columns no longer fit beside each other at every dashboard width: a column keeps its
+   content width and the row wraps, instead of the columns running into each other. */
 .stat-grid {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   padding: 0 12px;
   min-height: 40px;
 }
 
 .stat-col {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
   padding: 0 4px;
 }
 
