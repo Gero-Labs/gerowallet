@@ -569,11 +569,14 @@ interface Props {
 const props = defineProps<Props>();
 const emit = defineEmits(['close']);
 
-/** The review with the DUST fee note, the password field and an error under it is the tallest
- *  state (731px in German, measured with a 40px button; the 48px slide control adds 8px, not
- *  measured): every step takes its height, so the dialog keeps one size and Back / the slide
- *  control stay put when a note or an error appears. */
-const MIDNIGHT_SEND_HEIGHT = stepDialogHeight(748);
+/** The review with the DUST fee note, the password field and an error under it, measured in the
+ *  browser with the 48px slide control on 2026-12-10: 731px in English, 769 in Spanish and 803 in
+ *  German (the stepper's labels and the error wrap to more lines). Every step takes the German
+ *  height, so the dialog keeps one size and Back / the slide control stay put when a note or an
+ *  error appears. Rarer states still scroll inside the content area: a DUST shortfall with the
+ *  fee recovery (865 in German), the local prover fallback note (824), and step 1 of a wallet
+ *  with little or no DUST, where the fee-station offer and the fee-wallet picker show (up to 997). */
+const MIDNIGHT_SEND_HEIGHT = stepDialogHeight(808);
 
 const { t } = useTranslation();
 const { loggedWallet } = toRefs(walletStore);
@@ -1789,11 +1792,14 @@ function shortToken(colour: string): string {
 }
 /* Back and the step's CTA, centred as one row. The slide control keeps one width in every
    state, so nothing beside it moves. */
+/* The slide control's height on every step, so the row (Back, Continue, the slide) sits at the
+   same place on step 1 and step 2; measured 8px apart without it. */
 .midnight-send-nav {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
+  min-height: 48px;
 }
 /* As wide as the password field above: the German instruction (223px) fits beside the knob. */
 .midnight-send-slide {

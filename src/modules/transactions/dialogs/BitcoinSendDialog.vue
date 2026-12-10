@@ -297,11 +297,11 @@ const emit = defineEmits<{
   (e: 'success', txId: string): void;
 }>();
 
-/** The fee step with the fallback-rates warning is the tallest (708px in English, German and
- *  Spanish, measured with 40px buttons; the action row is 48px on every step since the slide
- *  control, so 8px more, not measured): every step takes its height, so the dialog keeps one size
- *  and Back / Continue / Send stay put. */
-const BTC_SEND_HEIGHT = stepDialogHeight(724);
+/** The review with a send error under the slide control is the tallest state: 727px in English,
+ *  German and Spanish, measured in the browser on 2026-12-10 (the fee step with the
+ *  fallback-rates warning needs 686). Every step takes its height, so the dialog keeps one size
+ *  and Back / Continue / the slide control stay put. */
+const BTC_SEND_HEIGHT = stepDialogHeight(732);
 
 const ticker = computed(() =>
   networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network)
