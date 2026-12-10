@@ -135,3 +135,47 @@
   --g-iso-tape: rgba(255, 255, 255, 0.22);
   --g-iso-rail-base: rgba(255, 255, 255, 0.09);
 }
+
+/* ============================================================
+   Light theme. Keyed on the attribute the boot script sets on <html>.
+   Only COLOR tokens that differ from dark are redefined; type, radii,
+   spacing, motion and z-ladder are shared. Surfaces are solid hex so
+   scripts/design/contrast.mjs can read them (glass alpha lives in the
+   glass tokens). _tokens.scss mirrors the dark values only.
+   Chain accent slots (--g-accent, --g-grad-*) stay runtime-owned.
+   ============================================================ */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --g-canvas: #FFFFFF;
+  --g-surface: #F6F8FA;
+  --g-raised: #EEF1F4;
+  --g-overlay: #E4E8EC;
+
+  --g-hairline-1: rgba(15, 26, 36, 0.08);
+  --g-hairline-2: rgba(15, 26, 36, 0.12);
+  --g-hairline-3: rgba(15, 26, 36, 0.18);
+
+  --g-text-1: #0F1A24;
+  --g-text-2: #3C4955;
+  --g-text-3: #53606C;
+
+  --g-error: #C4281C;
+  --g-success: #157A45;
+  --g-warning: #8F5F00;
+  --g-info: #1F55C0;
+  --g-error-fill: rgba(196, 40, 28, 0.10);
+  --g-error-line: rgba(196, 40, 28, 0.28);
+  --g-success-fill: rgba(21, 122, 69, 0.10);
+  --g-success-line: rgba(21, 122, 69, 0.28);
+  --g-warning-fill: rgba(143, 95, 0, 0.10);
+  --g-warning-line: rgba(143, 95, 0, 0.28);
+
+  --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
+  --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
+
+  /* Illustration edges were white-on-dark; on light they need to be ink. */
+  --g-iso-edge: rgba(15, 26, 36, 0.28);
+  --g-iso-tape: rgba(15, 26, 36, 0.18);
+  --g-iso-rail-base: rgba(15, 26, 36, 0.08);
+}

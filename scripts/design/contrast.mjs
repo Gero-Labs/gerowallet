@@ -14,9 +14,19 @@ import { readFileSync } from 'node:fs';
 const TOKENS = readFileSync('src/shared/styles/tokens.css', 'utf8');
 const THEMES = readFileSync('src/config/themes.ts', 'utf8');
 
-function tok(name) {
-  const m = TOKENS.match(new RegExp(`^\\s*--${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`, 'm'));
-  if (!m) { console.error(`FATAL: --${name} not found (or not a 6-digit hex) in tokens.css`); process.exit(2); }
+// Dark tokens live in `:root { ... }`, light ones in `:root[data-theme='light'] { ... }`.
+// Each theme is read from its own block, so a missing light token is a hard failure
+// and can never fall back to the dark value.
+function block(theme) {
+  const open = theme === 'light' ? ":root\\[data-theme='light'\\]" : ':root';
+  const m = TOKENS.match(new RegExp(`^${open}\\s*\\{([\\s\\S]*?)^\\}`, 'm'));
+  if (!m) { console.error(`FATAL: ${theme} token block not found in tokens.css`); process.exit(2); }
+  return m[1];
+}
+const BLOCKS = { dark: block('dark'), light: block('light') };
+function tok(name, theme = 'dark') {
+  const m = BLOCKS[theme].match(new RegExp(`^\\s*--${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`, 'm'));
+  if (!m) { console.error(`FATAL: --${name} not found (or not a 6-digit hex) in the ${theme} block of tokens.css`); process.exit(2); }
   return m[1];
 }
 function chain(key) {
@@ -51,14 +61,27 @@ const lum = (hex) => {
 const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
 
 const checks = [];
-for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
-  checks.push([`text1 on ${s}`, T.text1, T[s], 4.5]);
-  checks.push([`text2 on ${s}`, T.text2, T[s], 4.5]);
-  checks.push([`text3 on ${s}`, T.text3, T[s], s === 'raised' || s === 'overlay' ? 3.0 : 4.5]);
-  for (const sem of ['error', 'success', 'warning', 'info', 'accent']) {
-    checks.push([`${sem} on ${s}`, T[sem], T[s], 3.0]); // semantic text is >=13px/500 or paired with a glyph
+// Surfaces, text and semantic colors are checked per theme. Chain accents and
+// gradients are still dark-only (light chain accents come with their own task).
+function themeChecks(theme, TT, withAccent) {
+  const label = `[${theme}] `;
+  for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
+    checks.push([`${label}text1 on ${s}`, TT.text1, TT[s], 4.5]);
+    checks.push([`${label}text2 on ${s}`, TT.text2, TT[s], 4.5]);
+    checks.push([`${label}text3 on ${s}`, TT.text3, TT[s], s === 'raised' || s === 'overlay' ? 3.0 : 4.5]);
+    for (const sem of withAccent ? ['error', 'success', 'warning', 'info', 'accent'] : ['error', 'success', 'warning', 'info']) {
+      checks.push([`${label}${sem} on ${s}`, TT[sem], TT[s], 3.0]); // semantic text is >=13px/500 or paired with a glyph
+    }
   }
 }
+themeChecks('dark', T, true);
+const L = {};
+for (const [k, n] of Object.entries({
+  canvas: 'g-canvas', surface: 'g-surface', raised: 'g-raised', overlay: 'g-overlay',
+  text1: 'g-text-1', text2: 'g-text-2', text3: 'g-text-3',
+  error: 'g-error', success: 'g-success', warning: 'g-warning', info: 'g-info',
+})) L[k] = tok(n, 'light');
+themeChecks('light', L, false);
 checks.push(['onGrad on grad1', T.onGrad, T.grad1, 4.5]);
 checks.push(['onGrad on grad2', T.onGrad, T.grad2, 4.5]);
 for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
