@@ -124,6 +124,13 @@ async function fillForm(wrapper: ReturnType<typeof render>, amount: string, reci
 
 const methods = () => send.mock.calls.map(([message]) => (message as { method: string }).method);
 
+/** A password wallet's final send: the slide control (its thumb carries the test id as data-test). */
+const slide = (wrapper: ReturnType<typeof render>) => wrapper.get('[data-test="programmable-send-confirm"]');
+/** Enter on the control, the keyboard equivalent of the slide. */
+async function slideToSend(wrapper: ReturnType<typeof render>) {
+  await slide(wrapper).trigger('keydown', { key: 'Enter' });
+}
+
 describe('ProgrammableSendFlow', () => {
   const store = walletStore as unknown as typeof walletState;
 
@@ -166,7 +173,7 @@ describe('ProgrammableSendFlow', () => {
     expect(wrapper.find('[data-testid="programmable-send-seize"]').exists()).toBe(true);
 
     await wrapper.get('[data-test="password"]').setValue('secret');
-    await wrapper.get('[data-testid="programmable-send-confirm"]').trigger('click');
+    await slideToSend(wrapper);
     await flushPromises();
 
     expect(methods()).toEqual([
@@ -313,6 +320,9 @@ describe('ProgrammableSendFlow', () => {
       expect(wrapper.get('[data-testid="programmable-send-device"]').text()).toContain('miniGero.connectLedger');
       expect(wrapper.find('[data-test="password"]').exists()).toBe(false);
       expect(wrapper.find('[data-testid="programmable-send-keystone-hash"]').exists()).toBe(false);
+      // The device confirms: the send stays a button, no slide.
+      expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="programmable-send-confirm"]').element.tagName).toBe('BUTTON');
 
       await wrapper.get('[data-testid="programmable-send-confirm"]').trigger('click');
       await flushPromises();
@@ -363,6 +373,7 @@ describe('ProgrammableSendFlow', () => {
       // The hash the device may show instead of the transfer, to compare against.
       expect(wrapper.get('[data-testid="programmable-send-keystone-hash"]').text()).toContain(TX_ID);
       expect(wrapper.find('[data-test="keystone-dialog"]').exists()).toBe(false);
+      expect(wrapper.find('[role="slider"]').exists()).toBe(false);
 
       await wrapper.get('[data-testid="programmable-send-confirm"]').trigger('click');
       await flushPromises();
@@ -382,7 +393,7 @@ describe('ProgrammableSendFlow', () => {
     await wrapper.get('[data-testid="programmable-send-continue"]').trigger('click');
     await flushPromises();
     await wrapper.get('[data-test="password"]').setValue('secret');
-    await wrapper.get('[data-testid="programmable-send-confirm"]').trigger('click');
+    await slideToSend(wrapper);
     await flushPromises();
 
     // Mid-signature: the review stays while the request is in flight.
@@ -395,5 +406,125 @@ describe('ProgrammableSendFlow', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="programmable-send-review"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="programmable-send-amount"]').exists()).toBe(true);
+  });
+
+  // A password wallet's final send is a slide to confirm (Enter on it is the keyboard
+  // equivalent). It calls the same credentials.send() the button called, and never twice.
+  describe('slide to send', () => {
+    const toReview = async (wrapper: ReturnType<typeof render>) => {
+      await fillForm(wrapper, '1');
+      await wrapper.get('[data-testid="programmable-send-continue"]').trigger('click');
+      await flushPromises();
+    };
+
+    it('is the control, under both test ids, held until the password is typed; a click sends nothing', async () => {
+      respond({
+        [MessageTypes.CIP113_PREPARE_TRANSFER]: () => ({ success: true, result: { txCbor: TX_CBOR, txId: TX_ID, summary: SUMMARY } }),
+      });
+      const wrapper = render();
+      await toReview(wrapper);
+
+      expect(slide(wrapper).attributes('role')).toBe('slider');
+      expect(slide(wrapper).attributes('aria-label')).toBe('slideConfirm.send');
+      // The track carries the data-testid; the slider is inside it.
+      expect(wrapper.get('[data-testid="programmable-send-confirm"]').find('[role="slider"]').exists()).toBe(true);
+      expect(slide(wrapper).attributes('aria-disabled')).toBe('true');
+      await slideToSend(wrapper);
+      await flushPromises();
+      expect(methods()).toEqual([MessageTypes.CIP113_PREPARE_TRANSFER]);
+
+      await wrapper.get('[data-test="password"]').setValue('secret');
+      expect(slide(wrapper).attributes('aria-disabled')).toBeUndefined();
+      await slide(wrapper).trigger('click');
+      await wrapper.get('[data-testid="programmable-send-confirm"]').trigger('click');
+      await flushPromises();
+      expect(methods()).toEqual([MessageTypes.CIP113_PREPARE_TRANSFER]);
+    });
+
+    it('is pending while it signs and submits, sends once, and is gone once submitted', async () => {
+      let finishSigning: (reply: unknown) => void = () => undefined;
+      respond({
+        [MessageTypes.CIP113_PREPARE_TRANSFER]: () => ({ success: true, result: { txCbor: TX_CBOR, txId: TX_ID, summary: SUMMARY } }),
+        [MessageTypes.VERIFY_SPENDING_PASSWORD]: () => ({ success: true }),
+        [MessageTypes.SIGN_TX]: () => new Promise((resolve) => { finishSigning = resolve; }),
+        [MessageTypes.SUBMIT_TX]: () => ({ txId: TX_ID }),
+      });
+      const wrapper = render();
+      await toReview(wrapper);
+      await wrapper.get('[data-test="password"]').setValue('secret');
+      await slideToSend(wrapper);
+      await flushPromises();
+
+      expect(slide(wrapper).attributes('aria-busy')).toBe('true');
+      expect(slide(wrapper).attributes('aria-label')).toBe('slideConfirm.sending');
+      // Back stays (disabled) beside it.
+      expect(wrapper.findAll('button').find((button) => button.text() === 'common.back')!.attributes('disabled')).toBeDefined();
+      await slideToSend(wrapper);
+      await slide(wrapper).trigger('keydown', { key: ' ' });
+      await flushPromises();
+      expect(methods().filter((method) => method === MessageTypes.SIGN_TX)).toHaveLength(1);
+
+      finishSigning({ witnesses: 'WITNESSES' });
+      await flushPromises();
+      expect(wrapper.find('[data-testid="programmable-send-done"]').exists()).toBe(true);
+      // Never live again: the done step has no slide control and nothing more is sent.
+      expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+      expect(methods()).toEqual([
+        MessageTypes.CIP113_PREPARE_TRANSFER,
+        MessageTypes.VERIFY_SPENDING_PASSWORD,
+        MessageTypes.SIGN_TX,
+        MessageTypes.SUBMIT_TX,
+      ]);
+    });
+
+    it('after a wrong password it offers to slide again, which signs the same transfer', async () => {
+      let verified = false;
+      respond({
+        [MessageTypes.CIP113_PREPARE_TRANSFER]: () => ({ success: true, result: { txCbor: TX_CBOR, txId: TX_ID, summary: SUMMARY } }),
+        [MessageTypes.VERIFY_SPENDING_PASSWORD]: () => {
+          const ok = verified;
+          verified = true;
+          return { success: ok };
+        },
+        [MessageTypes.SIGN_TX]: () => ({ witnesses: 'WITNESSES' }),
+        [MessageTypes.SUBMIT_TX]: () => ({ txId: TX_ID }),
+      });
+      const wrapper = render();
+      await toReview(wrapper);
+      await wrapper.get('[data-test="password"]').setValue('wrong');
+      await slideToSend(wrapper);
+      await flushPromises();
+
+      expect(wrapper.get('[data-testid="programmable-send-error"]').text()).toContain('errors.wrongPassword');
+      expect(slide(wrapper).attributes('aria-label')).toBe('slideConfirm.tryAgain');
+      expect(wrapper.find('[data-testid="programmable-send-review"]').exists()).toBe(true);
+
+      await wrapper.get('[data-test="password"]').setValue('secret');
+      await slideToSend(wrapper);
+      await flushPromises();
+      expect(methods()).toEqual([
+        MessageTypes.CIP113_PREPARE_TRANSFER,
+        MessageTypes.VERIFY_SPENDING_PASSWORD,
+        MessageTypes.VERIFY_SPENDING_PASSWORD,
+        MessageTypes.SIGN_TX,
+        MessageTypes.SUBMIT_TX,
+      ]);
+      expect((send.mock.calls[4][0] as { data: unknown }).data).toEqual({ txCbor: TX_CBOR, witnessHex: 'WITNESSES' });
+    });
+
+    it.each([
+      ['a PassKey wallet keeps its PassKey button', { encryptionMethod: 'prf', type: 'Normal' }, '[data-test="passkey"]'],
+      ['a Google wallet keeps its Send button: the unlocked session signs', { type: 'Google' }, 'button[data-testid="programmable-send-confirm"]'],
+    ])('%s', async (_name, wallet, control) => {
+      store.loggedWallet = { id: 1, chain: 'Cardano', network: 'Preprod', ...wallet };
+      respond({
+        [MessageTypes.CIP113_PREPARE_TRANSFER]: () => ({ success: true, result: { txCbor: TX_CBOR, txId: TX_ID, summary: SUMMARY } }),
+      });
+      const wrapper = render();
+      await toReview(wrapper);
+      expect(wrapper.find('[data-testid="programmable-send-review"]').exists()).toBe(true);
+      expect(wrapper.find(control).exists()).toBe(true);
+      expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    });
   });
 });
