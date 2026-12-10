@@ -100,8 +100,9 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //  4. On a real staked wallet, confirm the provider's stake-level `controlled_amount`
   //     includes the lovelace at the script (as it does for CIP-113 and listings). If it does
   //     not, spendableControlledAmount() subtracts that ADA twice and the balance reads low.
-  //  5. Say in the release notes that this network's wallets move to the stake-anchored
-  //     subscription (subscriptionCredentials() sends []), the same change CIP-113 made.
+  //  5. Release note: no subscription change to announce. CIP-113 is live on mainnet, preprod
+  //     and preview, so subscriptionCredentials() already sends [] on every network (checked
+  //     2026-12-10). Announce the feature with the line drafted in PR 2004's description.
   //  6. Record the source and set `reviewedAt` to the review date.
   //
   // {
