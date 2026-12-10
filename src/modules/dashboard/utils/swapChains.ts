@@ -126,7 +126,9 @@ export function groupSwapChains(items: StoredTransaction[]): TxListEntry[] {
   for (const item of items) {
     if (!parent.has(item.tx_hash)) continue;
     const root = find(item.tx_hash);
-    members.set(root, [...(members.get(root) ?? []), item]);
+    const chain = members.get(root);
+    if (chain) chain.push(item);
+    else members.set(root, [item]);
   }
 
   const entries: TxListEntry[] = [];
