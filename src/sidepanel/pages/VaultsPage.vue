@@ -5,7 +5,7 @@
     <div class="vaults-header pa-3">
       <div class="d-flex align-center" style="gap: 8px;">
         <v-btn icon variant="text" size="small" @click="$router.push('/')">
-          <v-icon color="white">mdi-arrow-left</v-icon>
+          <v-icon color="var(--g-text-0)">mdi-arrow-left</v-icon>
         </v-btn>
         <span class="vaults-title">{{ $t('vaults.title') }}</span>
       </div>
@@ -67,7 +67,6 @@
           prepend-inner-icon="mdi-magnify"
           variant="outlined"
           density="compact"
-          theme="dark"
           hide-details
           class="vaults-search"
           clearable
@@ -94,7 +93,6 @@
           item-value="id"
           variant="outlined"
           density="compact"
-          theme="dark"
           hide-details
           class="sort-select"
           attach
