@@ -77,7 +77,7 @@
                   <span
                     v-bind="activatorProps"
                     class="pnl-value"
-                    :style="{ color: (totalUnrealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                    :style="{ color: (totalUnrealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
 
                   >
                     {{ hideBalances ? '••••••' : '~' + ((totalUnrealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalUnrealizedPnl || 0) + ' ₳' }}
@@ -88,7 +88,7 @@
               <span
                 v-else
                 class="pnl-value"
-                :style="{ color: hideBalances ? 'rgba(255,255,255,0.35)' : (totalUnrealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                :style="{ color: hideBalances ? 'var(--g-text-a35)' : (totalUnrealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
               >
                 {{ hideBalances ? '••••••' : ((totalUnrealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalUnrealizedPnl || 0) + ' ₳' }}
               </span>
@@ -100,7 +100,7 @@
                   <span
                     v-bind="activatorProps"
                     class="pnl-value"
-                    :style="{ color: hideBalances ? 'rgba(255,255,255,0.35)' : (totalRealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                    :style="{ color: hideBalances ? 'var(--g-text-a35)' : (totalRealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
 
                   >
                     {{ hideBalances ? '••••••' : '~' + ((totalRealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalRealizedPnl || 0) + ' ₳' }}
@@ -111,7 +111,7 @@
               <span
                 v-else
                 class="pnl-value"
-                :style="{ color: hideBalances ? 'rgba(255,255,255,0.35)' : (totalRealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                :style="{ color: hideBalances ? 'var(--g-text-a35)' : (totalRealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
               >
                 {{ hideBalances ? '••••••' : ((totalRealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalRealizedPnl || 0) + ' ₳' }}
               </span>
@@ -176,7 +176,7 @@
           <v-avatar size="24">
             <v-img :src="assets.walletSvg" :alt="$t('common.wallet')"></v-img>
           </v-avatar>
-          <span class="ml-2" style="color: rgba(255,255,255,0.5)">{{ $t('dashboard.noDataInWallet') }}</span>
+          <span class="ml-2" style="color: var(--g-text-a50)">{{ $t('dashboard.noDataInWallet') }}</span>
         </div>
       </div>
     </div>
@@ -795,7 +795,7 @@ const initChart = () => {
       bottomColor: chartTheme.value.bottomFill,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4,
-      crosshairMarkerBorderColor: '#ffffff',
+      crosshairMarkerBorderColor: '#ffffff', // theme-invariant: white ring that sets the crosshair dot off the accent line
       crosshairMarkerBorderWidth: 2,
       crosshairMarkerBackgroundColor: chartTheme.value.line,
       priceLineVisible: false,
@@ -1273,7 +1273,7 @@ onBeforeUnmount(() => {
 
 .pnl-label {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
   white-space: nowrap;
 }
 
@@ -1290,7 +1290,7 @@ onBeforeUnmount(() => {
   width: 60px;
   height: 14px;
   border-radius: 4px;
-  background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(255,255,255,0.12) 50%, rgba(255,255,255,0.06) 75%);
+  background: linear-gradient(90deg, var(--g-tint-06) 25%, var(--g-tint-12) 50%, var(--g-tint-06) 75%);
   background-size: 200% 100%;
   animation: pnlShimmer 1.5s infinite;
 }
@@ -1304,7 +1304,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-06);
   border-radius: 8px;
   padding: 2px;
 }
@@ -1312,7 +1312,7 @@ onBeforeUnmount(() => {
 .mode-segment {
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1326,13 +1326,13 @@ onBeforeUnmount(() => {
 }
 
 .mode-segment:hover {
-  color: rgba(255, 255, 255, 0.8);
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--g-text-a80);
+  background: var(--g-tint-06);
 }
 
 .mode-segment.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.12);
+  color: var(--g-text-0);
+  background: var(--g-tint-12);
 }
 
 /* ── Chart Panel (Right 70%) ──────────────────────────────────────────────────── */
@@ -1361,7 +1361,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-06);
   border-radius: 8px;
   padding: 2px;
 }
@@ -1369,7 +1369,7 @@ onBeforeUnmount(() => {
 .timeframe-pill {
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1383,13 +1383,13 @@ onBeforeUnmount(() => {
 }
 
 .timeframe-pill:hover {
-  color: rgba(255, 255, 255, 0.8);
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--g-text-a80);
+  background: var(--g-tint-06);
 }
 
 .timeframe-pill.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.12);
+  color: var(--g-text-0);
+  background: var(--g-tint-12);
 }
 
 /* Chart area fills remaining space */
@@ -1430,7 +1430,7 @@ onBeforeUnmount(() => {
 .loading-text {
   font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   animation: pulse 1.5s ease-in-out infinite;
 }
 
@@ -1453,20 +1453,20 @@ onBeforeUnmount(() => {
   top: 0;
   left: 0;
   z-index: 20;
-  background: rgba(20, 24, 32, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-chart-tip);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   padding: 8px 12px;
   pointer-events: none;
   white-space: nowrap;
   backdrop-filter: blur(12px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 12px var(--g-drop-30);
   will-change: transform;
 }
 
 .tooltip-date {
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
   margin-bottom: 3px;
   letter-spacing: 0.02em;
 }
@@ -1474,7 +1474,7 @@ onBeforeUnmount(() => {
 .tooltip-value {
   font-size: 14px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--g-text-0);
   font-variant-numeric: tabular-nums;
 }
 

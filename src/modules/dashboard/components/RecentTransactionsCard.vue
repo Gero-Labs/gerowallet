@@ -218,19 +218,19 @@ function formatAmount(tx: StoredTransaction): string {
 .recent-tx-heading {
   font-size: 13px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--g-text-0);
   line-height: 1;
 }
 
 .recent-tx-view-all {
   font-size: 11px;
-  color: #c4c4c4;
+  color: var(--g-icon-muted);
   text-decoration: none;
   line-height: 1;
 }
 
 .recent-tx-view-all:hover {
-  color: #ffffff;
+  color: var(--g-text-0);
 }
 
 .recent-tx-body {
@@ -260,7 +260,7 @@ function formatAmount(tx: StoredTransaction): string {
 }
 
 .recent-tx-row:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--g-tint-05);
 }
 
 /* A placeholder row is not a row: no hover, no pointer. */
@@ -286,7 +286,7 @@ function formatAmount(tx: StoredTransaction): string {
   align-items: center;
   font-size: 11px;
   font-weight: 500;
-  color: #ffffff;
+  color: var(--g-text-0);
   line-height: 1.2;
 }
 
@@ -299,7 +299,7 @@ function formatAmount(tx: StoredTransaction): string {
 
 .recent-tx-time {
   font-size: 10px;
-  color: #8a8a8a;
+  color: var(--g-text-dim);
   line-height: 1;
 }
 

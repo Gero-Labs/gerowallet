@@ -3,7 +3,7 @@
     <div class="d-flex flex-column py-0">
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.walletName') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.walletName') }}</h3>
           <span class="helper my-0">{{ $t('settings.editWalletName') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -35,7 +35,7 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">
+          <h3 style="color: var(--g-text-0)">
             {{ $t('settings.walletProfilePicture') }}
             <v-icon color="error" size="x-small" class="ml-1" v-if="hasNewProfilePicture">
               mdi-circle
@@ -57,7 +57,7 @@
                 >
                   <v-img v-if="loggedWallet" :src="avatar" />
                   <div class="profile-avatar-overlay">
-                    <v-icon color="white" size="20">mdi-camera</v-icon>
+                    <v-icon color="white" size="20">mdi-camera</v-icon> <!-- theme-invariant: on the black hover veil over the avatar picture -->
                   </div>
                 </v-avatar>
               </NotificationDot>
@@ -69,7 +69,7 @@
       <ProfilePictureDialog ref="profilePicDialog" />
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.currencyPreference') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.currencyPreference') }}</h3>
           <span class="helper">{{ $t('settings.choosePreferredCurrency') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -87,7 +87,7 @@
       </v-row>
       <v-row v-if="explorerOptions.length > 1" no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.blockExplorer') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.blockExplorer') }}</h3>
           <span class="helper">{{ $t('settings.blockExplorerHelper') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -122,7 +122,7 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">
+          <h3 style="color: var(--g-text-0)">
             {{ $t('settings.displayLanguage') }}
             <v-icon color="error" size="x-small" class="ml-1" v-if="hasNewLanguage">
               mdi-circle
@@ -162,7 +162,7 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.region') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.region') }}</h3>
           <span class="helper">{{ $t('settings.regionHelper') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -171,7 +171,7 @@
       </v-row>
       <v-row no-gutters class="pt-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.welcomeGuide') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.welcomeGuide') }}</h3>
           <span class="helper">{{ $t('settings.welcomeGuideHelper') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -358,14 +358,14 @@ h2 {
   font-size: 1.125rem;
   font-weight: 600;
   line-height: 1.75rem;
-  color: #f5f5f6;
+  color: var(--g-text-soft);
 }
 
 .helper {
   font-size: 0.875rem;
   font-weight: 400;
   line-height: 1.25rem;
-  color: #94969c;
+  color: var(--g-text-muted);
 }
 
 .col-6 {
@@ -392,7 +392,7 @@ h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.45); /* theme-invariant: hover veil over the avatar picture */
   border-radius: inherit;
   opacity: 0;
   transition: opacity 0.2s;

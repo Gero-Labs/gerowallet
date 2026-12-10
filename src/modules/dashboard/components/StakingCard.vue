@@ -403,7 +403,7 @@ onMounted(async () => {
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-control);
   padding: 10px 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 1px 0 var(--g-tint-035);
 }
 
 .stk-label {

@@ -42,7 +42,7 @@
               >
                 <div
                   class="collectible-card__image"
-                  :style="{ backgroundImage: `linear-gradient(transparent 40%, #000000cc), url(${item.img})` }"
+                  :style="{ backgroundImage: `linear-gradient(transparent 40%, var(--g-veil-80)), url(${item.img})` }"
                 >
                   <!-- Scam badge -->
                   <v-chip
@@ -51,7 +51,7 @@
                     color="error"
                     class="scam-badge"
                   >
-                    <v-icon color="white" size="x-small" class="mr-1">mdi-alert-decagram</v-icon>
+                    <v-icon color="white" size="x-small" class="mr-1">mdi-alert-decagram</v-icon> <!-- theme-invariant: scam chip drawn over NFT artwork -->
                     {{ $t('assets.scamToken') }}
                   </v-chip>
 
@@ -63,7 +63,7 @@
                       size="18"
                       class="check-badge"
                     >
-                      <v-icon color="black" size="x-small">mdi-check-bold</v-icon>
+                      <v-icon color="black" size="x-small">mdi-check-bold</v-icon> <!-- theme-invariant: black check on the chain-accent badge -->
                     </v-avatar>
                   </v-scroll-y-transition>
 

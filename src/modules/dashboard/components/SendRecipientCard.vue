@@ -652,7 +652,7 @@ defineExpose({ cardTotalAmounts });
 }
 
 .contact-item:hover {
-  background-color: rgba(255, 255, 255, 0.04);
+  background-color: var(--g-tint-04);
 }
 
 .contact-item__info {

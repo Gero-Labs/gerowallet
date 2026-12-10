@@ -15,8 +15,8 @@
     </v-col>
     <!-- Same button as the Re-sync row above. -->
     <v-col cols="3" class="submit-api-row-action">
-      <v-btn block variant="outlined" color="white" @click="openDialog()">
-        <v-icon start theme="dark" class="mr-1">mdi-tune-variant</v-icon>
+      <v-btn block variant="outlined" color="var(--g-text-0)" @click="openDialog()">
+        <v-icon start class="mr-1">mdi-tune-variant</v-icon>
         {{ t('settings.submitApi.configure') }}
       </v-btn>
     </v-col>

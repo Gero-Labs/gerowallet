@@ -224,7 +224,7 @@ const onCollateralSubmitted = () => {
   font-weight: 400;
   line-height: 20px;
   text-align: left;
-  color: #94969C;
+  color: var(--g-text-muted);
 }
 
 </style>

@@ -44,7 +44,7 @@
                     <v-icon size="x-small" class="ml-1" style="opacity: 0.4; font-size: 11px;">mdi-chevron-down</v-icon>
                   </div>
                 </template>
-                <v-list density="compact" theme="dark" class="token-picker-list">
+                <v-list density="compact" class="token-picker-list">
                   <v-list-item
                     v-for="(available, aidx) in getAvailableTokens(index)"
                     :key="available.unit || `avail-${aidx}`"
@@ -156,7 +156,7 @@
               {{ $t('assets.addToken') }}
             </v-btn>
           </template>
-          <v-list density="compact" theme="dark" class="token-picker-list">
+          <v-list density="compact" class="token-picker-list">
             <v-list-item
               v-for="(token, idx) in missingTokens"
               :key="token.unit || `missing-${idx}`"

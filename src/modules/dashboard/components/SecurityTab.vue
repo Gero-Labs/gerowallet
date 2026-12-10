@@ -5,7 +5,6 @@
         <v-avatar class="my-0" style="align-self: self-start;">
           <v-icon
             start
-            theme="dark"
             class="mr-1"
           >
             mdi-key-chain
@@ -13,7 +12,7 @@
         </v-avatar>
         <div class="py-0 g-list-content" style="align-self: self-start;">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ inAccountGroup ? $t('accounts.accountPublicKey', { index: loggedWallet?.accountIndex ?? 0 }) : $t('settings.extendedPublicKey') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ inAccountGroup ? $t('accounts.accountPublicKey', { index: loggedWallet?.accountIndex ?? 0 }) : $t('settings.extendedPublicKey') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t(publicKeyKind) }}
@@ -36,7 +35,6 @@
             overlap
           >
             <v-icon
-              theme="dark"
               class="mr-1"
             >
               mdi-key
@@ -45,7 +43,6 @@
           <v-icon
             v-else
             start
-            theme="dark"
             class="mr-1"
           >
             mdi-key
@@ -53,7 +50,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.recoveryPhrase') }}
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.recoveryPhrase') }}
               <v-tooltip location="top"  v-if="backup" content-class="custom-tooltip">
                 <template v-slot:activator="{ props: activatorProps }">
                   <v-icon
@@ -87,7 +84,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('security.mpcRecoveryChangeTitle') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('security.mpcRecoveryChangeTitle') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('security.mpcRecoveryChangeRowSubtitle') }}
@@ -105,7 +102,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('security.mpcRevealTitle') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('security.mpcRevealTitle') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('security.mpcRevealRowSubtitle') }}
@@ -124,7 +121,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.spendingSecuritySettings') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.spendingSecuritySettings') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('settings.modifySpendingSecuritySettings') }}
@@ -172,7 +169,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">
+            <h3 style="color: var(--g-text-0); font-size: 16px;">
               {{ isPrfWallet ? $t('security.lockSettingsOnly') : $t('security.lockSettings') }}
             </h3>
           </v-list-item-title>
@@ -199,7 +196,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('crossDevice.settings.title') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('crossDevice.settings.title') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left" :class="{ 'warning--text': remoteSigningNeedsProof }">
             {{ remoteSigningSubtitle }}
@@ -223,7 +220,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.verifyAddress') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.verifyAddress') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('settings.verifyAddressOnDevice') }}
@@ -246,7 +243,7 @@
           </v-avatar>
           <div class="py-0 g-list-content">
             <v-list-item-title class="text-left">
-              <h3 style="color: white; font-size: 16px;">{{ $t('security.twoFactorAuth') }}</h3>
+              <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('security.twoFactorAuth') }}</h3>
             </v-list-item-title>
             <v-list-item-subtitle class="text-left">
               {{ twoFactorEnabled ? $t('security.2FAEnabled') : $t('security.2FADisabled') }}
@@ -277,7 +274,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.websiteProtection') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.websiteProtection') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('settings.protectAgainstMalicious') }}

@@ -192,7 +192,7 @@
                   size="18"
                   class="nft-check"
                 >
-                  <v-icon color="black" style="font-size: 11px;">mdi-check-bold</v-icon>
+                  <v-icon color="black" style="font-size: 11px;">mdi-check-bold</v-icon> <!-- theme-invariant: black check on the chain-accent badge -->
                 </v-avatar>
               </transition>
             </div>
@@ -722,7 +722,7 @@ defineExpose({ open });
   font-weight: 600;
   text-align: center;
   padding: 12px 6px 4px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+  background: linear-gradient(transparent, var(--g-veil-85));
   color: var(--g-text-1);
   white-space: nowrap;
   overflow: hidden;

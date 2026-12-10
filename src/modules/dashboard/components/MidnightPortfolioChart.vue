@@ -106,6 +106,8 @@ import { useMidnightLoading } from '@/shared/composables/useMidnightLoading';
 import { useMidnightDustLive } from '@/shared/composables/useMidnightDustLive';
 import { useMidnightDataFreshness } from '@/shared/composables/useMidnightDataFreshness';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
+import { chartPaletteFor } from '@/config/themes';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 defineEmits<{ (e: 'refresh'): void }>();
 
@@ -264,13 +266,14 @@ function initChart() {
   const w = chartContainerRef.value.clientWidth || chartContainerRef.value.offsetWidth || 300;
   const h = chartContainerRef.value.clientHeight || chartContainerRef.value.offsetHeight || 150;
 
+  const palette = chartTheme.value;
   chart = createChart(chartContainerRef.value, {
     width: w,
     height: h,
     layout: {
       attributionLogo: false,
       background: { type: 'solid' as const, color: 'transparent' } as SolidColor,
-      textColor: 'rgba(255, 255, 255, 0.5)',
+      textColor: palette.text,
       fontFamily: 'Quicksand, Inter, sans-serif',
     },
     grid: {
@@ -283,7 +286,7 @@ function initChart() {
       scaleMargins: { top: 0.25, bottom: 0.25 },
       entireTextOnly: false,
       ticksVisible: true,
-      textColor: 'rgba(255, 255, 255, 0.35)',
+      textColor: palette.scaleText,
       minimumWidth: 60,
     },
     timeScale: {
@@ -295,17 +298,17 @@ function initChart() {
     crosshair: {
       mode: 1,
       vertLine: {
-        color: 'rgba(255, 255, 255, 0.15)',
+        color: palette.crosshair,
         width: 1,
         style: 2,
         labelVisible: false,
       },
       horzLine: {
-        color: 'rgba(255, 255, 255, 0.15)',
+        color: palette.crosshair,
         width: 1,
         style: 2,
         labelVisible: true,
-        labelBackgroundColor: 'rgba(30, 34, 45, 0.9)',
+        labelBackgroundColor: palette.labelBackground,
       },
     },
     handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
@@ -321,7 +324,7 @@ function initChart() {
     bottomColor: 'rgba(167, 139, 250, 0)',
     crosshairMarkerVisible: true,
     crosshairMarkerRadius: 4,
-    crosshairMarkerBorderColor: '#ffffff',
+    crosshairMarkerBorderColor: '#ffffff', // theme-invariant: white ring that sets the crosshair dot off the violet line
     crosshairMarkerBorderWidth: 2,
     crosshairMarkerBackgroundColor: '#A78BFA',
     priceLineVisible: false,
@@ -384,6 +387,21 @@ watch(hasChartData, async (now) => {
   } else {
     destroyChart();
   }
+});
+
+// Axis text, crosshair and label colours follow the appearance (the dark
+// values are the ones this chart always used); the violet series stays.
+const chartTheme = computed(() => chartPaletteFor('midnight', resolvedTheme.value));
+watch(chartTheme, (p) => {
+  if (!chart) return;
+  chart.applyOptions({
+    layout: { textColor: p.text },
+    rightPriceScale: { textColor: p.scaleText },
+    crosshair: {
+      vertLine: { color: p.crosshair },
+      horzLine: { color: p.crosshair, labelBackgroundColor: p.labelBackground },
+    },
+  });
 });
 
 // Re-feed data when balances or timeframe change while the chart is alive.

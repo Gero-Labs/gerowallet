@@ -193,7 +193,7 @@ const txRiskBadge = computed<TxDetailsRiskBadge | null>(() => {
   if (isHigh) return { color: '#FDA29B', icon: 'mdi-shield-alert', label: 'high' };
   if (isMedium) return { color: '#FFD54F', icon: 'mdi-shield-half-full', label: 'medium' };
   if (isLow) return { color: '#94CFA8', icon: 'mdi-shield-check', label: 'low' };
-  return { color: '#94969c', icon: 'mdi-shield-outline', label: 'unverified' };
+  return { color: 'var(--g-text-muted)', icon: 'mdi-shield-outline', label: 'unverified' };
 });
 
 const primaryRecipientAddress = computed(() =>

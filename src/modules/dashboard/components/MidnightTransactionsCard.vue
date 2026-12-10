@@ -154,9 +154,9 @@ function statusLabel(tx: MidnightTransaction): string {
 function amountColor(type: MidnightTransactionType): string {
   // While Midnight data is rebuilt these are the last rows the wallet knew: metadata, not news.
   if (midnightRefreshing.value) return 'var(--g-text-3)';
-  if (type === 'receive') return '#47CD89';
-  if (type === 'send') return '#F97066';
-  return '#c4c4c4';
+  if (type === 'receive') return 'var(--g-success)';
+  if (type === 'send') return 'var(--g-error)';
+  return 'var(--g-icon-muted)';
 }
 
 function formatAmountSigned(tx: MidnightTransaction): string {
@@ -239,13 +239,13 @@ watch(() => recent.value.length, loadAttribution);
 
 .recent-tx-view-all {
   font-size: 11px;
-  color: #c4c4c4;
+  color: var(--g-icon-muted);
   text-decoration: none;
   line-height: 1;
 }
 
 .recent-tx-view-all:hover {
-  color: #ffffff;
+  color: var(--g-text-0);
 }
 
 .recent-tx-body {
@@ -273,7 +273,7 @@ watch(() => recent.value.length, loadAttribution);
 }
 
 .recent-tx-row:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--g-tint-05);
 }
 
 .recent-tx-meta {
@@ -315,7 +315,7 @@ watch(() => recent.value.length, loadAttribution);
 
 .recent-tx-time {
   font-size: 10px;
-  color: #8a8a8a;
+  color: var(--g-text-dim);
   line-height: 1;
 }
 

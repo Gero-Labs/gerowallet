@@ -8,6 +8,7 @@ import VueHighcharts from '@/shared/components/VueHighcharts.vue'
 import Highcharts from 'highcharts'
 import { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 
 const { t } = useTranslation();
@@ -29,7 +30,19 @@ const props = defineProps({
 // --g-accent CSS var here. Rewards are a Cardano view: the Cardano cyan.
 const chartAccent = '#00c7f3';
 
+// Highcharts needs concrete neutrals too: read them from the tokens on the page
+// (--g-text-0 for labels, --g-veil-80 behind the tooltip; white and 80% black in
+// dark). Reading resolvedTheme re-runs the options when the theme flips.
+function token(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+const neutrals = computed(() => {
+  void resolvedTheme.value;
+  return { text: token('--g-text-0'), tipFill: token('--g-veil-80') };
+});
+
 const chartOptions = computed((): Highcharts.Options => {
+  const { text, tipFill } = neutrals.value;
   return {
     accessibility: {
       enabled: false,
@@ -42,7 +55,7 @@ const chartOptions = computed((): Highcharts.Options => {
       verticalAlign: 'top',
       y: 0,
       style: {
-        color: "#FFF",
+        color: text,
         fontWeight: 'bold',
         fontSize: '14px'
       }
@@ -87,12 +100,12 @@ const chartOptions = computed((): Highcharts.Options => {
       headerFormat: `<b>${t('staking.epoch')} {point.key}</b><br/>`,
       pointFormat: `{point.y} ${networks.resolveCurrencySymbol(loggedWallet.value?.chain, loggedWallet.value?.network)}`,
       outside: false,
-      backgroundColor: 'rgba(0, 0, 0, 0.8)',
+      backgroundColor: tipFill,
       borderColor: chartAccent,
       borderRadius: 8,
       borderWidth: 1,
       style: {
-        color: '#fff',
+        color: text,
         fontSize: '12px'
       }
     },
@@ -103,7 +116,7 @@ const chartOptions = computed((): Highcharts.Options => {
       labels: {
         style: {
           fontFamily: 'Inter Variable, Inter, sans-serif',
-          color: '#fff',
+          color: text,
           fontSize: '10px'
         },
       },
@@ -113,7 +126,7 @@ const chartOptions = computed((): Highcharts.Options => {
       title: { text: null },
       labels: {
         style: {
-          color: '#fff'
+          color: text
         }
       },
       min: 0,

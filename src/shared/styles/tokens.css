@@ -188,6 +188,41 @@
   /* Floating glass: drop shadow plus a top highlight */
   --g-shadow-glass: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   --g-shadow-lift: 0 8px 32px rgba(0, 0, 0, 0.3);
+  /* Dashboard and welcome neutrals (Task 9a). Same rule: each dark value is
+     the exact literal it replaced. */
+  --g-text-soft: #F5F5F6;
+  --g-text-cool: #EAECEF;
+  --g-text-muted: #94969C;
+  --g-text-dim: #8A8A8A;
+  --g-text-a80: rgba(255, 255, 255, 0.8);
+  --g-text-a55: rgba(255, 255, 255, 0.55);
+  --g-text-a45: rgba(255, 255, 255, 0.45);
+  --g-text-a35: rgba(255, 255, 255, 0.35);
+  --g-tint-02: rgba(255, 255, 255, 0.02);
+  --g-tint-035: rgba(255, 255, 255, 0.035);
+  --g-tint-04: rgba(255, 255, 255, 0.04);
+  --g-tint-12: rgba(255, 255, 255, 0.12);
+  --g-veil-10: rgba(0, 0, 0, 0.1);
+  --g-veil-20: rgba(0, 0, 0, 0.2);
+  --g-veil-half: rgba(0, 0, 0, 0.5);
+  --g-veil-58: rgba(0, 0, 0, 0.58);
+  --g-veil-60: rgba(0, 0, 0, 0.6);
+  --g-veil-80: #000000CC;
+  --g-veil-85: rgba(0, 0, 0, 0.85);
+  /* Drop-shadow colours (the colour slot of a box-shadow) */
+  --g-drop-30: rgba(0, 0, 0, 0.3);
+  --g-drop-40: rgba(0, 0, 0, 0.4);
+  --g-drop-45: rgba(0, 0, 0, 0.45);
+  /* Legacy solid grey lines */
+  --g-line-333: #333333;
+  --g-line-444: #444444;
+  --g-line-454: #454545;
+  --g-line-e0: #E0E0E0;
+  /* The portfolio chart's crosshair tooltip */
+  --g-chart-tip: rgba(20, 24, 32, 0.88);
+  /* Text on artwork under a black veil that stays in both themes (dashboard
+     carousel): --g-text-1 in dark, white in light. */
+  --g-on-media: #F7F8F9;
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -321,6 +356,35 @@
   --g-seed-chip: rgba(15, 26, 36, 0.08);
   --g-shadow-glass: 0 8px 32px rgba(15, 26, 36, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --g-shadow-lift: 0 8px 32px rgba(15, 26, 36, 0.12);
+
+  --g-text-soft: #0F1A24;
+  --g-text-cool: #0F1A24;
+  --g-text-muted: #53606C;
+  --g-text-dim: #53606C;
+  --g-text-a80: #3C4955;
+  --g-text-a55: #53606C;
+  --g-text-a45: #53606C;
+  --g-text-a35: #53606C;
+  --g-tint-02: rgba(15, 26, 36, 0.02);
+  --g-tint-035: rgba(15, 26, 36, 0.035);
+  --g-tint-04: rgba(15, 26, 36, 0.04);
+  --g-tint-12: rgba(15, 26, 36, 0.12);
+  --g-veil-10: rgba(255, 255, 255, 0.1);
+  --g-veil-20: rgba(255, 255, 255, 0.2);
+  --g-veil-half: rgba(255, 255, 255, 0.5);
+  --g-veil-58: rgba(255, 255, 255, 0.58);
+  --g-veil-60: rgba(255, 255, 255, 0.6);
+  --g-veil-80: rgba(255, 255, 255, 0.8);
+  --g-veil-85: rgba(255, 255, 255, 0.85);
+  --g-drop-30: rgba(15, 26, 36, 0.12);
+  --g-drop-40: rgba(15, 26, 36, 0.14);
+  --g-drop-45: rgba(15, 26, 36, 0.16);
+  --g-line-333: rgba(15, 26, 36, 0.12);
+  --g-line-444: rgba(15, 26, 36, 0.14);
+  --g-line-454: rgba(15, 26, 36, 0.14);
+  --g-line-e0: rgba(15, 26, 36, 0.24);
+  --g-chart-tip: rgba(255, 255, 255, 0.94);
+  --g-on-media: #FFFFFF;
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

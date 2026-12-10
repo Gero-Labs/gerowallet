@@ -591,7 +591,7 @@ function resetForm() {
 }
 
 .backup-code-item {
-  background: rgba(0, 0, 0, 0.58);
+  background: var(--g-veil-58);
   padding: 8px;
   border-radius: 4px;
   font-weight: bold;

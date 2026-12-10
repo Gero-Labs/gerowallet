@@ -212,15 +212,15 @@ async function onUseLocalInstead() {
   padding: 12px 14px;
 }
 .consent-section-muted {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px dashed rgba(255, 255, 255, 0.15);
+  background: var(--g-tint-03);
+  border: 1px dashed var(--g-tint-15);
 }
 .consent-section-label {
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--g-text-a55);
   margin-bottom: 4px;
 }
 .consent-checkbox :deep(.v-label) {

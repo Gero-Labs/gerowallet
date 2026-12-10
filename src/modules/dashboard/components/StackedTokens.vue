@@ -27,7 +27,7 @@
     >
       <v-avatar
         :size="props.tokenSize"
-        color="black"
+        color="var(--g-canvas)"
       >
         <span class="white--text" :style="{ fontSize: `${Math.floor(props.tokenSize * 0.3)}px` }">{{'+' + residue}}</span>
       </v-avatar>

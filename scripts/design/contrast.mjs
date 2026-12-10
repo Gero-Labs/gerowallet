@@ -102,6 +102,8 @@ themeChecks('light', L, false);
 for (const [name, min] of [
   ['g-text-0', 4.5], ['g-text-a87', 4.5], ['g-text-a70', 4.5], ['g-text-a50', 4.5],
   ['g-text-label', 4.5], ['g-note-text-success', 4.5], ['g-note-text-error', 4.5],
+  ['g-text-soft', 4.5], ['g-text-cool', 4.5], ['g-text-muted', 4.5], ['g-text-dim', 4.5],
+  ['g-text-a80', 4.5], ['g-text-a55', 4.5], ['g-text-a45', 4.5], ['g-text-a35', 4.5],
   ['g-icon-muted', 3.0],
 ]) {
   const hex = tok(name, 'light');

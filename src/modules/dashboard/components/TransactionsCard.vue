@@ -44,7 +44,7 @@
               <span v-if="activeFilterCount > 0" class="tx-icon-btn__badge g-num">{{ activeFilterCount }}</span>
             </button>
           </template>
-          <v-card class="glass-popover" theme="dark">
+          <v-card class="glass-popover">
             <v-card-text class="pa-3">
               <!-- Date range -->
               <div class="filter-section-label t-label">{{ $t('transactions.dateRange') }}</div>
@@ -83,7 +83,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                     class="filter-date-picker"
                   />
@@ -122,7 +121,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                     class="filter-date-picker"
                   />

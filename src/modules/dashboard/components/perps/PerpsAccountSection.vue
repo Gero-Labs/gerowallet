@@ -126,7 +126,7 @@ function onWithdrawn() {
 
 /* Account overview */
 .of-account-section {
-  background: rgba(255,255,255,0.02);
+  background: var(--g-tint-02);
   border-radius: 4px;
   padding: 8px;
 }
@@ -152,7 +152,7 @@ function onWithdrawn() {
 .form-value {
   font-size: 11px;
   font-weight: 600;
-  color: #eaecef;
+  color: var(--g-text-cool);
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
