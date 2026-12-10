@@ -6798,7 +6798,6 @@ export default {
   'tokenInsights.ordersTab': 'Orders',
   'tokenInsights.yourOrders': 'Your DEX orders for this token',
   'tokenInsights.noOrders': 'You have no DEX orders for this token.',
-  'tokenInsights.manageOnSwap': 'Manage on Swap',
   'tokenInsights.executionStopLoss': 'Stop loss',
   'tokenInsights.executionOco': 'OCO',
   'tokenInsights.statusOpen': 'Open',
