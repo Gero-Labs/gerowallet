@@ -11,14 +11,13 @@ import {
   FLUID_STAKE_TX_CBOR,
 } from './__fixtures__/fluidtokensMainnet';
 import * as MOVE from './__fixtures__/fluidtokensMainnetMove';
+import {
+  CONFIG_SCRIPT, KEY_HASH, POOL_NAME, POOL_POLICY, PROOF_POLICY, STAKING_SCRIPT,
+  assets, lookup, madeOutput, makeTx, moved, positionOut, scenario, scriptAddress,
+} from './__fixtures__/dappStakedChain';
 
-const CONFIG_SCRIPT = '66994f43c47764fc3fdedec722c9b00b6fad18c6ebe7d6829d8a53bb';
-const POOL_POLICY = 'bdda596c88f334673c6da8804b133d447f4218a7a8d4dfa372e8a187';
-const POOL_NAME = '7b9fcb72be695c9c2627d3b5c523ea217ec10e59e553669ae1f499f963433b01';
-const PROOF_POLICY = '6cbe83f55737c61f654d5e8f7a0c04fb6e208e76aaa0a7dc4519d36e';
 const PROOF_NAME = 'f86c92e6da16b0ee1ec5c3b552b379a6fd8c6f6bc050b1e4cf8ed1db6e0e8e1d';
 const RECEIPT_POLICY = 'e1cc6498cdaa972c3dc7b374b6b7cc5e05fb0fe4955a4dd380e4ff0d';
-const STAKING_SCRIPT = 'feaa5db64fbf8e2ec9d9913af3ceac45139ae0ca608966412eadb4f1';
 const MINTED = { proofPolicy: PROOF_POLICY, receiptPolicy: RECEIPT_POLICY, scriptHash: STAKING_SCRIPT };
 
 const POOLS: DappStakingPools = { configScriptHash: CONFIG_SCRIPT, poolNftPolicy: POOL_POLICY, poolNftNames: [POOL_NAME] };
@@ -38,9 +37,6 @@ function outputOf(cbor: string, index: number): Cardano.TxOut {
   return Serialization.Transaction.fromCbor(cbor as never).body().outputs()[index].toCore();
 }
 
-function lookup(map: Record<string, string>) {
-  return (txId: string) => map[txId];
-}
 
 const realPosition = (): Cardano.Utxo => {
   const txOut = outputOf(FLUID_STAKE_TX_CBOR, 1);
@@ -128,83 +124,6 @@ describe('checkPoolPosition on mainnet bytes', () => {
       .toEqual({ verdict: 'rejected', reason: 'not-config-script' });
   });
 });
-
-// Synthetic transactions for the shapes no mainnet transaction has. Their ids are computed from
-// their own bodies, so they pass the hash check exactly as a real one does.
-
-const KEY_HASH = '11'.repeat(28);
-
-function scriptAddress(scriptHash: string, stakeKeyHash?: string): Cardano.PaymentAddress {
-  const payment = { hash: Hash28ByteBase16(scriptHash), type: Cardano.CredentialType.ScriptHash };
-  if (!stakeKeyHash) {
-    return Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Mainnet, payment).toAddress().toBech32() as Cardano.PaymentAddress;
-  }
-  return Cardano.BaseAddress.fromCredentials(
-    Cardano.NetworkId.Mainnet,
-    payment,
-    { hash: Hash28ByteBase16(stakeKeyHash), type: Cardano.CredentialType.KeyHash },
-  ).toAddress().toBech32() as Cardano.PaymentAddress;
-}
-
-function makeTx(
-  inputs: { txId: string; index: number }[],
-  outputs: Cardano.TxOut[],
-  mint?: [string, bigint][],
-): { id: string; cbor: string } {
-  const tx = Serialization.Transaction.fromCore({
-    id: '00'.repeat(32) as Cardano.TransactionId,
-    body: {
-      inputs: inputs.map((i) => ({ txId: i.txId as Cardano.TransactionId, index: i.index })),
-      outputs,
-      fee: 200_000n,
-      ...(mint ? { mint: assets(mint) } : {}),
-    },
-    witness: { signatures: new Map() },
-  });
-  return { id: String(tx.getId()), cbor: String(tx.toCbor()) };
-}
-
-function assets(entries: [string, bigint][]): Cardano.TokenMap {
-  return new Map(entries.map(([unit, qty]) => [unit as Cardano.AssetId, qty]));
-}
-
-/** A config tx paying `configAssets` to `configAt` as output 0, then a stake spending it at `index`. */
-function scenario(opts: {
-  configAt?: string;
-  configAssets?: [string, bigint][];
-  stakeInputIndex?: number;
-  extraInputs?: { txId: string; index: number }[];
-  mint?: [string, bigint][];
-} = {}) {
-  const config = makeTx(
-    [{ txId: '22'.repeat(32), index: 0 }],
-    [{
-      address: opts.configAt ? scriptAddress(opts.configAt) : scriptAddress(CONFIG_SCRIPT),
-      value: { coins: 3_000_000n, assets: assets(opts.configAssets ?? [[`${POOL_POLICY}${POOL_NAME}`, 1n]]) },
-    }],
-  );
-  const index = opts.stakeInputIndex ?? 0;
-  // The pad outputs give the config tx enough outputs for a high index, without changing output 0.
-  const configWithPad = index > 0
-    ? makeTx([{ txId: '22'.repeat(32), index: 0 }], [
-      ...Array.from({ length: index }, () => ({ address: scriptAddress(KEY_HASH), value: { coins: 1_000_000n } })),
-      {
-        address: opts.configAt ? scriptAddress(opts.configAt) : scriptAddress(CONFIG_SCRIPT),
-        value: { coins: 3_000_000n, assets: assets(opts.configAssets ?? [[`${POOL_POLICY}${POOL_NAME}`, 1n]]) },
-      },
-    ])
-    : config;
-  const configRef = { txId: configWithPad.id, index };
-  const proofName = proofNameOf(configRef);
-  const position: Cardano.TxOut = {
-    address: scriptAddress(STAKING_SCRIPT, KEY_HASH),
-    value: { coins: 2_000_000n, assets: assets([[`${PROOF_POLICY}${proofName}`, 1n]]) },
-  };
-  const stake = makeTx([configRef, ...(opts.extraInputs ?? [])], [position], opts.mint ?? [[`${PROOF_POLICY}${proofName}`, 1n]]);
-  const utxo: Cardano.Utxo = [{ txId: stake.id as Cardano.TransactionId, index: 0, address: position.address }, position];
-  const txs = { [stake.id]: stake.cbor, [configWithPad.id]: configWithPad.cbor };
-  return { configRef, proofName, utxo, txs, cbor: lookup(txs) };
-}
 
 function check(s: ReturnType<typeof scenario>, pools: DappStakingPools = POOLS): PoolCheck {
   return short(checkPoolPosition({
@@ -404,41 +323,6 @@ describe('checkPoolPosition on a mainnet position re-created after its stake', (
     })).toEqual({ verdict: 'need', txId: MOVE.FLUID_MOVE_WALLET_IN_B_TX });
   });
 });
-
-// Synthetic moves: each spends the previous position (plus `extraInputs`) and pays the proof token
-// again to the staking script, as FluidTokens' reward moves do.
-
-function positionOut(proofName: string, coins: bigint, at = STAKING_SCRIPT): Cardano.TxOut {
-  return { address: scriptAddress(at, KEY_HASH), value: { coins, assets: assets([[`${PROOF_POLICY}${proofName}`, 1n]]) } };
-}
-
-interface Hop {
-  extraInputs?: { txId: string; index: number }[];
-  mint?: [string, bigint][];
-}
-
-function moved(base: ReturnType<typeof scenario>, hops: number, hop: (k: number) => Hop = () => ({})) {
-  const txs: Record<string, string> = { ...base.txs };
-  const refs = [`${base.utxo[0].txId}#0`];
-  let prev = { txId: String(base.utxo[0].txId), index: 0 };
-  let utxo = base.utxo;
-  for (let k = 1; k <= hops; k++) {
-    const out = positionOut(base.proofName, 2_000_000n + BigInt(k));
-    const { extraInputs = [], mint } = hop(k);
-    const tx = makeTx([prev, ...extraInputs], [out], mint);
-    txs[tx.id] = tx.cbor;
-    prev = { txId: tx.id, index: 0 };
-    refs.unshift(`${tx.id}#0`);
-    utxo = [{ txId: tx.id as Cardano.TransactionId, index: 0, address: out.address }, out];
-  }
-  return { utxo, proofName: base.proofName, txs, refs, configRef: base.configRef };
-}
-
-/** An output somewhere, made by its own transaction: returns the out-ref and the bytes. */
-function madeOutput(out: Cardano.TxOut, seed: string) {
-  const tx = makeTx([{ txId: seed.repeat(32), index: 0 }], [out]);
-  return { ref: { txId: tx.id, index: 0 }, txs: { [tx.id]: tx.cbor } };
-}
 
 function checkMoved(
   m: { utxo: Cardano.Utxo; proofName: string; txs: Record<string, string> },
