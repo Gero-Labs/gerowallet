@@ -17,11 +17,14 @@ import {
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 
 const OWNERSHIP = 'settings.security.ownershipProof';
+// Also new in 2.8.2, for every wallet: seen in the other tests so they speak of the ownership dot alone.
+const JAPANESE = 'settings.profile.japaneseLanguage';
 const phraseWallet = { chain: 'Cardano', type: 'Normal', encryptionMethod: 'password' };
 
 beforeEach(() => {
   localStorage.clear();
   resetAllFeatureNotifications();
+  markFeatureAsSeen(JAPANESE);
   state.build.OWNERSHIP_ENABLED = true;
   state.walletStore.loggedWallet = { ...phraseWallet };
   vi.mocked(featureFlagsStore.isSubmitApiEnabled).mockReturnValue(true);
@@ -30,6 +33,14 @@ beforeEach(() => {
 test('the wallet ownership proof is new in 2.8.2, up to the Settings button', () => {
   expect(isFeatureNew(OWNERSHIP)).toBe(true);
   expect(hasNewFeaturesInPath(['settings', 'security'])).toBe(true);
+  expect(hasNewFeaturesInPath(['settings'])).toBe(true);
+});
+
+test('the Japanese language is new in 2.8.2 for every wallet, up to the Settings button', () => {
+  resetAllFeatureNotifications();
+  state.walletStore.loggedWallet = { chain: 'Cardano', type: 'Ledger' };
+  expect(isFeatureNew(JAPANESE)).toBe(true);
+  expect(hasNewFeaturesInPath(['settings', 'profile'])).toBe(true);
   expect(hasNewFeaturesInPath(['settings'])).toBe(true);
 });
 

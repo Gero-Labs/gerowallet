@@ -18,6 +18,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { helpLocale } from '@/api/help.api';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -44,7 +45,7 @@ function openPost(): void {
 const caption = computed(() => {
   const post = item.value;
   if (!post) return '';
-  const date = formatHelpDate(post.publishedAt, helpLocale(i18n.locale)) || t('help.dateUnknown');
+  const date = formatHelpDate(post.publishedAt, localeTag(i18n.locale)) || t('help.dateUnknown');
   return `${post.publisher || t('help.updateSource.' + post.source)} · ${date}`;
 });
 </script>

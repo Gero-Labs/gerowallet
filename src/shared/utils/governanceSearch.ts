@@ -65,25 +65,25 @@ interface GovernancePage {
  */
 const GOVERNANCE_PAGES: GovernancePage[] = [
   {
-    keywords: ['my governance', 'my vote', 'my votes', 'delegation', 'meine governance', 'delegierung', 'mi gobernanza', 'mi voto', 'mis votos', 'delegación'],
+    keywords: ['my governance', 'my vote', 'my votes', 'delegation', 'meine governance', 'delegierung', 'mi gobernanza', 'mi voto', 'mis votos', 'delegación', 'マイガバナンス', '投票', '委任'],
     titleKey: 'navigation.governanceMe',
     route: '/governance/me',
     icon: 'mdi-account-check',
   },
   {
-    keywords: ['dreps', 'drep', 'delegate', 'representative', 'directory', 'delegieren', 'vertreter', 'verzeichnis', 'delegar', 'representante', 'representantes', 'directorio'],
+    keywords: ['dreps', 'drep', 'delegate', 'representative', 'directory', 'delegieren', 'vertreter', 'verzeichnis', 'delegar', 'representante', 'representantes', 'directorio', '代表者', '委任先', '一覧'],
     titleKey: 'governance.dReps',
     route: '/governance/dreps',
     icon: 'mdi-account-group',
   },
   {
-    keywords: ['governance actions', 'gov actions', 'proposals', 'vote', 'governance-aktionen', 'vorschlage', 'vorschläge', 'abstimmen', 'acciones de gobernanza', 'propuestas', 'votar'],
+    keywords: ['governance actions', 'gov actions', 'proposals', 'vote', 'governance-aktionen', 'vorschlage', 'vorschläge', 'abstimmen', 'acciones de gobernanza', 'propuestas', 'votar', 'ガバナンスアクション', '提案', '投票'],
     titleKey: 'governance.actionsTitle',
     route: '/governance/actions',
     icon: 'mdi-gavel',
   },
   {
-    keywords: ['become a drep', 'register as a drep', 'drep registration', 'drep werden', 'drep registrierung', 'ser drep', 'registrarse como drep', 'registro de drep'],
+    keywords: ['become a drep', 'register as a drep', 'drep registration', 'drep werden', 'drep registrierung', 'ser drep', 'registrarse como drep', 'registro de drep', 'drepになる', 'drepとして登録', 'drep登録'],
     titleKey: 'navigation.becomeDRep',
     route: '/governance/register',
     icon: 'mdi-account-plus',

@@ -28,7 +28,7 @@
             <h1 class="t-display article-title" :lang="article.locale || 'en-US'">{{ article.title }}</h1>
             <p v-if="response" class="t-body-lg article-summary" :lang="article.locale">{{ response.article.summary }}</p>
             <p v-if="verified" class="t-caption g-num article-verified">{{ verified }}</p>
-            <p v-if="response?.isLocaleFallback" class="t-body-sm article-note">{{ t('help.englishFallback') }}</p>
+            <p v-if="response?.isLocaleFallback || helpInEnglish" class="t-body-sm article-note">{{ t('help.englishFallback') }}</p>
           </div>
           <IsoScene :name="scene" class="article-scene" />
         </header>
@@ -102,12 +102,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import i18n from '@/plugins/i18n';
-import { helpLocale, type HelpArticleResponse } from '@/api/help.api';
+import { localeTag } from '@/plugins/i18n.config';
+import type { HelpArticleResponse } from '@/api/help.api';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { kindLabelKey, topics, type HelpAnswer } from './helpContent';
-import { formatHelpDate } from './helpFormat';
+import { formatHelpDate, helpReadsInEnglish } from './helpFormat';
 import { useHelpNavigation } from './helpNavigation';
 import { addHeadingIds } from './helpToc';
 import { openSupport } from './supportIntent';
@@ -128,7 +129,10 @@ const { track } = useHelpTracking();
 const scene = computed(() => topics.find(topic => topic.id === props.article?.topic)?.scene ?? 'register');
 const rendered = computed(() => addHeadingIds(props.html));
 const checkedVersion = computed(() => props.response?.article.applicability.testedWalletVersion ?? '');
-const checkedDate = computed(() => formatHelpDate(props.response?.article.lastVerifiedAt, helpLocale(i18n.locale)));
+// A language the backend has no help in yet: the reader says so once, as it does for one
+// untranslated article. The lists stay quiet: every row would carry the same line.
+const helpInEnglish = computed(() => helpReadsInEnglish(i18n.locale));
+const checkedDate = computed(() => formatHelpDate(props.response?.article.lastVerifiedAt, localeTag(i18n.locale)));
 // The caption claims a verification, so it needs both the version and the date.
 const verified = computed(() => checkedVersion.value && checkedDate.value ? t('help.verifiedVersion', { version: checkedVersion.value, date: checkedDate.value }) : '');
 const chainNames: Record<string, string> = { cardano: 'Cardano', midnight: 'Midnight', bitcoin: 'Bitcoin' };

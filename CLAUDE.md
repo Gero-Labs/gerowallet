@@ -91,10 +91,10 @@ that exact ZIP (`.github/runbooks/chrome-web-store.md`). `ci-cd.yml` alone never
 
 ### i18n
 - **Always use `$t()` for user-facing text** — never hardcode strings
-- Translation files: `src/plugins/i18n/us.ts` (English), `de.ts` (German), `es.ts` (Spanish: neutral Latin American, tú, Lace terminology)
-- **When adding keys to `us.ts`, always add the corresponding German in `de.ts` and Spanish in `es.ts`**. `src/plugins/i18n.parity.spec.ts` fails on any missing key, placeholder or plural drift
+- Translation files: `src/plugins/i18n/us.ts` (English), `de.ts` (German), `es.ts` (Spanish: neutral Latin American, tú, Lace terminology), `jp.ts` (Japanese: です・ます, never あなた, full-width punctuation, no space between Japanese and Latin text or a placeholder; the terms are in `.claude/skills/gerowallet-dev/references/i18n.md`)
+- **When adding keys to `us.ts`, always add the corresponding German in `de.ts`, Spanish in `es.ts` and Japanese in `jp.ts`**. `src/plugins/i18n.parity.spec.ts` fails on any missing key, placeholder or plural drift
 - **Before creating a new i18n key, search for an existing key with the same text** (e.g., `errors.insufficientBalance` already exists — reuse it instead of creating `perpetuals.insufficientBalance`)
-- **Locale keys are flag codes (`us`, `jp`), not language subtags.** `LOCALE_TAGS` (`src/plugins/i18n.config.ts`) is the one table from a key to its tag (`localeTag()`: `<html lang>`, dates) and its language (`localeLanguage()`: Vuetify, push registration, announcement content); never write `locale === 'us' ? 'en' : locale`, and never hand `i18n.locale` to `Intl` or `toLocaleString` (an unknown key formats for the browser's language without a warning: use `getLocaleCode()`). A language is wired there before it is ready (`READY_LANGUAGES`): Japanese (`jp`, `ja-JP`) is wired and not offered, with its font stack and line-breaking rules under `html:lang(ja)` in `baseline.css`. `src/plugins/localeWiring.spec.ts` names every file a language still needs
+- **Locale keys are flag codes (`us`, `jp`), not language subtags.** `LOCALE_TAGS` (`src/plugins/i18n.config.ts`) is the one table from a key to its tag (`localeTag()`: `<html lang>`, dates) and its language (`localeLanguage()`: Vuetify, push registration, announcement content); never write `locale === 'us' ? 'en' : locale`, and never hand `i18n.locale` to `Intl` or `toLocaleString` (an unknown key formats for the browser's language without a warning: use `getLocaleCode()`). A language can be wired there before it is ready (`READY_LANGUAGES`, which decides what is offered and what a browser language gets on first install). Japanese (`jp`, `ja-JP`) is ready, with its font stack and line-breaking rules under `html:lang(ja)` in `baseline.css`. The help backend has no Japanese yet and answers a locale name it does not know with 400, so `helpLocale('jp')` asks for `en-US`, the article reader says the text is in English (`helpReadsInEnglish`), and help dates are formatted with `localeTag()`, not with the name sent to the backend. `src/plugins/localeWiring.spec.ts` names every file a language still needs
 
 ### Vuetify
 - `v-select`, `v-autocomplete`, `v-combobox`: **Always use `attach` prop** (prevents dropdown positioning issues on scroll)
@@ -394,11 +394,11 @@ Use these slash commands when working on this project:
 - `/solana-dev` — Solana keys, transactions, RPC, tokens, wallets, security (vendored from the Solana Foundation, `.claude/skills/solana-dev/VENDORED.md`). Its API examples assume `@solana/kit`; this repo has no `@solana/*` dependency, so `src/chains/solana` code follows its own modules, not those examples
 - `/blockchain-expert` — DeFi, smart contracts, Web3 patterns
 - `/browser-extension-builder` — Chrome extension architecture, Manifest V3, content scripts, messaging
-- `/i18n` — Sync and translate `us.ts`/`de.ts`/`es.ts` language files
+- `/i18n` — Sync and translate `us.ts`/`de.ts`/`es.ts`/`jp.ts` language files
 - `/content-design` — UI copy: button labels, error messages, tooltips, empty states
 - `/frontend-design` — Production-grade Vue/Vuetify UI components
 - `/senior-security` — Crypto implementation, security architecture, wallet security audits
 - `/simplify` — Review changed code for quality and efficiency
 
 ---
-**Last Updated**: 2026-12-05
+**Last Updated**: 2026-12-06

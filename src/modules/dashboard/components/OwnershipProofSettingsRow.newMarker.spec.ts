@@ -39,6 +39,8 @@ let view: ReturnType<typeof render>;
 beforeEach(() => {
   localStorage.clear();
   resetAllFeatureNotifications();
+  // The Japanese language is new in 2.8.2 too and would keep the Settings dot on.
+  markFeatureAsSeen('settings.profile.japaneseLanguage');
 });
 
 afterEach(() => {

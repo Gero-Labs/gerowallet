@@ -29,6 +29,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { helpLocale } from '@/api/help.api';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -56,7 +57,7 @@ function openPost(): void {
   home(account.value === 'gero-x' ? 'x_gero' : 'x_nexus');
   updateOpened(account.value);
 }
-const date = computed(() => formatHelpDate(item.value?.publishedAt, helpLocale(i18n.locale)) || t('help.dateUnknown'));
+const date = computed(() => formatHelpDate(item.value?.publishedAt, localeTag(i18n.locale)) || t('help.dateUnknown'));
 </script>
 
 <style scoped>
