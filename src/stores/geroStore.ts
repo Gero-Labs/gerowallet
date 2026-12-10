@@ -15,11 +15,35 @@ import networks, { NetworkInfo } from '@/utils/networks';
 import { prepareSpendingPasswordRotation } from '@/shared/utils/passwordRotation';
 import { childAccounts } from '@/shared/utils/walletAccount';
 import { getContextType } from '@/utils/storageSync';
-import type { AppearanceMode } from '@/shared/appearance/appearance';
+import {
+  APPEARANCE_MIRROR_KEY,
+  applyTheme,
+  currentTheme,
+  type AppearanceMode,
+} from '@/shared/appearance/appearance';
 import storeMessaging from '@/services/storeMessaging.service';
 import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
 import { redactWalletRecords, stripWalletSecretsFromAll } from '@/utils/storageRedaction';
 import { getPrivate, setPrivate } from '@/utils/privateStore';
+
+function readMirrorRaw(): string | null {
+  try {
+    return localStorage.getItem(APPEARANCE_MIRROR_KEY);
+  } catch {
+    return null;
+  }
+}
+
+// Puts the mirror back exactly as it was (removed if it had no entry), so the
+// next boot shows what the user saw before the failed attempt.
+function restoreMirrorRaw(raw: string | null): void {
+  try {
+    if (raw === null) localStorage.removeItem(APPEARANCE_MIRROR_KEY);
+    else localStorage.setItem(APPEARANCE_MIRROR_KEY, raw);
+  } catch {
+    // The mirror only speeds up first paint.
+  }
+}
 
 export interface GeroStore {
   wallets: Record<number, Wallet>;
@@ -478,6 +502,11 @@ export default {
    */
   async setAppearance(mode: AppearanceMode) {
     const previous = geroStore.config.appearance;
+    // What this page shows now, so a failed save can put it back even when the
+    // stored value was never set (the sync ignores `undefined`, by design).
+    const hasDom = typeof document !== 'undefined';
+    const shownBefore = hasDom ? currentTheme() : undefined;
+    const mirrorBefore = hasDom ? readMirrorRaw() : null;
     geroStore.config.appearance = mode;
     broadcastFromBackground({ config: geroStore.config }, true);
     try {
@@ -486,6 +515,10 @@ export default {
     } catch (error) {
       // Never show a choice that wasn't saved.
       geroStore.config.appearance = previous;
+      if (shownBefore) {
+        applyTheme(shownBefore);
+        restoreMirrorRaw(mirrorBefore);
+      }
       broadcastFromBackground({ config: geroStore.config }, true);
       throw error;
     }

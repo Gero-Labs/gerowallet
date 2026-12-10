@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
+import { APPEARANCE_MIRROR_KEY, currentTheme } from '@/shared/appearance/appearance';
 
 const env = vi.hoisted(() => ({ setConfiguration: vi.fn(async () => undefined), broadcast: vi.fn() }));
 vi.mock('@/utils/storageSync', () => ({ getContextType: () => 'background' }));
@@ -11,6 +13,8 @@ vi.mock('@/db/gero-db', () => ({
 }));
 
 describe('setAppearance', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('stores the choice in gero-db and shows it at once', async () => {
     vi.stubGlobal('chrome', { storage: { local: { set: vi.fn(async () => undefined) } }, runtime: {} });
     const { default: store, geroStore } = await import('./geroStore');
@@ -18,7 +22,6 @@ describe('setAppearance', () => {
     await store.setAppearance('light');
     expect(geroStore.config.appearance).toBe('light');
     expect(env.setConfiguration).toHaveBeenLastCalledWith('appearance', 'light');
-    vi.unstubAllGlobals();
   });
 
   it("puts the previous choice back when it can't be saved", async () => {
@@ -29,6 +32,26 @@ describe('setAppearance', () => {
 
     await expect(store.setAppearance('system')).rejects.toThrow('database closed');
     expect(geroStore.config.appearance).toBe('dark');
-    vi.unstubAllGlobals();
+  });
+
+  it('puts the shown theme back when the first ever save fails', async () => {
+    vi.stubGlobal('chrome', { storage: { local: { set: vi.fn(async () => undefined) } }, runtime: {} });
+    const { default: store, geroStore } = await import('./geroStore');
+    const { startAppearanceSync } = await import('@/shared/appearance/useAppearance');
+    localStorage.clear();
+    document.documentElement.dataset['theme'] = 'dark';
+    delete geroStore.config.appearance;
+    startAppearanceSync();
+    env.setConfiguration.mockImplementationOnce(async () => {
+      await nextTick();
+      await nextTick();
+      expect(currentTheme()).toBe('light'); // the optimistic choice was applied
+      throw new Error('database closed');
+    });
+
+    await expect(store.setAppearance('light')).rejects.toThrow('database closed');
+    expect(geroStore.config.appearance).toBeUndefined();
+    expect(currentTheme()).toBe('dark');
+    expect(localStorage.getItem(APPEARANCE_MIRROR_KEY)).toBeNull();
   });
 });
