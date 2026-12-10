@@ -255,42 +255,61 @@
             button-class="mb-2"
           />
         </div>
-        <div>
-          <v-btn
-            variant="text"
-            @click="prevStep"
-            v-if="currentStep > 1"
-            class="mr-2"
-            :disabled="txSignLoading"
-          >
-            <v-icon size="small" class="mr-1">mdi-arrow-left</v-icon>{{ $t('common.back') }}
-          </v-btn>
-          <!-- Step 1: Continue button -->
-          <v-btn
-            v-if="currentStep !== 2"
-            class="continue-button"
-            @click="nextStep()"
-            :disabled="!isValid || txSignLoading"
-            :loading="txSignLoading"
-          >{{ $t('common.continue') + ' ' }}
-            <v-icon style="color: var(--g-canvas)!important;" size="small" class="ml-1">mdi-arrow-right</v-icon>
-          </v-btn>
-          <!-- Step 2: Sign/Confirm button for non-PRF wallets. Local signing is
-               disabled while a "require remote" policy is active (unless already
-               at the submit step with a remote witness in hand). -->
-          <v-btn
-            v-else-if="!isPrfWallet && sweepStop?.unconfirmedStep !== 'payment'"
-            class="continue-button"
-            @click="nextStep"
-            :disabled="!isValid || txSignLoading || (requiresRemoteForSend && !isSubmit)"
-            :loading="txSignLoading"
-          >{{ isSubmit ? $t('common.confirm') : sweepStop ? $t('common.tryAgain') : $t('wallet.sign') }}
-          </v-btn>
-          <!-- Step 2: Sign on another device (flag-gated, dark by default) -->
+        <div class="send-dialog__nav">
+          <!-- Back and the step's control: one 48px line on both steps (the slide control's
+               height), so neither moves between steps or when the slide stands in for Sign. -->
+          <div class="send-dialog__nav-line">
+            <v-btn
+              variant="text"
+              @click="prevStep"
+              v-if="currentStep > 1"
+              class="mr-2"
+              :disabled="txSignLoading"
+            >
+              <v-icon size="small" class="mr-1">mdi-arrow-left</v-icon>{{ $t('common.back') }}
+            </v-btn>
+            <!-- Step 1: Continue button -->
+            <v-btn
+              v-if="currentStep !== 2"
+              class="continue-button"
+              @click="nextStep()"
+              :disabled="!isValid || txSignLoading"
+              :loading="txSignLoading"
+            >{{ $t('common.continue') + ' ' }}
+              <v-icon style="color: var(--g-canvas)!important;" size="small" class="ml-1">mdi-arrow-right</v-icon>
+            </v-btn>
+            <!-- Step 2, the tap that submits for a wallet signed here (a spending password, or
+                 Google): Sign with auto-submit on, Confirm once signed with it off. Slide, or
+                 Enter on the control; it calls the button's own handler. -->
+            <GSlideConfirm
+              v-else-if="slideSubmits"
+              class="send-dialog__slide"
+              :label="isSubmit ? t('slideConfirm.send') : t('slideConfirm.signAndSend')"
+              :state="slideState"
+              :pending-label="t('slideConfirm.sending')"
+              :error-label="t('slideConfirm.tryAgain')"
+              :disabled="!isValid || txSignLoading || (requiresRemoteForSend && !isSubmit)"
+              data-test="send-dialog-submit"
+              @confirm="confirmBySlide()"
+            />
+            <!-- Step 2: Sign/Confirm button for non-PRF wallets: a Sign that only signs (auto-submit
+                 off), and every hardware wallet, whose device confirms. Local signing is
+                 disabled while a "require remote" policy is active (unless already
+                 at the submit step with a remote witness in hand). -->
+            <v-btn
+              v-else-if="!isPrfWallet && sweepStop?.unconfirmedStep !== 'payment'"
+              class="continue-button"
+              @click="nextStep"
+              :disabled="!isValid || txSignLoading || (requiresRemoteForSend && !isSubmit)"
+              :loading="txSignLoading"
+            >{{ isSubmit ? $t('common.confirm') : sweepStop ? $t('common.tryAgain') : $t('wallet.sign') }}
+            </v-btn>
+          </div>
+          <!-- Step 2: Sign on another device (flag-gated, dark by default), on its own line, so
+               the line above keeps one height whether it holds Sign or the slide. -->
           <v-btn
             v-if="currentStep === 2 && canSignOnAnotherDevice && !sweep"
             variant="text"
-            class="ml-2"
             @click="signOnAnotherDevice()"
             :disabled="txSignLoading || !summaryReady"
             :loading="txSignLoading"
@@ -330,6 +349,7 @@ import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CustomStepper from '@/shared/components/CustomStepper.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import SummaryStep from '../components/SummaryStep.vue';
 import SendRecipientCard from '../components/SendRecipientCard.vue';
 import SweepPlanCard from '../components/sweep/SweepPlanCard.vue';
@@ -394,9 +414,11 @@ const props = defineProps({
 });
 const emit = defineEmits(['close']);
 
-/** The Summary with a password field is the tallest step (580px in German): Recipients takes its
- *  height, so the dialog keeps one size and Continue becomes Sign in the same place. More
- *  recipients or outputs, and a vault deposit note, scroll inside the content area. */
+/** The Summary with a password field is the tallest step (580px in German, measured with a 36px
+ *  button row; the row is 48px on both steps since the slide control, so 592px, computed, not
+ *  measured): Recipients takes its height, so the dialog keeps one size and Continue becomes Sign
+ *  in the same place. More recipients or outputs, and a vault deposit note, scroll inside the
+ *  content area. */
 const SEND_DIALOG_HEIGHT = stepDialogHeight(600);
 
 const { t, tc } = useTranslation();
@@ -491,6 +513,10 @@ watch([() => !!sweepProgress.value, () => !!sweepStop.value], ([running, stopped
 });
 /** A sweep whose payment went out: the dialog shows this instead of closing. */
 const sweepDone = ref<SweepDoneSummary | null>(null);
+/** A send went out: the slide stays held until the dialog resets (it closes, or shows the sweep's done panel). */
+const sent = ref(false);
+/** The slide's last send ended with nothing sent and nothing in flight; the reason is on screen. */
+const slideFailed = ref(false);
 /**
  * The merge build in flight: the UTxO set it was planned for, the UTxOs its merges spend (it
  * still serves a later set that holds all of them, so a second caller awaits it instead of
@@ -622,6 +648,7 @@ const {
   closeOnSuccess: () => !sweepDone.value,
   successMessageKey: 'wallet.txSubmittedSuccess',
   onSuccess: (txId) => {
+    sent.value = true;
     // Read off the sweep and payment now: the dialog's state resets behind this.
     if (sweep.value && tx.value) sweepDone.value = sweepDoneSummary(txId, tx.value, sweep.value, ownAddresses());
     // If this send swept rewards (auto-withdraw), zero the local balance so a
@@ -645,7 +672,38 @@ function ownAddresses(): string[] {
 
 // Leaving the summary (Back, or a rebuilt payment) resets the signer, which forgets the
 // merges it already sent: a stop still on screen would promise to skip them.
-watch([tx, currentStep], () => { sweepStop.value = null; });
+watch([tx, currentStep], () => {
+  sweepStop.value = null;
+  slideFailed.value = false;
+});
+
+/** Signers whose tap here is the last one: the key is used in the extension (a spending password, or
+ *  Google's session key). A hardware wallet keeps its button, since the device confirms. */
+const signsHere = computed(() =>
+  loggedWallet.value?.type === WalletType.Normal || loggedWallet.value?.type === WalletType.Google);
+/** The wallet's auto-submit setting, which the signer reads too: on, Sign signs and submits. */
+const autoSubmit = computed(() => !!walletStore.config?.txAutoSubmit);
+/** Step 2's tap submits: Sign with auto-submit on, or Confirm once signed with it off. A PassKey
+ *  wallet's taps are TransactionAuthSection's own, so it keeps them. */
+const slideSubmits = computed(() =>
+  !isPrfWallet.value && signsHere.value && sweepStop.value?.unconfirmedStep !== 'payment' &&
+  (isSubmit.value || autoSubmit.value));
+/** Held while signing or sending, and after a send went out (no second send); error after a stopped
+ *  sweep or a failed slide, whose next slide retries. Never success: the dialog closes on success,
+ *  or shows the sweep's done panel in place of the step. */
+const slideState = computed<GSlideConfirmState>(() => {
+  if (txSignLoading.value || sent.value) return 'pending';
+  return sweepStop.value || slideFailed.value ? 'error' : 'idle';
+});
+// Any new attempt (the password field's Enter, Sign on another device): a failure before it no longer applies.
+watch(txSignLoading, (loading) => { if (loading) slideFailed.value = false; });
+
+/** The slide's confirm: the button's own handler, then whether the send failed in a way to retry. */
+async function confirmBySlide() {
+  slideFailed.value = false;
+  await nextStep();
+  if (!sent.value && !txSignLoading.value) slideFailed.value = true;
+}
 
 /** A sweep is signed under one approval: only signers that give one (password, PassKey, Google), never under a remote-only policy. */
 const canSweep = computed(() =>
@@ -733,6 +791,8 @@ const resetData = () => {
   sweepPreparing.value = null;
   sweepStop.value = null;
   sweepDone.value = null;
+  sent.value = false;
+  slideFailed.value = false;
   maxRecipientIds.value = new Set();
   amountSweepFrom.value = null;
   entireWalletPrompt.value = null;
@@ -2046,6 +2106,29 @@ onMounted(() => {
 .send-dialog-actions {
   text-align: center;
   justify-content: center;
+}
+/* The foot's last block: the line with Back and the step's control, then "Sign on another device". */
+.send-dialog__nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+/* One height on both steps, the slide control's 48px: Continue, Sign and the slide share it, so
+   Back and the control keep their place between steps and when the slide stands in for Sign. */
+.send-dialog__nav-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+}
+/* Beside Back, the room the line leaves up to 300px: the German instruction (the longest) fits
+   beside the knob, and the control keeps one width, since Back stays on step 2 while sending. */
+.send-dialog__slide {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 300px;
 }
 
 /* ─── Buttons ─── */
