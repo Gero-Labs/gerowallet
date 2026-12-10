@@ -73,7 +73,7 @@ void load();
   text-decoration: none;
   transition: background-color var(--g-dur-fast) var(--g-ease);
 }
-.whelp-news__row:hover { background-color: rgba(255, 255, 255, 0.04); }
+.whelp-news__row:hover { background-color: var(--g-tint-04); }
 
 /* Image frame: the thumbnail is content, so the hairline keeps its edge on dark imagery. */
 .whelp-news__thumb {

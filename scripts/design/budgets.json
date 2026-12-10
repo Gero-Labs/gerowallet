@@ -1,6 +1,6 @@
 {
-  "hexOccurrences": 518,
-  "hexDistinct": 227,
+  "hexOccurrences": 510,
+  "hexDistinct": 225,
   "fontSizeDistinct": 61,
   "radiusDistinct": 42,
   "zIndexDistinct": 16,
@@ -14,5 +14,5 @@
   "formatFnForks": 13,
   "clickableDivs": 88,
   "outlineNone": 16,
-  "rawMonoColors": 408
+  "rawMonoColors": 355
 }

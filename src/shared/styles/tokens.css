@@ -223,6 +223,8 @@
   /* Text on artwork under a black veil that stays in both themes (dashboard
      carousel): --g-text-1 in dark, white in light. */
   --g-on-media: #F7F8F9;
+  /* Dimming scrim drawn in CSS under a sheet (welcome help on a phone) */
+  --g-scrim-45: rgba(0, 0, 0, 0.45);
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -385,6 +387,7 @@
   --g-line-e0: rgba(15, 26, 36, 0.24);
   --g-chart-tip: rgba(255, 255, 255, 0.94);
   --g-on-media: #FFFFFF;
+  --g-scrim-45: rgba(15, 26, 36, 0.32);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);
