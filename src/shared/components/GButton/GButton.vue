@@ -100,11 +100,10 @@ function faceHidden(face: ButtonState): 'true' | undefined {
 
 // Vue gives the caller's scoped-style attribute to a single-root child only. With the live
 // regions beside it this root is a fragment, so the button gets the attribute here, or a
-// caller's scoped class on a stateful button would silently stop matching.
-const callerVNode = getCurrentInstance()?.vnode;
-const callerScope: Record<string, ''> = Object.fromEntries(
-  [callerVNode?.scopeId, ...(callerVNode?.slotScopeIds ?? [])].filter((id): id is string => !!id).map(id => [id, '']),
-);
+// caller's scoped class on a stateful button would silently stop matching. (Only the public
+// scopeId: no component here styles a GButton through `:slotted()`.)
+const callerScopeId = getCurrentInstance()?.vnode.scopeId;
+const callerScope: Record<string, ''> = callerScopeId ? { [callerScopeId]: '' } : {};
 
 function forward(handler: unknown, event: MouseEvent): unknown {
   if (Array.isArray(handler)) return Promise.all(handler.map(h => forward(h, event)));
@@ -129,7 +128,7 @@ function stateAttrs(attrs: Record<string, unknown>): Record<string, unknown> {
   if (current.value === 'pending') out['aria-busy'] = 'true';
   if (held.value) {
     out['aria-disabled'] = 'true';
-    out.ripple = false;
+    out['ripple'] = false;
   }
   return out;
 }
