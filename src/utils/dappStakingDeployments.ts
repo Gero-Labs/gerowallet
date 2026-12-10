@@ -97,9 +97,11 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     `receiptPolicy` must stay set: a position counts only while the wallet holds its
   //     receipt. Still open: a receipt held for a position under ANOTHER stake key is not found
   //     (the stake-anchored sync never returns that UTxO).
-  //  4. On a real staked wallet, confirm the provider's stake-level `controlled_amount`
-  //     includes the lovelace at the script (as it does for CIP-113 and listings). If it does
-  //     not, spendableControlledAmount() subtracts that ADA twice and the balance reads low.
+  //  4. Confirmed 2026-12-10 on a mainnet wallet holding one FluidTokens position: Nexus's
+  //     `controlledAmount` (via gero-backend) equals its `utxoBalance` plus withdrawable
+  //     rewards, and `utxoBalance` is the sum of all five UTxOs under the stake key, the
+  //     position's 2.61186 ADA at the staking script included (matches Koios account_utxos).
+  //     So subtracting that lovelace in spendableControlledAmount() is right, not a double count.
   //  5. Release note: no subscription change to announce. CIP-113 is live on mainnet, preprod
   //     and preview, so subscriptionCredentials() already sends [] on every network (checked
   //     2026-12-10). Announce the feature with the line drafted in PR 2004's description.
