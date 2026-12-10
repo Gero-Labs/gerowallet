@@ -78,12 +78,17 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     transaction that spent the position and the config UTxO and paid the same proof token,
   //     same stake key and more FLDT back to the script, minting nothing (rewards added). Moves
   //     per position: 1 (49), 2 (20), 3 (12), 4 (2), 11 (1). The check follows such a position
-  //     back to its mint (dappStakedPool.ts): a transaction that mints nothing of the proof token
-  //     must spend exactly one input that held it at the staking script, quantity 1, and the walk
-  //     goes on at that input's creating transaction, every one hash-proven, until the transaction
-  //     that minted it, which gets the pool checks above (at most 16 moves and 64 transactions;
-  //     beyond, the position stays hidden). Verified chains are remembered, so the next move
-  //     stops one hop back. Checked on mainnet move ef2c5d4d...#1 (minted by 395e311e...).
+  //     back to its mint (dappStakedPool.ts): every transaction on the way must hold exactly one
+  //     proof token over its outputs (so a mint spends no earlier holder, and a move spends exactly
+  //     one), a move mints nothing of it and its one holder input sits at the staking script with
+  //     quantity 1, per that input's hash-proven creating transaction; the walk goes on there until
+  //     the transaction that minted it, which gets the pool checks above. A run reads at most 32
+  //     transactions and the next run resumes from the deepest proven holder (kept per wallet);
+  //     only more than 256 moves in all is final. Verified chains are remembered, so the next
+  //     move stops one hop back. Checked on mainnet move ef2c5d4d...#1 (minted by 395e311e...).
+  //     Known gap (2026-12-10, fails closed): a move that spent a collateral-return output (an
+  //     input created by a transaction marked invalid) is asked for again with backoff and never
+  //     verified, because the is-valid flag is outside the id the bytes are proven against.
   //  3. Ownership is the receipt NFT, not the stake key (checked 2026-12-10 on mainnet): staking
   //     mints a pair under one asset name, the proof token at the script and a receipt
   //     (`receiptPolicy`, policy e1cc6498...) to the staker; unstaking burns both and pays
