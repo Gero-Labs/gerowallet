@@ -27,14 +27,16 @@ html :is(.v-application, .v-overlay-container) :is(
    Radius is scoped: Vuetify's .v-btn--round/.v-btn--fab (circles) and
    .v-btn--tile are only specificity 0,1,0 and would LOSE to an unscoped
    0,2,0 override, squaring every icon button in the app. VTab now uses VBtn
-   internally; keep its own tab typography, shape, and selected-state layout. */
+   internally; keep its own tab typography, shape, and selected-state layout.
+   GButton and the gradient CTA are pills and own their radius: this rule is
+   (0,8,0), so it leaves them out rather than outrank them. */
 :is(.v-application, .v-overlay-container) .v-btn:not(.v-tab) {
   transition: color var(--g-dur-fast) ease-out,
               border-color var(--g-dur-fast) ease-out,
               background-color var(--g-dur-fast) ease-out,
               filter var(--g-dur-fast) ease-out;
 }
-:is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not(.v-btn--round):not(.v-btn--fab):not(.v-btn--tile):not(.v-btn--icon):not(.v-btn--rounded) {
+:is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not(.v-btn--round):not(.v-btn--fab):not(.v-btn--tile):not(.v-btn--icon):not(.v-btn--rounded):not(.g-btn):not(.geroButton) {
   border-radius: var(--g-r-control);
 }
 :is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not([aria-disabled="true"]):active {
@@ -44,20 +46,31 @@ html :is(.v-application, .v-overlay-container) :is(
 
 /* Primary CTA: the ONLY gradient on a screen. One definition,
    replaces the copies that lived in two index.html files and two SFCs.
+   The same pill as GButton's primary (2026-12-10), so a screen never mixes
+   shapes: the chain gradient under a sheen, a 1px edge, an inset highlight
+   and a small lift, all `--g-btn-*` tokens, one set per theme.
 
    Specificity, spelled out, because it is easy to get wrong:
    Vuetify's enabled rule `.theme--dark.v-btn.v-btn--has-bg` is (0,3,0) with NO
    override flag, so (0,4,0) beats it cleanly and no flag is needed here. */
 :is(.v-application, .v-overlay-container) .v-btn.geroButton {
-  background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  background: var(--g-btn-sheen), linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
   color: var(--g-on-grad);
-  border-radius: var(--g-r-control);
+  border: 1px solid var(--g-btn-edge);
+  border-radius: var(--g-r-pill);
+  box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
 }
-/* Fallback for the rare non-v-btn use of the class. */
+/* Fallback for the rare non-v-btn use of the class. Its one use is the
+   Portfolio filter chip, which paints its own tint and border: a chip takes
+   the pill (as every chip is) but not a button's lift. */
 .geroButton {
-  background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  background: var(--g-btn-sheen), linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
   color: var(--g-on-grad);
-  border-radius: var(--g-r-control);
+  border: 1px solid var(--g-btn-edge);
+  border-radius: var(--g-r-pill);
+}
+.geroButton:not(.v-chip) {
+  box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
 }
 /* Native typography helpers must override the default button weight, just as
    the old font-weight-* utilities did. Authored component text stays local. */
@@ -80,16 +93,17 @@ html :is(.v-application, .v-overlay-container) :is(
    grey instead of the raised surface.
 
    One disabled look for every button tier (design system: raised fill, muted
-   text, hairline border): the gradient CTA here and every GButton tier, and
-   also when a button is only aria-disabled (focusable, with its reason linked
-   by aria-describedby). Vuetify 4's own disabled rules live in the
-   `vuetify-components` cascade layer, so these unlayered declarations win
-   without a flag: its 26% opacity on the button and the grey overlay on
-   flat/elevated variants are undone here.
+   text, hairline border, still a pill but with no lift): the gradient CTA here
+   and every GButton tier, and also when a button is only aria-disabled
+   (focusable, with its reason linked by aria-describedby). Vuetify 4's own
+   disabled rules live in the `vuetify-components` cascade layer, so these
+   unlayered declarations win without a flag: its 26% opacity on the button and
+   the grey overlay on flat/elevated variants are undone here.
 
    Every selector reaches (0,5,0) (`:not(.v-btn--loading)` where needed), so it
    beats GButton's tier rules (0,4,0 with the scope attribute) for the border
-   colour too. */
+   colour and the shadow too. GButton's held states (pending, success) draw
+   their own look back above this at (0,6,0). */
 :is(.v-application, .v-overlay-container) .v-btn.geroButton.v-btn--disabled,
 :is(.v-application, .v-overlay-container) .v-btn.geroButton:disabled,
 :is(.v-application, .v-overlay-container) .v-btn.geroButton[aria-disabled="true"]:not(.v-btn--loading),
@@ -98,14 +112,13 @@ html :is(.v-application, .v-overlay-container) :is(
   background: var(--g-raised) !important;
   color: var(--g-text-3) !important;
   border-color: var(--g-hairline-1);
+  box-shadow: none;
   opacity: 1;
 }
-/* The hairline, for the tiers that have no border of their own (the gradient
-   CTA, primary, tertiary): drawn inside, so a disabled button is exactly the
-   size of the enabled one. Secondary and destructive keep their 1px border,
-   recoloured above. */
-:is(.v-application, .v-overlay-container) .v-btn.geroButton:is(.v-btn--disabled, :disabled, [aria-disabled="true"]),
-:is(.v-application, .v-overlay-container) .v-btn.g-btn:is(.g-btn--primary, .g-btn--tertiary):is(.v-btn--disabled, [aria-disabled="true"]):not(.v-btn--loading) {
+/* The hairline, for the one tier with no border of its own (tertiary): drawn
+   inside, so a disabled button is exactly the size of the enabled one. The
+   gradient CTA and the other tiers keep their 1px border, recoloured above. */
+:is(.v-application, .v-overlay-container) .v-btn.g-btn.g-btn--tertiary:is(.v-btn--disabled, [aria-disabled="true"]):not(.v-btn--loading) {
   box-shadow: inset 0 0 0 1px var(--g-hairline-1);
 }
 /* A held (aria-disabled) button stays focusable but does nothing: no pointer

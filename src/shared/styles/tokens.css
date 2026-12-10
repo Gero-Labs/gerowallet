@@ -54,7 +54,7 @@
   --g-ribbon: #BD1550;
   /* Label on a colored ribbon (QuickActionsBox): --g-text-1 in dark, white in
      light where --g-error is darker. */
-  --g-ribbon-text: #F7F8F9;
+  --g-ribbon-text: var(--g-text-1);
 
   /* Semantic */
   --g-error: #F97066;
@@ -68,6 +68,8 @@
   --g-success-line: rgba(71, 205, 137, 0.25);
   --g-warning-fill: rgba(253, 176, 34, 0.12);
   --g-warning-line: rgba(253, 176, 34, 0.25);
+  /* Text on a solid --g-error fill (the destructive button): AA on it in both themes. */
+  --g-on-error: #06181B;
 
   /* Type */
   --g-font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
@@ -112,7 +114,7 @@
   --g-z-sheet: 100;
   --g-z-toast: 3100; /* Above Vuetify's dialogs, whose stack starts at 2000. */
 
-  /* Shadows: ONLY for true overlays */
+  /* Shadows: for true overlays, and the small lift a button carries (--g-btn-lift) */
   --g-shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.55);
   --g-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
   /* Modal scrim (v-dialog / v-overlay `scrim`); Vuetify applies its own opacity.
@@ -151,6 +153,20 @@
   --g-glass-clear: rgba(255, 255, 255, 0.035);
   --g-glass-rim: rgba(255, 255, 255, 0.24);
   --g-shadow-lens: 0 4px 12px rgba(0, 0, 0, 0.4);
+
+  /* Buttons (2026-12-10: pill, rim-lit). GButton and .geroButton read them. The tinted
+     tiers (the gradient CTA, destructive) are a sheen over their fill, a 1px edge, an
+     inset highlight and a small lift; the clear tier (secondary) is the lens glass with
+     its own sheen and highlight, the same lift. Light is flat colour with a thin top
+     highlight only: no gloss band, no bottom bevel. Hover and press scale the button
+     over --g-btn-settle with --g-ease-spring. */
+  --g-btn-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0.05));
+  --g-btn-edge: rgba(255, 255, 255, 0.4);
+  --g-btn-highlight: inset 1px 1px 0 rgba(255, 255, 255, 0.6), inset -1px -1px 0 rgba(255, 255, 255, 0.25), inset 0 -8px 14px -10px rgba(0, 0, 0, 0.35);
+  --g-btn-lift: 0 6px 16px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --g-btn-clear-sheen: var(--g-btn-sheen);
+  --g-btn-clear-highlight: inset 1px 1px 0 rgba(255, 255, 255, 0.5), inset -1px -1px 0 rgba(255, 255, 255, 0.16), inset 0 -8px 14px -10px rgba(0, 0, 0, 0.6);
+  --g-btn-settle: 420ms;
 
   /* Base-style neutrals (baseline.css, vuetify-compat.css) */
   --g-shimmer: rgba(255, 255, 255, 0.06);
@@ -440,13 +456,14 @@
   --g-success-line: rgba(18, 112, 63, 0.28);
   --g-warning-fill: rgba(131, 86, 0, 0.10);
   --g-warning-line: rgba(131, 86, 0, 0.28);
+  --g-on-error: #FFFFFF;
 
   --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
   --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
   --g-scrim: #0F1A24;
   --g-scrim-soft: var(--g-scrim);
   --g-scrim-cover: #F6F8FA;
-  --g-ribbon-text: #FFFFFF;
+  --g-ribbon-text: var(--g-on-error);
 
   /* Frost: white see-through panes over the inverted chain artwork, a bright
      white top edge and a soft ink shade at the bottom. Dialogs and menus carry
@@ -471,6 +488,12 @@
   --g-glass-clear: rgba(255, 255, 255, 0.28);
   --g-glass-rim: rgba(255, 255, 255, 0.75);
   --g-shadow-lens: 0 4px 12px rgba(15, 26, 36, 0.12);
+  --g-btn-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 60%);
+  --g-btn-edge: rgba(15, 26, 36, 0.06);
+  --g-btn-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --g-btn-lift: 0 1px 2px rgba(15, 26, 36, 0.10), 0 3px 8px rgba(15, 26, 36, 0.08);
+  --g-btn-clear-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0) 60%);
+  --g-btn-clear-highlight: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 0 rgba(255, 255, 255, 0.55), 0 0 0 1px rgba(15, 26, 36, 0.06);
 
   --g-shimmer: rgba(15, 26, 36, 0.06);
   --g-scrollbar-hover: rgba(15, 26, 36, 0.28);
