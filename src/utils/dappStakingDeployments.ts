@@ -37,9 +37,19 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     (IOG cardano-blaster-lab LiveScripts, txs 1a781a18... and 3a990f9d...: same script,
   //     FLDT unit, config script 66994f43... and proof policy). FluidTokens publishes no
   //     contract list; still worth asking them to confirm.
-  //  2. Confirm who can mint under the proof policy: it must be the staking contract alone
-  //     (minting validator or native script read on chain). If anyone can mint it, the proof
-  //     token proves nothing and any stray FLDT at the script counts as staked.
+  //  2. Proof policy (checked 2026-12-10 by replaying the mainnet stake 749f00ee... and unstake
+  //     1a781a18... through the scripts, then mutating them): a proof token is minted only
+  //     inside a new UTxO at the staking script, with one receipt of the same name, while a
+  //     UTxO at config script 66994f43... is spent and re-created. But no script checks that
+  //     the config UTxO is a real FluidTokens pool (the bdda596c... pool NFT is never
+  //     required), so anyone can mint a genuine proof token through a fake pool, staking as
+  //     little as 1 base unit, under any stake key. The proof token therefore proves "made by
+  //     the staking script", not "a FluidTokens pool". Still a valid filter for stray tokens
+  //     paid to the script, and only the UTxO's own FLDT is counted. Residual risk: someone
+  //     sends a user a receipt for a fake-pool position holding their own FLDT; the user sees
+  //     it as staked but may not be able to unstake it. Display only, and it costs the sender
+  //     that FLDT. Decide whether that is acceptable. Real pools also stake HOSKY and BTC under
+  //     these scripts; only `stakedUnits` are shown.
   //  3. Ownership is the receipt NFT, not the stake key (checked 2026-12-10 on mainnet): staking
   //     mints a pair under one asset name, the proof token at the script and a receipt
   //     (`receiptPolicy`, policy e1cc6498...) to the staker; unstaking burns both and pays
