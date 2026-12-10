@@ -9,15 +9,21 @@
 //
 // So a position at out-ref (T, i) with proof token name N is from a real pool when:
 //  1. T's bytes hash to T, T is valid, and its output i is exactly the reported UTxO;
-//  2. exactly one input r of T has sha256(byte(r.idx) ‖ r.txid) == N, and r.idx <= 255
+//  2. T minted exactly +1 of the proof token N (and +1 of the receipt N, when the deployment has
+//     a receipt policy): only then is T the stake that made the position, so the name speaks
+//     about T's inputs. Without this, a later transaction that carried a token minted elsewhere
+//     into a position and happened to spend the named out-ref would pass;
+//  3. exactly one input r of T has sha256(byte(r.idx) ‖ r.txid) == N, and r.idx <= 255
 //     (a higher index wraps in the contract, so it could name another out-ref: refused);
-//  3. r.txid's bytes hash to r.txid, and its output r.idx sits at an address whose payment
+//  4. r.txid's bytes hash to r.txid, and its output r.idx sits at an address whose payment
 //     credential is the config script and holds exactly one unit of the pool NFT policy,
 //     quantity 1, named in the reviewed list.
 //
 // Bytes that are not the transaction asked for (undecodable, or hashing to another id) prove
 // nothing either way: the answer is `need` that transaction again, never a rejection, because a
-// source that serves the wrong bytes says nothing about the chain.
+// source that serves the wrong bytes says nothing about the chain. The same goes for a
+// transaction marked invalid: the is-valid flag is outside the body the id hashes, so a source
+// can flip it, and a position that exists on chain came from a valid transaction anyway.
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -27,12 +33,12 @@ import type { DappStakingPools } from '@/utils/dappStakingDeployments';
 
 /** Why a position is not from one of the reviewed pools. Final for the reported UTxO. */
 export type PoolRejection =
-  /** The transaction's scripts failed: it created no position. */
-  | 'invalid-transaction'
   /** The transaction has no output at the reported index. */
   | 'no-such-output'
   /** The transaction's output is not the reported UTxO (address or value). */
   | 'output-mismatch'
+  /** The transaction did not mint exactly one proof token (and receipt) of the position's name. */
+  | 'proof-not-minted'
   /** No input (or more than one) of the transaction is the out-ref the proof token names. */
   | 'no-config-input'
   /** The named input's index is above 255, where the contract's name would wrap. */
@@ -92,6 +98,13 @@ function holdsOnePoolNft(assets: Cardano.TokenMap | undefined, pools: DappStakin
   return qty === 1n && pools.poolNftNames.includes(String(unit).slice(pools.poolNftPolicy.length));
 }
 
+/** Exactly +1 of `unit` minted, and nothing else under its policy (`policy` is 56 hex). */
+function mintedOnce(mint: Cardano.TokenMap | undefined, policy: string, name: string): boolean {
+  const under = [...(mint ?? new Map<Cardano.AssetId, bigint>())]
+    .filter(([unit]) => String(unit).startsWith(policy));
+  return under.length === 1 && String(under[0][0]) === `${policy}${name}` && under[0][1] === 1n;
+}
+
 /**
  * Decide whether `position` (as reported) was staked through one of `pools`. `cbor` returns the
  * raw transaction CBOR a source has for a tx id, or undefined; nothing it returns is trusted
@@ -101,6 +114,10 @@ export function checkPoolPosition(args: {
   position: Cardano.Utxo;
   proofName: string;
   pools: DappStakingPools;
+  /** The deployment's proof token policy: the stake must have minted the position's token. */
+  proofPolicy: string;
+  /** The deployment's receipt policy, when it has one: minted under the same name. */
+  receiptPolicy?: string;
   cbor: (txId: string) => string | undefined;
 }): PoolCheck {
   const { position, pools, cbor } = args;
@@ -110,12 +127,18 @@ export function checkPoolPosition(args: {
 
   const stake = transactionFrom(cbor(stakeTxId), stakeTxId);
   if (!stake) return { verdict: 'need', txId: stakeTxId };
-  if (!stake.tx.isValid()) return { verdict: 'rejected', reason: 'invalid-transaction' };
+  if (!stake.tx.isValid()) return { verdict: 'need', txId: stakeTxId };
   const output = provenTxOutput(stake.cbor, stakeTxId, Number(txIn.index));
   if (!output.output) return { verdict: 'rejected', reason: 'no-such-output' };
   if (!sameOutput(reported, output.output.toCore())) return { verdict: 'rejected', reason: 'output-mismatch' };
 
   if (!PROOF_NAME.test(proofName)) return { verdict: 'rejected', reason: 'no-config-input' };
+  const mint = stake.tx.body().toCore().mint;
+  const proofPolicy = String(args.proofPolicy).toLowerCase();
+  const receiptPolicy = args.receiptPolicy ? String(args.receiptPolicy).toLowerCase() : '';
+  if (!mintedOnce(mint, proofPolicy, proofName) || (receiptPolicy && !mintedOnce(mint, receiptPolicy, proofName))) {
+    return { verdict: 'rejected', reason: 'proof-not-minted' };
+  }
   const named = stake.tx.body().inputs().toCore()
     .filter((input) => proofNameOf({ txId: String(input.txId), index: input.index }) === proofName);
   if (named.length !== 1) return { verdict: 'rejected', reason: 'no-config-input' };

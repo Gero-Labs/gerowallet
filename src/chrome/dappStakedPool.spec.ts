@@ -16,6 +16,8 @@ const POOL_POLICY = 'bdda596c88f334673c6da8804b133d447f4218a7a8d4dfa372e8a187';
 const POOL_NAME = '7b9fcb72be695c9c2627d3b5c523ea217ec10e59e553669ae1f499f963433b01';
 const PROOF_POLICY = '6cbe83f55737c61f654d5e8f7a0c04fb6e208e76aaa0a7dc4519d36e';
 const PROOF_NAME = 'f86c92e6da16b0ee1ec5c3b552b379a6fd8c6f6bc050b1e4cf8ed1db6e0e8e1d';
+const RECEIPT_POLICY = 'e1cc6498cdaa972c3dc7b374b6b7cc5e05fb0fe4955a4dd380e4ff0d';
+const MINTED = { proofPolicy: PROOF_POLICY, receiptPolicy: RECEIPT_POLICY };
 
 const POOLS: DappStakingPools = { configScriptHash: CONFIG_SCRIPT, poolNftPolicy: POOL_POLICY, poolNftNames: [POOL_NAME] };
 
@@ -54,15 +56,15 @@ describe('the mainnet fixtures', () => {
 
 describe('checkPoolPosition on mainnet bytes', () => {
   it('verifies the real FluidTokens stake', () => {
-    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup(bothTxs) }))
+    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup(bothTxs), ...MINTED }))
       .toEqual({ verdict: 'verified' });
   });
 
   it('asks for the staking transaction first, then for the config input\'s creating transaction', () => {
-    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({}) }))
+    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({}), ...MINTED }))
       .toEqual({ verdict: 'need', txId: FLUID_STAKE_TX });
     expect(checkPoolPosition({
-      position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({ [FLUID_STAKE_TX]: FLUID_STAKE_TX_CBOR }),
+      position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({ [FLUID_STAKE_TX]: FLUID_STAKE_TX_CBOR }), ...MINTED,
     })).toEqual({ verdict: 'need', txId: FLUID_CONFIG_TX });
   });
 
@@ -70,46 +72,46 @@ describe('checkPoolPosition on mainnet bytes', () => {
     const tampered = FLUID_STAKE_TX_CBOR.replace(PROOF_NAME, PROOF_NAME.replace(/^f8/, 'f9'));
     expect(tampered).not.toBe(FLUID_STAKE_TX_CBOR);
     expect(checkPoolPosition({
-      position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({ ...bothTxs, [FLUID_STAKE_TX]: tampered }),
+      position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({ ...bothTxs, [FLUID_STAKE_TX]: tampered }), ...MINTED,
     })).toEqual({ verdict: 'need', txId: FLUID_STAKE_TX });
     expect(checkPoolPosition({
       position: realPosition(), proofName: PROOF_NAME, pools: POOLS,
-      cbor: lookup({ ...bothTxs, [FLUID_CONFIG_TX]: FLUID_STAKE_TX_CBOR }),
+      cbor: lookup({ ...bothTxs, [FLUID_CONFIG_TX]: FLUID_STAKE_TX_CBOR }), ...MINTED,
     })).toEqual({ verdict: 'need', txId: FLUID_CONFIG_TX });
     expect(checkPoolPosition({
-      position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({ ...bothTxs, [FLUID_STAKE_TX]: 'zz' }),
+      position: realPosition(), proofName: PROOF_NAME, pools: POOLS, cbor: lookup({ ...bothTxs, [FLUID_STAKE_TX]: 'zz' }), ...MINTED,
     })).toEqual({ verdict: 'need', txId: FLUID_STAKE_TX });
   });
 
   it('rejects a position whose reported output differs from the transaction\'s', () => {
     const [txIn, txOut] = realPosition();
     const inflated: Cardano.Utxo = [txIn, { ...txOut, value: { ...txOut.value, coins: txOut.value.coins + 1n } }];
-    expect(checkPoolPosition({ position: inflated, proofName: PROOF_NAME, pools: POOLS, cbor: lookup(bothTxs) }))
+    expect(checkPoolPosition({ position: inflated, proofName: PROOF_NAME, pools: POOLS, cbor: lookup(bothTxs), ...MINTED }))
       .toEqual({ verdict: 'rejected', reason: 'output-mismatch' });
   });
 
   it('rejects a position at an index the transaction did not create', () => {
     const [txIn, txOut] = realPosition();
-    expect(checkPoolPosition({ position: [{ ...txIn, index: 7 }, txOut], proofName: PROOF_NAME, pools: POOLS, cbor: lookup(bothTxs) }))
+    expect(checkPoolPosition({ position: [{ ...txIn, index: 7 }, txOut], proofName: PROOF_NAME, pools: POOLS, cbor: lookup(bothTxs), ...MINTED }))
       .toEqual({ verdict: 'rejected', reason: 'no-such-output' });
   });
 
-  it('rejects a proof name that names none of the transaction\'s inputs', () => {
-    expect(checkPoolPosition({ position: realPosition(), proofName: 'ab'.repeat(32), pools: POOLS, cbor: lookup(bothTxs) }))
-      .toEqual({ verdict: 'rejected', reason: 'no-config-input' });
-    expect(checkPoolPosition({ position: realPosition(), proofName: 'not hex', pools: POOLS, cbor: lookup(bothTxs) }))
+  it('rejects a proof name the stake did not mint, or that is not a name at all', () => {
+    expect(checkPoolPosition({ position: realPosition(), proofName: 'ab'.repeat(32), pools: POOLS, cbor: lookup(bothTxs), ...MINTED }))
+      .toEqual({ verdict: 'rejected', reason: 'proof-not-minted' });
+    expect(checkPoolPosition({ position: realPosition(), proofName: 'not hex', pools: POOLS, cbor: lookup(bothTxs), ...MINTED }))
       .toEqual({ verdict: 'rejected', reason: 'no-config-input' });
   });
 
   it('rejects a pool whose NFT name is not listed', () => {
     const pools = { ...POOLS, poolNftNames: ['00'.repeat(32)] };
-    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools, cbor: lookup(bothTxs) }))
+    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools, cbor: lookup(bothTxs), ...MINTED }))
       .toEqual({ verdict: 'rejected', reason: 'not-a-pool' });
   });
 
   it('rejects a config input at another script', () => {
     const pools = { ...POOLS, configScriptHash: 'ee'.repeat(28) };
-    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools, cbor: lookup(bothTxs) }))
+    expect(checkPoolPosition({ position: realPosition(), proofName: PROOF_NAME, pools, cbor: lookup(bothTxs), ...MINTED }))
       .toEqual({ verdict: 'rejected', reason: 'not-config-script' });
   });
 });
@@ -132,13 +134,18 @@ function scriptAddress(scriptHash: string, stakeKeyHash?: string): Cardano.Payme
   ).toAddress().toBech32() as Cardano.PaymentAddress;
 }
 
-function makeTx(inputs: { txId: string; index: number }[], outputs: Cardano.TxOut[]): { id: string; cbor: string } {
+function makeTx(
+  inputs: { txId: string; index: number }[],
+  outputs: Cardano.TxOut[],
+  mint?: [string, bigint][],
+): { id: string; cbor: string } {
   const tx = Serialization.Transaction.fromCore({
     id: '00'.repeat(32) as Cardano.TransactionId,
     body: {
       inputs: inputs.map((i) => ({ txId: i.txId as Cardano.TransactionId, index: i.index })),
       outputs,
       fee: 200_000n,
+      ...(mint ? { mint: assets(mint) } : {}),
     },
     witness: { signatures: new Map() },
   });
@@ -155,6 +162,7 @@ function scenario(opts: {
   configAssets?: [string, bigint][];
   stakeInputIndex?: number;
   extraInputs?: { txId: string; index: number }[];
+  mint?: [string, bigint][];
 } = {}) {
   const config = makeTx(
     [{ txId: '22'.repeat(32), index: 0 }],
@@ -180,7 +188,7 @@ function scenario(opts: {
     address: scriptAddress(STAKING_SCRIPT, KEY_HASH),
     value: { coins: 2_000_000n, assets: assets([[`${PROOF_POLICY}${proofName}`, 1n]]) },
   };
-  const stake = makeTx([configRef, ...(opts.extraInputs ?? [])], [position]);
+  const stake = makeTx([configRef, ...(opts.extraInputs ?? [])], [position], opts.mint ?? [[`${PROOF_POLICY}${proofName}`, 1n]]);
   const utxo: Cardano.Utxo = [{ txId: stake.id as Cardano.TransactionId, index: 0, address: position.address }, position];
   return {
     configRef,
@@ -191,7 +199,7 @@ function scenario(opts: {
 }
 
 function check(s: ReturnType<typeof scenario>, pools: DappStakingPools = POOLS): PoolCheck {
-  return checkPoolPosition({ position: s.utxo, proofName: s.proofName, pools, cbor: s.cbor });
+  return checkPoolPosition({ position: s.utxo, proofName: s.proofName, pools, cbor: s.cbor, proofPolicy: PROOF_POLICY });
 }
 
 describe('checkPoolPosition on synthetic transactions', () => {
@@ -245,13 +253,50 @@ describe('checkPoolPosition on synthetic transactions', () => {
       address: scriptAddress(STAKING_SCRIPT, KEY_HASH),
       value: { coins: 2_000_000n, assets: assets([[`${PROOF_POLICY}${proofName}`, 1n]]) },
     };
-    const stake = makeTx([{ txId: config.id, index: 0 }], [position]);
+    const stake = makeTx([{ txId: config.id, index: 0 }], [position], [[`${PROOF_POLICY}${proofName}`, 1n]]);
     expect(checkPoolPosition({
       position: [{ txId: stake.id as Cardano.TransactionId, index: 0, address: position.address }, position],
       proofName,
       pools: POOLS,
       cbor: lookup({ [stake.id]: stake.cbor, [config.id]: config.cbor }),
+      proofPolicy: PROOF_POLICY,
     })).toEqual({ verdict: 'rejected', reason: 'not-config-script' });
+  });
+
+  it('rejects a position whose transaction did not mint its proof token (a token carried in from elsewhere)', () => {
+    expect(check(scenario({ mint: [] }))).toEqual({ verdict: 'rejected', reason: 'proof-not-minted' });
+    // A burn, two of them, or another name of the policy is not the stake that made this position.
+    const s = scenario();
+    expect(check(scenario({ mint: [[`${PROOF_POLICY}${s.proofName}`, 2n]] })).verdict).toBe('rejected');
+    expect(check(scenario({ mint: [[`${PROOF_POLICY}${'ab'.repeat(32)}`, 1n]] })))
+      .toEqual({ verdict: 'rejected', reason: 'proof-not-minted' });
+  });
+
+  it('requires the receipt to be minted under the same name when the deployment has a receipt policy', () => {
+    const s = scenario();
+    const withReceipt = (mint: [string, bigint][]) => {
+      const t = scenario({ mint });
+      return checkPoolPosition({
+        position: t.utxo, proofName: t.proofName, pools: POOLS, cbor: t.cbor, proofPolicy: PROOF_POLICY, receiptPolicy: RECEIPT_POLICY,
+      });
+    };
+    expect(withReceipt([[`${PROOF_POLICY}${s.proofName}`, 1n]])).toEqual({ verdict: 'rejected', reason: 'proof-not-minted' });
+    expect(withReceipt([[`${PROOF_POLICY}${s.proofName}`, 1n], [`${RECEIPT_POLICY}${s.proofName}`, 1n]]))
+      .toEqual({ verdict: 'verified' });
+  });
+
+  it('asks again for a transaction marked invalid, never rejecting the position for good', () => {
+    const s = scenario();
+    const [txIn] = s.utxo;
+    const stakeCbor = s.cbor(String(txIn.txId))!;
+    // [body, witnesses, is_valid, auxiliary data]: no auxiliary data here, so it ends f5 f6.
+    expect(stakeCbor.endsWith('f5f6')).toBe(true);
+    const flipped = `${stakeCbor.slice(0, -4)}f4f6`;
+    expect(Serialization.Transaction.fromCbor(flipped as never).isValid()).toBe(false);
+    expect(checkPoolPosition({
+      position: s.utxo, proofName: s.proofName, pools: POOLS, proofPolicy: PROOF_POLICY,
+      cbor: (id) => (id === String(txIn.txId) ? flipped : s.cbor(id)),
+    })).toEqual({ verdict: 'need', txId: String(txIn.txId) });
   });
 
   it('rejects a config input the config tx did not create', () => {
@@ -262,12 +307,13 @@ describe('checkPoolPosition on synthetic transactions', () => {
       address: scriptAddress(STAKING_SCRIPT, KEY_HASH),
       value: { coins: 2_000_000n, assets: assets([[`${PROOF_POLICY}${proofName}`, 1n]]) },
     };
-    const stake = makeTx([ref], [position]);
+    const stake = makeTx([ref], [position], [[`${PROOF_POLICY}${proofName}`, 1n]]);
     expect(checkPoolPosition({
       position: [{ txId: stake.id as Cardano.TransactionId, index: 0, address: position.address }, position],
       proofName,
       pools: POOLS,
       cbor: lookup({ [stake.id]: stake.cbor, [config.id]: config.cbor }),
+      proofPolicy: PROOF_POLICY,
     })).toEqual({ verdict: 'rejected', reason: 'config-no-such-output' });
   });
 });

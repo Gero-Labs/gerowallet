@@ -71,9 +71,10 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     whose inputs all sat under FluidTokens' operator stake key
   //     stake1u87n56luuvxhw39v2h5uly2xmz32qnk8lvkw9mnfscnqv5ch8qxpy (Koios asset_history +
   //     tx_info, mints 2024-02-19 to 2026-02-23). Real pools also stake HOSKY and BTC under these
-  //     scripts; only `stakedUnits` are shown. Still open: a position whose UTxO was re-created by
-  //     a later transaction (not the stake that minted its proof token) names no input of that
-  //     transaction and is not shown; confirm FluidTokens has no such operation.
+  //     scripts; only `stakedUnits` are shown. A position is shown only when the transaction that
+  //     created it also minted its proof token (and receipt): the name then speaks about that
+  //     transaction's inputs. Still open: a position re-created by a later transaction would
+  //     stay hidden; confirm FluidTokens has no such operation.
   //  3. Ownership is the receipt NFT, not the stake key (checked 2026-12-10 on mainnet): staking
   //     mints a pair under one asset name, the proof token at the script and a receipt
   //     (`receiptPolicy`, policy e1cc6498...) to the staker; unstaking burns both and pays

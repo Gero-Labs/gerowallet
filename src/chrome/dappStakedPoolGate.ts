@@ -56,6 +56,7 @@ function fingerprint(deployment: DappStakingDeployment): string {
     deployment.id,
     deployment.scriptHash,
     deployment.proofPolicy,
+    deployment.receiptPolicy ?? '',
     pools?.configScriptHash ?? '',
     pools?.poolNftPolicy ?? '',
     ...[...(pools?.poolNftNames ?? [])].sort(),
@@ -190,6 +191,8 @@ export class DappStakedPoolGate {
         position: position.utxo,
         proofName: position.proofName,
         pools,
+        proofPolicy: position.deployment.proofPolicy,
+        receiptPolicy: position.deployment.receiptPolicy,
         cbor: (txId) => cbors.get(txId),
       });
       if (result.verdict !== 'need') return result.verdict;
