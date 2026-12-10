@@ -161,7 +161,7 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
   position: absolute;
   inset: 0;
   transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  background: linear-gradient(90deg, transparent, var(--g-shimmer), transparent);
   animation: g-skeleton-shimmer 1.4s infinite;
 }
 @keyframes g-skeleton-shimmer { 100% { transform: translateX(100%); } }
@@ -241,7 +241,7 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--g-hairline-3); border-radius: var(--g-r-pill); }
-::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+::-webkit-scrollbar-thumb:hover { background: var(--g-scrollbar-hover); }
 
 /* ---- Reduced motion: everything collapses to a 150ms crossfade ---- */
 @media (prefers-reduced-motion: reduce) {

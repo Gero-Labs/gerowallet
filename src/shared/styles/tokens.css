@@ -110,6 +110,31 @@
   --g-shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.55);
   --g-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
 
+  /* Glass materials (liquid-glass.css classes and _glass.scss mixins read these).
+     Each dark value is the exact literal the materials carried before themes;
+     src/shared/styles/glassTokens.spec.ts holds them to it. */
+  --g-glass-chrome-fill: rgba(0, 0, 0, 0);
+  --g-glass-chrome-solid: rgba(0, 0, 0, 0.96);
+  --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%);
+  --g-glass-overlay-fill: rgba(18, 21, 28, 0.68);
+  --g-glass-overlay-highlight: rgba(255, 255, 255, 0.18);
+  --g-glass-shade: rgba(255, 255, 255, 0.04);
+  --g-glass-solid: rgba(18, 21, 28, 0.98);
+  --g-glass-popover-fill: rgba(18, 21, 28, 0.97);
+  --g-glass-fill: rgba(0, 0, 0, 0.4);
+  --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%);
+  --g-glass-liquid-fill: rgba(12, 15, 21, 0.42);
+  --g-glass-highlight: rgba(255, 255, 255, 0.24);
+  --g-glass-fill-tier: rgba(18, 21, 28, 0.3);
+  --g-glass-fill-tier-hover: rgba(18, 21, 28, 0.5);
+  --g-glass-fill-tier-active: rgba(18, 21, 28, 0.62);
+
+  /* Base-style neutrals (baseline.css, vuetify-compat.css) */
+  --g-shimmer: rgba(255, 255, 255, 0.06);
+  --g-scrollbar-hover: rgba(255, 255, 255, 0.22);
+  /* Vuetify 2's dark neutral chip fill, kept for legacy chips */
+  --g-chip-neutral: rgb(85, 85, 85);
+
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
   --g-iso-cyan-s1: rgb(134, 233, 245);
@@ -179,6 +204,30 @@
 
   --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
   --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
+
+  /* Frost: white see-through panes over the inverted chain artwork, a bright
+     white top edge and a soft ink shade at the bottom. Dialogs and menus carry
+     more white than cards so dense forms and numbers stay legible. */
+  --g-glass-chrome-fill: rgba(255, 255, 255, 0);
+  --g-glass-chrome-solid: rgba(255, 255, 255, 0.96);
+  --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.1) 45%, rgba(255, 255, 255, 0.3) 100%);
+  --g-glass-overlay-fill: rgba(255, 255, 255, 0.72);
+  --g-glass-overlay-highlight: rgba(255, 255, 255, 0.9);
+  --g-glass-shade: rgba(15, 26, 36, 0.06);
+  --g-glass-solid: rgba(255, 255, 255, 0.98);
+  --g-glass-popover-fill: rgba(255, 255, 255, 0.97);
+  --g-glass-fill: rgba(255, 255, 255, 0.6);
+  --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.15) 45%, rgba(255, 255, 255, 0.4) 100%);
+  --g-glass-liquid-fill: rgba(255, 255, 255, 0.55);
+  --g-glass-highlight: rgba(255, 255, 255, 0.9);
+  --g-glass-fill-tier: rgba(255, 255, 255, 0.5);
+  --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.7);
+  --g-glass-fill-tier-active: rgba(255, 255, 255, 0.82);
+
+  --g-shimmer: rgba(15, 26, 36, 0.06);
+  --g-scrollbar-hover: rgba(15, 26, 36, 0.28);
+  /* Vuetify 2's light neutral chip fill */
+  --g-chip-neutral: rgb(224, 224, 224);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

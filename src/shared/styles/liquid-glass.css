@@ -43,7 +43,12 @@
    their opacity + blur raised so small/mono content stays legible over busy
    pages (dense portfolios, token lists). The two floating materials share one
    cool tint (18,21,28) that separates the sheet from the black canvas without
-   reading as a colored panel; chrome stays black as the app frame. */
+   reading as a colored panel; chrome stays black as the app frame.
+
+   Themes: every fill, sheen, edge and opaque fallback here is a --g-glass-*
+   token (tokens.css), so light (Frost) swaps them without a second copy of
+   the materials. The dark values are the literals that used to sit here
+   (glassTokens.spec.ts pins them); _glass.scss reads the same tokens. */
 
 /* Material 1: chrome (nav drawer, app bar when content scrolls under) */
 .glass-chrome,
@@ -51,7 +56,7 @@
 .v-card.glass-chrome,
 .v-navigation-drawer.liquid-glass-nav-drawer,
 .v-navigation-drawer.glass-chrome {
-  background: rgba(0, 0, 0, 0) !important;
+  background: var(--g-glass-chrome-fill) !important;
   backdrop-filter: blur(30px) saturate(1.3) !important;
   -webkit-backdrop-filter: blur(30px) saturate(1.3) !important;
   border-right: 1px solid var(--g-hairline-1) !important;
@@ -68,15 +73,15 @@
 .v-card.glass-overlay,
 .v-card.liquid-glass-dialog {
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%),
-    rgba(18, 21, 28, 0.68) !important;
+    var(--g-glass-overlay-sheen),
+    var(--g-glass-overlay-fill) !important;
   backdrop-filter: blur(56px) saturate(1.6) !important;
   -webkit-backdrop-filter: blur(56px) saturate(1.6) !important;
   border: 1px solid var(--g-hairline-2) !important;
   border-radius: var(--g-r-sheet) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 1px 0 var(--g-glass-overlay-highlight),
+    inset 0 -1px 0 var(--g-glass-shade),
     var(--g-shadow-sheet) !important;
 }
 
@@ -97,7 +102,7 @@
    these float over dense numeric tables and must stay legible). */
 .glass-popover,
 .v-card.glass-popover {
-  background: rgba(18, 21, 28, 0.97) !important;
+  background: var(--g-glass-popover-fill) !important;
   backdrop-filter: blur(26px) saturate(1.25) !important;
   -webkit-backdrop-filter: blur(26px) saturate(1.25) !important;
   border: 1px solid var(--g-hairline-2) !important;
@@ -115,7 +120,7 @@
 .liquid-glass,
 .liquid-glass-subtle,
 .liquid-glass-compact {
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--g-glass-fill);
   backdrop-filter: blur(20px) saturate(1.8);
   -webkit-backdrop-filter: blur(20px) saturate(1.8);
   border: 1px solid var(--g-hairline-1);
@@ -126,7 +131,7 @@
 .v-card.liquid-glass,
 .v-card.liquid-glass-subtle,
 .v-card.liquid-glass-compact {
-  background: rgba(0, 0, 0, 0.4) !important;
+  background: var(--g-glass-fill) !important;
   border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
 }
@@ -141,27 +146,27 @@
    Material 4's (see the specificity note above). */
 .glass-liquid {
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%),
-    rgba(12, 15, 21, 0.42);
+    var(--g-glass-liquid-sheen),
+    var(--g-glass-liquid-fill);
   backdrop-filter: blur(22px) saturate(1.5);
   -webkit-backdrop-filter: blur(22px) saturate(1.5);
   border: 1px solid var(--g-hairline-3);
   border-radius: var(--g-r-card);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 1px 0 var(--g-glass-highlight),
+    inset 0 -1px 0 var(--g-glass-shade),
     var(--g-shadow-menu);
 }
 
 .v-card.glass-liquid {
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%),
-    rgba(12, 15, 21, 0.42) !important;
+    var(--g-glass-liquid-sheen),
+    var(--g-glass-liquid-fill) !important;
   border: 1px solid var(--g-hairline-3) !important;
   border-radius: var(--g-r-card) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 1px 0 var(--g-glass-highlight),
+    inset 0 -1px 0 var(--g-glass-shade),
     var(--g-shadow-menu) !important;
 }
 
@@ -174,7 +179,7 @@
    (`g-glass-tier-active`) instead of painting a solid token.
    Mirror of `g-glass-tier` in _glass.scss — change both together. */
 .glass-tier {
-  background: rgba(18, 21, 28, 0.3);
+  background: var(--g-glass-fill-tier);
   backdrop-filter: blur(14px) saturate(1.25);
   -webkit-backdrop-filter: blur(14px) saturate(1.25);
   border: 1px solid var(--g-hairline-1);
@@ -182,7 +187,7 @@
 }
 
 .v-card.glass-tier {
-  background: rgba(18, 21, 28, 0.3) !important;
+  background: var(--g-glass-fill-tier) !important;
   border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
 }
@@ -190,10 +195,10 @@
 /* No-blur fallback: go opaque */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .glass-chrome, .liquid-glass-nav-drawer,
-  .v-navigation-drawer.liquid-glass-nav-drawer { background: rgba(0, 0, 0, 0.96) !important; }
+  .v-navigation-drawer.liquid-glass-nav-drawer { background: var(--g-glass-chrome-solid) !important; }
   .glass-overlay, .liquid-glass-dialog,
-  .v-card.liquid-glass-dialog { background: rgba(18, 21, 28, 0.98) !important; }
-  .glass-popover, .v-card.glass-popover { background: rgba(18, 21, 28, 0.98) !important; }
+  .v-card.liquid-glass-dialog { background: var(--g-glass-solid) !important; }
+  .glass-popover, .v-card.glass-popover { background: var(--g-glass-solid) !important; }
   /* Unflagged: the base surface rules are unflagged too, so source order wins. */
   .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact { background: var(--g-surface); }
   .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact { background: var(--g-surface) !important; }
