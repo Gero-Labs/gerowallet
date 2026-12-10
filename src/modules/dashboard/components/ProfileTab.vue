@@ -175,7 +175,7 @@
           <span class="helper">{{ $t('settings.welcomeGuideHelper') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
-          <v-btn block variant="outlined" color="grey" @click="showGuide">
+          <v-btn block variant="outlined" color="var(--g-icon-faint)" @click="showGuide">
             <span>{{ $t('settings.showGuide') }}</span>
           </v-btn>
         </v-col>

@@ -103,7 +103,7 @@
               :step="1"
               thumb-label="always"
               color="primary"
-              track-color="grey darken-3"
+              track-color="var(--g-grey-track)"
               class="mt-5 mb-0"
             >
               <template v-slot:thumb-label="{ modelValue }">

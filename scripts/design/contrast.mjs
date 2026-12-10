@@ -120,6 +120,8 @@ const cover = tok('g-scrim-cover', 'light');
 for (const [name, hex] of [['text1', L.text1], ['text2', L.text2], ['text3', L.text3], ['g-text-0', tok('g-text-0', 'light')], ['g-text-a50', tok('g-text-a50', 'light')]]) {
   checks.push([`[light] ${name} on scrim-cover`, hex, cover, 4.5]);
 }
+// The non-member avatar fill carries a white glyph.
+checks.push(['[light] white on fill-grey', '#FFFFFF', tok('g-fill-grey', 'light'), 4.5]);
 // The ribbon label sits on the error color; light's darker error needs white.
 checks.push(['[light] ribbon-text on error', tok('g-ribbon-text', 'light'), L.error, 4.5]);
 checks.push(['onGrad on grad1', T.onGrad, T.grad1, 4.5]);

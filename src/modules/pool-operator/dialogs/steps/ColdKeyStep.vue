@@ -48,10 +48,10 @@
       >
         {{ $t('poolOperator.importAndEncrypt') }}
       </v-btn>
-      <v-btn v-if="parsedType && prfSupported && !usePassword" variant="text" size="x-small" color="grey" @click="usePassword = true">
+      <v-btn v-if="parsedType && prfSupported && !usePassword" variant="text" size="x-small" color="var(--g-icon-faint)" @click="usePassword = true">
         {{ $t('poolOperator.usePasswordInstead') }}
       </v-btn>
-      <v-btn v-if="parsedType && prfSupported && usePassword" variant="text" size="x-small" color="grey" @click="usePassword = false">
+      <v-btn v-if="parsedType && prfSupported && usePassword" variant="text" size="x-small" color="var(--g-icon-faint)" @click="usePassword = false">
         {{ $t('poolOperator.usePassKeyInstead') }}
       </v-btn>
     </div>

@@ -20,7 +20,7 @@
         v-if="recent.length === 0"
         class="recent-tx-empty d-flex flex-column align-center justify-center flex-grow-1"
       >
-        <v-icon size="small" color="grey">mdi-clipboard-text-outline</v-icon>
+        <v-icon size="small" color="var(--g-icon-faint)">mdi-clipboard-text-outline</v-icon>
         <span class="text-caption text--secondary mt-1">
           {{ $t('transactions.noTransactionsFound') }}
         </span>

@@ -280,6 +280,9 @@
   --g-icon-faint: #9E9E9E;
   /* Border of the assets pie chart tooltip */
   --g-tip-line: #1F242F;
+  /* Vuetify grey (#9E9E9E) as a fill or a track */
+  --g-fill-grey: #9E9E9E;
+  --g-grey-track: #9E9E9E;
   /* Pool operator (Task 10). Same rule: each dark value is the literal it replaced. */
   --g-text-a60: rgba(255, 255, 255, 0.6);
   --g-veil-12: rgba(0, 0, 0, 0.12);
@@ -491,6 +494,8 @@
   --g-dust-text: #7A5300;
   --g-icon-faint: #53606C;
   --g-tip-line: rgba(15, 26, 36, 0.12);
+  --g-fill-grey: #6B7683;
+  --g-grey-track: #B4BDC6;
   --g-text-a60: #53606C;
   --g-veil-12: rgba(15, 26, 36, 0.04);
   --g-tip-fill: rgba(255, 255, 255, 0.97);

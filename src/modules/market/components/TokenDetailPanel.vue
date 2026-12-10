@@ -162,7 +162,7 @@
 
           <div v-if="!candlesLoading && convertedCandles.length === 0" class="chart-no-data d-flex align-center justify-center" :style="{ height: chartHeight }">
             <div class="text-center">
-              <v-icon color="grey" size="32" class="mb-2">mdi-chart-line-variant</v-icon>
+              <v-icon color="var(--g-icon-faint)" size="32" class="mb-2">mdi-chart-line-variant</v-icon>
               <div class="text--secondary text-caption">{{ $t('market.noChartData') }}</div>
             </div>
           </div>

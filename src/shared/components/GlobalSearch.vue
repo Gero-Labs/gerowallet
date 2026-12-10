@@ -67,7 +67,7 @@
                     <v-list-item-subtitle class="text-caption">{{ result.subtitle }}</v-list-item-subtitle>
                   </div>
                   <div class="ma-0 g-list-action">
-                    <v-icon size="x-small" color="grey lighten-1">mdi-chevron-right</v-icon>
+                    <v-icon size="x-small" color="var(--g-icon-faint)">mdi-chevron-right</v-icon>
                   </div>
                 </v-list-item>
               </v-list>
@@ -76,7 +76,7 @@
 
           <!-- Loading more from API -->
           <div v-if="searching" class="text-center py-2">
-            <v-progress-circular indeterminate size="16" width="2" color="grey" />
+            <v-progress-circular indeterminate size="16" width="2" color="var(--g-icon-faint)" />
           </div>
         </template>
       </div>

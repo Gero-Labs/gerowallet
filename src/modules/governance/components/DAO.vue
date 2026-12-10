@@ -9,7 +9,7 @@
               <div class="d-flex align-center flex-wrap pa-3" style="gap: 12px">
                 <!-- Membership Status -->
                 <div class="d-flex align-center">
-                  <v-avatar size="32" :color="isMember ? 'success' : 'grey darken-1'" class="mr-2">
+                  <v-avatar size="32" :color="isMember ? 'success' : 'var(--g-fill-grey)'" class="mr-2">
                     <v-icon size="small" color="white">{{ isMember ? 'mdi-check' : 'mdi-account-outline' }}</v-icon> <!-- theme-invariant: glyph on a colored avatar fill -->
                   </v-avatar>
                   <div>

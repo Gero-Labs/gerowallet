@@ -24,7 +24,7 @@
                         size="14"
                         width="2"
                         indeterminate
-                        color="grey lighten-5"
+                        color="var(--g-icon-faint)"
                       ></v-progress-circular>
                     </v-row>
                   </template>

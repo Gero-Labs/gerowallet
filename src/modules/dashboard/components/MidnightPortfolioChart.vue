@@ -82,7 +82,7 @@
       <div class="chart-area">
         <div ref="chartContainerRef" v-show="hasChartData" class="lw-chart-container"></div>
         <div v-if="!hasChartData" class="empty-state text-center">
-          <v-icon size="20" color="grey">mdi-chart-line</v-icon>
+          <v-icon size="20" color="var(--g-icon-faint)">mdi-chart-line</v-icon>
           <span class="ml-2" style="color: var(--g-text-3); font-size: 12px;">
             {{ $t('midnight.chartNoData') }}
           </span>

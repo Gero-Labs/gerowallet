@@ -18,7 +18,7 @@
           {{ title }}
           <v-tooltip location="bottom" v-if="learnMoreContent"  max-width="300" content-class="custom-tooltip">
             <template v-slot:activator="{ props: activatorProps }">
-              <v-icon v-bind="activatorProps" size="x-small" class="ml-1 info-icon" color="grey lighten-1"  @click.stop>mdi-information-outline</v-icon>
+              <v-icon v-bind="activatorProps" size="x-small" class="ml-1 info-icon" color="var(--g-icon-faint)"  @click.stop>mdi-information-outline</v-icon>
             </template>
             <span class="text-body-2">{{ learnMoreContent }}</span>
           </v-tooltip>
