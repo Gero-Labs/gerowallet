@@ -7318,6 +7318,17 @@ export default {
   'market.enterAmount': 'Betrag eingeben',
   'market.estimating': 'Wird geschätzt...',
   'market.owned': 'Im Besitz',
+  'market.rsi': 'RSI',
+  'market.rsiOverbought': 'Überkauft',
+  'market.rsiOversold': 'Überverkauft',
+  'market.organicShare': 'Organisch',
+  'market.organicShareTooltip': 'Anteil des 24h-Volumens, der nicht als Arbitrage markiert ist',
+  'market.netFlow24h': 'Nettofluss 24h',
+  'market.netFlowTooltip': 'Für Käufe ausgegebene ADA abzüglich der bei Verkäufen erhaltenen ADA, letzte 24 Stunden',
+  'market.flowBuyersSellers': '{buyers} Käufer · {sellers} Verkäufer',
+  'market.newListingsOnly': 'Neu gelistet',
+  'market.netInflow': 'Nettozufluss',
+  'market.largestTrade': 'Größter Trade 7d',
 
   // Portfolio Page
   'portfolio.myHoldings': 'Bestände',

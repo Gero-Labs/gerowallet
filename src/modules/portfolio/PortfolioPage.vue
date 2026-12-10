@@ -291,7 +291,7 @@
               >
                 <template v-slot:activator="{ props: activatorProps }">
                   <v-btn icon variant="text" size="small" v-bind="activatorProps"  class="flex-shrink-0 filter-menu-btn" :aria-label="$t('common.filter')">
-                    <v-badge :model-value="(isMainnetCardano && !verifiedOnly) || !showSnekfun || !showSolada || hasCustomColumns" dot color="primary" overlap>
+                    <v-badge :model-value="(isMainnetCardano && !verifiedOnly) || !showSnekfun || !showSolada || (newListingsOnly && isMarketListView) || hasCustomColumns" dot color="primary" overlap>
                       <v-icon size="small">mdi-tune</v-icon>
                     </v-badge>
                   </v-btn>
@@ -328,6 +328,15 @@
                       <v-list-item-title style="font-size: 13px;">
                         <v-icon size="x-small" color="var(--g-info)" class="mr-1" :icon="LAUNCHPADS.solada.icon" />{{ $t(LAUNCHPADS.solada.labelKey) }}
                       </v-list-item-title>
+                    </v-list-item>
+                    <!-- New listings only (Market and Watchlist views) -->
+                    <v-list-item v-if="isMarketListView" data-testid="new-listings-filter" @click="newListingsOnly = !newListingsOnly">
+                      <div class="mr-2 g-list-action">
+                        <v-icon size="small" :color="newListingsOnly ? 'primary' : ''">
+                          {{ newListingsOnly ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}
+                        </v-icon>
+                      </div>
+                      <v-list-item-title style="font-size: 13px;">{{ $t('market.newListingsOnly') }}</v-list-item-title>
                     </v-list-item>
 
                     <!-- Column preferences -->
@@ -450,6 +459,8 @@ import { LAUNCHPADS } from '@/modules/market/utils/launchpads';
 import { useWatchlist } from '@/modules/market/composables/useWatchlist';
 import { useWalletPnl } from '@/modules/market/composables/useWalletPnl';
 import { useColumnPreferences, type ColumnKey } from '@/modules/market/composables/useColumnPreferences';
+import { useMarketTableData } from '@/modules/market/composables/useMarketTableData';
+import { marketColumnAvailable } from '@/modules/market/utils/marketTableColumns';
 import { usePortfolioData } from '@/shared/composables/usePortfolioData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation';
@@ -514,6 +525,7 @@ const { isWatched, watchlistCount } = useWatchlist();
 const { pnlSummary, pnlLoading, pnlPending, fetchPnl, getTokenPnl } = useWalletPnl();
 const { usdToEurRate, loadExchangeRate } = useCurrencyConverter();
 const { columns: columnPrefs, hasCustomColumns, toggleColumn, resetToDefaults } = useColumnPreferences();
+const { rsiReady: marketRsiReady, flowsReady: marketFlowsReady } = useMarketTableData();
 
 const columnOptions = computed<{ key: ColumnKey; label: string }[]>(() => {
   const opts: { key: ColumnKey; label: string }[] = [
@@ -521,9 +533,12 @@ const columnOptions = computed<{ key: ColumnKey; label: string }[]>(() => {
     { key: 'change24h', label: t('market.change24h') },
     { key: 'change7d', label: t('market.change7d') },
     { key: 'change30d', label: t('market.change30d') },
+    { key: 'rsi1h', label: t('market.rsi') },
     { key: 'sparkline', label: t('market.sparkline') },
     { key: 'volume24h', label: t('market.volume24h') },
+    { key: 'organicShare24h', label: t('market.organicShare') },
     { key: 'volume7d', label: t('market.volume7d') },
+    { key: 'netFlowAda24h', label: t('market.netFlow24h') },
     { key: 'txnCount24h', label: t('market.txnCount') },
     { key: 'makerCount24h', label: t('market.makerCount') },
     { key: 'totalSupply', label: t('market.totalSupply') },
@@ -538,7 +553,10 @@ const columnOptions = computed<{ key: ColumnKey; label: string }[]>(() => {
       { key: 'totalPnl', label: t('market.totalPnl') },
     );
   }
-  return opts;
+  // Market-only columns stay out of the holdings view, and an API-backed one is offered only
+  // once its route has answered (MarketTokenTable applies the same rule).
+  const ready = { rsiReady: marketRsiReady.value, flowsReady: marketFlowsReady.value };
+  return opts.filter(opt => marketColumnAvailable(opt.key, activeView.value === 'holdings', ready));
 });
 
 // ── Store refs ────────────────────────────────────────────────────────────────
@@ -672,6 +690,9 @@ const verifiedFilterActive = computed(() => verifiedOnly.value && isMainnetCarda
 const showSnekfun = ref(true);
 // Same for Solada; independent of the snek.fun toggle.
 const showSolada = ref(true);
+// Market and Watchlist views only: keep just the tokens the feed marks as new listings (default off).
+const newListingsOnly = ref(false);
+const isMarketListView = computed(() => activeView.value === 'market' || activeView.value === 'watchlist');
 const nftViewMode = ref<'table' | 'gallery'>('table');
 type NftCollection = NonNullable<InstanceType<typeof TokensDialog>['$props']['modalData']>;
 const nftDialogData = ref<NftCollection | null>(null);
@@ -919,6 +940,10 @@ const displayedTokens = computed(() => {
   // against, so both together could silently hide real holdings (issue 1003).
   if (activeView.value !== 'snekfun' && verifiedFilterActive.value) {
     tokens = tokens.filter(passesVerifiedFilter);
+  }
+
+  if (newListingsOnly.value && isMarketListView.value) {
+    tokens = tokens.filter(tok => tok.isNew);
   }
 
   // Dedupe by unit — a token can appear in both the registered market list and the

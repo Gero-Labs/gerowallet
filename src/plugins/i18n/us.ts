@@ -6919,6 +6919,17 @@ export default {
   'market.enterAmount': 'Enter an amount',
   'market.estimating': 'Estimating...',
   'market.owned': 'Owned',
+  'market.rsi': 'RSI',
+  'market.rsiOverbought': 'Overbought',
+  'market.rsiOversold': 'Oversold',
+  'market.organicShare': 'Organic',
+  'market.organicShareTooltip': 'Share of 24h volume not flagged as arbitrage',
+  'market.netFlow24h': 'Net flow 24h',
+  'market.netFlowTooltip': 'ADA spent buying minus ADA received selling, last 24 hours',
+  'market.flowBuyersSellers': '{buyers} buyers · {sellers} sellers',
+  'market.newListingsOnly': 'New listings',
+  'market.netInflow': 'Net inflow',
+  'market.largestTrade': 'Largest trade 7d',
 
   // Portfolio Page
   'portfolio.myHoldings': 'Holdings',

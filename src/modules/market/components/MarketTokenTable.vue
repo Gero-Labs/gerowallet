@@ -129,6 +129,15 @@
         >
           {{ $t('market.owned') }}
         </v-chip>
+        <v-chip
+          v-if="!showHoldingsColumns && item.isNew"
+          size="x-small" label
+          color="info"
+          class="market-new-chip ml-1 flex-shrink-0"
+          data-testid="market-new-badge"
+        >
+          {{ $t('common.new') }}
+        </v-chip>
       </div>
     </template>
 
@@ -154,9 +163,10 @@
       </div>
     </template>
 
-    <!-- Change columns -->
+    <!-- Change columns (null = unknown: the dash, never 0.0%) -->
     <template v-slot:[`item.change1h`]="{ item }">
-      <span :style="{ color: changeColor(item.change1h), fontSize: '12px', whiteSpace: 'nowrap' }">
+      <span v-if="item.change1h == null" class="market-no-value">—</span>
+      <span v-else :style="{ color: changeColor(item.change1h), fontSize: '12px', whiteSpace: 'nowrap' }">
         <v-avatar rounded="0" size="10" class="mr-1">
           <v-img :src="changeIcon(item.change1h)" alt="trend" />
         </v-avatar>
@@ -174,7 +184,8 @@
     </template>
 
     <template v-slot:[`item.change7d`]="{ item }">
-      <span :style="{ color: changeColor(item.change7d), fontSize: '12px', whiteSpace: 'nowrap' }">
+      <span v-if="item.change7d == null" class="market-no-value">—</span>
+      <span v-else :style="{ color: changeColor(item.change7d), fontSize: '12px', whiteSpace: 'nowrap' }">
         <v-avatar rounded="0" size="10" class="mr-1">
           <v-img :src="changeIcon(item.change7d)" alt="trend" />
         </v-avatar>
@@ -183,12 +194,25 @@
     </template>
 
     <template v-slot:[`item.change30d`]="{ item }">
-      <span :style="{ color: changeColor(item.change30d ?? 0), fontSize: '12px', whiteSpace: 'nowrap' }">
+      <span v-if="item.change30d == null" class="market-no-value">—</span>
+      <span v-else :style="{ color: changeColor(item.change30d), fontSize: '12px', whiteSpace: 'nowrap' }">
         <v-avatar rounded="0" size="10" class="mr-1">
-          <v-img :src="changeIcon(item.change30d ?? 0)" alt="trend" />
+          <v-img :src="changeIcon(item.change30d)" alt="trend" />
         </v-avatar>
-        {{ formatChange(item.change30d ?? 0) }}
+        {{ formatChange(item.change30d) }}
       </span>
+    </template>
+
+    <!-- RSI(14), hourly: emphasised at or below 30 and at or above 70 -->
+    <template v-slot:[`item.rsi1h`]="{ item }">
+      <v-tooltip location="top" v-if="item.rsi1h != null && rsiZone(item.rsi1h)" :open-delay="300" content-class="custom-tooltip">
+        <template v-slot:activator="{ props: activatorProps }">
+          <span v-bind="activatorProps" class="g-num market-rsi market-rsi--extreme">{{ item.rsi1h.toFixed(0) }}</span>
+        </template>
+        {{ rsiZone(item.rsi1h) === 'overbought' ? $t('market.rsiOverbought') : $t('market.rsiOversold') }}
+      </v-tooltip>
+      <span v-else-if="item.rsi1h != null" class="g-num market-rsi">{{ item.rsi1h.toFixed(0) }}</span>
+      <span v-else class="market-no-value">—</span>
     </template>
 
     <!-- Sparkline column (7D) -->
@@ -225,6 +249,27 @@
         ${{ (item.volume7d ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
       </v-tooltip>
       <span v-else style="font-size: 12px; opacity: 0.4">—</span>
+    </template>
+
+    <!-- Organic share of 24h volume (volume not flagged as arbitrage) -->
+    <template v-slot:[`item.organicShare24h`]="{ item }">
+      <span v-if="item.organicShare24h != null" class="g-num market-cell-text">{{ formatPercentOfFraction(item.organicShare24h) }}%</span>
+      <span v-else class="market-no-value">—</span>
+    </template>
+
+    <!-- Net ADA flow over 24h, with buyers and sellers -->
+    <template v-slot:[`item.netFlowAda24h`]="{ item }">
+      <v-tooltip location="top" v-if="item.netFlowAda24h != null" :open-delay="300" content-class="custom-tooltip">
+        <template v-slot:activator="{ props: activatorProps }">
+          <span
+            v-bind="activatorProps"
+            class="g-num market-cell-text"
+            :class="{ 'delta-up': item.netFlowAda24h > 0, 'delta-down': item.netFlowAda24h < 0 }"
+          >{{ formatSignedAda(item.netFlowAda24h) }}</span>
+        </template>
+        {{ $t('market.flowBuyersSellers', { buyers: formatInt(item.flowBuyers24h), sellers: formatInt(item.flowSellers24h) }) }}
+      </v-tooltip>
+      <span v-else class="market-no-value">—</span>
     </template>
 
     <!-- TXN count (24h) column -->
@@ -424,6 +469,33 @@
       </v-tooltip>
     </template>
 
+    <template v-slot:[`header.organicShare24h`]="{ column }">
+      <v-tooltip location="top" :open-delay="300" content-class="custom-tooltip">
+        <template v-slot:activator="{ props: activatorProps }">
+          <span v-bind="activatorProps">{{ column.title }}</span>
+        </template>
+        {{ $t('market.organicShareTooltip') }}
+      </v-tooltip>
+    </template>
+
+    <template v-slot:[`header.rsi1h`]="{ column }">
+      <v-tooltip location="top" :open-delay="300" content-class="custom-tooltip">
+        <template v-slot:activator="{ props: activatorProps }">
+          <span v-bind="activatorProps">{{ column.title }}</span>
+        </template>
+        {{ $t('market.rsiTooltip') }}
+      </v-tooltip>
+    </template>
+
+    <template v-slot:[`header.netFlowAda24h`]="{ column }">
+      <v-tooltip location="top" :open-delay="300" content-class="custom-tooltip">
+        <template v-slot:activator="{ props: activatorProps }">
+          <span v-bind="activatorProps">{{ column.title }}</span>
+        </template>
+        {{ $t('market.netFlowTooltip') }}
+      </v-tooltip>
+    </template>
+
     <template v-slot:[`header.avgCostBasis`]="{ column }">
       <v-tooltip location="top"  :open-delay="300" content-class="custom-tooltip">
         <template v-slot:activator="{ props: activatorProps }">
@@ -446,7 +518,7 @@
 
 <script setup lang="ts">
 import '@/shared/styles/compact-pagination.css';
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, unref } from 'vue';
 import type { DataTableHeader, DataTableSortItem } from 'vuetify';
 import { programmableTooltipKey, isCip113BadgeRow } from '@/shared/utils/programmableTokenDisplay';
 import { LAUNCHPADS } from '@/modules/market/utils/launchpads';
@@ -454,6 +526,9 @@ import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import assets from '@/utils/assets';
 import { useWatchlist } from '@/modules/market/composables/useWatchlist';
 import { useColumnPreferences } from '@/modules/market/composables/useColumnPreferences';
+import { useMarketTableData } from '@/modules/market/composables/useMarketTableData';
+import { marketColumnAvailable } from '@/modules/market/utils/marketTableColumns';
+import { rsiZone, signedAdaText } from '@/modules/market/utils/marketTableMetrics';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
@@ -556,9 +631,12 @@ const baseHeaders = computed(() => {
     { title: t('market.change24h'), key: 'change24h', sortable: true, width: '70px' },
     { title: t('market.change7d'), key: 'change7d', sortable: true, width: '70px' },
     { title: t('market.change30d'), key: 'change30d', sortable: true, width: '70px' },
+    { title: t('market.rsi'), key: 'rsi1h', sortable: true, width: '60px' },
     { title: t('market.sparkline'), key: 'sparkline', sortable: false, width: '90px' },
     { title: t('market.volume24h'), key: 'volume24h', sortable: true, width: '90px' },
+    { title: t('market.organicShare'), key: 'organicShare24h', sortable: true, width: '70px' },
     { title: t('market.volume7d'), key: 'volume7d', sortable: true, width: '90px' },
+    { title: t('market.netFlow24h'), key: 'netFlowAda24h', sortable: true, width: '100px' },
     { title: t('market.txnCount'), key: 'txnCount24h', sortable: true, width: '80px' },
     { title: t('market.makerCount'), key: 'makerCount24h', sortable: true, width: '80px' },
     { title: t('market.totalSupply'), key: 'totalSupply', sortable: true, width: '90px' },
@@ -601,10 +679,14 @@ const LOCKED_COLUMNS = ['rank', 'name', 'price', 'watchlist'];
 // totalPnl are now user-configurable via column preferences.
 const HOLDINGS_COLUMNS = ['balance', 'value'];
 
+const { rsiReady, flowsReady } = useMarketTableData();
+
 const activeHeaders = computed(() => {
+  const ready = { rsiReady: rsiReady.value, flowsReady: flowsReady.value };
   return baseHeaders.value.filter(header => {
     if (LOCKED_COLUMNS.includes(header.key)) return true;
     if (props.showHoldingsColumns && HOLDINGS_COLUMNS.includes(header.key)) return true;
+    if (!marketColumnAvailable(header.key, props.showHoldingsColumns, ready)) return false;
     return isColumnVisible(header.key);
   });
 });
@@ -684,6 +766,9 @@ function handleImgError(e: Event) {
 }
 
 import { formatPrice, formatCompact, formatBalance, formatChange, changeColor, formatInt } from '@/modules/market/utils/formatters';
+import { formatPercentOfFraction } from '@/shared/utils/format';
+
+const formatSignedAda = (value: number): string => signedAdaText(value, unref(nativeSymbol));
 
 /** Build an SVG polyline points string scaled to a 72x22 viewbox from a price series */
 function sparklinePoints(series: number[]): string {
@@ -886,6 +971,34 @@ html .holdings-listed-chip {
   color: var(--g-text-2);
   background: var(--g-raised);
   border: 1px solid var(--g-hairline-2);
+}
+
+/* New-listing marker beside the ticker: same size as the listings chip. */
+html .market-new-chip {
+  height: var(--g-s-4);
+  padding: 0 var(--g-s-1);
+  font-size: 10px;
+}
+
+/* Plain figure cells and the "no value" dash, matching the inline cells above. */
+.market-cell-text {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.market-no-value {
+  font-size: 12px;
+  opacity: 0.4;
+}
+
+.market-rsi {
+  font-size: 12px;
+}
+
+/* RSI at or below 30 / at or above 70. */
+.market-rsi--extreme {
+  color: var(--g-warning);
+  font-weight: 600;
 }
 
 /* Allocation progress bar */

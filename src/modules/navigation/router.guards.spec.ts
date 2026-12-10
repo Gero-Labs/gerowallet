@@ -87,7 +87,7 @@ describe('production options router guards', () => {
     state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'mainnet' };
     await router.push('/market');
     expect(router.currentRoute.value.path).toBe('/');
-    expect(router.currentRoute.value.query['view']).toBe('all');
+    expect(router.currentRoute.value.query['view']).toBe('market');
   });
 });
 

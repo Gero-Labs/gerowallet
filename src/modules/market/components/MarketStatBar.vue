@@ -82,6 +82,46 @@
         </div>
       </div>
 
+      <!-- Net inflow (24h order flow): only once the flows route answers. Real buttons for the
+           token links (the chevron expands the list, as for every column). -->
+      <template v-if="inflowPicks.length">
+        <span class="stat-divider" />
+        <div class="stat-col" data-testid="stat-net-inflow">
+          <div class="stat-header stat-header--static">
+            <v-icon size="x-small" color="success" class="mr-1">mdi-arrow-collapse-down</v-icon>
+            <span class="stat-label">{{ $t('market.netInflow') }}</span>
+            <button type="button" class="stat-button stat-ticker stat-ticker--link ml-1" @click="$emit('token-click', inflowPicks[0].unit)">{{ inflowPicks[0].ticker }}</button>
+            <span class="stat-value ml-1 g-num delta-up">{{ formatSignedAda(inflowPicks[0].netFlowAda) }}</span>
+          </div>
+          <template v-if="expanded">
+            <button
+              v-for="(pick, i) in inflowPicks.slice(1)"
+              :key="'inflow-' + pick.unit"
+              type="button"
+              class="stat-button stat-expand-row"
+              @click="$emit('token-click', pick.unit)"
+            >
+              <span class="rank">{{ i + 2 }}</span>
+              <span class="ticker">{{ pick.ticker }}</span>
+              <span class="val ml-auto g-num delta-up">{{ formatSignedAda(pick.netFlowAda) }}</span>
+            </button>
+          </template>
+        </div>
+      </template>
+
+      <!-- Largest trade of the last 7 days: only once the trades route answers -->
+      <template v-if="largestTradePick">
+        <span class="stat-divider" />
+        <div class="stat-col stat-col--fixed" data-testid="stat-largest-trade">
+          <div class="stat-header stat-header--static">
+            <v-icon size="x-small" color="primary" class="mr-1">mdi-swap-horizontal</v-icon>
+            <span class="stat-label">{{ $t('market.largestTrade') }}</span>
+            <button type="button" class="stat-button stat-ticker stat-ticker--link ml-1" @click="$emit('token-click', largestTradePick.unit)">{{ largestTradePick.ticker }}</button>
+            <span class="stat-value ml-1 g-num">{{ formatCompact(largestTradePick.volumeAda) }} {{ nativeSymbol }}</span>
+          </div>
+        </div>
+      </template>
+
       <!-- Expand toggle -->
       <v-btn icon variant="text" size="x-small" @click="expanded = !expanded" class="expand-btn">
         <v-icon size="x-small">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
@@ -91,8 +131,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, unref } from 'vue';
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
+import { useMarketTableData } from '@/modules/market/composables/useMarketTableData';
+import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
+import { firstKnown, signedAdaText } from '@/modules/market/utils/marketTableMetrics';
 
 const props = defineProps<{
   tokens: MarketToken[];
@@ -120,12 +163,58 @@ const totalVolume = computed(() => {
   return props.tokens.reduce((sum, t) => sum + t.volume24h, 0);
 });
 
+// Market-terminal extras. Only tokens of the market list are picked: they have a ticker and open
+// the drawer. Each column stays hidden until its route answers with data.
+const { inflows, largeTrades } = useMarketTableData();
+const { currencySymbol: nativeSymbol } = useNativeCurrency();
+
+const tickerByUnit = computed(() => new Map(props.tokens.map(tok => [tok.unit, tok.ticker || tok.name])));
+
+const inflowPicks = computed(() => {
+  const known = tickerByUnit.value;
+  return inflows.value
+    .filter(flow => !!flow.assetId && known.has(flow.assetId))
+    .slice(0, 5)
+    .map(flow => ({ unit: flow.assetId as string, ticker: known.get(flow.assetId as string) ?? '', netFlowAda: flow.netFlowAda }));
+});
+
+const largestTradePick = computed(() => {
+  const known = tickerByUnit.value;
+  const trade = firstKnown(largeTrades.value, new Set(known.keys()));
+  if (!trade) return null;
+  return { unit: trade.assetId, ticker: known.get(trade.assetId) ?? '', volumeAda: trade.volumeAda as number };
+});
+
+const formatSignedAda = (value: number): string => signedAdaText(value, unref(nativeSymbol));
+
 import { formatCompact, formatSignedChange } from '@/modules/market/utils/formatters';
 </script>
 
 <style scoped>
 /* Surface (background/border/radius) comes from the shared .glass-panel
    material; only layout below. */
+
+/* Native buttons for the newer columns' links: no browser chrome, so they look like the text
+   links beside them. Declared first so .stat-ticker / .stat-expand-row below win on equal terms. */
+.stat-button {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.stat-expand-row {
+  width: 100%;
+}
+
+.stat-header.stat-header--static {
+  cursor: default;
+}
+
 .stat-grid {
   display: flex;
   align-items: flex-start;

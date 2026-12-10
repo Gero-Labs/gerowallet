@@ -9,6 +9,13 @@ import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import { isRealFiAsset } from '@/modules/realfi/assets';
 import { launchpadOf } from '@/modules/market/utils/launchpads';
 import { parseTokenSunset, type TokenSunset } from '@/shared/utils/tokenSunset';
+import { nativeChangesFromRate, organicShareOf } from '@/modules/market/utils/marketTableMetrics';
+import {
+  currencyRateOrNull,
+  flowOf,
+  refreshMarketTableExtras,
+  rsiOf,
+} from '@/modules/market/composables/useMarketTableData';
 
 export interface MarketToken {
   unit: string;
@@ -19,10 +26,13 @@ export interface MarketToken {
   price: number;
   priceAda: number;
   priceEur: number;
-  change1h: number;
+  /** Percent; null = unknown (the table shows the dash). */
+  change1h: number | null;
   change24h: number;
-  change7d: number;
-  change30d?: number;
+  /** Percent; null = unknown. */
+  change7d: number | null;
+  /** Percent; null/undefined = unknown. */
+  change30d?: number | null;
   volume24h: number;
   volume7d?: number;
   txnCount24h?: number | null;
@@ -35,6 +45,8 @@ export interface MarketToken {
   holders: number | null;
   isNew: boolean;
   policyLocked: boolean;
+  /** True when policyLocked came from the price feed; false/absent = unknown (policyLocked is then false). */
+  policyLockKnown?: boolean;
   fingerprint: string;
   decimals: number;
   // True when decimals could not be resolved from registry metadata or any
@@ -48,6 +60,15 @@ export interface MarketToken {
   allocation?: number;
   // Additional fields from API
   organicVolume24h?: number;
+  /** organicVolume24h / volume24h as a FRACTION 0..1; null when either is missing or volume is 0. */
+  organicShare24h?: number | null;
+  /** RSI(14) on hourly candles, 0..100; absent when the RSI route is not ready or does not list the token. */
+  rsi1h?: number;
+  /** 24h ADA spent buying minus ADA received selling, in ADA; absent outside the flows route's returned set. */
+  netFlowAda24h?: number;
+  /** Distinct buying / selling wallets over the same 24h; set together with netFlowAda24h. */
+  flowBuyers24h?: number;
+  flowSellers24h?: number;
   dex?: string;
   // Raw feed origin (TokenPriceResponse.source), e.g. 'SOLADA_GRADUATE'.
   source?: string | null;
@@ -119,6 +140,49 @@ let consumerCount = 0;
 
 // --- Helper: enrich API data with store data (token registry as fallback) ---
 
+function policyLockedOf(apiToken: TokenPriceResponse): unknown {
+  return (apiToken as TokenPriceResponse & { policyLocked?: unknown }).policyLocked;
+}
+
+/**
+ * Stamp the API-backed extras (useMarketTableData) on market rows: RSI and 24h flow on tokens,
+ * the 7d/30d changes on the native row. Rows the extras do not cover lose any earlier stamp, so
+ * a route that stops answering never leaves stale figures behind. Returns new objects only for
+ * rows that change.
+ */
+export function decorateMarketTokens(tokens: MarketToken[]): MarketToken[] {
+  const rate = currencyRateOrNull();
+  return tokens.map(token => {
+    if (token.isNative) {
+      const { change7d, change30d } = nativeChangesFromRate(rate);
+      if (token.change7d === change7d && token.change30d === change30d) return token;
+      return { ...token, change7d, change30d };
+    }
+    const rsi = rsiOf(token.unit);
+    const flow = flowOf(token.unit);
+    if (token.rsi1h === rsi && token.netFlowAda24h === flow?.netFlowAda
+      && token.flowBuyers24h === flow?.buyers && token.flowSellers24h === flow?.sellers) return token;
+    const next: MarketToken = { ...token, rsi1h: rsi };
+    if (flow) {
+      next.netFlowAda24h = flow.netFlowAda;
+      next.flowBuyers24h = flow.buyers;
+      next.flowSellers24h = flow.sellers;
+    } else {
+      delete next.netFlowAda24h;
+      delete next.flowBuyers24h;
+      delete next.flowSellers24h;
+    }
+    if (rsi === undefined) delete next.rsi1h;
+    return next;
+  });
+}
+
+function decorateAllLists(): void {
+  allTokens.value = decorateMarketTokens(allTokens.value);
+  snekTokens.value = decorateMarketTokens(snekTokens.value);
+  soladaTokens.value = decorateMarketTokens(soladaTokens.value);
+}
+
 function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<string, number[]>): MarketToken {
   const assetId = apiToken.assetId;
 
@@ -184,10 +248,14 @@ function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<st
     // bulk endpoint, or proxy /api/dex/tokens/{p}/{n}/holders.)
     holders: apiToken.holders ?? dhToken?.holders ?? null,
     isNew: apiToken.isNew ?? false,
-    policyLocked: false, // TODO: get from API — default false until backend provides minting policy status
+    // The engine's TokenPrice carries policyLocked (left out of the JSON while unknown);
+    // TokenPriceResponse does not declare it yet, so read it defensively.
+    policyLocked: policyLockedOf(apiToken) === true,
+    policyLockKnown: typeof policyLockedOf(apiToken) === 'boolean',
     fingerprint,
     decimals: apiToken.decimals ?? dhToken?.decimals ?? 0,
     organicVolume24h: apiToken.organicVolume24h ?? 0,
+    organicShare24h: organicShareOf(apiToken.organicVolume24h, apiToken.volume24h),
     dex: apiToken.dex ?? undefined,
     source: apiToken.source ?? null,
     // Match both the pre-graduation feed (source 'SNEKFUN' / 'SOLADA') and graduated
@@ -215,6 +283,11 @@ async function fetchAllTokens(silent = false): Promise<void> {
   const isStale = () => seq !== fetchSeq; // a newer fetch superseded this one
   if (!silent) loading.value = true;
   error.value = null;
+
+  // RSI, order flow, ADA's past prices, largest trade: at most once a minute per route, Cardano
+  // mainnet only, never blocking the table. Rows are stamped with whatever is known when they are
+  // built, and again whenever an answer changes something.
+  void refreshMarketTableExtras().then(changed => { if (changed) decorateAllLists(); });
 
   try {
     const chain = walletStore.loggedWallet?.chain;
@@ -284,10 +357,12 @@ async function fetchAllTokens(silent = false): Promise<void> {
       price: nativePrice.priceUsd,
       priceAda: 1,
       priceEur: nativePrice.priceEur,
-      change1h: 0,
+      // No 1h figure for ADA anywhere; 7d/30d come from the currency-rate route through
+      // decorateMarketTokens below, and stay unknown (the dash) while it is not ready.
+      change1h: null,
       change24h: nativePrice.priceChange24h,
-      change7d: 0,
-      change30d: 0,
+      change7d: null,
+      change30d: null,
       volume24h: nativePrice.volume24h,
       volume7d: 0,
       txnCount24h: null,
@@ -311,7 +386,7 @@ async function fetchAllTokens(silent = false): Promise<void> {
 
     // Remove any existing lovelace entry, then prepend native token
     const filtered = tokens.filter(t => t.unit !== 'lovelace');
-    allTokens.value = [nativeToken, ...filtered];
+    allTokens.value = decorateMarketTokens([nativeToken, ...filtered]);
 
     // snek.fun and Solada bonding-curve tokens (separate lists, shown under their
     // launchpad filters). Fire-and-forget so they never block the main table.
@@ -324,9 +399,9 @@ async function fetchAllTokens(silent = false): Promise<void> {
         // snek snapshot in place of the rich one. Pass sparklineMap so these get
         // mini-charts too.
         const existing = new Set(allTokens.value.map(t => t.unit));
-        snekTokens.value = (snekRaw || [])
+        snekTokens.value = decorateMarketTokens((snekRaw || [])
           .map(tp => enrichWithStores(tp, sparklineMap))
-          .filter(t => !existing.has(t.unit));
+          .filter(t => !existing.has(t.unit)));
       })
       .catch(() => { /* snek feed is optional — ignore failures */ });
 
@@ -335,9 +410,9 @@ async function fetchAllTokens(silent = false): Promise<void> {
     marketApi.getSoladaTokens()
       .then(soladaRaw => {
         const existing = new Set(allTokens.value.map(t => t.unit));
-        soladaTokens.value = (soladaRaw || [])
+        soladaTokens.value = decorateMarketTokens((soladaRaw || [])
           .map(tp => enrichWithStores(tp, sparklineMap))
-          .filter(t => !existing.has(t.unit));
+          .filter(t => !existing.has(t.unit)));
       })
       .catch(() => { /* Solada feed is optional — ignore failures */ });
 
