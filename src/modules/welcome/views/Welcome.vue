@@ -40,6 +40,7 @@
       >
         <v-icon start size="18">mdi-help-circle-outline</v-icon>{{ $t('help.welcome.title') }}
       </GButton>
+      <AppearanceSwitch />
       <LanguageSelector />
     </div>
 
@@ -108,6 +109,7 @@ import WalletOnboarding from '@/modules/welcome/components/WalletOnboarding/Wall
 import WalletCreation from '@/modules/welcome/components/WalletCreation/WalletCreation.vue';
 import LegalFooter from '@/modules/welcome/components/LegalFooter/LegalFooter.vue';
 import LanguageSelector from '@/modules/navigation/components/LanguageSelector.vue';
+import AppearanceSwitch from '@/shared/components/AppearanceSwitch.vue';
 import OnboardingHero from '@/modules/welcome/components/onboarding/OnboardingHero.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import WelcomeHelpPanel from '@/modules/welcome/components/WelcomeHelp/WelcomeHelpPanel.vue';

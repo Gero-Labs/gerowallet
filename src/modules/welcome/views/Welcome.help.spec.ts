@@ -48,6 +48,7 @@ vi.mock('@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue', ()
 vi.mock('@/modules/welcome/components/WalletCreation/WalletCreation.vue', () => ({ default: h.stubChild('WalletCreation', ['selectedNetwork']) }));
 vi.mock('@/modules/welcome/components/LegalFooter/LegalFooter.vue', () => ({ default: h.stubChild('LegalFooter') }));
 vi.mock('@/modules/navigation/components/LanguageSelector.vue', () => ({ default: h.stubChild('LanguageSelector') }));
+vi.mock('@/shared/components/AppearanceSwitch.vue', () => ({ default: h.stubChild('AppearanceSwitch') }));
 vi.mock('@/modules/welcome/components/onboarding/OnboardingHero.vue', () => ({ default: h.stubChild('OnboardingHero', ['variant'], ['get-started']) }));
 import Welcome from './Welcome.vue';
 
@@ -87,6 +88,7 @@ describe('Welcome: Help button and panel', () => {
     expect(button(wrapper).classes()).not.toContain('welcome-help-button--open');
     expect(panel(wrapper).exists()).toBe(false);
     expect(wrapper.find('.LanguageSelector').exists()).toBe(true);
+    expect(wrapper.find('.language-selector-container .AppearanceSwitch').exists()).toBe(true);
   });
 
   it('toggles the panel and the pressed state from the Help button', async () => {
