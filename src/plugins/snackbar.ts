@@ -1,8 +1,10 @@
 // The app's toasts: one model behind every `snackbar.setError` / `snackbar.fireSuccess`, rendered
-// by ToastNotifications.vue (bottom right). At most MAX_VISIBLE_TOASTS are on screen; the rest wait
-// in arrival order with their clocks stopped, and take a place when one leaves. A visible toast's
-// clock also stops while the pointer or keyboard focus is inside the stack, and while the page is
-// hidden, so nobody loses a message they are reading or never saw.
+// by ToastNotifications.vue (bottom right). At most MAX_VISIBLE_TOASTS are on screen, and a new
+// toast shows at once: in a wallet an error that appears seconds late is wrong. When the screen is
+// full, the oldest visible toast that is not pending leaves early (through dismissToast, so it
+// animates out). Pending toasts are never pushed out; only when all visible ones are pending does a
+// newcomer wait, with its clock stopped, for a place. A visible toast's clock also stops while the
+// pointer or keyboard focus is inside the stack, and while the page is hidden.
 import { reactive } from 'vue';
 
 /** `pending` shows a spinner and stays until it is updated or dismissed. */
@@ -42,7 +44,10 @@ export type ToastPauseReason = 'pointer' | 'focus' | 'hidden';
 export const MAX_VISIBLE_TOASTS = 3;
 export const DEFAULT_TOAST_MS = 7000;
 
-/** Every toast, oldest first. The first MAX_VISIBLE_TOASTS are on screen, the rest wait. */
+/**
+ * Every toast in display order: the first MAX_VISIBLE_TOASTS are on screen (the last of them in
+ * front), the rest wait. A newcomer that takes a place goes in ahead of the waiting ones.
+ */
 export const toastMessages = reactive<ToastMessage[]>([]);
 
 interface Clock {
@@ -116,7 +121,10 @@ if (typeof document !== 'undefined') {
 export class SnackbarPlugin {
   timeout = DEFAULT_TOAST_MS;
 
-  /** Show a toast, or update the one still showing or waiting under `options.id`. */
+  /**
+   * Show a toast at once, in front, or update the one still showing or waiting under `options.id`
+   * (an update never pushes anything out).
+   */
   show(options: ToastOptions): ToastId {
     if (options.id !== undefined && clocks.has(options.id)) {
       const { id, ...patch } = options;
@@ -124,7 +132,19 @@ export class SnackbarPlugin {
       return id;
     }
     const id = options.id ?? freshId();
-    toastMessages.push({ id, text: options.text, theme: options.theme });
+    const toast: ToastMessage = { id, text: options.text, theme: options.theme };
+    if (toastMessages.length < MAX_VISIBLE_TOASTS) {
+      toastMessages.push(toast);
+    } else {
+      const outgoing = toastMessages.slice(0, MAX_VISIBLE_TOASTS).find((shown) => shown.theme !== 'pending');
+      if (outgoing) {
+        dismissToast(outgoing.id);
+        // The front place, ahead of any toast still waiting for one.
+        toastMessages.splice(MAX_VISIBLE_TOASTS - 1, 0, toast);
+      } else {
+        toastMessages.push(toast);
+      }
+    }
     clocks.set(id, {
       requested: options.duration,
       remaining: lifetime(options.theme, options.duration, this.timeout),

@@ -1,6 +1,7 @@
-// The toast model behind every `snackbar.*` call: at most three on screen, the rest waiting with
-// their clocks stopped, clocks paused while the stack is in use or the page is hidden, updates in
-// place, and a pending toast that becomes the result of its promise.
+// The toast model behind every `snackbar.*` call: at most three on screen and a new one shown at
+// once (the oldest that is not pending leaves early; only behind three pending ones does a newcomer
+// wait), clocks paused while the stack is in use or the page is hidden, updates in place, and a
+// pending toast that becomes the result of its promise.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import snackbar, {
   DEFAULT_TOAST_MS,
@@ -65,33 +66,82 @@ describe('setError / fireSuccess (the existing call sites)', () => {
   });
 });
 
-describe('the queue', () => {
-  it('shows at most three; a fourth waits with its clock stopped until a place frees', () => {
+describe('a full screen', () => {
+  it('shows a fourth toast at once, in front, and the oldest one leaves early', () => {
     expect(MAX_VISIBLE_TOASTS).toBe(3);
-    const first = snackbar.show({ text: 'A', theme: 'info' });
-    snackbar.show({ text: 'B', theme: 'info' });
-    snackbar.show({ text: 'C', theme: 'info' });
-    snackbar.show({ text: 'D', theme: 'info', duration: 1000 });
-
-    // D's second passes while it waits: it is not on screen, so it does not count down.
-    vi.advanceTimersByTime(2000);
-    expect(texts()).toEqual(['A', 'B', 'C', 'D']);
-
-    dismissToast(first);
-    vi.advanceTimersByTime(999);
+    snackbar.fireSuccess('A');
+    snackbar.fireSuccess('B');
+    snackbar.fireSuccess('C');
+    vi.advanceTimersByTime(3000);
+    snackbar.setError('D');
     expect(texts()).toEqual(['B', 'C', 'D']);
-    vi.advanceTimersByTime(1);
-    expect(texts()).toEqual(['B', 'C']);
-  });
 
-  it('starts the waiting toasts in arrival order as the first ones time out', () => {
-    for (const text of ['A', 'B', 'C', 'D', 'E']) snackbar.fireSuccess(text);
-    vi.advanceTimersByTime(DEFAULT_TOAST_MS);
-    expect(texts()).toEqual(['D', 'E']);
-    vi.advanceTimersByTime(DEFAULT_TOAST_MS - 1);
-    expect(texts()).toEqual(['D', 'E']);
+    // D counts down from its own arrival: B and C leave at 7 s, D at 10 s.
+    vi.advanceTimersByTime(DEFAULT_TOAST_MS - 3000);
+    expect(texts()).toEqual(['D']);
+    vi.advanceTimersByTime(2999);
+    expect(texts()).toEqual(['D']);
     vi.advanceTimersByTime(1);
     expect(texts()).toEqual([]);
+  });
+
+  it('keeps only the newest three of a burst', () => {
+    for (const text of ['A', 'B', 'C', 'D', 'E']) snackbar.fireSuccess(text);
+    expect(texts()).toEqual(['C', 'D', 'E']);
+    vi.advanceTimersByTime(DEFAULT_TOAST_MS);
+    expect(texts()).toEqual([]);
+  });
+
+  it('never pushes out a pending toast: the oldest toast that is not pending leaves instead', () => {
+    snackbar.show({ text: 'Sending', theme: 'pending' });
+    snackbar.fireSuccess('A');
+    snackbar.setError('B');
+    snackbar.fireSuccess('C');
+    expect(texts()).toEqual(['Sending', 'B', 'C']);
+    snackbar.fireSuccess('D');
+    expect(texts()).toEqual(['Sending', 'C', 'D']);
+  });
+
+  it('makes a newcomer wait, clock stopped, only when every visible toast is pending', () => {
+    const first = snackbar.show({ text: 'P1', theme: 'pending' });
+    snackbar.show({ text: 'P2', theme: 'pending' });
+    snackbar.show({ text: 'P3', theme: 'pending' });
+    snackbar.setError('E');
+    expect(texts()).toEqual(['P1', 'P2', 'P3', 'E']);
+
+    // E is not on screen, so its seven seconds do not run.
+    vi.advanceTimersByTime(60_000);
+    expect(texts()).toEqual(['P1', 'P2', 'P3', 'E']);
+
+    // A pending toast turning into its result is an update: it pushes nothing out.
+    snackbar.update(first, { text: 'Sent', theme: 'success' });
+    expect(texts()).toEqual(['Sent', 'P2', 'P3', 'E']);
+    vi.advanceTimersByTime(DEFAULT_TOAST_MS);
+    expect(texts()).toEqual(['P2', 'P3', 'E']);
+    vi.advanceTimersByTime(DEFAULT_TOAST_MS - 1);
+    expect(texts()).toEqual(['P2', 'P3', 'E']);
+    vi.advanceTimersByTime(1);
+    expect(texts()).toEqual(['P2', 'P3']);
+  });
+
+  it('puts a newcomer in front, ahead of a toast still waiting, when a place can be freed', () => {
+    const first = snackbar.show({ text: 'P1', theme: 'pending' });
+    snackbar.show({ text: 'P2', theme: 'pending' });
+    snackbar.show({ text: 'P3', theme: 'pending' });
+    snackbar.setError('Waiting');
+    snackbar.update(first, { text: 'Sent', theme: 'success' });
+
+    snackbar.setError('Newest');
+    expect(texts()).toEqual(['P2', 'P3', 'Newest', 'Waiting']);
+  });
+
+  it('pushes nothing out when a toast is updated in place', () => {
+    snackbar.fireSuccess('A');
+    snackbar.show({ id: 'copy', text: 'Copied', theme: 'success' });
+    snackbar.fireSuccess('C');
+    snackbar.show({ id: 'copy', text: 'Copied again', theme: 'success' });
+    snackbar.update('copy', { text: 'Copied three times' });
+    expect(texts()).toEqual(['A', 'Copied three times', 'C']);
   });
 });
 
@@ -153,10 +203,10 @@ describe('show with an id and update', () => {
   });
 
   it('updates a waiting toast without moving it ahead', () => {
-    for (const text of ['A', 'B', 'C']) snackbar.fireSuccess(text);
+    for (const text of ['P1', 'P2', 'P3']) snackbar.show({ text, theme: 'pending' });
     snackbar.show({ id: 'later', text: 'D', theme: 'info' });
     snackbar.show({ id: 'later', text: 'D2', theme: 'info' });
-    expect(texts()).toEqual(['A', 'B', 'C', 'D2']);
+    expect(texts()).toEqual(['P1', 'P2', 'P3', 'D2']);
   });
 
   it('adds a new toast when the id is no longer showing', () => {

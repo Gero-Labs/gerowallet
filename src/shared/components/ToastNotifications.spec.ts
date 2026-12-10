@@ -98,11 +98,16 @@ describe('ToastNotifications', () => {
 
   it('shows at most three cards, the newest last (in front) and the others behind it', async () => {
     const view = render();
-    for (const text of ['A', 'B', 'C', 'D']) snackbar.fireSuccess(text);
+    for (const text of ['A', 'B', 'C']) snackbar.fireSuccess(text);
     await nextTick();
+    expect(view.findAll('.gero-toast').map(words)).toEqual(['A', 'B', 'C']);
 
+    // A fourth shows at once, in front; the oldest leaves.
+    snackbar.setError('D');
+    await nextTick();
     const cards = view.findAll('.gero-toast');
-    expect(cards.map(words)).toEqual(['A', 'B', 'C']);
+    expect(cards.map(words)).toEqual(['B', 'C', 'D']);
+    expect(cards[2]!.attributes('role')).toBe('alert');
     expect(cards.map((card) => card.classes().includes('gero-toast-stack__item--behind'))).toEqual([true, true, false]);
     expect(cards[0]!.attributes('style')).toContain('--g-toast-pile-scale: 0.9');
     expect(cards[2]!.attributes('style')).toContain('--g-toast-pile-scale: 1');
