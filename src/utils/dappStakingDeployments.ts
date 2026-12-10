@@ -64,9 +64,12 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     and a position counts only when that out-ref was at the config script holding exactly one
   //     pool NFT named below (dappStakedPool.ts, verified in the background from the transactions'
   //     own bytes). The fake-pool risk is closed; a new FluidTokens pool stays hidden until its NFT
-  //     name is reviewed and added here. This holds only while no one can mint a second token under
-  //     a listed name: bdda596c... is a Plutus policy and each name has supply 1 today, but its
-  //     script has not been read; confirm a name cannot be minted again. The 64 names are every asset under bdda596c... on
+  //     name is reviewed and added here. No one can mint a second token under a listed name
+  //     (checked 2026-12-10): bdda596c... is a one-shot Plutus V2 policy (script from its creation
+  //     tx 3dbcf506..., decoded with aiken uplc) that names the token sha256(byte(idx) || txid),
+  //     idx < 256, of an out-ref the minting transaction must spend exactly once; an out-ref is
+  //     spent only once, so a name can never be minted again. All 64 names match an input their
+  //     minting transaction spent, each minted once with supply 1. The 64 names are every asset under bdda596c... on
   //     2026-12-10 (Koios policy_asset_list); each was minted once, quantity 1, by a transaction
   //     whose inputs all sat under FluidTokens' operator stake key
   //     stake1u87n56luuvxhw39v2h5uly2xmz32qnk8lvkw9mnfscnqv5ch8qxpy (Koios asset_history +
@@ -107,7 +110,7 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //  5. Release note: no subscription change to announce. CIP-113 is live on mainnet, preprod
   //     and preview, so subscriptionCredentials() already sends [] on every network (checked
   //     2026-12-10). Announce the feature with the line drafted in PR 2004's description.
-  //  6. Record the source and set `reviewedAt` to the review date.
+  //  6. Source and `reviewedAt` recorded below (review of 2026-12-10, PR 2004).
   //
   // {
   //   id: 'fluidtokens-fldt-v1',
@@ -188,8 +191,8 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //   },
   //   evidence: {
   //     stakingTx: '749f00eefd1b8d414894c9ee04277f8f9f97ff14157e1737d000ca6e228ac919',
-  //     source: 'staking tx 749f00ee...: FLDT and one proof token paid to the script under the staker\'s own stake key',
-  //     reviewedAt: 'YYYY-MM-DD',
+  //     source: 'mainnet chain data (Koios, Nexus) and the scripts replayed with aiken: stake 749f00ee..., unstakes 1a781a18... and 3a990f9d..., move ef2c5d4d...; pool NFT policy bdda596c... decoded; PR 2004',
+  //     reviewedAt: '2026-12-10',
   //   },
   // },
 ];
