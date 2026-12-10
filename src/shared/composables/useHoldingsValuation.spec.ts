@@ -414,6 +414,8 @@ describe('useHoldingsValuation — dApp-staked holdings', () => {
     expect(ada!.price).toBe(0.4);
     expect(ada!.name).toBe('ADA staked in FluidTokens');
     expect(ada!.ticker).toBe('ADA');
+    // The whole row is staked, so it carries the staked chip (the table shows the ticker only).
+    expect(ada!.stakedInDapps).toEqual([{ dappName: 'FluidTokens', balance: ada!.balance, value: ada!.value }]);
     expect(totals.value.usd).toBeCloseTo(2.61186 * 0.4 + 2083.786213 * 0.021627, 6);
   });
 

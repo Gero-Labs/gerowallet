@@ -116,7 +116,7 @@ export function useHoldingsValuation() {
       entries.push({
         unit: 'lovelace',
         token: nativeHolding(lovelace),
-        dappStakedAda: { name: t('dappStaked.adaRow', { dapp: holding.dappName }), deploymentId },
+        dappStakedAda: { name: t('dappStaked.adaRow', { dapp: holding.dappName }), deploymentId, dappName: holding.dappName },
       });
     }
 

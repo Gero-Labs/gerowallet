@@ -53,7 +53,7 @@ export interface HoldingInput {
   isProgrammable?: boolean;
   isListed?: boolean;
   /** The ADA staked in one dApp deployment: its own row, named `name`, nothing of it spendable. */
-  dappStakedAda?: { name: string; deploymentId: string };
+  dappStakedAda?: { name: string; deploymentId: string; dappName: string };
   /** Raw quantities of this unit staked in dApps, folded into the row beside `token.quantity`
    *  (the available part, possibly 0). */
   stakedInDapps?: StakedPart[];
@@ -122,6 +122,9 @@ export function holdingRow(input: HoldingInput, context: HoldingContext): Market
     partition.isDappStaked = true;
     partition.dappDeploymentId = dappStakedAda.deploymentId;
     partition.availableBalance = 0;
+    // The whole row is staked in that dApp, so it carries the same chip as a token's staked part
+    // (without it the row reads as a second spendable ADA row beside the real one).
+    partition.stakedInDapps = [{ dappName: dappStakedAda.dappName, balance: quantity, value }];
   } else if (staked.length > 0) {
     partition.availableBalance = toWhole(availableRaw);
     partition.stakedInDapps = staked.map(part => {
