@@ -9468,7 +9468,7 @@ export default {
   'slideConfirm.progress': '{percent} %',
   'slideConfirm.signAndSend': 'Desliza para firmar y enviar',
   'slideConfirm.send': 'Desliza para enviar',
-  'slideConfirm.tryAgain': 'Desliza para intentarlo de nuevo',
+  'slideConfirm.tryAgain': 'Desliza para reintentar',
   'slideConfirm.sending': 'Enviando…',
   'slideConfirm.sent': 'Enviado',
 }

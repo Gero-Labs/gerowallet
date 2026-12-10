@@ -348,17 +348,18 @@ onBeforeUnmount(() => {
   transition: width var(--g-dur-slow) var(--g-ease-spring);
 }
 
-/* Centred in the track, kept clear of the knob at home, and clipped at the thumb's right edge
-   so the thumb wipes the text it passes. */
+/* Centred in the room beside the knob (the whole track less the knob's place), so longer
+   German and Spanish instructions fit; clipped at the thumb's right edge, so the thumb wipes
+   the text it passes. */
 .g-slide__label,
 .g-slide__status {
+  --slide-clear: calc(var(--slide-knob-w) + 2 * var(--slide-pad) + var(--g-s-1));
   position: absolute;
   z-index: 1;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 calc(var(--slide-knob-w) + 2 * var(--slide-pad) + var(--g-s-1));
   font-family: var(--g-font-ui);
   font-size: 13.5px;
   font-weight: 600;
@@ -367,12 +368,17 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 .g-slide__label {
+  padding: 0 var(--g-s-3) 0 var(--slide-clear);
   color: var(--g-text-1);
   clip-path: inset(0 0 0 calc(var(--slide-pad) + var(--slide-travel) + var(--slide-w)));
   transition: clip-path var(--g-dur-slow) var(--g-ease-spring), color var(--g-dur-fast) var(--g-ease);
 }
-/* Pending and success: on the full fill, in the gradient's own text colour. */
-.g-slide__status { color: var(--g-on-grad); }
+/* Pending and success: the knob is at the end, the text on the full fill beside it, in the
+   gradient's own text colour. */
+.g-slide__status {
+  padding: 0 var(--slide-clear) 0 var(--g-s-3);
+  color: var(--g-on-grad);
+}
 .g-slide__text {
   min-width: 0;
   overflow: hidden;

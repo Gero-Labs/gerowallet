@@ -9591,9 +9591,9 @@ export default {
   // Slide to confirm the final step of a send (GSlideConfirm). The labels are its instruction and name.
   'slideConfirm.keyboardHint': 'Drücken Sie die Eingabetaste, um zu bestätigen',
   'slideConfirm.progress': '{percent} %',
-  'slideConfirm.signAndSend': 'Zum Signieren und Senden schieben',
+  'slideConfirm.signAndSend': 'Zum Signieren & Senden schieben',
   'slideConfirm.send': 'Zum Senden schieben',
-  'slideConfirm.tryAgain': 'Zum erneuten Versuchen schieben',
+  'slideConfirm.tryAgain': 'Zum Wiederholen schieben',
   'slideConfirm.sending': 'Wird gesendet…',
   'slideConfirm.sent': 'Gesendet',
 }
