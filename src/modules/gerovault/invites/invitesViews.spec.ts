@@ -13,7 +13,7 @@ vi.mock('@/modules/navigation/dialogs/BackupWalletDialog.vue', () => ({ default:
 import VerifyTogether from './VerifyTogether.vue';
 import InviteReviewDialog from './InviteReviewDialog.vue';
 import InviteCosigner from './InviteCosigner.vue';
-import type { ReceivedView, SetupViewModel } from './inviteClient';
+import { InviteClientError, type ReceivedView, type SetupViewModel } from './inviteClient';
 
 enableAutoUnmount(afterEach);
 
@@ -59,7 +59,7 @@ function invite(over: Partial<ReceivedView> = {}): ReceivedView {
   };
 }
 
-function mountReview(view: ReceivedView, client: Record<string, unknown> = {}) {
+function mountReview(view: ReceivedView, client: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
   const c = {
     accept: vi.fn(async () => ({ ...view, state: 'accepted', join: { walletId: 7, ownIndex: 4, label: 'Me', payment: 'aa', stake: 'bb', acceptedAt: 1, verified: false } })),
     decline: vi.fn(async () => ({ ...view, state: 'declined' })),
@@ -70,7 +70,7 @@ function mountReview(view: ReceivedView, client: Record<string, unknown> = {}) {
   };
   const auth = vi.fn(async (password: string) => ({ password }));
   const w = mount(InviteReviewDialog, {
-    props: { isOpen: true, invite: view, loggedWalletId: 7, keySource: 'password', client: c as never, auth, store: { indexes: async () => [] } },
+    props: { isOpen: true, invite: view, loggedWalletId: 7, keySource: 'password', client: c as never, auth, store: { indexes: async () => [] }, ...extra },
     global: global(),
     attachTo: document.body,
   });
@@ -100,6 +100,58 @@ describe('InviteReviewDialog', () => {
     mountReview(invite({ successorOf: [{ vaultId: 'ee'.repeat(32), name: 'Family', ownerLabel: 'Lena' }] }));
     await flushPromises();
     expect(document.querySelector('[data-test="invite-successor"]')?.textContent).toContain('gerovault.changeOwners.invite.successor');
+  });
+
+  // The stage's vault count (GV-37).
+  const FULL = { ok: false as const, reason: 'STAGE_FULL' as const, stage: 0 as const, max: 5, held: 5 };
+  const ROOM = { ok: true as const, max: 5, held: 4 };
+  async function typePassword(): Promise<void> {
+    const password = document.querySelector('[data-test="invite-password"] input') as HTMLInputElement;
+    password.value = 'secret';
+    password.dispatchEvent(new Event('input'));
+    await flushPromises();
+  }
+
+  it('holds Join back when this device already takes part in the full count of vaults of the stage (GV-37)', async () => {
+    const vaultRoom = vi.fn(async () => FULL);
+    const { c } = mountReview(invite({ network: 'mainnet' }), {}, { vaultRoom });
+    await flushPromises();
+    expect(document.querySelector('[data-test="invite-stage-full"]')?.textContent).toContain('gerovault.release.countFull');
+    // No password to type, Join stays off, and a press joins nothing.
+    expect(document.querySelector('[data-test="invite-password"]')).toBeNull();
+    const join = document.querySelector('[data-test="invite-join"]') as HTMLButtonElement;
+    expect(join.disabled).toBe(true);
+    join.click();
+    await flushPromises();
+    expect(c.accept).not.toHaveBeenCalled();
+  });
+
+  it('never frees a place for the vault an invitation may succeed: that is a hint, not proof', async () => {
+    const vaultRoom = vi.fn(async () => ROOM);
+    mountReview(invite({ network: 'mainnet', successorOf: [{ vaultId: 'ee'.repeat(32), name: 'Family', ownerLabel: 'Lena' }] }), {}, { vaultRoom });
+    await flushPromises();
+    expect(vaultRoom).toHaveBeenCalledWith('mainnet', {});
+  });
+
+  it('says so when the worker refuses the join: it counts again in the step that takes the place', async () => {
+    // Room as the sheet opened; another window took the last place meanwhile, so the worker refuses.
+    const vaultRoom = vi.fn(async () => ROOM);
+    const { c } = mountReview(invite({ network: 'mainnet' }), { accept: vi.fn(async () => { throw new InviteClientError('STAGE_FULL'); }) }, { vaultRoom });
+    await flushPromises();
+    await typePassword();
+    (document.querySelector('[data-test="invite-join"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(c.accept).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-test="invite-stage-full"]')?.textContent).toContain('gerovault.release.countFull');
+    expect((document.querySelector('[data-test="invite-join"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps Join closed while the count is being read', async () => {
+    const vaultRoom = vi.fn(() => new Promise<never>(() => undefined));
+    mountReview(invite({ network: 'mainnet' }), {}, { vaultRoom });
+    await flushPromises();
+    await typePassword();
+    expect((document.querySelector('[data-test="invite-join"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows an ordinary invitation without that finding', async () => {

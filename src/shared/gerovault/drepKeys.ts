@@ -4,23 +4,35 @@
  * DRep keys are exchanged on top of an existing vault: its addresses and id never change.
  *
  *   DRepKeyAnnouncement {
- *     v           1
+ *     v           1 | 2, the form of `possession`
  *     network     "cardano-mainnet" | "cardano-preprod" | "cardano-preview"
  *     vaultId     bytes 32
  *     credential  bytes 28, the owner's vault payment credential
  *     drepKey     bytes 32, the owner's role-3 public key at m/1854'/1815'/0'/3/i
  *     attestation { method: uint, proof: bytes }, the owner's vault payment key attesting the digest
- *     possession  bytes 64, Ed25519 by `drepKey` over the digest
+ *     possession  v 1: bytes 64, Ed25519 by `drepKey` over the digest (software wallets)
+ *                 v 2: bytes, a CIP-8 signature by `drepKey` over the digest in the stored form of
+ *                      `attestation.ts` (`[ COSE_Sign1, COSE_Key ]`), its protected header exactly
+ *                      `{ 1: -8, "address": blake2b-224(drepKey) }` and its payload the digest, not
+ *                      hashed (`verifyKeyPossession`): what a Ledger can sign (GV-109)
  *   }
- *   digest = blake2b-256("gero-vault/v1|drep-key|" || canonical CBOR of the body:
- *            { v, network, vaultId, credential, drepKey })
+ *   digest = blake2b-256("gero-vault/v1|drep-key|" || canonical CBOR of the claim:
+ *            { v: 1, network, vaultId, credential, drepKey })
+ *
+ * The digest is the claim's, the same for both forms (its `v` stays 1): a device signs the very
+ * digest the software key signs raw. The outer `v` says how `possession` is read, so a reader from
+ * before v 2 refuses a v 2 announcement as malformed instead of misreading it.
  *
  * The attestation says the owner names this key; the possession signature says the key is held by
  * whoever named it, so an owner cannot name a key that is someone else's. Canonical CBOR is both
  * what is signed and what travels; a reader re-encodes and requires the same bytes.
+ *
+ * Which signers make which form: software and PassKey wallets v 1; a Ledger (Cardano app 8.0.4 or
+ * later, which signs messages with a CIP-1854 DRep key) v 2. A Trezor signs no DRep certificate or
+ * vote, so it shares no DRep key; a Keystone signs no CIP-8 message at a 1854' path.
  */
 import { blake2b } from '@noble/hashes/blake2.js';
-import { verifyAttestation, verifyEd25519, type OwnerAttestation } from './attestation';
+import { MAX_ATTESTATION_BYTES, verifyAttestation, verifyEd25519, verifyKeyPossession, type OwnerAttestation } from './attestation';
 import { bytesToHex, hexToBytes, readCbor, type CborItem } from './cbor';
 import { encodeCanonicalCbor, type CborWritable } from './canonicalCbor';
 import { WIRE_NETWORK } from './manifest';
@@ -39,9 +51,15 @@ export interface DRepKeyBody {
   readonly drepKey: string;
 }
 
+/** How `possession` is read: 1 a raw Ed25519 signature, 2 a CIP-8 signature (a Ledger's). */
+export type DRepKeyVersion = 1 | 2;
+export const DREP_KEY_VERSION = Object.freeze({ RAW: 1, CIP8: 2 } as const);
+
 export interface DRepKeyAnnouncement extends DRepKeyBody {
+  /** Absent when written: 1. Always present when read. */
+  readonly v?: DRepKeyVersion;
   readonly attestation: OwnerAttestation;
-  /** 64 bytes, lowercase hex. */
+  /** v 1: 64 bytes; v 2: the stored CIP-8 proof. Lowercase hex. */
   readonly possession: string;
 }
 
@@ -58,9 +76,9 @@ function must(hex: string, length: number): Uint8Array {
   return bytes;
 }
 
-function bodyWritable(body: DRepKeyBody): Map<string, CborWritable> {
+function bodyWritable(body: DRepKeyBody, v: DRepKeyVersion = 1): Map<string, CborWritable> {
   return new Map<string, CborWritable>([
-    ['v', 1],
+    ['v', v],
     ['network', WIRE_NETWORK[body.network]],
     ['vaultId', must(body.vaultId, 32)],
     ['credential', must(body.credential, 28)],
@@ -68,7 +86,7 @@ function bodyWritable(body: DRepKeyBody): Map<string, CborWritable> {
   ]);
 }
 
-/** The 32-byte digest both signatures are over, lowercase hex. */
+/** The 32-byte digest both signatures are over, lowercase hex: the claim's, the same for every `v`. */
 export function drepKeyDigest(body: DRepKeyBody): string {
   const bytes = encodeCanonicalCbor(bodyWritable(body));
   const tag = new TextEncoder().encode(DREP_KEY_TAG);
@@ -80,12 +98,21 @@ export function drepKeyDigest(body: DRepKeyBody): string {
 
 /** The announcement's canonical CBOR, lowercase hex. */
 export function encodeDRepKeyAnnouncement(announcement: DRepKeyAnnouncement): string {
-  const map = bodyWritable(announcement);
+  const v = announcement.v ?? 1;
+  if (v !== 1 && v !== 2) throw new TypeError('Expected version 1 or 2');
+  const map = bodyWritable(announcement, v);
   const proof = hexToBytes(announcement.attestation.proof);
   if (!proof || proof.length === 0) throw new TypeError('Expected a proof');
   map.set('attestation', new Map<string, CborWritable>([['method', announcement.attestation.method], ['proof', proof]]));
-  map.set('possession', must(announcement.possession, 64));
+  map.set('possession', v === 1 ? must(announcement.possession, 64) : possessionProof(announcement.possession));
   return bytesToHex(encodeCanonicalCbor(map));
+}
+
+/** A v 2 possession: the stored CIP-8 proof, bounded as an attestation is. */
+function possessionProof(hex: string): Uint8Array {
+  const bytes = hexToBytes(hex);
+  if (!bytes || bytes.length === 0 || bytes.length > MAX_ATTESTATION_BYTES) throw new TypeError('Expected a proof');
+  return bytes;
 }
 
 function fields(item: CborItem, keys: readonly string[]): Record<string, CborItem> {
@@ -112,18 +139,20 @@ export function decodeDRepKeyAnnouncement(hex: string): DRepKeyAnnouncement {
   const bytes = hexToBytes(hex);
   if (!bytes || bytes.length > MAX_DREP_KEY_ANNOUNCEMENT_BYTES) throw new TypeError('size');
   const f = fields(readCbor(bytes, { maxDepth: 4, maxItems: 32 }), ALL_KEYS);
-  if (uintOf(f['v']) !== 1) throw new TypeError('version');
+  const v = uintOf(f['v']);
+  if (v !== 1 && v !== 2) throw new TypeError('version');
   const wire = f['network'].value.type === 'text' ? f['network'].value.value : '';
   const network = NETWORK_OF[wire];
   if (!network) throw new TypeError('network');
   const a = fields(f['attestation'], ['method', 'proof']);
   const announcement: DRepKeyAnnouncement = {
+    v,
     network,
     vaultId: bytesOf(f['vaultId'], 32),
     credential: bytesOf(f['credential'], 28),
     drepKey: bytesOf(f['drepKey'], 32),
     attestation: { method: uintOf(a['method']), proof: bytesOf(a['proof']) },
-    possession: bytesOf(f['possession'], 64),
+    possession: v === 1 ? bytesOf(f['possession'], 64) : bytesToHex(possessionProof(bytesOf(f['possession']))),
   };
   if (encodeDRepKeyAnnouncement(announcement) !== bytesToHex(bytes)) throw new TypeError('not canonical');
   return announcement;
@@ -131,7 +160,7 @@ export function decodeDRepKeyAnnouncement(hex: string): DRepKeyAnnouncement {
 
 /**
  * Checks an announcement for one vault: its vault and network, an owner's credential, the owner's
- * attestation over the digest and the DRep key's own signature over it. Never throws.
+ * attestation over the digest and the DRep key's own signature over it, in either form. Never throws.
  */
 export async function verifyDRepKeyAnnouncement(
   hex: string,
@@ -149,7 +178,9 @@ export async function verifyDRepKeyAnnouncement(
   const digest = drepKeyDigest(announcement);
   const attested = await verifyAttestation(announcement.attestation, announcement.credential, { kind: 'drepKey', digest, network: announcement.network });
   if (!attested.ok) return { ok: false, code: 'BAD_ATTESTATION' };
-  const held = await verifyEd25519(must(announcement.drepKey, 32), must(announcement.possession, 64), must(digest, 32));
+  const held = announcement.v === 2
+    ? await verifyKeyPossession(announcement.possession, announcement.drepKey, digest)
+    : await verifyEd25519(must(announcement.drepKey, 32), must(announcement.possession, 64), must(digest, 32));
   if (!held) return { ok: false, code: 'BAD_POSSESSION' };
   return { ok: true, announcement };
 }

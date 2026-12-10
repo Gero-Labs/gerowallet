@@ -391,6 +391,8 @@ export default {
     // wallet can be created, so BTC stays hidden from onboarding; flip the flag to
     // reveal it without a client release. (Replaces the old BITCOIN_REMOVED_2_7
     // comment-out; mainnet stays comingSoon until validated — testnet is live.)
+    // The isBitcoinMainnetEnabled flag (gero-sync, default off) lifts Mainnet's comingSoon
+    // in NetworkSelector without a release; nothing else reads comingSoon.
     // Bitcoin Mainnet
     {
       icon: bitcoinLogo,

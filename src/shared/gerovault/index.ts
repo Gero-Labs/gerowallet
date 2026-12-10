@@ -68,6 +68,7 @@ export {
   isCanonicalAttestation,
   isUsableEd25519Key,
   verifyAttestation,
+  verifyKeyPossession,
   verifyEd25519,
 } from './attestation';
 export type { AttestationCheck, AttestationRefusalCode, AttestedDigest, OwnerAttestation } from './attestation';
@@ -164,6 +165,7 @@ export type {
 export { DREP_ROLE, drepScriptId, vaultDRepScript, type VaultDRepScript } from './drep';
 export {
   DREP_KEY_TEXT_PREFIX,
+  DREP_KEY_VERSION,
   decodeDRepKeyAnnouncement,
   drepKeyDigest,
   drepKeyFromText,
@@ -174,4 +176,5 @@ export {
   type DRepKeyBody,
   type DRepKeyCheck,
   type DRepKeyRefusal,
+  type DRepKeyVersion,
 } from './drepKeys';

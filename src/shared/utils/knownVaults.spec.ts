@@ -1,5 +1,5 @@
 // knownVaultScriptHashes() reads every wallet's stored vaults: the wallet ids from the wallet list,
-// then each wallet's `vaults` table. It throws when a store cannot be read, never answering empty.
+// then each wallet's `vaults` and `keyless_vaults` tables. It throws when a store cannot be read, never answering empty.
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -81,6 +81,20 @@ describe('known vaults from the vault store', () => {
     await walletList(WALLETS);
     await store(WALLETS[1], first, people.slice(0, 3), 0);
     expect((await knownVaultScriptHashes()).ownIndexZero).toBe(true);
+  });
+
+  it('counts a vault followed without a key (a viewer or a proposer) as known', async () => {
+    await walletList(WALLETS);
+    // Rows as keylessVaultStore writes them; only the script hashes are read here.
+    const db = await getDb(WALLETS[0]);
+    await db!.table('keyless_vaults').put({ vaultId: vaultId(second, 'preprod'), role: 'viewer', paymentScriptHash: second.payment.hash, stakeScriptHash: second.stake.hash });
+    const known = await knownVaultScriptHashes();
+    expect(known.payment).toEqual(new Set([second.payment.hash]));
+    expect(known.stake).toEqual(new Set([second.stake.hash]));
+    expect(known.ownIndexZero).toBe(false);
+    // A keyless row it cannot read refuses as a keyed one does.
+    await db!.table('keyless_vaults').put({ vaultId: 'cd'.repeat(32), role: 'viewer', paymentScriptHash: 'nope', stakeScriptHash: second.stake.hash });
+    await expect(knownVaultScriptHashes()).rejects.toThrow(/script hashes/);
   });
 
   it('reads only the wallets in the wallet list', async () => {

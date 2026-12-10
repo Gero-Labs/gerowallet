@@ -161,13 +161,22 @@ describe('signTx approval surfaces share one summary', () => {
   // The Sign button is disabled while any gate holds, but Enter in the password field and the PassKey,
   // Ledger, Trezor and Keystone entry points are not the button: each tx signer checks the same gate
   // itself, before it awaits anything.
+  // signNormal and signPrf also sign a CIP-103 batch, so they check the gate of the request on
+  // screen (currentSignBlocked: the batch's or the single transaction's). Hardware signers sign a
+  // single transaction only and refuse anything else first.
   it('every side-panel tx signer checks signTxBlocked before anything is awaited', () => {
     const src = read('sidepanel/components/DAppOverlay.vue');
-    for (const name of ['signNormal', 'signPrf', 'signLedger', 'signTrezor', 'signKeystone']) {
+    const head = (name: string) => {
       const at = src.indexOf(`async function ${name}() {`);
       expect(at, name).toBeGreaterThan(-1);
-      const head = src.slice(at, src.indexOf('await ', at));
-      expect(head, name).toMatch(/if \(signTxBlocked\.value\) return;\s*return approval\.run/);
+      return src.slice(at, src.indexOf('await ', at));
+    };
+    for (const name of ['signNormal', 'signPrf']) {
+      expect(head(name), name).toMatch(/if \(currentSignBlocked\.value\) return;\s*return approval\.run/);
+    }
+    expect(src).toMatch(/const currentSignBlocked = computed\(\(\) =>\s*currentRequest\.value\?\.method === 'signTxs' \? signTxsBlocked\.value : signTxBlocked\.value\);/);
+    for (const name of ['signLedger', 'signTrezor', 'signKeystone']) {
+      expect(head(name), name).toMatch(/if \(signTxBlocked\.value \|\| currentRequest\.value\?\.method !== 'signTx'\) return;\s*return approval\.run/);
     }
   });
 

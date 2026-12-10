@@ -35,7 +35,9 @@ import { describeUnexpectedSubmitResponse } from '@/chrome/submitErrors';
 import { dappRoutedError, describeRoutedFailure, fromFetchSubmit, submitCardanoTx } from '@/chrome/submitRouter';
 import { resetSubmitApi, saveSubmitApi, testSubmitApi } from '@/chrome/submitApiSettings';
 import type { SubmitApiSettingsError } from '@/shared/utils/submitApiConfig';
-import { APIError, BITCOIN_METHOD, CIP113_SIGN_REFUSAL_MESSAGE, DataSignError, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, MIDNIGHT_METHOD, SOLANA_METHOD, MidnightErrorCode, METHOD, NFT_MARKET_SIGN_REFUSAL_MESSAGE, POPUP, SENDER, TARGET, TxSendError, TxSignError } from '@/chrome/config';
+import { BatchDecodeError, batchFailureMessage, chainedOwnUtxos, decodeBatch, parseSignTxsRequest } from '@/shared/utils/cip103Batch';
+import { isHardwareWalletType } from '@/utils/nftMarketDeployments';
+import { APIError, BITCOIN_METHOD, CIP103_HARDWARE_REFUSAL_MESSAGE, CIP113_SIGN_REFUSAL_MESSAGE, DataSignError, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, MIDNIGHT_METHOD, SOLANA_METHOD, MidnightErrorCode, METHOD, NFT_MARKET_SIGN_REFUSAL_MESSAGE, POPUP, SENDER, TARGET, TxSendError, TxSignError } from '@/chrome/config';
 import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { ownExtension } from '@/chrome/senderTrust';
@@ -72,7 +74,7 @@ import {
   submitTx,
   urlScan,
 } from '@/chrome/serialization';
-import { Blockchain, coin_type, Paginate, purpose } from '@/models/types';
+import { Blockchain, Paginate, WalletType } from '@/models/types';
 import { canReplaceWalletKey } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import { isOnRemovedNetwork } from '@/shared/utils/supportedWallet';
@@ -83,11 +85,13 @@ import { signInWithGoogle } from '@/chrome/auth';
 import { loadConfig, loadWallets } from '@/plugins/geroLoader';
 import i18n, { loadLanguage } from '@/plugins/i18n';
 import { installLocaleFor } from '@/chrome/installLocale';
+import { clearRetiredOwnershipPairing } from '@/chrome/ownershipUpgrade';
 import GeroStore from '@/stores/geroStore';
 import WalletStore, { hydrateWalletStore, matchesDappWhitelistEntry, walletStore } from '@/stores/walletStore';
 import { walletManager } from '@/services/walletManager.service';
 import { announcementActions, announcementsRefresh, getNotifyState, installNotifyListeners, notifyActions, notifyIntroWanted, onNotifyAlarm, openNotifySettings, reassert as notifyReassert, vaultInviteTransport, vaultReminders } from '@/services/notify/notifyBackground';
 import { createVaultInviteBackground, inviteRecords, privateInviteKv } from '@/services/vaultInvites/vaultInviteBackground';
+import { createLedgerAttesterRegistry } from '@/services/vaultInvites/ledgerAttesters';
 import { vaultInviteHooks } from '@/services/vaultInvites/vaultInviteHooks';
 import { vaultInviteHandler } from '@/chrome/vaultInviteHandlers';
 import { VAULT_INVITE_MESSAGES } from '@/chrome/vaultInviteMessages';
@@ -114,7 +118,7 @@ import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
 import { fetchLegacyListings } from '@/api/legacy-listings-api';
 import { cip113TransferNeedsOwnKey } from '@/chrome/cip113Guard';
-import { isMarkedToFailCbor } from '@/shared/utils/keyCreds';
+import { isMarkedToFailCbor, keyAtAddress } from '@/shared/utils/keyCreds';
 import { debugLog } from '@/utils/debug';
 import type { walletConnectService } from '@/services/walletConnect/walletConnect.service';
 import type { Cip45Session } from '@/services/cip45/types';
@@ -128,13 +132,21 @@ import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { HexBlob } from '@cardano-sdk/util';
 import trezor from '@/shared/utils/trezor';
 import { assertAccountIndices, secretsWallet, secretsWalletId } from '@/shared/utils/walletAccount';
+import { isTrezorDerivationType, TREZOR_DERIVATION_PROBE_ORDER, trezorDerivationOf } from '@/shared/utils/trezorDerivation';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { deriveAccountXpubFlow } from '@/chrome/addAccountKeys';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+import { createOwnershipProofPort } from '@/chrome/ownershipProof';
+import { runOwnershipProof } from '@/chrome/ownershipRunner';
+import { isOwnershipEnabled, onOwnershipEnabledChange } from '@/chains/cardano/ownership/preference';
+import { decryptPrivateKey as decryptOwnershipRoot } from '@/shared/utils/crypto';
 import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
-import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
+import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
 import { vaultStore } from '@/db/vaultStore';
+import { keylessVaultStore } from '@/db/keylessVaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 // Static, deliberately. The background is bundled as ONE iife
 // (vite.config.background.mts: format 'iife', manualChunks undefined), so a
@@ -481,10 +493,10 @@ if (!isBeta) {
   });
 }
 
-// A fresh install starts in the browser's language when we speak it; updates
-// never touch an existing user's choice (see installLocale.ts). setLocale is the
-// selector's own path (memory, storage, gero-db).
+// Run lifecycle tasks in beta and release builds. Only a fresh install adopts
+// the browser language through the selector's normal storage path.
 chrome.runtime.onInstalled.addListener((details) => {
+  void clearRetiredOwnershipPairing(details.reason);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
@@ -600,6 +612,32 @@ function syncDappRequestBadge(): void {
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
+
+// Dedicated, one-shot dashboard channel. Never route a spending password or a
+// master key through a dApp handler, the generic message bus or the store.
+if (OWNERSHIP_ENABLED) addWorkerConnectHandler(createOwnershipProofPort({
+  own: ownExtension(),
+  booted,
+  store: walletStore,
+  current: () => walletManager.getWallet(),
+  wallets: async () => (await import('@/db/gero-db')).getAllWallets(),
+  enabled: isOwnershipEnabled,
+  watchEnabled: onOwnershipEnabledChange,
+  secondFactor: async (groupId, code, password) => {
+    const { getDb } = await import('@/db/wallet-db');
+    return verifySecondFactor((await getDb(groupId)).table('config'), code, password);
+  },
+  decryptRootKey: decryptOwnershipRoot,
+  prove: runOwnershipProof,
+}));
+
+// The vault pages that reach a Ledger wallet's device, for its vault key's attestations (GV-105,
+// services/vaultInvites/ledgerAttesters.ts). Our own extension pages only.
+const ledgerAttesters = createLedgerAttesterRegistry({
+  own: ownExtension,
+  random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+});
+addWorkerConnectHandler((port) => { ledgerAttesters.accept(port); });
 
 addWorkerConnectHandler((port) => {
   // Our own panel pages only; a panel without a tab gets a synthetic negative
@@ -1965,6 +2003,129 @@ const listingWatchDeps: ListingWatchDeps = {
 };
 app.addToOptions(MessageTypes.NOTIFY_WATCH_LISTINGS, watchListingsHandler(listingWatchDeps));
 
+/** A dApp request as `app.add` hands it to a handler. */
+type DappSignRequest = Parameters<Parameters<typeof app.add>[1]>[0];
+
+/**
+ * Shows a dApp's sign prompt and relays its answer: the side panel when one is open (or can be
+ * opened with the page's gesture), otherwise a popup window on `popupRoute`. Shared by CIP-30
+ * `signTx` and CIP-103 `signTxs`, so both take the same path and the same busy rule.
+ */
+function routeDappSignPrompt(
+  request: DappSignRequest,
+  reply: (opts: ReplyOpts) => void,
+  panelMethod: 'signTx' | 'signTxs',
+  payload: { embeddedIn?: string } & Record<string, unknown>,
+  popupRoute: string,
+): void {
+  const tabId = request.send?.tab?.id;
+
+  const handleMiniGero = () => {
+    // Prefer this tab's panel port, but fall back to any open panel. The panel
+    // registers its port under whatever tab was active when it connected (see
+    // dappRequestHub.resolveTabId), which isn't always the dApp's tab — with a
+    // single side panel open, routing to it is correct and beats hanging.
+    const deliverTabId = typeof tabId === 'number' && miniGeroPorts.has(tabId) ? tabId : undefined;
+    return sendToMiniGero(panelMethod, payload, deliverTabId)
+      .then((response) => reply({ data: response.data }));
+  };
+
+  // Pop a popup window on the sign route, send the request, and wire the
+  // response back to the dApp. Used as the fallback when opening the side panel fails.
+  const openPopup = async () => {
+    // embeddedIn: the browser-derived embedding site, so the popup warns like the side panel.
+    // A CIP-103 batch popup gets the validated payload as its data, never the dApp's raw `txs`,
+    // so it reviews and sends exactly the CBOR the entry checks were run on.
+    const requestCopy = {
+      ...JSON.parse(JSON.stringify(request)),
+      ...(panelMethod === 'signTxs' ? { data: payload } : {}),
+      embeddedIn: payload.embeddedIn,
+    };
+    // A pending sign prompt belongs to its origin: another origin's request
+    // is refused rather than allowed to close it and take its place. The same
+    // origin may supersede its own pending prompt on the same route. Both sign
+    // routes count, so a batch never opens over another site's single prompt.
+    const windows = await chrome.windows.getAll({ populate: true });
+    const popupTabs = windows
+      .filter((w) => w.type === 'popup')
+      .flatMap((w) => (w.tabs ?? []).map((tab) => ({ windowId: w.id, url: tab.url })));
+    const pageUrl = chrome.runtime.getURL('index.html');
+    const urls = popupTabs.map((t) => t.url);
+    const decision = decideSignTxPopup(urls, request.origin ?? '', popupRoute, pageUrl);
+    const otherRoute = popupRoute === POPUP.signTx ? POPUP.signTxs : POPUP.signTx;
+    if (decision.action === 'busy' || decideSignTxPopup(urls, request.origin ?? '', otherRoute, pageUrl).action === 'busy') {
+      return reply({ error: popupBusyError(request) });
+    }
+    for (const t of popupTabs) {
+      if (t.url && decision.closeTabUrls.includes(t.url) && typeof t.windowId === 'number') {
+        await chrome.windows.remove(t.windowId);
+      }
+    }
+    const popupURL = chrome.runtime.getURL(
+      `index.html#/${popupRoute}?website=${encodeURIComponent(request.origin ?? '')}`
+    );
+    return focusOrCreatePopup(popupURL, 470, 852)
+      .then((tab) => Messaging.sendToPopupInternal(tab.id, requestCopy))
+      .then((response: BackgroundResponse) => {
+        if (response.data) reply({ data: response.data });
+        else if (response.error) reply({ error: response.error });
+        else reply({ error: APIError.InternalError });
+      })
+      .catch((e) => reply({ error: toDappError(e) }));
+  };
+
+  const openSidePanel = async () => {
+    if (typeof tabId !== 'number') {
+      return reply({ error: APIError.InternalError });
+    }
+
+    // Phase 1: open the side panel. A website-initiated request has no user
+    // gesture, so the side panel can't open (Chrome requires one) — the popup
+    // window is then the only way to show the prompt. Fall back to it instead of
+    // waiting on a panel that never appears.
+    const opened = await openSidebar(tabId, 'sidepanel/index.html');
+    if (!opened) {
+      return openPopup();
+    }
+
+    // Phase 2: wait for the mini-gero port. When the wallet is LOCKED the panel
+    // shows its lock screen and never registers the port until the user signs
+    // in, so wait through the unlock (5 min cap, mirroring the enable/login
+    // wait) instead of racing a 5s timeout into a useless welcome popup that
+    // can't sign anyway. Already-unlocked is the common case — the port
+    // connects in well under a second, so the long cap only bites while locked.
+    try {
+      // Wait for ANY panel port, not this tab's specifically — the panel may
+      // register under a different active-tab id, and handleMiniGero
+      // falls back to whatever panel is open.
+      await waitForMiniGeroPort(DAPP_PANEL_PORT_WAIT_MS);
+    } catch {
+      // Panel opened but no port ever connected (user never unlocked, or
+      // closed the panel). Fail the request cleanly rather than spawning a
+      // second, unusable window on top of the panel.
+      return reply({ error: APIError.Refused });
+    }
+
+    // Phase 3: deliver via the connected port. Errors here (incl. the user
+    // clicking Reject) are real responses relayed back to the dApp.
+    handleMiniGero().catch((err: unknown) => {
+      reply({ error: errorMessage(err) || APIError.InternalError });
+    });
+  };
+
+  // Primary: route through the mini-gero side panel drawer if ANY panel is open
+  // (handleMiniGero prefers this tab's port, falls back to any). Only open
+  // a fresh panel when none is connected at all.
+  if (miniGeroPorts.size > 0) {
+    handleMiniGero()
+      .catch((err: unknown) => {
+        reply({ error: errorMessage(err) || APIError.InternalError });
+      });
+  } else {
+    void openSidePanel();
+  }
+}
+
 app.add(METHOD.signTx, async (request, sendResponse) => {
   // Same consent re-check as signData before the witness set is released.
   let signTxReply = guardedSignReply(request, sendResponse);
@@ -2006,103 +2167,58 @@ app.add(METHOD.signTx, async (request, sendResponse) => {
     favIconUrl: request.send?.tab?.favIconUrl,
     embeddedIn: embeddingSite(request.origin, request.send),
   };
-  const tabId = request.send?.tab?.id;
+  routeDappSignPrompt(request, signTxReply, 'signTx', signTxPayload, POPUP.signTx);
+});
 
-  const handleMiniGeroSignTx = () => {
-    // Prefer this tab's panel port, but fall back to any open panel. The panel
-    // registers its port under whatever tab was active when it connected (see
-    // dappRequestHub.resolveTabId), which isn't always the dApp's tab — with a
-    // single side panel open, routing to it is correct and beats hanging.
-    const deliverTabId = typeof tabId === 'number' && miniGeroPorts.has(tabId) ? tabId : undefined;
-    return sendToMiniGero('signTx', signTxPayload, deliverTabId)
-      .then((response) => signTxReply({ data: response.data }));
-  };
-
-  // Pop a popup window with the SignTx route, send the request, and wire the
-  // response back to the dApp. Used both as the primary path when the user has
-  // disabled the side panel and as a fallback when opening the side panel fails.
-  const openPopupForSignTx = async () => {
-    // embeddedIn: the browser-derived embedding site, so the popup warns like the side panel.
-    const requestCopy = { ...JSON.parse(JSON.stringify(request)), embeddedIn: signTxPayload.embeddedIn };
-    // A pending signTx prompt belongs to its origin: another origin's request
-    // is refused rather than allowed to close it and take its place. The same
-    // origin may supersede its own pending prompt.
-    const windows = await chrome.windows.getAll({ populate: true });
-    const popupTabs = windows
-      .filter((w) => w.type === 'popup')
-      .flatMap((w) => (w.tabs ?? []).map((tab) => ({ windowId: w.id, url: tab.url })));
-    const decision = decideSignTxPopup(popupTabs.map((t) => t.url), request.origin, POPUP.signTx, chrome.runtime.getURL('index.html'));
-    if (decision.action === 'busy') {
-      return signTxReply({ error: popupBusyError(request) });
-    }
-    for (const t of popupTabs) {
-      if (t.url && decision.closeTabUrls.includes(t.url) && typeof t.windowId === 'number') {
-        await chrome.windows.remove(t.windowId);
-      }
-    }
-    const popupURL = chrome.runtime.getURL(
-      `index.html#/${POPUP.signTx}?website=${encodeURIComponent(request.origin)}`
-    );
-    return focusOrCreatePopup(popupURL, 470, 852)
-      .then((tab) => Messaging.sendToPopupInternal(tab.id, requestCopy))
-      .then((response: BackgroundResponse) => {
-        if (response.data) signTxReply({ data: response.data });
-        else if (response.error) signTxReply({ error: response.error });
-        else signTxReply({ error: APIError.InternalError });
-      })
-      .catch((e) => signTxReply({ error: toDappError(e) }));
-  };
-
-  const openSidePanelForSignTx = async () => {
-    if (typeof tabId !== 'number') {
-      return signTxReply({ error: APIError.InternalError });
-    }
-
-    // Phase 1: open the side panel. A website-initiated request has no user
-    // gesture, so the side panel can't open (Chrome requires one) — the popup
-    // window is then the only way to show the prompt. Fall back to it instead of
-    // waiting on a panel that never appears.
-    const opened = await openSidebar(tabId, 'sidepanel/index.html');
-    if (!opened) {
-      return openPopupForSignTx();
-    }
-
-    // Phase 2: wait for the mini-gero port. When the wallet is LOCKED the panel
-    // shows its lock screen and never registers the port until the user signs
-    // in, so wait through the unlock (5 min cap, mirroring the enable/login
-    // wait) instead of racing a 5s timeout into a useless welcome popup that
-    // can't sign anyway. Already-unlocked is the common case — the port
-    // connects in well under a second, so the long cap only bites while locked.
-    try {
-      // Wait for ANY panel port, not this tab's specifically — the panel may
-      // register under a different active-tab id, and handleMiniGeroSignTx
-      // falls back to whatever panel is open.
-      await waitForMiniGeroPort(DAPP_PANEL_PORT_WAIT_MS);
-    } catch {
-      // Panel opened but no port ever connected (user never unlocked, or
-      // closed the panel). Fail the request cleanly rather than spawning a
-      // second, unusable window on top of the panel.
-      return signTxReply({ error: APIError.Refused });
-    }
-
-    // Phase 3: deliver via the connected port. Errors here (incl. the user
-    // clicking Reject) are real responses relayed back to the dApp.
-    handleMiniGeroSignTx().catch((err: unknown) => {
-      signTxReply({ error: errorMessage(err) || APIError.InternalError });
-    });
-  };
-
-  // Primary: route through the mini-gero side panel drawer if ANY panel is open
-  // (handleMiniGeroSignTx prefers this tab's port, falls back to any). Only open
-  // a fresh panel when none is connected at all.
-  if (miniGeroPorts.size > 0) {
-    handleMiniGeroSignTx()
-      .catch((err: unknown) => {
-        signTxReply({ error: errorMessage(err) || APIError.InternalError });
-      });
-  } else {
-    openSidePanelForSignTx();
+// CIP-103 `api.cip103.signTxs` (issue 1108): several transactions, possibly chained, signed in
+// one approval. Every check signTx runs runs here for EACH transaction, before any prompt opens,
+// and the answer is all or nothing: one witness set per transaction, in order, or an error naming
+// the transaction that failed. Software wallets only for now: a hardware wallet is refused.
+app.add(METHOD.signTxs, async (request, sendResponse) => {
+  let signTxsReply = guardedSignReply(request, sendResponse);
+  // Only the relay-set origin (see signTx): never a page-supplied one.
+  if (!WalletStore.isWhitelisted(request.origin)) {
+    return signTxsReply({ error: APIError.Refused });
   }
+
+  const parsed = parseSignTxsRequest((request.data as { txs?: unknown } | undefined)?.txs);
+  if ('reason' in parsed) {
+    return signTxsReply({ error: { code: APIError.InvalidRequest.code, info: parsed.reason } });
+  }
+  try {
+    decodeBatch(parsed.txs.map((t) => t.cbor));
+  } catch (e) {
+    const info = e instanceof BatchDecodeError ? e.message : 'the transactions could not be decoded';
+    return signTxsReply({ error: { code: APIError.InvalidRequest.code, info } });
+  }
+
+  if (isHardwareWalletType(WalletStore.state.loggedWallet?.type)) {
+    return signTxsReply({ error: { code: TxSignError.ProofGeneration.code, info: CIP103_HARDWARE_REFUSAL_MESSAGE } });
+  }
+
+  for (let i = 0; i < parsed.txs.length; i++) {
+    const refusal = dappSignRefusal(parsed.txs[i].cbor);
+    if (refusal) {
+      return signTxsReply({ error: { code: APIError.Refused.code, info: batchFailureMessage(i, refusal) } });
+    }
+  }
+
+  // One market pass per transaction (see signTx), all dropped when the request is answered.
+  const drops = parsed.txs.map((t) => openDappMarketPass(walletManager.getWallet(), t.cbor));
+  const answer = signTxsReply;
+  signTxsReply = (opts) => {
+    drops.forEach((drop) => drop());
+    answer(opts);
+  };
+
+  // Explicit fields only: the prompt shows exactly the transactions that will be signed.
+  const signTxsPayload = {
+    txs: parsed.txs.map((t) => ({ tx: t.cbor, partialSign: t.partialSign })),
+    website: request.origin,
+    favIconUrl: request.send?.tab?.favIconUrl,
+    embeddedIn: embeddingSite(request.origin, request.send),
+  };
+  routeDappSignPrompt(request, signTxsReply, 'signTxs', signTxsPayload, POPUP.signTxs);
 });
 
 app.add(METHOD.submitTx, async (request, sendResponse) => {
@@ -3108,6 +3224,28 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
 
+// GeroVault on a Ledger (GV-106): the vault owner's device signs only through these three steps, for
+// the one transaction the worker checked and allowed (ledgerSignFlow.ts). The generic Ledger signer
+// keeps refusing every vault key (vaultSignGuard.ts).
+const ledgerVaultAllowances = createLedgerVaultAllowances();
+const ledgerVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: ledgerVaultAllowances });
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await ledgerVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_LEDGER_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await ledgerVaultSignDeps())));
+// GeroVault on a Keystone (GV-108): the same three steps, for a Keystone wallet only, with allowances
+// of their own. The generic Keystone signer keeps refusing every vault key (vaultSignGuard.ts).
+const keystoneVaultAllowances = createLedgerVaultAllowances();
+const keystoneVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: keystoneVaultAllowances, walletType: WalletType.Keystone });
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await keystoneVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_KEYSTONE_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await keystoneVaultSignDeps())));
+// A Trezor signs through the same three steps (GV-107), under its own messages and allowances.
+const trezorVaultAllowances = createLedgerVaultAllowances();
+const trezorVaultSignDeps = async (): Promise<LedgerVaultSignDeps> => ({ ...(await vaultSignDeps()), allowances: trezorVaultAllowances, walletType: WalletType.Trezor });
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_PREPARE, gerovaultLedgerSignHandler(async (data) => prepareLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_BEGIN, gerovaultLedgerSignHandler(async (data) => beginLedgerVaultSign(data, await trezorVaultSignDeps())));
+app.addToOptions(MessageTypes.GEROVAULT_TREZOR_SIGN_FINISH, gerovaultLedgerSignHandler(async (data) => finishLedgerVaultSign(data, await trezorVaultSignDeps())));
+
 // GeroVault DRep keys (GV-93): this wallet's role-3 key for a vault, announced with its vault payment
 // key's attestation, from the same key material as invitations. Never log request.data.
 app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRepKeyHandler(async () => {
@@ -3121,6 +3259,8 @@ app.addToOptions(MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY, gerovaultAnnounceDRep
       decryptRootKey: decryptPrivateKey,
       // A wrong password counts toward the wallet's unlock back-off, and a wait refuses.
       throttle: (id, attempt, outcome) => withUnlockThrottle(id, attempt, outcome),
+      // A Ledger wallet's device signs through its page (GV-109).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     }),
     storeDRepKey: (walletId, vaultId, announcement) => vaultStore.update(walletId, vaultId, { drepKey: announcement }),
   };
@@ -3139,6 +3279,8 @@ const vaultInvites = createVaultInviteBackground({
       sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
       decryptRootKey: decryptPrivateKey,
       throttle: (walletId, attempt, outcome) => withUnlockThrottle(walletId, attempt, outcome),
+      // A Ledger wallet's vault key signs on the device, through the page that reaches it (GV-105).
+      ledgerAttester: (attesterId) => ledgerAttesters.get(attesterId),
     };
   },
   publishDevice: () => { void notifyReassert('settings'); },
@@ -3161,6 +3303,7 @@ const vaultProposals = createVaultProposalBackground({
     return (Object.values((await getAllWallets()) ?? {}) as { id?: unknown }[]).map(wallet => wallet.id).filter((id): id is number => typeof id === 'number');
   },
   vaults: vaultStore,
+  keylessVaults: keylessVaultStore,
   manifestVerified: async (walletId, vaultId) => (await vaultInvites()).fundingVerifiedFor({ walletId, vaultId }),
   signBundle: async (input) => signVaultBundleFlow(input, await vaultSignDeps()),
   log: (message) => debugLog('🔐', message),
@@ -3320,6 +3463,107 @@ app.addToOptions(MessageTypes.MARK_NEXUS_LENT, async (request, sendResponse) => 
   return true;
 });
 
+/**
+ * The user's witness set with the Nexus shared-pool collateral witness merged in, when the
+ * transaction puts up collateral the pool lent. Shared by SIGN_TX and SIGN_TXS.
+ */
+async function withNexusCollateralCosign(transaction: Cardano.Tx, txCbor: string | undefined, userWitnesses: string): Promise<string> {
+  let witnesses = userWitnesses;
+  // Nexus shared-pool collateral co-sign. If the tx's collateralInputs include
+  // any UTxO from the Nexus enterprise pool, request the hot wallet's witness
+  // for it and merge it with the user's witness. We don't track which inputs
+  // are "ours" (no client-side cache) — we just ask Nexus, which returns 404
+  // for any ref that isn't in its pool, and merge witnesses from the ones
+  // that succeed.
+  if (txCbor && transaction?.body?.collaterals?.length) {
+    // Route the cosign to the wallet's network so Nexus uses that network's hot
+    // wallet key/pool (one Nexus serves preprod / preview / mainnet).
+    const cosignNetwork = toNexusNetwork(WalletStore.state.loggedWallet?.network);
+    for (const c of transaction.body.collaterals) {
+      const ref = `${c.txId}#${c.index}`;
+      const weLentThisRef = isRecentNexusLent(ref);
+      try {
+        const { witness } = await nexusCollateralApi.cosign(txCbor, ref, cosignNetwork);
+        witnesses = await mergeWitnessSets(witnesses, witness);
+        debugLog('🔗 Merged Nexus collateral cosign for', ref);
+      } catch (cosignErr: unknown) {
+        const err = cosignErr as { response?: { status?: number }; message?: string };
+        const status = err?.response?.status;
+        if (weLentThisRef) {
+          // We handed this UTxO to the dApp from the Nexus pool, so the tx
+          // CANNOT be submitted without the hot wallet's witness. Surface the
+          // failure instead of returning an under-signed witness that would
+          // fail opaquely at the node.
+          debugLog('⛔ Nexus cosign failed for lent ref', ref, status, err?.message);
+          throw new Error(getErrorMessage(cosignErr) || 'Collateral co-signing failed');
+        }
+        // Otherwise the ref is a user-owned UTxO we never lent: 404 (not in
+        // pool) / 400 (adversarial-tx guard) are expected — swallow them.
+        if (status !== 404 && status !== 400) {
+          debugLog('⚠️ Nexus cosign failed for', ref, status, err?.message);
+        }
+      }
+    }
+  }
+  return witnesses;
+}
+
+// CIP-103 (issue 1108): the transactions of one dApp batch, in order, after the user approved
+// them all. A later transaction may spend an output of an earlier one: those outputs come from the
+// batch's own CBOR (chainedOwnUtxos), never from the page, and only those at the wallet's own
+// addresses. The wallet's UTxOs and keys are the worker's. All or nothing: any failure answers an
+// error naming the transaction and no witness at all.
+app.addToOptions(MessageTypes.SIGN_TXS, async (request, sendResponse) => {
+  const reply = (data: { witnesses: string[] } | { error: string }) =>
+    sendResponse({ id: request.id, data, target: TARGET, sender: SENDER.extension });
+  try {
+    // Note: never log request - contains password
+    const walletBg = walletManager.getWallet();
+    if (!walletBg) return reply({ error: 'Wallet instance not available' });
+    const wallet = WalletStore.state.loggedWallet;
+    if (isHardwareWalletType(wallet?.type)) return reply({ error: CIP103_HARDWARE_REFUSAL_MESSAGE });
+
+    const cbors: unknown = request.data?.txCbors;
+    const parsed = parseSignTxsRequest(Array.isArray(cbors) ? cbors.map((cbor) => ({ cbor })) : cbors);
+    if ('reason' in parsed) return reply({ error: parsed.reason });
+    const batch = decodeBatch(parsed.txs.map((t) => t.cbor));
+    // The entry refusals again, on the CBOR this handler signs: the page is not trusted to send
+    // back only what the dApp entry checked.
+    for (let i = 0; i < batch.length; i++) {
+      const refusal = dappSignRefusal(batch[i].cbor);
+      if (refusal) return reply({ error: batchFailureMessage(i, refusal) });
+    }
+
+    const keys = WalletStore.state.keys;
+    if (!keys) return reply({ error: 'Wallet keys not available' });
+    const collateral = WalletStore.state.collateral;
+    const walletUtxos = [...(WalletStore.state.utxos ?? []), ...(collateral ? [collateral] : [])] as Cardano.Utxo[];
+    const isOwn = (address: string) => !!keyAtAddress(keys, address);
+
+    // A PassKey wallet's key, sent by the page for this one request: wiped when the batch is done.
+    // An MPC wallet's key is the session cache's own copy and is never wiped here.
+    const pageKeyBytes = request.data?.privateKeyBytes ? new Uint8Array(request.data.privateKeyBytes) : undefined;
+    try {
+      const privateKeyBytes = resolveSignPrivateKeyBytes(wallet, pageKeyBytes);
+      const witnesses: string[] = [];
+      for (let i = 0; i < batch.length; i++) {
+        try {
+          const utxos = [...walletUtxos, ...chainedOwnUtxos(batch, i, isOwn)];
+          const signed = await walletBg.signTx(batch[i].tx, request.data?.password, utxos, keys, privateKeyBytes);
+          witnesses.push(await withNexusCollateralCosign(batch[i].tx, batch[i].cbor, signed.witnesses));
+        } catch (e) {
+          return reply({ error: batchFailureMessage(i, getErrorMessage(e) || 'could not be signed') });
+        }
+      }
+      reply({ witnesses });
+    } finally {
+      pageKeyBytes?.fill(0);
+    }
+  } catch (error) {
+    reply({ error: getErrorMessage(error) || 'The transactions could not be signed' });
+  }
+});
+
 app.addToOptions(MessageTypes.SIGN_TX, async (request, sendResponse) => {
   try {
     assertCip45SigningRequest(request.data);
@@ -3348,44 +3592,7 @@ app.addToOptions(MessageTypes.SIGN_TX, async (request, sendResponse) => {
 
       assertCip45SigningRequest(request.data);
 
-      // Nexus shared-pool collateral co-sign. If the tx's collateralInputs include
-      // any UTxO from the Nexus enterprise pool, request the hot wallet's witness
-      // for it and merge it with the user's witness. We don't track which inputs
-      // are "ours" (no client-side cache) — we just ask Nexus, which returns 404
-      // for any ref that isn't in its pool, and merge witnesses from the ones
-      // that succeed.
-      const txCborForCosign: string | undefined = request.data.txCbor;
-      if (txCborForCosign && transaction?.body?.collaterals?.length) {
-        // Route the cosign to the wallet's network so Nexus uses that network's hot
-        // wallet key/pool (one Nexus serves preprod / preview / mainnet).
-        const cosignNetwork = toNexusNetwork(WalletStore.state.loggedWallet?.network);
-        for (const c of transaction.body.collaterals) {
-          const ref = `${c.txId}#${c.index}`;
-          const weLentThisRef = isRecentNexusLent(ref);
-          try {
-            const { witness } = await nexusCollateralApi.cosign(txCborForCosign, ref, cosignNetwork);
-            const merged = await mergeWitnessSets(witnessResult.witnesses, witness);
-            witnessResult = { witnesses: merged };
-            debugLog('🔗 Merged Nexus collateral cosign for', ref);
-          } catch (cosignErr: unknown) {
-            const err = cosignErr as { response?: { status?: number }; message?: string };
-            const status = err?.response?.status;
-            if (weLentThisRef) {
-              // We handed this UTxO to the dApp from the Nexus pool, so the tx
-              // CANNOT be submitted without the hot wallet's witness. Surface the
-              // failure instead of returning an under-signed witness that would
-              // fail opaquely at the node.
-              debugLog('⛔ Nexus cosign failed for lent ref', ref, status, err?.message);
-              throw new Error(getErrorMessage(cosignErr) || 'Collateral co-signing failed');
-            }
-            // Otherwise the ref is a user-owned UTxO we never lent: 404 (not in
-            // pool) / 400 (adversarial-tx guard) are expected — swallow them.
-            if (status !== 404 && status !== 400) {
-              debugLog('⚠️ Nexus cosign failed for', ref, status, err?.message);
-            }
-          }
-        }
-      }
+      witnessResult = { witnesses: await withNexusCollateralCosign(transaction, request.data.txCbor, witnessResult.witnesses) };
 
       assertCip45SigningRequest(request.data);
       sendResponse({
@@ -3612,6 +3819,17 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
   try {
     const prefs = await announcementActions.setPrefs(request.data?.off);
     sendResponse(crossDeviceReply(request.id, { success: true, result: prefs }));
+  } catch (error) {
+    sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
+  }
+});
+
+// The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
+app.addToOptions(MessageTypes.NOTIFY_INBOX_SETTLE, async (request, sendResponse) => {
+  try {
+    await booted();
+    await notifyActions.inboxSettle();
+    sendResponse(crossDeviceReply(request.id, { success: true }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }
@@ -5274,13 +5492,14 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
       const network = networks.resolveNetwork(request.data.chain, request.data.network);
 
       let coldWalletProps;
-      if (network.blockchain === Blockchain.CARDANO && request.data.accountIndices !== undefined) {
-        // Multi-account pairing: { productName, btSupported, accounts }. The indices
-        // come from a page, so they are validated before the device is asked.
-        coldWalletProps = await trezor.getAccountXpubs(assertAccountIndices(request.data.accountIndices));
-      } else if (network.blockchain === Blockchain.CARDANO) {
-        const path = `m/${purpose.hdwallet}'/${coin_type.cardano}'/0'`;
-        coldWalletProps = await trezor.getXpub(path);
+      if (network.blockchain === Blockchain.CARDANO) {
+        // { productName, btSupported, derivations }. The indices and the type come from a page,
+        // so they are checked before the device is asked. Without a type, pairing asks for all
+        // three and the page keeps the one with history (issue 1495, trezorDerivation.ts).
+        const accountIndices = assertAccountIndices(request.data.accountIndices ?? [0]);
+        const asked = request.data.derivationType;
+        if (asked !== undefined && !isTrezorDerivationType(asked)) throw new Error('Unknown Trezor derivation type');
+        coldWalletProps = await trezor.getCardanoAccounts(accountIndices, asked === undefined ? TREZOR_DERIVATION_PROBE_ORDER : [asked]);
       } else if (network.blockchain === Blockchain.BITCOIN) {
         // Bitcoin wallet - use default SegWit address type
         coldWalletProps = await trezor.initBitcoinTrezor('segwit', 0, network.network);
@@ -5315,7 +5534,10 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
         signatureHex: string;
         signingPublicKeyHex: string;
         addressFieldHex: string;
-      } = await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
+      } = request.data.rewardAddressHeader === true
+        // Only Gero's own proofs ask for it (History › Tax); a dApp's signData never does.
+        ? await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, trezorDerivationOf(currentWallet), { protocolMagic: network.networkParams.networkMagic })
+        : await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, trezorDerivationOf(currentWallet));
 
       assertCip45SigningRequest(request.data);
       sendResponse({
@@ -5364,6 +5586,8 @@ app.addToOptions(MessageTypes.TREZOR, async (request, sendResponse) => {
         false,
         network,
         WalletStore.state.loggedWallet.publicKey,
+        // OX Agent: [javascript-authorization-security] The derivation comes from the logged wallet's record, never from the request
+        trezorDerivationOf(currentWallet),
         txCbor  // Pass original CBOR for correct hash computation
       );
 

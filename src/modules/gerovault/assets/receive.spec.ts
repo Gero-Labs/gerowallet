@@ -1,6 +1,12 @@
 // Receive into a vault (GV-98): what the address takes, and the newest payments in with their
 // assets and how far they are from final.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// No network has a dollar cap (decided 8 Dec 2026); the meter is kept for a cap set later, and is
+// drawn here against a $1,000 cap on mainnet.
+vi.mock('@/modules/gerovault/release/releaseCaps', async (original) => ({
+  ...(await original<typeof import('@/modules/gerovault/release/releaseCaps')>()),
+  releaseCapUsd: (network: string) => (network === 'mainnet' ? 1_000 : null),
+}));
 import { h } from 'vue';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
@@ -20,6 +26,7 @@ vi.mock('@/modules/market/composables/useMarketData', async () => {
 import VaultReceiveDialog from './VaultReceiveDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
+import { releaseCapUsd, releaseStage, usdText } from '@/modules/gerovault/release/releaseCaps';
 
 enableAutoUnmount(afterEach);
 
@@ -98,9 +105,9 @@ describe('the Receive dialog', () => {
     await mainnet.get('[data-test="vault-address-qr-toggle"]').trigger('click');
     const shown = document.querySelector('[data-test="vault-receive-limit"] [data-test="vault-cap-meter"]');
     expect(shown).not.toBeNull();
-    expect(shown?.querySelector('[data-test="vault-cap-stage"]')?.textContent).toBe('gerovault.release.stage0');
+    expect(shown?.querySelector('[data-test="vault-cap-stage"]')?.textContent).toBe(`gerovault.release.stage${releaseStage('mainnet')}`);
     expect(shown?.querySelector('[data-test="vault-cap-value"]')?.textContent).toBe('$740');
-    expect(shown?.textContent).toContain('gerovault.release.of {"cap":"$1,000"}');
+    expect(shown?.textContent).toContain(`gerovault.release.of {"cap":"${usdText(releaseCapUsd('mainnet')!)}"}`);
     expect(shown?.textContent).toContain('gerovault.release.unpriced {"n":2}');
     mainnet.unmount();
 

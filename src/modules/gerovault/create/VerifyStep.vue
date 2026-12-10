@@ -77,17 +77,10 @@
           </button>
         </div>
 
-        <!-- On a call: three steps, and the number they will read in turns. -->
+        <!-- On a call: three steps. The number is read in the cosigner's own panel below (VerifyTogether),
+             where it is also ticked, so it is shown in one place only. -->
         <div v-show="method === 'call'" :id="`${ids.number}-call-panel`" role="tabpanel" :aria-labelledby="`${ids.number}-call`" class="verify-step__pane">
           <VerifySteps role="initiator" />
-          <div v-show="!confirming" class="verify-step__number">
-            <span class="t-label gvc-faint">{{ $t('gerovault.create.verify.number') }}</span>
-            <ol class="verify-step__groups" :aria-label="$t('gerovault.create.verify.groupsLabel')" data-test="create-verify-number">
-              <li v-for="(group, i) in view.groups" :key="i" class="t-heading g-num verify-step__group">{{ group }}</li>
-            </ol>
-          </div>
-          <!-- The call panel carries its own warning while it is open. -->
-          <GNote v-show="!confirming" icon="mdi-alert-outline" role="status">{{ $t('gerovault.create.verify.notRecoveryWords') }}</GNote>
         </div>
 
         <!-- Side by side: one scans the other's code. -->
@@ -123,8 +116,8 @@
           </div>
           <div class="verify-step__actions">
             <template v-if="row.canVerify && !row.verified">
-              <GButton v-if="confirming === row.credential" compact tier="tertiary" data-test="create-number-close" @click="confirming = null">{{ $t('common.cancel') }}</GButton>
-              <GButton v-else-if="method === 'call'" compact tier="primary" data-test="create-number-match" @click="confirming = row.credential">
+              <GButton v-if="open === row.credential" compact tier="tertiary" data-test="create-number-close" @click="closeCheck()">{{ $t('common.cancel') }}</GButton>
+              <GButton v-else-if="method === 'call'" compact tier="primary" data-test="create-number-match" @click="openCheck(row.credential)">
                 <v-icon size="small" start aria-hidden="true">mdi-phone-outline</v-icon>{{ $t('gerovault.create.verify.startCall', { name: row.label }) }}
               </GButton>
               <GButton v-else compact tier="primary" data-test="create-scan-qr" @click="scanning = row">
@@ -135,7 +128,7 @@
           </div>
           <!-- The number read in turns: this side reads 1 to 4 and ticks 5 to 8 (GV-61, UX rule 8). -->
           <VerifyTogether
-            v-if="view && confirming === row.credential && !row.verified"
+            v-if="view && open === row.credential && !row.verified"
             class="verify-step__together"
             :groups="view.groups"
             role="initiator"
@@ -149,14 +142,21 @@
       </ul>
     </section>
 
-    <!-- Funding waits for the library's gate, whatever the amount. -->
+    <!-- Anyone can fund a vault (decided 8 Dec 2026): before everyone is verified, a warning says what
+         verifying protects against, and Save and Fund vault stay available. -->
     <div class="verify-step__funding">
-      <GNote v-if="!fundingOpen" icon="mdi-lock-outline" role="status" data-test="create-funding-closed">
+      <GNote v-if="!fundingOpen" icon="mdi-alert-outline" role="status" data-test="create-funding-closed">
         {{ $t('gerovault.create.funding.closed') }}
         <template v-if="devicesKey">{{ $t(devicesKey) }}</template>
       </GNote>
-      <p v-else class="t-body-sm gvc-muted" role="status">{{ $t('gerovault.create.funding.open') }}</p>
-      <GButton tier="secondary" :disabled="!fundingOpen || !saved" data-test="create-fund" :to="saved && fundingOpen ? vaultRoute : undefined">
+      <!-- Funding needs the vault saved too: until then the next step here is the save. -->
+      <p v-else class="t-body-sm gvc-muted" role="status" data-test="create-funding-open">
+        {{ saved ? $t('gerovault.create.funding.open') : $t('gerovault.create.funding.saveFirst') }}
+      </p>
+      <GButton v-if="!saved" tier="primary" :loading="flow.saving.value" data-test="create-funding-save" @click="flow.save()">
+        {{ $t('gerovault.create.save') }}
+      </GButton>
+      <GButton v-else tier="secondary" data-test="create-fund" :to="vaultRoute">
         {{ $t('gerovault.create.funding.fund') }}
       </GButton>
     </div>
@@ -291,7 +291,28 @@ function shortAddress(address: string): string {
 /** How the cosigners are checked: read the number on a call (the default), or scan codes side by side. */
 const TABS = ['call', 'inPerson'] as const;
 const method = ref<(typeof TABS)[number]>('call');
+/** The cosigner whose check the owner opened; `closed` when they closed it themselves. */
 const confirming = ref<string | null>(null);
+const closed = ref(false);
+/**
+ * The check on screen: the one the owner opened, else (on a call) the next cosigner still to check,
+ * so the groups to read and to tick are in front of them without looking for a button first.
+ */
+const open = computed<string | null>(() => {
+  if (confirming.value) return confirming.value;
+  if (method.value !== 'call' || closed.value) return null;
+  return rows.value.find(row => row.canVerify && !row.verified)?.credential ?? null;
+});
+
+function openCheck(credential: string): void {
+  confirming.value = credential;
+  closed.value = false;
+}
+
+function closeCheck(): void {
+  confirming.value = null;
+  closed.value = true;
+}
 const scanning = ref<HolderRow | null>(null);
 const registering = ref(false);
 const registrationTx = ref('');
@@ -378,42 +399,6 @@ const ids = reactive({ vault: `${base}-vault`, number: `${base}-number`, holders
   flex-direction: column;
   gap: var(--g-s-3);
 }
-.verify-step__number {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-2);
-}
-/* Eight groups, numbered as the call reads them; UI digits (the mono zero read as an 8). */
-.verify-step__groups {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--g-s-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-/* The group's number is drawn, not text: the list's label says what the groups are. */
-.verify-step__groups {
-  counter-reset: verify-group;
-}
-.verify-step__group::before {
-  counter-increment: verify-group;
-  content: counter(verify-group);
-  color: var(--g-text-3);
-  font-size: 12px;
-  font-weight: 400;
-}
-.verify-step__group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--g-s-1);
-  padding: var(--g-s-2) var(--g-s-3);
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
-  background: var(--g-raised);
-  color: var(--g-text-1);
-}
 .verify-step__holders-title {
   margin: var(--g-s-2) 0 0;
 }
@@ -480,10 +465,5 @@ const ids = reactive({ vault: `${base}-vault`, number: `${base}-number`, holders
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--g-s-3);
-}
-@media (max-width: 520px) {
-  .verify-step__groups {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 </style>

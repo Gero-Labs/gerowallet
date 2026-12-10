@@ -8,7 +8,10 @@ export const vaultInviteHooks: {
   forPush: (t: string, setupId: string) => Promise<VaultPushLookup | null>;
   /** Send again whatever a binding exchange still owes (worker start, the daily alarm). */
   resume: () => Promise<void>;
+  /** Whether the invitation (or its setup's approval) a bell row names still waits; null when unknown. */
+  inboxNeedsYou: (ref: unknown) => Promise<boolean | null>;
 } = {
   forPush: async () => null,
   resume: async () => undefined,
+  inboxNeedsYou: async () => null,
 };

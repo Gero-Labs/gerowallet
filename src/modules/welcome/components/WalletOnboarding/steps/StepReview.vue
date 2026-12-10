@@ -155,6 +155,8 @@ interface ConnectionPayload {
   btSupported: boolean;
   xfp?: string;
   firmwareVersion?: string;
+  /** Trezor Cardano: the derivation type the device was read with; every account of it keeps it. */
+  trezorDerivationType?: number;
 }
 
 const props = defineProps<{
@@ -245,6 +247,7 @@ const recordFields = () => ({
   btSupported: props.connection?.btSupported,
   ...(props.connection?.xfp ? { xfp: props.connection.xfp } : {}),
   ...(props.connection?.firmwareVersion ? { firmwareVersion: props.connection.firmwareVersion } : {}),
+  ...(props.connection?.trezorDerivationType !== undefined ? { trezorDerivationType: props.connection.trezorDerivationType } : {}),
 });
 
 /**

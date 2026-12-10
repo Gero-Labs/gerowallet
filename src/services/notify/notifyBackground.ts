@@ -38,6 +38,7 @@ import {
   type LoggedWallet, type NotifyRegistration, type PushManagerLike, type ReassertTrigger, type WatchListingsInput, type WatchOrdersInput,
 } from './notifyRegistration';
 import { notifyHooks } from './notifyHooks';
+import { settleVaultInbox } from './vaultInboxSettle';
 import { requestSettingsTabOnLoad } from './notifyStorage';
 import { systemIntroWanted } from './notifyIntro';
 import { createNotifyPushHandlers, type ToastRequest } from './notifyPush';
@@ -362,6 +363,7 @@ export const notifyPushHandlers = createNotifyPushHandlers({
   announcement: (aid, kind) => announcementHooks.forPush(aid, kind),
   vaultInvite: (t, setupId) => vaultInviteHooks.forPush(t, setupId),
   vaultProposal: (roomId, seq) => vaultProposalHooks.forPush(roomId, seq),
+  vaultOfRoom: (roomId) => vaultProposalHooks.vaultOfRoom(roomId),
   settleVaultRows: () => vaultProposalHooks.settle(),
   locale: storedLocale,
   tokenInfo: storedTokenInfo,
@@ -440,6 +442,11 @@ export const notifyActions = {
   walletRemoved: (walletId: number) => notifyRegistration.walletRemoved(walletId),
   inboxRead: (e: string | null) => notifyStore.markInboxRead(e, Date.now()),
   inboxClear: () => notifyStore.clearInbox(),
+  /** Vault rows already answered leave "Needs you" (the bell asks when it opens). */
+  inboxSettle: () => settleVaultInbox(notifyStore, {
+    invite: (ref) => vaultInviteHooks.inboxNeedsYou(ref),
+    proposal: (vaultId, proposalId, governance) => vaultProposalHooks.inboxNeedsMe(vaultId, proposalId, governance),
+  }),
   watchOrders: (input: WatchOrdersInput) => notifyRegistration.watchOrders(input),
   watchListings: (input: WatchListingsInput) => notifyRegistration.watchListings(input),
   /** GeroVault invitations on this device, apart from browser alerts (`ensureVaultDevice`). */

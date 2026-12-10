@@ -4,7 +4,7 @@
 // Signing runs through the real background flow (signBundleFlow.ts) on keys generated here; only
 // the messaging, the password check and the stored key are stood in for. Errors and file
 // results are composed in script with the English messages; template text shows its keys.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { KeepAlive, defineComponent, h } from 'vue';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
@@ -22,6 +22,10 @@ import { buildVaultSpend } from './buildSpend';
 import { createUnsignedBundle } from './bundle';
 import { spendContextOf } from './vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
+import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
+
+vi.mock('@/modules/gerovault/vaultHardware', async original =>
+  (await import('@/modules/gerovault/__fixtures__/vaultHardwareList')).listedVaultHardware(original));
 
 const files = vi.hoisted(() => ({ saved: [] as { name: string; text: string }[] }));
 vi.mock('./files', async (original) => ({
@@ -188,7 +192,7 @@ describe('sending tokens and NFTs from a vault (GV-100)', () => {
     // The summary measures the proposal on a trial build a moment after the last change (GV-100).
     await new Promise(resolve => setTimeout(resolve, 800));
     await settle();
-    expect(spend.get('[data-test="spend-size-text"]').text()).toMatch(/gerovault\.send\.size\.share|% of one transaction/);
+    expect(spend.get('[data-test="spend-size-text"]').text()).toMatch(/gerovault\.send\.size\.share|% of the space in one transaction/);
     expect(spend.get('[data-test="spend-summary-fee"]').text()).toContain('gerovault.spend.ada');
     expect(spend.find('[data-test="spend-size-too-big"]').exists()).toBe(false);
 
@@ -264,7 +268,7 @@ describe('sending tokens and NFTs from a vault (GV-100)', () => {
     await spend.get('[data-test="recipient-asset-amount"] input').setValue('1001');
     await spend.get('[data-test="spend-form"] form').trigger('submit');
     await settle();
-    expect(spend.get('[data-test="recipient"]').text()).toContain('The vault holds 1,000');
+    expect(spend.get('[data-test="recipient"]').text()).toContain('The vault only holds 1,000');
     expect(reader.txCbor).not.toHaveBeenCalled();
 
     // Max fills what the vault holds.
@@ -291,7 +295,7 @@ describe('GeroVault spend screens', () => {
 
     // A wrong password signs nothing; the right one adds this wallet's signature.
     await signWith(spend, 'wrong');
-    expect(spend.get('[data-test="sign-error"]').text()).toContain('spending password was not accepted');
+    expect(spend.get('[data-test="sign-error"]').text()).toContain('Wrong spending password');
     await signWith(spend, 'right');
     expect(spend.get('[data-test="signers-progress"]').text()).toContain('"collected":1');
     await spend.get('[data-test="save-bundle"]').trigger('click');
@@ -365,15 +369,72 @@ describe('GeroVault spend screens', () => {
     expect(collect.get('[data-test="open-error"]').text()).toContain('not a vault transaction');
   });
 
-  it('tells a hardware wallet that vault signing is not available yet', async () => {
+  it('offers a Ledger wallet Sign on Ledger, with the script check suggested until it ran on this device', async () => {
     const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
     walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Ledger' };
     await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
     await spend.get('[data-test="recipient-ada"] input').setValue('5');
     await spend.get('[data-test="spend-form"] form').trigger('submit');
-    await settle();
-    expect(spend.get('[data-test="sign-not-yet"]').text()).toContain('gerovault.spend.sign.hardwareNotYet');
+    // The build first checks the body against the Ledger (`assertOwnLedgerCanSign`), which loads ledgerjs.
+    await vi.waitFor(async () => {
+      await settle();
+      expect(spend.find('[data-test="sign-ledger-button"]').exists()).toBe(true);
+    }, { timeout: 10_000 });
+    expect(spend.find('[data-test="build-error"]').exists()).toBe(false);
+    expect(spend.get('[data-test="sign-ledger-button"]').text()).toContain('gerovault.ledger.sign.button');
+    expect(spend.find('[data-test="sign-ledger-check-hint"]').exists()).toBe(true);
     expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
+  });
+
+  it('offers a Keystone wallet Sign on Keystone (GV-108) once the Keystone is listed', async () => {
+    vaultHardwareList.types = ['Ledger', 'Keystone'];
+    onTestFinished(() => { vaultHardwareList.types = null; });
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Keystone' };
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('5');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await vi.waitFor(async () => {
+      await settle();
+      expect(spend.find('[data-test="sign-keystone-button"]').exists()).toBe(true);
+    }, { timeout: 10_000 });
+    expect(spend.get('[data-test="sign-keystone-button"]').text()).toContain('gerovault.keystone.sign.button');
+    expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
+  });
+
+  it('tells a Keystone wallet that vault signing is not available in a build that does not list it', async () => {
+    vaultHardwareList.types = ['Ledger'];
+    onTestFinished(() => { vaultHardwareList.types = null; });
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Keystone' };
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('5');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await vi.waitFor(async () => {
+      await settle();
+      expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(true);
+    }, { timeout: 10_000 });
+    expect(spend.find('[data-test="sign-keystone-button"]').exists()).toBe(false);
+  });
+
+  it('offers a Trezor wallet Sign on Trezor (GV-107)', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: 'Trezor' };
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('5');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    // The build first checks the body against the Trezor (`assertOwnLedgerCanSign`), which loads the Trezor mapping.
+    await vi.waitFor(async () => {
+      await settle();
+      expect(spend.find('[data-test="sign-trezor-button"]').exists()).toBe(true);
+    }, { timeout: 10_000 });
+    expect(spend.find('[data-test="build-error"]').exists()).toBe(false);
+    expect(spend.get('[data-test="sign-trezor-button"]').text()).toContain('gerovault.trezor.sign.button');
+    expect(spend.find('[data-test="sign-trezor-governance"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);
+    expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
   });
 
   it('shows a form error for an address on another network', async () => {

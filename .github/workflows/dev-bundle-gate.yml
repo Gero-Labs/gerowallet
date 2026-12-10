@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           cache: 'npm'
@@ -108,6 +108,17 @@ jobs:
 
       - name: Stored-secret formats, writers and migration (every historical format must still open)
         run: npx vitest run src/shared/utils/secretEnvelope.spec.ts src/shared/utils/secretReaders.spec.ts src/shared/utils/secretWriters.spec.ts src/chrome/secretMigration.spec.ts src/shared/utils/legacyCryptoJs.spec.ts src/shared/utils/mpc/deviceShareCipher.spec.ts scripts/check-secret-envelope-readers.spec.mjs
+
+      - name: Cardano ownership build defaults and proof workers
+        run: >-
+          npx vitest run --maxWorkers=2 scripts/ownership-build.spec.mjs scripts/dev-ownership.spec.mjs
+          scripts/ownership-cpu-worker.spec.mjs scripts/ownership-go-bridge.spec.mjs
+          scripts/env-defaults.spec.mjs scripts/write-production-env.spec.mjs
+          src/chains/cardano/ownership/ src/chrome/ownershipUpgrade.spec.ts
+          src/chrome/ownershipProof.spec.ts src/chrome/ownershipRunner.spec.ts
+          src/offscreen/midnightProverOffscreen.spec.ts
+          src/modules/dashboard/components/OwnershipProofBuildFlags.spec.ts
+          src/modules/dashboard/components/OwnershipProofSettingsRow.spec.ts
 
       - name: Pending transaction visibility regressions
         run: npx vitest run src/chrome/pendingTransactions.spec.ts src/chrome/injectCip30Extensions.spec.ts src/modules/dashboard/components/TransactionsCard.pending.spec.ts
@@ -193,7 +204,10 @@ jobs:
           # removed (it carried MANIFEST_KEY), and hard-depending on it made this
           # gate fail for a reason unrelated to buildability. Deriving the list
           # from src/ also keeps it correct as new vars are added.
-          grep -rhoE 'VITE_[A-Z0-9_]+' src/ scripts/ 2>/dev/null             | sort -u | sed 's/$/=placeholder/' > .env.production
+          # Let the real ownership defaults package the in-browser provers.
+          grep -rhoE 'VITE_[A-Z0-9_]+' src/ scripts/ 2>/dev/null \
+            | grep -vE '^VITE_OWNERSHIP_(ENABLED|PARALLEL|GUIDE_PUBLISHED)$' \
+            | sort -u | sed 's/$/=placeholder/' > .env.production
           echo "Wrote placeholder .env.production ($(grep -c '^VITE_' .env.production) vars)"
           npm run build:web -- --mode production
           # The build plugin only sees Rollup output; this also covers the

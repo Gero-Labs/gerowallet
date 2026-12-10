@@ -94,7 +94,7 @@ describe('production options router guards', () => {
 describe('GeroVault routes', () => {
   const VAULT_PATHS = [
     '/vaults', '/vaults/create', '/vaults/abc', '/vaults/abc/proposals', '/vaults/abc/policy', '/vaults/abc/history', '/vaults/abc/settings',
-    '/vaults/abc/spend', '/vaults/abc/import-signatures',
+    '/vaults/abc/spend', '/vaults/abc/import-signatures', '/vaults/following/abc',
   ];
 
   it.each(VAULT_PATHS)('sends %s home while the flag is off', async path => {
@@ -124,6 +124,13 @@ describe('GeroVault routes', () => {
       expect(router.currentRoute.value.name).toBe(name);
       expect(router.currentRoute.value.params['vaultId']).toBe('abc');
     }
+  });
+
+  it('opens the page of a vault followed without a key with the flag on (GV-153)', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'preprod' };
+    await router.push('/vaults/following/abc');
+    expect(router.currentRoute.value.name).toBe('gerovaultKeyless');
+    expect(router.currentRoute.value.params['vaultId']).toBe('abc');
   });
 
   it('opens a vault on its Overview, the home tab', async () => {

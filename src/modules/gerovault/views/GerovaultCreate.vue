@@ -7,16 +7,19 @@
         </GButton>
         <h1 class="t-title">{{ $t('gerovault.createVault') }}</h1>
       </div>
-      <div v-if="flow && !walletChanged" class="gerovault-create__tools">
+      <div v-if="flow && !walletChanged && !deviceClosed && !stageRefusal && !stageLoading" class="gerovault-create__tools">
         <CreateSteps :step="flow.step.value" :saved="flow.saved.value !== null" :steps="flow.steps.value" />
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
       </div>
     </header>
 
-    <section v-if="!flow || walletChanged" class="glass-panel gerovault-create__unavailable" data-test="create-unavailable">
+    <section v-if="!flow || walletChanged || deviceClosed || stageRefusal" class="glass-panel gerovault-create__unavailable" data-test="create-unavailable">
       <EmptyState icon="mdi-shield-plus-outline" :message="$t('gerovault.createUnavailable')" />
-      <p class="t-body-sm gvc-muted">{{ $t(unavailableKey) }}</p>
+      <p class="t-body-sm gvc-muted">{{ unavailableLine }}</p>
     </section>
+
+    <!-- Closed until the stage's vault count is read (a capped network only). -->
+    <p v-else-if="stageLoading" class="t-body-sm gvc-muted" role="status" data-test="create-stage-loading">{{ $t('common.loading') }}</p>
 
     <template v-else>
       <div class="gerovault-create__layout">
@@ -29,6 +32,11 @@
           <GNote v-if="flow.successorOf.value && !flow.saved.value" icon="mdi-account-switch-outline" role="status" data-test="create-successor">
             {{ $t('gerovault.changeOwners.create.lead', { name: successorName }) }}
             <template v-if="successorNotes.length"><br>{{ successorNotes.join(' ') }}</template>
+          </GNote>
+          <!-- The limited release (GV-37), said before a vault is made on a capped network. -->
+          <GNote v-if="flow.step.value === 'template' && releaseLimits" icon="mdi-information-outline" role="status" data-test="create-release-limits">
+            <template v-if="releaseLimits.cap !== null">{{ $t('gerovault.release.createNote', { stage: $t(`gerovault.release.stage${releaseLimits.stage}`), cap: usdText(releaseLimits.cap), count: releaseLimits.count }) }}</template>
+            <template v-else>{{ $t('gerovault.release.createNoteCount', { stage: $t(`gerovault.release.stage${releaseLimits.stage}`), count: releaseLimits.count }) }}</template>
           </GNote>
           <TemplateStep v-if="flow.step.value === 'template'" :flow="flow" />
           <template v-else-if="flow.step.value === 'cosigners'">
@@ -43,6 +51,27 @@
               :details="detailsVisible"
               :invite="inviteProps"
               @show-qr="qrOpen = true"
+            />
+            <InviteSetupStatus
+              v-if="setupStarted"
+              :slots="flow.setup.value?.slots ?? []"
+              :ready="flow.cosignersReady.value"
+              :building="flow.building.value"
+              :rate-limited="flow.busyUntil.value !== null"
+              :refresh="flow.refreshSetup"
+              @continue="flow.goToVerify()"
+            />
+            <!-- Viewers and proposers (GV-153): once the setup is on gero-sync, by QR or link. -->
+            <KeylessInvitesCard
+              v-if="flow.setup.value"
+              :setup="flow.setup.value"
+              :busy="flow.inviteBusy.value !== null"
+              :make-link="(kind, role) => flow!.makeLink(kind, role)"
+              :now="now"
+              @show-qr="keylessQr = $event"
+              @remove="flow.removeKeyless($event)"
+              @admit="(deviceId, admit) => flow!.admitKeyless(deviceId, admit)"
+              @finish-now="flow.finishKeylessNow()"
             />
             <GNote v-if="setupStarted" icon="mdi-information-outline" role="status" data-test="create-can-close">
               {{ $t('gerovault.invite.setup.canClose', { name: displayLabel(flow.setup.value?.name ?? '') }) }}
@@ -139,12 +168,25 @@
         </span>
       </footer>
       <InviteQrDialog v-if="qrOpen" :is-open="qrOpen" :flow="flow" :network="networkName" @close="qrOpen = false" />
+      <KeylessQrDialog
+        v-if="keylessQr"
+        :is-open="keylessQr !== null"
+        :role="keylessQr"
+        :make-link="(kind, role) => flow!.makeLink(kind, role)"
+        :problem-of="() => flow?.inviteProblem.value?.code ?? null"
+        :setup="flow.setup.value"
+        :withdraw="(hash) => flow!.withdrawLink(hash)"
+        @close="keylessQr = null"
+      />
     </template>
+    <LedgerPromptSheet v-if="keySource === 'ledger'" />
+    <KeystonePromptSheet v-if="keySource === 'keystone'" />
+    <TrezorPromptSheet v-if="keySource === 'trezor'" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useFillScroller } from '@/shared/composables/useFillScroller';
 import { useRoute, useRouter } from 'vue-router';
 import DetailsToggle from '@/shared/components/DetailsToggle.vue';
@@ -170,6 +212,9 @@ import TemplateStep from '@/modules/gerovault/create/TemplateStep.vue';
 import VaultSummary from '@/modules/gerovault/create/VaultSummary.vue';
 import VerifyStep from '@/modules/gerovault/create/VerifyStep.vue';
 import { createEligibility, type KeySource } from '@/modules/gerovault/create/eligibility';
+import { vaultNetworkOpenNow } from '@/modules/gerovault/release/releaseGate';
+import { releaseCapUsd, releaseStage, releaseVaultCount, usdText } from '@/modules/gerovault/release/releaseCaps';
+import { stageVaultRoom, vaultCountRefusal, workerStageReservation, type ReplacementClaim, type StageRoomRequest, type VaultCountCheck } from '@/modules/gerovault/release/stageVaultCount';
 import { RESTART_SAVE_PROBLEMS, UNAVAILABLE_KEYS, saveProblemKey } from '@/modules/gerovault/create/messages';
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
@@ -179,8 +224,14 @@ import { sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup'
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
 import { walletRegisteredKeyHashes } from '@/modules/gerovault/chain/registrationScan';
 import InviteBusyNote from '@/modules/gerovault/invites/InviteBusyNote.vue';
+import InviteSetupStatus from '@/modules/gerovault/invites/InviteSetupStatus.vue';
 import InviteQrDialog from '@/modules/gerovault/invites/InviteQrDialog.vue';
-import { inviteClient, passKeyAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import KeylessInvitesCard from '@/modules/gerovault/invites/KeylessInvitesCard.vue';
+import KeylessQrDialog from '@/modules/gerovault/invites/KeylessQrDialog.vue';
+import { inviteClient, keystoneAuth, ledgerAuth, passKeyAuth, trezorAuth, type InviteAuth } from '@/modules/gerovault/invites/inviteClient';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
+import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import { inviteProblemMessage } from '@/modules/gerovault/invites/messages';
 import { useVaultPush } from '@/modules/gerovault/invites/useVaultPush';
 import { displayLabel } from '@/shared/gerovault';
@@ -199,7 +250,10 @@ const fillHeight = useFillScroller(root);
  * and each cosigner's, the vault every cosigner builds from the same keys, the verification
  * ceremony, and the save. The logic is in `create/`; this page only lays the steps out.
  */
-const eligibility = createEligibility(walletStore.loggedWallet);
+// The flow is the wallet's; a hardware wallet's flag arrives with the flags, after this page may
+// have opened, so it holds the page back reactively (`deviceClosed`), as on the Vaults overview.
+const eligibility = createEligibility(walletStore.loggedWallet, vaultNetworkOpenNow, () => true);
+const deviceClosed = computed(() => { const e = createEligibility(walletStore.loggedWallet); return 'reason' in e && e.reason === 'DEVICE_NOT_OPEN'; });
 const keySource: KeySource = eligibility.ok ? eligibility.keySource : 'password';
 const { t } = useTranslation();
 const route = useRoute();
@@ -213,6 +267,9 @@ async function inviteAuth(password: string): Promise<InviteAuth> {
   const wallet = walletStore.loggedWallet;
   if (!wallet || !eligibility.ok || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
   if (keySource === 'passkey') return passKeyAuth(wallet);
+  if (keySource === 'ledger') return ledgerAuth(wallet);
+  if (keySource === 'keystone') return keystoneAuth(wallet);
+  if (keySource === 'trezor') return trezorAuth(wallet);
   return keySource === 'password' ? { password } : {};
 }
 
@@ -228,9 +285,26 @@ const flow = eligibility.ok
       const wallet = walletStore.loggedWallet;
       if (!wallet || wallet.id !== eligibility.walletId) throw new OwnAccountKeyError('not-found');
       if (keySource === 'passkey') return passKeyMultisigAccountKey(wallet);
+      if (keySource === 'ledger') return (await import('@/modules/gerovault/ledger/ledgerAttester')).ledgerMultisigAccountKey(wallet);
+      if (keySource === 'keystone') return (await import('@/modules/gerovault/keystone/keystoneAttester')).keystoneMultisigAccountKey(wallet);
+      if (keySource === 'trezor') return (await import('@/modules/gerovault/trezor/trezorAttester')).trezorMultisigAccountKey(wallet);
       return requestMultisigAccountKey(eligibility.walletId, keySource === 'password' ? password : undefined);
     },
     registeredKeyHashes: walletRegisteredKeyHashes,
+    stage: {
+      check: async adding => {
+        const room = await stageVaultRoom(eligibility.network, stageRequest(adding));
+        return 'reason' in room ? room.reason : null;
+      },
+      reserve: async adding => {
+        const { check, token } = await workerStageReservation.reserve(eligibility.network, stageRequest(adding));
+        return {
+          problem: 'reason' in check ? check.reason : null,
+          release: async () => { if (token) await workerStageReservation.release(token); },
+        };
+      },
+      replacing: () => replacementClaim(),
+    },
     invites: {
       client: inviteClient,
       auth: inviteAuth,
@@ -397,6 +471,8 @@ const inviteProps = computed(() => (eligibility.ok
 /** Someone was invited or joined: the setup waits in Vaults, and this screen can close. */
 const setupStarted = computed(() => !!flow?.setup.value?.slots.some(s => s.status !== 'empty'));
 const qrOpen = ref(false);
+/** The keyless role whose QR is on screen (GV-153). */
+const keylessQr = ref<'viewer' | 'proposer' | null>(null);
 
 /** For `GerovaultCreatePage`, which decides whether entering the route again rebuilds this page. */
 const emit = defineEmits<{ (e: 'entry', state: CreateEntryState): void; (e: 'restart'): void }>();
@@ -417,12 +493,64 @@ async function cancelPending(setupId: string): Promise<void> {
   if (flow) flow.unlockProblem.value = null;
 }
 
+// The limited release's vault count (GV-37). The page reads it as it opens, each time it is shown
+// again (it is kept alive, and a vault may have been joined meanwhile) and when what it replaces or
+// reserves changes; the flow reads it again at unlock and at save. Closed until read.
+//
+// Only a replacement the page found frees a place, and the worker checks it against the stored record
+// every time, by its kind: the renewal the flow took from a vault this wallet holds (`renewalOf`), or
+// the change of owners stored on the old vault (`successorOf`, set only by `takeChange`), named by its
+// start time, so a change stopped or started again in another window frees nothing. A `?renew=` or
+// `?successor=` link alone frees nothing.
+function replacementClaim(): ReplacementClaim | undefined {
+  if (!eligibility.ok) return undefined;
+  const renewal = flow?.renewalOf.value?.vaultId;
+  if (renewal) return { kind: 'renewal', walletId: eligibility.walletId, vaultId: renewal };
+  const successor = flow?.successorOf.value?.vaultId;
+  const change = oldRecord.value?.vaultId === successor ? oldRecord.value?.ownerChange : undefined;
+  return successor && change && oldWalletId.value !== undefined
+    ? { kind: 'ownerChange', walletId: oldWalletId.value, vaultId: successor, startedAt: change.startedAt }
+    : undefined;
+}
+function stageRequest(adding: readonly string[] = []): StageRoomRequest {
+  const replacing = replacementClaim();
+  const ownSetup = flow?.setup.value?.setupId;
+  return { adding: [...adding, ...(ownSetup ? [`setup:${ownSetup}`] : [])], ...(replacing ? { replacing } : {}) };
+}
+const stageRoom = ref<VaultCountCheck | null>(null);
+let stageReads = 0;
+function readStageRoom(): void {
+  if (!flow || !eligibility.ok) return;
+  const read = ++stageReads;
+  void stageVaultRoom(eligibility.network, stageRequest()).then(room => { if (read === stageReads) stageRoom.value = room; });
+}
+readStageRoom();
+onActivated(readStageRoom);
+watch(() => [flow?.renewalOf.value?.vaultId, flow?.successorOf.value?.vaultId, flow?.setup.value?.setupId], readStageRoom);
+const stageRefusal = computed(() => (stageRoom.value && !flow?.saved.value ? vaultCountRefusal(stageRoom.value) : null));
+const stageLoading = computed(() => !!flow && eligibility.ok && releaseVaultCount(eligibility.network) !== null && stageRoom.value === null);
+
+/** The stage, vault count and dollar cap (null: none) of a network in the release, for the note on the first step. */
+const releaseLimits = computed(() => {
+  if (!eligibility.ok) return null;
+  const stage = releaseStage(eligibility.network);
+  const count = releaseVaultCount(eligibility.network);
+  return stage === null || count === null ? null : { stage, count, cap: releaseCapUsd(eligibility.network) };
+});
+
 // The flow belongs to the wallet it started with; switching wallets mid-flow ends it.
 const walletChanged = computed(() => eligibility.ok && walletStore.loggedWallet?.id !== eligibility.walletId);
 
 const unavailableKey = computed(() => {
   if (walletChanged.value) return 'gerovault.create.unavailable.walletChanged';
+  if (deviceClosed.value) return UNAVAILABLE_KEYS.DEVICE_NOT_OPEN;
   return eligibility.ok === false ? UNAVAILABLE_KEYS[eligibility.reason] : UNAVAILABLE_KEYS.NO_WALLET;
+});
+
+// The other reasons come first: the count is read only for a flow that could otherwise go on.
+const unavailableLine = computed(() => {
+  const refusal = stageRefusal.value;
+  return refusal && flow && !walletChanged.value && !deviceClosed.value ? t(refusal) : t(unavailableKey.value);
 });
 
 const networkName = computed(() => walletStore.loggedWallet?.network ?? '');

@@ -55,9 +55,13 @@ import {
   type VerificationView,
 } from './createVault';
 import { OwnAccountKeyError, type OwnAccountKeyErrorCode } from './ownAccountKeyFlow';
+import { LedgerVaultError, isLedgerVaultErrorCode, type LedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KeystoneVaultError, isKeystoneVaultErrorCode, type KeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
+import { TrezorVaultError, isTrezorVaultErrorCode, type TrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import type { RenewalTerms } from '@/modules/gerovault/backup/backupCountdown';
 import type { SuccessorCosigner, SuccessorTerms } from '@/modules/gerovault/changeOwners/changeOwnersModel';
 import { VaultKeyGroupError, resolveSameKeyWalletIds, vaultsOfRecords } from './vaultKeyGroup';
+import type { ReplacementClaim } from '@/modules/gerovault/release/stageVaultCount';
 
 export const CREATE_STEPS = ['template', 'cosigners', 'backup', 'verify'] as const;
 export type CreateStep = (typeof CREATE_STEPS)[number];
@@ -97,10 +101,30 @@ export interface CreateVaultDeps {
    * the flow is the paste flow only.
    */
   readonly invites?: CreateInviteDeps;
+  /**
+   * The release stage's vault count (`release/stageVaultCount.ts`; counted in the worker). Absent:
+   * not counted (a test of something else).
+   */
+  readonly stage?: CreateStageDeps;
 }
 
+/** The release stage's vault count as the create flow uses it (GV-37). */
+export interface CreateStageDeps {
+  /** Whether the new vault fits, taking no place: asked at unlock, before anything else. Null when it fits. */
+  check(adding: readonly string[]): Promise<StageProblem | null>;
+  /** Takes a place for the save (its vault id and its own setup completed), given back by `release`. */
+  reserve(adding: readonly string[]): Promise<{ readonly problem: StageProblem | null; release(): Promise<void> }>;
+  /** The vault this one validly replaces, as the page found it; the worker checks it again. */
+  replacing(): ReplacementClaim | undefined;
+}
+
+/** Why the release stage's vault count refused a new vault. */
+export type StageProblem = 'STAGE_FULL' | 'COUNT_UNKNOWN';
+
 export interface CreateInviteDeps {
-  readonly client: Pick<InviteClient, 'status' | 'holds' | 'startSetup' | 'unlockSetup' | 'updateTerms' | 'getSetup' | 'refreshSetup' | 'invite' | 'link' | 'withdrawLink' | 'remind' | 'revoke' | 'markVerified' | 'completeSetup' | 'cancelSetup'>;
+  readonly client: Pick<InviteClient, 'status' | 'holds' | 'startSetup' | 'unlockSetup' | 'updateTerms' | 'getSetup' | 'refreshSetup' | 'invite' | 'link' | 'withdrawLink' | 'remind' | 'revoke' | 'markVerified' | 'completeSetup' | 'cancelSetup'>
+    /** Viewers and proposers (GV-153); absent where the setup has none to manage. */
+    & Partial<Pick<InviteClient, 'removeKeyless' | 'admitKeyless' | 'finishSetupNow'>>;
   /** The credential of one request from what the user typed (`passKeyAuth` for a PassKey wallet). */
   readonly auth: (password: string) => Promise<InviteAuth>;
   /** Reopen this setup (the Vaults overview's "Continue setup"). */
@@ -147,17 +171,22 @@ export type AddressActivity = 'unknown' | 'checking' | 'none' | 'used' | 'unread
 /** Why this wallet's keys could not be unlocked. */
 export type UnlockProblem =
   | OwnAccountKeyErrorCode
+  | LedgerVaultErrorCode
+  | KeystoneVaultErrorCode
+  | TrezorVaultErrorCode
   | 'TOO_MANY_PENDING'
   | 'INDEX_SPACE_EXHAUSTED'
   | 'INVALID_HISTORY'
   | 'STORE_UNAVAILABLE'
+  | 'DEVICE_NOT_OPEN'
   | 'KEY_GROUP_UNAVAILABLE'
   /** The chain could not be checked for vaults that already use this wallet's keys. */
   | 'CHAIN_UNREADABLE'
   /** The chain cannot be checked on this network until Gero changes (`chainScanProblem`). */
   | 'CHAIN_UNSUPPORTED'
   | 'NETWORK'
-  | 'EXPIRED';
+  | 'EXPIRED'
+  | StageProblem;
 
 export interface DraftRow extends CosignerDraft {
   /** A local key for lists. */
@@ -168,6 +197,7 @@ export interface DraftRow extends CosignerDraft {
 
 /** The unlock problem of an invitation error. */
 function unlockProblemOf(code: InviteClientCode): UnlockProblem {
+  if (isLedgerVaultErrorCode(code) || isKeystoneVaultErrorCode(code) || isTrezorVaultErrorCode(code)) return code;
   switch (code) {
     case 'WRONG_PASSWORD': return 'wrong-password';
     case 'THROTTLED': return 'throttled';
@@ -181,6 +211,9 @@ function unlockProblemOf(code: InviteClientCode): UnlockProblem {
     case 'CHAIN_UNREADABLE':
     case 'CHAIN_UNSUPPORTED':
     case 'EXPIRED':
+    case 'DEVICE_NOT_OPEN':
+    case 'STAGE_FULL':
+    case 'COUNT_UNKNOWN':
       return code;
     case 'NETWORK':
     case 'RATE_LIMITED':
@@ -306,7 +339,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
       const auth = await inv.auth(password);
       answer = setup.value
         ? await inv.client.unlockSetup(setup.value.setupId, auth)
-        : await inv.client.startSetup({ walletId: deps.walletId, name: template.name.trim() || inv.untitledName, owners: template.owners, threshold: template.threshold }, auth);
+        : await inv.client.startSetup({ walletId: deps.walletId, name: template.name.trim() || inv.untitledName, owners: template.owners, threshold: template.threshold, ...stageReplacing() }, auth);
     } catch (error) {
       const code = error instanceof InviteClientError ? error.code : 'SERVER';
       unlockProblem.value = unlockProblemOf(code);
@@ -371,14 +404,17 @@ export function useCreateVault(deps: CreateVaultDeps) {
   }
   const revokeCosigner = (n: number) => onSetup((inv, id) => inv.client.revoke(id, n), n);
 
-  /** A one-time QR (10 minutes) or a link to copy. Null when it could not be made (`inviteProblem` says why). */
-  async function makeLink(kind: 'qr' | 'link'): Promise<LinkAnswer | null> {
+  /**
+   * A one-time QR (10 minutes) or a link to copy, for an owner, or for a viewer or a proposer (`role`,
+   * GV-153). Null when it could not be made (`inviteProblem` says why).
+   */
+  async function makeLink(kind: 'qr' | 'link', role?: 'viewer' | 'proposer'): Promise<LinkAnswer | null> {
     const inv = deps.invites;
     const current = setup.value;
     if (!inv || !current) return null;
     inviteProblem.value = null;
     try {
-      const answer = await inv.client.link(current.setupId, kind);
+      const answer = await inv.client.link(current.setupId, kind, role);
       setup.value = answer.setup;
       return answer;
     } catch (error) {
@@ -386,6 +422,13 @@ export function useCreateVault(deps: CreateVaultDeps) {
       return null;
     }
   }
+
+  /** Removes a viewer or proposer before the bindings round (GV-153); its device is told. */
+  const removeKeyless = (deviceId: string) => onSetup((inv, id) => (inv.client.removeKeyless ? inv.client.removeKeyless(id, deviceId) : Promise.reject(new Error('unsupported'))));
+  /** The initiator admits a viewer or proposer, or takes it back (GV-153). */
+  const admitKeyless = (deviceId: string, admit: boolean) => onSetup((inv, id) => (inv.client.admitKeyless ? inv.client.admitKeyless(id, deviceId, admit) : Promise.reject(new Error('unsupported'))));
+  /** Finishes the setup without the viewers and proposers still to sign or be admitted (GV-153). */
+  const finishKeylessNow = () => onSetup((inv, id) => (inv.client.finishSetupNow ? inv.client.finishSetupNow(id) : Promise.reject(new Error('unsupported'))));
 
   async function withdrawLink(joinTokenHash: string): Promise<void> {
     const current = setup.value;
@@ -499,12 +542,25 @@ export function useCreateVault(deps: CreateVaultDeps) {
   const unlocking = ref(false);
   const unlockProblem = ref<UnlockProblem | null>(null);
 
+  /** The replacement claim for a new setup, when the page found one (the worker checks it again). */
+  function stageReplacing(): { replacing?: ReplacementClaim } {
+    const replacing = deps.stage?.replacing();
+    return replacing ? { replacing } : {};
+  }
+
   async function unlock(password: string): Promise<void> {
     if (unlocking.value) return;
     if (own.value && !(invitesActive.value && setup.value && !setup.value.signerReady)) return;
     unlocking.value = true;
     unlockProblem.value = null;
     try {
+      // The stage's vault count first: nothing is asked for or read once it is full. A new setup is
+      // counted again by the worker as it starts, and the save takes its place in the worker too.
+      const counted = await deps.stage?.check(setup.value ? [`setup:${setup.value.setupId}`] : []);
+      if (counted) {
+        unlockProblem.value = counted;
+        return;
+      }
       if (invitesActive.value && deps.invites) {
         await unlockByInvitation(deps.invites, password);
         return;
@@ -551,7 +607,7 @@ export function useCreateVault(deps: CreateVaultDeps) {
       try {
         account = await deps.unlockAccountKey(password);
       } catch (error) {
-        unlockProblem.value = error instanceof OwnAccountKeyError ? error.code : 'not-supported';
+        unlockProblem.value = error instanceof OwnAccountKeyError || error instanceof LedgerVaultError || error instanceof KeystoneVaultError || error instanceof TrezorVaultError ? error.code : 'not-supported';
         return;
       }
       let registered: ReadonlySet<string>;
@@ -936,7 +992,19 @@ export function useCreateVault(deps: CreateVaultDeps) {
         }
         if (invitationTakesIndex(input.ownIndex, holds, setup.value?.setupId)) throw new IndexHeldError();
       }
-      saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value, others);
+      // The stage's vault count takes a place in the worker for this save (its own setup and the vault
+      // itself are no new place, and a replacement is checked against the stored record again), and
+      // gives it back once the vault is stored or the save failed.
+      const held = await deps.stage?.reserve([input.vaultId, ...(setup.value ? [`setup:${setup.value.setupId}`] : [])]);
+      if (held?.problem) {
+        saveProblem.value = held.problem;
+        return null;
+      }
+      try {
+        saved.value = await saveCreatedVault(deps.store, deps.walletId, input, records.value, others);
+      } finally {
+        await held?.release();
+      }
       // The vault holds the index now: the setup closes on gero-sync (its open invitations end).
       if (setup.value && deps.invites) {
         const done = await deps.invites.client.completeSetup(setup.value.setupId, saved.value.vaultId).catch(() => null);
@@ -994,6 +1062,9 @@ export function useCreateVault(deps: CreateVaultDeps) {
     resumePolling,
     revokeCosigner,
     makeLink,
+    removeKeyless,
+    admitKeyless,
+    finishKeylessNow,
     withdrawLink,
     refreshSetup,
     cancelSetup,

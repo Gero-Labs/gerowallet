@@ -386,7 +386,7 @@ describe('the History list', () => {
   it('counts nothing for a row this device could not read, and says how many it left out (GV-34)', async () => {
     const wrapper = await mountList(null, { ledger: new Map([[payment.id, entries.payment]]) });
     expect(row(wrapper, deposit).get('[data-test="vault-history-icon"]').attributes('data-kind')).toBe('neutral');
-    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toBe('1 of 3 reconciled on this device');
+    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toBe('1 of 3 checked on this device');
     expect(tile(wrapper, 'in')).toContain('0.00 ADA');
     expect(tile(wrapper, 'in')).toContain('0 deposits');
     expect(tile(wrapper, 'fees')).toContain('1 request');
@@ -637,12 +637,12 @@ describe('"Your sync" as an icon', () => {
     const wrapper = mount(VaultSyncIcon, { props: { state: 'loading', readMark: [], now: () => clock }, global: global() });
     const icon = () => wrapper.get('[data-test="vault-sync"]');
     expect(icon().attributes('data-state')).toBe('reading');
-    expect(icon().attributes('aria-label')).toBe('Your sync: Reading, not read yet');
+    expect(icon().attributes('aria-label')).toBe('Sync: Updating, not updated yet');
     expect(icon().find('.mdi-lan-pending').exists()).toBe(true);
 
     await wrapper.setProps({ state: 'ready', readMark: [1] });
     expect(icon().attributes('data-state')).toBe('fresh');
-    expect(icon().attributes('aria-label')).toBe('Your sync: Fresh, read 0s ago');
+    expect(icon().attributes('aria-label')).toBe('Sync: Up to date, updated 0s ago');
     expect(icon().find('.mdi-lan-connect').exists()).toBe(true);
 
     // The next read fails: stale, and since when.

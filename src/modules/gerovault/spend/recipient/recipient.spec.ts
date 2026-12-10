@@ -139,6 +139,6 @@ describe('the recipient field', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     await nextTick();
     expect(value.v.choice).toBeNull();
-    expect(wrapper.text()).toContain('No such handle');
+    expect(wrapper.text()).toContain('This handle doesn\'t exist');
   });
 });

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as ledger8 from '@midnight-ntwrk/ledger-v8';
 import * as ledger9 from '@midnightntwrk/ledger-v9';
 import { assertLocalProverPayload, createLocalProverServingOptions, localProverProfile } from './localProverProfile';
-import { PROOF_SERVER_DOCKER_TAG, PROOF_SERVER_DOCKER_TAG_LEDGER9 } from '@/chains/midnight/midnightConfig';
+import { PROOF_SERVER_DOCKER_TAG_LEDGER9 } from '@/chains/midnight/midnightConfig';
 
 const legacy = ledger8.Transaction.fromParts('preprod').serialize();
 const ledger9Tx = (network: string) => ledger9.Transaction.fromParts(network).serialize();
@@ -37,9 +37,9 @@ describe('local prover profile by ledger', () => {
     };
     const before = createLocalProverServingOptions('legacy', deps);
     const after = createLocalProverServingOptions('ledger9', deps);
-    expect(before.getProver()?.proverLedgerVersion).toBe(PROOF_SERVER_DOCKER_TAG);
-    expect(after.getProver()?.proverLedgerVersion).toBe(PROOF_SERVER_DOCKER_TAG_LEDGER9);
-    expect(PROOF_SERVER_DOCKER_TAG_LEDGER9).toBe('9.0.0');
+    // The wire value paired phones pin, exactly (proveService refuses any other).
+    expect(before.getProver()?.proverLedgerVersion).toBe('8.1.0');
+    expect(after.getProver()?.proverLedgerVersion).toBe('9.0.0');
     expect(after.serving.ledgerVersion).toBe(after.getProver()?.proverLedgerVersion);
     expect(after.serving.isServingEnabled('stranger')).toBe(false);
     await expect(after.serving.prove(legacy)).rejects.toThrow('selected local prover profile');
@@ -49,5 +49,11 @@ describe('local prover profile by ledger', () => {
     await expect(before.serving.prove(ledger9Tx('preprod'))).rejects.toThrow(); // old service never adopts new bytes
     advertised = false;
     expect(after.getProver()).toBeUndefined();
+  });
+
+  it('advertises 9.0.0 to paired phones while suggesting a newer 9.0.x release', () => {
+    const deps = { isAdvertised: () => true, isServingEnabled: () => true, checkProverHealth: async () => true, prove: async () => new Uint8Array() };
+    expect(PROOF_SERVER_DOCKER_TAG_LEDGER9).toBe('9.0.2');
+    expect(createLocalProverServingOptions('ledger9', deps).serving.ledgerVersion).toBe('9.0.0');
   });
 });
