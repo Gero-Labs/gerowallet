@@ -151,8 +151,8 @@ onMounted(() => {
 }
 
 .tx-details {
-  background-color: #0F0F0F !important;
-  border: 1px solid #272930 !important;
+  background-color: var(--g-field) !important;
+  border: 1px solid var(--g-field-line) !important;
   border-radius: 10px;
   padding: 8px;
   display: grid;
@@ -160,7 +160,7 @@ onMounted(() => {
   grid-auto-rows: minmax(32px, auto);
 
   .bg {
-    background: linear-gradient(93.33deg, #000000 6.91%, #006a57 185.93%);
+    background: linear-gradient(93.33deg, var(--g-canvas) 6.91%, #006a57 185.93%);
   }
 
   .total,
@@ -171,7 +171,7 @@ onMounted(() => {
 
   .assets,
   .provider {
-    color: white;
+    color: var(--g-text-0);
     grid-column: 1;
 
     font-size: 14px;
@@ -260,7 +260,7 @@ a.asset-entry {
   display: block;
   padding: 4px 10px;
 
-  color: white;
+  color: var(--g-text-0);
   font-size: 12px;
   font-weight: 400;
   line-height: 18px;

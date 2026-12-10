@@ -1,11 +1,11 @@
 <template>
   <PopupHeader :title="t('navigation.connectWithGeroDashboard')" ref="popupHeader">
     <v-card-text class="d-flex flex-column align-content-space-between pa-0 fill-height">
-      <v-card-title class="justify-center text-center pt-0" style="color: white; font-size: 14px; word-break: break-word">
+      <v-card-title class="justify-center text-center pt-0" style="color: var(--g-text-0); font-size: 14px; word-break: break-word">
         {{ $t('navigation.confirmUrlBeforeGranting') }}
       </v-card-title>
       <EmbeddedSiteWarning class="mb-2" :embedded-in="embeddedIn" />
-          <section style="font-weight: bold; color: white; font-size: 16px">
+          <section style="font-weight: bold; color: var(--g-text-0); font-size: 16px">
             {{ $t('navigation.allowTheSiteTo') }}
           </section>
           <section style="font-size: 16px">
@@ -18,7 +18,7 @@
                 :label="$t('navigation.viewAddressAndBalance')"
               ></v-checkbox>
             </div>
-            <div style="color: white">
+            <div style="color: var(--g-text-0)">
               <br/>
               <p class="ml-9">{{ $t('miniGero.futureTransactionsNote') }}</p>
             </div>

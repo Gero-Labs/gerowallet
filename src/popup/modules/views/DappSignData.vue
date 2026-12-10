@@ -3,10 +3,10 @@
     <PopupHeader :title="t('navigation.signData')" :show-website="!(vmProxy.$route.query['website'] === 'undefined' || Object.keys(vmProxy.$route.query).length === 0)" :disabled="loading">
       <v-card-text class="d-flex flex-column align-content-space-between pa-0 fill-height">
         <EmbeddedSiteWarning class="mb-2" :embedded-in="request?.embeddedIn" />
-        <v-card-title class="pa-0" style="color: white; font-size: 14px">
+        <v-card-title class="pa-0" style="color: var(--g-text-0); font-size: 14px">
           The website requested a signature
         </v-card-title>
-        <v-card flat variant="outlined" style="background-color: #141414!important;flex: 1 1 auto; overflow-y: auto; max-height: 100%; height: 0;" class="pa-2" height="157">
+        <v-card flat variant="outlined" style="background-color: var(--g-well)!important;flex: 1 1 auto; overflow-y: auto; max-height: 100%; height: 0;" class="pa-2" height="157">
           <v-card flat class="overflow-y-auto transparent" height="143">
             <v-card-text class="dapp-sign-details pa-0">
               {{message}}
@@ -57,20 +57,20 @@
               </v-btn>
             </v-col>
             <v-col cols="12" v-else-if="loggedWallet.type === WalletType.Ledger" class="pt-3 pb-0">
-              <v-card-subtitle class="pa-0 text-center justify-center pt-0" style="color: white">
+              <v-card-subtitle class="pa-0 text-center justify-center pt-0" style="color: var(--g-text-0)">
                 <ToggleSwitch :text-left="t('wallet.usb')" icon-left="mdi-usb" :text-right="t('wallet.bluetooth')" icon-right="mdi-bluetooth" :model-value="isBT" @update:model-value="isBT = $event" :disabled="loading" />
               </v-card-subtitle>
             </v-col>
             <v-col cols="12" v-else-if="loggedWallet.type === WalletType.Trezor" class="pt-3 pb-0">
               <v-alert type="info" color="primary" variant="text" border="start" density="compact" class="py-1 my-0" style="line-height: 1.2">
-                <span style="color: white; font-size: 12px">
+                <span style="color: var(--g-text-0); font-size: 12px">
                   {{ $t('wallet.confirmOnTrezor') }}
                 </span>
               </v-alert>
             </v-col>
             <v-col cols="12" v-else-if="loggedWallet.type === WalletType.Keystone" class="pt-3 pb-0">
               <v-alert type="info" color="primary" variant="text" border="start" density="compact" class="py-1 my-0" style="line-height: 1.2">
-                <span style="color: white; font-size: 12px">
+                <span style="color: var(--g-text-0); font-size: 12px">
                   {{ $t('wallet.scanQRWithKeystone') }}
                 </span>
               </v-alert>
@@ -105,7 +105,7 @@
         class="hardwareOverlay align-center justify-center"
       >
         <v-alert
-          color="white"
+          :color="scrimText"
           density="compact"
           variant="outlined"
           type="info"
@@ -123,7 +123,7 @@
           </ul>
         </v-alert>
         <v-alert
-          color="white"
+          :color="scrimText"
           density="compact"
           variant="outlined"
           type="info"
@@ -205,6 +205,8 @@ import { Bip32PrivateKey, Ed25519PublicKey } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 
 const { t } = useTranslation();
+// The Keystone QR overlay dims with Vuetify's black scrim in both appearances.
+const scrimText = 'white'; // theme-invariant: on the black Keystone QR scrim
 
 const { loggedWallet, config, keys } = toRefs(walletStore);
 const vmProxy = getCurrentInstance()!.proxy;
@@ -763,6 +765,6 @@ onMounted(async () => {
   line-height: 20px;
   word-wrap: break-word;
   white-space: pre-line;
-  color: white !important;
+  color: var(--g-text-0) !important;
 }
 </style>
