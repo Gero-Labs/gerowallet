@@ -17,9 +17,10 @@
 
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, nextTick } from 'vue';
-import { createChart, AreaSeries, type IChartApi, type SolidColor, type UTCTimestamp } from 'lightweight-charts';
+import { createChart, AreaSeries, type IChartApi, type ISeriesApi, type SolidColor, type UTCTimestamp } from 'lightweight-charts';
 import type { OrderBook } from '@/api/market-api';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
+import { depthSeriesColors } from '@/modules/market/utils/depthChartColors';
 import { formatCompact } from '@/shared/utils/format';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
@@ -36,9 +37,13 @@ const props = defineProps<{
 
 const chartEl = ref<HTMLElement>();
 let chart: IChartApi | null = null;
+let bidSeries: ISeriesApi<'Area'> | null = null;
+let askSeries: ISeriesApi<'Area'> | null = null;
 
 function removeChart() {
   if (chart) { try { chart.remove(); } catch { /* already gone */ } chart = null; }
+  bidSeries = null;
+  askSeries = null;
 }
 
 async function onBook(book: OrderBook | null) {
@@ -125,20 +130,18 @@ function renderChart() {
     },
   });
 
-  const bidSeries = chart.addSeries(AreaSeries, {
-    lineColor: '#26FAB0',
-    topColor: 'rgba(38,250,176,0.3)',
-    bottomColor: 'rgba(38,250,176,0.02)',
+  // Bids and asks in the theme's tokens (the dark values are the colours this chart always drew).
+  const colors = depthSeriesColors();
+  bidSeries = chart.addSeries(AreaSeries, {
+    ...colors.bid,
     lineWidth: 2,
     priceLineVisible: false,
     lastValueVisible: false,
     crosshairMarkerVisible: false,
   });
 
-  const askSeries = chart.addSeries(AreaSeries, {
-    lineColor: '#FF5252',
-    topColor: 'rgba(255,82,82,0.3)',
-    bottomColor: 'rgba(255,82,82,0.02)',
+  askSeries = chart.addSeries(AreaSeries, {
+    ...colors.ask,
     lineWidth: 2,
     priceLineVisible: false,
     lastValueVisible: false,
@@ -151,7 +154,14 @@ function renderChart() {
 }
 
 watch(() => props.orderBook, book => { void onBook(book); }, { immediate: true });
-watch(resolvedTheme, () => chart?.applyOptions(chartChrome()));
+// A theme flip re-colours the drawn chart in place: axes and grid, then both series.
+watch(resolvedTheme, () => {
+  if (!chart) return;
+  chart.applyOptions(chartChrome());
+  const colors = depthSeriesColors();
+  bidSeries?.applyOptions(colors.bid);
+  askSeries?.applyOptions(colors.ask);
+});
 
 // Re-render chart when container becomes visible / resizes (tab switch)
 let resizeObserver: ResizeObserver | null = null;
