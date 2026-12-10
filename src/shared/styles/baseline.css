@@ -390,11 +390,26 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
 .g-prose--compact hr { margin: var(--g-s-3) 0; }
 .g-prose--compact th, .g-prose--compact td { padding: var(--g-s-1) var(--g-s-2); }
 
-/* Light: the bundled Cardano and Midnight marks (chain logo, ADA, NIGHT) are pale
-   on a transparent ground, so on a light surface they vanish. An ink plate behind
-   them keeps them visible; the selector needs the light theme, so dark is untouched. */
-:root[data-theme='light'] img[src$='/cardano.svg'],
-:root[data-theme='light'] img[src$='/midnight.svg'] {
+/* Light: the bundled Cardano mark (chain logo, ADA) is pale on a transparent ground,
+   so on a light surface it vanishes. An ink plate behind it keeps it visible; the
+   selector needs the light theme, so dark is untouched. */
+:root[data-theme='light'] img[src$='/cardano.svg'] {
   background: var(--g-logo-plate);
   border-radius: 50%;
+}
+
+/* Light: the Midnight mark (the bundled file, or NIGHT's logo from market data, which
+   carries .g-logo-mono) is a pale ring on a transparent ground; in light it is drawn
+   black, as the mark is printed on white. */
+:root[data-theme='light'] img[src$='/midnight.svg'],
+:root[data-theme='light'] .g-logo-mono img,
+:root[data-theme='light'] img.g-logo-mono {
+  filter: brightness(0);
+}
+
+/* Light: the header's image icons (Mini mode, Settings) are pale SVGs drawn as <img>,
+   so they cannot take a text colour; draw them as ink. Dark keeps the files as they are. */
+:root[data-theme='light'] .toolbar-icon-btn img {
+  filter: brightness(0);
+  opacity: 0.8;
 }

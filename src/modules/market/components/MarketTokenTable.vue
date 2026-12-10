@@ -57,7 +57,7 @@
     <!-- Token name column -->
     <template v-slot:[`item.name`]="{ item }">
       <div class="name-cell d-flex align-center">
-        <div class="token-avatar mr-2" style="position: relative; width: 26px; height: 26px; flex-shrink: 0;">
+        <div :class="['token-avatar', 'mr-2', { 'g-logo-mono': item.ticker === 'NIGHT' }]" style="position: relative; width: 26px; height: 26px; flex-shrink: 0;">
           <v-avatar size="26">
             <img v-if="item.img" :src="item.img" :alt="`${item.ticker} Logo`" @error="handleImgError" />
             <img v-else-if="chainLogo" :src="chainLogo" :alt="`${item.ticker} Logo`" style="opacity: 0.5" />
