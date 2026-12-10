@@ -71,6 +71,17 @@
           <div class="token-amount text-caption grey--text">
             {{ hideBalances ? '••••••' : formattedAdaBalance }}
           </div>
+          <!-- The ADA above locked with dApp staking positions: shown, never sendable. -->
+          <template v-if="!hideBalances">
+            <DappStakedChip
+              v-for="part in adaToken.stakedInDapps ?? []"
+              :key="part.dappName"
+              :dapp-name="part.dappName"
+              :balance="wholeUnits(adaToken, part.quantity)"
+              :ticker="nativeTicker"
+              class="token-staked-chip"
+            />
+          </template>
         </div>
       </div>
       <div class="token-right">
@@ -200,7 +211,7 @@ import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import { formatTokenQuantity, formatUsd } from '@/shared/utils/format';
-import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits } from '../composables/listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, withStakedLovelace } from '../composables/listedTokens';
 import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
 import DappStakedChip from '@/shared/components/DappStakedChip.vue';
@@ -342,7 +353,8 @@ const adaPrice = computed(() => adaData.value?.priceUsd || priceStore.adaUsd?.la
 // ADA balance from UTXOs (in lovelace) — shared composable
 const { adaLovelace: adaBalanceLovelace } = useAdaLovelace();
 
-const adaBalanceAda = computed(() => adaBalanceLovelace.value / 1_000_000);
+// Spendable plus what is staked in dApps (adaToken), as the dashboard's ADA row counts it.
+const adaBalanceAda = computed(() => wholeUnits(adaToken.value, rowTotalQuantity(adaToken.value)));
 
 const formattedAdaBalance = computed(() => {
   const val = adaBalanceAda.value;
@@ -368,7 +380,9 @@ const adaPriceChange = computed<number | null>(() => {
   return adaData.value?.priceChange24h ?? priceStore.adaUsd?.priceChangePercentage ?? null;
 });
 
-const adaToken = computed(() => ({
+// ADA locked with dApp staking positions folds in as `stakedInDapps` (withStakedLovelace), as on
+// the dashboard; `quantity` stays the spendable lovelace. The Send sheet reads its own balance.
+const adaToken = computed(() => withStakedLovelace({
   unit: 'lovelace',
   policy_id: '',
   name: nativeTicker.value,
@@ -379,7 +393,7 @@ const adaToken = computed(() => ({
   verified: true,
   price: adaPrice.value,
   change: adaPriceChange.value,
-}));
+}, walletStore.dappStaked));
 
 // walletStore.tokens (enriched with img, verified, isScam from resolver) plus the CIP-113
 // holdings and the tokens staked in dApps, filtered by the rule HomePage's header count uses too
@@ -397,7 +411,7 @@ const filteredTokens = computed(() =>
 
 // A truly empty wallet holds no ADA and no other tokens. In that case we hide
 // the pinned ADA-0 row and show a single empty state instead of a "0" holding.
-const isEmpty = computed(() => adaBalanceLovelace.value === 0 && filteredTokens.value.length === 0);
+const isEmpty = computed(() => rowTotalQuantity(adaToken.value) === 0 && filteredTokens.value.length === 0);
 
 function getTokenImg(token: TokenLike): string {
   const name = token.metadata?.ticker || token.name || token.metadata?.name;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, type DecimalsRow, type ListableToken } from './listedTokens';
+import { listedTokens, rowTotalQuantity, withStakedLovelace, tokenRowDecimals, wholeUnits, type DecimalsRow, type ListableToken } from './listedTokens';
 import { formatTokenQuantity } from '@/shared/utils/format';
 import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 
@@ -132,5 +132,28 @@ describe('rowTotalQuantity', () => {
   it('is the record\'s quantity when nothing is staked', () => {
     expect(rowTotalQuantity({ quantity: 42 })).toBe(42);
     expect(rowTotalQuantity({})).toBe(0);
+  });
+});
+
+// The side panel's pinned ADA row, as the dashboard's (useHoldingsValuation): ADA staked in a dApp
+// folds into it, the row's own quantity stays the spendable part a Send can use.
+describe('withStakedLovelace', () => {
+  const ada = { unit: 'lovelace', policy_id: '', quantity: 12_697_990_000, decimals: 6 };
+
+  it('carries the staked lovelace as parts and counts it in the row total, the quantity untouched', () => {
+    const row = withStakedLovelace(ada, {
+      v1: { dappName: 'FluidTokens', lovelace: '2000000', units: { fldt: '900' } },
+      v2: { dappName: 'FluidTokens', lovelace: '610000', units: {} },
+    });
+    expect(row.stakedInDapps).toEqual([{ dappName: 'FluidTokens', quantity: 2_610_000 }]);
+    expect(row.quantity).toBe(12_697_990_000);
+    expect(wholeUnits(row, rowTotalQuantity(row))).toBeCloseTo(12_700.6, 6);
+    expect(formatTokenQuantity(wholeUnits(row, row.stakedInDapps![0].quantity), 6)).toBe('2.61');
+    expect((ada as { stakedInDapps?: unknown }).stakedInDapps).toBeUndefined();
+  });
+
+  it('is the row itself when no lovelace is staked', () => {
+    expect(withStakedLovelace(ada, null)).toBe(ada);
+    expect(withStakedLovelace(ada, { v1: { dappName: 'FluidTokens', lovelace: '0', units: { fldt: '1' } } })).toBe(ada);
   });
 });

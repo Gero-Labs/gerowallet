@@ -1,4 +1,5 @@
-import { stakedOnlyToken, type StakedOnlySources } from '@/shared/utils/dappStakedUnits';
+import type { DappStakedHoldings } from '@/chrome/dappStaked';
+import { stakedLovelaceParts, stakedOnlyToken, type StakedOnlySources } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
 
 /** The fields that decide whether a token gets a row in the side panel's token list. */
@@ -95,4 +96,15 @@ export function rowTotalQuantity(row: { quantity?: unknown; stakedInDapps?: Stak
   const available = Number(row.quantity ?? 0);
   const staked = (row.stakedInDapps ?? []).reduce((sum, part) => sum + part.quantity, 0);
   return (Number.isFinite(available) ? available : 0) + staked;
+}
+
+/**
+ * The pinned ADA row with the lovelace staked in dApps folded in (stakedLovelaceParts), as the
+ * dashboard's ADA row folds it (useHoldingsValuation): the parts go in `stakedInDapps` on a copy,
+ * `quantity` stays the spendable lovelace, which is all a Send can spend. The row itself when
+ * nothing is staked.
+ */
+export function withStakedLovelace<T extends object>(row: T, holdings: DappStakedHoldings | null | undefined): StakedRow<T> {
+  const parts = stakedLovelaceParts(holdings);
+  return parts.length ? { ...row, stakedInDapps: parts } : row;
 }

@@ -181,7 +181,7 @@ import { Blockchain, Network } from '@/models/types';
 import { useMarketData } from '@/modules/market/composables/useMarketData';
 import { useAdaLovelace } from '../composables/useAdaLovelace';
 import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, type ListableToken } from '../composables/listedTokens';
-import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
+import { stakedLovelaceParts, stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
 import DappStakedBreakdown from '@/shared/components/DappStakedBreakdown.vue';
 import AdaPriceHeroCard from '@/modules/portfolio/components/AdaPriceHeroCard.vue';
@@ -286,7 +286,9 @@ const tokenCount = computed(() => {
   // NIGHT is pinned; every other unshielded colour the wallet holds is a row
   // (TokenList's midnightTokenRows). DUST lives in its own gauge, not the list.
   if (isMidnight.value) return 1 + Object.keys(midnightTokenBalances(midnightStore.utxos)).length;
-  if (adaLovelace.value === 0 && ftCount.value === 0) return 0;
+  // ADA staked in a dApp keeps the pinned row (TokenList's isEmpty counts it too).
+  const stakedLovelace = stakedLovelaceParts(walletStore.dappStaked).reduce((sum, part) => sum + part.quantity, 0);
+  if (adaLovelace.value + stakedLovelace === 0 && ftCount.value === 0) return 0;
   return ftCount.value + 1; // +1 for ADA
 });
 
