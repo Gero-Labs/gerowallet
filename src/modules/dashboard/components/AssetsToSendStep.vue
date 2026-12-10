@@ -13,7 +13,7 @@
             <template v-if="index === 0">
               <v-avatar size="20" class="mr-1">
                 <img
-                  :src="token.img"
+                  :src="tokenImg(token)"
                   :alt="token.ticker"
                   @error="handleImageError($event, token)"
                 />
@@ -35,7 +35,7 @@
                   <div class="token-selector-trigger" v-bind="activatorProps" >
                     <v-avatar size="20" class="mr-1">
                       <img
-                        :src="token.img"
+                        :src="tokenImg(token)"
                         :alt="token.ticker"
                         @error="handleImageError($event, token)"
                       />
@@ -51,7 +51,7 @@
                     @click="swapToken(index, available)"
                   >
                     <v-avatar size="20" class="mr-2">
-                      <img :src="available.img" :alt="available.ticker" />
+                      <img :src="tokenImg(available)" :alt="available.ticker" />
                     </v-avatar>
                     <div class="g-list-content">
                       <v-list-item-title style="font-size: 12px;">{{ available.ticker }}</v-list-item-title>
@@ -163,7 +163,7 @@
               @click="addSpecificToken(token)"
             >
               <v-avatar size="24" class="mr-2">
-                <img :src="token.img" :alt="token.ticker" />
+                <img :src="tokenImg(token)" :alt="token.ticker" />
               </v-avatar>
               <div class="g-list-content">
                 <v-list-item-title style="font-size: 13px;">{{ token.ticker }}</v-list-item-title>
@@ -229,6 +229,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { toRefs, computed, watch, onMounted, ref, nextTick } from 'vue';
 import networks from '@/utils/networks';
+import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
@@ -746,6 +747,11 @@ onMounted(() => {
 
 // Expose for parent access
 defineExpose({ collections, selectedCollectibles, updateCollectibles, decreaseQuantityToSend, increaseQuantityToSend, getAvailableTokens, totalAmounts, lockedAdaForTokens, isAutoMinAda });
+
+// Same logo overrides as the holdings and the side panel (NIGHT wears the white Midnight mark).
+function tokenImg(token: { ticker?: string; name?: string; img?: string }): string {
+  return applyTokenImageOverride(token.ticker || token.name, token.img || '');
+}
 </script>
 
 <style scoped lang="scss">

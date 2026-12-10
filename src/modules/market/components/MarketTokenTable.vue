@@ -272,22 +272,35 @@
 
     <!-- Holdings columns (when showHoldingsColumns) -->
     <template v-slot:[`item.balance`]="{ item }">
-      <div class="d-flex align-center" style="gap: 4px;">
-        <v-tooltip location="top" v-if="item.balance"  content-class="custom-tooltip">
-          <template v-slot:activator="{ props: activatorProps }">
-            <span v-bind="activatorProps"  style="font-size: 12px">{{ hideBalances ? '••••••' : formatBalance(item.balance) }}</span>
-          </template>
-          {{ hideBalances ? '••••••' : item.balance.toLocaleString('en-US', { maximumFractionDigits: 20 }) }}
-        </v-tooltip>
-        <span v-else style="font-size: 12px">—</span>
-        <!-- Decimals couldn't be resolved from any source — the balance above is
-             raw units, not divided by decimals (issue 1003). -->
-        <v-tooltip location="top" v-if="item.decimalsUnknown"  content-class="custom-tooltip">
-          <template v-slot:activator="{ props: activatorProps }">
-            <v-icon size="x-small" color="warning" v-bind="activatorProps" >mdi-help-circle-outline</v-icon>
-          </template>
-          {{ $t('market.decimalsUnknown') }}
-        </v-tooltip>
+      <div class="holdings-balance">
+        <div class="d-flex align-center" style="gap: 4px;">
+          <v-tooltip location="top" v-if="item.balance"  content-class="custom-tooltip">
+            <template v-slot:activator="{ props: activatorProps }">
+              <span v-bind="activatorProps"  style="font-size: 12px">{{ hideBalances ? '••••••' : formatBalance(item.balance) }}</span>
+            </template>
+            {{ hideBalances ? '••••••' : item.balance.toLocaleString('en-US', { maximumFractionDigits: 20 }) }}
+          </v-tooltip>
+          <span v-else style="font-size: 12px">—</span>
+          <!-- Decimals couldn't be resolved from any source — the balance above is
+               raw units, not divided by decimals (issue 1003). -->
+          <v-tooltip location="top" v-if="item.decimalsUnknown"  content-class="custom-tooltip">
+            <template v-slot:activator="{ props: activatorProps }">
+              <v-icon size="x-small" color="warning" v-bind="activatorProps" >mdi-help-circle-outline</v-icon>
+            </template>
+            {{ $t('market.decimalsUnknown') }}
+          </v-tooltip>
+        </div>
+        <!-- The part of the balance staked in a dApp: the balance above counts it, Send does not. -->
+        <template v-if="!hideBalances">
+          <DappStakedChip
+            v-for="part in item.stakedInDapps ?? []"
+            :key="part.dappName"
+            :dapp-name="part.dappName"
+            :balance="part.balance"
+            :ticker="item.ticker"
+            compact
+          />
+        </template>
       </div>
     </template>
 
@@ -684,6 +697,7 @@ function handleImgError(e: Event) {
 }
 
 import { formatPrice, formatCompact, formatBalance, formatChange, changeColor, formatInt } from '@/modules/market/utils/formatters';
+import DappStakedChip from '@/shared/components/DappStakedChip.vue';
 
 /** Build an SVG polyline points string scaled to a 72x22 viewbox from a price series */
 function sparklinePoints(series: number[]): string {
@@ -752,7 +766,10 @@ function customSort(items: MarketToken[], sortByArr: string[], sortDescArr: bool
   const sortKey = sortByArr[0];
   const desc = sortDescArr[0];
 
-  const native = items.filter(i => i.isNative);
+  // The spendable ADA row (with any ADA staked in a dApp folded in) leads; locked ADA (CIP-113,
+  // listings) follows it, in the order the rows came in (Array.prototype.sort is stable).
+  const locked = (i: MarketToken) => (i.isProgrammable || i.isListed ? 1 : 0);
+  const native = items.filter(i => i.isNative).sort((a, b) => locked(a) - locked(b));
   const rest = [...items.filter(i => !i.isNative)];
 
   if (sortKey) {
@@ -776,6 +793,18 @@ function customSort(items: MarketToken[], sortByArr: string[], sortDescArr: bool
 </script>
 
 <style scoped>
+/* A balance cell: the quantity, then any dApp-staked chips under it (compact: "2,083.79 staked",
+   the dApp in its title). Capped so a long amount truncates instead of widening the column, which
+   pushed the table past its card at 1440px and hid the columns on the right. */
+.holdings-balance {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: max-content;
+  max-width: calc(4 * var(--g-s-6) + var(--g-s-2));
+}
+
 .market-token-table :deep(.v-table__wrapper) {
   overflow-x: auto;
 }

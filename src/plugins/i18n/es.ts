@@ -9445,4 +9445,11 @@ export default {
   'settings.ownership.eli5.s7.text': 'Si la clave pequeña recién hecha encaja, la clave maestra es la verdadera.',
   'settings.ownership.eli5.s8.title': 'Solo la respuesta sale de la sala',
   'settings.ownership.eli5.s8.text': 'Sale una sola palabra: coincide. Solo sale si entró la clave maestra verdadera, y no dice nada sobre la clave. Una copia no pasa.',
+
+  // dApp-staked holdings: tokens and ADA staked in an allowlisted dApp, the user's but held by its contract.
+  'dappStaked.chip': '{amount} en staking · {dapp}',
+  'dappStaked.chipShort': '{amount} en staking',
+  'dappStaked.stakedIn': 'En staking · {dapp}',
+  'dappStaked.unstakeHint': 'Estos tokens están en el contrato de {dapp}. Retíralos del staking en {dapp} para enviarlos.',
+  'dappStaked.adaUnstakeHint': 'Estos ADA están en el contrato de {dapp}. Retíralos del staking en {dapp} para enviarlos.',
 }

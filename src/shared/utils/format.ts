@@ -173,6 +173,11 @@ export function formatLovelaceAsAda2(lovelace: bigint): string {
   return `${negative && absolute >= 10_000n ? '-' : ''}${whole}.${cents}`;
 }
 
+/** A balance already in whole units, with exactly two decimals, grouped: 2083.786213 -> "2,083.79". */
+export function formatAmount2(value: number): string {
+  return (Number.isFinite(value) ? value : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 /** Format a percentage change (absolute value + %) */
 export function formatChange(change: number): string {
   return Math.abs(change).toFixed(1) + '%';

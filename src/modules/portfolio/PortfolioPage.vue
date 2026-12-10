@@ -442,6 +442,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, toRefs, onMounted, onBeforeUnmount, getCurrentInstance } from 'vue';
 import { tokenRowKey } from '@/shared/utils/tokenRowKey';
+// Shared by displayedTokens and hiddenByFilterCount: both must agree on which rows the verified
+// filter keeps, or the hidden count drifts from the table.
+import { passesVerifiedFilter } from '@/shared/utils/holdingsVerifiedFilter';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { useNarrowerThan } from '@/shared/composables/useNarrowerThan';
@@ -948,14 +951,6 @@ function applySearchFilter(tokens: MarketToken[]): MarketToken[] {
   );
 }
 
-// Shared by displayedTokens and hiddenByFilterCount — both must agree on which
-// rows the verified filter keeps, or the hidden count drifts from the table.
-// CIP-113 tokens are exempt for the same reason launchpad (snek.fun, Solada) ones are: legitimate holdings that
-// are inherently unverified. Only registered ones, though: anything can be sent to the PLB
-// address, and an unregistered token there is an ordinary unverified one (issue 1267).
-const passesVerifiedFilter = (tok: MarketToken): boolean =>
-  tok.verified || tok.isSnekFun || tok.isSolada || (!!tok.isProgrammable && tok.cip113Registered === true);
-
 // Rows the verified filter removed from the holdings view — surfaced under the
 // table so a real balance never silently disappears (issue 1003).
 const hiddenByFilterCount = computed(() => {
@@ -976,7 +971,12 @@ function openToken(token: MarketToken) {
 function openTokenByUnit(unit: string) {
   // Holdings first: a held token the market feed does not list has no row in
   // allTokens, and global search links to it all the same.
-  const token = myHoldings.value.find(t => t.unit === unit) ?? allTokens.value.find(t => t.unit === unit);
+  // A unit can have several holdings rows (locked CIP-113, listed ADA): open
+  // the plain spendable one, the row whose key is the unit alone, before any of those.
+  const holdingsOfUnit = myHoldings.value.filter(t => t.unit === unit);
+  const token = holdingsOfUnit.find(t => tokenRowKey(t.unit, t.isProgrammable, t.isListed) === unit)
+    ?? holdingsOfUnit[0]
+    ?? allTokens.value.find(t => t.unit === unit);
   if (token) {
     selectedToken.value = token;
     panelOpen.value = true;
