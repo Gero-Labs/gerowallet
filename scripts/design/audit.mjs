@@ -127,7 +127,9 @@ const budgets = JSON.parse(readFileSync('scripts/design/budgets.json', 'utf8'));
 let failed = syncFail;
 for (const [k, v] of Object.entries(metrics)) {
   const b = budgets[k];
-  const ok = b === undefined || v <= b;
+  // A metric with no budget fails a plain check; --write / --rebaseline pin it.
+  const pinning = process.argv.includes('--write') || process.argv.includes('--rebaseline');
+  const ok = b === undefined ? pinning : v <= b;
   if (!ok) failed++;
   console.log(`${ok ? 'OK  ' : 'OVER'}  ${k}: ${v} (budget ${b ?? 'unset'})`);
 }

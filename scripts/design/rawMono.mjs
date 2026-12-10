@@ -3,10 +3,12 @@
 // token definition files (tokens.css, _tokens.scss), where they are the point.
 //
 // Counted:
-//   - rgba(255,255,255,...) and rgba(0,0,0,...) in any spacing
+//   - rgb()/rgba() of 255 255 255 or 0 0 0, comma or space separated, any alpha
+//   - hsl()/hsla() with 0% saturation at 0% or 100% lightness
 //   - neutral hex #RGB #RGBA #RRGGBB #RRGGBBAA whose R, G, B differ by <= 8
 //   - the CSS keywords white / black as a property value
-//   - Vuetify props theme="dark", color|bg-color|base-color="white|black"
+//   - attributes theme="dark" and color|bg-color|base-color|text-color|icon-color|
+//     fill|stroke="white|black" (either quote; bound only with a quoted literal)
 //
 // Exemption: a line that ENDS with the comment `theme-invariant` is skipped
 // (for QR codes and other things that must stay black/white in every theme).
@@ -17,10 +19,19 @@
 // The marker must be the last thing on the line.
 
 const MARKER = /theme-invariant(?::(?:(?!\*\/|-->).)*)?\s*(?:\*\/|-->)?\s*$/;
-const RGBA = /rgba\(\s*(?:255\s*,\s*255\s*,\s*255|0\s*,\s*0\s*,\s*0)\s*,/gi;
+const RGB = /rgba?\(\s*(?:255[\s,]+255[\s,]+255|0[\s,]+0[\s,]+0)\s*[,/)]/gi;
+const HSL = /hsla?\(\s*[\d.]+(?:deg)?[\s,]+0%[\s,]+(?:0|100)%/gi;
 const HEX = /#([0-9a-f]{3,8})\b/gi;
-const KEYWORD = /[a-z-]+\s*:\s*[^;{}]*?(?<![\w-])(?:white|black)(?![\w-])/gi;
-const PROP = /(?<![\w-])(?:theme="dark"|(?:color|bg-color|base-color)="(?:white|black)")/g;
+const KEYWORD = /(?<![\w:-])[a-z-]+:\s*[^;{}]*?(?<![\w-])(?:white|black)(?![\w-])/gi;
+// Attributes: literal `name="white"` (either quote) or bound `:name="'white'"`.
+// A bound bare identifier (`:color="white"`) is a variable and is not counted.
+const NAMES = '(?:bg-color|base-color|text-color|icon-color|color|fill|stroke)';
+const LIT = '(?:white|black)';
+const PROP = new RegExp(
+  `(?<![\\w:-])(?:${NAMES}=(?:"${LIT}"|'${LIT}')|:${NAMES}=(?:"'${LIT}'"|'"${LIT}"'))` +
+    `|(?<![\\w:-])(?:theme=(?:"dark"|'dark')|:theme=(?:"'dark'"|'"dark"'))`,
+  'gi'
+);
 
 function neutralHex(digits) {
   const n = digits.length;
@@ -37,7 +48,8 @@ export function countRawMono(text) {
   let count = 0;
   for (const line of text.split('\n')) {
     if (MARKER.test(line)) continue;
-    count += (line.match(RGBA) || []).length;
+    count += (line.match(RGB) || []).length;
+    count += (line.match(HSL) || []).length;
     for (const m of line.matchAll(HEX)) if (neutralHex(m[1])) count++;
     count += (line.match(KEYWORD) || []).length;
     count += (line.match(PROP) || []).length;
