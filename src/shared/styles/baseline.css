@@ -411,7 +411,13 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
    icon marked .g-ink-in-light, such as the drawer's Log out) cannot take a text
    colour; draw them as ink. Dark keeps the files as they are. */
 :root[data-theme='light'] .toolbar-icon-btn img,
-:root[data-theme='light'] .g-ink-in-light img {
+:root[data-theme='light'] .g-ink-in-light img,
+:root[data-theme='light'] img.g-ink-in-light,
+/* The bundled hardware-wallet marks (wallet list badge, Keystone sign sheet and
+   dialog) are white files too. */
+:root[data-theme='light'] img[src$='/ledger.svg'],
+:root[data-theme='light'] img[src$='/trezor.svg'],
+:root[data-theme='light'] img[src$='/keystone.svg'] {
   filter: brightness(0);
   opacity: 0.8;
 }
