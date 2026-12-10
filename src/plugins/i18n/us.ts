@@ -9694,4 +9694,13 @@ export default {
   'actionState.saving': 'Saving…',
   'actionState.saved': 'Saved',
   'actionState.notSavedTryAgain': 'Not saved. Try again',
+
+  // Slide to confirm the final step of a send (GSlideConfirm). The labels are its instruction and name.
+  'slideConfirm.keyboardHint': 'Press Enter to confirm',
+  'slideConfirm.progress': '{percent}%',
+  'slideConfirm.signAndSend': 'Slide to sign and send',
+  'slideConfirm.send': 'Slide to send',
+  'slideConfirm.tryAgain': 'Slide to try again',
+  'slideConfirm.sending': 'Sending…',
+  'slideConfirm.sent': 'Sent',
 }

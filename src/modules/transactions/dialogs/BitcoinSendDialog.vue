@@ -241,6 +241,20 @@
         {{ $t('common.continue') }}
         <v-icon size="small" end>mdi-arrow-right</v-icon>
       </GButton>
+      <!-- Signed here (a spending password, or a PassKey already tapped above): slide, or
+           Enter on the control, to send. A hardware wallet keeps its button: the device confirms. -->
+      <GSlideConfirm
+        v-else-if="!isHardwareWallet"
+        class="btc-send__slide"
+        :label="t('slideConfirm.send')"
+        :state="sendState"
+        :pending-label="t('slideConfirm.sending')"
+        :success-label="t('slideConfirm.sent')"
+        :error-label="t('slideConfirm.tryAgain')"
+        :disabled="!isStepValid"
+        data-test="btc-send-submit"
+        @confirm="confirmSend()"
+      />
       <GButton v-else tier="primary" :disabled="!isStepValid" :loading="loading" @click="confirmSend()">
         <v-icon size="small" start>mdi-send</v-icon>
         {{ $t('send.send') }}
@@ -260,6 +274,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import assts from '@/utils/assets';
 import networks from '@/utils/networks';
 import filters from '@/shared/utils/filters';
@@ -283,8 +298,9 @@ const emit = defineEmits<{
 }>();
 
 /** The fee step with the fallback-rates warning is the tallest (708px in English, German and
- *  Spanish): every step takes its height, so the dialog keeps one size and Back / Continue / Send
- *  stay put. */
+ *  Spanish, measured with 40px buttons; the action row is 48px on every step since the slide
+ *  control, so 8px more, not measured): every step takes its height, so the dialog keeps one size
+ *  and Back / Continue / Send stay put. */
 const BTC_SEND_HEIGHT = stepDialogHeight(724);
 
 const ticker = computed(() =>
@@ -320,6 +336,12 @@ const feeTiers = computed(() => [
 // Transaction state
 const loading = ref(false);
 const txStatus = ref<{ type: 'success' | 'error' | 'info'; message: string }>({ type: 'info', message: '' });
+/** The send itself is in flight (`loading` also covers the PassKey step). */
+const sending = ref(false);
+/** How the last send ended, until the dialog closes. */
+const sendOutcome = ref<'success' | 'error' | null>(null);
+/** The slide control's state: only the send's, never the PassKey step's. */
+const sendState = computed<GSlideConfirmState>(() => (sending.value ? 'pending' : sendOutcome.value ?? 'idle'));
 
 // Validation errors
 const addressError = ref('');
@@ -494,6 +516,8 @@ async function authenticateWithPassKey() {
 async function confirmSend() {
   if (!isStepValid.value || loading.value || !feeRates.value) return;
   loading.value = true;
+  sending.value = true;
+  sendOutcome.value = null;
   txStatus.value = { type: 'info', message: t('send.buildingTransaction') };
   try {
     const signingData: Record<string, unknown> = {
@@ -515,13 +539,16 @@ async function confirmSend() {
     });
     if (!response.data.success) throw new Error(response.data.error || t('send.transactionFailed'));
     txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
+    sendOutcome.value = 'success';
     emit('success', response.data.txId);
     setTimeout(() => closeDialog(), 2000);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+    sendOutcome.value = 'error';
   } finally {
     loading.value = false;
+    sending.value = false;
   }
 }
 
@@ -536,6 +563,7 @@ function closeDialog() {
   selectedFeePriority.value = 'medium';
   feeRates.value = null;
   txStatus.value = { type: 'info', message: '' };
+  sendOutcome.value = null;
   addressError.value = '';
   amountError.value = '';
 }
@@ -887,10 +915,20 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 
 /* ── Navigation ─────────────────────────────────────────── */
 /* The card's foot on every step: a v-card-actions after the content area. */
+/* One row height on every step (the slide control's 48px, padding outside it), so Back
+   never moves between steps or when the slide control replaces Continue. */
 .btc-send__nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
+  box-sizing: content-box;
+  min-height: 48px;
+}
+/* One width whether Back shows or hides while sending: it never grows into Back's place.
+   The row (380px inside the sm dialog) still holds Back beside it in German. */
+.btc-send__slide {
+  flex: 0 1 256px;
+  min-width: 0;
 }
 </style>
