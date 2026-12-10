@@ -9587,4 +9587,13 @@ export default {
   'actionState.saving': 'Wird gespeichert…',
   'actionState.saved': 'Gespeichert',
   'actionState.notSavedTryAgain': 'Nicht gespeichert. Erneut versuchen',
+
+  // Slide to confirm the final step of a send (GSlideConfirm). The labels are its instruction and name.
+  'slideConfirm.keyboardHint': 'Drücken Sie die Eingabetaste, um zu bestätigen',
+  'slideConfirm.progress': '{percent} %',
+  'slideConfirm.signAndSend': 'Zum Signieren und Senden schieben',
+  'slideConfirm.send': 'Zum Senden schieben',
+  'slideConfirm.tryAgain': 'Zum erneuten Versuchen schieben',
+  'slideConfirm.sending': 'Wird gesendet…',
+  'slideConfirm.sent': 'Gesendet',
 }
