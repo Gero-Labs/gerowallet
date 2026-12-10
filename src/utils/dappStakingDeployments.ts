@@ -77,8 +77,13 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     Koios asset_utxos/asset_txs over all 1162 live proof tokens): 84 sit in a later
   //     transaction that spent the position and the config UTxO and paid the same proof token,
   //     same stake key and more FLDT back to the script, minting nothing (rewards added). Moves
-  //     per position: 1 (49), 2 (20), 3 (12), 4 (2), 11 (1). Until the check follows the proof
-  //     token back to its mint, those positions stay hidden: required before enabling.
+  //     per position: 1 (49), 2 (20), 3 (12), 4 (2), 11 (1). The check follows such a position
+  //     back to its mint (dappStakedPool.ts): a transaction that mints nothing of the proof token
+  //     must spend exactly one input that held it at the staking script, quantity 1, and the walk
+  //     goes on at that input's creating transaction, every one hash-proven, until the transaction
+  //     that minted it, which gets the pool checks above (at most 16 moves and 64 transactions;
+  //     beyond, the position stays hidden). Verified chains are remembered, so the next move
+  //     stops one hop back. Checked on mainnet move ef2c5d4d...#1 (minted by 395e311e...).
   //  3. Ownership is the receipt NFT, not the stake key (checked 2026-12-10 on mainnet): staking
   //     mints a pair under one asset name, the proof token at the script and a receipt
   //     (`receiptPolicy`, policy e1cc6498...) to the staker; unstaking burns both and pays
