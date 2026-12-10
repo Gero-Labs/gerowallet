@@ -9,18 +9,14 @@
           <v-spacer />
           <v-tooltip location="bottom" v-if="!adaOnly"  content-class="custom-tooltip">
             <template v-slot:activator="{ props: activatorProps }">
-              <div class="mode-segmented-toggle" v-bind="activatorProps" >
-                <button
-                  class="mode-segment"
-                  :class="{ active: portfolioMode === 'ada-only' }"
-                  @click="setPortfolioMode('ada-only')"
-                >₳</button>
-                <button
-                  class="mode-segment"
-                  :class="{ active: portfolioMode === 'full' }"
-                  @click="setPortfolioMode('full')"
-                >{{ $t('dashboard.all') }}</button>
-              </div>
+              <GSegmented
+                v-bind="activatorProps"
+                :model-value="portfolioMode"
+                :options="portfolioModeOptions"
+                size="sm"
+                :ariaLabel="$t('dashboard.portfolio')"
+                @update:model-value="setPortfolioMode"
+              />
             </template>
             <span>{{ portfolioMode === 'ada-only' ? $t('dashboard.adaOnlyTooltip') : $t('dashboard.fullPortfolioTooltip') }}</span>
           </v-tooltip>
@@ -137,17 +133,13 @@
     <div class="portfolio-chart-panel glass-panel">
       <!-- Chart Controls Bar -->
       <div class="chart-controls-bar">
-        <div class="timeframe-pills">
-          <button
-            v-for="tabItem in timeframeTabs"
-            :key="tabItem.value"
-            class="timeframe-pill"
-            :class="{ active: selectedTimeframe === tabItem.value }"
-            @click="handleTimeframeClick(tabItem)"
-          >
-            {{ tabItem.label }}
-          </button>
-        </div>
+        <GSegmented
+          :model-value="selectedTimeframe"
+          :options="timeframeTabs"
+          size="sm"
+          :ariaLabel="$t('transactions.dateRange')"
+          @update:model-value="selectTimeframe"
+        />
       </div>
 
       <!-- Chart Area -->
@@ -196,6 +188,7 @@ import { chartPaletteFor } from '@/config/themes';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import OdometerCounter from '@/shared/components/OdometerCounter.vue';
+import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmented/GSegmented.vue';
 
 const { t } = useTranslation();
 
@@ -425,6 +418,12 @@ const setPortfolioMode = (mode: 'full' | 'ada-only') => {
   savePortfolioMode(mode);
   emit('mode-change', mode === 'ada-only');
 };
+
+// The ₳ option is a symbol: its accessible name says what it shows.
+const portfolioModeOptions = computed<GSegmentedOption<'full' | 'ada-only'>[]>(() => [
+  { value: 'ada-only', label: '₳', ariaLabel: t('dashboard.adaOnly') },
+  { value: 'full', label: t('dashboard.all') },
+]);
 
 // --- Timeframe persistence ---
 
@@ -953,11 +952,11 @@ const uiToApiTimeframe: Record<string, string> = {
   YEAR: '1y',
 };
 
-const handleTimeframeClick = (tabItem: TimeframeTab) => {
-  const apiTimeframe = uiToApiTimeframe[tabItem.value] || '1y';
-  console.log(`📊 handleTimeframeClick: ${tabItem.value} → ${apiTimeframe}`);
-  selectedTimeframe.value = tabItem.value;
-  saveTimeframeSetting(tabItem.value);
+const selectTimeframe = (value: string) => {
+  const apiTimeframe = uiToApiTimeframe[value] || '1y';
+  console.log(`📊 selectTimeframe: ${value} → ${apiTimeframe}`);
+  selectedTimeframe.value = value;
+  saveTimeframeSetting(value);
   emit('timeframe-change', apiTimeframe);
 };
 
@@ -1300,41 +1299,6 @@ onBeforeUnmount(() => {
   100% { background-position: -200% 0; }
 }
 
-.mode-segmented-toggle {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  background: var(--g-tint-06);
-  border-radius: 8px;
-  padding: 2px;
-}
-
-.mode-segment {
-  border: none;
-  background: transparent;
-  color: var(--g-text-a50);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: color var(--g-dur-base) ease, background-color var(--g-dur-base) ease;
-  line-height: 1.2;
-  outline: none;
-  white-space: nowrap;
-}
-
-.mode-segment:hover {
-  color: var(--g-text-a80);
-  background: var(--g-tint-06);
-}
-
-.mode-segment.active {
-  color: var(--g-text-0);
-  background: var(--g-tint-12);
-}
-
 /* ── Chart Panel (Right 70%) ──────────────────────────────────────────────────── */
 
 /* Surface from the shared .glass-panel material; only layout here. */
@@ -1354,42 +1318,6 @@ onBeforeUnmount(() => {
   gap: 6px;
   z-index: 10;
   flex-shrink: 0;
-}
-
-/* Timeframe Pills */
-.timeframe-pills {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  background: var(--g-tint-06);
-  border-radius: 8px;
-  padding: 2px;
-}
-
-.timeframe-pill {
-  border: none;
-  background: transparent;
-  color: var(--g-text-a50);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: color var(--g-dur-base) ease, background-color var(--g-dur-base) ease;
-  line-height: 1.2;
-  outline: none;
-  white-space: nowrap;
-}
-
-.timeframe-pill:hover {
-  color: var(--g-text-a80);
-  background: var(--g-tint-06);
-}
-
-.timeframe-pill.active {
-  color: var(--g-text-0);
-  background: var(--g-tint-12);
 }
 
 /* Chart area fills remaining space */
@@ -1514,11 +1442,6 @@ onBeforeUnmount(() => {
 @media (max-width: 480px) {
   .portfolio-amount {
     font-size: 1.125rem;
-  }
-
-  .timeframe-pill {
-    padding: 3px 7px;
-    font-size: 9px;
   }
 }
 </style>
