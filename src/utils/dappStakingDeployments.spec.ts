@@ -145,8 +145,16 @@ describe('validDappStakingDeployments: pools', () => {
 });
 
 describe('shipped lists', () => {
-  it('are empty until a deployment is reviewed', () => {
-    expect(DAPP_STAKING_MAINNET).toEqual([]);
+  it('list only reviewed deployments: FluidTokens on mainnet, nothing on the testnets', () => {
+    // Every shipped entry must survive validation as it stands (a malformed one would be dropped
+    // silently and the feature would read as off).
+    expect(validDappStakingDeployments(DAPP_STAKING_MAINNET)).toHaveLength(DAPP_STAKING_MAINNET.length);
+    expect(DAPP_STAKING_MAINNET.map(d => d.id)).toEqual(['fluidtokens-fldt-v1']);
+    const [fluid] = DAPP_STAKING_MAINNET;
+    expect(fluid.scriptHash).toBe('feaa5db64fbf8e2ec9d9913af3ceac45139ae0ca608966412eadb4f1');
+    expect(fluid.receiptPolicy).toBe('e1cc6498cdaa972c3dc7b374b6b7cc5e05fb0fe4955a4dd380e4ff0d');
+    expect(fluid.pools?.poolNftNames).toHaveLength(64);
+    expect(fluid.evidence.reviewedAt).toBe('2026-12-10');
     expect(DAPP_STAKING_PREPROD).toEqual([]);
     expect(DAPP_STAKING_PREVIEW).toEqual([]);
   });
