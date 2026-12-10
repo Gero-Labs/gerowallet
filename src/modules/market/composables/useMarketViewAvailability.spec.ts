@@ -27,6 +27,10 @@ const ready = (data: unknown) => ({ state: 'ready', data });
 const unavailable = { state: 'unavailable', status: 404 };
 const mainnet = { chain: 'Cardano', network: 'Mainnet', baseAddress: 'addr1', stakeAddress: 'stake1u' };
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+const lp = (valueAda: number | null) => ({
+  poolId: `p${valueAda}`, dex: 'MINSWAP_V2', tokenAName: 'ADA', tokenBName: 'SNEK', lpHeld: 1, lpShare: 0.001,
+  underlyingA: 1, underlyingB: 1, valueAda,
+});
 const scopes: EffectScope[] = [];
 function mountViews() {
   const scope = effectScope();
@@ -48,7 +52,7 @@ describe('useMarketViewAvailability', () => {
     api.getOwnerOrders.mockResolvedValue(ready({ orders: [] }));
     api.getPoolStats.mockResolvedValue(unavailable);
     api.getRecentSwaps.mockResolvedValue(ready([]));
-    getWalletHoldings.mockResolvedValue({ lpPositions: [{ poolId: 'p' }], lpValueAda: 1 });
+    getWalletHoldings.mockResolvedValue({ lpPositions: [lp(5)], lpValueAda: 5 });
 
     const views = mountViews();
     expect(views.orders.value).toBe(false); // hidden until the probe answers
@@ -73,6 +77,46 @@ describe('useMarketViewAvailability', () => {
     await flush();
     expect(views.orders.value).toBe(true);
     expect(views.liquidity.value).toBe(false); // ready, but nothing to show
+  });
+
+  describe('the Liquidity chip', () => {
+    beforeEach(() => {
+      api.getOwnerOrders.mockResolvedValue(unavailable);
+      api.getPoolStats.mockResolvedValue(unavailable);
+      api.getRecentSwaps.mockResolvedValue(unavailable);
+    });
+
+    async function liquidityWith(positions: unknown[]) {
+      getWalletHoldings.mockResolvedValue({ lpPositions: positions, lpValueAda: 0 });
+      const views = mountViews();
+      await flush();
+      return views;
+    }
+
+    it('is not offered without positions', async () => {
+      const views = await liquidityWith([]);
+      expect(views.liquidity.value).toBe(false);
+      expect(views.state('liquidity')).toBe('unavailable');
+    });
+
+    it('is not offered when every position is dust or unvalued', async () => {
+      const views = await liquidityWith([lp(0.0001), lp(0.99), lp(null)]);
+      expect(views.liquidity.value).toBe(false);
+      expect(views.state('liquidity')).toBe('unavailable');
+    });
+
+    it('is offered with one position at or above the threshold', async () => {
+      const views = await liquidityWith([lp(0.0001), lp(1)]);
+      expect(views.liquidity.value).toBe(true);
+    });
+
+    it('is not offered when the read fails (the view has no error state)', async () => {
+      getWalletHoldings.mockRejectedValue(new Error('500'));
+      const views = mountViews();
+      await flush();
+      expect(views.liquidity.value).toBe(false);
+      expect(views.state('liquidity')).toBe('unavailable');
+    });
   });
 
   it('asks once a page session, however many callers', async () => {

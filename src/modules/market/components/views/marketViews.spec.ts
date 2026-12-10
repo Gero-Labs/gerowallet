@@ -1,6 +1,7 @@
 // The card's market views as rendered: the Orders table (open first, a row opens its token, the
-// wallet's amounts masked with hidden balances) and the Holdings liquidity block (nothing without
-// positions, the share as a percent, everything masked with hidden balances). Real English copy.
+// wallet's amounts masked with hidden balances, "Manage orders in Swap" opens the Swap dialog) and
+// the Liquidity view (nothing without positions, dust left out and counted, the share as a
+// percent, everything masked with hidden balances). Real English copy.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
@@ -42,8 +43,11 @@ vi.mock('@/shared/composables/useCurrencyConverter', () => ({
 
 import { walletStore } from '@/stores/walletStore';
 import { resetMarketViewLiquidity } from '@/modules/market/composables/useMarketViewLiquidity';
+import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import MarketOrdersView from './MarketOrdersView.vue';
-import LiquidityPositionsBlock from './LiquidityPositionsBlock.vue';
+import MarketLiquidityView from './MarketLiquidityView.vue';
+
+const quickActions = useQuickActionDialogs();
 
 enableAutoUnmount(afterEach);
 
@@ -67,6 +71,7 @@ beforeEach(() => {
   getWalletHoldings.mockReset();
   resetMarketViewLiquidity();
   walletStore.config.hideBalances = false;
+  quickActions.closeDialog();
 });
 
 describe('MarketOrdersView', () => {
@@ -95,6 +100,14 @@ describe('MarketOrdersView', () => {
     expect(wrapper.find('[data-testid="orders-manage-link"]').text()).toContain('Manage orders in Swap');
   });
 
+  it('opens the Swap dialog (the header quick action), not the Swap page', async () => {
+    getOwnerOrders.mockResolvedValue(orderPage([order({ status: 'OPEN' })]));
+    const wrapper = await render();
+    expect(quickActions.state.activeDialog).toBeNull();
+    await wrapper.get('[data-testid="orders-manage-link"]').trigger('click');
+    expect(quickActions.state.activeDialog).toBe('SWAP');
+  });
+
   it('masks the wallet\'s amounts while balances are hidden', async () => {
     walletStore.config.hideBalances = true;
     getOwnerOrders.mockResolvedValue(orderPage([order({ status: 'OPEN' })]));
@@ -116,36 +129,68 @@ describe('MarketOrdersView', () => {
   });
 });
 
-describe('LiquidityPositionsBlock', () => {
+describe('MarketLiquidityView', () => {
   const position = { poolId: 'p1', dex: 'MINSWAP_V2', tokenAName: 'ADA', tokenBName: 'SNEK', lpHeld: 1, lpShare: 0.0125, underlyingA: 100, underlyingB: 5_000, valueAda: 200 };
+  const dust = (poolId: string, valueAda: number | null) => ({
+    ...position, poolId, tokenBName: poolId.toUpperCase(), lpShare: 0.00000001, underlyingA: 0.00001, underlyingB: 0.00001, valueAda,
+  });
 
-  it('renders nothing without positions or when the read fails', async () => {
+  it('renders nothing without positions, with only dust, or when the read fails', async () => {
     getWalletHoldings.mockResolvedValueOnce({ lpPositions: [], lpValueAda: 0 });
-    const empty = mount(LiquidityPositionsBlock, { global });
+    const empty = mount(MarketLiquidityView, { global });
     await flushPromises();
-    expect(empty.find('[data-testid="liquidity-block"]').exists()).toBe(false);
+    expect(empty.find('[data-testid="liquidity-view"]').exists()).toBe(false);
+
+    resetMarketViewLiquidity();
+    getWalletHoldings.mockResolvedValueOnce({ lpPositions: [dust('a', 0.0001), dust('b', null)], lpValueAda: 0.0001 });
+    const onlyDust = mount(MarketLiquidityView, { global });
+    await flushPromises();
+    expect(onlyDust.find('[data-testid="liquidity-view"]').exists()).toBe(false);
 
     resetMarketViewLiquidity();
     getWalletHoldings.mockRejectedValueOnce(new Error('500'));
-    const failed = mount(LiquidityPositionsBlock, { global });
+    const failed = mount(MarketLiquidityView, { global });
     await flushPromises();
-    expect(failed.find('[data-testid="liquidity-block"]').exists()).toBe(false);
+    expect(failed.find('[data-testid="liquidity-view"]').exists()).toBe(false);
+  });
+
+  it('lists only positions worth 1 ADA or more, biggest first, and says how many dust ones it left out', async () => {
+    getWalletHoldings.mockResolvedValue({
+      lpPositions: [dust('d1', 0), { ...position, poolId: 'small', tokenBName: 'HOSKY', valueAda: 1.5 }, dust('d2', 0.0001), position, dust('d3', null)],
+      lpValueAda: 201.5,
+    });
+    const wrapper = mount(MarketLiquidityView, { global });
+    await flushPromises();
+    const rows = wrapper.findAll('[data-testid="liquidity-row"]');
+    expect(rows.map(r => r.find('td').text())).toEqual(['ADA / SNEK', 'ADA / HOSKY']);
+    expect(wrapper.get('[data-testid="liquidity-dust-note"]').text()).toBe('3 positions under 1 ₳ not shown');
+    // The listed rows only (200 + 1.5), compact-formatted: the dust is not in the total.
+    expect(wrapper.get('[data-testid="liquidity-total"]').text()).toBe('Total: 202 ₳');
+  });
+
+  it('filters by the card\'s search box', async () => {
+    getWalletHoldings.mockResolvedValue({ lpPositions: [position, { ...position, poolId: 'p2', tokenBName: 'HOSKY', valueAda: 5 }], lpValueAda: 205 });
+    const wrapper = mount(MarketLiquidityView, { global, props: { searchTerm: 'hosky' } });
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid="liquidity-row"]')).toHaveLength(1);
+    expect(wrapper.get('[data-testid="liquidity-row"]').text()).toContain('HOSKY');
   });
 
   it('shows the pool share as a percent, the pooled tokens and the value, and says it is outside the total', async () => {
     getWalletHoldings.mockResolvedValue({ lpPositions: [position], lpValueAda: 200 });
-    const wrapper = mount(LiquidityPositionsBlock, { global });
+    const wrapper = mount(MarketLiquidityView, { global });
     await flushPromises();
     expect(wrapper.get('[data-testid="liquidity-share"]').text()).toBe('1.25%');
     expect(wrapper.get('[data-testid="liquidity-pooled"]').text()).toBe('100 ADA + 5.0K SNEK');
     expect(wrapper.get('[data-testid="liquidity-value"]').text()).toBe('200 ₳');
     expect(wrapper.text()).toContain('not added to your portfolio total');
+    expect(wrapper.find('[data-testid="liquidity-dust-note"]').exists()).toBe(false);
   });
 
   it('masks share, amounts, value and total while balances are hidden', async () => {
     walletStore.config.hideBalances = true;
     getWalletHoldings.mockResolvedValue({ lpPositions: [position], lpValueAda: 200 });
-    const wrapper = mount(LiquidityPositionsBlock, { global });
+    const wrapper = mount(MarketLiquidityView, { global });
     await flushPromises();
     for (const id of ['liquidity-share', 'liquidity-pooled', 'liquidity-value']) {
       expect(wrapper.get(`[data-testid="${id}"]`).text()).toBe('••••••');

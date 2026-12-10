@@ -3,8 +3,8 @@
     <div class="d-flex align-center mb-2">
       <span class="text-caption text--secondary font-weight-medium">{{ $t('tokenInsights.yourOrders') }}</span>
       <v-spacer />
-      <v-btn size="x-small" variant="text" color="primary" data-test="token-orders-manage" @click="openSwap()">
-        {{ $t('tokenInsights.manageOnSwap') }}
+      <v-btn v-if="swapEnabled" size="x-small" variant="text" color="primary" data-test="token-orders-manage" @click="openSwapDialog()">
+        {{ $t('marketViews.orders.manage') }}
         <v-icon size="x-small" class="ml-1">mdi-arrow-right</v-icon>
       </v-btn>
     </div>
@@ -40,12 +40,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRouter } from 'vue-router';
 import type { DexOrder } from '@/api/market-terminal-api';
 import { orderSideUnit } from '@/modules/market/composables/useTokenOrders';
 import { formatDexLabel } from '@/modules/market/composables/useTokenInsightFormat';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { formatPriceRaw, formatTokenQuantity } from '@/shared/utils/format';
 import timeAgo from '@/plugins/time';
 
@@ -57,7 +58,6 @@ const props = defineProps<{
   decimals: number | null;
 }>();
 
-const router = useRouter();
 const { t } = useTranslation();
 const { currencyTicker } = useNativeCurrency();
 
@@ -124,10 +124,12 @@ const rows = computed(() => props.orders.map(order => {
   };
 }));
 
-/** Orders are managed (and cancelled) where they are made: the Swap page. */
-function openSwap() {
-  void router?.push({ name: 'swap' });
-}
+/**
+ * Orders are managed (and cancelled) where they are made: the Swap widget, opened as the header's
+ * Swap quick action opens it (QuickActionsBox hosts the dialog on every dashboard page).
+ */
+const { openSwapDialog } = useQuickActionDialogs();
+const swapEnabled = computed(() => featureFlagsStore.isSwapEnabled());
 </script>
 
 <style scoped>

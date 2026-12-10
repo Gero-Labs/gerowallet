@@ -1,11 +1,8 @@
 <template>
   <div class="depth-chart-container">
-    <div class="d-flex align-center justify-space-between mb-2">
+    <!-- The AMM / Orders source toggle lives in TokenDepthPanel, above the chart. -->
+    <div class="mb-2">
       <span class="text-caption text--secondary">{{ $t('market.depthChart') }}</span>
-      <v-btn-toggle :model-value="source" density="compact" mandatory class="depth-toggle" @update:model-value="onSource">
-        <v-btn size="x-small" value="simulated">AMM</v-btn>
-        <v-btn size="x-small" value="real">Orders</v-btn>
-      </v-btn-toggle>
     </div>
     <div v-if="loading" class="d-flex justify-center py-6">
       <v-progress-circular indeterminate size="24" color="primary" />
@@ -22,7 +19,6 @@
 import { ref, watch, onBeforeUnmount, nextTick } from 'vue';
 import { createChart, AreaSeries, type IChartApi, type SolidColor, type UTCTimestamp } from 'lightweight-charts';
 import type { OrderBook } from '@/api/market-api';
-import type { BookSource } from '@/modules/market/composables/useTokenOrderBook';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { formatCompact } from '@/shared/utils/format';
 
@@ -30,18 +26,12 @@ const { currencySymbol } = useNativeCurrency();
 
 const LOVELACE = 1_000_000;
 
-// The book is loaded once for the Depth tab (useTokenOrderBook) and shared with the table.
+// The book (pool and source) is loaded once for the Depth tab (useTokenOrderBook) and shared
+// with the table; TokenDepthPanel holds the one source toggle.
 const props = defineProps<{
   orderBook: OrderBook | null;
-  source: BookSource;
   loading: boolean;
 }>();
-
-const emit = defineEmits<{ (e: 'update:source', value: BookSource): void }>();
-
-function onSource(value: unknown) {
-  if (value === 'real' || value === 'simulated') emit('update:source', value);
-}
 
 const chartEl = ref<HTMLElement>();
 let chart: IChartApi | null = null;
@@ -180,6 +170,4 @@ onBeforeUnmount(() => {
   padding: 12px;
 }
 .depth-area { border-radius: 6px; overflow: hidden; }
-.depth-toggle { background: rgba(255,255,255,0.04) !important; }
-.depth-toggle :deep(.v-btn) { font-size: 10px !important; text-transform: none !important; letter-spacing: 0; }
 </style>

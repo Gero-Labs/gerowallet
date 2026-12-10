@@ -276,7 +276,7 @@
                 <span>{{ marketWsConnected ? $t('market.liveUpdates') : $t('market.connecting') }}</span>
               </v-tooltip>
 
-              <!-- Unified filter menu (filters + columns). The Orders, Pools and Large trades
+              <!-- Unified filter menu (filters + columns). The Liquidity, Orders, Pools and Large trades
                    views are not token tables: none of its entries applies to them. -->
               <v-menu v-if="!isMarketCardView(activeView)" location="start"
                 v-model="filterMenuOpen"
@@ -387,8 +387,12 @@
             <!-- Market card views (Cardano mainnet, each only once its route answered). Until the
                  availability probe answers, a thin bar; an unavailable view falls back (script). -->
             <template v-else-if="isMarketCardView(activeView)">
+              <MarketLiquidityView
+                v-if="activeView === 'liquidity' && marketCardViewOffered('liquidity')"
+                :search-term="debouncedSearchQuery"
+              />
               <MarketOrdersView
-                v-if="activeView === 'orders' && marketCardViewOffered('orders')"
+                v-else-if="activeView === 'orders' && marketCardViewOffered('orders')"
                 :search-term="debouncedSearchQuery"
                 @token-click="openTokenByUnit"
               />
@@ -433,10 +437,6 @@
                 {{ $t('common.showAll') }}
               </v-btn>
             </div>
-
-            <!-- The wallet's DEX liquidity positions, under the holdings (only when it has some
-                 and the route answered; never added to the portfolio total). -->
-            <LiquidityPositionsBlock v-if="activeView === 'holdings' && isMainnetCardano && liquidityAvailable" />
 
             <!-- NFT Dialog (for table view clicks) -->
             <TokensDialog @close="closeNftCollection" :modalData="nftDialogData" />
@@ -526,9 +526,11 @@ import MarketStatBar from '@/modules/market/components/MarketStatBar.vue';
 import MarketOrdersView from '@/modules/market/components/views/MarketOrdersView.vue';
 import MarketPoolsView from '@/modules/market/components/views/MarketPoolsView.vue';
 import MarketLargeTradesView from '@/modules/market/components/views/MarketLargeTradesView.vue';
-import LiquidityPositionsBlock from '@/modules/market/components/views/LiquidityPositionsBlock.vue';
+import MarketLiquidityView from '@/modules/market/components/views/MarketLiquidityView.vue';
 import { useMarketViewAvailability } from '@/modules/market/composables/useMarketViewAvailability';
-import { isMarketCardView, shouldLeaveMarketCardView, type MarketCardView } from '@/modules/market/utils/marketCardViews';
+import {
+  cardChipViews, isMarketCardView, shouldLeaveMarketCardView, type CardChipView, type MarketCardView,
+} from '@/modules/market/utils/marketCardViews';
 import TokenDetailPanel from '@/modules/market/components/TokenDetailPanel.vue';
 import CollectiblesTab from '@/modules/assets/components/CollectiblesTab.vue';
 import NftCollectionTable from '@/modules/market/components/NftCollectionTable.vue';
@@ -630,14 +632,14 @@ const isCardanoNonMainnet = computed(() =>
   loggedWallet.value?.chain === Blockchain.CARDANO && loggedWallet.value?.network !== Network.MAINNET
 );
 
-// Orders, Pools and Large trades: the card's market views that are not token tables. Each is
-// offered only on Cardano mainnet and once its route answered (useMarketViewAvailability: the
-// routes may not be deployed, and then the view stays hidden).
+// Liquidity, Orders, Pools and Large trades: the card's market views that are not token tables.
+// Each is offered only on Cardano mainnet and once its route answered (useMarketViewAvailability:
+// the routes may not be deployed, and then the view stays hidden). Liquidity also needs at least
+// one position worth listing (LIQUIDITY_DUST_MIN_ADA); its positions are never added to the total.
 type ViewMode = 'holdings' | 'collectibles' | 'market' | 'watchlist' | 'snekfun' | MarketCardView;
 const activeView = ref<ViewMode>('holdings');
 
 const marketViewAvailability = useMarketViewAvailability();
-const liquidityAvailable = marketViewAvailability.liquidity;
 
 function marketCardViewOffered(view: MarketCardView): boolean {
   return isMainnetCardano.value && marketViewAvailability[view].value;
@@ -894,34 +896,26 @@ const myHoldings = computed<MarketToken[]>(() => {
 
 // ── Computed: Filter chips ─────────────────────────────────────────────────────
 
-const filterChips = computed(() => {
-  const chips = [
-    { value: 'holdings' as ViewMode, label: t('portfolio.myHoldings'), icon: 'mdi-wallet' },
-    { value: 'collectibles' as ViewMode, label: t('portfolio.collectibles'), icon: 'mdi-image-multiple' },
-  ];
-  // Market tabs only available on Cardano Mainnet
-  if (isMainnetCardano.value) {
-    chips.push(
-      { value: 'market' as ViewMode, label: t('navigation.market'), icon: 'mdi-chart-line' },
-      { value: 'watchlist' as ViewMode, label: t('portfolio.watchlist'), icon: 'mdi-star' },
-    );
-    if (marketCardViewOffered('orders')) {
-      chips.push({ value: 'orders', label: t('tokenInsights.ordersTab'), icon: 'mdi-clipboard-list-outline' });
-    }
-    if (marketCardViewOffered('pools')) {
-      chips.push({ value: 'pools', label: t('marketViews.chip.pools'), icon: 'mdi-waves' });
-    }
-    if (marketCardViewOffered('largeTrades')) {
-      chips.push({ value: 'largeTrades', label: t('marketViews.chip.largeTrades'), icon: 'mdi-swap-horizontal' });
-    }
-  }
-  return chips;
-});
+// Labels and icons of the card's chips; which chips show, and in which order, is
+// cardChipViews (Liquidity right after Holdings; market views only on Cardano mainnet).
+const CHIP_META: Record<CardChipView, { labelKey: string; icon: string }> = {
+  holdings: { labelKey: 'portfolio.myHoldings', icon: 'mdi-wallet' },
+  liquidity: { labelKey: 'marketViews.chip.liquidity', icon: 'mdi-water-percent' },
+  collectibles: { labelKey: 'portfolio.collectibles', icon: 'mdi-image-multiple' },
+  market: { labelKey: 'navigation.market', icon: 'mdi-chart-line' },
+  watchlist: { labelKey: 'portfolio.watchlist', icon: 'mdi-star' },
+  orders: { labelKey: 'tokenInsights.ordersTab', icon: 'mdi-clipboard-list-outline' },
+  pools: { labelKey: 'marketViews.chip.pools', icon: 'mdi-waves' },
+  largeTrades: { labelKey: 'marketViews.chip.largeTrades', icon: 'mdi-swap-horizontal' },
+};
+
+const filterChips = computed(() => cardChipViews(isMainnetCardano.value, marketCardViewOffered)
+  .map(value => ({ value: value as ViewMode, label: t(CHIP_META[value].labelKey), icon: CHIP_META[value].icon })));
 
 const searchPlaceholder = computed(() => {
   if (activeView.value === 'collectibles') return t('assets.searchCollections');
-  // The Pools view also matches the DEX name.
-  if (activeView.value === 'pools') return t('marketViews.pools.search');
+  // The Pools and Liquidity views also match the DEX name.
+  if (activeView.value === 'pools' || activeView.value === 'liquidity') return t('marketViews.pools.search');
   return t('market.searchPlaceholder');
 });
 
@@ -975,6 +969,7 @@ const displayedTokens = computed(() => {
       tokens = [...allTokens.value.filter(t => t.isSnekFun && !t.isNative), ...snekTokens.value];
       break;
     case 'collectibles':
+    case 'liquidity':
     case 'orders':
     case 'pools':
     case 'largeTrades':
@@ -1267,7 +1262,7 @@ watch(() => transactions.value?.length, (len, oldLen) => {
 });
 
 // Handle /?view= deep-link and nav drawer clicks
-const validViews: ViewMode[] = ['holdings', 'collectibles', 'market', 'watchlist', 'orders', 'pools', 'largeTrades'];
+const validViews: ViewMode[] = ['holdings', 'liquidity', 'collectibles', 'market', 'watchlist', 'orders', 'pools', 'largeTrades'];
 watch(
   () => instance?.proxy?.$route?.query?.['view'],
   (view) => {

@@ -1,7 +1,7 @@
 /**
  * The wallet's liquidity positions, from GET /api/wallet/{stake}/holdings (market-api
  * getWalletHoldings, `lpPositions`). Read once per stake address and kept for a few minutes, so
- * the chip-availability probe and the Holdings block share one request.
+ * the chip-availability probe and the card's Liquidity view share one request.
  *
  * Units (WalletLpPosition): `lpShare` is a FRACTION 0..1, `underlyingA/B` are whole units
  * (decimals applied, ADA in ADA), `valueAda` is ADA or null for a token/token pool without TVL.
@@ -71,7 +71,40 @@ export interface LiquidityRow {
 
 const MIN_SHOWN_PERCENT = 0.01;
 
-/** API positions → table rows, biggest value first (unvalued last). Pure. */
+/**
+ * A position worth less than this (ADA), or with no value at all, is dust and is not listed. The
+ * service (cardano-market-data WalletService.buildLpPositions) matches the wallet's LP tokens to
+ * pools by LP policy id only, so a wallet holding one LP token of a shared-policy DEX gets a row
+ * for every pool of that DEX, nearly all of them near zero.
+ */
+export const LIQUIDITY_DUST_MIN_ADA = 1;
+
+/** True when the position is worth listing: valued, and at or above LIQUIDITY_DUST_MIN_ADA. */
+export function isListedPosition(p: WalletLpPosition | null | undefined): p is WalletLpPosition {
+  return !!p
+    && Number.isFinite(p.lpShare) && p.lpShare > 0
+    && p.valueAda != null && Number.isFinite(p.valueAda) && p.valueAda >= LIQUIDITY_DUST_MIN_ADA;
+}
+
+/** True when at least one position is worth listing (the card's Liquidity chip). */
+export function hasListedPosition(positions: readonly WalletLpPosition[]): boolean {
+  return positions.some(isListedPosition);
+}
+
+/**
+ * API positions → table rows: dust left out (counted in `hiddenCount`), the rest biggest value
+ * first. Pure.
+ */
+export function splitLiquidityRows(
+  positions: readonly WalletLpPosition[],
+  localeCode = 'en-US',
+): { rows: LiquidityRow[]; hiddenCount: number } {
+  const real = positions.filter(p => p && Number.isFinite(p.lpShare) && p.lpShare > 0);
+  const listed = real.filter(isListedPosition);
+  return { rows: toLiquidityRows(listed, localeCode), hiddenCount: real.length - listed.length };
+}
+
+/** API positions → table rows (no dust filter), biggest value first (unvalued last). Pure. */
 export function toLiquidityRows(positions: readonly WalletLpPosition[], localeCode = 'en-US'): LiquidityRow[] {
   return positions
     .filter(p => p && Number.isFinite(p.lpShare) && p.lpShare > 0)
@@ -96,21 +129,30 @@ export function toLiquidityRows(positions: readonly WalletLpPosition[], localeCo
     .sort((a, b) => (b.valueAda ?? -1) - (a.valueAda ?? -1));
 }
 
-/** The logged wallet's positions for the Holdings block. Empty (and silent) on any failure. */
+/**
+ * The logged wallet's positions for the card's Liquidity view: dust left out (`hiddenCount`),
+ * `totalAda` the sum of the listed rows. Empty (and silent) on any failure.
+ */
 export function useMarketViewLiquidity() {
   const rows = ref<LiquidityRow[]>([]);
+  const hiddenCount = ref(0);
   const totalAda = ref(0);
   const loading = ref(false);
   let seq = 0;
 
   const stakeAddress = computed(() => (isMarketViewWallet() ? walletStore.loggedWallet?.stakeAddress || '' : ''));
 
+  function clear() {
+    rows.value = [];
+    hiddenCount.value = 0;
+    totalAda.value = 0;
+  }
+
   async function load(force = false) {
     const stake = stakeAddress.value;
     const mine = ++seq;
     if (!stake) {
-      rows.value = [];
-      totalAda.value = 0;
+      clear();
       return;
     }
     loading.value = true;
@@ -118,18 +160,16 @@ export function useMarketViewLiquidity() {
       const result = await loadWalletLiquidity(stake, force);
       if (mine !== seq) return;
       if (result.state === 'ready') {
-        rows.value = toLiquidityRows(result.positions, getLocaleCode(i18n.locale));
-        totalAda.value = rows.value.reduce((sum, r) => sum + (r.valueAda ?? 0), 0);
+        const split = splitLiquidityRows(result.positions, getLocaleCode(i18n.locale));
+        rows.value = split.rows;
+        hiddenCount.value = split.hiddenCount;
+        totalAda.value = split.rows.reduce((sum, r) => sum + (r.valueAda ?? 0), 0);
       } else {
-        rows.value = [];
-        totalAda.value = 0;
+        clear();
       }
     } catch {
-      // The block renders nothing when the read fails: no error state on the Holdings view.
-      if (mine === seq) {
-        rows.value = [];
-        totalAda.value = 0;
-      }
+      // The view renders nothing when the read fails (its chip is not offered then either).
+      if (mine === seq) clear();
     } finally {
       if (mine === seq) loading.value = false;
     }
@@ -137,5 +177,5 @@ export function useMarketViewLiquidity() {
 
   watch(stakeAddress, () => void load(), { immediate: true });
 
-  return { rows, totalAda, loading, reload: () => load(true) };
+  return { rows, hiddenCount, totalAda, loading, reload: () => load(true) };
 }

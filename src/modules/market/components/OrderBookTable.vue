@@ -1,12 +1,8 @@
 <template>
   <div class="order-book-container">
-    <!-- Header: title + pool info + source toggle -->
-    <div class="d-flex align-center justify-space-between mb-1">
+    <!-- Header: title (the AMM / Orders source toggle lives in TokenDepthPanel) -->
+    <div class="mb-1">
       <span class="text-caption text--secondary">{{ $t('market.orderBook') }}</span>
-      <v-btn-toggle :model-value="source" density="compact" mandatory class="ob-toggle" @update:model-value="onSource">
-        <v-btn size="x-small" value="simulated">AMM</v-btn>
-        <v-btn size="x-small" value="real">Orders</v-btn>
-      </v-btn-toggle>
     </div>
 
     <!-- Pool info bar -->
@@ -72,7 +68,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { LiquidityPool, OrderBook } from '@/api/market-api';
-import type { BookSource } from '@/modules/market/composables/useTokenOrderBook';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { formatCompact } from '@/shared/utils/format';
 
@@ -82,20 +77,13 @@ const LOVELACE = 1_000_000;
 const MAX_ROWS = 15;
 
 // The book is loaded once for the Depth tab (useTokenOrderBook) and shared with the depth chart,
-// so both always show the same pool and source.
+// so both always show the same pool and source; TokenDepthPanel holds the one source toggle.
 const props = defineProps<{
   orderBook: OrderBook | null;
   pool: LiquidityPool | null;
-  source: BookSource;
   loading: boolean;
   failed: boolean;
 }>();
-
-const emit = defineEmits<{ (e: 'update:source', value: BookSource): void }>();
-
-function onSource(value: unknown) {
-  if (value === 'real' || value === 'simulated') emit('update:source', value);
-}
 
 interface DisplayLevel {
   price: number;
@@ -194,9 +182,6 @@ function formatDexName(dex: string): string {
   border-radius: var(--g-r-control);
   padding: 12px;
 }
-
-.ob-toggle { background: var(--g-hairline-1) !important; }
-.ob-toggle :deep(.v-btn) { font-size: 11px !important; text-transform: none !important; letter-spacing: 0; }
 
 .ob-pool-info {
   display: flex;

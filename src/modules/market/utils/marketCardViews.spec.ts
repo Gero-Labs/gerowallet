@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isMarketCardView, shouldLeaveMarketCardView } from './marketCardViews';
+import { cardChipViews, isMarketCardView, shouldLeaveMarketCardView } from './marketCardViews';
 
 const mainnet = { walletKnown: true, mainnetCardano: true };
 
 describe('market card views', () => {
-  it('names the three card views and nothing else', () => {
+  it('names the four card views and nothing else', () => {
+    expect(isMarketCardView('liquidity')).toBe(true);
     expect(isMarketCardView('orders')).toBe(true);
     expect(isMarketCardView('pools')).toBe(true);
     expect(isMarketCardView('largeTrades')).toBe(true);
@@ -31,5 +32,30 @@ describe('market card views', () => {
     expect(shouldLeaveMarketCardView('largeTrades', { ...mainnet, state: 'checking' })).toBe(false);
     expect(shouldLeaveMarketCardView('largeTrades', { ...mainnet, state: 'available' })).toBe(false);
     expect(shouldLeaveMarketCardView('largeTrades', { ...mainnet, state: 'unavailable' })).toBe(true);
+  });
+
+  it('?view=liquidity: kept while checking or available, left when unavailable (no or only dust positions) or off mainnet', () => {
+    expect(shouldLeaveMarketCardView('liquidity', { ...mainnet, state: 'checking' })).toBe(false);
+    expect(shouldLeaveMarketCardView('liquidity', { ...mainnet, state: 'available' })).toBe(false);
+    expect(shouldLeaveMarketCardView('liquidity', { ...mainnet, state: 'unavailable' })).toBe(true);
+    expect(shouldLeaveMarketCardView('liquidity', { walletKnown: true, mainnetCardano: false, state: null })).toBe(true);
+  });
+});
+
+describe('cardChipViews', () => {
+  const offeredOnly = (...views: string[]) => (view: string) => views.includes(view);
+
+  it('puts Liquidity right after Holdings when it is offered', () => {
+    expect(cardChipViews(true, offeredOnly('liquidity', 'orders'))).toEqual(
+      ['holdings', 'liquidity', 'collectibles', 'market', 'watchlist', 'orders'],
+    );
+  });
+
+  it('has no Liquidity chip when it is not offered (no positions, or only dust)', () => {
+    expect(cardChipViews(true, offeredOnly('pools'))).toEqual(['holdings', 'collectibles', 'market', 'watchlist', 'pools']);
+  });
+
+  it('offers no market view off Cardano mainnet, whatever the probes say', () => {
+    expect(cardChipViews(false, () => true)).toEqual(['holdings', 'collectibles']);
   });
 });

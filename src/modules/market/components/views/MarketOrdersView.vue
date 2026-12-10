@@ -9,7 +9,7 @@
         size="x-small"
         color="primary"
         data-testid="orders-manage-link"
-        @click="openSwap()"
+        @click="openSwapDialog()"
       >
         {{ $t('marketViews.orders.manage') }}
         <v-icon size="x-small" class="ml-1">mdi-arrow-right</v-icon>
@@ -121,12 +121,12 @@
 <script setup lang="ts">
 import '@/shared/styles/compact-pagination.css';
 import { computed } from 'vue';
-import { useRouter } from 'vue-router';
 import type { DataTableHeader } from 'vuetify';
 import type { DexOrder } from '@/api/market-terminal-api';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { formatPriceRaw } from '@/shared/utils/format';
 import { formatRelativeTime } from '@/shared/utils/relativeTime';
@@ -167,7 +167,8 @@ interface OrderRow {
 }
 
 const { t } = useTranslation();
-const router = useRouter();
+// The Swap widget, opened as the header's Swap quick action opens it (QuickActionsBox hosts it).
+const { openSwapDialog } = useQuickActionDialogs();
 const { tokenLabel } = useMarketViewTokens();
 const { currencySymbol: nativeSymbol } = useNativeCurrency();
 const { orders, loading, failed, unavailable, page, totalPages, load } = useMarketViewOrders();
@@ -224,10 +225,6 @@ function handleRowClick(_event: Event, { item }: { item: OrderRow }) {
 
 function goToPage(pageNumber: number) {
   void load(pageNumber - 1);
-}
-
-function openSwap() {
-  void router?.push({ name: 'swap' });
 }
 </script>
 

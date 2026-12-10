@@ -1,5 +1,6 @@
-// The Holdings view's liquidity positions. The API's lpShare is a FRACTION (0..1): the block
-// shows a percent. A failed read renders nothing; a route not served here is "unavailable".
+// The card's Liquidity view. The API's lpShare is a FRACTION (0..1): the view shows a percent.
+// Positions under LIQUIDITY_DUST_MIN_ADA (or unvalued) are dust: left out and counted. A failed
+// read renders nothing; a route not served here is "unavailable".
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AxiosError, type AxiosResponse } from 'axios';
 import type { WalletLpPosition } from '@/api/market-api';
@@ -18,7 +19,9 @@ vi.mock('@/modules/market/composables/useMarketData', async () => {
   return { marketTokensRef: ref([]) };
 });
 
-import { loadWalletLiquidity, resetMarketViewLiquidity, toLiquidityRows } from './useMarketViewLiquidity';
+import {
+  LIQUIDITY_DUST_MIN_ADA, hasListedPosition, loadWalletLiquidity, resetMarketViewLiquidity, splitLiquidityRows, toLiquidityRows,
+} from './useMarketViewLiquidity';
 
 const position = (extra: Partial<WalletLpPosition>): WalletLpPosition => ({
   poolId: 'p1', dex: 'MINSWAP_V2', tokenAName: 'ADA', tokenBName: 'SNEK', lpHeld: 10, lpShare: 0.0125,
@@ -47,6 +50,37 @@ describe('toLiquidityRows', () => {
     ], 'de-DE');
     expect(rows.map(r => r.poolId)).toEqual(['big', 'small', 'tt']);
     expect(rows[1].shareLabel).toBe('1,25');
+  });
+});
+
+describe('splitLiquidityRows (dust threshold)', () => {
+  it('is 1 ADA', () => {
+    expect(LIQUIDITY_DUST_MIN_ADA).toBe(1);
+  });
+
+  it('lists positions at or above the threshold, biggest first, and counts the rest as hidden', () => {
+    const { rows, hiddenCount } = splitLiquidityRows([
+      position({ poolId: 'dust', valueAda: 0.0001, lpShare: 0.00000001 }),
+      position({ poolId: 'edge', valueAda: LIQUIDITY_DUST_MIN_ADA }),
+      position({ poolId: 'below', valueAda: 0.99 }),
+      position({ poolId: 'big', valueAda: 900 }),
+      position({ poolId: 'unvalued', valueAda: null }),
+      position({ poolId: 'mid', valueAda: 42 }),
+    ]);
+    expect(rows.map(r => r.poolId)).toEqual(['big', 'mid', 'edge']);
+    expect(hiddenCount).toBe(3);
+  });
+
+  it('does not count an empty share (no position at all) as hidden dust', () => {
+    const { rows, hiddenCount } = splitLiquidityRows([position({ poolId: 'none', lpShare: 0, valueAda: 50 })]);
+    expect(rows).toEqual([]);
+    expect(hiddenCount).toBe(0);
+  });
+
+  it('hasListedPosition: none, only dust, one real', () => {
+    expect(hasListedPosition([])).toBe(false);
+    expect(hasListedPosition([position({ valueAda: 0.0001 }), position({ valueAda: null })])).toBe(false);
+    expect(hasListedPosition([position({ valueAda: 0.0001 }), position({ valueAda: 3 })])).toBe(true);
   });
 });
 

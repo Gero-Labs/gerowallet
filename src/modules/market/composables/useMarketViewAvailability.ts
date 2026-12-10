@@ -9,8 +9,9 @@
  *   unavailable  → hide (the route is not deployed or not granted here; not asked again)
  *   rejected     → show: the view renders its own error state and its own retry
  *
- * Liquidity reads as available only when the wallet HAS positions (or the read failed); the
- * block renders nothing without positions anyway.
+ * Liquidity reads as available only when the wallet has at least one position worth listing
+ * (LIQUIDITY_DUST_MIN_ADA or more). A failed read hides it too: the chip is offered only for
+ * positions the view can show.
  * Until a probe answers, its view reads false (hidden).
  */
 import { computed, reactive, watch, type ComputedRef } from 'vue';
@@ -18,7 +19,7 @@ import terminalApi, { type MarketReadResult } from '@/api/market-terminal-api';
 import { walletStore } from '@/stores/walletStore';
 import { isMarketViewWallet } from './useMarketViewTokens';
 import { ownerKeyHash } from './useMarketViewOrders';
-import { loadWalletLiquidity } from './useMarketViewLiquidity';
+import { hasListedPosition, loadWalletLiquidity } from './useMarketViewLiquidity';
 import { LARGE_TRADE_THRESHOLDS } from './useMarketViewLargeTrades';
 
 export type MarketViewKey = 'orders' | 'pools' | 'largeTrades' | 'liquidity';
@@ -42,7 +43,7 @@ const probes: Record<MarketViewKey, (scope: string) => Promise<MarketViewState>>
   largeTrades: async () => stateOf(await terminalApi.getRecentSwaps({ minAda: LARGE_TRADE_THRESHOLDS[0], limit: 1 })),
   liquidity: async (scope) => {
     const result = await loadWalletLiquidity(scope);
-    return result.state === 'ready' && result.positions.length > 0 ? 'available' : 'unavailable';
+    return result.state === 'ready' && hasListedPosition(result.positions) ? 'available' : 'unavailable';
   },
 };
 
@@ -52,9 +53,9 @@ function probe(view: MarketViewKey, scope: string): void {
   states[key] = 'checking';
   probes[view](scope).then(
     (state) => { states[key] = state; },
-    // A real failure (network, 5xx): show the view, which renders its own error state (the
-    // liquidity block asks again and renders nothing while it still fails).
-    () => { states[key] = 'available'; },
+    // A real failure (network, 5xx): show the view, which renders its own error state. Not
+    // liquidity: its view has no error state, so a failed read offers no chip.
+    () => { states[key] = view === 'liquidity' ? 'unavailable' : 'available'; },
   );
 }
 
