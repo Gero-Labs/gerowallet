@@ -16,15 +16,18 @@
         <p id="card-fees-tiers" class="card-fees__banner">
           <v-icon size="small">mdi-star-circle-outline</v-icon>
           <span>
-            {{ t('card.startingMayFirst') }} <strong>{{ t('card.geroHolders') }}</strong>
-            {{ t('card.willEnjoyTokenIncentives') }}
+            <i18n-t keypath="card.geroHoldersIncentives">
+              <template #holders><strong>{{ t('card.geroHolders') }}</strong></template>
+            </i18n-t>
           </span>
         </p>
         <article v-for="tier in tiers" :key="tier.name" class="card-fees__tier glass-tier">
           <div class="card-fees__tier-head">
             <h3 class="t-body-lg">{{ tier.name }}</h3>
             <span class="t-body-sm">
-              <span class="card-fees__price g-num">{{ tier.price }}</span> {{ t('card.inGero') }}
+              <i18n-t keypath="card.priceInGero">
+                <template #price><span class="card-fees__price g-num">{{ tier.price }}</span></template>
+              </i18n-t>
             </span>
           </div>
           <ul class="card-fees__benefits">

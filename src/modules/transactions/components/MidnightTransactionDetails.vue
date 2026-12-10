@@ -8,28 +8,28 @@
   <v-card-text class="px-0 justify-center text-center" style="z-index: 1">
     <div class="mn-tx-details text-left pb-4">
       <div class="mn-tx-details__row">
-        {{ $t('transactions.transactionId') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.transactionId') }) }}
         <span class="mn-tx-details__mono ml-1">{{ shortHash(transactionInfo.hash) }}</span>
         <CopyButton x-small :value="transactionInfo.hash" class="ml-1" />
       </div>
 
       <div class="mn-tx-details__row">
-        {{ $t('common.time') }}:
+        {{ $t('common.labelColon', { label: $t('common.time') }) }}
         <span class="mn-tx-details__value ml-1">{{ formatTime(transactionInfo.timestamp) }}</span>
       </div>
 
       <div v-if="transactionInfo.blockHeight" class="mn-tx-details__row">
-        {{ $t('transactions.blockHeight') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.blockHeight') }) }}
         <span class="mn-tx-details__value ml-1">{{ transactionInfo.blockHeight.toLocaleString('en-US') }}</span>
       </div>
 
       <div class="mn-tx-details__row">
-        {{ $t('transactions.transactionType') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.transactionType') }) }}
         <span class="mn-tx-details__value ml-1">{{ typeLabel(transactionInfo.type) }}</span>
       </div>
 
       <div class="mn-tx-details__row">
-        {{ $t('common.status') }}:
+        {{ $t('common.labelColon', { label: $t('common.status') }) }}
         <span class="mn-tx-details__value ml-1" :class="statusClass">{{ statusLabel }}</span>
       </div>
 
@@ -37,7 +37,7 @@
            never fabricate one, always render the placeholder (see the DUST
            fee TODO in midnight-sync.service.ts's parseTx). -->
       <div class="mn-tx-details__row">
-        {{ $t('transactions.transactionFee') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.transactionFee') }) }}
         <span class="mn-tx-details__value ml-1">—</span>
       </div>
 
@@ -45,7 +45,7 @@
            ordinary self-paid transaction is unchanged. -->
       <template v-if="sponsorTx">
         <div class="mn-tx-details__row">
-          {{ $t('midnight.sponsor.feePaidByLabel') }}:
+          {{ $t('common.labelColon', { label: $t('midnight.sponsor.feePaidByLabel') }) }}
           <span class="mn-tx-details__value ml-1">
             <span class="mn-av">{{ sponsorInitials }}</span>
             {{ sponsorTx.sponsorName }}
@@ -70,7 +70,7 @@
       </template>
 
       <div class="mn-tx-details__row">
-        {{ $t('transactions.amount') }}:
+        {{ $t('common.labelColon', { label: $t('transactions.amount') }) }}
         <span class="mn-tx-details__amount ml-1" :class="amountClass">
           {{ formattedAmount }}
           <v-tooltip location="top" v-if="isUnscaledAmount"  content-class="custom-tooltip">

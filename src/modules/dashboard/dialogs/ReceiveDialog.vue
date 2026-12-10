@@ -164,7 +164,7 @@
         >
           <v-icon size="small" color="var(--g-text-2)">mdi-tag-outline</v-icon>
           <span class="receive-card__title receive-card__title--quiet">
-            {{ t('receive.specifyAmount') }} ({{ t('common.optional') }})
+            {{ t('receive.specifyAmountOptional') }}
           </span>
           <v-icon size="small" class="receive-chevron" :class="{ 'receive-chevron--open': requestOpen }">mdi-chevron-down</v-icon>
         </button>
@@ -172,7 +172,7 @@
           <div v-show="requestOpen" id="receive-request" class="receive-request">
             <v-text-field
               v-model="bitcoinAmount"
-              :label="t('receive.amount') + ' (BTC)'"
+              :label="t('receive.amountBtc')"
               type="number"
               step="0.00000001"
               variant="outlined"
@@ -250,7 +250,7 @@
               class="receive-link receive-used__more"
               @click="showAllUsed = !showAllUsed"
             >
-              {{ showAllUsed ? t('governance.showLess') : `${t('common.showAll')} (${usedAddresses.length})` }}
+              {{ showAllUsed ? t('governance.showLess') : t('common.labelParens', { label: t('common.showAll'), value: usedAddresses.length }) }}
             </button>
           </div>
         </v-expand-transition>

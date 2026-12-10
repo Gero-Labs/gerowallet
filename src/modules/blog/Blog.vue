@@ -56,7 +56,7 @@
               </div>
               <div class="blog-card__body">
                 <p class="t-caption g-num blog-card__meta">
-                  {{ formatDate(post.publishDate) }} · {{ post.readingTime }} {{ $t('blog.minRead') }}
+                  {{ formatDate(post.publishDate) }} · {{ $t('blog.minReadCount', { minutes: post.readingTime }) }}
                 </p>
                 <h2 class="t-heading blog-card__title">{{ post.title }}</h2>
                 <p class="t-body blog-card__excerpt">{{ post.excerpt }}</p>

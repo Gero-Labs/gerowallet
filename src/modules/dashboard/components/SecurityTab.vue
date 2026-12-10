@@ -178,10 +178,10 @@
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             <template v-if="isMpcWallet || isPrfWallet">
-              {{ $t('security.unlockMethod') }}: {{ unlockMethodText }} • {{ $t('security.autoLock') }}: {{ autoLockText }}
+              {{ $t('security.lockSummary', { method: unlockMethodText, autoLock: autoLockText }) }}
             </template>
             <template v-else>
-              {{ $t('security.unlockMethod') }}: {{ unlockMethodText }} • {{ $t('security.autoLock') }}: {{ autoLockText }} • PassKey: {{ passKeyText }}
+              {{ $t('security.lockSummaryWithPassKey', { method: unlockMethodText, autoLock: autoLockText, passKey: passKeyText }) }}
             </template>
           </v-list-item-subtitle>
         </div>

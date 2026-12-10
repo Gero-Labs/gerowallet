@@ -38,6 +38,7 @@ export default {
   "help.updatesPage.staleOne": "{source} muestra su última información disponible, verificada el {date}.",
   "help.updatesPage.unavailableOne": "{source} no está disponible en este momento.",
   "help.updatesPage.staleSome": "Algunas fuentes muestran su última información disponible.",
+  // deprecated: superseded by help.updatesPage.staleOneOthersFresh and help.updatesPage.unavailableOneOthersFresh (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   "help.updatesPage.othersFresh": "La otra fuente está al día. | Las otras {count} fuentes están al día.",
   "help.dateUnknown": "Fecha desconocida",
   "help.postDate": "Publicado en X",
@@ -222,6 +223,7 @@ export default {
   'assets.hideScamCollectibles': 'Ocultar coleccionables fraudulentos',
   'assets.hideScamTokens': 'Ocultar tokens fraudulentos',
   'assets.hideUnverifiedTokens': 'Ocultar tokens no verificados',
+  // deprecated: superseded by assets.itemsCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'assets.items': 'elementos',
   'assets.metadata': 'Metadatos',
   'assets.myAssets': 'Mis activos',
@@ -254,6 +256,7 @@ export default {
   'assets.noCollectibles': 'No hay coleccionables disponibles',
   'blog.loadFailed': 'No se pudieron cargar las publicaciones del blog',
   'blog.loadFailedConnection': 'No se pudo conectar con el blog. Revisa tu conexión a internet.',
+  // deprecated: superseded by blog.minReadCount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'blog.minRead': 'min de lectura',
   'blog.search': 'Buscar',
   'blog.noMorePosts': 'No hay más publicaciones para cargar',
@@ -388,6 +391,7 @@ export default {
   'card.globalAcceptance': 'Aceptación global',
   'card.globalAcceptanceDesc': 'Compra en línea o en tiendas de todo el mundo, igual que con una tarjeta de débito o crédito tradicional.',
   'card.groceries': 'Supermercado',
+  // deprecated: superseded by card.priceInGero (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.inGero': 'en $GERO',
   'card.inactive': 'Inactiva',
   'card.kaiserExchangeInternational': 'Digi Ex Pro (Pty) Ltd, que opera como Zione',
@@ -420,6 +424,7 @@ export default {
   'card.monthlyFee': 'Comisión mensual',
   'card.nameWithAsterisk': 'Nombre *',
   'card.needHelpContactSupport': '¿Necesitas ayuda? Para reemplazar tu tarjeta, contacta al soporte de Zione:',
+  // deprecated: superseded by card.newToProvider (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.newToKaiserex': '¿Nuevo en',
   'card.next': 'Siguiente',
   'card.noMonthlyFee': 'Sin comisión mensual',
@@ -488,6 +493,7 @@ export default {
   'card.spendCryptoAnywhere': 'Gasta tus criptomonedas en cualquier lugar con tu Gero Card.',
   'card.standardFees': 'Comisiones estándar (tras el período promocional)',
   'card.startKYCProcess': 'Iniciar proceso KYC',
+  // deprecated: superseded by card.geroHoldersIncentives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.startingMayFirst': 'A partir del 1 de mayo de 2027',
   'card.stateProvinceWithAsterisk': 'Estado / Provincia *',
   'card.step1CreateKaiserex': 'Paso 1: Crea tu cuenta de Zione (nuestro socio del programa de tarjetas)',
@@ -528,6 +534,7 @@ export default {
   'card.viewCardDetails': 'Ver datos de la tarjeta',
   'card.viewCardDetailsSubtitle': 'Consulta los datos de tu tarjeta. Esta acción no se puede deshacer.',
   'card.viewCardDetailsTab': 'Ver datos de la tarjeta',
+  // deprecated: superseded by card.geroHoldersIncentives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'card.willEnjoyTokenIncentives': 'disfrutarán de incentivos en tokens en forma de exención de comisiones',
   'card.writeDeliveryDetails': 'Escribe tus datos de entrega, enviaremos la tarjeta en 10-20 días.',
   'card.yourAdaBalance': 'Tu saldo de ADA:',
@@ -939,6 +946,7 @@ export default {
   'common.drop': 'Suelta la imagen aquí',
   'common.noResults': 'No se encontraron resultados',
   'common.connect': 'Conectar',
+  // deprecated: superseded by common.connectToSite (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'common.connectTo': 'Conectar a',
   'common.connecting': 'Conectando...',
   'common.contacts': 'Contactos',
@@ -1017,6 +1025,7 @@ export default {
   'common.ok': 'Aceptar',
   'common.onceSignedIrreversible': 'Una vez firmada, esta acción es irreversible.',
   'common.oneOrMoreNumbersRequired': 'Se requieren uno o más números',
+  // deprecated: superseded by receive.specifyAmountOptional (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'common.optional': 'Opcional',
   'common.or': 'o',
   'common.other': 'Otro',
@@ -1327,6 +1336,7 @@ export default {
   'dashboard.bluetooth': 'Bluetooth',
   'dashboard.browseDeals': 'Ver ofertas',
   'dashboard.browseStakePools': 'Explorar pools de staking',
+  // deprecated: superseded by emptyState.buyCurrency (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'dashboard.buy': 'Comprar',
   'dashboard.buyCurrency': 'Comprar {currency}',
   'dashboard.buying': 'Compra',
@@ -2046,6 +2056,7 @@ export default {
   'governance.limitOneVote': 'Limitar a un voto por miembro',
   'governance.submitProposal': 'Enviar propuesta',
   'governance.proposalCreated': '¡Propuesta creada correctamente!',
+  // deprecated: superseded by governance.minimumVotingPowerYours (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.minimumVotingPower': 'Poder de voto mínimo requerido',
   'governance.yours': 'tuyo',
   'governance.mustHaveStakeAddress': 'Debes tener una dirección de staking registrada',
@@ -2077,8 +2088,11 @@ export default {
   'governance.yourStakeAddress': 'Tu dirección de staking',
   'governance.confirmJoin': 'Confirmar y unirse',
   'governance.treasuryAddresses': 'Direcciones de la tesorería',
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.timeBonus': 'Bonificación por tiempo',
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.after': 'después de',
+  // deprecated: superseded by governance.timeBonusAfterEpochs (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'governance.epochs': 'épocas',
   'governance.autoApproved': 'La membresía se aprueba automáticamente',
   'governance.requiresApproval': 'La membresía requiere la aprobación de un administrador',
@@ -2189,8 +2203,10 @@ export default {
   'navigation.backToSafety': 'Volver a un lugar seguro',
   'navigation.becomeDRep': 'Conviértete en DRep',
   'navigation.betaVersion': 'Esta es una **versión beta**. Para la versión oficial, visita',
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.betaVersionNoticePrefix': 'Esta es una',
   'navigation.betaVersionNoticeBold': 'versión beta',
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.betaVersionNoticeSuffix': '. Para la versión oficial, visita',
   'navigation.blog': 'Blog',
   'navigation.buyOrSellDescription': 'Compra o vende ADA con tarjeta de crédito o transferencia bancaria',
@@ -2239,11 +2255,13 @@ export default {
   'navigation.governanceMe': 'Mi gobernanza',
   'navigation.governmentIdOnly': 'Solo identificación oficial',
   'navigation.hdPath': 'Ruta HD',
+  // deprecated: superseded by navigation.improveCardanoShieldWebsite and navigation.improveCardanoShieldTransaction (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.improveCardanoShield': 'Ayuda a mejorar Cardano Shield indicándonos si un {type} es fraudulento o confiable.',
   'navigation.improvedPerformanceAndUX': 'Rendimiento y UX mejorados',
   'navigation.improvedPerformanceDesc1': 'Hemos potenciado el rendimiento del backend y del frontend para que Gero Dashboard sea más rápido, más fluido y esté listo para el futuro.',
   'navigation.improvedPerformanceDesc2': 'Esta mejora sienta las bases para próximas funciones como Gero Crypto Card, la billetera multifirma empresarial y el Portal DeFi de Bitcoin.',
   'navigation.improvedUx': 'UX mejorada',
+  // deprecated: superseded by navigation.betaVersionNotice (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.inChromeStore': 'en Chrome Store.',
   'navigation.interactingWithHardware': ' interactuando con tu billetera de hardware ',
   'navigation.invalidPassword': 'Contraseña no válida',
@@ -2292,6 +2310,7 @@ export default {
   'navigation.reportWebsite': 'Reportar sitio web',
   'navigation.retakePhoto': 'Tomar otra foto',
   'navigation.seedPhraseStep': 'Frase de recuperación',
+  // deprecated: superseded by navigation.selectedFileName (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'navigation.selectedFile': 'Archivo seleccionado:',
   'navigation.send': 'Enviar',
   'navigation.sendDescription': 'Envía ADA u otros activos a cualquier dirección de billetera',
@@ -2629,6 +2648,7 @@ export default {
   'perpetuals.withdrawAmount': 'Monto del retiro',
   'perpetuals.estimatedCredit': 'Monto estimado a acreditar (USD)',
   'perpetuals.estimatedReceived': 'Monto estimado a recibir',
+  // deprecated: superseded by perpetuals.quoteExpiresIn (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'perpetuals.quoteExpires': 'La cotización vence en',
   'perpetuals.stablecoinWarning': 'Los activos volátiles se convierten automáticamente a stablecoins al depositarlos.',
   'perpetuals.marginSafetyWarning': 'Este retiro podría reducir tu margen por debajo de un nivel seguro.',
@@ -3677,6 +3697,7 @@ export default {
   'gerovault.notes.pending': 'enviando',
   'gerovault.proposals.send.action': 'Enviar a copropietarios',
   'gerovault.detail.balance.nativeAssets': '+{count} activos nativos',
+  // deprecated: superseded by gerovault.detail.sync.summary (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.sync.title': 'Sincronización',
   'gerovault.detail.sync.fresh': 'Al día',
   'gerovault.detail.sync.stale': 'Desactualizada',
@@ -4395,6 +4416,7 @@ export default {
   'gerovault.detail.balance.unnamedAsset': 'Activo sin nombre',
   'gerovault.detail.balance.policy': 'Política',
   'gerovault.detail.balance.locked': 'No incluido en los totales: {amount} ADA bloqueados por un datum que esta billetera no reconoce (salidas: {count}).',
+  // deprecated: superseded by gerovault.detail.balance.datumHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.balance.datumHash': 'Hash del datum',
   'gerovault.detail.balance.failed': 'No se pudo leer el saldo.',
   'gerovault.detail.balance.unknown': 'Saldo no disponible',
@@ -4439,6 +4461,7 @@ export default {
   'gerovault.history.unknown': 'Este dispositivo no pudo comprobar de dónde vienen los fondos de esta transacción, por eso no muestra quién pagó.',
   'gerovault.history.outputs': 'Salidas',
   'gerovault.history.from': 'De',
+  // deprecated: superseded by gerovault.history.signedByNames (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.history.signedBy': 'firmada por',
   'gerovault.history.thisWallet': 'Esta billetera',
   'gerovault.history.viewInHistory': 'Ver en el historial',
@@ -4497,6 +4520,7 @@ export default {
   'gerovault.detail.participants.you': '(tú)',
   'gerovault.detail.participants.roleOwner': 'Propietario',
   'gerovault.detail.participants.roleBackup': 'Titular de respaldo',
+  // deprecated: superseded by gerovault.detail.participants.keyHashValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'gerovault.detail.participants.keyHash': 'Hash de la clave',
   'gerovault.detail.participants.checkNote': 'Las verificaciones se guardan solo en este dispositivo.',
   'gerovault.detail.check.unchecked': 'No verificado',
@@ -5968,6 +5992,7 @@ export default {
   'transactions.address': 'Dirección',
   'transactions.tokens': 'Tokens',
   'transactions.utxoDetails': 'Detalles del UTxO',
+  // deprecated: superseded by transactions.lovelaceAmount (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'transactions.lovelace': 'Lovelace',
   'transactions.nativeTokens': 'Tokens nativos',
   'transactions.datum': 'Datum',
@@ -6201,6 +6226,7 @@ export default {
   'wallet.duplicateRecipient': 'Destinatario duplicado',
   'wallet.removeRecipient': 'Quitar destinatario',
   'wallet.noContacts': 'Aún no hay contactos guardados',
+  // deprecated: superseded by wallet.amountLockedForTokens (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'wallet.lockedForTokens': 'bloqueados por los tokens nativos de tu billetera',
   'wallet.sendEntireWallet': 'Enviar todos los activos disponibles',
   'wallet.adaRequiredForTokens': 'Se requiere ADA para transportar tokens en Cardano',
@@ -6303,6 +6329,7 @@ export default {
   'wallet.stayTuned': 'No te pierdas las novedades.',
   'welcome.adLabs': 'A.D. Labs',
   'welcome.adjustDistance': 'Ajusta la distancia y, si es necesario, toca el código QR de Keystone para mejorar el escaneo',
+  // deprecated: superseded by welcome.agreeToTermsLink (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'welcome.agreeToTerms': 'He leído y acepto los',
   'welcome.approveOnKeystone': 'Aprueba en el Keystone y luego selecciona Continuar para escanear su código QR con Gero.',
   'welcome.reviewFirmware': 'Firmware',
@@ -6326,6 +6353,7 @@ export default {
   'welcome.glass': 'todo en uno',
   'welcome.hardwareWalletDescription': 'Las billeteras de hardware, un tipo de billetera fría, ofrecen una de las formas más seguras de guardar criptomonedas. Funcionan almacenando tus claves privadas en un dispositivo físico externo (normalmente un dispositivo USB o Bluetooth)',
   'welcome.hardwareWalletType': '¿Qué tipo de billetera de hardware quieres conectar?',
+  // deprecated: superseded by welcome.agreeToTermsLink (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'welcome.iHaveReadTerms': 'He leído y acepto los',
   'welcome.installBitcoinApp': 'Instala la app de Bitcoin en tu {walletType} si aún no lo has hecho.',
   'welcome.installCardanoApp': 'Instala la app de Cardano en tu {walletType} si aún no lo has hecho.',
@@ -6543,6 +6571,7 @@ export default {
   'security.lockSettingsDescription': 'Configura tus preferencias de seguridad de la billetera',
   'security.unlockMethod': 'Método de desbloqueo de la billetera',
   'security.twoFactorAuth': 'Autenticación de dos factores',
+  // deprecated: superseded by security.lockSummary (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'security.autoLock': 'Bloqueo automático',
   'security.selectUnlockMethod': 'Seleccionar método de desbloqueo',
   'security.selectHowToUnlock': 'Selecciona cómo quieres desbloquear tu billetera',
@@ -7183,6 +7212,7 @@ export default {
   'miniGero.gainers': 'Mayores alzas',
   'miniGero.losers': 'Mayores bajas',
   'miniGero.new': 'Nuevos',
+  // deprecated: superseded by miniGero.volValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'miniGero.vol': 'vol.',
   'miniGero.marketCap': 'Cap. de mercado',
   'miniGero.volume24h': 'Volumen 24h',
@@ -7196,7 +7226,9 @@ export default {
   'receive.addressType': 'Tipo de dirección',
   'receive.yourAddress': 'Tu dirección',
   'receive.amountIncluded': 'Monto incluido',
+  // deprecated: superseded by receive.specifyAmountOptional (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'receive.specifyAmount': 'Especificar monto',
+  // deprecated: superseded by receive.amountBtc (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'receive.amount': 'Monto',
   'receive.addLabel': 'Agregar etiqueta',
   'receive.label': 'Etiqueta',
@@ -7342,6 +7374,7 @@ export default {
   'bitcoin.signedPsbt': 'PSBT firmado',
   'bitcoin.hardwareMessageSigningNotSupported': 'La firma de mensajes aún no es compatible con billeteras de hardware.',
   'bitcoin.walletTypeUnsupportedInPanel': 'Este tipo de billetera aún no es compatible para firmar aquí.',
+  // deprecated: superseded by bitcoin.psbtReview.walletReceives (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'bitcoin.psbtReview.entersWallet': 'Tu billetera recibe',
   'bitcoin.psbtReview.youSign': 'Entradas que firmas',
   'bitcoin.psbtReview.othersSign': 'Entradas de otros: {count}',
@@ -7450,12 +7483,14 @@ export default {
   'babylon.stakeDialog.totalLocked': 'Total bloqueado',
   'babylon.stakeDialog.willBeLockedFor': 'quedará bloqueado durante',
   'babylon.stakeDialog.stakeNow': 'Firmar y hacer staking',
+  // deprecated: superseded by babylon.stakeDialog.stakeSuccessTx (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.stakeDialog.stakeSuccess': '¡Transacción de staking transmitida!',
   'babylon.stakeDialog.viewOnExplorer': 'Ver en Mempool',
   'babylon.yourPosition': 'Tu posición en staking',
   'babylon.delegation': 'delegación',
   'babylon.delegations': 'delegaciones',
   'babylon.noPositionYet': 'Aún no tienes una posición activa',
+  // deprecated: superseded by babylon.stakingParamsVersion (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.stakingParams': 'Parámetros v',
   'babylon.duration': 'Duración',
   'babylon.noProviders': 'No se encontraron Finality Providers',
@@ -7481,6 +7516,7 @@ export default {
   'babylon.tooltip.unbondingTime': 'Si sales antes de tiempo (antes de que venza el bloqueo), esta es la espera obligatoria antes de que se libere tu BTC',
   'babylon.stakeWith': 'Hacer staking con {name}',
   'babylon.noDescription': 'Sin descripción',
+  // deprecated: superseded by babylon.identityValue (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'babylon.identityVerified': 'Identidad',
   'babylon.totalTvl': 'TVL total',
   'babylon.activeStakers': 'Activos',
@@ -7570,6 +7606,7 @@ export default {
   'lightning.amount': 'Monto',
   'lightning.network': 'Red',
   'lightning.expiry': 'Vence en',
+  // deprecated: superseded by lightning.expiryMinutes (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'lightning.minutes': 'min',
   'lightning.payViaBoltz': 'Pagar con Boltz',
   'lightning.paymentRequest': 'Solicitud de pago (BOLT11)',
@@ -7811,6 +7848,7 @@ export default {
   'poolOperator.kesWarningTitle': 'KES por vencer - quedan {remaining} períodos',
   'poolOperator.kesWarningSubtitle': 'Rota tus claves KES para seguir produciendo bloques.',
   'poolOperator.deposit': 'Depósito',
+  // deprecated: superseded by poolOperator.retiringInEpoch (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'poolOperator.retiring': 'En retiro',
   'poolOperator.epoch': 'Época',
   'poolOperator.live': 'Actual',
@@ -8236,6 +8274,7 @@ export default {
   'midnight.privateBalances.progress': '{applied} / {highest} eventos aplicados',
   'midnight.privateBalances.locked': 'Desbloquea para sincronizar tus tokens privados.',
   'midnight.privateBalances.empty': 'No se encontraron tokens privados.',
+  // deprecated: superseded by gerovault.assets.baseUnits (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'midnight.privateBalances.baseUnits': 'unidades base',
   'midnight.privateBalances.unlock': 'Desbloquea tu billetera para leer los saldos de tokens privados. La sincronización se detiene cuando bloqueas o cambias de billetera.',
   'midnight.privateBalances.failed': 'No se pudo iniciar la sincronización del saldo privado.',
@@ -9136,6 +9175,7 @@ export default {
   'solana.dapp.changesUnknown': 'Gero no puede mostrar qué cambia esta transacción.',
   'solana.dapp.feePaidBySite': 'La paga el sitio',
   'solana.dapp.programs': 'Programas',
+  // deprecated: superseded by solana.dapp.unknownProgramId (kept as a tombstone; deleting i18n keys is riskier than leaving them)
   'solana.dapp.unknownProgram': 'Programa desconocido',
   'solana.dapp.sendNote': 'Gero la envía en cuanto la firmes.',
   'solana.dapp.acknowledge': 'Entiendo el riesgo y quiero firmar',
@@ -9421,6 +9461,63 @@ export default {
   'midnight.swap.error.private.contract': 'Esta oferta llama a un contrato, así que Gero no la acepta.',
   'midnight.swap.error.private.dust': 'Esta oferta mueve DUST, así que Gero no la acepta.',
   'midnight.swap.error.private.expiry': 'Esta oferta vence demasiado pronto o demasiado tarde para aceptarla.',
+  // One message per sentence, where a template or script used to join fragments or append punctuation:
+  // each language orders the sentence and picks its punctuation itself. {slots} of <i18n-t> messages are filled with markup.
+  'common.labelColon': '{label}:',
+  'common.labelValue': '{label}: {value}',
+  'governance.timeBonusAfterEpochs': 'Bonificación por tiempo: {multiplier}x después de {epochs} épocas',
+  'governance.minimumVotingPowerYours': 'Poder de voto mínimo requerido: {min} (tuyo: {yours})',
+  'card.newToProvider': '¿Nuevo en {provider}?',
+  'card.geroHoldersIncentives': 'A partir del 1 de mayo de 2027, {holders} disfrutarán de incentivos en tokens en forma de exención de comisiones',
+  'navigation.betaVersionNotice': 'Esta es una {beta}. Para la versión oficial, visita {link} en Chrome Store.',
+  'navigation.improveCardanoShieldWebsite': 'Ayuda a mejorar Cardano Shield indicándonos si un sitio web es fraudulento o confiable.',
+  'navigation.improveCardanoShieldTransaction': 'Ayuda a mejorar Cardano Shield indicándonos si un ID de transacción es fraudulento o confiable.',
+  'security.lockSummary': 'Método de desbloqueo de la billetera: {method} • Bloqueo automático: {autoLock}',
+  'security.lockSummaryWithPassKey': 'Método de desbloqueo de la billetera: {method} • Bloqueo automático: {autoLock} • PassKey: {passKey}',
+  'midnight.sponsor.feePaidByName': 'Comisión pagada por: {name}',
+  'babylon.identityValue': 'Identidad: {identity}',
+  'bitcoin.psbtReview.walletReceives': 'Tu billetera recibe: {amount} {ticker}',
+  'bitcoin.networkFeeSats': 'Comisión de red {value} sats',
+  'gerovault.detail.sync.summary': 'Sincronización: {state}, {read}',
+  'gerovault.payout.rowProblem': '{row} {problem}',
+  'welcome.agreeToTermsLink': 'He leído y acepto los {terms}.',
+  'help.updatesPage.staleOneOthersFresh': '{source} muestra su última información disponible, verificada el {date}. La otra fuente está al día. | {source} muestra su última información disponible, verificada el {date}. Las otras {count} fuentes están al día.',
+  'help.updatesPage.unavailableOneOthersFresh': '{source} no está disponible en este momento. La otra fuente está al día. | {source} no está disponible en este momento. Las otras {count} fuentes están al día.',
+  'lightning.expiryMinutes': '{minutes} min',
+  'poolOperator.periodsRemainingCount': '{count} período restante | {count} períodos restantes',
+  'poolOperator.retiringInEpoch': 'En retiro en la época {epoch}',
+  'receive.specifyAmountOptional': 'Especificar monto (opcional)',
+  'receive.amountBtc': 'Monto (BTC)',
+  'errors.buildTransactionFailedReason': 'No se pudo crear la transacción: {reason}',
+  // A number and its unit or label are one message too: Japanese writes {count}件, and puts a label before its count.
+  'miniGero.volValue': '{value} vol.',
+  'babylon.blocksCount': '{count} bloques',
+  'gerovault.assets.change24hValue': '{change} 24 h',
+  'blog.minReadCount': '{minutes} min de lectura',
+  'wallet.amountLockedForTokens': '{amount} {ticker} bloqueados por los tokens nativos de tu billetera',
+  'assets.itemsCount': '{count} elemento | {count} elementos',
+  'poolOperator.countLabel': '{count} {label}',
+  'poolOperator.allPeersCount': 'Todos {count}',
+  'transactions.lovelaceAmount': '({amount} lovelace)',
+  'card.priceInGero': '{price} en $GERO',
+  'transactions.plusTokens': '+{count} token | +{count} tokens',
+  // A label and its value are one message as well: Japanese joins them with a full-width colon and no space.
+  'perpetuals.quoteExpiresIn': 'La cotización vence en {time}',
+  'signTx.networkFeeAmount': 'Comisión de red {fee}',
+  'navigation.selectedFileName': 'Archivo seleccionado: {name}',
+  'babylon.stakingParamsVersion': 'Parámetros v{version}',
+  'babylon.stakeAmountRange': 'Mínimo en staking {min} · Máximo en staking {max} BTC',
+  'babylon.stakeDialog.stakeSuccessTx': '¡Transacción de staking transmitida! {txId}',
+  'common.connectToSite': 'Conectar a {site}',
+  'solana.dapp.unknownProgramId': 'Programa desconocido {id}',
+  'midnight.common.publicPrivateAmounts': 'Público {public} / Privado {private}',
+  'search.policyIdValue': 'ID de política {id}',
+  'gerovault.history.signedByNames': 'firmada por {names}',
+  'gerovault.vault.idValue': 'ID de la bóveda {id}',
+  'gerovault.detail.participants.keyHashValue': 'Hash de la clave {hash}',
+  'gerovault.detail.balance.datumHashValue': 'Hash del datum {hash}',
+  // A value in brackets after a label: Japanese writes full-width brackets and no space.
+  'common.labelParens': '{label} ({value})',
   'settings.ownership.eli5.open': 'Explícamelo como si tuviera cinco años',
   'settings.ownership.eli5.title': 'La versión sencilla',
   'settings.ownership.eli5.s1.title': 'Una clave maestra crea todas tus claves',

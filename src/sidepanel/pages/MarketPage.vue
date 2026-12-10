@@ -71,7 +71,7 @@
               >mdi-check-decagram</v-icon>
             </div>
             <div class="token-sub text-caption grey--text">
-              {{ formatCompact(token.volume24h) }} {{ $t('miniGero.vol') }}
+              {{ $t('miniGero.volValue', { value: formatCompact(token.volume24h) }) }}
             </div>
           </div>
         </div>

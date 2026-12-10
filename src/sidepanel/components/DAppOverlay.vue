@@ -3547,7 +3547,7 @@ const solanaTxFee = computed(() => {
   return fee && /^\d+$/.test(fee) ? `${formatSol(fee)} SOL` : '';
 });
 const solanaTxPrograms = computed(() => (solanaTxPreview.value?.programs ?? [])
-  .map((p) => p.name ?? `${t('solana.dapp.unknownProgram')} ${shortSolanaId(p.address)}`)
+  .map((p) => p.name ?? t('solana.dapp.unknownProgramId', { id: shortSolanaId(p.address) }))
   .join(', '));
 const solanaTxAcknowledged = ref(false);
 watch(() => currentRequest.value?.requestId, () => { solanaTxAcknowledged.value = false; });

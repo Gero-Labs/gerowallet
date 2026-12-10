@@ -36,8 +36,10 @@
 
       <!-- What blocks the list, before anything is built. -->
       <GNote v-if="firstProblem" role="alert" data-test="payout-problem">
-        <strong>{{ $t('gerovault.payout.rowCant', { line: firstProblem.line }) }}</strong>
-        {{ problemText(firstProblem) }}
+        <i18n-t keypath="gerovault.payout.rowProblem">
+          <template #row><strong>{{ $t('gerovault.payout.rowCant', { line: firstProblem.line }) }}</strong></template>
+          <template #problem>{{ problemText(firstProblem) }}</template>
+        </i18n-t>
         <template v-if="list && list.problems.length > 1"> {{ $t('gerovault.payout.moreProblems', { n: list.problems.length - 1 }) }}</template>
         {{ $t('gerovault.payout.fixFirst') }}
       </GNote>

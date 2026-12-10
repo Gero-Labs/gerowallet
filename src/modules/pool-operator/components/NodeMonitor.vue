@@ -137,7 +137,7 @@
         <!-- Epoch Progress (BP only) -->
         <div v-if="node.data && node.type === 'bp'" class="nc-epoch">
           <div class="epoch-labels">
-            <span>{{ $t('poolOperator.epoch') }} {{ node.data.epoch }}</span>
+            <span>{{ $t('gerovault.gov.status.epoch', { n: node.data.epoch }) }}</span>
             <span>{{ epochPct(node.data) }}%</span>
           </div>
           <div class="epoch-track">

@@ -105,8 +105,9 @@
       >
         <template v-slot:label>
           <span class="t-body">
-            {{ $t('welcome.agreeToTerms') }}
-            <a class="terms-link" @click.stop href="https://gerowallet.io/legal/terms/" target="_blank" rel="noopener">{{ $t('navigation.termsOfService') }}</a>.
+            <i18n-t keypath="welcome.agreeToTermsLink">
+              <template #terms><a class="terms-link" @click.stop href="https://gerowallet.io/legal/terms/" target="_blank" rel="noopener">{{ $t('navigation.termsOfService') }}</a></template>
+            </i18n-t>
           </span>
         </template>
       </v-checkbox>

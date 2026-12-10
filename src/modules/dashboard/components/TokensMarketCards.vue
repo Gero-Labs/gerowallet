@@ -22,8 +22,8 @@
                 </v-icon>
               </template>
               <div class="refresh-tooltip-content">
-                <div><strong>{{ t('dashboard.lastUpdated') }}:</strong> {{ formatFullRefreshTime() }}</div>
-                <div><strong>{{ t('dashboard.nextUpdate') }}:</strong> {{ formatNextRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.lastUpdated') }) }}</strong> {{ formatFullRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.nextUpdate') }) }}</strong> {{ formatNextRefreshTime() }}</div>
               </div>
             </v-tooltip>
           </div>
@@ -99,8 +99,8 @@
                 </v-icon>
               </template>
               <div class="refresh-tooltip-content">
-                <div><strong>{{ t('dashboard.lastUpdated') }}:</strong> {{ formatFullRefreshTime() }}</div>
-                <div><strong>{{ t('dashboard.nextUpdate') }}:</strong> {{ formatNextRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.lastUpdated') }) }}</strong> {{ formatFullRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.nextUpdate') }) }}</strong> {{ formatNextRefreshTime() }}</div>
               </div>
             </v-tooltip>
           </div>
@@ -183,8 +183,8 @@
                 </v-icon>
               </template>
               <div class="refresh-tooltip-content">
-                <div><strong>{{ t('dashboard.lastUpdated') }}:</strong> {{ formatFullRefreshTime() }}</div>
-                <div><strong>{{ t('dashboard.nextUpdate') }}:</strong> {{ formatNextRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.lastUpdated') }) }}</strong> {{ formatFullRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.nextUpdate') }) }}</strong> {{ formatNextRefreshTime() }}</div>
               </div>
             </v-tooltip>
           </div>

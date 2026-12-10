@@ -1047,9 +1047,9 @@ async function buildTx(overrides: Partial<BuildDRepRegistrationTxRequest>): Prom
     estimatedFee.value = signedFeeLovelace(txData.value);
   } catch (error) {
     debugLog('BecomeDRep: build failed', error);
-    buildError.value = `${t('errors.buildTransactionFailed')}: ${
-      error instanceof Error ? error.message : t('errors.unknownError')
-    }`;
+    buildError.value = t('errors.buildTransactionFailedReason', {
+      reason: error instanceof Error ? error.message : t('errors.unknownError'),
+    });
   } finally {
     building.value = false;
   }

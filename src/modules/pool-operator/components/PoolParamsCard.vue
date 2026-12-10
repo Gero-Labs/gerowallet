@@ -11,7 +11,7 @@
         <span class="pp-val">{{ formatAda(pledge) }}</span>
         <span class="pp-lbl">{{ $t('poolOperator.pledge') }}</span>
         <span v-if="livePledge != null" class="pp-sub" :class="pledgeMet ? 'pp-ok' : 'pp-err'">
-          {{ $t('poolOperator.live') }}: {{ formatAda(livePledge) }}
+          {{ $t('common.labelValue', { label: $t('poolOperator.live'), value: formatAda(livePledge) }) }}
         </span>
       </div>
       <div class="pp-item">
@@ -82,7 +82,7 @@
         <div v-if="owners.length">
           <div class="pp-section-title">
             <v-icon size="12" color="var(--g-text-1)" class="mr-1">mdi-account-key</v-icon>
-            {{ $t('poolOperator.owners') }} ({{ owners.length }})
+            {{ $t('common.labelParens', { label: $t('poolOperator.owners'), value: owners.length }) }}
           </div>
           <div v-for="(owner, i) in owners" :key="i" class="meta-row">
             <span class="meta-value meta-hash" @click="copyText(owner)">

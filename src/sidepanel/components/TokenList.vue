@@ -230,7 +230,7 @@ const showNightBreakdown = computed(() =>
 const nightBreakdownText = computed(() => {
   const pub = formatMidnightUnits(midnightStore.balances.nightUnshielded ?? 0n, MN_NIGHT_DIVISOR, 2);
   const priv = formatMidnightUnits(midnightStore.balances.nightShielded ?? 0n, MN_NIGHT_DIVISOR, 2);
-  return `${t('midnight.common.public')} ${pub} / ${t('midnight.common.private')} ${priv}`;
+  return t('midnight.common.publicPrivateAmounts', { public: pub, private: priv });
 });
 
 interface MidnightTokenRow {

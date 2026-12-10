@@ -282,7 +282,7 @@ async function withdrawWithAbstain(): Promise<void> {
     if (seq !== buildSeq) return;
     console.error('Error building the abstain + withdrawal bundle:', error);
     const message = error instanceof Error ? error.message : String(t('errors.unknownError'));
-    buildError.value = `${t('errors.buildTransactionFailed')}: ${message}`;
+    buildError.value = t('errors.buildTransactionFailedReason', { reason: message });
     tx.value = undefined;
   } finally {
     if (seq === buildSeq) loading.value = false;

@@ -18,7 +18,10 @@ vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({
 }) }));
 vi.mock('@/stores/networkStore', () => ({ networkStore: Vue.reactive({ epochParams: { stakeKeyDeposit: '2000000' }, tip: { slot: 100 } }) }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
-vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+// The double answers the key, followed by the values the message was given.
+vi.mock('@/shared/composables/useTranslation', () => ({
+  useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => (values ? `${key} ${Object.values(values).join(' ')}` : key) }),
+}));
 vi.mock('@/stores/stakingStore', () => ({ default: {} }));
 vi.mock('@/utils/networks', () => ({ default: {} }));
 vi.mock('@/shared/utils/builder', () => ({ buildCardanoTransaction: vi.fn() }));

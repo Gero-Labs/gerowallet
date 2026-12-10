@@ -21,8 +21,8 @@ describe('Midnight data paused wiring', () => {
     expect(layout).toMatch(/\.network-paused-chip \{[^}]*background: var\(--g-warning-fill\);[^}]*border: 1px solid var\(--g-warning-line\);[^}]*border-radius: var\(--g-r-pill\);/);
     expect(layout).toContain("t('midnight.dataPaused.detail', { block: midnightFreshness.heightLabel.value, age: midnightFreshness.ageLabel.value })");
     // The activator is focusable, "Last sync" is hidden while paused, and the sentence comes last.
-    expect(layout).toMatch(/v-bind="activatorProps"\s+tabindex="0"\s+role="button"\s+:aria-label="`\$\{t\('navigation\.status'\)\}: \$\{networkStatusText\}`"/);
-    expect(layout).toContain('<div v-if="!isMidnightPaused"><strong>{{ t(\'navigation.lastSync\') }}');
+    expect(layout).toMatch(/v-bind="activatorProps"\s+tabindex="0"\s+role="button"\s+:aria-label="t\('common\.labelValue', \{ label: t\('navigation\.status'\), value: networkStatusText \}\)"/);
+    expect(layout).toContain('<div v-if="!isMidnightPaused"><strong>{{ t(\'common.labelColon\', { label: t(\'navigation.lastSync\') }) }}');
     const tooltip = layout.slice(layout.indexOf('<div class="network-tooltip-content">'), layout.indexOf('</v-tooltip>', layout.indexOf('<div class="network-tooltip-content">')));
     expect(tooltip.indexOf('network-paused-detail')).toBeGreaterThan(tooltip.indexOf("t('navigation.status')"));
     expect(layout).toMatch(/const networkStatusText = computed\(\(\) => \(isMidnightPaused\.value\s+\? t\('midnight\.dataPaused\.chip'\)/);

@@ -222,8 +222,9 @@
                       {{ $t('gerovault.proposals.preparedBy', { name: displayLabel(proposal.preparedBy.label) }) }}
                     </dd>
                     <dd v-if="proposal.signed.length > 0" class="t-caption">
-                      {{ $t('gerovault.history.signedBy') }}
-                      <span data-test="vault-history-signers">{{ proposal.signed.map(ownerName).join(', ') }}</span>
+                      <i18n-t keypath="gerovault.history.signedByNames">
+                        <template #names><span data-test="vault-history-signers">{{ proposal.signed.map(ownerName).join(', ') }}</span></template>
+                      </i18n-t>
                       <template v-if="ownerCount > 0"> · {{ signedCountText(proposal) }}</template>
                     </dd>
                   </div>
@@ -530,7 +531,7 @@ const statusOf = (item: VaultHistoryEntry) => historyStatus(item.blockHeight, pr
 function signedCountText(proposal: HistoryProposal): string {
   return props.ownerCount > 0 ? t('gerovault.history.signedOf', { n: proposal.signed.length, total: props.ownerCount }) : '';
 }
-const signedByText = (proposal: HistoryProposal): string => `${t('gerovault.history.signedBy')} ${proposal.signed.map(props.ownerName).join(', ')}`;
+const signedByText = (proposal: HistoryProposal): string => t('gerovault.history.signedByNames', { names: proposal.signed.map(props.ownerName).join(', ') });
 
 const proposalTo = (proposalId: string) => ({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: props.vaultId, proposalId } });
 
