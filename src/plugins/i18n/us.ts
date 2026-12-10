@@ -9703,4 +9703,6 @@ export default {
   'slideConfirm.tryAgain': 'Slide to try again',
   'slideConfirm.sending': 'Sending…',
   'slideConfirm.sent': 'Sent',
+  'slideConfirm.topUp': 'Slide to top up',
+  'slideConfirm.pay': 'Slide to pay',
 }

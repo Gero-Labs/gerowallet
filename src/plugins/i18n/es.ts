@@ -9471,4 +9471,6 @@ export default {
   'slideConfirm.tryAgain': 'Desliza para reintentar',
   'slideConfirm.sending': 'Enviando…',
   'slideConfirm.sent': 'Enviado',
+  'slideConfirm.topUp': 'Desliza para recargar',
+  'slideConfirm.pay': 'Desliza para pagar',
 }

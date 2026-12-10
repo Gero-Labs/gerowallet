@@ -9596,4 +9596,6 @@ export default {
   'slideConfirm.tryAgain': 'Zum Wiederholen schieben',
   'slideConfirm.sending': 'Wird gesendet…',
   'slideConfirm.sent': 'Gesendet',
+  'slideConfirm.topUp': 'Zum Aufladen schieben',
+  'slideConfirm.pay': 'Zum Bezahlen schieben',
 }
