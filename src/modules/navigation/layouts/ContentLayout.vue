@@ -15,10 +15,10 @@
               <v-sheet data-help-scroll ref="scrollContainer" style="height: 100vh; width: 100%; overflow-y: scroll; background-color: transparent" @scroll="onSheetScroll">
                 <v-row no-gutters v-if="isBeta">
                   <v-col cols="12">
-                    <v-alert color="warning" style="color: black" class="pa-2 px-3 text-center">
+                    <v-alert color="warning" style="color: rgb(var(--v-theme-on-warning))" class="pa-2 px-3 text-center">
                       {{ $t('navigation.betaVersionNoticePrefix') }} <strong>{{ $t('navigation.betaVersionNoticeBold') }}</strong>{{ $t('navigation.betaVersionNoticeSuffix') }}
                       <a
-                        style="color: black; font-weight: 700"
+                        style="color: rgb(var(--v-theme-on-warning)); font-weight: 700"
                         :href="CHROME_WEB_STORE_URL_SIDEBAR"
                         target="_blank"
                         >{{ $t('navigation.geroDashboard') }}</a
@@ -829,8 +829,8 @@ onBeforeUnmount(() => {
   transform: translate(-50%, -25%); /* centre on the viewport, lift by a quarter of its own height; the mask below still fades at the bottom */
   filter: brightness(0.6);
   /* Asset is pre-flipped (both axes); fade into the canvas */
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
 
   /* Half the previous 0.85: the backdrop sits behind the portfolio, it shouldn't compete with it. */
   &[style*='url('] {
@@ -846,8 +846,8 @@ onBeforeUnmount(() => {
   @extend .cardano-background-dashboard;
   aspect-ratio: 3840 / 2153; /* solanaBg.webp native ratio */
   transform: translate(-50%, -25%) rotate(180deg);
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
 }
 
 /* Midnight background — wide cinematic shot with a fade-to-black mask so the
@@ -872,19 +872,19 @@ onBeforeUnmount(() => {
   /* Fade to black at the bottom so the holdings table doesn't fight the bg. */
   mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 50%,
-    rgba(0, 0, 0, 0.8) 70%,
-    rgba(0, 0, 0, 0.4) 85%,
-    rgba(0, 0, 0, 0) 100%
+    rgba(0, 0, 0, 1) 0%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 1) 50%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.8) 70%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.4) 85%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0) 100% /* theme-invariant: mask alpha */
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 50%,
-    rgba(0, 0, 0, 0.8) 70%,
-    rgba(0, 0, 0, 0.4) 85%,
-    rgba(0, 0, 0, 0) 100%
+    rgba(0, 0, 0, 1) 0%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 1) 50%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.8) 70%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.4) 85%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0) 100% /* theme-invariant: mask alpha */
   );
 
   &[style*='url('] {
@@ -1001,9 +1001,9 @@ div.v-toolbar__content {
 .epoch-progress-liquid-glass {
   border-radius: 8px;
   margin: 2px 0;
-  background: rgba(255, 255, 255, 0.1) !important;
+  background: var(--g-tint-10) !important;
   backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid var(--g-tint-20);
   overflow: hidden;
 }
 
@@ -1019,7 +1019,7 @@ div.v-toolbar__content {
     rgba(0, 199, 243, 0.8) 100%
   ) !important;
   backdrop-filter: blur(10px);
-  box-shadow: 0 0 20px rgba(0, 199, 243, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: 0 0 20px rgba(0, 199, 243, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3); /* theme-invariant: sheen on the cyan progress fill */
 }
 
 .network-tooltip {
@@ -1144,11 +1144,11 @@ div.v-toolbar__content {
 .v-card.liquid-glass-card {
   left: 0;
   margin-top: 10px;
-  background-color: rgba(255, 255, 255, 0.18) !important;
+  background-color: var(--g-glass-card-fill) !important;
   background-image: none !important;
   backdrop-filter: blur(10px) !important;
   -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border: 1px solid var(--g-hairline-2) !important;
   border-radius: 12px !important;
   transition: border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease, box-shadow var(--g-dur-slow) ease !important;
   cursor: pointer !important;
@@ -1157,12 +1157,12 @@ div.v-toolbar__content {
 
 .liquid-glass-card:hover,
 .v-card.liquid-glass-card:hover {
-  background-color: rgba(255, 255, 255, 0.18) !important;
+  background-color: var(--g-glass-card-fill) !important;
   backdrop-filter: blur(15px) !important;
   -webkit-backdrop-filter: blur(15px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border: 1px solid var(--g-tint-20) !important;
   transform: translateY(-2px) !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3) !important;
+  box-shadow: var(--g-shadow-lift) !important;
 }
 .notifications-card {
   @include g-glass-overlay(true);
