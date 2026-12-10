@@ -11,6 +11,7 @@
 
 import { reactive } from 'vue';
 import i18n from '@/plugins/i18n';
+import { localeLanguage } from '@/plugins/i18n.config';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { wireNetwork } from '@/services/announcements/announcementAudience';
@@ -162,8 +163,7 @@ export const announcementsStore = {
   },
   /** The text in the app's language, else English (which every announcement has). */
   text(item: StoredAnnouncement): AnnouncementContent {
-    const locale = i18n.locale === 'us' ? 'en' : i18n.locale;
-    return item.document.content[locale] ?? item.document.content['en']!;
+    return item.document.content[localeLanguage(i18n.locale)] ?? item.document.content['en']!;
   },
   /** The link of a headline or an action, only if it is one the rules allow. Checked again at the click. */
   safeUrl(item: StoredAnnouncement): string | null {

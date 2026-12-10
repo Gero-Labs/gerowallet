@@ -28,6 +28,10 @@ import featureFlagsStore from '@/stores/featureFlagsStore';
 import { walletStore as walletStoreState, hydrateWalletStore } from '@/stores/walletStore';
 import { activityTracker } from '@/services/activityTracker.service';
 import { waitForOptionsStartup } from './startup';
+import { installImeEnterGuard } from '@/shared/utils/imeEnterGuard';
+
+// Before any component: no Enter handler may see the Enter that confirms an input-method conversion.
+installImeEnterGuard();
 
 type SavedStartupState = { geroStore?: Partial<GeroStore>; walletStore?: { config?: { locale?: string } } };
 
