@@ -36,6 +36,15 @@ describe('validDappStakingDeployments', () => {
     expect(validDappStakingDeployments([entry({ proofPolicy: '' })])).toEqual([]);
   });
 
+  it('keeps a valid receipt policy and drops a malformed one or one equal to the proof policy', () => {
+    const kept = validDappStakingDeployments([entry({ receiptPolicy: ` ${'D'.repeat(56)} ` })]);
+    expect(kept[0].receiptPolicy).toBe('d'.repeat(56));
+    expect(validDappStakingDeployments([entry()])[0]).not.toHaveProperty('receiptPolicy');
+    expect(validDappStakingDeployments([entry({ receiptPolicy: 'd'.repeat(55) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ receiptPolicy: '' })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ receiptPolicy: P })])).toEqual([]);
+  });
+
   it('drops an entry with a staked unit shorter than a policy id or not hex', () => {
     expect(validDappStakingDeployments([entry({ stakedUnits: ['c'.repeat(55)] })])).toEqual([]);
     expect(validDappStakingDeployments([entry({ stakedUnits: ['c'.repeat(56), 'zz'.repeat(30)] })])).toEqual([]);

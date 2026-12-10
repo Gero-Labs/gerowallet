@@ -95,4 +95,28 @@ describe('reduceDappStaked', () => {
       reduceDappStaked([utxo(OTHER_SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('01')]: 1n })], [DEPLOYMENT]),
     ).toEqual({});
   });
+
+  describe('with a receipt policy', () => {
+    const RECEIPT = 'dd'.repeat(28);
+    const WITH_RECEIPT = { ...DEPLOYMENT, receiptPolicy: RECEIPT };
+    const position = utxo(SCRIPT, 2_000_000n, { [FLDT]: 10n, [proof('01')]: 1n });
+
+    it('counts a position whose matching receipt the wallet holds', () => {
+      const r = reduceDappStaked([position], [WITH_RECEIPT], new Set([`${RECEIPT}01`]));
+      expect(r['fx'].units[FLDT]).toBe('10');
+      expect(r['fx'].lovelace).toBe('2000000');
+    });
+
+    it('drops a position whose receipt left the wallet', () => {
+      expect(reduceDappStaked([position], [WITH_RECEIPT], new Set())).toEqual({});
+    });
+
+    it('drops a position when the wallet holds a receipt for another position', () => {
+      expect(reduceDappStaked([position], [WITH_RECEIPT], new Set([`${RECEIPT}02`]))).toEqual({});
+    });
+
+    it('needs no receipt for a deployment without a receipt policy', () => {
+      expect(reduceDappStaked([position], [DEPLOYMENT], new Set())['fx'].units[FLDT]).toBe('10');
+    });
+  });
 });

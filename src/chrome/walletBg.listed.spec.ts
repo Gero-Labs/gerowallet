@@ -715,6 +715,26 @@ describe('dApp-staked UTxOs: the partition', () => {
     expect(warn.mock.calls.flat().join(' ')).not.toContain(STRANGER_STAKE);
   });
 
+  it('counts a position only while the wallet holds its receipt, where the deployment names one', async () => {
+    const RECEIPT_POLICY = 'ee'.repeat(28);
+    vi.mocked(networks.resolveDappStakingDeployments).mockReturnValue([
+      { id: 'fx', dappName: 'Fixture', scriptHash: STAKING_SCRIPT, stakedUnits: [STAKED_UNIT], proofPolicy: PROOF_POLICY,
+        receiptPolicy: RECEIPT_POLICY,
+        evidence: { stakingTx: '1'.repeat(64), source: 'test', reviewedAt: '2026-12-09' } },
+    ]);
+    const bg = bootWallet(makeWallet());
+    const staked = utxo(STAKED_TX, scriptAddress(STAKING_SCRIPT, OWN_STAKE), 2_000_000n, {
+      assets: [[STAKED_UNIT, 500n], [`${PROOF_POLICY}01`, 1n]],
+    });
+    const withReceipt = utxo(SPENDABLE_TX, ownAddress, SPENDABLE_COINS, { assets: [[`${RECEIPT_POLICY}01`, 1n]] });
+
+    await bg.applyUtxos([spendableUtxo(), staked]);
+    expect(bg.dappStaked).toEqual({});
+
+    await bg.applyUtxos([withReceipt, staked]);
+    expect(bg.dappStaked).toEqual({ fx: { dappName: 'Fixture', lovelace: '2000000', units: { [STAKED_UNIT]: '500' } } });
+  });
+
   it('clears the reduction when a push arrives with no UTxOs', async () => {
     const bg = bootWallet(makeWallet());
     await bg.applyUtxos([

@@ -569,7 +569,10 @@ export class WalletBg {
       this.setProgrammableAssets(programmable);
       // Display and locked-ADA netting; forwarded to the store. The proof-token rule is re-run on
       // every push and on every cache replay (the cache keeps these rows tagged `dapp-staked`).
-      this.setDappStakedHoldings(reduceDappStaked(dappStaked, dappStakingDeployments));
+      // A receipt NFT, where the deployment names one, must sit in the wallet's own spendable UTxOs.
+      const heldUnits = new Set<string>();
+      for (const [, txOut] of utxos) txOut.value.assets?.keys().forEach((key: string) => heldUnits.add(key));
+      this.setDappStakedHoldings(reduceDappStaked(dappStaked, dappStakingDeployments, heldUnits));
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));

@@ -18,25 +18,36 @@ export interface DappStakingDeployment {
   scriptHash: string;
   stakedUnits: readonly string[];
   proofPolicy: string;
+  /**
+   * Policy of the receipt NFT the contract gives the staker, named like the proof token (same
+   * asset name). When set, a position counts only while the wallet holds that receipt: the
+   * receipt, not the stake key on the staked UTxO, is what unstakes it.
+   */
+  receiptPolicy?: string;
   evidence: { stakingTx: string; source: string; reviewedAt: string };
 }
 
 export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   // FluidTokens FLDT staking. COMMENTED OUT: mainnet stays empty until every item below is
-  // confirmed and recorded in the review (spec: Blocker). Read so far from one staking
-  // transaction only.
+  // confirmed and recorded in the review (spec: Blocker). Read from the reporter's staking
+  // transaction and two unrelated unstakes.
   //
   // Review checklist, before this entry is uncommented:
-  //  1. Confirm the script hash on an independent source (FluidTokens' published contracts or
-  //     docs, or a second staking transaction found without this one), not only the tx below.
+  //  1. Script hash: confirmed 2026-12-10 by two mainnet unstakes found without this one
+  //     (IOG cardano-blaster-lab LiveScripts, txs 1a781a18... and 3a990f9d...: same script,
+  //     FLDT unit, config script 66994f43... and proof policy). FluidTokens publishes no
+  //     contract list; still worth asking them to confirm.
   //  2. Confirm who can mint under the proof policy: it must be the staking contract alone
   //     (minting validator or native script read on chain). If anyone can mint it, the proof
   //     token proves nothing and any stray FLDT at the script counts as staked.
-  //  3. Confirm whether a staker can choose the output's stake credential, and whether the
-  //     contract requires the datum owner to match it. If the stake part is free and the owner
-  //     is not checked, a third party can stake their own FLDT under someone else's stake key:
-  //     real, priced tokens would appear staked in that wallet, which can never unstake them.
-  //     Either the contract binds the two, or reduceDappStaked must check the datum owner first.
+  //  3. Ownership is the receipt NFT, not the stake key (checked 2026-12-10 on mainnet): staking
+  //     mints a pair under one asset name, the proof token at the script and a receipt
+  //     (`receiptPolicy`, policy e1cc6498...) to the staker; unstaking burns both and pays
+  //     whoever holds the receipt. Unstakes 1a781a18... and 3a990f9d... spent positions under
+  //     stake key 46c4ebef... and paid a wallet under 1f4156f8... that held the receipts. So
+  //     `receiptPolicy` must stay set: a position counts only while the wallet holds its
+  //     receipt. Still open: a receipt held for a position under ANOTHER stake key is not found
+  //     (the stake-anchored sync never returns that UTxO).
   //  4. On a real staked wallet, confirm the provider's stake-level `controlled_amount`
   //     includes the lovelace at the script (as it does for CIP-113 and listings). If it does
   //     not, spendableControlledAmount() subtracts that ADA twice and the balance reads low.
@@ -50,6 +61,7 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //   scriptHash: 'feaa5db64fbf8e2ec9d9913af3ceac45139ae0ca608966412eadb4f1',
   //   stakedUnits: ['577f0b1342f8f8f4aed3388b80a8535812950c7a892495c0ecdf0f1e0014df10464c4454'],
   //   proofPolicy: '6cbe83f55737c61f654d5e8f7a0c04fb6e208e76aaa0a7dc4519d36e',
+  //   receiptPolicy: 'e1cc6498cdaa972c3dc7b374b6b7cc5e05fb0fe4955a4dd380e4ff0d',
   //   evidence: {
   //     stakingTx: '749f00eefd1b8d414894c9ee04277f8f9f97ff14157e1737d000ca6e228ac919',
   //     source: 'staking tx 749f00ee...: FLDT and one proof token paid to the script under the staker\'s own stake key',
@@ -78,7 +90,8 @@ function validEvidence(evidence: DappStakingDeployment['evidence'] | undefined):
 }
 
 /**
- * Keeps only well-formed entries: script hash and proof policy are 56 lowercase hex, every
+ * Keeps only well-formed entries: script hash and proof policy (and the receipt policy, when
+ * given, which must differ from the proof policy) are 56 lowercase hex, every
  * staked unit is 56+ hex (policy id plus optional asset name), the dApp name is not blank, the
  * evidence names a 64-hex staking tx, a non-empty source and a YYYY-MM-DD review date (an entry
  * without review evidence is not reviewed), ids are unique (the first wins). Values are trimmed
@@ -93,15 +106,28 @@ export function validDappStakingDeployments(
     const id = String(entry.id ?? '').trim();
     const scriptHash = String(entry.scriptHash ?? '').trim().toLowerCase();
     const proofPolicy = String(entry.proofPolicy ?? '').trim().toLowerCase();
+    const receiptPolicy = entry.receiptPolicy === undefined
+      ? undefined
+      : String(entry.receiptPolicy).trim().toLowerCase();
     const units = (entry.stakedUnits ?? []).map((u) => String(u).trim().toLowerCase());
     const dappName = String(entry.dappName ?? '').trim();
     const evidence = validEvidence(entry.evidence);
     if (!id || ids.has(id)) continue;
     if (!dappName || !evidence) continue;
     if (!HASH_56.test(scriptHash) || !HASH_56.test(proofPolicy)) continue;
+    if (receiptPolicy !== undefined && (!HASH_56.test(receiptPolicy) || receiptPolicy === proofPolicy)) continue;
     if (units.length === 0 || !units.every((u) => UNIT.test(u))) continue;
     ids.add(id);
-    out.push({ ...entry, id, dappName, scriptHash, proofPolicy, stakedUnits: units, evidence });
+    out.push({
+      ...entry,
+      id,
+      dappName,
+      scriptHash,
+      proofPolicy,
+      ...(receiptPolicy !== undefined ? { receiptPolicy } : {}),
+      stakedUnits: units,
+      evidence,
+    });
   }
   return out;
 }

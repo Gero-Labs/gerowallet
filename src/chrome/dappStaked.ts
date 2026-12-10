@@ -5,6 +5,11 @@
 // address, so a UTxO counts only when it carries exactly one proof token (quantity 1) of the
 // deployment's proof policy, the token the contract mints when staking. Only the deployment's
 // staked units are summed; the proof token and anything else are ignored.
+//
+// Where the contract hands the staker a receipt NFT (`receiptPolicy`, same asset name as the
+// proof token), the receipt is what unstakes the position, and it can move to another wallet
+// while the staked UTxO keeps the original stake key. Such a position counts only while this
+// wallet holds the matching receipt (`heldUnits`), so a sold or sent position is not shown.
 import { Cardano } from '@cardano-sdk/core';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 
@@ -35,6 +40,7 @@ export function isStakedUnit(unit: string, stakedUnits: readonly string[]): bool
 export function reduceDappStaked(
   utxos: Cardano.Utxo[],
   deployments: readonly DappStakingDeployment[],
+  heldUnits: ReadonlySet<string> = new Set(),
 ): DappStakedHoldings {
   const byScript = new Map(deployments.map((d) => [d.scriptHash, d]));
   const out: DappStakedHoldings = {};
@@ -44,13 +50,19 @@ export function reduceDappStaked(
     const assets = txOut.value.assets ?? new Map<Cardano.AssetId, bigint>();
     let proofs = 0;
     let proofQuantity = 0n;
+    let proofUnit = '';
     for (const [unit, qty] of assets) {
       if ((unit as string).startsWith(deployment.proofPolicy)) {
         proofs++;
         proofQuantity += qty;
+        proofUnit = unit as string;
       }
     }
     if (proofs !== 1 || proofQuantity !== 1n) continue;
+    if (deployment.receiptPolicy) {
+      const receipt = deployment.receiptPolicy + proofUnit.slice(POLICY_LENGTH);
+      if (!heldUnits.has(receipt)) continue;
+    }
     const holding = (out[deployment.id] ??= { dappName: deployment.dappName, lovelace: '0', units: {} });
     holding.lovelace = (BigInt(holding.lovelace) + txOut.value.coins).toString();
     for (const [unit, qty] of assets) {
