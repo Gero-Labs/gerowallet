@@ -255,4 +255,11 @@ onBeforeUnmount(() => {
   height: 100%;
   pointer-events: none;
 }
+/* Light: the motes and streaks are pale sand-to-white gold, drawn for a dark
+   surface; on a light one they all but vanish. Darkening and saturating the
+   whole field turns them into bronze-gold that reads on cream. The canvas
+   drawing itself is the same in both themes. */
+:root[data-theme='light'] .dust-particle-canvas {
+  filter: brightness(0.5) saturate(2.2);
+}
 </style>
