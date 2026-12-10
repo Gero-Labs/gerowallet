@@ -6824,6 +6824,7 @@ export default {
   'tokenInsights.aboutSourceRegistry': 'Cardano Token Registry',
   'tokenInsights.aboutSourceTokenList': 'Minswap token list',
   'tokenInsights.aboutSourceTokenListVerified': 'Minswap token list (marked verified there)',
+  'tokenInsights.aboutNewsNote': 'From the project\'s own channels. Gero does not write or check these headlines.',
 
   // Market Page
   'market.allTokens': 'All Tokens',

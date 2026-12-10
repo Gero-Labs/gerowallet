@@ -325,9 +325,14 @@
           <CrossDexPrices :asset-id="token.unit" />
         </div>
 
-        <!-- About tab: category, description, links, supply (issuer metadata is untrusted) -->
-        <div v-else-if="rightTab === 'about' && tokenProfile" key="about">
-          <TokenAboutTab :profile="tokenProfile" :withheld="tokenProfileWithheld" :format-usd="formatUsdInCurrency" />
+        <!-- About tab: category, description, links, supply (issuer metadata is untrusted), news -->
+        <div v-else-if="rightTab === 'about' && aboutTabShown" key="about">
+          <TokenAboutTab
+            :profile="tokenProfile"
+            :withheld="tokenProfileWithheld"
+            :news="tokenNews"
+            :format-usd="formatUsdInCurrency"
+          />
         </div>
 
         <!-- Holders tab: most active traders and top holders -->
@@ -400,6 +405,7 @@ import { FOUR_HOUR_TIMEFRAME, TOKEN_CHART_TIMEFRAMES, loadFourHourCandles } from
 import { useTokenHolders } from '@/modules/market/composables/useTokenHolders';
 import { useTokenOrders } from '@/modules/market/composables/useTokenOrders';
 import { useTokenProfile } from '@/modules/market/composables/useTokenProfile';
+import { useTokenNews } from '@/modules/market/composables/useTokenNews';
 import TokenAboutTab from './TokenAboutTab.vue';
 
 const chainLogo = computed(() =>
@@ -568,8 +574,11 @@ const holdersTabShown = computed(() => !!tokenPolicyId.value && holdersTabVisibl
 const ordersTabShown = computed(() => !!tokenPolicyId.value && ordersTabVisible.value);
 // About tab: nothing is fetched for ADA (no unit) or off a Cardano wallet.
 const {
-  profile: tokenProfile, withheld: tokenProfileWithheld, tabVisible: aboutTabShown,
+  profile: tokenProfile, withheld: tokenProfileWithheld, tabVisible: profileTabVisible,
 } = useTokenProfile(computed(() => props.token.unit), computed(() => !!props.token.verified));
+// News from the project's own channels (mainnet only) also opens the tab, once it has a headline.
+const { items: tokenNews, hasNews: tokenHasNews } = useTokenNews(computed(() => props.token.unit));
+const aboutTabShown = computed(() => profileTabVisible.value || tokenHasNews.value);
 // A tab that goes away while open (its token changed under it) falls back to Swap.
 watch([holdersTabShown, ordersTabShown, aboutTabShown], ([holders, orders, about]) => {
   if ((rightTab.value === 'holders' && !holders) || (rightTab.value === 'orders' && !orders)

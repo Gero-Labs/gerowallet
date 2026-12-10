@@ -4,6 +4,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import TokenAboutTab from './TokenAboutTab.vue';
 import { buildTokenProfile, type TokenProfile } from '@/modules/market/composables/useTokenProfile';
 import type { TokenMetadataProfile } from '@/api/market-terminal-api';
+import { validNewsItems, type TokenNewsEntry } from '@/modules/market/composables/useTokenNews';
 
 vi.mock('@/shared/composables/useTranslation', () => ({
   useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key) }),
@@ -21,12 +22,17 @@ function meta(overrides: Partial<TokenMetadataProfile>): TokenMetadataProfile {
   };
 }
 
-function render(profile: TokenProfile, withheld = false) {
+function render(profile: TokenProfile | null, withheld = false, news?: TokenNewsEntry[]) {
   return mount(TokenAboutTab, {
-    props: { profile, withheld, formatUsd: (usd: number) => `$${usd}` },
+    props: { profile, withheld, news, formatUsd: (usd: number) => `$${usd}` },
     global: { plugins: [createTestVuetify()], mocks: { $t: (key: string) => key } },
   });
 }
+
+const HEADLINE: TokenNewsEntry = {
+  title: '<b>Claim</b> https://evil.example/claim', href: 'https://www.snek.com/news/1', host: 'www.snek.com',
+  publishedAt: Date.now() - 3 * 3600 * 1000,
+};
 
 describe('TokenAboutTab', () => {
   it('renders a hostile description as plain text: no markup, no auto-linked URL', () => {
@@ -105,5 +111,64 @@ describe('TokenAboutTab', () => {
     expect(wrapper.find('[data-test="token-about-links"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="token-about-caution"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="token-about-sources"]').exists()).toBe(false);
+  });
+
+  describe('News', () => {
+    it('shows each headline as a plain-text link with its host and date, opened like the other links, under the note', () => {
+      const wrapper = render(null, false, [HEADLINE]);
+      const section = wrapper.get('[data-test="token-about-news"]');
+      expect(section.text()).toContain('announce.kind.news');
+      expect(wrapper.get('[data-test="token-about-news-note"]').text()).toBe('tokenInsights.aboutNewsNote');
+      const link = wrapper.get('[data-test="token-about-news-link"]');
+      expect(link.attributes('href')).toBe('https://www.snek.com/news/1');
+      expect(link.attributes('target')).toBe('_blank');
+      expect(link.attributes('rel')).toBe('noopener noreferrer');
+      expect(link.attributes('referrerpolicy')).toBe('no-referrer');
+      const title = wrapper.get('[data-test="token-about-news-title"]');
+      expect(title.text()).toBe(HEADLINE.title);
+      expect(title.element.children).toHaveLength(0);
+      expect(wrapper.find('b').exists()).toBe(false);
+      expect(wrapper.findAll('a')).toHaveLength(1);
+      expect(wrapper.get('[data-test="token-about-news-host"]').text()).toBe('www.snek.com');
+      expect(wrapper.get('[data-test="token-about-news-date"]').text()).toBe('3h ago');
+      expect(wrapper.get('[data-test="token-about-news-date"]').attributes('title')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    });
+
+    it('leaves the date out for a headline without a usable one', () => {
+      const wrapper = render(null, false, [{ ...HEADLINE, publishedAt: null }]);
+      expect(wrapper.find('[data-test="token-about-news-link"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="token-about-news-date"]').exists()).toBe(false);
+    });
+
+    it('renders only the items that passed the checks', () => {
+      const news = validNewsItems({
+        unit: 'a'.repeat(58), updatedAt: '2026-12-10T08:00:00Z',
+        items: [
+          { title: 'Good', url: 'https://www.snek.com/1', source: 'www.snek.com', publishedAt: '2026-12-09T10:00:00Z' },
+          { title: 'Elsewhere', url: 'https://evil.example/1', source: 'www.snek.com', publishedAt: '2026-12-09T10:00:00Z' },
+          { title: 'Script', url: 'javascript:alert(1)', source: 'www.snek.com', publishedAt: '2026-12-09T10:00:00Z' },
+        ],
+      }, NOW);
+      const wrapper = render(null, false, news);
+      expect(wrapper.findAll('[data-test="token-about-news-title"]').map(title => title.text())).toEqual(['Good']);
+      expect(wrapper.html()).not.toContain('evil.example');
+      expect(wrapper.html()).not.toContain('javascript:');
+    });
+
+    it('has no News section without headlines', () => {
+      const profile = buildTokenProfile(meta({ description: 'About.' }), null, NOW);
+      expect(render(profile).find('[data-test="token-about-news"]').exists()).toBe(false);
+      expect(render(profile, false, []).find('[data-test="token-about-news"]').exists()).toBe(false);
+    });
+
+    it('shows news for an unverified token next to the withheld note', () => {
+      const profile: TokenProfile = {
+        label: 'Meme', categories: [], project: null, description: null, links: [], tokenListVerified: false,
+        totalSupply: null, circulatingSupply: null, fdvUsd: null, holders: null, trackedSince: null,
+      };
+      const wrapper = render(profile, true, [HEADLINE]);
+      expect(wrapper.find('[data-test="token-about-withheld"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="token-about-news-link"]').exists()).toBe(true);
+    });
   });
 });

@@ -11,9 +11,11 @@ const mocks = vi.hoisted(() => ({
     getFlows: vi.fn(), getTopTraders: vi.fn(), getTokenHolders: vi.fn(), getOwnerOrders: vi.fn(),
     getTokenMetadata: vi.fn(), getTokenPriceRow: vi.fn(),
   },
+  news: { getTokenNews: vi.fn() },
 }));
 // The terminal routes are not deployed yet: every one answers "unavailable" unless a test says otherwise.
 vi.mock('@/api/market-terminal-api', () => ({ default: mocks.terminal }));
+vi.mock('@/api/token-news-api', () => ({ default: mocks.news }));
 vi.mock('@/modules/market/composables/useTokenCandles', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/modules/market/composables/useTokenCandles')>(),
   loadFourHourCandles: mocks.fourHour,
@@ -67,6 +69,7 @@ import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 import { resetTokenRouteAvailability } from '@/modules/market/composables/useTokenRouteAvailability';
 import { resetTokenProfileState } from '@/modules/market/composables/useTokenProfile';
+import { resetTokenNewsState } from '@/modules/market/composables/useTokenNews';
 
 const unavailable = { state: 'unavailable', status: 404 } as const;
 
@@ -75,8 +78,10 @@ beforeEach(() => {
   mocks.candles.mockReset().mockResolvedValue([]);
   mocks.fourHour.mockReset().mockResolvedValue([]);
   Object.values(mocks.terminal).forEach(fn => fn.mockReset().mockResolvedValue(unavailable));
+  mocks.news.getTokenNews.mockReset().mockResolvedValue(unavailable);
   resetTokenRouteAvailability();
   resetTokenProfileState();
+  resetTokenNewsState();
 });
 afterEach(() => { document.body.innerHTML = ''; });
 
@@ -292,6 +297,69 @@ describe('TokenDetailPanel market insights', () => {
       expect(wrapper.find('[data-test="token-about-link"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="token-about-description"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="token-about-withheld"]').exists()).toBe(true);
+    });
+
+    describe('News', () => {
+      const newsFeed = {
+        unit: 'a'.repeat(58), updatedAt: '2026-12-10T08:00:00Z',
+        items: [{ title: 'Fixture news', url: 'https://fixture.example/news/1', source: 'fixture.example', publishedAt: '2026-12-09T10:00:00Z' }],
+      };
+      const aboutTab = (wrapper: ReturnType<typeof render>) =>
+        wrapper.findAll('[role="tab"]').find(item => item.text() === 'tokenInsights.aboutTab');
+      // News is mainnet only; this suite's wallet is a preprod one.
+      beforeEach(() => { walletStore.loggedWallet!.network = 'Mainnet'; });
+      afterEach(() => { walletStore.loggedWallet!.network = 'Preprod'; });
+
+      it('shows About when news is the only thing the token has, and the headline in it', async () => {
+        mocks.news.getTokenNews.mockResolvedValue({ state: 'ready', data: newsFeed });
+        const wrapper = render(token('01', { verified: false }));
+        await flushPromises();
+        expect(tabNames(wrapper)).toContain('tokenInsights.aboutTab');
+        await aboutTab(wrapper)!.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[data-test="token-about-news-link"]').attributes('href')).toBe('https://fixture.example/news/1');
+        expect(wrapper.find('[data-test="token-about-facts"]').exists()).toBe(false);
+      });
+
+      it('shows no About tab while the news request is pending, nor after a 404 or an empty feed', async () => {
+        let release!: (value: unknown) => void;
+        mocks.news.getTokenNews.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+        const pending = render(token('01'));
+        await flushPromises();
+        expect(aboutTab(pending)).toBeUndefined();
+        release(unavailable);
+        await flushPromises();
+        expect(aboutTab(pending)).toBeUndefined();
+
+        mocks.news.getTokenNews.mockResolvedValue({ state: 'ready', data: { ...newsFeed, items: [] } });
+        const empty = render(token('02'));
+        await flushPromises();
+        expect(aboutTab(empty)).toBeUndefined();
+      });
+
+      it('adds the News section after the profile when both exist', async () => {
+        mocks.terminal.getTokenMetadata.mockResolvedValue({ state: 'ready', data: profileMeta });
+        mocks.news.getTokenNews.mockResolvedValue({ state: 'ready', data: newsFeed });
+        const wrapper = render(token('01', { verified: true }));
+        await flushPromises();
+        await aboutTab(wrapper)!.trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[data-test="token-about-description"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test="token-about-news"]').exists()).toBe(true);
+      });
+
+      it('asks no news for ADA', async () => {
+        render(token('01', { unit: 'lovelace', ticker: 'ADA', verified: true }));
+        await flushPromises();
+        expect(mocks.news.getTokenNews).not.toHaveBeenCalled();
+      });
+    });
+
+    it('asks no news on a testnet wallet', async () => {
+      mocks.news.getTokenNews.mockResolvedValue({ state: 'ready', data: { unit: 'x', items: [], updatedAt: '' } });
+      render(token('01'));
+      await flushPromises();
+      expect(mocks.news.getTokenNews).not.toHaveBeenCalled();
     });
   });
 

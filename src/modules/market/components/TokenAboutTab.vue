@@ -2,19 +2,19 @@
   <!-- Everything below is issuer-written or engine-computed: text is rendered with interpolation
        only (never v-html), and links come from useTokenProfile's safeProfileLink. -->
   <div class="token-about" data-test="token-about">
-    <section v-if="profile.label || profile.categories.length || profile.project" class="about-block">
-      <span v-if="profile.project" class="about-project d-block mb-2" data-test="token-about-project">{{ profile.project }}</span>
-      <div v-if="profile.label || profile.categories.length" class="about-chips">
-        <span v-if="profile.label" class="about-chip" :title="$t('tokenInsights.aboutCategory')" data-test="token-about-label">
-          {{ profile.label }}
+    <section v-if="shown.label || shown.categories.length || shown.project" class="about-block">
+      <span v-if="shown.project" class="about-project d-block mb-2" data-test="token-about-project">{{ shown.project }}</span>
+      <div v-if="shown.label || shown.categories.length" class="about-chips">
+        <span v-if="shown.label" class="about-chip" :title="$t('tokenInsights.aboutCategory')" data-test="token-about-label">
+          {{ shown.label }}
         </span>
-        <span v-for="category in profile.categories" :key="category" class="about-chip about-chip--quiet">{{ category }}</span>
+        <span v-for="category in shown.categories" :key="category" class="about-chip about-chip--quiet">{{ category }}</span>
       </div>
     </section>
 
-    <section v-if="profile.description" class="about-block" data-test="token-about-description">
+    <section v-if="shown.description" class="about-block" data-test="token-about-description">
       <span class="text-caption text--secondary font-weight-medium d-block mb-1">{{ $t('common.description') }}</span>
-      <p class="about-description" data-test="token-about-description-text">{{ expanded ? profile.description : preview }}</p>
+      <p class="about-description" data-test="token-about-description-text">{{ expanded ? shown.description : preview }}</p>
       <v-btn
         v-if="collapsible"
         variant="text"
@@ -28,10 +28,10 @@
       </v-btn>
     </section>
 
-    <section v-if="profile.links.length" class="about-block" data-test="token-about-links">
+    <section v-if="shown.links.length" class="about-block" data-test="token-about-links">
       <span class="text-caption text--secondary font-weight-medium d-block mb-1">{{ $t('tokenInsights.aboutLinks') }}</span>
       <ul class="about-links">
-        <li v-for="link in profile.links" :key="link.href">
+        <li v-for="link in shown.links" :key="link.href">
           <a
             class="about-link"
             :href="link.href"
@@ -59,6 +59,36 @@
 
     <p v-if="withheld" class="about-note" data-test="token-about-withheld">{{ $t('tokenInsights.aboutUnverifiedWithheld') }}</p>
     <p v-if="sources" class="about-note" data-test="token-about-sources">{{ sources }}</p>
+
+    <!-- Headlines from the project's own channels (useTokenNews): titles are plain text, each link
+         passed safeProfileLink and points at the hostname shown beside it. -->
+    <section v-if="newsItems.length" class="about-block" data-test="token-about-news">
+      <span class="text-caption text--secondary font-weight-medium d-block mb-1">{{ $t('announce.kind.news') }}</span>
+      <p class="about-note mb-2" data-test="token-about-news-note">{{ $t('tokenInsights.aboutNewsNote') }}</p>
+      <ul class="about-links">
+        <li v-for="item in newsItems" :key="item.href">
+          <a
+            class="about-news"
+            :href="item.href"
+            target="_blank"
+            rel="noopener noreferrer"
+            referrerpolicy="no-referrer"
+            data-test="token-about-news-link"
+          >
+            <span class="about-news-title" data-test="token-about-news-title">{{ item.title }}</span>
+            <span class="about-news-meta">
+              <span class="about-link-host" data-test="token-about-news-host">{{ item.host }}</span>
+              <span
+                v-if="item.publishedAt !== null"
+                :title="day(item.publishedAt)"
+                data-test="token-about-news-date"
+              >{{ formatRelativeTime(item.publishedAt) }}</span>
+              <v-icon size="x-small" class="about-link-icon">mdi-open-in-new</v-icon>
+            </span>
+          </a>
+        </li>
+      </ul>
+    </section>
   </div>
 </template>
 
@@ -66,23 +96,37 @@
 import { computed, ref, watch } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { formatCompact, formatInt } from '@/shared/utils/format';
+import { formatRelativeTime } from '@/shared/utils/relativeTime';
 import {
   descriptionPreview,
   DESCRIPTION_PREVIEW_CHARS,
   type ProfileLinkKind,
   type TokenProfile,
 } from '@/modules/market/composables/useTokenProfile';
+import type { TokenNewsEntry } from '@/modules/market/composables/useTokenNews';
 
 const props = defineProps<{
-  /** Already filtered for the token's verification status (useTokenProfile). */
-  profile: TokenProfile;
+  /**
+   * Already filtered for the token's verification status (useTokenProfile); null when only news
+   * is available for the token.
+   */
+  profile: TokenProfile | null;
   /** Issuer-written fields were left out because the token is not verified. */
   withheld?: boolean;
+  /** Checked headlines (useTokenNews); none hides the News section. */
+  news?: TokenNewsEntry[];
   /** A USD amount in the drawer's selected currency, with its symbol. */
   formatUsd: (usd: number) => string;
 }>();
 
 const { t } = useTranslation();
+
+const EMPTY_PROFILE: TokenProfile = {
+  label: null, categories: [], project: null, description: null, links: [], tokenListVerified: false,
+  totalSupply: null, circulatingSupply: null, fdvUsd: null, holders: null, trackedSince: null,
+};
+const shown = computed(() => props.profile ?? EMPTY_PROFILE);
+const newsItems = computed(() => props.news ?? []);
 
 const LINK_ICONS: Record<ProfileLinkKind, string> = {
   website: 'mdi-web',
@@ -107,9 +151,9 @@ function linkLabel(kind: ProfileLinkKind): string {
 }
 
 const expanded = ref(false);
-watch(() => props.profile.description, () => { expanded.value = false; });
-const collapsible = computed(() => (props.profile.description?.length ?? 0) > DESCRIPTION_PREVIEW_CHARS);
-const preview = computed(() => descriptionPreview(props.profile.description ?? ''));
+watch(() => shown.value.description, () => { expanded.value = false; });
+const collapsible = computed(() => (shown.value.description?.length ?? 0) > DESCRIPTION_PREVIEW_CHARS);
+const preview = computed(() => descriptionPreview(shown.value.description ?? ''));
 
 interface Fact { label: string; value: string; hint?: string }
 
@@ -119,7 +163,7 @@ function day(ms: number): string {
 }
 
 const facts = computed<Fact[]>(() => {
-  const p = props.profile;
+  const p = shown.value;
   const out: Fact[] = [];
   if (p.totalSupply !== null) out.push({ label: t('tokenInsights.aboutTotalSupply'), value: formatCompact(p.totalSupply) });
   if (p.circulatingSupply !== null) {
@@ -137,7 +181,7 @@ const facts = computed<Fact[]>(() => {
 
 /** Which lists the issuer-written fields came from; none when nothing issuer-written is shown. */
 const sources = computed(() => {
-  const p = props.profile;
+  const p = shown.value;
   const names: string[] = [];
   if (p.description || p.links.some(link => link.source === 'registry')) names.push(t('tokenInsights.aboutSourceRegistry'));
   if (p.project || p.categories.length || p.links.some(link => link.source === 'tokenList')) {
@@ -223,6 +267,30 @@ const sources = computed(() => {
   min-width: 0;
   overflow-wrap: anywhere;
   flex: 1;
+}
+/* A headline: plain text, wrapped, never truncated; the hostname and date under it. */
+.about-news {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 0;
+  color: var(--g-text-1);
+  text-decoration: none;
+}
+.about-news:hover .about-news-title {
+  text-decoration: underline;
+}
+.about-news-title {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.about-news-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--g-text-3);
 }
 .about-facts {
   display: grid;

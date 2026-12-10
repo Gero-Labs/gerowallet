@@ -47,7 +47,8 @@ function unavailableOf(err: unknown): MarketUnavailable | null {
   return MARKET_UNAVAILABLE_STATUSES.includes(status) ? { state: 'unavailable', status } : null;
 }
 
-async function readMarket<T>(request: () => Promise<AxiosResponse<T>>): Promise<MarketReadResult<T>> {
+/** One read under the contract above; also used by other gero-backend clients (token-news-api.ts). */
+export async function readMarket<T>(request: () => Promise<AxiosResponse<T>>): Promise<MarketReadResult<T>> {
   try {
     const { data } = await request();
     return { state: 'ready', data };
