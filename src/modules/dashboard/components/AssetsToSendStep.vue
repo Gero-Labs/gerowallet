@@ -50,7 +50,7 @@
                     :key="available.unit || `avail-${aidx}`"
                     @click="swapToken(index, available)"
                   >
-                    <v-avatar size="20" class="mr-2">
+                    <v-avatar size="20" class="mr-2 token-icon-backing">
                       <img :src="available.img" :alt="available.ticker" />
                     </v-avatar>
                     <div class="g-list-content">
@@ -162,7 +162,7 @@
               :key="token.unit || `missing-${idx}`"
               @click="addSpecificToken(token)"
             >
-              <v-avatar size="24" class="mr-2">
+              <v-avatar size="24" class="mr-2 token-icon-backing">
                 <img :src="token.img" :alt="token.ticker" />
               </v-avatar>
               <div class="g-list-content">
@@ -927,6 +927,12 @@ defineExpose({ collections, selectedCollectibles, updateCollectibles, decreaseQu
 
 .token-selector-trigger:hover {
   background-color: var(--g-hairline-1);
+}
+
+/* Same backing as the side panel token list: dark logos (NIGHT) read on the dark picker. */
+.token-icon-backing {
+  background: var(--g-hairline-1);
+  box-shadow: inset 0 0 0 1px var(--g-hairline-2);
 }
 
 .token-picker-list {
