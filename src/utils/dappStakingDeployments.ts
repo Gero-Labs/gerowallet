@@ -73,8 +73,12 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     tx_info, mints 2024-02-19 to 2026-02-23). Real pools also stake HOSKY and BTC under these
   //     scripts; only `stakedUnits` are shown. A position is shown only when the transaction that
   //     created it also minted its proof token (and receipt): the name then speaks about that
-  //     transaction's inputs. Still open: a position re-created by a later transaction would
-  //     stay hidden; confirm FluidTokens has no such operation.
+  //     transaction's inputs. FluidTokens DOES re-create positions (checked 2026-12-10,
+  //     Koios asset_utxos/asset_txs over all 1162 live proof tokens): 84 sit in a later
+  //     transaction that spent the position and the config UTxO and paid the same proof token,
+  //     same stake key and more FLDT back to the script, minting nothing (rewards added). Moves
+  //     per position: 1 (49), 2 (20), 3 (12), 4 (2), 11 (1). Until the check follows the proof
+  //     token back to its mint, those positions stay hidden: required before enabling.
   //  3. Ownership is the receipt NFT, not the stake key (checked 2026-12-10 on mainnet): staking
   //     mints a pair under one asset name, the proof token at the script and a receipt
   //     (`receiptPolicy`, policy e1cc6498...) to the staker; unstaking burns both and pays
