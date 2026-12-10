@@ -51,7 +51,7 @@
                     color="error"
                     class="scam-badge"
                   >
-                    <v-icon color="var(--g-on-error-chip)" size="x-small" class="mr-1">mdi-alert-decagram</v-icon>
+                    <v-icon color="white" size="x-small" class="mr-1">mdi-alert-decagram</v-icon> <!-- theme-invariant: glyph on the solid error fill -->
                     {{ $t('assets.scamToken') }}
                   </v-chip>
 

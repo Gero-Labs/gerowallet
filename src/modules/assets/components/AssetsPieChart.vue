@@ -92,7 +92,12 @@ function token(name: string): string {
 }
 const neutrals = computed(() => {
   void resolvedTheme.value;
-  return { text: token('--g-text-0'), label: token('--g-text-label'), tipFill: token('--g-surface') };
+  return {
+    text: token('--g-text-0'),
+    label: token('--g-text-label'),
+    tipFill: token('--g-surface'),
+    tipLine: token('--g-tip-line'),
+  };
 });
 
 const chartOptions = computed((): Highcharts.Options | null => {
@@ -110,7 +115,7 @@ const chartOptions = computed((): Highcharts.Options | null => {
     return null
   }
 
-  const { text, label, tipFill } = neutrals.value
+  const { text, label, tipFill, tipLine } = neutrals.value
 
   return {
     legend: {
@@ -153,7 +158,7 @@ const chartOptions = computed((): Highcharts.Options | null => {
     },
     tooltip: {
       backgroundColor: tipFill,
-      borderColor: "#1F242F",
+      borderColor: tipLine,
       style: {
         fontFamily: 'Inter Variable, Inter, sans-serif',
         color: text,

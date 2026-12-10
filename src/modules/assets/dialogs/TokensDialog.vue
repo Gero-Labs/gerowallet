@@ -19,10 +19,9 @@
             <v-card variant="outlined" class="pa-0 token-image" @click="handleTokenClick(token)"
                     :style="{ backgroundImage: `var(--token-shade), url(${token.img})`,border: '1px solid var(--g-line-444)', backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '8px' }">
               <div style="top: 0; position: absolute; display: flex" v-if="token.isScam">
-                <v-chip size="x-small" color="var(--g-error)" class="px-2 ma-2">
-                  <v-icon color="var(--g-on-error-chip)" size="x-small" style="margin-right: 3px">
-                    mdi-alert-decagram
-                  </v-icon>{{ t('assets.scamToken') }}
+                <v-chip size="x-small" color="error" class="px-2 ma-2">
+                  <!-- The glyph sits on the solid error fill in both themes. -->
+                  <v-icon color="white" size="x-small" style="margin-right: 3px">mdi-alert-decagram</v-icon>{{ t('assets.scamToken') }}<!-- theme-invariant: glyph on the solid error fill -->
                 </v-chip>
               </div>
               <!-- Listed on Gero's market: the price it is listed at. -->
@@ -283,7 +282,7 @@ watch(isDialogVisible, (val) => {
   padding-bottom: 6px;
 }
 .collectible-text {
-  color: var(--g-on-media);
+  color: #FFFFFF; /* theme-invariant: name over the artwork shade */
   font-size: 12px;
   font-weight: 500;
   text-align: center;

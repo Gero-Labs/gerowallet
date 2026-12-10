@@ -4,7 +4,7 @@
     <div v-if="loading" class="d-flex justify-center py-4">
       <v-progress-circular indeterminate size="24" color="primary" />
     </div>
-    <div v-else-if="errorMsg" class="text-center py-4 text-caption" style="color: #F97066">{{ errorMsg }}</div>
+    <div v-else-if="errorMsg" class="text-center py-4 text-caption" style="color: var(--g-error)">{{ errorMsg }}</div>
     <v-table v-else-if="prices.length" density="compact" class="transparent dex-table">
       <thead>
         <tr>

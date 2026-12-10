@@ -818,7 +818,7 @@ watch(selectedCurrency, () => {
   padding: 1px 7px;
   border-radius: var(--g-r-chip);
   background: rgba(232, 199, 137, 0.14);
-  color: rgb(245, 224, 178);
+  color: var(--g-dust-text);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -830,7 +830,7 @@ watch(selectedCurrency, () => {
 }
 
 .dust-reg-status.is-live {
-  color: rgb(245, 224, 178);
+  color: var(--g-dust-text);
 }
 
 .dust-reg-tx {

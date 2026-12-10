@@ -5,7 +5,7 @@
         <v-card flat variant="outlined" class="liquid-glass" style="min-height: calc(100vh - 80px);">
           <v-row no-gutters v-if="!musicPlaylist?.length" class="fill-height align-center justify-center"   style="min-height: calc(-80px + 100vh)">
             <v-col cols="12" class="text-center pa-8">
-              <v-icon size="64" color="grey lighten-1">mdi-music-off</v-icon>
+              <v-icon size="64" color="var(--g-icon-faint)">mdi-music-off</v-icon>
               <div class="mt-4 text-h6 grey--text text--lighten-1">{{ $t('emptyState.noMediaNFTs') }}</div>
               <div class="mt-2 body-2 grey--text">{{ $t('emptyState.noMediaNFTsDescription') }}</div>
             </v-col>
@@ -418,7 +418,7 @@ video {
 }
 
 .current-playing .v-list-item-title {
-  color: #00c7f3 !important;
+  color: var(--g-cyan-text) !important;
   font-weight: 600 !important;
 }
 

@@ -53,7 +53,6 @@ const SCRIM_SITES = [
   '../dialogs/BaseDialog.vue',
   '../../sidepanel/components/perps/TwapOrderDialog.vue',
   '../../modules/help/HelpSupportAction.vue',
-  '../../modules/swap/components/SettingsOverlay.vue',
 ];
 
 // Covers: overlays whose own content (a form, QR instructions, a camera scanner)

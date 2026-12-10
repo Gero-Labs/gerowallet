@@ -6,7 +6,7 @@
         {{ $t('transactions.transactionId') }}:
         <a
           class="ml-1"
-          style="color: #00c7f3; align-items: center"
+          style="color: var(--g-cyan-text); align-items: center"
           :href="txUrl"
           target="_blank"
         >{{ filters.truncate(utxo.txHash) }}</a>
@@ -30,7 +30,7 @@
       <!-- ADA Amount -->
       <div class="mt-2">
         {{ $t('transactions.amount') }}:
-        <span style="color: #00c7f3; font-size: 14px">
+        <span style="color: var(--g-cyan-text); font-size: 14px">
           {{ formatAda(utxo.lovelace) }} ADA
         </span>
         <span class="ml-1 value-text" style="font-size: 11px">

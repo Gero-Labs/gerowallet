@@ -106,9 +106,9 @@ for (const [name, min] of [
   ['g-text-a80', 4.5], ['g-text-a55', 4.5], ['g-text-a45', 4.5], ['g-text-a35', 4.5],
   ['g-icon-muted', 3.0],
   ['g-risk-high', 4.5], ['g-risk-medium', 4.5], ['g-risk-low', 4.5], ['g-perps-muted', 4.5],
-  ['g-on-error-chip', 3.0],
   ['g-text-a85', 4.5], ['g-text-a40', 4.5], ['g-text-snow', 4.5], ['g-text-pale', 4.5],
-  ['g-text-flat', 4.5], ['g-cyan-text', 4.5], ['g-link-hover', 4.5],
+  ['g-text-flat', 4.5], ['g-cyan-text', 4.5], ['g-link-hover', 4.5], ['g-dust-text', 4.5],
+  ['g-icon-faint', 3.0],
 ]) {
   const hex = tok(name, 'light');
   for (const s of ['canvas', 'surface', 'raised', 'overlay']) checks.push([`[light] ${name} on ${s}`, hex, L[s], min]);

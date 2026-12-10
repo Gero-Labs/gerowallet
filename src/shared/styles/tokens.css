@@ -238,9 +238,6 @@
   --g-risk-high: #FDA29B;
   --g-risk-medium: #FFD54F;
   --g-risk-low: #94CFA8;
-  /* Icon in a tonal error chip (scam badge): white in dark, the chip's label
-     colour in light. */
-  --g-on-error-chip: #FFFFFF;
   /* Perps terminal greys */
   --g-perps-muted: #848E9C;
   --g-perps-line: #2B2F36;
@@ -277,6 +274,12 @@
   /* Wallet export menu lines */
   --g-line-222: #22262F;
   --g-line-373: #373A41;
+  /* Pale gold DUST text (Midnight token panel) */
+  --g-dust-text: rgb(245, 224, 178);
+  /* Vuetify's fixed grey for a large empty-state icon (media player) */
+  --g-icon-faint: #9E9E9E;
+  /* Border of the assets pie chart tooltip */
+  --g-tip-line: #1F242F;
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -448,7 +451,6 @@
   --g-risk-high: #C4281C;
   --g-risk-medium: #835600;
   --g-risk-low: #12703F;
-  --g-on-error-chip: #C4281C;
   --g-perps-muted: #53606C;
   --g-perps-line: rgba(15, 26, 36, 0.12);
   --g-tint-f5-08: rgba(15, 26, 36, 0.06);
@@ -471,6 +473,9 @@
   --g-card-ink-hover: #F6F8FA;
   --g-line-222: rgba(15, 26, 36, 0.12);
   --g-line-373: rgba(15, 26, 36, 0.18);
+  --g-dust-text: #7A5300;
+  --g-icon-faint: #53606C;
+  --g-tip-line: rgba(15, 26, 36, 0.12);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);
