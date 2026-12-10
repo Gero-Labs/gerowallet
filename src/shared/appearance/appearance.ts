@@ -1,7 +1,7 @@
 export type AppearanceMode = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
 
-/** localStorage mirror of the stored mode, read synchronously before first paint. */
+/** localStorage mirror of the stored mode, read synchronously by src/boot/theme-boot.js before the first frame. */
 export const APPEARANCE_MIRROR_KEY = 'gero.appearance.v1';
 
 const MODES: readonly AppearanceMode[] = ['dark', 'light', 'system'];
