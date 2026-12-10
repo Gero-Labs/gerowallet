@@ -1,0 +1,91 @@
+/**
+ * Which of the card's market views to offer: `orders`, `pools`, `largeTrades` and `liquidity`.
+ *
+ * Each is found out lazily, with the cheapest request its route takes (one row), once per page
+ * session and per scope (the owner key hash for orders, the stake address for liquidity, the
+ * network for the market-wide views), and never on a wallet other than Cardano mainnet.
+ *
+ *   ready        → show
+ *   unavailable  → hide (the route is not deployed or not granted here; not asked again)
+ *   rejected     → show: the view renders its own error state and its own retry
+ *
+ * Liquidity reads as available only when the wallet HAS positions (or the read failed); the
+ * block renders nothing without positions anyway.
+ * Until a probe answers, its view reads false (hidden).
+ */
+import { computed, reactive, watch, type ComputedRef } from 'vue';
+import terminalApi, { type MarketReadResult } from '@/api/market-terminal-api';
+import { walletStore } from '@/stores/walletStore';
+import { isMarketViewWallet } from './useMarketViewTokens';
+import { ownerKeyHash } from './useMarketViewOrders';
+import { loadWalletLiquidity } from './useMarketViewLiquidity';
+import { LARGE_TRADE_THRESHOLDS } from './useMarketViewLargeTrades';
+
+export type MarketViewKey = 'orders' | 'pools' | 'largeTrades' | 'liquidity';
+export type MarketViewState = 'checking' | 'available' | 'unavailable';
+
+const states = reactive<Record<string, MarketViewState>>({});
+const MARKET_SCOPE = 'mainnet';
+
+/** Test hook: forget every probe of this page session. */
+export function resetMarketViewAvailability(): void {
+  for (const key of Object.keys(states)) delete states[key];
+}
+
+function stateOf(result: MarketReadResult<unknown>): MarketViewState {
+  return result.state === 'unavailable' ? 'unavailable' : 'available';
+}
+
+const probes: Record<MarketViewKey, (scope: string) => Promise<MarketViewState>> = {
+  orders: async scope => stateOf(await terminalApi.getOwnerOrders(scope, { page: 0, size: 1 })),
+  pools: async () => stateOf(await terminalApi.getPoolStats({ window: '24h', limit: 1 })),
+  largeTrades: async () => stateOf(await terminalApi.getRecentSwaps({ minAda: LARGE_TRADE_THRESHOLDS[0], limit: 1 })),
+  liquidity: async (scope) => {
+    const result = await loadWalletLiquidity(scope);
+    return result.state === 'ready' && result.positions.length > 0 ? 'available' : 'unavailable';
+  },
+};
+
+function probe(view: MarketViewKey, scope: string): void {
+  const key = `${view}:${scope}`;
+  if (states[key]) return;
+  states[key] = 'checking';
+  probes[view](scope).then(
+    (state) => { states[key] = state; },
+    // A real failure (network, 5xx): show the view, which renders its own error state (the
+    // liquidity block asks again and renders nothing while it still fails).
+    () => { states[key] = 'available'; },
+  );
+}
+
+export function useMarketViewAvailability(): Record<MarketViewKey, ComputedRef<boolean>> & {
+  state: (view: MarketViewKey) => MarketViewState | null;
+} {
+  const eligible = computed(() => isMarketViewWallet());
+  const scopes = computed<Record<MarketViewKey, string>>(() => ({
+    orders: eligible.value ? ownerKeyHash() : '',
+    liquidity: eligible.value ? walletStore.loggedWallet?.stakeAddress || '' : '',
+    pools: eligible.value ? MARKET_SCOPE : '',
+    largeTrades: eligible.value ? MARKET_SCOPE : '',
+  }));
+
+  watch(scopes, (next) => {
+    (Object.keys(next) as MarketViewKey[]).forEach((view) => {
+      if (next[view]) probe(view, next[view]);
+    });
+  }, { immediate: true });
+
+  const state = (view: MarketViewKey): MarketViewState | null => {
+    const scope = scopes.value[view];
+    return scope ? states[`${view}:${scope}`] ?? null : null;
+  };
+  const shown = (view: MarketViewKey) => computed(() => state(view) === 'available');
+
+  return {
+    orders: shown('orders'),
+    pools: shown('pools'),
+    largeTrades: shown('largeTrades'),
+    liquidity: shown('liquidity'),
+    state,
+  };
+}
