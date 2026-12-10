@@ -19,7 +19,7 @@
 </template>
 <script setup lang="ts">
 import { toRefs, computed } from 'vue'
-import { useTheme } from 'vuetify';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import VueHighcharts from '@/shared/components/VueHighcharts.vue'
 import Highcharts from 'highcharts'
 import Highcharts3D from 'highcharts/highcharts-3d'
@@ -83,7 +83,17 @@ const computedColors = computed(() => {
   return colors
 })
 
-const theme = useTheme();
+// Highcharts needs concrete colors: read the tokens on the page (--g-text-0
+// for labels, --g-text-label for the title and hover, --g-surface behind the
+// tooltip; the white, light grey and surface they carried in dark). Reading resolvedTheme re-runs
+// the options when the theme flips.
+function token(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+const neutrals = computed(() => {
+  void resolvedTheme.value;
+  return { text: token('--g-text-0'), label: token('--g-text-label'), tipFill: token('--g-surface') };
+});
 
 const chartOptions = computed((): Highcharts.Options | null => {
   // Don't render chart while wallet is loading to prevent flickering
@@ -100,13 +110,15 @@ const chartOptions = computed((): Highcharts.Options | null => {
     return null
   }
 
+  const { text, label, tipFill } = neutrals.value
+
   return {
     legend: {
       itemStyle: {
-        color: theme.current.value.dark ? '#fff' : '#000'
+        color: text
       },
       itemHoverStyle: {
-        color: '#ccc'
+        color: label
       },
       labelFormatter(this: { name: string }) {
         return `<b>${this.name}</b>`
@@ -136,15 +148,15 @@ const chartOptions = computed((): Highcharts.Options | null => {
     title: {
       text: '',
       style: {
-        color: theme.current.value.dark ? '#CCC' : '#000',
+        color: label,
       },
     },
     tooltip: {
-      backgroundColor: "rgb(12,14,18)",
+      backgroundColor: tipFill,
       borderColor: "#1F242F",
       style: {
         fontFamily: 'Inter Variable, Inter, sans-serif',
-        color: "#fff",
+        color: text,
       },
       pointFormat: '<b>{point.percentage:.1f}%</b>'
     },
@@ -179,7 +191,7 @@ const chartOptions = computed((): Highcharts.Options | null => {
         type: 'pie',
         data: filteredChartData.value,
         dataLabels: {
-          color: theme.current.value.dark ? '#FFF' : '#000',
+          color: text,
           style: {
             strokeWidth: 0,
           },

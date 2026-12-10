@@ -17,10 +17,10 @@
         <v-row v-else-if="pickedToken === null">
           <v-col cols="6" xl="3" lg="3" md="3" sm="4" v-for="(token, index) in displayedTokens" :key="index" class="pa-1">
             <v-card variant="outlined" class="pa-0 token-image" @click="handleTokenClick(token)"
-                    :style="{ backgroundImage: `linear-gradient(#ffffff00, #000000b3), url(${token.img})`,border: '1px solid #444', backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '8px' }">
+                    :style="{ backgroundImage: `var(--token-shade), url(${token.img})`,border: '1px solid var(--g-line-444)', backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '8px' }">
               <div style="top: 0; position: absolute; display: flex" v-if="token.isScam">
-                <v-chip size="x-small" color="#F97066" class="px-2 ma-2">
-                  <v-icon color="white" size="x-small" style="margin-right: 3px">
+                <v-chip size="x-small" color="var(--g-error)" class="px-2 ma-2">
+                  <v-icon color="var(--g-on-error-chip)" size="x-small" style="margin-right: 3px">
                     mdi-alert-decagram
                   </v-icon>{{ t('assets.scamToken') }}
                 </v-chip>
@@ -239,10 +239,6 @@ watch(isDialogVisible, (val) => {
   font-size: 10px;
 }
 
-.white-grey {
-  color: #cecfd2;
-}
-
 .breadcrumbs {
   font-size: 18px;
   white-space: pre-wrap;
@@ -256,6 +252,9 @@ watch(isDialogVisible, (val) => {
 }
 
 .token-image {
+  /* Shade over the NFT artwork, under its name, dark in both themes, so the
+     name stays --g-on-media. */
+  --token-shade: linear-gradient(#ffffff00, #000000b3); /* theme-invariant: shade over artwork */
   max-width: 152px;
   height: 152px;
   background-position: center;
@@ -277,18 +276,6 @@ watch(isDialogVisible, (val) => {
   }
 }
 
-.white-grey {
-  color: #cecfd2;
-}
-
-.arrow-button {
-  color: black;
-  background-color: #161b26;
-  border-radius: 8px;
-  border: 1px solid #333741;
-  margin: 0 50px;
-}
-
 .collectible-text-container {
   text-overflow: ellipsis;
   overflow: hidden;
@@ -296,6 +283,7 @@ watch(isDialogVisible, (val) => {
   padding-bottom: 6px;
 }
 .collectible-text {
+  color: var(--g-on-media);
   font-size: 12px;
   font-weight: 500;
   text-align: center;

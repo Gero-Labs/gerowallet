@@ -247,6 +247,36 @@
   /* 2FA backup-code grid: a light-grey wash and a light-grey cell border */
   --g-tint-f5-08: rgba(245, 245, 245, 0.08);
   --g-line-e0-42: rgba(224, 224, 224, 0.42);
+  /* Module neutrals (Task 9b). Same rule: each dark value is the exact literal
+     it replaced. */
+  --g-text-a85: rgba(255, 255, 255, 0.85);
+  --g-text-a40: rgba(255, 255, 255, 0.4);
+  --g-text-snow: #F7F7F7;
+  --g-text-pale: #CECFD2;
+  /* A price that did not move (assets list, market sparkline) */
+  --g-text-flat: #A3A3A3;
+  /* The Cardano cyan used as text (asset filter heading) */
+  --g-cyan-text: #00C7F3;
+  /* Hover on a ticker link (market stat bar) */
+  --g-link-hover: #90CAF9;
+  --g-tint-25: rgba(255, 255, 255, 0.25);
+  /* The media player's dock: a drop shadow above it plus a top highlight */
+  --g-shadow-dock: 0 -8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  /* Sticky category header of the media playlist */
+  --g-sticky-fill: #1E1E1E;
+  /* Slider track (media player progress and volume) */
+  --g-track: #737575;
+  /* Allocation bar track (assets list) */
+  --g-bar-track: #333741;
+  /* Portfolio filter menu: the two stops of its see-through fill */
+  --g-panel-fill-75: rgba(19, 22, 27, 0.75);
+  --g-panel-fill-65: rgba(19, 22, 27, 0.65);
+  /* Wallet export menu card and its hover (sass lighten(.., 2%) of the card) */
+  --g-card-ink: #13161B;
+  --g-card-ink-hover: rgb(9.1031543052%, 10.5404944587%, 12.9360613811%);
+  /* Wallet export menu lines */
+  --g-line-222: #22262F;
+  --g-line-373: #373A41;
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -423,6 +453,24 @@
   --g-perps-line: rgba(15, 26, 36, 0.12);
   --g-tint-f5-08: rgba(15, 26, 36, 0.06);
   --g-line-e0-42: rgba(15, 26, 36, 0.24);
+  --g-text-a85: #0F1A24;
+  --g-text-a40: #53606C;
+  --g-text-snow: #0F1A24;
+  --g-text-pale: #3C4955;
+  --g-text-flat: #53606C;
+  --g-cyan-text: #0B7285;
+  --g-link-hover: #1F55C0;
+  --g-tint-25: rgba(15, 26, 36, 0.22);
+  --g-shadow-dock: 0 -8px 32px rgba(15, 26, 36, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --g-sticky-fill: #EEF1F4;
+  --g-track: rgba(15, 26, 36, 0.24);
+  --g-bar-track: rgba(15, 26, 36, 0.12);
+  --g-panel-fill-75: rgba(255, 255, 255, 0.85);
+  --g-panel-fill-65: rgba(255, 255, 255, 0.78);
+  --g-card-ink: #FFFFFF;
+  --g-card-ink-hover: #F6F8FA;
+  --g-line-222: rgba(15, 26, 36, 0.12);
+  --g-line-373: rgba(15, 26, 36, 0.18);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);
