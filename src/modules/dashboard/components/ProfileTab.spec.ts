@@ -141,6 +141,16 @@ describe('wallet settings appearance', () => {
     expect(GeroStore.setAppearance).toHaveBeenCalledWith('light');
   });
 
+  it('moves the choice with the arrow keys and wraps around', async () => {
+    const wrapper = mountProfile();
+    await option(wrapper, 'dark').trigger('keydown', { key: 'ArrowRight' });
+    await flushPromises();
+    expect(GeroStore.setAppearance).toHaveBeenLastCalledWith('light');
+    await option(wrapper, 'dark').trigger('keydown', { key: 'ArrowLeft' });
+    await flushPromises();
+    expect(GeroStore.setAppearance).toHaveBeenLastCalledWith('system');
+  });
+
   it('checks Match system when the mode follows the system', () => {
     appearance.state.mode = 'system';
     appearance.state.theme = 'light';

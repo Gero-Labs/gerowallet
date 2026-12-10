@@ -74,11 +74,38 @@ describe('AppearanceSwitch', () => {
     expect(GeroStore.setAppearance).toHaveBeenCalledWith('light');
   });
 
-  it('keeps the shown theme when the save fails', async () => {
+  it('keeps the shown theme and says so when the save fails', async () => {
+    vi.mocked(GeroStore.setAppearance).mockRejectedValueOnce(new Error('db'));
+    const wrapper = mountSwitch();
+    expect(wrapper.find('[role="status"]').text()).toBe('');
+    expect(wrapper.find('[data-test="appearance-switch-error"]').exists()).toBe(false);
+    await radio(wrapper, 'light').trigger('click');
+    await flushPromises();
+    expect(radio(wrapper, 'dark').attributes('aria-checked')).toBe('true');
+    expect(wrapper.find('[role="status"]').text()).toBe('settings.appearanceSaveFailed');
+    expect(wrapper.find('[data-test="appearance-switch-error"]').text()).toBe('settings.appearanceSaveFailed');
+  });
+
+  it('clears the failure while a new save is under way, so a second failure is announced again', async () => {
     vi.mocked(GeroStore.setAppearance).mockRejectedValueOnce(new Error('db'));
     const wrapper = mountSwitch();
     await radio(wrapper, 'light').trigger('click');
     await flushPromises();
-    expect(radio(wrapper, 'dark').attributes('aria-checked')).toBe('true');
+    let fail: (error: Error) => void = () => {};
+    vi.mocked(GeroStore.setAppearance).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    await radio(wrapper, 'light').trigger('click');
+    expect(wrapper.find('[role="status"]').text()).toBe('');
+    fail(new Error('db'));
+    await flushPromises();
+    expect(wrapper.find('[role="status"]').text()).toBe('settings.appearanceSaveFailed');
+  });
+
+  it('does nothing when the theme already shown is clicked in system mode', async () => {
+    h.state.mode = 'system';
+    h.state.theme = 'light';
+    const wrapper = mountSwitch();
+    await radio(wrapper, 'light').trigger('click');
+    await flushPromises();
+    expect(GeroStore.setAppearance).not.toHaveBeenCalled();
   });
 });

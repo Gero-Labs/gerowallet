@@ -1,25 +1,30 @@
 <template>
   <!-- Dark / Light at a glance. "Match system" lives in Settings → Profile; here
        the checked option is the theme shown now, whatever the stored mode. -->
-  <div class="appearance-switch" role="radiogroup" :aria-label="$t('settings.appearance')" data-test="appearance-switch">
-    <button
-      v-for="(option, index) in OPTIONS"
-      :key="option.theme"
-      :ref="(el) => { buttons[index] = el as HTMLButtonElement | null; }"
-      type="button"
-      role="radio"
-      class="appearance-switch__option"
-      :class="{ 'appearance-switch__option--on': resolvedTheme === option.theme }"
-      :aria-checked="resolvedTheme === option.theme ? 'true' : 'false'"
-      :aria-label="$t(option.label)"
-      :tabindex="resolvedTheme === option.theme ? 0 : -1"
-      :data-test="`appearance-switch-${option.theme}`"
-      @click="choose(option.theme)"
-      @keydown="onKeydown($event, index)"
-    >
-      <v-icon size="18" aria-hidden="true">{{ option.icon }}</v-icon>
-    </button>
+  <div class="appearance-switch">
+    <div class="appearance-switch__group" role="radiogroup" :aria-label="$t('settings.appearance')" data-test="appearance-switch">
+      <button
+        v-for="(option, index) in OPTIONS"
+        :key="option.theme"
+        :ref="(el) => { buttons[index] = el as HTMLButtonElement | null; }"
+        type="button"
+        role="radio"
+        class="appearance-switch__option"
+        :class="{ 'appearance-switch__option--on': resolvedTheme === option.theme }"
+        :aria-checked="resolvedTheme === option.theme ? 'true' : 'false'"
+        :aria-label="$t(option.label)"
+        :tabindex="resolvedTheme === option.theme ? 0 : -1"
+        :data-test="`appearance-switch-${option.theme}`"
+        @click="choose(option.theme)"
+        @keydown="onKeydown($event, index)"
+      >
+        <v-icon size="18" aria-hidden="true">{{ option.icon }}</v-icon>
+      </button>
+    </div>
     <span class="g-sr-only" role="status">{{ failed ? $t('settings.appearanceSaveFailed') : '' }}</span>
+    <p v-if="failed" class="t-caption appearance-switch__error" aria-hidden="true" data-test="appearance-switch-error">
+      {{ $t('settings.appearanceSaveFailed') }}
+    </p>
   </div>
 </template>
 
@@ -41,9 +46,10 @@ const failed = ref(false);
 
 async function choose(theme: ResolvedTheme): Promise<void> {
   if (theme === resolvedTheme.value) return;
+  // Cleared first, so a second failure in a row is announced again.
+  failed.value = false;
   try {
     await GeroStore.setAppearance(theme);
-    failed.value = false;
   } catch {
     // The store has already put the saved theme back on screen.
     failed.value = true;
@@ -62,8 +68,23 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 </script>
 
 <style scoped>
-/* A control, so a solid fill (no glass), as History's view switch. */
+/* The caption hangs below the pill so the toolbar row keeps its height. */
 .appearance-switch {
+  position: relative;
+  display: inline-flex;
+}
+.appearance-switch__error {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin: var(--g-s-1) 0 0;
+  width: max-content;
+  max-width: 240px;
+  color: var(--g-error);
+  text-align: right;
+}
+/* A control, so a solid fill (no glass), as History's view switch. */
+.appearance-switch__group {
   display: inline-flex;
   gap: 2px;
   padding: 2px;

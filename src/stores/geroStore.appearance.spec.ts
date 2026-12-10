@@ -12,6 +12,9 @@ vi.mock('@/db/gero-db', () => ({
   updatePrivateKeyAndMnemonic: vi.fn(), setConfiguration: env.setConfiguration,
 }));
 
+// Lets the store's dynamic import of gero-db reach setConfiguration.
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
 describe('setAppearance', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -53,5 +56,47 @@ describe('setAppearance', () => {
     expect(geroStore.config.appearance).toBeUndefined();
     expect(currentTheme()).toBe('dark');
     expect(localStorage.getItem(APPEARANCE_MIRROR_KEY)).toBeNull();
+  });
+
+  it('ignores an older save that fails once a newer choice was made', async () => {
+    vi.stubGlobal('chrome', { storage: { local: { set: vi.fn(async () => undefined) } }, runtime: {} });
+    const { default: store, geroStore } = await import('./geroStore');
+    geroStore.config.appearance = 'dark';
+    let failA: (error: Error) => void = () => {};
+    env.setConfiguration.mockImplementationOnce(() => new Promise((_resolve, reject) => { failA = reject; }));
+    const broadcasts = () => env.broadcast.mock.calls.length;
+
+    const a = store.setAppearance('light');
+    await settle();
+    const b = store.setAppearance('system');
+    const before = broadcasts();
+    failA(new Error('database closed'));
+
+    // A is superseded: it neither rejects nor puts 'dark' back over the newer choice.
+    await expect(a).resolves.toBeUndefined();
+    expect(geroStore.config.appearance).toBe('system');
+    expect(broadcasts()).toBe(before);
+    await b;
+    expect(geroStore.config.appearance).toBe('system');
+    expect(env.setConfiguration).toHaveBeenLastCalledWith('appearance', 'system');
+  });
+
+  it('rolls back to the last saved choice when the newest save fails', async () => {
+    vi.stubGlobal('chrome', { storage: { local: { set: vi.fn(async () => undefined) } }, runtime: {} });
+    const { default: store, geroStore } = await import('./geroStore');
+    geroStore.config.appearance = 'dark';
+    let saveA: () => void = () => {};
+    env.setConfiguration.mockImplementationOnce(() => new Promise<undefined>((resolve) => { saveA = () => resolve(undefined); }));
+    env.setConfiguration.mockRejectedValueOnce(new Error('database closed'));
+
+    const a = store.setAppearance('light');
+    await settle();
+    const b = store.setAppearance('system');
+    await settle();
+    const bFails = expect(b).rejects.toThrow('database closed');
+    saveA();
+    await a;
+    await bFails;
+    expect(geroStore.config.appearance).toBe('light');
   });
 });
