@@ -153,7 +153,7 @@ watch([current, stateLabel], ([state, label]) => {
 }, { flush: 'post' });
 </script>
 
-<style scoped>
+<style scoped lang="scss">
 /* For the ENABLED states, no override flags: Vuetify's competing rules
    `.theme--dark.v-btn.v-btn--has-bg` and
    `.v-btn:not(.v-btn--round).v-size--default` are (0,3,0) and carry no flag, so
@@ -163,34 +163,54 @@ watch([current, stateLabel], ([state, label]) => {
 
    The DISABLED state is styled in baseline.css, together with `.geroButton`, so
    every tier and the bare gradient class share one disabled look (raised fill,
-   muted text, hairline border) and one place to keep it beating Vuetify's own
-   disabled rules. Every tier is has-bg (no tier passes text/plain/outlined/icon).
+   muted text, hairline border, no lift) and one place to keep it beating
+   Vuetify's own disabled rules. Every tier is has-bg (no tier passes
+   text/plain/outlined/icon).
+
+   The look (2026-12-10): every tier is a pill. The tinted tiers (primary,
+   destructive) are a sheen over their fill, a 1px edge, an inset highlight and
+   a small lift; the secondary is clear glass with the same lift; the tertiary
+   is text only. Every value is a `--g-btn-*` token, one set per theme.
 
    Consumers that need a different foreground override the --g-btn-fg seam
    custom property rather than out-specify these rules. */
 .v-btn.g-btn:not(.v-btn--round) {
   height: var(--g-btn-h);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-pill);
   font-size: 13.5px;
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
   padding: 0 var(--g-s-4);
+  /* Baseline's colour transitions, plus the scale and the lift. */
+  transition: transform var(--g-btn-settle) var(--g-ease-spring),
+              box-shadow var(--g-dur-fast) var(--g-ease),
+              color var(--g-dur-fast) ease-out,
+              border-color var(--g-dur-fast) ease-out,
+              background-color var(--g-dur-fast) ease-out,
+              filter var(--g-dur-fast) ease-out;
 }
 .v-btn.g-btn.g-btn--compact:not(.v-btn--round) { height: var(--g-btn-h-compact); }
 
 .v-btn.g-btn.g-btn--primary {
-  background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  background: var(--g-btn-sheen), linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  border: 1px solid var(--g-btn-edge);
+  box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
   color: var(--g-btn-fg, var(--g-on-grad));
 }
+/* Secondary: clear glass (the lens material, which bends what is behind), with
+   its own sheen, rim and highlight and the same lift. The second rule sits
+   after the lens's own fallbacks, so it states them again: opaque under reduced
+   transparency or more contrast. Hover is the scale below, never a repaint. */
 .v-btn.g-btn.g-btn--secondary {
-  background: transparent;
-  border: 1px solid var(--g-hairline-2);
-  color: var(--g-btn-fg, var(--g-text-1));
+  @include g-glass-lens(false);
 }
-.v-btn.g-btn.g-btn--secondary:hover {
-  border-color: var(--g-hairline-3);
-  background: var(--g-tint-03);
+.v-btn.g-btn.g-btn--secondary {
+  background: var(--g-btn-clear-sheen), var(--g-glass-clear);
+  border: 1px solid var(--g-glass-rim);
+  box-shadow: var(--g-btn-clear-highlight), var(--g-btn-lift);
+  color: var(--g-btn-fg, var(--g-text-1));
+  @include g-glass-fallbacks(var(--g-seg-pill));
 }
 .v-btn.g-btn.g-btn--tertiary {
   background: transparent;
@@ -198,13 +218,31 @@ watch([current, stateLabel], ([state, label]) => {
   padding: 0 var(--g-s-3);
 }
 .v-btn.g-btn.g-btn--destructive {
-  background: var(--g-error-fill);
-  border: 1px solid var(--g-error-line);
-  color: var(--g-btn-fg, var(--g-error));
+  background: var(--g-btn-sheen), var(--g-error);
+  border: 1px solid var(--g-btn-edge);
+  box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
+  color: var(--g-btn-fg, var(--g-on-error));
 }
 /* Disabled (and aria-disabled) for every tier lives in baseline.css, beside the
    `.geroButton` rule, so the two can't drift: raised fill, muted text,
-   hairline border, full opacity, no Vuetify overlay. */
+   hairline border, no lift, full opacity, no Vuetify overlay. */
+
+/* Motion is feedback: a live button grows a little under the pointer and a
+   little more while pressed, and settles back. Never on a disabled, held
+   (aria-disabled) or loading button. These beat baseline's pointer-down
+   translate (0,5,0); its brightness press stays. Reduced motion: no scale,
+   the brightness press alone. */
+.v-btn.g-btn:not(:disabled):not([aria-disabled='true']):not(.v-btn--loading):hover {
+  transform: scale(1.04);
+}
+.v-btn.g-btn:not(:disabled):not([aria-disabled='true']):not(.v-btn--loading):active {
+  transform: scale(1.08);
+}
+@media (prefers-reduced-motion: reduce) {
+  .v-btn.g-btn:not(:disabled):not([aria-disabled='true']):not(.v-btn--loading):is(:hover, :active) {
+    transform: none;
+  }
+}
 
 /* ---- States: pending, success, error (opt-in, `.g-btn--stateful`) ----
    Every label is a face in ONE grid cell: the button takes the widest and never
@@ -258,16 +296,21 @@ watch([current, stateLabel], ([state, label]) => {
 }
 
 /* Pending and success are aria-disabled (focus stays on the button), and
-   baseline.css paints every aria-disabled g-btn raised and muted with a flag.
-   Their own look is drawn above that, with no flag: the fill (and a hairline
-   for the borderless tiers) on this layer, the text colour on the faces, the
-   border of the bordered tiers at (0,6,0), which beats baseline's (0,5,0).
+   baseline.css paints every aria-disabled g-btn raised, muted and without its
+   lift, with a flag on the fill and the text. Their own look is drawn above
+   that, with no flag: the fill (and the ring of the borderless tertiary) on
+   this layer, the text colour on the faces, the border and the lift of the
+   bordered tiers at (0,6,0), which beats baseline's (0,5,0).
+   The layer inherits the button's own radius: the button clips its content to
+   its radius, so a square layer lost its ring and fill at the rounded ends,
+   and a pill showed the success ring as two broken lines.
    The `g-btn--state-*` class is only set on a live button, so a disabled or
    loading one keeps baseline's and Vuetify's looks. */
 .v-btn.g-btn.g-btn--stateful::before {
   content: '';
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   pointer-events: none;
   background: var(--g-btn-state-bg, transparent);
   box-shadow: var(--g-btn-state-ring, none);
@@ -277,45 +320,58 @@ watch([current, stateLabel], ([state, label]) => {
   color: var(--g-btn-state-fg);
 }
 
-/* Pending keeps the tier's own look. */
+/* Pending keeps the tier's own look: its fill and sheen on the layer, its
+   edge, highlight and lift on the button. */
 .v-btn.g-btn--state-pending.g-btn--primary {
-  --g-btn-state-bg: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  --g-btn-state-bg: var(--g-btn-sheen), linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
   --g-btn-state-fg: var(--g-btn-fg, var(--g-on-grad));
 }
 .v-btn.g-btn--state-pending.g-btn--secondary { --g-btn-state-fg: var(--g-btn-fg, var(--g-text-1)); }
 .v-btn.g-btn--state-pending.g-btn--tertiary { --g-btn-state-fg: var(--g-btn-fg, var(--g-accent)); }
 .v-btn.g-btn--state-pending.g-btn--destructive {
-  --g-btn-state-bg: var(--g-error-fill);
-  --g-btn-state-fg: var(--g-btn-fg, var(--g-error));
+  --g-btn-state-bg: var(--g-btn-sheen), var(--g-error);
+  --g-btn-state-fg: var(--g-btn-fg, var(--g-on-error));
 }
-.v-btn.g-btn.g-btn--stateful.g-btn--state-pending.g-btn--secondary { border-color: var(--g-hairline-2); }
-.v-btn.g-btn.g-btn--stateful.g-btn--state-pending.g-btn--destructive { border-color: var(--g-error-line); }
+.v-btn.g-btn.g-btn--stateful.g-btn--state-pending:is(.g-btn--primary, .g-btn--destructive) {
+  border-color: var(--g-btn-edge);
+  box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
+}
+.v-btn.g-btn.g-btn--stateful.g-btn--state-pending.g-btn--secondary {
+  border-color: var(--g-glass-rim);
+  box-shadow: var(--g-btn-clear-highlight), var(--g-btn-lift);
+}
 
 /* Success: one look for every tier, success text on its fill (contrast.mjs
-   checks --g-success on raised in both themes; the 10-12% fill keeps it above). */
+   checks --g-success on raised in both themes; the 10-12% fill keeps it above),
+   never the tier's gradient or sheen. The bordered tiers recolour their border
+   into the ring and keep the lift; the borderless tertiary draws its ring on
+   the layer, inside, so the button does not grow. */
 .v-btn.g-btn--state-success {
   --g-btn-state-bg: var(--g-success-fill);
   --g-btn-state-fg: var(--g-success);
 }
-.v-btn.g-btn--state-success:is(.g-btn--primary, .g-btn--tertiary) {
+.v-btn.g-btn--state-success.g-btn--tertiary {
   --g-btn-state-ring: inset 0 0 0 1px var(--g-success-line);
 }
-.v-btn.g-btn.g-btn--stateful.g-btn--state-success:is(.g-btn--secondary, .g-btn--destructive) {
+.v-btn.g-btn.g-btn--stateful.g-btn--state-success:is(.g-btn--primary, .g-btn--secondary, .g-btn--destructive) {
   border-color: var(--g-success-line);
+  box-shadow: var(--g-btn-lift);
 }
 
 /* Error: clickable (a retry), so not aria-disabled and nothing to draw around
-   baseline: the destructive tint on the button itself, at (0,6,0) so it also
-   beats the secondary tier's hover. The borderless tiers get their hairline
-   inset, so the button does not grow. */
-.v-btn.g-btn.g-btn--stateful.g-btn--state-error:is(.g-btn--primary, .g-btn--tertiary) {
+   baseline: the error tint on the button itself, in place of the tier's
+   gradient or sheen, at (0,6,0) so it beats the tier rules. The bordered tiers
+   recolour their border and keep the lift; the borderless tertiary gets its
+   ring inset, so the button does not grow. */
+.v-btn.g-btn.g-btn--stateful.g-btn--state-error.g-btn--tertiary {
   background: var(--g-error-fill);
   color: var(--g-error);
   box-shadow: inset 0 0 0 1px var(--g-error-line);
 }
-.v-btn.g-btn.g-btn--stateful.g-btn--state-error:is(.g-btn--secondary, .g-btn--destructive) {
+.v-btn.g-btn.g-btn--stateful.g-btn--state-error:is(.g-btn--primary, .g-btn--secondary, .g-btn--destructive) {
   background: var(--g-error-fill);
   color: var(--g-error);
   border-color: var(--g-error-line);
+  box-shadow: var(--g-btn-lift);
 }
 </style>

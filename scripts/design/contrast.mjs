@@ -131,6 +131,9 @@ for (const [name, hex] of [['text1', L.text1], ['text2', L.text2], ['text3', L.t
 checks.push(['[light] white on fill-grey', '#FFFFFF', tok('g-fill-grey', 'light'), 4.5]);
 // The ribbon label sits on the error color; light's darker error needs white.
 checks.push(['[light] ribbon-text on error', tok('g-ribbon-text', 'light'), L.error, 4.5]);
+// The destructive button is a solid --g-error fill: its label is AA-normal in both themes.
+checks.push(['[dark] on-error on error', tok('g-on-error'), T.error, 4.5]);
+checks.push(['[light] on-error on error', tok('g-on-error', 'light'), L.error, 4.5]);
 checks.push(['onGrad on grad1', T.onGrad, T.grad1, 4.5]);
 checks.push(['onGrad on grad2', T.onGrad, T.grad2, 4.5]);
 // The light block's first frame (before useChainAccent runs) must be what

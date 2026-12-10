@@ -1,6 +1,8 @@
 // GButton's result states: pending, success and error on the button itself. A button that does
 // not opt in (no `state`, no state label) must render and behave exactly as it always has.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineComponent, h } from 'vue';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
@@ -207,6 +209,17 @@ describe('GButton states', () => {
     await w.setProps({ disabled: false, loading: true } as never);
     expect(button(w).classes().filter(c => c.startsWith('g-btn--state-'))).toEqual([]);
     expect(button(w).classes()).toContain('v-btn--loading');
+  });
+
+  it('draws the state layer in the button\'s own shape, so the success ring surrounds the pill', () => {
+    // The button clips its content to its radius: a square layer lost the ring at the rounded ends.
+    const sfc = readFileSync(join(__dirname, 'GButton.vue'), 'utf8');
+    const at = sfc.indexOf('.v-btn.g-btn.g-btn--stateful::before {');
+    expect(at).toBeGreaterThan(-1);
+    const layer = sfc.slice(at, sfc.indexOf('}', at));
+    expect(layer).toContain('inset: 0;');
+    expect(layer).toContain('border-radius: inherit;');
+    expect(layer).toContain('box-shadow: var(--g-btn-state-ring, none);');
   });
 
   it("keeps the caller's scoped-style attribute on the button", () => {
