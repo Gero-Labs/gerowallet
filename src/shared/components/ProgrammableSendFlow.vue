@@ -123,11 +123,27 @@
           @success="credentials.sendWithPassKey"
           @error="credentials.onPassKeyError"
         />
+        <!-- Signed here with the spending password: slide, or Enter on the control, to send. The
+             test id is on the control (data-test) and on its track (data-testid, passed through).
+             A hardware or Google wallet keeps its button: the device, or the session, signs. -->
+        <GSlideConfirm
+          v-else-if="credentials.usesPassword.value"
+          class="programmable-send__slide"
+          :label="t('slideConfirm.send')"
+          :state="sendState"
+          :pending-label="t('slideConfirm.sending')"
+          :success-label="t('slideConfirm.sent')"
+          :error-label="t('slideConfirm.tryAgain')"
+          :disabled="busy || !credentials.password.value"
+          data-test="programmable-send-confirm"
+          data-testid="programmable-send-confirm"
+          @confirm="credentials.send()"
+        />
         <v-btn
           v-else
           class="geroButton"
           :loading="busy"
-          :disabled="busy || (credentials.usesPassword.value && !credentials.password.value)"
+          :disabled="busy"
           data-testid="programmable-send-confirm"
           @click="credentials.send()"
         >
@@ -183,6 +199,7 @@ import { usePreparedTxCredentials } from '@/shared/composables/usePreparedTxCred
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { baseUnitsToDecimalString, decimalToBaseUnits, exceedsDecimals } from '@/shared/utils/amount';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import PreparedTxCredentials from '@/shared/components/PreparedTxCredentials.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
@@ -263,6 +280,18 @@ const step = computed(() => {
 const credentials = usePreparedTxCredentials(flow, { isBT, screen: () => step.value });
 const busy = credentials.busy;
 watch(busy, (value) => emit('busy', value));
+
+/**
+ * The slide's state. Pending while the transfer signs and submits. A failure that keeps the
+ * review on screen (a wrong password, a refused signature) offers to slide again; any other
+ * returns to the form. A submitted transfer leaves the review for the done step, so the control
+ * is never live after it.
+ */
+const sendState = computed<GSlideConfirmState>(() => {
+  if (flow.stage.value === 'done') return 'success';
+  if (busy.value) return 'pending';
+  return flow.failure.value ? 'error' : 'idle';
+});
 
 const summary = computed(() => flow.prepared.value?.summary ?? null);
 const ownerKey = computed(() => {
@@ -351,10 +380,18 @@ function back(): void {
   border: 1px solid var(--g-warning-line);
 }
 
+/* Centred: the slide control is 48px, the buttons beside it 36px, and Back stays mid-row. */
 .programmable-send__actions {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
   margin-top: var(--g-s-4);
+}
+
+/* One width in every state: Back stays beside it (disabled, never hidden) while it sends. */
+.programmable-send__slide {
+  flex: 0 1 256px;
+  min-width: 0;
 }
 </style>
