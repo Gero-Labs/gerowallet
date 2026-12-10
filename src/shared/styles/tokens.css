@@ -280,6 +280,21 @@
   --g-icon-faint: #9E9E9E;
   /* Border of the assets pie chart tooltip */
   --g-tip-line: #1F242F;
+  /* Pool operator (Task 10). Same rule: each dark value is the literal it replaced. */
+  --g-text-a60: rgba(255, 255, 255, 0.6);
+  --g-veil-12: rgba(0, 0, 0, 0.12);
+  /* Highcharts tooltip fill (epoch history) */
+  --g-tip-fill: rgba(19, 22, 27, 0.95);
+  /* Pale green text (KES healthy) */
+  --g-success-soft: #75E0A7;
+  /* Epoch history series: axis-label tones and the lines or bars they name */
+  --g-chart-cyan: rgba(45, 240, 247, 0.7);
+  --g-chart-cyan-axis: rgba(45, 240, 247, 0.6);
+  --g-chart-amber-axis: rgba(253, 176, 34, 0.6);
+  --g-chart-rose: rgba(253, 162, 155, 0.8);
+  --g-chart-green: rgba(117, 224, 167, 0.7);
+  --g-chart-amber-bar: rgba(253, 176, 34, 0.5);
+  --g-chart-green-bar: rgba(117, 224, 167, 0.35);
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -476,6 +491,17 @@
   --g-dust-text: #7A5300;
   --g-icon-faint: #53606C;
   --g-tip-line: rgba(15, 26, 36, 0.12);
+  --g-text-a60: #53606C;
+  --g-veil-12: rgba(15, 26, 36, 0.04);
+  --g-tip-fill: rgba(255, 255, 255, 0.97);
+  --g-success-soft: #12703F;
+  --g-chart-cyan: #0B7285;
+  --g-chart-cyan-axis: #0B7285;
+  --g-chart-amber-axis: #835600;
+  --g-chart-rose: #C4281C;
+  --g-chart-green: #12703F;
+  --g-chart-amber-bar: rgba(131, 86, 0, 0.5);
+  --g-chart-green-bar: rgba(18, 112, 63, 0.35);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

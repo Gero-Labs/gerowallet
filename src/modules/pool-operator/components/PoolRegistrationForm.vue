@@ -14,7 +14,7 @@
             suffix="ADA"
             :rules="[requiredRule, minValue(0)]"
             type="number"
-            variant="outlined" density="compact" theme="dark" hide-details="auto"
+            variant="outlined" density="compact" hide-details="auto"
             class="glass-input"
           />
           <v-text-field
@@ -23,7 +23,7 @@
             suffix="ADA"
             :rules="[requiredRule, minValue(170)]"
             type="number"
-            variant="outlined" density="compact" theme="dark" hide-details="auto"
+            variant="outlined" density="compact" hide-details="auto"
             class="glass-input"
           />
           <v-text-field
@@ -33,7 +33,7 @@
             :rules="[requiredRule, minValue(0), maxValue(100)]"
             type="number"
             step="0.01"
-            variant="outlined" density="compact" theme="dark" hide-details="auto"
+            variant="outlined" density="compact" hide-details="auto"
             class="glass-input"
           />
         </div>

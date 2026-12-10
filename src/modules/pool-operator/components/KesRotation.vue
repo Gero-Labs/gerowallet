@@ -17,7 +17,7 @@
         <v-text-field
           v-model="kesCounter"
           type="number"
-          variant="outlined" density="compact" theme="dark" hide-details
+          variant="outlined" density="compact" hide-details
           placeholder="0"
           class="glass-input mt-2"
         />
@@ -29,7 +29,7 @@
         <v-text-field
           v-model="kesPeriod"
           type="number"
-          variant="outlined" density="compact" theme="dark" hide-details
+          variant="outlined" density="compact" hide-details
           placeholder="0"
           class="glass-input mt-2"
         />
@@ -42,7 +42,7 @@
       v-model="password"
       :label="$t('poolOperator.coldKeyPassword')"
       type="password"
-      variant="outlined" density="compact" theme="dark" hide-details
+      variant="outlined" density="compact" hide-details
       class="glass-input mt-3"
     />
 

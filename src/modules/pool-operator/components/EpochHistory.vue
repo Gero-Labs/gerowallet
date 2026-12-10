@@ -124,6 +124,7 @@ import spoApi, { PoolBlock, PoolEpochHistory } from '@/api/spo-api';
 import blockchainApi from '@/api/blockchain-api';
 import snackbar from '@/plugins/snackbar';
 import VueHighcharts from '@/shared/components/VueHighcharts.vue';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import type Highcharts from 'highcharts';
 
 const { t } = useTranslation();
@@ -226,7 +227,14 @@ function adaPointFormatter(decimals?: number) {
   };
 }
 
+// Highcharts needs concrete colors: read the tokens off the page. Reading resolvedTheme
+// re-runs the options when the theme flips.
+function token(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
 const chartOptions = computed((): Highcharts.Options => {
+  void resolvedTheme.value;
   const sorted = [...history.value].sort((a, b) => a.epoch_no - b.epoch_no);
   const epochs = sorted.map(e => e.epoch_no);
 
@@ -262,25 +270,25 @@ const chartOptions = computed((): Highcharts.Options => {
     credits: { enabled: false },
     legend: {
       enabled: true,
-      itemStyle: { color: 'rgba(255,255,255,0.6)', fontSize: '10px', fontWeight: '400' },
-      itemHoverStyle: { color: '#fff' },
+      itemStyle: { color: token('--g-text-a60'), fontSize: '10px', fontWeight: '400' },
+      itemHoverStyle: { color: token('--g-text-0') },
     },
     xAxis: {
       categories: epochs.map(String),
-      labels: { style: { color: 'rgba(255,255,255,0.4)', fontSize: '9px' }, step: Math.max(1, Math.floor(epochs.length / 15)) },
-      lineColor: 'rgba(255,255,255,0.06)',
-      tickColor: 'rgba(255,255,255,0.06)',
+      labels: { style: { color: token('--g-text-a40'), fontSize: '9px' }, step: Math.max(1, Math.floor(epochs.length / 15)) },
+      lineColor: token('--g-tint-06'),
+      tickColor: token('--g-tint-06'),
     },
     yAxis: [
       { // 0: Blocks
         title: { text: null },
-        labels: { style: { color: 'rgba(45,240,247,0.6)', fontSize: '9px' } },
-        gridLineColor: 'rgba(255,255,255,0.04)',
+        labels: { style: { color: token('--g-chart-cyan-axis'), fontSize: '9px' } },
+        gridLineColor: token('--g-tint-04'),
         min: 0,
       },
       { // 1: Stake (ADA)
         title: { text: null },
-        labels: { style: { color: 'rgba(253,176,34,0.6)', fontSize: '9px' }, formatter() { return formatAda(String(Number(this.value) * 1_000_000)); } },
+        labels: { style: { color: token('--g-chart-amber-axis'), fontSize: '9px' }, formatter() { return formatAda(String(Number(this.value) * 1_000_000)); } },
         opposite: true,
         gridLineWidth: 0,
         min: 0,
@@ -302,9 +310,9 @@ const chartOptions = computed((): Highcharts.Options => {
     ],
     tooltip: {
       shared: true,
-      backgroundColor: 'rgba(19,22,27,0.95)',
-      borderColor: 'rgba(255,255,255,0.1)',
-      style: { color: 'rgba(255,255,255,0.85)', fontSize: '11px' },
+      backgroundColor: token('--g-tip-fill'),
+      borderColor: token('--g-tint-10'),
+      style: { color: token('--g-text-a85'), fontSize: '11px' },
       headerFormat: '<span style="font-size:11px;font-weight:600">Epoch {point.key}</span><br/>',
     },
     plotOptions: {
@@ -317,7 +325,7 @@ const chartOptions = computed((): Highcharts.Options => {
         type: 'column',
         yAxis: 0,
         data: blocksData,
-        color: 'rgba(45,240,247,0.7)',
+        color: token('--g-chart-cyan'),
         tooltip: { valueSuffix: ' blocks' },
       },
       {
@@ -325,7 +333,7 @@ const chartOptions = computed((): Highcharts.Options => {
         type: 'spline',
         yAxis: 0,
         data: expectedData,
-        color: 'rgba(253,162,155,0.8)',
+        color: token('--g-chart-rose'),
         dashStyle: 'ShortDash',
         lineWidth: 1.5,
         marker: { enabled: false },
@@ -336,7 +344,7 @@ const chartOptions = computed((): Highcharts.Options => {
         type: 'area',
         yAxis: 1,
         data: stakeData,
-        color: '#FDB022',
+        color: token('--g-warning'),
         fillColor: { linearGradient: { x1: 0, y1: 0, x2: 0, y2: 1 }, stops: [[0, 'rgba(253,176,34,0.15)'], [1, 'rgba(253,176,34,0)']] },
         lineWidth: 1.5,
         marker: { enabled: false },
@@ -347,7 +355,7 @@ const chartOptions = computed((): Highcharts.Options => {
         type: 'spline',
         yAxis: 2,
         data: delegatorsData,
-        color: 'rgba(117,224,167,0.7)',
+        color: token('--g-chart-green'),
         lineWidth: 1,
         marker: { enabled: false },
         tooltip: { valueSuffix: '' },
@@ -357,7 +365,7 @@ const chartOptions = computed((): Highcharts.Options => {
         type: 'column',
         yAxis: 3,
         data: spoRewardsData,
-        color: 'rgba(253,176,34,0.5)',
+        color: token('--g-chart-amber-bar'),
         stack: 'rewards',
         tooltip: { pointFormatter: adaPointFormatter(6) },
       },
@@ -366,7 +374,7 @@ const chartOptions = computed((): Highcharts.Options => {
         type: 'column',
         yAxis: 3,
         data: delegRewardsData,
-        color: 'rgba(117,224,167,0.35)',
+        color: token('--g-chart-green-bar'),
         stack: 'rewards',
         tooltip: { pointFormatter: adaPointFormatter(6) },
       },
