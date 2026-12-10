@@ -29,11 +29,25 @@ export function scriptAddress(scriptHash: string, stakeKeyHash?: string): Cardan
   ).toAddress().toBech32() as Cardano.PaymentAddress;
 }
 
+/** Where the ledger puts `ref` among `inputs`: sorted by tx id, then index (a spend redeemer's index). */
+export function sortedIndexOf(inputs: { txId: string; index: number }[], ref: { txId: string; index: number }): number {
+  const sorted = [...inputs].sort((a, b) => (a.txId === b.txId ? a.index - b.index : a.txId < b.txId ? -1 : 1));
+  return sorted.findIndex((i) => i.txId === ref.txId && i.index === ref.index);
+}
+
+/** `spends`: the inputs a spend redeemer names (as the ledger requires for a Plutus script input). */
 export function makeTx(
   inputs: { txId: string; index: number }[],
   outputs: Cardano.TxOut[],
   mint?: [string, bigint][],
+  spends: { txId: string; index: number }[] = [],
 ): { id: string; cbor: string } {
+  const redeemers: Cardano.Redeemer[] = spends.map((ref) => ({
+    purpose: Cardano.RedeemerPurpose.spend,
+    index: sortedIndexOf(inputs, ref),
+    data: 0n,
+    executionUnits: { memory: 1, steps: 1 },
+  }));
   const tx = Serialization.Transaction.fromCore({
     id: '00'.repeat(32) as Cardano.TransactionId,
     body: {
@@ -42,7 +56,7 @@ export function makeTx(
       fee: 200_000n,
       ...(mint ? { mint: assets(mint) } : {}),
     },
-    witness: { signatures: new Map() },
+    witness: { signatures: new Map(), ...(redeemers.length ? { redeemers } : {}) },
   });
   return { id: String(tx.getId()), cbor: String(tx.toCbor()) };
 }
@@ -98,6 +112,11 @@ export interface Hop {
   extraInputs?: { txId: string; index: number }[];
   extraOutputs?: Cardano.TxOut[];
   mint?: [string, bigint][];
+  /** Spend redeemers: for the extra inputs named here, and for the position unless `holderRedeemer` is false. */
+  spends?: { txId: string; index: number }[];
+  holderRedeemer?: boolean;
+  /** The position spent last in body order instead of first. */
+  holderLast?: boolean;
 }
 
 export function moved(base: ReturnType<typeof scenario>, hops: number, hop: (k: number) => Hop = () => ({})) {
@@ -107,8 +126,10 @@ export function moved(base: ReturnType<typeof scenario>, hops: number, hop: (k: 
   let utxo = base.utxo;
   for (let k = 1; k <= hops; k++) {
     const out = positionOut(base.proofName, 2_000_000n + BigInt(k));
-    const { extraInputs = [], extraOutputs = [], mint } = hop(k);
-    const tx = makeTx([prev, ...extraInputs], [out, ...extraOutputs], mint);
+    const { extraInputs = [], extraOutputs = [], mint, spends, holderRedeemer = true, holderLast = false } = hop(k);
+    const inputs = holderLast ? [...extraInputs, prev] : [prev, ...extraInputs];
+    const redeemed = spends ? [...(holderRedeemer ? [prev] : []), ...spends] : [];
+    const tx = makeTx(inputs, [out, ...extraOutputs], mint, redeemed);
     txs[tx.id] = tx.cbor;
     prev = { txId: tx.id, index: 0 };
     refs.unshift(`${tx.id}#0`);

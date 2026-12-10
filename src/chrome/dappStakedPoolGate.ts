@@ -23,9 +23,11 @@
 // stored digest must match the proven output).
 //
 // A chain longer than one call reads (MAX_TX_READS) is checked over several runs: the deepest
-// proven holder reached (the frontier, `verdictKey` -> `ref|hops|digestHash`) is kept in the same
-// record and the next run resumes from it. A run that moved the frontier retries at the first
-// backoff step; a run that made no progress backs off further. Frontiers are kept while their
+// proven holder reached (the frontier, `verdictKey` -> `ref|hops|digestHash`, plus
+// `|scanned|scanDigest` when the run stopped inside that holder's move: how many of the move's
+// inputs were read, see dappStakedPool.ts check 9) is kept in the same record and the next run
+// resumes from it. Progress is a deeper holder, or more of the same move's inputs read. A run
+// that made progress retries at the first backoff step; a run that made none backs off further. Frontiers are kept while their
 // position is held, at most MAX_FRONTIERS. The only final bound is MAX_HOPS moves in all.
 //
 // Within one run (the checks running together) a transaction is fetched once for every position
@@ -52,7 +54,7 @@ export interface PoolGateRecord {
   verdicts: Record<string, PoolVerdict>;
   /** Out-refs on verified chains, keyed by `ref|fingerprint`: `proofName|digestHash`. */
   ancestors: Record<string, string>;
-  /** Unfinished chains, keyed like the verdicts: `holderRef|hops|digestHash`. */
+  /** Unfinished chains, keyed like the verdicts: `holderRef|hops|digestHash[|scanned|scanDigest]`. */
   frontiers: Record<string, string>;
 }
 
@@ -85,7 +87,7 @@ const RUN_CACHE_LIMIT = 128;
 /** Changes when the check's rules change, so no verdict of an older rule is reused. */
 const CHECK_VERSION = 'trace-to-mint-2';
 const ANCESTOR_VALUE = /^[0-9a-f]{64}\|[0-9a-f]{16}$/;
-const FRONTIER_VALUE = /^([0-9a-f]{64}#\d+)\|(\d+)\|([0-9a-f]{16})$/;
+const FRONTIER_VALUE = /^([0-9a-f]{64}#\d+)\|(\d+)\|([0-9a-f]{16})(?:\|(\d+)\|([0-9a-f]{16}))?$/;
 const PROOF_NAME = /^[0-9a-f]{64}$/;
 
 function fingerprint(deployment: DappStakingDeployment): string {
@@ -155,7 +157,7 @@ export class DappStakedPoolGate {
   private verdicts = new Map<string, PoolVerdict>();
   /** `ref|fingerprint` -> `proofName|digestHash`, oldest first. */
   private ancestors = new Map<string, string>();
-  /** Position key -> `holderRef|hops|digestHash`, oldest first. */
+  /** Position key -> `holderRef|hops|digestHash[|scanned|scanDigest]`, oldest first. */
   private frontiers = new Map<string, string>();
   /** Fetches shared by the checks running together; dropped when none runs. */
   private runCache = new Map<string, Promise<string | undefined>>();
@@ -315,6 +317,7 @@ export class DappStakedPoolGate {
       ? {
         ref: stored[1],
         hops: Number(stored[2]),
+        ...(stored[4] ? { scanned: Number(stored[4]), scanDigest: stored[5] } : {}),
         matches: (output) => digestHash(output) === stored[3],
         refused: () => {
           this.frontiers.delete(key);
@@ -344,9 +347,10 @@ export class DappStakedPoolGate {
       }
       if (result.verdict === 'rejected') return { verdict: 'rejected', progressed };
       const frontier = result.frontier;
-      if (frontier && frontier.hops > this.frontierHops(key)) {
+      if (frontier && this.isProgress(key, frontier.hops, frontier.scanned ?? 0)) {
+        const scan = frontier.scanned && frontier.scanDigest ? `|${frontier.scanned}|${frontier.scanDigest}` : '';
         this.frontiers.delete(key);
-        this.frontiers.set(key, `${frontier.ref}|${frontier.hops}|${digestHash(frontier.output)}`);
+        this.frontiers.set(key, `${frontier.ref}|${frontier.hops}|${digestHash(frontier.output)}${scan}`);
         trim(this.frontiers, MAX_FRONTIERS);
         progressed = true;
       }
@@ -359,9 +363,11 @@ export class DappStakedPoolGate {
     }
   }
 
-  private frontierHops(key: string): number {
+  /** Whether a frontier `hops` deep, `scanned` inputs into its move, is past the stored one. */
+  private isProgress(key: string, hops: number, scanned: number): boolean {
     const stored = FRONTIER_VALUE.exec(this.frontiers.get(key) ?? '');
-    return stored ? Number(stored[2]) : 0;
+    const [storedHops, storedScanned] = stored ? [Number(stored[2]), Number(stored[4] ?? 0)] : [0, 0];
+    return hops > storedHops || (hops === storedHops && scanned > storedScanned);
   }
 
   /** Remember every out-ref of a verified chain as an ancestor (newest last), within the cap. */

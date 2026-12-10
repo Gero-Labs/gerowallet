@@ -3,7 +3,7 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import { DappStakedPoolGate, MAX_ANCESTORS, MAX_CONCURRENT_FETCHES, MAX_FRONTIERS, type PoolVerdictStore } from './dappStakedPoolGate';
 import { MAX_HOPS } from './dappStakedPool';
 import { proofRetryDelayMs } from './utxoProofGate';
-import { moved, scenario } from './__fixtures__/dappStakedChain';
+import { madeOutput, moved, scenario, scriptAddress } from './__fixtures__/dappStakedChain';
 import type { DappStakedPosition } from './dappStaked';
 import type { PoolCheck } from './dappStakedPool';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
@@ -413,6 +413,38 @@ describe('DappStakedPoolGate', () => {
     h.timers[0].fn();
     await h.gate.settled();
     expect(h.timers[1].ms).toBeGreaterThan(h.timers[0].ms);
+  });
+
+  it('verifies a move with more script inputs before its holder than one run reads, resuming inside the move', async () => {
+    // Forty inputs at another Plutus script, each with a spend redeemer, before the position.
+    const made = Array.from({ length: 40 }, (_, i) => madeOutput(
+      { address: scriptAddress('ab'.repeat(28)), value: { coins: 1_000_000n } }, (i + 0x30).toString(16).padStart(2, '0'),
+    ));
+    const refs = made.map((f) => f.ref);
+    const m = moved(scenario(), 1, () => ({ extraInputs: refs, spends: refs, holderLast: true }));
+    for (const f of made) Object.assign(m.txs, f.txs);
+    const position: DappStakedPosition = { utxo: m.utxo, deployment: DEPLOYMENT, proofName: m.proofName };
+    const source = vi.fn<TxCborSource>(async (ids) => new Map(ids.filter((id) => m.txs[id]).map((id) => [id, m.txs[id]])));
+    const h = harness({ sources: [source] });
+    h.gate.request([position]);
+    await h.gate.settled();
+    expect(h.gate.isVerified(position)).toBe(false);
+    // The frontier is the position itself, with the inputs read so far: progress, so the first backoff step.
+    const [stored] = Object.values(frontiersOf(h.store.saved));
+    expect(stored.split('|').slice(0, 2)).toEqual([m.refs[0], '0']);
+    expect(Number(stored.split('|')[3])).toBeGreaterThan(0);
+    expect(h.timers[0].ms).toBe(proofRetryDelayMs(0));
+
+    // The next run starts where the last stopped: none of the inputs already read is fetched again.
+    source.mockClear();
+    h.timers[0].fn();
+    await h.gate.settled();
+    expect(h.gate.isVerified(position)).toBe(true);
+    const fetched = new Set(source.mock.calls.flatMap(([ids]) => ids));
+    const read = Number(stored.split('|')[3]);
+    const moveTx = Serialization.Transaction.fromCbor(m.txs[m.refs[0].slice(0, 64)] as never);
+    const bodyRefs = moveTx.body().inputs().toCore().map((i) => String(i.txId));
+    expect(bodyRefs.slice(0, read).filter((id) => fetched.has(id))).toEqual([]);
   });
 
   it(`keeps a frontier only while its position is held, at most ${MAX_FRONTIERS}`, async () => {

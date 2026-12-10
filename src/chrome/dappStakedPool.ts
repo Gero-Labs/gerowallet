@@ -27,18 +27,33 @@
 //     of +1 (check 2) value preservation then means no input held N, so a twin of the name
 //     (minted through a fake config at idx + 256) can never be spent into a genuine stake; with
 //     no mint entry it means exactly one input held exactly one;
-//  6. a transaction T with NO mint entry for N (nor for the receipt N): its inputs are read in
-//     body order until the first one whose output, per its creating transaction's own bytes,
-//     holds N. That output must sit at the deployment's staking script (payment credential
-//     `scriptHash`) and hold exactly 1 of N; by 5 it is the only holder, so later inputs are not
-//     read. No holder at all is a rejection. The walk then continues at its creating transaction;
+//  6. a transaction T with NO mint entry for N (nor for the receipt N): its inputs are read until
+//     the first one whose output, per its creating transaction's own bytes, holds N. That output
+//     must sit at the deployment's staking script (payment credential `scriptHash`) and hold
+//     exactly 1 of N; by 5 it is the only holder, so later inputs are not read. No holder at all
+//     is a rejection. The walk then continues at its creating transaction.
+//     The inputs a spend redeemer names are read first, then the rest, each group in body order
+//     (`scanOrder`). A position sits at the Plutus staking script, and the ledger refuses a
+//     transaction that spends a Plutus script input without a spend redeemer for it (redeemers
+//     index the inputs sorted by tx id, then index), so in a genuine move the holder is always
+//     among the redeemed inputs, and the key or native-script inputs that fund it are never
+//     fetched. This only orders the reads: by 5 there is exactly one holder whatever the order,
+//     and an input is skipped only after its creating transaction proved it holds no N. The
+//     rest are still read when no redeemed input holds N, because the witness set is outside the
+//     id: a source could drop a redeemer, and that must not turn into a final rejection;
 //  7. a transaction with ANY mint entry for N gets checks 2 to 4 (a burn of N is a rejection);
 //  8. a holder the caller accepts as an ancestor (`isAncestor`: an out-ref on a chain it verified
 //     for the same deployment, with the same output) ends the walk there: out-refs are immutable;
 //  9. at most MAX_TX_READS transactions are read per call. Past that the answer is `paused` with
 //     the deepest proven holder (`frontier`), and the caller resumes from it in a later call
 //     (`resume`), so a long chain is checked over several calls. `need` carries the frontier too.
-//     The only final bound is MAX_HOPS moves in all, far above any genuine chain.
+//     A move with more inputs before its holder than one call reads is resumed INSIDE it: the
+//     frontier then also says how many of that move's inputs (in scan order) were read and held
+//     no N (`scanned`), with a digest of their out-refs (`scanDigest`). A resumed call skips them
+//     only when the digest matches the move's own scan order again (the order depends on the
+//     witness set, which a source can change); otherwise it calls `refused` and reads the move
+//     from its first input. At the position itself (no holder proven yet) such a frontier has
+//     `hops` 0. The only final bound is MAX_HOPS moves in all, far above any genuine chain.
 //
 // Bytes that are not the transaction asked for (undecodable, or hashing to another id) prove
 // nothing either way: the answer is `need` that transaction again, never a rejection, because a
@@ -48,7 +63,7 @@
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { outputRef, sameOutput } from '@/shared/utils/provenInputs';
 import type { DappStakingPools } from '@/utils/dappStakingDeployments';
 
@@ -87,17 +102,28 @@ export interface ChainLink {
   output: Cardano.TxOut;
 }
 
-/** The deepest proven holder reached: `hops` moves below the position. */
-export interface Frontier extends ChainLink {
+/** How far into a move's inputs (in scan order) the reads got, all of them holding no proof token. */
+export interface ScanProgress {
+  /** Inputs read, from the first in scan order. */
+  scanned?: number;
+  /** A digest of those inputs' out-refs, so a resumed call skips them only in the same order. */
+  scanDigest?: string;
+}
+
+/**
+ * The deepest proven holder reached: `hops` moves below the position (0: the position itself),
+ * and how far into the inputs of its own transaction the walk got.
+ */
+export interface Frontier extends ChainLink, ScanProgress {
   hops: number;
 }
 
 /** Where a call resumes: a frontier an earlier call reported, accepted only if `matches` its output. */
-export interface ResumePoint {
+export interface ResumePoint extends ScanProgress {
   ref: string;
   hops: number;
   matches: (output: Cardano.TxOut) => boolean;
-  /** Called when the frontier's own transaction was read and its output is not the stored one. */
+  /** Called when the frontier is not used as stored: its output differs, or its scan does not match. */
   refused?: () => void;
 }
 
@@ -115,8 +141,8 @@ export type PoolCheck =
  */
 export const MAX_HOPS = 256;
 /**
- * Transactions one call reads. A FluidTokens move reads the inputs up to the position (about
- * two), so a call walks about 15 moves before it pauses.
+ * Transactions one call reads. A FluidTokens move reads its redeemed inputs up to the position
+ * (the config input, then the position), so a call walks about 15 moves before it pauses.
  */
 export const MAX_TX_READS = 32;
 
@@ -124,6 +150,8 @@ interface ParsedTx {
   cbor: string;
   tx: Serialization.Transaction;
   body: Cardano.TxBody;
+  /** The inputs in the order the walk reads them (`scanOrder`), once worked out. */
+  order?: Cardano.TxIn[];
 }
 
 /** Parsed transactions, kept between the calls of one check so a re-run does not parse again. */
@@ -183,6 +211,41 @@ function mintedOnce(mint: Cardano.TokenMap | undefined, policy: string, name: st
   return under.length === 1 && String(under[0][0]) === `${policy}${name}` && under[0][1] === 1n;
 }
 
+const compareTxIn = (a: Cardano.TxIn, b: Cardano.TxIn): number => {
+  const x = String(a.txId).toLowerCase();
+  const y = String(b.txId).toLowerCase();
+  return x === y ? a.index - b.index : x < y ? -1 : 1;
+};
+
+/**
+ * `parsed`'s inputs in the order the walk reads them: those a spend redeemer names first, then
+ * the rest, each group in body order. A spend redeemer's index counts the inputs as the ledger
+ * sorts them (tx id bytes, then index; lowercase hex sorts as the bytes do). A witness set that
+ * cannot be read names none, which leaves body order.
+ */
+function scanOrder(parsed: ParsedTx): Cardano.TxIn[] {
+  if (parsed.order) return parsed.order;
+  const inputs = parsed.body.inputs;
+  const sorted = [...inputs].sort(compareTxIn);
+  const redeemed = new Set<Cardano.TxIn>();
+  try {
+    for (const redeemer of parsed.tx.witnessSet().redeemers()?.toCore() ?? []) {
+      const input = redeemer.purpose === Cardano.RedeemerPurpose.spend ? sorted[redeemer.index] : undefined;
+      if (input) redeemed.add(input);
+    }
+  } catch {
+    redeemed.clear();
+  }
+  parsed.order = [...inputs.filter((i) => redeemed.has(i)), ...inputs.filter((i) => !redeemed.has(i))];
+  return parsed.order;
+}
+
+/** A digest of the first `count` out-refs of `order`. */
+function scanDigestOf(order: readonly Cardano.TxIn[], count: number): string {
+  const refs = order.slice(0, count).map((i) => outputRef({ txId: String(i.txId).toLowerCase(), index: i.index }));
+  return bytesToHex(sha256(utf8ToBytes(refs.join(',')))).slice(0, 16);
+}
+
 const quantityOf = (output: Cardano.TxOut, unit: string): bigint => output.value.assets?.get(unit as Cardano.AssetId) ?? 0n;
 
 const TOO_DEEP: PoolCheck = { verdict: 'rejected', reason: 'too-deep' };
@@ -237,22 +300,29 @@ export function checkPoolPosition(args: {
   if (!PROOF_NAME.test(proofName)) return { verdict: 'rejected', reason: 'no-config-input' };
 
   let current: ParsedTx | null = null;
+  /** The out-ref whose creating transaction is `current`. */
+  let currentLink: ChainLink | null = null;
   let hops = 0;
+  /** How far into `current`'s inputs an earlier call got, when its frontier is resumed. */
+  let resumedScan: ScanProgress | undefined;
   const chain: ChainLink[] = [];
-  if (args.resume && args.resume.hops > 0) {
-    const ref = String(args.resume.ref).toLowerCase();
+  const resume = args.resume;
+  if (resume && resume.hops > 0) {
+    const ref = String(resume.ref).toLowerCase();
     const match = /^([0-9a-f]{64})#(\d+)$/.exec(ref);
     const read1 = match ? read(match[1]) : null;
     if (read1 && !isParsed(read1)) return read1;
     const at = read1 && isParsed(read1) ? read1 : null;
     const output = at && match ? at.body.outputs[Number(match[2])] : undefined;
-    if (at && output && staked(output) && args.resume.matches(output)) {
+    if (at && output && staked(output) && resume.matches(output)) {
       current = at;
-      hops = args.resume.hops;
-      chain.push({ ref, output });
+      currentLink = { ref, output };
+      hops = resume.hops;
+      chain.push(currentLink);
       frontier = { ref, output, hops };
+      resumedScan = resume;
     } else {
-      args.resume.refused?.();
+      resume.refused?.();
     }
   }
   if (!current) {
@@ -263,7 +333,13 @@ export function checkPoolPosition(args: {
     if (!output) return { verdict: 'rejected', reason: 'no-such-output' };
     if (!sameOutput(reported, output)) return { verdict: 'rejected', reason: 'output-mismatch' };
     current = first;
-    chain.push({ ref: outputRef({ txId: stakeTxId, index: Number(txIn.index) }), output });
+    currentLink = { ref: outputRef({ txId: stakeTxId, index: Number(txIn.index) }), output };
+    chain.push(currentLink);
+    // A frontier at the position itself: only its scan of the position's own move is resumed.
+    if (resume && resume.hops === 0) {
+      if (String(resume.ref).toLowerCase() === currentLink.ref && resume.matches(output)) resumedScan = resume;
+      else resume.refused?.();
+    }
   }
 
   for (;;) {
@@ -279,9 +355,20 @@ export function checkPoolPosition(args: {
     }
     if (hops >= MAX_HOPS) return TOO_DEEP;
 
-    // The one input that held the proof token (5): the first one found.
+    // The one input that held the proof token (5): the first one found, in scan order (6).
+    const order = scanOrder(current);
+    let start = 0;
+    if (resumedScan?.scanned) {
+      const { scanned, scanDigest } = resumedScan;
+      if (scanned > 0 && scanned < order.length && scanDigest === scanDigestOf(order, scanned)) start = scanned;
+      else resume?.refused?.();
+    }
+    resumedScan = undefined;
     let holder: { link: ChainLink; tx: ParsedTx } | null = null;
-    for (const input of body.inputs) {
+    for (let i = start; i < order.length; i++) {
+      // Inputs 0..i-1 were read and hold no proof token: a pause from here keeps that progress.
+      if (i > 0 && currentLink) frontier = { ...currentLink, hops, scanned: i, scanDigest: scanDigestOf(order, i) };
+      const input = order[i];
       const inputTxId = String(input.txId).toLowerCase();
       const creating = read(inputTxId);
       if (!isParsed(creating)) return creating;
@@ -299,6 +386,7 @@ export function checkPoolPosition(args: {
     chain.push(holder.link);
     frontier = { ...holder.link, hops };
     current = holder.tx;
+    currentLink = holder.link;
   }
 }
 

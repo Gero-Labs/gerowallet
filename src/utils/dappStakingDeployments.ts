@@ -85,9 +85,12 @@ export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
   //     proof token over its outputs (so a mint spends no earlier holder, and a move spends exactly
   //     one), a move mints nothing of it and its one holder input sits at the staking script with
   //     quantity 1, per that input's hash-proven creating transaction; the walk goes on there until
-  //     the transaction that minted it, which gets the pool checks above. A run reads at most 32
-  //     transactions and the next run resumes from the deepest proven holder (kept per wallet);
-  //     only more than 256 moves in all is final. Verified chains are remembered, so the next
+  //     the transaction that minted it, which gets the pool checks above. A move's inputs that a
+  //     spend redeemer names are read first (the position is a Plutus script input, so it has
+  //     one), so the wallet inputs funding a move are not fetched. A run reads at most 32
+  //     transactions and the next run resumes from the deepest proven holder (kept per wallet),
+  //     inside that holder's move when the run stopped among its inputs; only more than 256
+  //     moves in all is final. Verified chains are remembered, so the next
   //     move stops one hop back. Checked on mainnet move ef2c5d4d...#1 (minted by 395e311e...).
   //     Known gap (2026-12-10, fails closed): a move that spent a collateral-return output (an
   //     input created by a transaction marked invalid) is asked for again with backoff and never
