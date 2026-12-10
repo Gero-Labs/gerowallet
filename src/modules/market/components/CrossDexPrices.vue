@@ -86,12 +86,12 @@ onMounted(() => loadPrices());
 
 <style scoped>
 .cross-dex-container {
-  border: 1px solid rgba(255,255,255,0.06);
+  border: 1px solid var(--g-tint-06);
   border-radius: 8px;
   padding: 12px;
 }
 .dex-table :deep(td), .dex-table :deep(th) {
-  border-bottom: 1px solid rgba(255,255,255,0.04) !important;
+  border-bottom: 1px solid var(--g-tint-04) !important;
   padding: 6px 8px !important;
 }
 .dex-table :deep(tr:last-child td) { border-bottom: none !important; }

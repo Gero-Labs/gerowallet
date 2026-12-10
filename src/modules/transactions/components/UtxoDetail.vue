@@ -82,7 +82,7 @@
         </div>
         <div v-if="utxo.datum" style="font-size: 11px" class="mt-1">
           <span style="opacity: 0.6">{{ $t('transactions.inlineDatum') }}:</span>
-          <div style="font-family: monospace; word-break: break-all; max-height: 120px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 4px; padding: 4px 6px; margin-top: 2px; font-size: 10px">
+          <div style="font-family: monospace; word-break: break-all; max-height: 120px; overflow-y: auto; background: var(--g-veil-20); border-radius: 4px; padding: 4px 6px; margin-top: 2px; font-size: 10px">
             {{ JSON.stringify(utxo.datum, null, 2) }}
           </div>
         </div>
@@ -91,7 +91,7 @@
       <!-- Script Reference -->
       <div v-if="utxo.scriptReference" class="mt-3">
         <div style="font-weight: 500; margin-bottom: 4px">{{ $t('transactions.scriptReference') }}</div>
-        <div style="font-family: monospace; font-size: 10px; word-break: break-all; max-height: 80px; overflow-y: auto; background: rgba(0,0,0,0.2); border-radius: 4px; padding: 4px 6px">
+        <div style="font-family: monospace; font-size: 10px; word-break: break-all; max-height: 80px; overflow-y: auto; background: var(--g-veil-20); border-radius: 4px; padding: 4px 6px">
           {{ JSON.stringify(utxo.scriptReference) }}
         </div>
       </div>
@@ -172,14 +172,14 @@ function formatTokenQuantity(quantity: bigint): string {
   line-height: 1.8;
 }
 .value-text {
-  color: #c4c4c4;
+  color: var(--g-icon-muted);
 }
 .token-list {
   max-height: 300px;
   overflow-y: auto;
 }
 .token-row {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid var(--g-tint-05);
 }
 .token-row:last-child {
   border-bottom: none;
