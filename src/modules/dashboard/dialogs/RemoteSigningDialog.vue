@@ -671,7 +671,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .remote-signing-card {
-  background: rgba(18, 20, 26, 0.92) !important;
+  background: var(--g-card-solid) !important;
   color: var(--g-text-1);
 }
 .rs-title { font-size: 20px; font-weight: 600; color: var(--g-text-1); }
@@ -706,7 +706,7 @@ onBeforeUnmount(() => {
 .rs-empty { text-align: center; padding: 20px 8px; }
 .rs-note { border: 1px solid var(--g-hairline-1) !important; }
 .rs-note-text { font-size: 12px; color: var(--g-text-3); line-height: 1.4; }
-.rs-confirm-card { background: rgba(18, 20, 26, 0.96) !important; color: var(--g-text-1); }
+.rs-confirm-card { background: var(--g-card-solid-hi) !important; color: var(--g-text-1); }
 .rs-error { font-size: 12px; color: var(--g-error); line-height: 1.35; }
 .rs-confirm-code {
   font-family: var(--g-font-mono);

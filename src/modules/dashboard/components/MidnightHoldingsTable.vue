@@ -291,7 +291,7 @@ const rows = computed<MidnightHoldingRow[]>(() => [
 }
 
 .tokens-table :deep(th) {
-  background: rgba(10, 14, 20, 0.8) !important;
+  background: var(--g-table-head) !important;
   color: var(--g-text-a50) !important;
   text-transform: uppercase;
   letter-spacing: 0.08em;

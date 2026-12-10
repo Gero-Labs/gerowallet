@@ -1270,7 +1270,7 @@ a.tx-list__title:hover {
   margin: 0;
   padding: var(--g-s-3) var(--g-s-3) var(--g-s-2);
   /* Tinted so the label stays legible over the rows scrolling beneath it */
-  background: rgba(6, 8, 10, 0.72);
+  background: var(--g-sticky-head);
   color: var(--g-text-2);
   font-size: 12px;
   font-weight: 600;
