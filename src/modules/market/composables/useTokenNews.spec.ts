@@ -12,6 +12,7 @@ vi.mock('@/stores/walletStore', () => ({ walletStore: mocks.wallet }));
 
 import {
   NEWS_MAX_ITEMS,
+  NEWS_POST_MAX_CHARS,
   NEWS_TITLE_MAX_CHARS,
   parseNewsTime,
   resetTokenNewsState,
@@ -60,8 +61,13 @@ describe('validNewsItem', () => {
   it('keeps a good item as plain text, its link and host, and its date', () => {
     expect(validNewsItem(item(), NOW)).toEqual({
       title: 'Snek lands on a new exchange', href: 'https://www.snek.com/news/1', host: 'www.snek.com',
-      publishedAt: Date.UTC(2026, 11, 9, 10),
+      publishedAt: Date.UTC(2026, 11, 9, 10), author: null,
     });
+  });
+
+  it('ignores an author on an article: never shown, the article kept as before', () => {
+    expect(validNewsItem(item({ author: '@snekcoin' }), NOW)).toMatchObject({ host: 'www.snek.com', author: null });
+    expect(validNewsItem(item({ author: '<b>Gero</b>' }), NOW)).toMatchObject({ author: null });
   });
 
   it('cleans the title like a description, on one line, and caps it', () => {
@@ -105,7 +111,90 @@ describe('validNewsItem', () => {
   });
 });
 
+describe('validNewsItem: X posts', () => {
+  function post(overrides: Partial<Record<keyof TokenNewsItem, unknown>> = {}): TokenNewsItem {
+    return {
+      title: 'Snek is live on a new DEX today', url: 'https://x.com/snekcoin/status/1866123456789012345',
+      source: 'x.com', publishedAt: '2026-12-10T09:00:00Z', author: '@snekcoin', ...overrides,
+    } as TokenNewsItem;
+  }
+
+  it('keeps a good post with its author', () => {
+    expect(validNewsItem(post(), NOW)).toEqual({
+      title: 'Snek is live on a new DEX today', href: 'https://x.com/snekcoin/status/1866123456789012345', host: 'x.com',
+      publishedAt: Date.UTC(2026, 11, 10, 9), author: '@snekcoin',
+    });
+  });
+
+  it('matches the username to the author case-insensitively, and keeps the author as sent', () => {
+    expect(validNewsItem(post({ url: 'https://x.com/SnekCoin/status/1' }), NOW)?.author).toBe('@snekcoin');
+    expect(validNewsItem(post({ author: '@SNEKCOIN' }), NOW)?.author).toBe('@SNEKCOIN');
+    expect(validNewsItem(post({ author: '@a', url: 'https://x.com/a/status/9' }), NOW)?.author).toBe('@a');
+    expect(validNewsItem(post({ author: '@abc_def_123_456', url: 'https://x.com/abc_def_123_456/status/9' }), NOW)).not.toBeNull();
+    expect(validNewsItem(post({ source: ' X.COM ', url: 'https://X.com/snekcoin/status/1' }), NOW)?.host).toBe('x.com');
+  });
+
+  const dropped: Array<[string, Partial<Record<keyof TokenNewsItem, unknown>>]> = [
+    ['host twitter.com', { url: 'https://twitter.com/snekcoin/status/1' }],
+    ['host mobile.x.com', { url: 'https://mobile.x.com/snekcoin/status/1' }],
+    ['host x.com.evil.io', { url: 'https://x.com.evil.io/snekcoin/status/1' }],
+    ['host twitter.com named as source x.com', { url: 'https://twitter.com/snekcoin/status/1', source: 'x.com' }],
+    ['plain http', { url: 'http://x.com/snekcoin/status/1' }],
+    ['credentials', { url: 'https://snekcoin@x.com/snekcoin/status/1' }],
+    ['a username other than the author', { url: 'https://x.com/snekc0in/status/1' }],
+    ['an author other than the username', { author: '@evil' }],
+    ['an extra path segment after the id', { url: 'https://x.com/snekcoin/status/1/photo/1' }],
+    ['an extra path segment before', { url: 'https://x.com/i/snekcoin/status/1' }],
+    ['a trailing slash', { url: 'https://x.com/snekcoin/status/1/' }],
+    ['a non-digit post id', { url: 'https://x.com/snekcoin/status/12a' }],
+    ['no post id', { url: 'https://x.com/snekcoin/status/' }],
+    ['a profile link', { url: 'https://x.com/snekcoin' }],
+    ['the i/web/status form', { url: 'https://x.com/i/web/status/1', author: '@i' }],
+    ['a query string', { url: 'https://x.com/snekcoin/status/1?s=20' }],
+    ['an empty query string', { url: 'https://x.com/snekcoin/status/1?' }],
+    ['a fragment', { url: 'https://x.com/snekcoin/status/1#m' }],
+    ['an empty fragment', { url: 'https://x.com/snekcoin/status/1#' }],
+    ['no author', { author: undefined }],
+    ['author without @', { author: 'snekcoin' }],
+    ['author with spaces', { author: ' @snekcoin' }],
+    ['author longer than 15', { author: '@abcdefghijklmnop', url: 'https://x.com/abcdefghijklmnop/status/1' }],
+    ['author with other characters', { author: '@snek-coin', url: 'https://x.com/snek-coin/status/1' }],
+    ['author only @', { author: '@' }],
+    ['author not a string', { author: ['@snekcoin'] }],
+  ];
+  it.each(dropped)('drops a post with %s', (_name, overrides) => {
+    expect(validNewsItem(post(overrides), NOW)).toBeNull();
+  });
+
+  it('caps a post at 280 characters and an article at 160, cleaned the same way', () => {
+    const postText = validNewsItem(post({ title: `${'y'.repeat(279)}​\n` }), NOW)!.title;
+    expect(postText).toBe('y'.repeat(279));
+    const longPost = validNewsItem(post({ title: 'y'.repeat(400) }), NOW)!.title;
+    expect(longPost).toHaveLength(NEWS_POST_MAX_CHARS);
+    expect(longPost.endsWith('…')).toBe(true);
+    expect(validNewsItem(post({ title: 'y'.repeat(NEWS_POST_MAX_CHARS) }), NOW)!.title).toBe('y'.repeat(NEWS_POST_MAX_CHARS));
+    expect(validNewsItem(item({ title: 'y'.repeat(200) }), NOW)!.title).toHaveLength(NEWS_TITLE_MAX_CHARS);
+    expect(validNewsItem(item({ title: 'y'.repeat(200), author: '@snekcoin' }), NOW)!.title).toHaveLength(NEWS_TITLE_MAX_CHARS);
+  });
+});
+
 describe('validNewsItems', () => {
+  it('keeps the server order of a mixed list, drops a bad post, and stops at the cap', () => {
+    const mixed = [
+      item({ url: 'https://x.com/snekcoin/status/7', source: 'x.com', author: '@snekcoin', title: 'post 1' }),
+      item({ url: 'https://www.snek.com/a', title: 'article 1' }),
+      item({ url: 'https://x.com/snekcoin/status/8?s=20', source: 'x.com', author: '@snekcoin', title: 'bad post' }),
+      item({ url: 'https://x.com/snekcoin/status/9', source: 'x.com', author: '@snekcoin', title: 'post 2' }),
+      item({ url: 'https://www.snek.com/b', title: 'article 2', author: '@snekcoin' }),
+      item({ url: 'https://x.com/snekcoin/status/10', source: 'x.com', author: '@snekcoin', title: 'post 3' }),
+      item({ url: 'https://www.snek.com/c', title: 'article 3' }),
+    ];
+    const shown = validNewsItems(feed(mixed), NOW);
+    expect(shown.map(entry => [entry.title, entry.author])).toEqual([
+      ['post 1', '@snekcoin'], ['article 1', null], ['post 2', '@snekcoin'], ['article 2', null], ['post 3', '@snekcoin'],
+    ]);
+  });
+
   it('keeps the order, drops bad and duplicate items and stops at the cap', () => {
     const items = [
       item({ url: 'https://www.snek.com/1', title: 'one' }),

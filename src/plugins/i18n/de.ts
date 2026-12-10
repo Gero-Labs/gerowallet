@@ -7223,7 +7223,7 @@ export default {
   'tokenInsights.aboutSourceRegistry': 'Cardano Token Registry',
   'tokenInsights.aboutSourceTokenList': 'Minswap-Tokenliste',
   'tokenInsights.aboutSourceTokenListVerified': 'Minswap-Tokenliste (dort als verifiziert markiert)',
-  'tokenInsights.aboutNewsNote': 'Aus den eigenen Kanälen des Projekts. Gero verfasst und prüft diese Schlagzeilen nicht.',
+  'tokenInsights.aboutNewsNote': 'Aus den eigenen Kanälen des Projekts. Gero verfasst und prüft diese Schlagzeilen und Beiträge nicht.',
 
   // Market
   'market.allTokens': 'Alle Token',

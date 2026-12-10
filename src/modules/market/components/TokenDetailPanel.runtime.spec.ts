@@ -348,6 +348,29 @@ describe('TokenDetailPanel market insights', () => {
         expect(wrapper.find('[data-test="token-about-news"]').exists()).toBe(true);
       });
 
+      it('shows an X post beside an article, newest first as sent, and drops a post whose link is not its author\'s', async () => {
+        mocks.news.getTokenNews.mockResolvedValue({
+          state: 'ready',
+          data: {
+            ...newsFeed,
+            items: [
+              { title: 'Fixture post', url: 'https://x.com/fixture/status/42', source: 'x.com', publishedAt: '2026-12-10T09:00:00Z', author: '@fixture' },
+              { title: 'Hijacked post', url: 'https://x.com/someone/status/43', source: 'x.com', publishedAt: '2026-12-10T08:00:00Z', author: '@fixture' },
+              ...newsFeed.items,
+            ],
+          },
+        });
+        const wrapper = render(token('01', { verified: false }));
+        await flushPromises();
+        await aboutTab(wrapper)!.trigger('click');
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="token-about-news-title"]').map(title => title.text())).toEqual(['Fixture post', 'Fixture news']);
+        expect(wrapper.findAll('[data-test="token-about-news-link"]').map(link => link.attributes('href')))
+          .toEqual(['https://x.com/fixture/status/42', 'https://fixture.example/news/1']);
+        expect(wrapper.get('[data-test="token-about-news-author"]').text()).toBe('@fixture');
+        expect(wrapper.get('[data-test="token-about-news-host"]').text()).toBe('fixture.example');
+      });
+
       it('asks no news for ADA', async () => {
         render(token('01', { unit: 'lovelace', ticker: 'ADA', verified: true }));
         await flushPromises();

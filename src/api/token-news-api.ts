@@ -2,8 +2,8 @@ import axios from 'axios';
 import { installSignedResponses } from './signedResponses';
 import { readMarket, type MarketReadResult } from './market-terminal-api';
 
-// Token news: headlines from a token project's OWN channels (its blog or announcement feed),
-// listed per token by Gero and fetched and cleaned by gero-backend. gero-backend's own route,
+// Token news: headlines from a token project's OWN channels (its blog or announcement feed, and
+// its official X account), listed per token by Gero and fetched and cleaned by gero-backend. gero-backend's own route,
 // not the Nexus proxy: base URL VITE_BACKEND_URL.
 //
 // Same availability contract as market-terminal-api.ts:
@@ -13,15 +13,21 @@ import { readMarket, type MarketReadResult } from './market-terminal-api';
 // Anything else (network, timeout, 400 for a malformed unit, 5xx) rejects with the axios error.
 // The payload is still untrusted: useTokenNews validates every item before showing it.
 
-/** One headline as the backend sends it. Every field is untrusted until checked. */
+/**
+ * One headline as the backend sends it: a feed article, or a post from the project's official X
+ * account (`source` "x.com", `author` "@username", `title` the post text with its URLs removed, up
+ * to 280 characters). Every field is untrusted until checked.
+ */
 export interface TokenNewsItem {
   title: string;
-  /** https URL of the article. */
+  /** https URL of the article, or https://x.com/<username>/status/<postId> for a post. */
   url: string;
-  /** The article's hostname. */
+  /** The article's hostname; exactly "x.com" for a post. */
   source: string;
   /** ISO-8601 UTC. */
   publishedAt: string;
+  /** X posts only: "@<username>". Ignored on any other source. */
+  author?: string;
 }
 
 export interface TokenNewsFeed {

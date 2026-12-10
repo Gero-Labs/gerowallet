@@ -6724,7 +6724,7 @@ export default {
   'tokenInsights.aboutSourceRegistry': 'Cardano Token Registry',
   'tokenInsights.aboutSourceTokenList': 'lista de tokens de Minswap',
   'tokenInsights.aboutSourceTokenListVerified': 'lista de tokens de Minswap (marcado como verificado allí)',
-  'tokenInsights.aboutNewsNote': 'De los canales propios del proyecto. Gero no escribe ni revisa estos titulares.',
+  'tokenInsights.aboutNewsNote': 'De los canales propios del proyecto. Gero no escribe ni revisa estos titulares ni publicaciones.',
 
   'market.allTokens': 'Todos los tokens',
   'market.trending': 'En tendencia',

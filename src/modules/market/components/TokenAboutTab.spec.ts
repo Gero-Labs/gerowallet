@@ -31,7 +31,12 @@ function render(profile: TokenProfile | null, withheld = false, news?: TokenNews
 
 const HEADLINE: TokenNewsEntry = {
   title: '<b>Claim</b> https://evil.example/claim', href: 'https://www.snek.com/news/1', host: 'www.snek.com',
-  publishedAt: Date.now() - 3 * 3600 * 1000,
+  publishedAt: Date.now() - 3 * 3600 * 1000, author: null,
+};
+
+const POST: TokenNewsEntry = {
+  title: '<b>Live</b> on a new DEX today', href: 'https://x.com/snekcoin/status/1866123456789012345', host: 'x.com',
+  publishedAt: Date.now() - 2 * 3600 * 1000, author: '@snekcoin',
 };
 
 describe('TokenAboutTab', () => {
@@ -132,6 +137,40 @@ describe('TokenAboutTab', () => {
       expect(wrapper.get('[data-test="token-about-news-host"]').text()).toBe('www.snek.com');
       expect(wrapper.get('[data-test="token-about-news-date"]').text()).toBe('3h ago');
       expect(wrapper.get('[data-test="token-about-news-date"]').attributes('title')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(wrapper.find('[data-test="token-about-news-author"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="token-about-news-venue"]').exists()).toBe(false);
+      expect(title.classes()).not.toContain('about-news-title--post');
+      expect(title.attributes('title')).toBeUndefined();
+    });
+
+    it('shows an X post with "X", its handle and date on the meta line, its text clamped and plain', () => {
+      const wrapper = render(null, false, [POST]);
+      const link = wrapper.get('[data-test="token-about-news-link"]');
+      expect(link.attributes('href')).toBe(POST.href);
+      expect(link.attributes('target')).toBe('_blank');
+      expect(link.attributes('rel')).toBe('noopener noreferrer');
+      expect(link.attributes('referrerpolicy')).toBe('no-referrer');
+      const title = wrapper.get('[data-test="token-about-news-title"]');
+      expect(title.text()).toBe(POST.title);
+      expect(title.element.children).toHaveLength(0);
+      expect(title.classes()).toContain('about-news-title--post');
+      expect(title.attributes('title')).toBe(POST.title);
+      expect(wrapper.find('b').exists()).toBe(false);
+      const meta = wrapper.get('[data-test="token-about-news-meta"]');
+      expect(wrapper.get('[data-test="token-about-news-venue"]').text()).toBe('X');
+      expect(wrapper.get('[data-test="token-about-news-author"]').text()).toBe('@snekcoin');
+      expect(wrapper.find('[data-test="token-about-news-host"]').exists()).toBe(false);
+      expect(meta.text()).toMatch(/^X\s*@snekcoin\s*2h ago/);
+      expect(wrapper.get('[data-test="token-about-news-note"]').text()).toBe('tokenInsights.aboutNewsNote');
+    });
+
+    it('lists posts and articles together in the order given, each with its own meta line', () => {
+      const wrapper = render(null, false, [POST, HEADLINE]);
+      const metas = wrapper.findAll('[data-test="token-about-news-meta"]');
+      expect(metas).toHaveLength(2);
+      expect(metas[0].find('[data-test="token-about-news-author"]').text()).toBe('@snekcoin');
+      expect(metas[1].find('[data-test="token-about-news-host"]').text()).toBe('www.snek.com');
+      expect(metas[1].find('[data-test="token-about-news-author"]').exists()).toBe(false);
     });
 
     it('leaves the date out for a headline without a usable one', () => {

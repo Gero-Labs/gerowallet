@@ -61,7 +61,8 @@
     <p v-if="sources" class="about-note" data-test="token-about-sources">{{ sources }}</p>
 
     <!-- Headlines from the project's own channels (useTokenNews): titles are plain text, each link
-         passed safeProfileLink and points at the hostname shown beside it. -->
+         passed safeProfileLink and points at the hostname shown beside it, or for an X post at
+         x.com under the handle shown beside it. -->
     <section v-if="newsItems.length" class="about-block" data-test="token-about-news">
       <span class="text-caption text--secondary font-weight-medium d-block mb-1">{{ $t('announce.kind.news') }}</span>
       <p class="about-note mb-2" data-test="token-about-news-note">{{ $t('tokenInsights.aboutNewsNote') }}</p>
@@ -75,9 +76,19 @@
             referrerpolicy="no-referrer"
             data-test="token-about-news-link"
           >
-            <span class="about-news-title" data-test="token-about-news-title">{{ item.title }}</span>
-            <span class="about-news-meta">
-              <span class="about-link-host" data-test="token-about-news-host">{{ item.host }}</span>
+            <span
+              class="about-news-title"
+              :class="{ 'about-news-title--post': item.author }"
+              :title="item.author ? item.title : undefined"
+              data-test="token-about-news-title"
+            >{{ item.title }}</span>
+            <span class="about-news-meta" data-test="token-about-news-meta">
+              <!-- A post: the venue, then the account handle the link was checked against. -->
+              <template v-if="item.author">
+                <span class="about-link-label" data-test="token-about-news-venue">X</span>
+                <span class="about-link-host" data-test="token-about-news-author">{{ item.author }}</span>
+              </template>
+              <span v-else class="about-link-host" data-test="token-about-news-host">{{ item.host }}</span>
               <span
                 v-if="item.publishedAt !== null"
                 :title="day(item.publishedAt)"
@@ -268,7 +279,8 @@ const sources = computed(() => {
   overflow-wrap: anywhere;
   flex: 1;
 }
-/* A headline: plain text, wrapped, never truncated; the hostname and date under it. */
+/* A headline: plain text, wrapped; the hostname (or, for an X post, "X" and the handle) and date
+   under it. An article title is never truncated; a post's text is held to three lines, in full on hover. */
 .about-news {
   display: flex;
   flex-direction: column;
@@ -284,6 +296,13 @@ const sources = computed(() => {
   font-size: 12px;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.about-news-title--post {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
 }
 .about-news-meta {
   display: flex;

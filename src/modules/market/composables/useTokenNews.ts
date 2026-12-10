@@ -4,7 +4,8 @@ import { walletStore } from '@/stores/walletStore';
 import { Blockchain, Network } from '@/models/types';
 import { cleanProfileText, isTokenUnit, safeProfileLink } from './useTokenProfile';
 
-// The About tab's News section: headlines from a token project's OWN channels. Which feeds are
+// The About tab's News section: headlines from a token project's OWN channels (feed articles and
+// posts from its official X account, merged newest first by the backend). Which feeds are
 // read is Gero's choice (curated per token in gero-backend), so the section shows for verified and
 // unverified tokens alike; what the headlines SAY is the project's, never written or checked by
 // Gero. gero-backend fetches and cleans the feeds, and the wallet still treats every item as
@@ -21,12 +22,25 @@ export interface TokenNewsEntry {
   host: string;
   /** Epoch ms; null when the date is malformed or in the future (the headline still shows). */
   publishedAt: number | null;
+  /**
+   * "@username" for a post from the project's X account (host "x.com", link checked against it);
+   * null for a feed article, whatever the backend sent.
+   */
+  author: string | null;
 }
 
 /** Headlines shown, and asked for. */
 export const NEWS_MAX_ITEMS = 5;
-/** The longest title kept. */
+/** The longest article title kept. */
 export const NEWS_TITLE_MAX_CHARS = 160;
+/** The longest X post text kept. */
+export const NEWS_POST_MAX_CHARS = 280;
+/** The only source an X post may come from; any other source is a feed article. */
+const X_POST_SOURCE = 'x.com';
+/** "@" and an X username (letters, digits and underscores, 1 to 15). */
+const X_AUTHOR = /^@[A-Za-z0-9_]{1,15}$/;
+/** A post's path: /<username>/status/<post id>, nothing before or after. */
+const X_POST_PATH = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)$/;
 /** A date at most this far ahead of the device clock is read as now (clock skew), anything later is dropped. */
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 /** A read feed is reused for this long in this page. */
@@ -43,17 +57,45 @@ export function parseNewsTime(raw: unknown, nowMs: number): number | null {
   return Math.min(ms, nowMs);
 }
 
+/**
+ * The author of an X post, or null when the item fails any post check: `author` is "@" plus an X
+ * username, and the link is exactly https://x.com/<that username>/status/<digits> (username
+ * compared case-insensitively, as X does), with no query string or fragment. `href` is the link
+ * already passed by safeProfileLink, `rawUrl` the string the backend sent.
+ */
+function xPostAuthor(author: unknown, rawUrl: unknown, href: string, host: string): string | null {
+  if (typeof author !== 'string' || !X_AUTHOR.test(author)) return null;
+  if (host !== X_POST_SOURCE || typeof rawUrl !== 'string' || /[?#]/.test(rawUrl)) return null;
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  if (url.search || url.hash) return null;
+  const path = X_POST_PATH.exec(url.pathname);
+  if (!path || path[1].toLowerCase() !== author.slice(1).toLowerCase()) return null;
+  return author;
+}
+
 /** One backend item as shown, or null when any check fails. */
 export function validNewsItem(raw: unknown, nowMs: number): TokenNewsEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Partial<Record<keyof TokenNewsItem, unknown>>;
-  const title = cleanProfileText(item.title, NEWS_TITLE_MAX_CHARS, true);
+  const source = typeof item.source === 'string' ? item.source.trim().toLowerCase() : '';
+  const isPost = source === X_POST_SOURCE;
+  const title = cleanProfileText(item.title, isPost ? NEWS_POST_MAX_CHARS : NEWS_TITLE_MAX_CHARS, true);
   if (!title) return null;
   const link = safeProfileLink(item.url, 'website');
   if (!link) return null;
-  const source = typeof item.source === 'string' ? item.source.trim().toLowerCase() : '';
   if (!source || link.host !== source) return null;
-  return { title, href: link.href, host: link.host, publishedAt: parseNewsTime(item.publishedAt, nowMs) };
+  // Only a post names an author; on an article the field is ignored, never shown.
+  let author: string | null = null;
+  if (isPost) {
+    author = xPostAuthor(item.author, item.url, link.href, link.host);
+    if (!author) return null;
+  }
+  return { title, href: link.href, host: link.host, publishedAt: parseNewsTime(item.publishedAt, nowMs), author };
 }
 
 /** The shown headlines of a feed answer, newest first as sent, at most NEWS_MAX_ITEMS. */
