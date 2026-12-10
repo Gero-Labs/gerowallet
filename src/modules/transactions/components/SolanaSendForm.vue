@@ -970,4 +970,23 @@ onBeforeUnmount(reset);
   min-width: 0;
   max-width: calc(100% - 112px);
 }
+
+/* A narrow side panel leaves the slide too short for its German and Spanish instructions beside
+   Back (about 97px + 12px), which would cut them short. Below 360px the action takes the whole
+   width and Back goes under it; when Back hides while sending, only the space under the slide
+   empties, so the slide does not move. */
+.sol-send {
+  container: sol-send / inline-size;
+}
+@container sol-send (max-width: 359px) {
+  .sol-send__nav {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: var(--g-s-2);
+  }
+  .sol-send__slide {
+    flex: none;
+    max-width: none;
+  }
+}
 </style>
