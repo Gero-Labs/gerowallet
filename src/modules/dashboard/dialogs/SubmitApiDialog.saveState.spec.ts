@@ -69,7 +69,7 @@ describe('Submit API Save', () => {
 
     answer({ success: true });
     await flushPromises();
-    expect(shownLabel(w)).toBe('common.done');
+    expect(shownLabel(w)).toBe('actionState.saved');
     expect(mocks.fireSuccess).toHaveBeenCalledWith('settings.submitApi.saved');
     expect(w.emitted('close')).toBeUndefined();
     vi.advanceTimersByTime(800);
@@ -82,7 +82,7 @@ describe('Submit API Save', () => {
     await saveButton(w).trigger('click');
     answer({ success: false, error: 'saveFailed' });
     await flushPromises();
-    expect(shownLabel(w)).toBe('common.tryAgain');
+    expect(shownLabel(w)).toBe('actionState.notSavedTryAgain');
     expect(saveButton(w).attributes('aria-disabled')).toBeUndefined();
     expect(w.text()).toContain('settings.submitApi.errors.saveFailed');
     expect(mocks.fireSuccess).not.toHaveBeenCalled();
@@ -91,7 +91,7 @@ describe('Submit API Save', () => {
     await saveButton(w).trigger('click');
     await flushPromises();
     expect(mocks.send).toHaveBeenCalledTimes(2);
-    expect(shownLabel(w)).toBe('common.done');
+    expect(shownLabel(w)).toBe('actionState.saved');
   });
 
   it('an edit after a failure puts Save back to Save', async () => {
@@ -99,7 +99,7 @@ describe('Submit API Save', () => {
     mocks.send.mockResolvedValueOnce({ data: { success: false, error: 'saveFailed' } });
     await saveButton(w).trigger('click');
     await flushPromises();
-    expect(shownLabel(w)).toBe('common.tryAgain');
+    expect(shownLabel(w)).toBe('actionState.notSavedTryAgain');
     const url = w.findAll('input').find(i => (i.element as HTMLInputElement).value === SAVED.url)!;
     await url.setValue('https://node.example/api/submit/tx2');
     await flushPromises();
@@ -113,7 +113,7 @@ describe('Submit API Save', () => {
     mocks.send.mockRejectedValueOnce(new Error('port closed'));
     await saveButton(w).trigger('click');
     await flushPromises();
-    expect(shownLabel(w)).toBe('common.tryAgain');
+    expect(shownLabel(w)).toBe('actionState.notSavedTryAgain');
     expect(saveButton(w).attributes('aria-disabled')).toBeUndefined();
     expect(errors).toHaveLength(1);
   });
@@ -130,7 +130,7 @@ describe('Submit API Save', () => {
     // The stored row is gone before the dialog closes; Done still shows, not a disabled Save.
     await w.setProps({ hasStoredRow: false });
     expect(saveButton(w).attributes('disabled')).toBeUndefined();
-    expect(shownLabel(w)).toBe('common.done');
+    expect(shownLabel(w)).toBe('actionState.saved');
     vi.advanceTimersByTime(800);
     expect(w.emitted('close')).toHaveLength(1);
   });

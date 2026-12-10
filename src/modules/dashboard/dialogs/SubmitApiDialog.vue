@@ -120,13 +120,14 @@
         <GButton tier="secondary" :loading="testing" :disabled="locked || isDefault || !canSubmit" @click="runTest()">
           {{ t('settings.submitApi.test') }}
         </GButton>
-        <!-- The result shows on Save itself: held while saving (focus stays), Done just before the
-             dialog closes, Try again beside the error. -->
+        <!-- The result shows on Save itself: held while saving (focus stays), Saved just before the
+             dialog closes, "Not saved. Try again" beside the error. -->
         <GButton
           tier="primary"
           :state="saveState"
-          :success-label="t('common.done')"
-          :error-label="t('common.tryAgain')"
+          :pending-label="t('actionState.saving')"
+          :success-label="t('actionState.saved')"
+          :error-label="t('actionState.notSavedTryAgain')"
           :disabled="saveDisabled"
           @click="save()"
         >

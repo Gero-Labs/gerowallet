@@ -9582,4 +9582,9 @@ export default {
   'dappStaked.stakedIn': 'Gestakt · {dapp}',
   'dappStaked.unstakeHint': 'Diese Token liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
   'dappStaked.adaUnstakeHint': 'Diese ADA liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
+
+  // Labels a button shows for the state of its own action (GButton `state`).
+  'actionState.saving': 'Wird gespeichert…',
+  'actionState.saved': 'Gespeichert',
+  'actionState.notSavedTryAgain': 'Nicht gespeichert. Erneut versuchen',
 }
