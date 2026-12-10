@@ -15,6 +15,7 @@ import networks, { NetworkInfo } from '@/utils/networks';
 import { prepareSpendingPasswordRotation } from '@/shared/utils/passwordRotation';
 import { childAccounts } from '@/shared/utils/walletAccount';
 import { getContextType } from '@/utils/storageSync';
+import type { AppearanceMode } from '@/shared/appearance/appearance';
 import storeMessaging from '@/services/storeMessaging.service';
 import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
 import { redactWalletRecords, stripWalletSecretsFromAll } from '@/utils/storageRedaction';
@@ -467,6 +468,24 @@ export default {
     } catch (error) {
       // As setLocale does: never show a choice that wasn't saved.
       geroStore.config.walletListBalances = previous;
+      broadcastFromBackground({ config: geroStore.config }, true);
+      throw error;
+    }
+  },
+  /**
+   * Dark / Light / Match-system appearance. App-wide, stored in gero-db like the
+   * language, so every page's config live query hands it to `startAppearanceSync`.
+   */
+  async setAppearance(mode: AppearanceMode) {
+    const previous = geroStore.config.appearance;
+    geroStore.config.appearance = mode;
+    broadcastFromBackground({ config: geroStore.config }, true);
+    try {
+      const { setConfiguration } = await import('@/db/gero-db');
+      await setConfiguration('appearance', mode);
+    } catch (error) {
+      // Never show a choice that wasn't saved.
+      geroStore.config.appearance = previous;
       broadcastFromBackground({ config: geroStore.config }, true);
       throw error;
     }

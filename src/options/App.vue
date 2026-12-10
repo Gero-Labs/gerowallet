@@ -47,6 +47,7 @@ import ContentLayout from '@/modules/navigation/layouts/ContentLayout.vue';
 import HardwareSignPrompt from '@/shared/components/HardwareSignPrompt.vue';
 import NotifyPendingOpen from '@/shared/components/NotifyPendingOpen.vue';
 import { useChainAccent } from '@/shared/composables/useChainAccent';
+import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { useGovernanceHydration } from '@/shared/composables/useGovernanceHydration';
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
@@ -60,6 +61,8 @@ useNotifyPresent('dashboard');
 // rather than in ContentLayout because ContentLayout unmounts on the welcome
 // route, which would strand the module-level latch as a permanent no-op.
 useChainAccent();
+// Keeps data-theme in step with the stored appearance and the system scheme.
+startAppearanceSync();
 // Token names on Midnight screens come from Nexus's catalog (midnightTokenCatalog.ts).
 useMidnightTokenCatalog();
 // Same root, same reason: the CIP-149 hydration must be live from login, not

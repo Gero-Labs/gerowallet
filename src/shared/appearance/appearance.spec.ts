@@ -85,7 +85,7 @@ describe('applyTheme / currentTheme', () => {
   it('sets and reads data-theme', () => {
     const el = document.createElement('html');
     applyTheme('light', el);
-    expect(el.dataset.theme).toBe('light');
+    expect(el.dataset['theme']).toBe('light');
     expect(currentTheme(el)).toBe('light');
   });
 

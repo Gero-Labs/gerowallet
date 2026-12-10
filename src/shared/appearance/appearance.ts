@@ -52,10 +52,10 @@ function defaultRoot(): HTMLElement {
 }
 
 export function applyTheme(theme: ResolvedTheme, root: HTMLElement = defaultRoot()): void {
-  if (root.dataset.theme === theme) return;
-  root.dataset.theme = theme;
+  if (root.dataset['theme'] === theme) return;
+  root.dataset['theme'] = theme;
 }
 
 export function currentTheme(root: HTMLElement = defaultRoot()): ResolvedTheme {
-  return root.dataset.theme === 'light' ? 'light' : 'dark';
+  return root.dataset['theme'] === 'light' ? 'light' : 'dark';
 }
