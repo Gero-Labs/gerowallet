@@ -230,7 +230,7 @@
                       class="token-picker-item"
                       @click="addToken(token)"
                     >
-                      <v-avatar size="24" class="mr-2 token-icon-backing">
+                      <v-avatar size="24" class="mr-2">
                         <img v-if="token.img" :src="getTokenImg(token)" />
                         <v-icon v-else size="14" color="var(--g-text-3)">mdi-circle-outline</v-icon>
                       </v-avatar>
@@ -1855,11 +1855,6 @@ function teardownNftObserver() {
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
   padding: 8px;
-}
-/* Same backing as TokenList: dark logos (NIGHT) read on the dark picker. */
-.token-icon-backing {
-  background: var(--g-hairline-1);
-  box-shadow: inset 0 0 0 1px var(--g-hairline-2);
 }
 .token-picker-list {
   max-height: 180px;
