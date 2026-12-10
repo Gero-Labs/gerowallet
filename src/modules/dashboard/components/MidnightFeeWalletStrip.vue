@@ -300,7 +300,7 @@ function onToggle(): void {
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  background: rgba(2, 6, 18, 0.35);
+  background: var(--g-navy-well-35);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
 }

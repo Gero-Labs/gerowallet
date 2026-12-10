@@ -12,8 +12,11 @@ import {
   type ResolvedTheme,
 } from './appearance';
 
-const modeRef = ref<AppearanceMode>('dark');
-const themeRef = ref<ResolvedTheme>('dark');
+// Start from what the boot script already put on the page (dark when there is no
+// DOM), so a first reader never sees a dark default on a light page.
+const hasDom = typeof document !== 'undefined';
+const modeRef = ref<AppearanceMode>(hasDom ? readAppearanceMirror() : 'dark');
+const themeRef = ref<ResolvedTheme>(hasDom ? currentTheme() : 'dark');
 
 export const appearanceMode = readonly(modeRef);
 export const resolvedTheme = readonly(themeRef);

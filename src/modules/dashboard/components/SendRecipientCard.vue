@@ -105,7 +105,7 @@
           </v-btn>
 
           <!-- Contacts dialog -->
-          <v-dialog v-model="contactsDialog" max-width="480" scrim="var(--g-overlay)" :opacity="0.7">
+          <v-dialog v-model="contactsDialog" max-width="480" scrim="var(--g-scrim-soft)" :opacity="0.7">
             <v-card class="contacts-dialog-card">
               <v-card-title class="contacts-dialog-header">
                 <v-icon size="small" color="var(--g-accent)" class="mr-2">mdi-book-open-variant-outline</v-icon>

@@ -41,6 +41,14 @@ describe('startAppearanceSync', () => {
     expect(localStorage.getItem(APPEARANCE_MIRROR_KEY)).toBeNull();
   });
 
+  it('starts from the boot theme on module load, before the sync starts', async () => {
+    document.documentElement.dataset['theme'] = 'light';
+    localStorage.setItem(APPEARANCE_MIRROR_KEY, 'system');
+    const mod = await import('./useAppearance');
+    expect(mod.resolvedTheme.value).toBe('light');
+    expect(mod.appearanceMode.value).toBe('system');
+  });
+
   it('applies a stored change from another page and mirrors it', async () => {
     const { geroStore, mod } = await start();
     geroStore.config.appearance = 'light';

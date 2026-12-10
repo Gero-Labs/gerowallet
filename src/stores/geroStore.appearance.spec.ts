@@ -89,14 +89,44 @@ describe('setAppearance', () => {
     env.setConfiguration.mockImplementationOnce(() => new Promise<undefined>((resolve) => { saveA = () => resolve(undefined); }));
     env.setConfiguration.mockRejectedValueOnce(new Error('database closed'));
 
+    env.setConfiguration.mockClear();
+
     const a = store.setAppearance('light');
     await settle();
     const b = store.setAppearance('system');
     await settle();
+    // Serialized: B's write has not started while A's is still pending.
+    expect(env.setConfiguration).toHaveBeenCalledTimes(1);
+    expect(env.setConfiguration).toHaveBeenLastCalledWith('appearance', 'light');
     const bFails = expect(b).rejects.toThrow('database closed');
     saveA();
     await a;
     await bFails;
+    expect(env.setConfiguration).toHaveBeenCalledTimes(2);
     expect(geroStore.config.appearance).toBe('light');
+  });
+
+  it('does not let a hung write block a later save', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('chrome', { storage: { local: { set: vi.fn(async () => undefined) } }, runtime: {} });
+      const { default: store, geroStore } = await import('./geroStore');
+      geroStore.config.appearance = 'dark';
+      env.setConfiguration.mockClear();
+      env.setConfiguration.mockImplementationOnce(() => new Promise<undefined>(() => {}));
+
+      const a = store.setAppearance('light');
+      const aSettled = expect(a).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(0);
+      const b = store.setAppearance('system');
+      await vi.advanceTimersByTimeAsync(11_000);
+      await aSettled;
+      await b;
+
+      expect(env.setConfiguration).toHaveBeenLastCalledWith('appearance', 'system');
+      expect(geroStore.config.appearance).toBe('system');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -48,6 +48,17 @@ function restoreMirrorRaw(raw: string | null): void {
 
 // setAppearance bookkeeping: the newest call's number, and the saved state a
 // failing newest call goes back to (null while no save is in flight).
+/** A hung gero-db write (for example a blocked open) must not stall later saves. */
+const APPEARANCE_WRITE_TIMEOUT_MS = 10_000;
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Appearance save timed out')), ms);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
 let appearanceGeneration = 0;
 let appearanceWrites: Promise<void> = Promise.resolve();
 let appearanceSaved: { appearance: AppearanceMode | undefined; shown: ResolvedTheme | undefined; mirror: string | null } | null = null;
@@ -526,10 +537,15 @@ export default {
     broadcastFromBackground({ config: geroStore.config }, true);
     // One write at a time, in the order chosen, so each outcome is known before
     // the next write starts and gero-db ends with the newest choice that saved.
-    const write = appearanceWrites.then(async () => {
-      const { setConfiguration } = await import('@/db/gero-db');
-      await setConfiguration('appearance', mode);
-    });
+    const write = appearanceWrites.then(() =>
+      withTimeout(
+        (async () => {
+          const { setConfiguration } = await import('@/db/gero-db');
+          await setConfiguration('appearance', mode);
+        })(),
+        APPEARANCE_WRITE_TIMEOUT_MS,
+      ),
+    );
     appearanceWrites = write.catch(() => undefined);
     try {
       await write;

@@ -1211,20 +1211,6 @@ onMounted(async () => {
   border-top: 1px solid var(--g-hairline-1);
 }
 
-.warn {
-  color: #FF7777;
-  font-size: 14px;
-  font-weight: 900;
-  line-height: 14px;
-}
-
-.succ {
-  color: #00C77A;
-  font-size: 14px;
-  font-weight: 900;
-  line-height: 14px;
-}
-
 
 .w-100 {
   width: 100%;
