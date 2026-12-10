@@ -36,6 +36,7 @@ import networks from '@/utils/networks';
 import snackbar from '@/plugins/snackbar';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import CashbackSignDialog, { type CashbackSignature } from './CashbackSignDialog.vue';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import {
   isTrustedPortalMessage,
   pinnedPortalUrl,
@@ -52,7 +53,8 @@ const portalUrl = ref('');
 const loading = ref(false);
 const errorState = ref(false);
 
-const theme = 'dark';
+// The portal is asked for the theme the wallet shows now (Bring styles it).
+const theme = () => resolvedTheme.value;
 
 /** Bumped whenever the portal document is torn down (leaving the page), so a
  *  bootstrap still in flight from before never loads into or posts to the new one. */
@@ -108,7 +110,7 @@ async function bootstrap(reason: 'initial' | 'resync' = 'initial') {
   }
   const started = generation;
   try {
-    const res = await cashbackApi.portal(baseAddress(), theme);
+    const res = await cashbackApi.portal(baseAddress(), theme());
     if (started !== generation) return;
     if (reason === 'initial' || !portalUrl.value) {
       // Only a pinned portal origin is ever loaded (and so ever trusted to
@@ -211,6 +213,15 @@ watch(() => walletStore.loggedWallet?.baseAddress, (addr, prev) => {
   // The claim was initiated for the previous wallet; never sign it with this one.
   if (pendingSign.value) finishSign(pendingSign.value.seq, null, t('cashback.signWalletChanged'));
   if (portalUrl.value && active) bootstrap('resync');
+});
+
+// The theme is baked into the portal document, so a switch reloads it with a fresh
+// bootstrap (the same path as a return visit), dropping anything in flight.
+watch(resolvedTheme, (next, prev) => {
+  if (next === prev || !active) return;
+  generation++;
+  portalUrl.value = '';
+  bootstrap('initial');
 });
 
 onMounted(() => {
