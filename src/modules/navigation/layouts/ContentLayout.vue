@@ -196,10 +196,9 @@
 
                     <v-tooltip location="bottom" content-class="custom-tooltip">
                       <template v-slot:activator="{ props: activatorProps }">
-                        <v-btn icon variant="text" class="ml-3 toolbar-icon-btn" v-bind="activatorProps" @click="openMiniMode">
-                          <v-avatar size="23">
-                            <img :src="assets.miniModeSvg" :alt="t('miniGero.miniMode')" />
-                          </v-avatar>
+                        <v-btn icon variant="text" class="ml-3 toolbar-icon-btn" v-bind="activatorProps" :aria-label="t('miniGero.miniMode')" @click="openMiniMode">
+                          <!-- An MDI glyph, as the bell and eye beside it, so the stroke matches. -->
+                          <v-icon size="20" aria-hidden="true">mdi-dock-right</v-icon>
                         </v-btn>
                       </template>
                       <span>{{ t('miniGero.miniMode') }}</span>
