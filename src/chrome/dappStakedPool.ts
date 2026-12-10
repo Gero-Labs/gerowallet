@@ -49,10 +49,12 @@
 //     (`resume`), so a long chain is checked over several calls. `need` carries the frontier too.
 //     A move with more inputs before its holder than one call reads is resumed INSIDE it: the
 //     frontier then also says how many of that move's inputs (in scan order) were read and held
-//     no N (`scanned`), with a digest of their out-refs (`scanDigest`). A resumed call skips them
+//     no N (`scanned`), with the sha256 of their out-refs (`scanDigest`). A resumed call skips them
 //     only when the digest matches the move's own scan order again (the order depends on the
 //     witness set, which a source can change); otherwise it calls `refused` and reads the move
-//     from its first input. At the position itself (no holder proven yet) such a frontier has
+//     from its first input. A skip is never the evidence for a rejection: when none of the
+//     inputs after it holds N, the call calls `refused` and reads the move from its first input
+//     too, so only a full read of a move's inputs can answer `no-proof-input`. At the position itself (no holder proven yet) such a frontier has
 //     `hops` 0. The only final bound is MAX_HOPS moves in all, far above any genuine chain.
 //
 // Bytes that are not the transaction asked for (undecodable, or hashing to another id) prove
@@ -225,7 +227,15 @@ const compareTxIn = (a: Cardano.TxIn, b: Cardano.TxIn): number => {
  */
 function scanOrder(parsed: ParsedTx): Cardano.TxIn[] {
   if (parsed.order) return parsed.order;
-  const inputs = parsed.body.inputs;
+  // An input listed twice (a pre-Conway body may) is one input to the ledger, which counts the
+  // redeemer indices over the set.
+  const seen = new Set<string>();
+  const inputs = parsed.body.inputs.filter((i) => {
+    const ref = outputRef({ txId: String(i.txId).toLowerCase(), index: i.index });
+    if (seen.has(ref)) return false;
+    seen.add(ref);
+    return true;
+  });
   const sorted = [...inputs].sort(compareTxIn);
   const redeemed = new Set<Cardano.TxIn>();
   try {
@@ -240,10 +250,10 @@ function scanOrder(parsed: ParsedTx): Cardano.TxIn[] {
   return parsed.order;
 }
 
-/** A digest of the first `count` out-refs of `order`. */
-function scanDigestOf(order: readonly Cardano.TxIn[], count: number): string {
+/** The sha256 (64 hex) of the first `count` out-refs of `order`. */
+export function scanDigestOf(order: readonly Cardano.TxIn[], count: number): string {
   const refs = order.slice(0, count).map((i) => outputRef({ txId: String(i.txId).toLowerCase(), index: i.index }));
-  return bytesToHex(sha256(utf8ToBytes(refs.join(',')))).slice(0, 16);
+  return bytesToHex(sha256(utf8ToBytes(refs.join(','))));
 }
 
 const quantityOf = (output: Cardano.TxOut, unit: string): bigint => output.value.assets?.get(unit as Cardano.AssetId) ?? 0n;
@@ -364,22 +374,35 @@ export function checkPoolPosition(args: {
       else resume?.refused?.();
     }
     resumedScan = undefined;
-    let holder: { link: ChainLink; tx: ParsedTx } | null = null;
-    for (let i = start; i < order.length; i++) {
-      // Inputs 0..i-1 were read and hold no proof token: a pause from here keeps that progress.
-      if (i > 0 && currentLink) frontier = { ...currentLink, hops, scanned: i, scanDigest: scanDigestOf(order, i) };
-      const input = order[i];
-      const inputTxId = String(input.txId).toLowerCase();
-      const creating = read(inputTxId);
-      if (!isParsed(creating)) return creating;
-      const spent = creating.body.outputs[input.index];
-      if (!spent) return { verdict: 'rejected', reason: 'input-no-such-output' };
-      if (quantityOf(spent, proofUnit) === 0n) continue;
-      if (!staked(spent)) return { verdict: 'rejected', reason: 'proof-input-not-staked' };
-      holder = { link: { ref: outputRef({ txId: inputTxId, index: input.index }), output: spent }, tx: creating };
-      break;
+    const link = currentLink;
+    /** The holder among `order[from..]`, null when none holds the token, or why the call stops. */
+    const scanFrom = (from: number): { link: ChainLink; tx: ParsedTx } | PoolCheck | null => {
+      for (let i = from; i < order.length; i++) {
+        // Inputs 0..i-1 were read and hold no proof token: a pause from here keeps that progress.
+        if (i > 0 && link) frontier = { ...link, hops, scanned: i, scanDigest: scanDigestOf(order, i) };
+        const input = order[i];
+        const inputTxId = String(input.txId).toLowerCase();
+        const creating = read(inputTxId);
+        if (!isParsed(creating)) return creating;
+        const spent = creating.body.outputs[input.index];
+        if (!spent) return { verdict: 'rejected', reason: 'input-no-such-output' };
+        if (quantityOf(spent, proofUnit) === 0n) continue;
+        if (!staked(spent)) return { verdict: 'rejected', reason: 'proof-input-not-staked' };
+        return { link: { ref: outputRef({ txId: inputTxId, index: input.index }), output: spent }, tx: creating };
+      }
+      return null;
+    };
+    let found = scanFrom(start);
+    // Inputs skipped on an earlier call's word are not proof that no input held the token: when
+    // none of the rest does, the skip is refused and the move read from its first input (a
+    // reordered witness set or a planted frontier then costs reads, never a rejection).
+    if (found === null && start > 0) {
+      resume?.refused?.();
+      found = scanFrom(0);
     }
-    if (!holder) return { verdict: 'rejected', reason: 'no-proof-input' };
+    if (!found) return { verdict: 'rejected', reason: 'no-proof-input' };
+    if (!('link' in found)) return found;
+    const holder = found;
     // A remembered ancestor: its history down to a reviewed pool was already checked.
     if (args.isAncestor?.(holder.link)) return { verdict: 'verified', chain };
     hops++;

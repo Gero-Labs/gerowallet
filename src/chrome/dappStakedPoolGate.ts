@@ -26,8 +26,9 @@
 // proven holder reached (the frontier, `verdictKey` -> `ref|hops|digestHash`, plus
 // `|scanned|scanDigest` when the run stopped inside that holder's move: how many of the move's
 // inputs were read, see dappStakedPool.ts check 9) is kept in the same record and the next run
-// resumes from it. Progress is a deeper holder, or more of the same move's inputs read. A run
-// that made progress retries at the first backoff step; a run that made none backs off further. Frontiers are kept while their
+// resumes from it. Progress is ending past where the run started: a deeper holder, or more of
+// the same move's inputs read (a refused frontier alone is not). A run that made progress
+// retries at the first backoff step; a run that made none backs off further. Frontiers are kept while their
 // position is held, at most MAX_FRONTIERS. The only final bound is MAX_HOPS moves in all.
 //
 // Within one run (the checks running together) a transaction is fetched once for every position
@@ -87,7 +88,7 @@ const RUN_CACHE_LIMIT = 128;
 /** Changes when the check's rules change, so no verdict of an older rule is reused. */
 const CHECK_VERSION = 'trace-to-mint-2';
 const ANCESTOR_VALUE = /^[0-9a-f]{64}\|[0-9a-f]{16}$/;
-const FRONTIER_VALUE = /^([0-9a-f]{64}#\d+)\|(\d+)\|([0-9a-f]{16})(?:\|(\d+)\|([0-9a-f]{16}))?$/;
+const FRONTIER_VALUE = /^([0-9a-f]{64}#\d+)\|(\d+)\|([0-9a-f]{16})(?:\|(\d+)\|([0-9a-f]{64}))?$/;
 const PROOF_NAME = /^[0-9a-f]{64}$/;
 
 function fingerprint(deployment: DappStakingDeployment): string {
@@ -275,18 +276,17 @@ export class DappStakedPoolGate {
     }
     let verdict: PoolVerdict | null;
     let progressed = false;
+    let changed = false;
     try {
-      ({ verdict, progressed } = await this.resolve(key, position));
+      ({ verdict, progressed, changed } = await this.resolve(key, position));
     } catch (e) {
       debugLog('dApp staking: a pool check failed', e);
       verdict = null;
     }
     if (verdict === null) {
-      // A run that moved the frontier comes back soon; one that did not backs off further.
-      if (progressed) {
-        this.attempts.delete(key);
-        await this.persist();
-      }
+      // A run that got past where it started comes back soon; one that did not backs off further.
+      if (progressed) this.attempts.delete(key);
+      if (changed) await this.persist();
       this.scheduleRetry(key);
       return;
     }
@@ -301,27 +301,37 @@ export class DappStakedPoolGate {
 
   /**
    * The verdict, or null when the bytes needed could not be had or the run's reads ran out (a
-   * retry may get further); `progressed` when the run moved the stored frontier.
+   * retry may get further). `progressed` when the run ended past the (hops, scanned) it started
+   * from: a refused frontier alone is not progress, so a source whose witness set changes every
+   * run backs off like one that stalls. `changed` when the stored frontier changed.
    */
-  private async resolve(key: string, position: DappStakedPosition): Promise<{ verdict: PoolVerdict | null; progressed: boolean }> {
+  private async resolve(key: string, position: DappStakedPosition): Promise<{ verdict: PoolVerdict | null; progressed: boolean; changed: boolean }> {
     const check = this.deps.check ?? checkPoolPosition;
     const pools = position.deployment.pools;
-    if (!pools) return { verdict: null, progressed: false };
+    if (!pools) return { verdict: null, progressed: false, changed: false };
     const fp = fingerprint(position.deployment);
     const name = String(position.proofName).toLowerCase();
     const stored = FRONTIER_VALUE.exec(this.frontiers.get(key) ?? '');
-    let progressed = false;
-    // A frontier whose output no longer matches is dropped, so the walk from the position can
-    // store a new one (it could never store one deeper than a frontier it cannot pass).
-    const resume: ResumePoint | undefined = stored
+    const [startHops, startScanned] = this.progressOf(key);
+    let changed = false;
+    const end = (verdict: PoolVerdict | null) => {
+      const [hops, scanned] = this.progressOf(key);
+      const progressed = hops > startHops || (hops === startHops && scanned > startScanned);
+      return { verdict, progressed, changed };
+    };
+    // A frontier that is refused (its output no longer matches, or its scan does not) is dropped,
+    // so the walk can store a new one (it could never store one past a frontier it cannot pass),
+    // and the later calls of this run do not resume from it again.
+    let resume: ResumePoint | undefined;
+    resume = stored
       ? {
         ref: stored[1],
         hops: Number(stored[2]),
         ...(stored[4] ? { scanned: Number(stored[4]), scanDigest: stored[5] } : {}),
         matches: (output) => digestHash(output) === stored[3],
         refused: () => {
-          this.frontiers.delete(key);
-          progressed = true;
+          if (this.frontiers.delete(key)) changed = true;
+          resume = undefined;
         },
       }
       : undefined;
@@ -343,31 +353,31 @@ export class DappStakedPoolGate {
       if (result.verdict === 'verified') {
         const [txIn, txOut] = position.utxo;
         this.rememberChain([{ ref: outputRef(txIn), output: txOut }, ...(result.chain ?? [])], name, fp);
-        return { verdict: 'verified', progressed };
+        return end('verified');
       }
-      if (result.verdict === 'rejected') return { verdict: 'rejected', progressed };
+      if (result.verdict === 'rejected') return end('rejected');
       const frontier = result.frontier;
-      if (frontier && this.isProgress(key, frontier.hops, frontier.scanned ?? 0)) {
+      const [hops, scanned] = this.progressOf(key);
+      if (frontier && (frontier.hops > hops || (frontier.hops === hops && (frontier.scanned ?? 0) > scanned))) {
         const scan = frontier.scanned && frontier.scanDigest ? `|${frontier.scanned}|${frontier.scanDigest}` : '';
         this.frontiers.delete(key);
         this.frontiers.set(key, `${frontier.ref}|${frontier.hops}|${digestHash(frontier.output)}${scan}`);
         trim(this.frontiers, MAX_FRONTIERS);
-        progressed = true;
+        changed = true;
       }
-      if (result.verdict === 'paused') return { verdict: null, progressed };
+      if (result.verdict === 'paused') return end(null);
       // A call reads at most MAX_TX_READS transactions; this only guards a check that loops.
-      if (fetches > MAX_TX_READS || cbors.has(result.txId)) return { verdict: null, progressed };
+      if (fetches > MAX_TX_READS || cbors.has(result.txId)) return end(null);
       const cbor = await this.fetchShared(result.txId);
-      if (!cbor) return { verdict: null, progressed };
+      if (!cbor) return end(null);
       cbors.set(result.txId, cbor);
     }
   }
 
-  /** Whether a frontier `hops` deep, `scanned` inputs into its move, is past the stored one. */
-  private isProgress(key: string, hops: number, scanned: number): boolean {
+  /** How far the stored frontier got: moves below the position, then inputs read in its move. */
+  private progressOf(key: string): [number, number] {
     const stored = FRONTIER_VALUE.exec(this.frontiers.get(key) ?? '');
-    const [storedHops, storedScanned] = stored ? [Number(stored[2]), Number(stored[4] ?? 0)] : [0, 0];
-    return hops > storedHops || (hops === storedHops && scanned > storedScanned);
+    return stored ? [Number(stored[2]), Number(stored[4] ?? 0)] : [0, 0];
   }
 
   /** Remember every out-ref of a verified chain as an ancestor (newest last), within the cap. */

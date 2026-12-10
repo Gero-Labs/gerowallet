@@ -35,19 +35,26 @@ export function sortedIndexOf(inputs: { txId: string; index: number }[], ref: { 
   return sorted.findIndex((i) => i.txId === ref.txId && i.index === ref.index);
 }
 
-/** `spends`: the inputs a spend redeemer names (as the ledger requires for a Plutus script input). */
+/** A redeemer for `purpose` at `index` (of the sorted inputs, for a spend). */
+export function redeemer(purpose: Cardano.RedeemerPurpose, index: number): Cardano.Redeemer {
+  return { purpose, index, data: 0n, executionUnits: { memory: 1, steps: 1 } };
+}
+
+/**
+ * `spends`: the inputs a spend redeemer names (as the ledger requires for a Plutus script input),
+ * in that order; `raw`: more redeemers as they are.
+ */
 export function makeTx(
   inputs: { txId: string; index: number }[],
   outputs: Cardano.TxOut[],
   mint?: [string, bigint][],
   spends: { txId: string; index: number }[] = [],
+  raw: Cardano.Redeemer[] = [],
 ): { id: string; cbor: string } {
-  const redeemers: Cardano.Redeemer[] = spends.map((ref) => ({
-    purpose: Cardano.RedeemerPurpose.spend,
-    index: sortedIndexOf(inputs, ref),
-    data: 0n,
-    executionUnits: { memory: 1, steps: 1 },
-  }));
+  const redeemers: Cardano.Redeemer[] = [
+    ...spends.map((ref) => redeemer(Cardano.RedeemerPurpose.spend, sortedIndexOf(inputs, ref))),
+    ...raw,
+  ];
   const tx = Serialization.Transaction.fromCore({
     id: '00'.repeat(32) as Cardano.TransactionId,
     body: {
@@ -117,6 +124,8 @@ export interface Hop {
   holderRedeemer?: boolean;
   /** The position spent last in body order instead of first. */
   holderLast?: boolean;
+  /** Redeemers added as they are. */
+  redeemers?: Cardano.Redeemer[];
 }
 
 export function moved(base: ReturnType<typeof scenario>, hops: number, hop: (k: number) => Hop = () => ({})) {
@@ -126,10 +135,10 @@ export function moved(base: ReturnType<typeof scenario>, hops: number, hop: (k: 
   let utxo = base.utxo;
   for (let k = 1; k <= hops; k++) {
     const out = positionOut(base.proofName, 2_000_000n + BigInt(k));
-    const { extraInputs = [], extraOutputs = [], mint, spends, holderRedeemer = true, holderLast = false } = hop(k);
+    const { extraInputs = [], extraOutputs = [], mint, spends, holderRedeemer = true, holderLast = false, redeemers = [] } = hop(k);
     const inputs = holderLast ? [...extraInputs, prev] : [prev, ...extraInputs];
     const redeemed = spends ? [...(holderRedeemer ? [prev] : []), ...spends] : [];
-    const tx = makeTx(inputs, [out, ...extraOutputs], mint, redeemed);
+    const tx = makeTx(inputs, [out, ...extraOutputs], mint, redeemed, redeemers);
     txs[tx.id] = tx.cbor;
     prev = { txId: tx.id, index: 0 };
     refs.unshift(`${tx.id}#0`);

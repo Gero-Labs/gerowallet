@@ -447,6 +447,38 @@ describe('DappStakedPoolGate', () => {
     expect(bodyRefs.slice(0, read).filter((id) => fetched.has(id))).toEqual([]);
   });
 
+  it('backs off further when every run refuses the stored scan (a witness set that changes each run), and never rejects', async () => {
+    const made = Array.from({ length: 40 }, (_, i) => madeOutput(
+      { address: scriptAddress('ab'.repeat(28)), value: { coins: 1_000_000n } }, (i + 0x30).toString(16).padStart(2, '0'),
+    ));
+    const refs = made.map((f) => f.ref);
+    // Two witness sets for one body: all forty fillers redeemed, or all but the first (another scan order).
+    const a = moved(scenario(), 1, () => ({ extraInputs: refs, spends: refs, holderLast: true }));
+    const b = moved(scenario(), 1, () => ({ extraInputs: refs, spends: refs.slice(1), holderLast: true }));
+    expect(b.refs).toEqual(a.refs);
+    for (const f of made) Object.assign(a.txs, f.txs);
+    let version = a.txs;
+    const source: TxCborSource = async (ids) => new Map(ids.filter((id) => version[id]).map((id) => [id, version[id]]));
+    const position: DappStakedPosition = { utxo: a.utxo, deployment: DEPLOYMENT, proofName: a.proofName };
+    const h = harness({ sources: [source] });
+    h.gate.request([position]);
+    await h.gate.settled();
+    const [key] = Object.keys(frontiersOf(h.store.saved));
+    const firstStored = frontiersOf(h.store.saved)[key];
+    expect(firstStored).toMatch(/\|[0-9a-f]{64}$/);
+    expect(h.timers[0].ms).toBe(proofRetryDelayMs(0));
+
+    for (let run = 1; run <= 3; run++) {
+      version = { ...a.txs, [a.refs[0].slice(0, 64)]: (run % 2 ? b : a).txs[a.refs[0].slice(0, 64)] };
+      h.timers[run - 1].fn();
+      await h.gate.settled();
+      // The stored scan was refused and the move read again: a frontier, but no progress.
+      expect(frontiersOf(h.store.saved)[key]).toBeDefined();
+      expect(h.timers[run].ms).toBeGreaterThan(h.timers[run - 1].ms);
+    }
+    expect(verdictsOf(h.store.saved)).toEqual({});
+  });
+
   it(`keeps a frontier only while its position is held, at most ${MAX_FRONTIERS}`, async () => {
     const { position, source } = syntheticChain(40);
     const many = Object.fromEntries(Array.from({ length: MAX_FRONTIERS + 5 }, (_, i) => [

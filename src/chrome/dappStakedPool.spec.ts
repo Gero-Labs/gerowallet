@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { checkPoolPosition, proofNameOf, MAX_HOPS, MAX_TX_READS, type PoolCheck, type ResumePoint } from './dappStakedPool';
+import {
+  checkPoolPosition, proofNameOf, scanDigestOf, MAX_HOPS, MAX_TX_READS, type PoolCheck, type ResumePoint,
+} from './dappStakedPool';
 import type { DappStakingPools } from '@/utils/dappStakingDeployments';
 import {
   FLUID_CONFIG_TX,
@@ -13,7 +15,7 @@ import {
 import * as MOVE from './__fixtures__/fluidtokensMainnetMove';
 import {
   CONFIG_SCRIPT, KEY_HASH, POOL_NAME, POOL_POLICY, PROOF_POLICY, STAKING_SCRIPT,
-  assets, lookup, madeOutput, makeTx, moved, positionOut, scenario, scriptAddress, sortedIndexOf,
+  assets, lookup, madeOutput, makeTx, moved, positionOut, redeemer, scenario, scriptAddress, sortedIndexOf,
 } from './__fixtures__/dappStakedChain';
 
 const PROOF_NAME = 'f86c92e6da16b0ee1ec5c3b552b379a6fd8c6f6bc050b1e4cf8ed1db6e0e8e1d';
@@ -616,5 +618,96 @@ describe('checkPoolPosition on a move with many inputs', () => {
     expect(refused).toBe(1);
     expect(stale.verdict === 'paused' && stale.frontier).toMatchObject({ ref: m.refs[1], hops: 1, scanned: MAX_TX_READS - 1 });
   });
-});
 
+  /** The move's inputs in scan order when every input has a spend redeemer: body order. */
+  const bodyTxIns = (txs: Record<string, string>, txId: string): Cardano.TxIn[] =>
+    Serialization.Transaction.fromCbor(txs[txId] as never).body().inputs().toCore();
+
+  it('rescans a move whose witness set changed between runs (same id, other redeemers), never rejecting it', () => {
+    const s = scenario();
+    const f = fillers(40, scriptAddress(OTHER_SCRIPT));
+    const a = moved(s, 1, () => ({ extraInputs: f.refs, spends: f.refs, holderLast: true }));
+    // The same body with redeemers for the last twenty fillers only: the holder is now 21st in scan order.
+    const b = moved(s, 1, () => ({ extraInputs: f.refs, spends: f.refs.slice(20), holderLast: true }));
+    expect(b.refs).toEqual(a.refs);
+    expect(b.txs[b.refs[0].slice(0, 64)]).not.toBe(a.txs[a.refs[0].slice(0, 64)]);
+    Object.assign(a.txs, f.txs);
+    Object.assign(b.txs, f.txs);
+    const first = checkFull(a);
+    expect(first.verdict).toBe('paused');
+    if (first.verdict !== 'paused') return;
+    const { ref, hops, scanned, scanDigest } = first.frontier;
+    expect(scanDigest).toMatch(/^[0-9a-f]{64}$/);
+    let refused = 0;
+    const second = checkFull(b, { resume: { ref, hops, scanned, scanDigest, matches: () => true, refused: () => { refused++; } } });
+    expect(refused).toBe(1);
+    expect(refsOf(second)).toEqual(a.refs);
+  });
+
+  it('rescans when a resumed scan skipped the holder (a planted frontier with a matching digest), never rejecting', () => {
+    const s = scenario();
+    // Small move: the holder first, five script fillers after it. Skipping three skips the holder.
+    const f = fillers(5, scriptAddress(OTHER_SCRIPT));
+    const m = moved(s, 1, () => ({ extraInputs: f.refs, spends: f.refs }));
+    Object.assign(m.txs, f.txs);
+    const order = bodyTxIns(m.txs, m.refs[0].slice(0, 64));
+    expect(`${order[0].txId}#${order[0].index}`).toBe(m.refs[1]);
+    let refused = 0;
+    const forged = (scanned: number): ResumePoint => ({
+      ref: m.refs[0], hops: 0, scanned, scanDigest: scanDigestOf(order, scanned), matches: () => true, refused: () => { refused++; },
+    });
+    // Verified only by a full read of the move, through the real holder.
+    expect(refsOf(checkFull(m, { resume: forged(3) }))).toEqual(m.refs);
+    expect(refused).toBe(1);
+
+    // Large move: the holder first, forty fillers after it, a planted skip of the holder. The
+    // runs read on past it, pause, and once the rest is read without a holder the skip is refused
+    // and the move read again from its first input: verified, never rejected on the skip's word.
+    const g = fillers(40, scriptAddress(OTHER_SCRIPT), 0x80);
+    const big = moved(s, 1, () => ({ extraInputs: g.refs, spends: g.refs }));
+    Object.assign(big.txs, g.txs);
+    const bigOrder = bodyTxIns(big.txs, big.refs[0].slice(0, 64));
+    expect(`${bigOrder[0].txId}#${bigOrder[0].index}`).toBe(big.refs[1]);
+    refused = 0;
+    let resume: ResumePoint = {
+      ref: big.refs[0], hops: 0, scanned: 1, scanDigest: scanDigestOf(bigOrder, 1), matches: () => true, refused: () => { refused++; },
+    };
+    const verdicts: string[] = [];
+    for (let run = 0; run < 5; run++) {
+      const result = checkFull(big, { resume });
+      verdicts.push(result.verdict);
+      if (result.verdict !== 'paused') {
+        expect(refsOf(result)).toEqual(big.refs);
+        break;
+      }
+      const { ref, hops, scanned, scanDigest } = result.frontier;
+      resume = { ref, hops, scanned, scanDigest, matches: () => true, refused: () => { refused++; } };
+    }
+    expect(verdicts).toEqual(['paused', 'verified']);
+    expect(refused).toBe(1);
+  });
+
+  it('ignores redeemers out of range or for another purpose, and reads a redeemed filler before the holder', () => {
+    const s = scenario();
+    const f = fillers(40, scriptAddress(KEY_HASH));
+    const holderSorted = (inputs: { txId: string; index: number }[]) => sortedIndexOf(inputs, { txId: s.utxo[0].txId, index: 0 });
+    const inputs = [...f.refs, { txId: String(s.utxo[0].txId), index: 0 }];
+    const m = moved(s, 1, () => ({
+      extraInputs: f.refs,
+      spends: [f.refs[5]],
+      holderRedeemer: false,
+      holderLast: true,
+      redeemers: [
+        redeemer(Cardano.RedeemerPurpose.spend, 999),
+        redeemer(Cardano.RedeemerPurpose.mint, holderSorted(inputs)),
+      ],
+    }));
+    Object.assign(m.txs, f.txs);
+    const reads: string[] = [];
+    const first = checkFull(m, { cbor: (id) => { reads.push(id); return m.txs[id]; } });
+    // The redeemed filler first; the mint redeemer does not move the holder up, so the reads run out.
+    expect(reads[1]).toBe(f.refs[5].txId);
+    expect(first.verdict === 'paused' && first.frontier).toMatchObject({ ref: m.refs[0], hops: 0, scanned: MAX_TX_READS - 1 });
+    expect(refsOf(runToEnd(m).result)).toEqual(m.refs);
+  });
+});
