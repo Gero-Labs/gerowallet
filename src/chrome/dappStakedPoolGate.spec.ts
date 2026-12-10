@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { DappStakedPoolGate, MAX_ANCESTORS, MAX_CONCURRENT_FETCHES, type PoolVerdictStore } from './dappStakedPoolGate';
+import { DappStakedPoolGate, MAX_ANCESTORS, MAX_CONCURRENT_FETCHES, MAX_FRONTIERS, type PoolVerdictStore } from './dappStakedPoolGate';
+import { MAX_HOPS } from './dappStakedPool';
+import { proofRetryDelayMs } from './utxoProofGate';
+import { moved, scenario } from './__fixtures__/dappStakedChain';
 import type { DappStakedPosition } from './dappStaked';
 import type { PoolCheck } from './dappStakedPool';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
@@ -72,6 +75,28 @@ function movePosition(txId: string, index = 1, deployment: DappStakingDeployment
 
 const verdictsOf = (saved: unknown) => (saved as { verdicts: Record<string, string> }).verdicts;
 const ancestorsOf = (saved: unknown) => (saved as { ancestors: Record<string, string> }).ancestors;
+const frontiersOf = (saved: unknown) => (saved as { frontiers: Record<string, string> }).frontiers;
+
+/** A synthetic chain of `hops` moves as a position, with a source for its transactions. */
+function syntheticChain(hops: number) {
+  const m = moved(scenario(), hops);
+  const position: DappStakedPosition = { utxo: m.utxo, deployment: DEPLOYMENT, proofName: m.proofName };
+  const source = vi.fn<TxCborSource>(async (ids) => new Map(ids.filter((id) => m.txs[id]).map((id) => [id, m.txs[id]])));
+  return { m, position, source };
+}
+
+/** Fires the latest retry until the gate settles on a verdict (or `limit` retries). */
+async function retryUntilSettled(h: Harness, position: DappStakedPosition, limit = 50): Promise<number> {
+  let runs = 1;
+  while (!Object.keys(verdictsOf(h.store.saved ?? { verdicts: {} })).length && runs < limit) {
+    expect(h.timers.length).toBe(runs);
+    h.timers[runs - 1].fn();
+    await h.gate.settled();
+    runs++;
+  }
+  void position;
+  return runs;
+}
 
 interface Harness {
   gate: DappStakedPoolGate;
@@ -270,7 +295,7 @@ describe('DappStakedPoolGate', () => {
     await h.gate.retainOnly([realPosition().utxo]);
     expect(Object.keys(verdictsOf(h.store.saved))).toHaveLength(1);
     await h.gate.retainOnly([]);
-    expect(h.store.saved).toEqual({ verdicts: {}, ancestors: {} });
+    expect(h.store.saved).toEqual({ verdicts: {}, ancestors: {}, frontiers: {} });
     expect(h.gate.isVerified(realPosition())).toBe(false);
   });
 
@@ -296,12 +321,9 @@ describe('DappStakedPoolGate', () => {
     await second.gate.settled();
     expect(second.gate.isVerified(movePosition(MOVE.FLUID_MOVE_TX))).toBe(true);
     const asked = source.mock.calls.flatMap(([ids]) => ids);
-    expect(asked).not.toContain(MOVE.FLUID_MOVE_MINT_TX);
-    expect(asked).not.toContain(MOVE.FLUID_MOVE_CONFIG_TX);
-    // The move and the creating transactions of its three other inputs.
-    expect(new Set(asked)).toEqual(new Set([
-      MOVE.FLUID_MOVE_TX, MOVE.FLUID_MOVE_CONFIG_IN_TX, MOVE.FLUID_MOVE_WALLET_IN_A_TX, MOVE.FLUID_MOVE_WALLET_IN_B_TX,
-    ]));
+    // The move, its inputs up to the holder (the config input, then the remembered position,
+    // whose own transaction is read to compare its output): never the stake's config tx.
+    expect(asked).toEqual([MOVE.FLUID_MOVE_TX, MOVE.FLUID_MOVE_CONFIG_IN_TX, MOVE.FLUID_MOVE_MINT_TX]);
   });
 
   it('uses a remembered ancestor only under the same deployment facts', async () => {
@@ -314,7 +336,109 @@ describe('DappStakedPoolGate', () => {
     const second = harness({ sources: [source], store: memoryStore(first.store.saved) });
     second.gate.request([movePosition(MOVE.FLUID_MOVE_TX, 1, other)]);
     await second.gate.settled();
-    expect(source.mock.calls.flatMap(([ids]) => ids)).toContain(MOVE.FLUID_MOVE_MINT_TX);
+    expect(source.mock.calls.flatMap(([ids]) => ids)).toContain(MOVE.FLUID_MOVE_CONFIG_TX);
+  });
+
+  it('does not use a remembered ancestor whose stored output differs', async () => {
+    const first = harness();
+    first.gate.request([movePosition(MOVE.FLUID_MOVE_MINT_TX)]);
+    await first.gate.settled();
+    const saved = JSON.parse(JSON.stringify(first.store.saved));
+    for (const key of Object.keys(saved.ancestors)) saved.ancestors[key] = `${MOVE_NAME}|${'0'.repeat(16)}`;
+
+    const source = vi.fn(chainSource);
+    const second = harness({ sources: [source], store: memoryStore(saved) });
+    second.gate.request([movePosition(MOVE.FLUID_MOVE_TX)]);
+    await second.gate.settled();
+    expect(second.gate.isVerified(movePosition(MOVE.FLUID_MOVE_TX))).toBe(true);
+    expect(source.mock.calls.flatMap(([ids]) => ids)).toContain(MOVE.FLUID_MOVE_CONFIG_TX);
+  });
+
+  it('verifies a 40-move chain over several runs, keeping its progress in the store', async () => {
+    const { m, position, source } = syntheticChain(40);
+    const h = harness({ sources: [source] });
+    h.gate.request([position]);
+    await h.gate.settled();
+    expect(h.gate.isVerified(position)).toBe(false);
+    expect(Object.keys(frontiersOf(h.store.saved))).toHaveLength(1);
+    // Progress: the next run comes at the first backoff step, not a longer one.
+    expect(h.timers).toHaveLength(1);
+    expect(h.timers[0].ms).toBe(proofRetryDelayMs(0));
+
+    // A restart resumes from the stored frontier: the top of the chain is not read again.
+    const second = harness({ sources: [source], store: memoryStore(h.store.saved) });
+    source.mockClear();
+    second.gate.request([position]);
+    await second.gate.settled();
+    expect(second.gate.isVerified(position)).toBe(true);
+    expect(source.mock.calls.flatMap(([ids]) => ids)).not.toContain(m.refs[0].slice(0, 64));
+    expect(frontiersOf(second.store.saved)).toEqual({});
+  });
+
+  it(`rejects for good a chain longer than ${MAX_HOPS} moves, after resuming run by run`, async () => {
+    const { position, source } = syntheticChain(MAX_HOPS + 1);
+    const h = harness({ sources: [source] });
+    h.gate.request([position]);
+    await h.gate.settled();
+    const runs = await retryUntilSettled(h, position);
+    expect(runs).toBeGreaterThan(2);
+    expect(Object.values(verdictsOf(h.store.saved))).toEqual(['rejected']);
+  }, 60_000);
+
+  it('backs off further when a run makes no progress', async () => {
+    const { position, source } = syntheticChain(40);
+    let calls = 0;
+    const stalling: TxCborSource = async (ids) => (++calls > 20 ? new Map() : source(ids));
+    const h = harness({ sources: [stalling] });
+    h.gate.request([position]);
+    await h.gate.settled();
+    h.timers[0].fn();
+    await h.gate.settled();
+    expect(h.timers[1].ms).toBeGreaterThan(h.timers[0].ms);
+  });
+
+  it(`keeps a frontier only while its position is held, at most ${MAX_FRONTIERS}`, async () => {
+    const { position, source } = syntheticChain(40);
+    const many = Object.fromEntries(Array.from({ length: MAX_FRONTIERS + 5 }, (_, i) => [
+      `${i.toString(16).padStart(64, '0')}#0|d|fp`, `${'ab'.repeat(32)}#0|3|${'0'.repeat(16)}`,
+    ]));
+    const h = harness({ sources: [source], store: memoryStore({ verdicts: {}, ancestors: {}, frontiers: many }) });
+    h.gate.request([position]);
+    await h.gate.settled();
+    expect(Object.keys(frontiersOf(h.store.saved))).toHaveLength(MAX_FRONTIERS);
+    await h.gate.retainOnly([position.utxo]);
+    expect(Object.keys(frontiersOf(h.store.saved))).toHaveLength(1);
+    await h.gate.retainOnly([]);
+    expect(frontiersOf(h.store.saved)).toEqual({});
+  });
+
+  it('does not share a fetch that failed with the rest of the run', async () => {
+    let throwOnce = true;
+    const source = vi.fn(chainSource);
+    let slowRelease: () => void = () => undefined;
+    const slow = new Promise<void>((r) => { slowRelease = r; });
+    const check = async (args: { cbor: (id: string) => string | undefined; position: Cardano.Utxo }): Promise<PoolCheck> => {
+      if (args.position[0].index === 5 && !args.cbor(FLUID_STAKE_TX)) return { verdict: 'need', txId: FLUID_STAKE_TX };
+      return args.cbor(FLUID_CONFIG_TX) ? { verdict: 'verified', chain: [] } : { verdict: 'need', txId: FLUID_CONFIG_TX };
+    };
+    const sources = () => {
+      if (throwOnce) { throwOnce = false; throw new Error('sources unavailable'); }
+      return [async (ids: string[]) => { if (ids[0] === FLUID_STAKE_TX) await slow; return source(ids); }];
+    };
+    const timers: { fn: () => void; ms: number }[] = [];
+    const gate = new DappStakedPoolGate({
+      sources, store: memoryStore(), onVerdict: vi.fn(), active: () => true, check: check as never,
+      setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    });
+    const a = realPosition();
+    const b = { ...a, utxo: [{ ...a.utxo[0], index: 5 }, a.utxo[1]] as Cardano.Utxo };
+    gate.request([a, b]);
+    // a's fetch of the config tx fails; b asks for it only afterwards, in the same run.
+    await new Promise((r) => setTimeout(r, 0));
+    slowRelease();
+    await gate.settled();
+    expect(gate.isVerified(a)).toBe(false);
+    expect(gate.isVerified(b)).toBe(true);
   });
 
   it('keeps the ancestors of a proof token still held, and forgets the rest', async () => {
@@ -329,7 +453,7 @@ describe('DappStakedPoolGate', () => {
 
   it(`remembers at most ${MAX_ANCESTORS} ancestors, dropping the oldest`, async () => {
     const many = Object.fromEntries(Array.from({ length: MAX_ANCESTORS + 10 }, (_, i) => [
-      `${i.toString(16).padStart(64, '0')}#0|fp`, `${'ab'.repeat(32)}`,
+      `${i.toString(16).padStart(64, '0')}#0|fp`, `${'ab'.repeat(32)}|${'0'.repeat(16)}`,
     ]));
     const h = harness({ store: memoryStore({ verdicts: {}, ancestors: many }) });
     h.gate.request([realPosition()]);

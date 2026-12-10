@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { checkPoolPosition, proofNameOf, MAX_HOPS, MAX_TX_READS, type PoolCheck } from './dappStakedPool';
+import { checkPoolPosition, proofNameOf, MAX_HOPS, MAX_TX_READS, type PoolCheck, type ResumePoint } from './dappStakedPool';
 import type { DappStakingPools } from '@/utils/dappStakingDeployments';
 import {
   FLUID_CONFIG_TX,
@@ -24,9 +24,12 @@ const POOLS: DappStakingPools = { configScriptHash: CONFIG_SCRIPT, poolNftPolicy
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
 
-/** The verdict without the verified chain, for the cases that only care about the verdict. */
+/** The verdict without the chain or frontier, for the cases that only care about the verdict. */
 function short(result: PoolCheck): PoolCheck {
-  return result.verdict === 'verified' ? ({ verdict: 'verified' } as PoolCheck) : result;
+  if (result.verdict === 'verified') return { verdict: 'verified' } as PoolCheck;
+  if (result.verdict === 'need') return { verdict: 'need', txId: result.txId };
+  if (result.verdict === 'paused') return { verdict: 'paused' } as PoolCheck;
+  return result;
 }
 
 function checkPool(args: Parameters<typeof checkPoolPosition>[0]): PoolCheck {
@@ -103,11 +106,9 @@ describe('checkPoolPosition on mainnet bytes', () => {
       .toEqual({ verdict: 'rejected', reason: 'no-such-output' });
   });
 
-  it('follows a proof name the stake did not mint back through its inputs, and rejects one that is not a name', () => {
-    // No mint of that name: the token must have come from an input, so the first input's creating
-    // transaction is asked for (the fixtures do not hold it).
+  it('rejects a proof name the stake\'s outputs do not hold, or that is not a name at all', () => {
     expect(checkPool({ position: realPosition(), proofName: 'ab'.repeat(32), pools: POOLS, cbor: lookup(bothTxs), ...MINTED }))
-      .toEqual({ verdict: 'need', txId: '5c69a0745c2bc0e4d164f65667d106fe838bd87b86849df8060e7023d210e7d5' });
+      .toEqual({ verdict: 'rejected', reason: 'proof-not-single' });
     expect(checkPool({ position: realPosition(), proofName: 'not hex', pools: POOLS, cbor: lookup(bothTxs), ...MINTED }))
       .toEqual({ verdict: 'rejected', reason: 'no-config-input' });
   });
@@ -304,9 +305,9 @@ describe('checkPoolPosition on a mainnet position re-created after its stake', (
       asked.push(result.txId);
       have[result.txId] = moveTxs[result.txId];
     }
-    expect(asked[0]).toBe(MOVE.FLUID_MOVE_TX);
-    expect(new Set(asked)).toEqual(new Set(Object.keys(moveTxs)));
-    expect(asked).toHaveLength(Object.keys(moveTxs).length);
+    // The move, its inputs in body order up to the first holder (the config input, then the
+    // position), the stake's config input: never the wallet inputs after the holder.
+    expect(asked).toEqual([MOVE.FLUID_MOVE_TX, MOVE.FLUID_MOVE_CONFIG_IN_TX, MOVE.FLUID_MOVE_MINT_TX, MOVE.FLUID_MOVE_CONFIG_TX]);
   });
 
   it('rejects the move under a pools list without the pool it was minted through', () => {
@@ -315,56 +316,123 @@ describe('checkPoolPosition on a mainnet position re-created after its stake', (
   });
 
   it('treats tampered bytes of an input transaction as missing', () => {
-    const tampered = MOVE.FLUID_MOVE_WALLET_IN_B_TX_CBOR.replace(/1a([0-9a-f]{8})/, (m, n) => `1a${n === 'ffffffff' ? '00000000' : 'ffffffff'}`);
-    expect(tampered).not.toBe(MOVE.FLUID_MOVE_WALLET_IN_B_TX_CBOR);
+    const tampered = MOVE.FLUID_MOVE_CONFIG_IN_TX_CBOR.replace(/1a([0-9a-f]{8})/, (m, n) => `1a${n === 'ffffffff' ? '00000000' : 'ffffffff'}`);
+    expect(tampered).not.toBe(MOVE.FLUID_MOVE_CONFIG_IN_TX_CBOR);
     expect(checkPool({
       position: movedPosition(), proofName: MOVE_NAME, pools: MOVE_POOLS,
-      cbor: lookup({ ...moveTxs, [MOVE.FLUID_MOVE_WALLET_IN_B_TX]: tampered }), ...MINTED,
-    })).toEqual({ verdict: 'need', txId: MOVE.FLUID_MOVE_WALLET_IN_B_TX });
+      cbor: lookup({ ...moveTxs, [MOVE.FLUID_MOVE_CONFIG_IN_TX]: tampered }), ...MINTED,
+    })).toEqual({ verdict: 'need', txId: MOVE.FLUID_MOVE_CONFIG_IN_TX });
   });
 });
 
-function checkMoved(
-  m: { utxo: Cardano.Utxo; proofName: string; txs: Record<string, string> },
-  extra: Partial<Parameters<typeof checkPoolPosition>[0]> = {},
-): PoolCheck {
+type CheckArgs = Parameters<typeof checkPoolPosition>[0];
+type Chain = { utxo: Cardano.Utxo; proofName: string; txs: Record<string, string> };
+
+function checkFull(m: Chain, extra: Partial<CheckArgs> = {}): PoolCheck {
   return checkPoolPosition({
     position: m.utxo, proofName: m.proofName, pools: POOLS, cbor: lookup(m.txs), proofPolicy: PROOF_POLICY, scriptHash: STAKING_SCRIPT, ...extra,
   });
 }
 
+function checkMoved(m: Chain, extra: Partial<CheckArgs> = {}): PoolCheck {
+  return short(checkFull(m, extra));
+}
+
+/** Runs the check again from each pause's frontier, as the gate does, until it answers. */
+function runToEnd(m: Chain, extra: Partial<CheckArgs> = {}): { result: PoolCheck; runs: number } {
+  let resume: ResumePoint | undefined;
+  for (let runs = 1; runs <= 100; runs++) {
+    const result = checkFull(m, { ...extra, resume });
+    if (result.verdict !== 'paused') return { result, runs };
+    expect(result.frontier.hops).toBeGreaterThan(resume?.hops ?? 0);
+    resume = { ref: result.frontier.ref, hops: result.frontier.hops, matches: () => true };
+  }
+  throw new Error('no answer after 100 runs');
+}
+
+const refsOf = (r: PoolCheck) => (r.verdict === 'verified' ? r.chain.map((l) => l.ref) : r);
+
 describe('checkPoolPosition through re-created positions', () => {
   it('verifies one and three moves, naming the chain from the position down to the minted output', () => {
     const one = moved(scenario(), 1);
-    const r1 = checkMoved(one);
-    expect(r1.verdict === 'verified' && r1.chain.map((l) => l.ref)).toEqual(one.refs);
+    expect(refsOf(checkFull(one))).toEqual(one.refs);
     const three = moved(scenario(), 3);
-    const r3 = checkMoved(three);
-    expect(r3.verdict === 'verified' && r3.chain.map((l) => l.ref)).toEqual(three.refs);
-    expect(r3.verdict === 'verified' && r3.chain).toHaveLength(4);
+    expect(refsOf(checkFull(three))).toEqual(three.refs);
   });
 
-  it(`verifies ${MAX_HOPS} moves and stops at ${MAX_HOPS + 1} (final: the history of an out-ref never changes)`, () => {
-    expect(short(checkMoved(moved(scenario(), MAX_HOPS)))).toEqual({ verdict: 'verified' });
-    expect(checkMoved(moved(scenario(), MAX_HOPS + 1))).toEqual({ verdict: 'rejected', reason: 'too-deep' });
+  it(`reads at most ${MAX_TX_READS} transactions a run, then pauses at the deepest proven link`, () => {
+    const m = moved(scenario(), 40);
+    const first = checkFull(m);
+    expect(first.verdict).toBe('paused');
+    if (first.verdict !== 'paused') return;
+    // One read for the position's transaction, then one per move.
+    expect(first.frontier.ref).toBe(m.refs[first.frontier.hops]);
+    expect(first.frontier.hops).toBe(MAX_TX_READS - 1);
+    const { result, runs } = runToEnd(m);
+    expect(short(result)).toEqual({ verdict: 'verified' });
+    expect(runs).toBe(2);
+    // A resumed run names the chain from the frontier down.
+    expect(result.verdict === 'verified' && result.chain[0].ref).toBe(m.refs[first.frontier.hops]);
   });
 
-  it(`stops after ${MAX_TX_READS} transactions read, however few the moves`, () => {
+  it('does not resume from a frontier whose output does not match, or that holds no proof token', () => {
+    const m = moved(scenario(), 3);
+    const reads: string[] = [];
+    const cbor = (id: string) => { reads.push(id); return m.txs[id]; };
+    expect(short(checkFull(m, { cbor, resume: { ref: m.refs[2], hops: 2, matches: () => false } }))).toEqual({ verdict: 'verified' });
+    expect(reads[0]).toBe(m.refs[2].slice(0, 64));
+    expect(reads).toContain(m.refs[0].slice(0, 64));
+    const other = madeOutput({ address: scriptAddress(KEY_HASH), value: { coins: 1n } }, '88');
+    expect(short(checkFull({ ...m, txs: { ...m.txs, ...other.txs } }, {
+      resume: { ref: `${other.ref.txId}#0`, hops: 2, matches: () => true },
+    }))).toEqual({ verdict: 'verified' });
+  });
+
+  it(`verifies ${MAX_HOPS} moves over several runs and stops for good at ${MAX_HOPS + 1}`, () => {
+    const ok = runToEnd(moved(scenario(), MAX_HOPS));
+    expect(short(ok.result)).toEqual({ verdict: 'verified' });
+    expect(ok.runs).toBeGreaterThan(1);
+    expect(runToEnd(moved(scenario(), MAX_HOPS + 1)).result).toEqual({ verdict: 'rejected', reason: 'too-deep' });
+  });
+
+  it('verifies a move funded by twenty inputs, reading only up to the holder', () => {
     const s = scenario();
-    const fillers = Array.from({ length: MAX_TX_READS }, (_, i) => madeOutput(
+    const fillers = Array.from({ length: 20 }, (_, i) => madeOutput(
       { address: scriptAddress(KEY_HASH), value: { coins: 1_000_000n } }, (i + 0x30).toString(16).padStart(2, '0'),
     ));
     const m = moved(s, 1, () => ({ extraInputs: fillers.map((f) => f.ref) }));
     for (const f of fillers) Object.assign(m.txs, f.txs);
-    expect(checkMoved(m)).toEqual({ verdict: 'rejected', reason: 'too-deep' });
+    const reads = new Set<string>();
+    const result = checkFull(m, { cbor: (id) => { reads.add(id); return m.txs[id]; } });
+    expect(refsOf(result)).toEqual(m.refs);
+    // The move, the stake, the config and the fillers sorted before the stake in body order.
+    const moveTx = Serialization.Transaction.fromCbor(m.txs[m.refs[0].slice(0, 64)] as never);
+    const order = moveTx.body().inputs().toCore().map((i) => String(i.txId));
+    const before = order.slice(0, order.indexOf(m.refs[1].slice(0, 64)));
+    expect(reads.size).toBe(3 + before.length);
   });
 
-  it('rejects a move that spends two inputs holding the proof token', () => {
+  it('rejects a move whose outputs hold the proof token twice (two holders spent)', () => {
     const s = scenario();
     const twin = madeOutput(positionOut(s.proofName, 5_000_000n), '33');
-    const m = moved(s, 1, () => ({ extraInputs: [twin.ref] }));
+    const m = moved(s, 1, () => ({ extraInputs: [twin.ref], extraOutputs: [positionOut(s.proofName, 5_000_000n)] }));
     Object.assign(m.txs, twin.txs);
-    expect(checkMoved(m)).toEqual({ verdict: 'rejected', reason: 'many-proof-inputs' });
+    expect(checkMoved(m)).toEqual({ verdict: 'rejected', reason: 'proof-not-single' });
+  });
+
+  it('rejects a stake that minted the proof token while spending an input already holding it', () => {
+    // A twin of the name (minted through a fake config at idx + 256 of a real config tx) spent
+    // into a genuine stake: the outputs then hold two.
+    const s = scenario();
+    const twin = madeOutput(positionOut(s.proofName, 5_000_000n), '99');
+    const out = positionOut(s.proofName, 2_000_000n);
+    const stake = makeTx([s.configRef, twin.ref], [out, positionOut(s.proofName, 5_000_000n)], [[`${PROOF_POLICY}${s.proofName}`, 1n]]);
+    const m = {
+      utxo: [{ txId: stake.id as Cardano.TransactionId, index: 0, address: out.address }, out] as Cardano.Utxo,
+      proofName: s.proofName,
+      txs: { ...s.txs, ...twin.txs, [stake.id]: stake.cbor },
+    };
+    expect(checkMoved(m)).toEqual({ verdict: 'rejected', reason: 'proof-not-single' });
   });
 
   it('rejects a move whose inputs hold no proof token (it cannot have come from anywhere)', () => {
@@ -403,7 +471,7 @@ describe('checkPoolPosition through re-created positions', () => {
     expect(checkMoved(m2)).toEqual({ verdict: 'rejected', reason: 'proof-input-not-staked' });
   });
 
-  it('treats tampered bytes anywhere in the chain as missing, never as a final answer', () => {
+  it('treats tampered bytes anywhere in the chain as missing, never as a final answer, and reports the frontier', () => {
     const m = moved(scenario(), 3);
     for (const ref of [...m.refs.slice(1), `${m.configRef.txId}#0`]) {
       const txId = ref.slice(0, 64);
@@ -412,6 +480,9 @@ describe('checkPoolPosition through re-created positions', () => {
       expect(tampered).not.toBe(m.txs[txId]);
       expect(checkMoved({ ...m, txs: { ...m.txs, [txId]: tampered } })).toEqual({ verdict: 'need', txId });
     }
+    // The holder two moves down is proven by the transaction that created it, refs[2]'s own.
+    const stuck = checkFull({ ...m, txs: { ...m.txs, [m.refs[3].slice(0, 64)]: 'zz' } });
+    expect(stuck.verdict === 'need' && stuck.frontier).toMatchObject({ ref: m.refs[2], hops: 2 });
   });
 
   it('asks again for a move marked invalid', () => {
@@ -427,38 +498,25 @@ describe('checkPoolPosition through re-created positions', () => {
 
   it('rejects moves whose bottom mint named a config input above index 255 (the name collides with idx mod 256)', () => {
     const m = moved(scenario({ stakeInputIndex: 256 }), 2);
-    // The same name as the out-ref at index 0 of the config tx.
     expect(m.proofName).toBe(proofNameOf({ txId: m.configRef.txId, index: 0 }));
     expect(checkMoved(m)).toEqual({ verdict: 'rejected', reason: 'index-too-large' });
   });
 
-  it('stops at a remembered ancestor holding the same proof token, reading only the new move', () => {
+  it('stops at a remembered ancestor, reading the new move and the ancestor\'s own transaction', () => {
     const m = moved(scenario(), 3);
-    const ancestorRef = m.refs[1];
     const read: string[] = [];
-    const result = checkMoved(m, {
+    const seen: string[] = [];
+    const result = checkFull(m, {
       cbor: (txId) => { read.push(txId); return m.txs[txId]; },
-      ancestor: (ref) => (ref === ancestorRef ? m.proofName : undefined),
+      isAncestor: (link) => { seen.push(link.ref); return link.ref === m.refs[1]; },
     });
-    expect(result.verdict === 'verified' && result.chain.map((l) => l.ref)).toEqual([m.refs[0]]);
-    expect(new Set(read)).toEqual(new Set([m.refs[0].slice(0, 64)]));
+    expect(refsOf(result)).toEqual([m.refs[0]]);
+    expect(seen).toEqual([m.refs[1]]);
+    expect(new Set(read)).toEqual(new Set([m.refs[0].slice(0, 64), m.refs[1].slice(0, 64)]));
   });
 
-  it('does not stop at a remembered out-ref of another proof token', () => {
+  it('walks on past an out-ref that is not accepted as an ancestor', () => {
     const m = moved(scenario(), 3);
-    const result = checkMoved(m, {
-      cbor: lookup({ [m.refs[0].slice(0, 64)]: m.txs[m.refs[0].slice(0, 64)] }),
-      ancestor: (ref) => (ref === m.refs[1] ? 'ab'.repeat(32) : undefined),
-    });
-    expect(result).toEqual({ verdict: 'need', txId: m.refs[1].slice(0, 64) });
-  });
-
-  it('still counts the other inputs when one is a remembered ancestor', () => {
-    const s = scenario();
-    const twin = madeOutput(positionOut(s.proofName, 5_000_000n), '77');
-    const m = moved(s, 2, (k) => (k === 2 ? { extraInputs: [twin.ref] } : {}));
-    Object.assign(m.txs, twin.txs);
-    expect(checkMoved(m, { ancestor: (ref) => (ref === m.refs[1] ? m.proofName : undefined) }))
-      .toEqual({ verdict: 'rejected', reason: 'many-proof-inputs' });
+    expect(refsOf(checkFull(m, { isAncestor: () => false }))).toEqual(m.refs);
   });
 });
