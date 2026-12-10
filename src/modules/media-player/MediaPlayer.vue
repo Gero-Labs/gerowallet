@@ -167,7 +167,7 @@ const isCurrentTrack = (track: MusicTrack) => {
   display: flex;
   justify-content: center;
   margin-inline: auto;
-  background-color: black;
+  background-color: black; /* theme-invariant: behind video */
 }
 
 .video-container.theater,
@@ -193,7 +193,7 @@ video {
   bottom: 0;
   left: 0;
   right: 0;
-  color: white;
+  color: white; /* theme-invariant: controls over video */
   z-index: 100;
   opacity: 0;
   transition: opacity 150ms ease-in-out;
@@ -203,7 +203,7 @@ video {
   content: "";
   position: absolute;
   bottom: 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, .75), transparent);
+  background: linear-gradient(to top, rgba(0, 0, 0, .75), transparent); /* theme-invariant: shade over video */
   width: 100%;
   aspect-ratio: 6 / 1;
   z-index: -1;
@@ -360,7 +360,7 @@ video {
   transform: translate(-50%, -100%);
   left: calc(var(--preview-position) * 100%);
   border-radius: .25rem;
-  border: 2px solid white;
+  border: 2px solid white; /* theme-invariant: frame over video */
   display: none;
 }
 
@@ -403,8 +403,8 @@ video {
   position: -webkit-sticky; /* For Safari */
   position: sticky;
   top: 0;
-  color: white;
-  background-color: #1E1E1E; /* Adjust as needed */
+  color: var(--g-text-0);
+  background-color: var(--g-sticky-fill);
   z-index: 1; /* Make sure it stays above other content */
   padding-top: 8px; /* Adjust padding as needed */
   padding-bottom: 8px;

@@ -57,11 +57,11 @@ import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
 }
 
 .text-white input {
-  color: white !important;
+  color: white !important; /* theme-invariant: SettingsOverlay field on the dark scrim */
 }
 
 .text-black input {
-  color: black !important;
+  color: black !important; /* theme-invariant: SettingsOverlay field on the selected gradient button */
 }
 
 .text-white.opacity {

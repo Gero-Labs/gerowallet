@@ -8,7 +8,7 @@
       @end="onDragEnd"
       :tooltip="false"
       track-fill-color="primary"
-      track-color="#737575"
+      track-color="var(--g-track)"
       hide-details
     >
     </v-slider>

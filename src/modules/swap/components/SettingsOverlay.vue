@@ -22,7 +22,7 @@
       <v-card-text class="d-flex justify-space-around justify-center flex-column" style="height: calc(100% - 48px)">
         <div class="d-flex justify-space-between justify-center">
           <span class="d-flex flex-column">
-            <span style="font-size: 13px; color: white">{{ $t('swap.slippageTolerance') }}</span>
+            <span style="font-size: 13px; color: white">{{ $t('swap.slippageTolerance') }}</span> <!-- theme-invariant: on the ink scrim, dark in both themes -->
             <v-btn class="px-0 justify-start" variant="text" plain :ripple="false" size="small"
                    style="text-transform: capitalize; word-break: break-word; letter-spacing: normal; font-size: 10px; min-height: 18px;"
                    href="https://www.investopedia.com/terms/s/slippage.asp" target="_blank">
@@ -31,10 +31,10 @@
           </span>
           <v-btn-toggle mandatory selected-class="geroButton" class="transparent" v-model="slippageToleranceType"
                         style="align-items: center;">
-            <v-btn size="small" color="black" :value="'auto'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1">
+            <v-btn size="small" :value="'auto'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1 slip-toggle">
               {{ $t('swap.auto') }}
             </v-btn>
-            <v-btn size="small" color="black" :value="'custom'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1">
+            <v-btn size="small" :value="'custom'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1 slip-toggle">
               {{ $t('swap.custom') }}
             </v-btn>
           </v-btn-toggle>
@@ -42,23 +42,23 @@
         <div class="d-flex justify-center">
           <v-btn-toggle mandatory selected-class="geroButton" class="transparent" v-model="slippageTolerance"
                         style="align-items: center;" @update:model-value="onSlippageToleranceChange">
-            <v-btn rounded :value="0.5" class="pa-1" style="border-color: black!important; font-size: 11px;" height="36"
+            <v-btn rounded :value="0.5" class="pa-1 slip-preset" style="font-size: 11px;" height="36"
                    :disabled="automaticSlippage == 'on' || unlimitedSlippage == 'on'">
               0.5
             </v-btn>
-            <v-btn rounded :value="1" class="pa-1" style="border-color: black!important; font-size: 11px;" height="36"
+            <v-btn rounded :value="1" class="pa-1 slip-preset" style="font-size: 11px;" height="36"
                    :disabled="automaticSlippage == 'on' || unlimitedSlippage == 'on'">
               1
             </v-btn>
-            <v-btn rounded :value="2" class="pa-1" style="border-color: black!important; font-size: 11px;" height="36"
+            <v-btn rounded :value="2" class="pa-1 slip-preset" style="font-size: 11px;" height="36"
                    :disabled="automaticSlippage == 'on' || unlimitedSlippage == 'on'">
               2
             </v-btn>
-            <v-btn rounded :value="5" class="pa-1" style="border-color: black!important; height: 36px; font-size: 11px;"
+            <v-btn rounded :value="5" class="pa-1 slip-preset" style="height: 36px; font-size: 11px;"
                    :disabled="automaticSlippage == 'on' || unlimitedSlippage == 'on'">
               5
             </v-btn>
-            <v-btn rounded :value="-1" class="py-1 px-0" style="border-color: black!important; overflow: hidden; height: 36px"
+            <v-btn rounded :value="-1" class="py-1 px-0 slip-preset" style="overflow: hidden; height: 36px"
                    :disabled="automaticSlippage == 'on' || slippageToleranceType == 'auto' || unlimitedSlippage == 'on'">
               <v-text-field
                 v-model="customSlippageTolerance"
@@ -68,14 +68,15 @@
                 variant="solo"
                 hide-details
                 height="32"
-                style="border-top-left-radius: 0; border-bottom-left-radius: 0; height: 34px; border: 1px solid black; font-size: 11px;"
+                class="slip-custom-field"
+                style="border-top-left-radius: 0; border-bottom-left-radius: 0; height: 34px; font-size: 11px;"
                 type="number"
                 hide-spin-buttons
                 :min="0"
                 :max="100">
                 <template v-slot:append-inner>
                   <span
-                    :style="slippageTolerance === -1 ? {color: 'black', fontSize: '11px'} : automaticSlippage == 'on' || slippageToleranceType == 'auto' || unlimitedSlippage == 'on' ? {color: 'white', opacity: '0.3', fontSize: '11px'} : {color: 'white', fontSize: '11px'}">%</span>
+                    :class="slippageTolerance === -1 ? 'slip-unit slip-unit--on' : automaticSlippage == 'on' || slippageToleranceType == 'auto' || unlimitedSlippage == 'on' ? 'slip-unit slip-unit--dim' : 'slip-unit'">%</span>
                 </template>
               </v-text-field>
             </v-btn>
@@ -83,7 +84,7 @@
         </div>
         <div class="d-flex justify-space-between justify-center">
                         <span class="d-flex flex-column">
-                          <span style="font-size: 13px; color: white">{{ $t('swap.unlimitedSlippage') }}</span>
+                          <span style="font-size: 13px; color: white">{{ $t('swap.unlimitedSlippage') }}</span> <!-- theme-invariant: on the ink scrim, dark in both themes -->
                           <v-tooltip :open-on-hover="false" :open-on-focus="false" :open-on-click="false" location="bottom"
                             v-model="unlimitedSlippageTooltipEnabled"
 
@@ -103,10 +104,10 @@
                         </span>
           <v-btn-toggle mandatory selected-class="geroButton" class="transparent" v-model="unlimitedSlippage"
                         style="align-items: center;" @update:model-value="unlimitedSlippageChange">
-            <v-btn size="small" color="black" :value="'off'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1">
+            <v-btn size="small" :value="'off'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1 slip-toggle">
               OFF
             </v-btn>
-            <v-btn size="small" color="black" :value="'on'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1"
+            <v-btn size="small" :value="'on'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1 slip-toggle"
                    :disabled="automaticSlippage === 'on'">
               ON
             </v-btn>
@@ -114,7 +115,7 @@
         </div>
         <div class="d-flex justify-space-between justify-center">
                         <span class="d-flex flex-column">
-                          <span style="font-size: 13px; color: white">Automatic Slippage</span>
+                          <span style="font-size: 13px; color: white">Automatic Slippage</span> <!-- theme-invariant: on the ink scrim, dark in both themes -->
                           <v-tooltip :open-on-hover="false" :open-on-focus="false" :open-on-click="false" location="bottom"
                             v-model="automaticSlippageTooltipEnabled"
 
@@ -134,10 +135,10 @@
                         </span>
           <v-btn-toggle mandatory selected-class="geroButton" class="transparent" v-model="automaticSlippage"
                         style="align-items: center;">
-            <v-btn size="small" color="black" :value="'off'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1">
+            <v-btn size="small" :value="'off'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1 slip-toggle">
               OFF
             </v-btn>
-            <v-btn size="small" color="black" :value="'on'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1"
+            <v-btn size="small" :value="'on'" rounded style="text-transform: capitalize; font-size: 10px; min-height: 24px;" class="pa-1 slip-toggle"
                    :disabled="unlimitedSlippage === 'on'">
               ON
             </v-btn>
@@ -231,5 +232,28 @@ watch(slippage, (val) => {
 });
 </script>
 <style scoped>
-
+/* The overlay draws its controls on --g-scrim at 0.94, an ink that is dark in
+   both themes (glassTokens.spec.ts holds it there), so they stay the black and
+   white they always were. .slip-toggle is what the old black color prop (Vuetify's
+   .bg-black utility) painted; the selected .geroButton still wins over it. */
+.slip-toggle {
+  background-color: #000000; /* theme-invariant: on the dark scrim */
+  color: #FFFFFF; /* theme-invariant: on the dark scrim */
+}
+.slip-preset {
+  border-color: black !important; /* theme-invariant: on the dark scrim */
+}
+.slip-custom-field {
+  border: 1px solid black; /* theme-invariant: on the dark scrim */
+}
+.slip-unit {
+  color: white; /* theme-invariant: on the dark scrim */
+  font-size: 11px;
+}
+.slip-unit--on {
+  color: black; /* theme-invariant: on the selected gradient button */
+}
+.slip-unit--dim {
+  opacity: 0.3;
+}
 </style>
