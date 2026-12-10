@@ -3,7 +3,7 @@
     <!-- Header: title + pool info + source toggle -->
     <div class="d-flex align-center justify-space-between mb-1">
       <span class="text-caption text--secondary">{{ $t('market.orderBook') }}</span>
-      <v-btn-toggle v-model="source" density="compact" mandatory class="ob-toggle">
+      <v-btn-toggle :model-value="source" density="compact" mandatory class="ob-toggle" @update:model-value="onSource">
         <v-btn size="x-small" value="simulated">AMM</v-btn>
         <v-btn size="x-small" value="real">Orders</v-btn>
       </v-btn-toggle>
@@ -19,7 +19,7 @@
     <div v-if="loading" class="d-flex justify-center py-4">
       <v-progress-circular indeterminate size="24" color="primary" />
     </div>
-    <div v-else-if="errorMsg" class="text-center py-4 text-caption" style="color: var(--g-error)">{{ errorMsg }}</div>
+    <div v-else-if="failed" class="text-center py-4 text-caption" style="color: var(--g-error)">{{ $t('market.failedToLoadOrderBook') }}</div>
     <div v-else-if="!orderBook" class="text-center py-4 text--secondary text-caption">
       <v-icon size="small" class="mb-1" style="opacity: 0.3">mdi-book-open-outline</v-icon>
       <div>{{ $t('market.noOrderBookData') }}</div>
@@ -70,26 +70,32 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import marketApi, { type OrderBook } from '@/api/market-api';
-import { useTranslation } from '@/shared/composables/useTranslation';
+import { computed } from 'vue';
+import type { LiquidityPool, OrderBook } from '@/api/market-api';
+import type { BookSource } from '@/modules/market/composables/useTokenOrderBook';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
+import { formatCompact } from '@/shared/utils/format';
 
-const { t } = useTranslation();
 const { currencySymbol } = useNativeCurrency();
 
 const LOVELACE = 1_000_000;
 const MAX_ROWS = 15;
 
+// The book is loaded once for the Depth tab (useTokenOrderBook) and shared with the depth chart,
+// so both always show the same pool and source.
 const props = defineProps<{
-  policyId: string;
-  assetName: string;
+  orderBook: OrderBook | null;
+  pool: LiquidityPool | null;
+  source: BookSource;
+  loading: boolean;
+  failed: boolean;
 }>();
 
-const source = ref('simulated');
-const orderBook = ref<OrderBook | null>(null);
-const loading = ref(false);
-const errorMsg = ref('');
+const emit = defineEmits<{ (e: 'update:source', value: BookSource): void }>();
+
+function onSource(value: unknown) {
+  if (value === 'real' || value === 'simulated') emit('update:source', value);
+}
 
 interface DisplayLevel {
   price: number;
@@ -98,45 +104,16 @@ interface DisplayLevel {
   barPercent: number;
 }
 
-interface PoolInfo {
-  dex: string;
-  currentPrice: number;
-  tvlAda: number;
-}
-
-const poolInfo = ref<PoolInfo | null>(null);
-
-async function loadOrderBook() {
-  if (!props.policyId || !props.assetName) { orderBook.value = null; return; }
-  loading.value = true;
-  errorMsg.value = '';
-  try {
-    const pools = await marketApi.getPoolsByToken(props.policyId, props.assetName);
-    if (!pools.length) { orderBook.value = null; poolInfo.value = null; return; }
-
-    const topPool = pools.sort((a, b) => (b.tvlAda || 0) - (a.tvlAda || 0))[0];
-    const fetcher = source.value === 'real'
-      ? marketApi.getOrderBook
-      : marketApi.getSimulatedOrderBook;
-    const ob = await fetcher(topPool.poolId, MAX_ROWS);
-
-    if (!ob.bids?.length && !ob.asks?.length) { orderBook.value = null; return; }
-
-    poolInfo.value = { dex: ob.dex || topPool.dex, currentPrice: ob.currentPrice, tvlAda: ob.tvlAda || topPool.tvlAda };
-    orderBook.value = ob;
-  } catch (err: unknown) {
-    console.warn('OrderBookTable: failed to load', err);
-    errorMsg.value = t('market.failedToLoadOrderBook');
-    orderBook.value = null;
-  } finally {
-    loading.value = false;
-  }
-}
+const poolInfo = computed(() => {
+  const ob = props.orderBook;
+  if (!ob) return null;
+  return { dex: ob.dex || props.pool?.dex || '', currentPrice: ob.currentPrice, tvlAda: ob.tvlAda || props.pool?.tvlAda || 0 };
+});
 
 // Asks: sorted ascending, displayed with highest at top → lowest near spread
 const displayAsks = computed<DisplayLevel[]>(() => {
-  if (!orderBook.value?.asks?.length) return [];
-  const sorted = [...orderBook.value.asks]
+  if (!props.orderBook?.asks?.length) return [];
+  const sorted = [...props.orderBook.asks]
     .sort((a, b) => a.price - b.price)
     .slice(0, MAX_ROWS);
 
@@ -158,8 +135,8 @@ const displayAsks = computed<DisplayLevel[]>(() => {
 
 // Bids: sorted descending, highest bid (near spread) at top
 const displayBids = computed<DisplayLevel[]>(() => {
-  if (!orderBook.value?.bids?.length) return [];
-  const sorted = [...orderBook.value.bids]
+  if (!props.orderBook?.bids?.length) return [];
+  const sorted = [...props.orderBook.bids]
     .sort((a, b) => b.price - a.price)
     .slice(0, MAX_ROWS);
 
@@ -179,15 +156,15 @@ const displayBids = computed<DisplayLevel[]>(() => {
 });
 
 const spread = computed(() => {
-  if (!orderBook.value?.asks?.length || !orderBook.value?.bids?.length) return 0;
-  const sortedAsks = [...orderBook.value.asks].sort((a, b) => a.price - b.price);
-  const sortedBids = [...orderBook.value.bids].sort((a, b) => b.price - a.price);
+  if (!props.orderBook?.asks?.length || !props.orderBook?.bids?.length) return 0;
+  const sortedAsks = [...props.orderBook.asks].sort((a, b) => a.price - b.price);
+  const sortedBids = [...props.orderBook.bids].sort((a, b) => b.price - a.price);
   return Math.abs(sortedAsks[0].price - sortedBids[0].price);
 });
 
 const spreadPercent = computed(() => {
-  if (!orderBook.value?.bids?.length) return '0.00';
-  const sortedBids = [...orderBook.value.bids].sort((a, b) => b.price - a.price);
+  if (!props.orderBook?.bids?.length) return '0.00';
+  const sortedBids = [...props.orderBook.bids].sort((a, b) => b.price - a.price);
   if (sortedBids[0].price === 0) return '0.00';
   return ((spread.value / sortedBids[0].price) * 100).toFixed(2);
 });
@@ -206,28 +183,9 @@ function formatSize(val: number): string {
   return val.toFixed(2);
 }
 
-import { formatCompact } from '@/modules/market/utils/formatters';
-
 function formatDexName(dex: string): string {
   return dex.replace(/_/g, ' ').replace(/V(\d)/g, ' v$1').replace(/\b\w/g, l => l.toUpperCase());
 }
-
-// Auto-refresh every 30s while the component is mounted
-let refreshTimer: ReturnType<typeof setInterval> | null = null;
-
-function startAutoRefresh() {
-  stopAutoRefresh();
-  refreshTimer = setInterval(() => loadOrderBook(), 30_000);
-}
-
-function stopAutoRefresh() {
-  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-}
-
-watch([() => props.policyId, () => props.assetName], () => { loadOrderBook(); startAutoRefresh(); });
-watch(source, () => { loadOrderBook(); startAutoRefresh(); });
-onMounted(() => { loadOrderBook(); startAutoRefresh(); });
-onBeforeUnmount(() => stopAutoRefresh());
 </script>
 
 <style scoped>

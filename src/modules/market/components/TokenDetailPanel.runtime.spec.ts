@@ -4,7 +4,17 @@ import { VTabs } from 'vuetify/components';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import type { MarketToken } from '../composables/useMarketData';
 
-const mocks = vi.hoisted(() => ({ candles: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  candles: vi.fn(),
+  fourHour: vi.fn(),
+  terminal: { getFlows: vi.fn(), getTopTraders: vi.fn(), getTokenHolders: vi.fn(), getOwnerOrders: vi.fn() },
+}));
+// The terminal routes are not deployed yet: every one answers "unavailable" unless a test says otherwise.
+vi.mock('@/api/market-terminal-api', () => ({ default: mocks.terminal }));
+vi.mock('@/modules/market/composables/useTokenCandles', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/modules/market/composables/useTokenCandles')>(),
+  loadFourHourCandles: mocks.fourHour,
+}));
 vi.mock('@/modules/market/composables/useMarketData', () => ({ useMarketData: () => ({ getTokenCandles: mocks.candles }) }));
 vi.mock('@/modules/market/composables/useWatchlist', () => ({ useWatchlist: () => ({ isWatched: () => false, toggleWatchlist: vi.fn() }) }));
 vi.mock('@/modules/market/composables/useWalletPnl', () => ({ useWalletPnl: () => ({ getTokenPnl: () => null }) }));
@@ -36,8 +46,9 @@ vi.mock('@/shared/composables/useCnightDustRegistration', async () => {
 // Replace only remote-data widgets. The panel and Vuetify tabs are mounted as
 // shipped, so native tab values must select the actual conditional branches.
 vi.mock('@/modules/swap/components/GeroSwapEmbed.vue', () => ({ default: { props: ['tokenOut'], template: '<div data-test="swap-widget">{{ tokenOut }}</div>' } }));
-vi.mock('./DepthChart.vue', () => ({ default: { template: '<div data-test="depth-chart" />' } }));
-vi.mock('./OrderBookTable.vue', () => ({ default: { template: '<div data-test="order-book" />' } }));
+vi.mock('./TokenDepthPanel.vue', () => ({
+  default: { template: '<div><div data-test="depth-chart" /><div data-test="order-book" /></div>' },
+}));
 vi.mock('./CrossDexPrices.vue', () => ({ default: { props: ['assetId'], template: '<div data-test="markets-widget">{{ assetId }}</div>' } }));
 vi.mock('./TechnicalAnalysisChart.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('./RecentTrades.vue', () => ({ default: { template: '<div />' } }));
@@ -51,9 +62,17 @@ import TokenDetailPanel from './TokenDetailPanel.vue';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
+import { resetTokenRouteAvailability } from '@/modules/market/composables/useTokenRouteAvailability';
+
+const unavailable = { state: 'unavailable', status: 404 } as const;
 
 enableAutoUnmount(afterEach);
-beforeEach(() => { mocks.candles.mockReset().mockResolvedValue([]); });
+beforeEach(() => {
+  mocks.candles.mockReset().mockResolvedValue([]);
+  mocks.fourHour.mockReset().mockResolvedValue([]);
+  Object.values(mocks.terminal).forEach(fn => fn.mockReset().mockResolvedValue(unavailable));
+  resetTokenRouteAvailability();
+});
 afterEach(() => { document.body.innerHTML = ''; });
 
 function token(suffix = '01', overrides: Partial<MarketToken> = {}): MarketToken {
@@ -192,5 +211,55 @@ describe('TokenDetailPanel and the companion button', () => {
     expect(isAnySheetOpen.value).toBe(true);
     wrapper.unmount();
     expect(isAnySheetOpen.value).toBe(false);
+  });
+});
+
+describe('TokenDetailPanel market insights', () => {
+  function tabNames(wrapper: ReturnType<typeof render>) {
+    return wrapper.findAll('[role="tab"]').map(item => item.text());
+  }
+
+  it('adds no Holders or Orders tab while those routes are unavailable', async () => {
+    const wrapper = render();
+    await flushPromises();
+    expect(tabNames(wrapper)).toEqual(['market.swap', 'market.depth', 'market.markets']);
+    // The wallet in this suite is a preprod one: no order index, so the orders route is never asked.
+    expect(mocks.terminal.getOwnerOrders).not.toHaveBeenCalled();
+  });
+
+  it('shows Holders once the top traders answer, with the holder list hidden when unavailable', async () => {
+    mocks.terminal.getTopTraders.mockResolvedValue({
+      state: 'ready',
+      data: [{ rank: 1, ownerPkh: 'f'.repeat(56), walletAddress: 'stake1' + 'x'.repeat(50), walletType: 'stake', tradeCount: 7, buyCount: 5, sellCount: 2 }],
+    });
+    const wrapper = render();
+    await flushPromises();
+    expect(tabNames(wrapper)).toEqual(['market.swap', 'market.depth', 'market.markets', 'market.holders']);
+
+    await tab(wrapper, 'holders').trigger('click');
+    await flushPromises();
+    expect(wrapper.findAll('[data-test="token-trader-row"]')).toHaveLength(1);
+    expect(wrapper.find('[data-test="token-top-holders"]').exists()).toBe(false);
+  });
+
+  it('adds the organic share of the 24h volume to the stats', async () => {
+    const wrapper = render(token('01', { volume24h: 200, organicVolume24h: 50 }));
+    await flushPromises();
+    const tile = wrapper.findAll('.info-item').find(item => item.text().includes('tokenInsights.organicVolume'));
+    expect(tile?.text()).toContain('25%');
+  });
+
+  it('loads 4H candles through the 4-hour loader, between 1H and 1D', async () => {
+    const asset = token();
+    const wrapper = render(asset);
+    await flushPromises();
+    const labels = wrapper.findAll('.tf-btn').map(item => item.text());
+    expect(labels).toEqual(['15m', '1H', '4H', '1D', '1W']);
+
+    mocks.candles.mockClear();
+    await wrapper.findAll('.tf-btn').find(item => item.text() === '4H')!.trigger('click');
+    await flushPromises();
+    expect(mocks.fourHour).toHaveBeenCalledWith(asset.unit, 'usd');
+    expect(mocks.candles).not.toHaveBeenCalled();
   });
 });
