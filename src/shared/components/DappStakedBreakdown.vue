@@ -66,10 +66,12 @@ const dappNames = computed(() => [...new Set(props.parts.map(part => part.dappNa
     color: var(--g-text-2);
   }
 
+  // The amount and its ticker stay on one line; a long dApp name wraps on the left instead.
   dd {
     margin: 0;
     color: var(--g-text-1);
     text-align: right;
+    white-space: nowrap;
   }
 }
 
