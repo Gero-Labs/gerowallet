@@ -54,7 +54,16 @@ const SCRIM_SITES = [
   '../../sidepanel/components/perps/TwapOrderDialog.vue',
   '../../modules/help/HelpSupportAction.vue',
   '../../modules/swap/components/SettingsOverlay.vue',
+];
+
+// Covers: overlays whose own content (a form, QR instructions, a camera scanner)
+// is drawn ON the scrim. Dark keeps the black they rendered with (Vuetify's #000
+// default or --g-scrim); light needs a pale cover so the ink text stays readable.
+const COVER_SITES = [
   '../../modules/navigation/dialogs/BackupWalletDialog.vue',
+  '../../popup/modules/views/SignTx.vue',
+  '../../popup/modules/views/DappSignData.vue',
+  '../../popup/modules/views/BitcoinSignPsbt.vue',
 ];
 
 // Any color literal: rgb()/rgba()/hsl()/hsla() or a hex.
@@ -98,6 +107,18 @@ describe('glass and base-style theme tokens', () => {
     const text = read(path);
     expect(text).not.toMatch(/scrim="(?:var\(--g-canvas\)|black)"/);
     expect(text).toContain('scrim="var(--g-scrim)"');
+  });
+
+  it('--g-scrim-cover keeps the dark black and is a pale cover in light', () => {
+    expect(valueIn(darkBlock, '--g-scrim-cover')).toBe(SCRIM_DARK);
+    expect(valueIn(lightBlock, '--g-scrim-cover')).toBe('#F6F8FA');
+  });
+
+  it.each(COVER_SITES)('%s covers with --g-scrim-cover', (path) => {
+    const text = read(path);
+    expect(text).not.toContain('scrim="var(--g-scrim)"');
+    expect(text).toContain('scrim="var(--g-scrim-cover)"');
+    expect(text).not.toMatch(/scrimText/);
   });
 
   it('class and mixin of each material read the same tokens', () => {

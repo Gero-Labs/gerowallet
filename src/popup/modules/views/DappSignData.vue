@@ -99,13 +99,14 @@
       <v-overlay
 
         opacity="0.99"
+        scrim="var(--g-scrim-cover)"
         :model-value="keystoneOverlay"
         persistent
         contained
         class="hardwareOverlay align-center justify-center"
       >
         <v-alert
-          :color="scrimText"
+          color="var(--g-text-0)"
           density="compact"
           variant="outlined"
           type="info"
@@ -123,7 +124,7 @@
           </ul>
         </v-alert>
         <v-alert
-          :color="scrimText"
+          color="var(--g-text-0)"
           density="compact"
           variant="outlined"
           type="info"
@@ -205,8 +206,6 @@ import { Bip32PrivateKey, Ed25519PublicKey } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 
 const { t } = useTranslation();
-// The Keystone QR overlay dims with Vuetify's black scrim in both appearances.
-const scrimText = 'white'; // theme-invariant: on the black Keystone QR scrim
 
 const { loggedWallet, config, keys } = toRefs(walletStore);
 const vmProxy = getCurrentInstance()!.proxy;

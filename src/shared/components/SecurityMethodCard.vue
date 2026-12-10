@@ -71,7 +71,7 @@ withDefaults(defineProps<Props>(), {
 
 // The glyph sits on the colored avatar, so it keeps the dark theme's
 // foreground in both appearances.
-const glyphTheme = 'dark';
+const glyphTheme = 'dark'; // theme-invariant: glyph on the coloured avatar
 
 defineEmits(['select']);
 </script>

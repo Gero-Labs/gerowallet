@@ -215,13 +215,14 @@
       <v-overlay
 
         opacity="0.99"
+        scrim="var(--g-scrim-cover)"
         :model-value="keystoneOverlay"
         persistent
         contained
         class="hardwareOverlay align-center justify-center"
       >
         <v-alert
-          :color="scrimText"
+          color="var(--g-text-0)"
           density="compact"
           variant="outlined"
           type="info"
@@ -240,7 +241,7 @@
         </v-alert>
 
         <v-alert
-          :color="scrimText"
+          color="var(--g-text-0)"
           density="compact"
           variant="outlined"
           type="info"
@@ -348,8 +349,6 @@ import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import { debugLog } from '@/utils/debug';
 
 const { t } = useTranslation();
-// The Keystone QR overlay dims with Vuetify's black scrim in both appearances.
-const scrimText = 'white'; // theme-invariant: on the black Keystone QR scrim
 /**
  * A signing error as the user sees it: the worker's and the signers' fixed refusals in their language, anything else as it is.
  * `marketApproval`: on this screen the market refusal means a dApp's market approval ran out.

@@ -80,10 +80,10 @@
       </v-card-actions>
 
       <!-- Keystone QR overlay -->
-      <v-overlay  opacity="0.99" :model-value="keystoneOverlay" persistent
+      <v-overlay  opacity="0.99" scrim="var(--g-scrim-cover)" :model-value="keystoneOverlay" persistent
         contained
         class="hardwareOverlay align-center justify-center">
-        <v-alert :color="scrimText" density="compact" variant="outlined" type="info" border="start" v-if="!keystoneScan" class="mt-2 mb-2" prominent>
+        <v-alert color="var(--g-text-0)" density="compact" variant="outlined" type="info" border="start" v-if="!keystoneScan" class="mt-2 mb-2" prominent>
           <b style="font-size: 12px">{{ $t('wallet.instructions') }}</b>
           <ul class="text-left" style="line-height: 1.3; font-size: 11px; margin-top: 4px; padding-left: 10px;">
             <li>{{ $t('wallet.unlockKeystone') }}</li>
@@ -92,7 +92,7 @@
             <li>{{ $t('wallet.approveAndScanNext') }}</li>
           </ul>
         </v-alert>
-        <v-alert :color="scrimText" density="compact" variant="outlined" type="info" border="start" v-else class="mt-2 mb-2" prominent>
+        <v-alert color="var(--g-text-0)" density="compact" variant="outlined" type="info" border="start" v-else class="mt-2 mb-2" prominent>
           <b style="font-size: 12px">{{ $t('wallet.scanQRCode') }}</b>
         </v-alert>
         <div v-if="!keystoneScan && keystoneCbor" style="max-width: 286px; margin: 0 auto;">
@@ -154,8 +154,6 @@ import { toRefs } from 'vue';
 import { UR } from '@keystonehq/keystone-sdk';
 
 const { t } = useTranslation();
-// The Keystone QR overlay dims with Vuetify's black scrim in both appearances.
-const scrimText = 'white'; // theme-invariant: on the black Keystone QR scrim
 const vmProxy = getCurrentInstance()!.proxy;
 const { loggedWallet } = toRefs(walletStore);
 

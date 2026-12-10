@@ -52,6 +52,9 @@
      network picker). A badge colour, not a status: nothing has failed, so it is
      not --g-error. --g-text-1 on it reads at 5.8:1. */
   --g-ribbon: #BD1550;
+  /* Label on a colored ribbon (QuickActionsBox): --g-text-1 in dark, white in
+     light where --g-error is darker. */
+  --g-ribbon-text: #F7F8F9;
 
   /* Semantic */
   --g-error: #F97066;
@@ -112,6 +115,10 @@
   /* Modal scrim (v-dialog / v-overlay `scrim`); Vuetify applies its own opacity.
      Black in dark, as --g-canvas and `black` were; a dark ink in light. */
   --g-scrim: #000;
+  /* Cover: an overlay whose own content (a form, QR instructions, the camera
+     scanner) is drawn on the scrim. Black in dark, as it rendered; a pale cover
+     in light so that content keeps the ink text ramp. */
+  --g-scrim-cover: #000;
 
   /* Glass materials (liquid-glass.css classes and _glass.scss mixins read these).
      Each dark value is the exact literal the materials carried before themes;
@@ -252,6 +259,8 @@
   --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
   --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
   --g-scrim: #0F1A24;
+  --g-scrim-cover: #F6F8FA;
+  --g-ribbon-text: #FFFFFF;
 
   /* Frost: white see-through panes over the inverted chain artwork, a bright
      white top edge and a soft ink shade at the bottom. Dialogs and menus carry

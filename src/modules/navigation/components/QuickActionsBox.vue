@@ -460,7 +460,7 @@ const isPerpetualsDisabled = computed(() => {
   width: 40px;
   padding: 2px 0;
   background-color: var(--g-error);
-  color: var(--g-text-1);
+  color: var(--g-ribbon-text);
   font-size: 11px;
   font-weight: 700;
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2); /* theme-invariant: under the label on the colored ribbon */
