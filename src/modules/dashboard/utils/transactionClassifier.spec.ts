@@ -67,6 +67,13 @@ function tx(overrides: Record<string, unknown>): StoredTransaction {
 }
 
 describe('transaction titles and types', () => {
+  it('gives a transaction that moved nothing for the wallet a title, never an empty one', () => {
+    const item = tx({
+      utxo: { inputs: [io(OTHER), io(OWN_PAYMENT)], outputs: [io(OTHER), io(OWN_PAYMENT)] },
+    });
+    expect(buildTxTitle(item, ctx, t)).toBe('transactions.transaction');
+  });
+
   it('titles an all-own-address transaction a self transfer, without an extra Internal tag', () => {
     const item = tx({
       ada: -310000, sentAmount: 310000,

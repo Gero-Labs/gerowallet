@@ -873,7 +873,10 @@ export const buildTxTitle = (item: StoredTransaction, ctx: TxClassifyContext, t:
     });
   }
   addFundTransferStatus(item, statuses, t, ctx);
-  return statuses.join(', ');
+  // Nothing moved for the wallet (net zero ADA, no token change) and no certificate
+  // or recognised venue: the row would have no title at all. Name it as the detail
+  // view does.
+  return statuses.length > 0 ? statuses.join(', ') : t('transactions.transaction');
 };
 
 // ---------------------------------------------------------------------------
