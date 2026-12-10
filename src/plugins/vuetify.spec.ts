@@ -49,7 +49,7 @@ describe('vuetify themes', () => {
   it('has a light theme whose copied neutrals and semantics equal tokens.css', () => {
     // vuetify.ts repeats the light block's hex values; read the canonical file so
     // the two copies can never drift.
-    const css = readFileSync(resolve(process.cwd(), 'src/shared/styles/tokens.css'), 'utf8');
+    const css = readFileSync(resolve(__dirname, '../shared/styles/tokens.css'), 'utf8');
     const block = css.match(/^:root\[data-theme='light'\]\s*\{([\s\S]*?)^\}/m)?.[1] ?? '';
     const tok = (name: string): string => {
       const m = block.match(new RegExp(`^\\s*--${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`, 'm'));
