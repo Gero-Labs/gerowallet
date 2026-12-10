@@ -922,13 +922,27 @@ onBeforeUnmount(() => {
 .solana-background-dashboard.is-light,
 .midnight-background-dashboard.is-light,
 .bitcoin-background-dashboard.is-light {
-  filter: invert(1) hue-rotate(180deg);
+  filter: invert(1) hue-rotate(180deg) saturate(0.55);
+}
+
+/* Inverted, the artwork's light strokes turn into strong colour on white and
+   compete with the cards (and show through the glass drawer), so light keeps it
+   a faint wash. */
+.cardano-background-dashboard.is-light[style*='url('],
+.solana-background-dashboard.is-light[style*='url('] {
+  opacity: 0.2;
+}
+.midnight-background-dashboard.is-light[style*='url('] {
+  opacity: 0.28;
+}
+.bitcoin-background-dashboard.is-light[style*='url('] {
+  opacity: 0.45;
 }
 
 /* Force progress bar colors to use CSS variables with higher specificity */
 .v-progress-linear .v-progress-linear__determinate,
 .v-progress-linear__determinate {
-  background: var(--g-grad-ui) !important;
+  background: var(--g-progress-fill, var(--g-grad-ui)) !important;
   border-color: var(--g-grad-ui-1) !important;
 }
 

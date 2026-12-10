@@ -22,7 +22,11 @@ describe('dashboard background art per theme', () => {
     const rule = style.match(/((?:\.[a-z]+-background-dashboard\.is-light,?\s*)+)\{([^}]*)\}/);
     expect(rule).not.toBeNull();
     for (const c of CLASSES) expect(rule![1]).toContain(`.${c}.is-light`);
-    expect(rule![2]).toContain('filter: invert(1) hue-rotate(180deg);');
+    expect(rule![2]).toContain('filter: invert(1) hue-rotate(180deg) saturate(0.55);');
+  });
+
+  it('keeps the light artwork a faint wash', () => {
+    expect(style).toMatch(/\.cardano-background-dashboard\.is-light\[style\*='url\('\],\s*\.solana-background-dashboard\.is-light\[style\*='url\('\] \{\s*opacity: 0\.2;/);
   });
 
   it('keeps the dark filters as they were', () => {

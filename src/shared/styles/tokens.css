@@ -329,6 +329,20 @@
   /* Secondary copy on promo artwork that stays dark in both themes (cashback
      card): the same light grey in light, so no light override. */
   --g-on-media-2: #B8BCC4;
+  /* The quick-actions dock (Buy / Send / Receive / Swap / Perps): its glass fill */
+  --g-dock-glass: rgba(10, 12, 16, 0.55);
+  /* DUST promo line: the warm label and Set up link of an unregistered NIGHT row */
+  --g-dust-warm: rgb(255, 236, 190);
+  /* Holdings allocation bar fill (the percentage label sits on top of it) */
+  --g-alloc-fill: var(--g-grad-ui);
+  /* Plate behind a token logo: none in dark; ink in light, so a white logo on a
+     transparent ground (the chain logos) stays visible */
+  --g-logo-plate: transparent;
+  /* Global search dialog: its card fill and the category headings */
+  --g-search-card: #1A2035;
+  --g-search-heading: #8E99A4;
+  /* Perps account row labels (one step dimmer than --g-perps-muted) */
+  --g-perps-faint: #5E6673;
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -560,6 +574,13 @@
   --g-cyan-icon: #0B7285;
   --g-navy-well-35: rgba(15, 26, 36, 0.06);
   --g-navy-well-55: rgba(15, 26, 36, 0.10);
+  --g-dock-glass: rgba(255, 255, 255, 0.72);
+  --g-dust-warm: var(--g-dust-text);
+  --g-alloc-fill: color-mix(in srgb, var(--g-accent) 28%, var(--g-canvas));
+  --g-logo-plate: var(--g-text-1);
+  --g-search-card: var(--g-canvas);
+  --g-search-heading: var(--g-text-3);
+  --g-perps-faint: var(--g-text-3);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

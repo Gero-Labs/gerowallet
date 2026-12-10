@@ -896,6 +896,13 @@ html .holdings-listed-chip {
   max-width: 100px;
 }
 
+/* The percentage sits on the fill: dark keeps the chain gradient (the global
+   progress rule's default), light a pale accent so the ink label stays readable.
+   The global rule in ContentLayout reads --g-progress-fill. */
+.allocation-bar {
+  --g-progress-fill: var(--g-alloc-fill);
+}
+
 .allocation-label {
   font-size: 11px;
   color: var(--g-text-1);

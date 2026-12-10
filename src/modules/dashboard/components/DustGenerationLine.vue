@@ -245,7 +245,7 @@ void props;
   margin-left: 6px;
   font-size: 11px;
   font-weight: 700;
-  color: rgb(255, 236, 190);
+  color: var(--g-dust-warm);
 }
 
 .dust-line-close {
@@ -266,5 +266,5 @@ void props;
    Attention (duplicated/invalid) shares the warm label so the paused state
    reads as "act on this", not as a promo. */
 .dust-line--unregistered .dust-line-label,
-.dust-line--attention .dust-line-label { color: rgb(255, 236, 190); }
+.dust-line--attention .dust-line-label { color: var(--g-dust-warm); }
 </style>

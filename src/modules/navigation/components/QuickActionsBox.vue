@@ -282,7 +282,7 @@ const isPerpetualsDisabled = computed(() => {
   border: 1px solid var(--g-hairline-3);
   /* The whole bar is the liquid-glass surface; the buttons inside are flat
      tints sharing this one frosted panel (was: glass per button). */
-  background-color: rgba(10, 12, 16, 0.55) !important;
+  background-color: var(--g-dock-glass) !important;
   backdrop-filter: blur(14px) saturate(1.3);
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
   border-radius: var(--g-r-card);
@@ -396,7 +396,7 @@ const isPerpetualsDisabled = computed(() => {
   /* Send keeps the Gero brand cyan on every chain (it matches the fixed-cyan
      send icon filter) — deliberately NOT tied to the chain accent, so it
      doesn't turn purple on Midnight while its icon stays cyan. */
-  --g-send: #33C7DD;
+  --g-send: var(--g-cyan-icon);
   background: color-mix(in srgb, var(--g-send) 12%, transparent) !important;
 }
 .quick-actions-container .send-button:hover {

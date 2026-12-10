@@ -254,7 +254,7 @@ watch(isOpen, (val) => {
 
 <style scoped>
 .global-search-card {
-  background-color: #1a2035 !important;
+  background-color: var(--g-search-card) !important;
 }
 
 .global-search-input {
@@ -282,7 +282,7 @@ watch(isOpen, (val) => {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: #8e99a4;
+  color: var(--g-search-heading);
   padding: 10px 16px 4px;
 }
 

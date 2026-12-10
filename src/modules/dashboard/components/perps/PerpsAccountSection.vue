@@ -144,7 +144,7 @@ function onWithdrawn() {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: #5e6673;
+  color: var(--g-perps-faint);
   line-height: 20px;
 }
 
