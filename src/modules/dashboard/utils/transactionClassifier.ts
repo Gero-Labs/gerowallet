@@ -168,6 +168,17 @@ const SUNDAESWAP_ORDER_SCRIPT_HASHES = new Set([
  */
 const MINSWAP_FORWARD_ADAPTER_SCRIPT_HASH = '0e56d46a48f95c7ef5105d23001429543afacd293e5c4ef8efe9fdd8';
 
+/**
+ * Order scripts only (no pools): an output here is an order waiting for its next step.
+ * The swap chain grouping uses them to bridge a step the wallet never syncs.
+ */
+export const DEX_ORDER_SCRIPT_HASHES: ReadonlySet<string> = new Set([
+  MINSWAP_FORWARD_ADAPTER_SCRIPT_HASH,
+  MINSWAP_V1_ORDER_SCRIPT_HASH,
+  MINSWAP_V2_ORDER_SCRIPT_HASH,
+  ...SUNDAESWAP_ORDER_SCRIPT_HASHES,
+]);
+
 const MINSWAP_SCRIPT_HASHES = new Set([
   MINSWAP_FORWARD_ADAPTER_SCRIPT_HASH,
   MINSWAP_V1_ORDER_SCRIPT_HASH,

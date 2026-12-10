@@ -66,6 +66,39 @@ describe('groupSwapChains', () => {
     expect(kinds([pendingFill, forward])).toEqual(['c3', 'b2']);
   });
 
+  describe('a step the wallet never syncs (mainnet 6260c6c3… → df544f4a… → 0939d796…)', () => {
+    // Minswap's router forwarded the order into a SundaeSwap V3 order under another
+    // stake key (df544f4a…), so the fill that pays the wallet spends an unlisted output.
+    const SUNDAE_V3_OTHER_STAKE = 'addr1z8ax5k9mutg07p2ngscu3chsauktmstq92z9de938j8nqaljzl6rta0nfkaxnqcdntdqzw6u9y9yamnq0qm3etj49x9sr76zme';
+    const reForward = tx('d4', 320, [{ hash: 'c3x', address: SUNDAE_V4 }], [ADAPTER]);
+    const toAdapter = tx('c3x', 310, [{ hash: 'b2', address: SUNDAE_V4 }], [ADAPTER, BATCHER]);
+    const payout = (hash: string, ts: number) =>
+      tx(hash, ts, [{ hash: 'df54', address: SUNDAE_V3_OTHER_STAKE }, { hash: 'y1', address: BATCHER }], [WALLET, BATCHER]);
+
+    it('joins the fill to the one chain left with an open order, within the window', () => {
+      const chainOpen = [toAdapter, forward, place];
+      expect(kinds([payout('f9', 360), ...chainOpen])).toEqual([['f9', 'c3x', 'b2', 'a1']]);
+    });
+
+    it('bridges nothing past the window', () => {
+      expect(kinds([payout('f9', 310 + 601), toAdapter, forward, place])).toEqual(['f9', ['c3x', 'b2', 'a1']]);
+    });
+
+    it('bridges nothing when two fills could continue the open order', () => {
+      expect(kinds([payout('f9', 360), payout('f8', 350), toAdapter, forward, place]))
+        .toEqual(['f9', 'f8', ['c3x', 'b2', 'a1']]);
+    });
+
+    it('bridges nothing when the chain has more than one open order', () => {
+      const twoOpen = tx('c3x', 310, [{ hash: 'b2', address: SUNDAE_V4 }], [ADAPTER, ADAPTER]);
+      expect(kinds([payout('f9', 360), twoOpen, forward, place])).toEqual(['f9', ['c3x', 'b2', 'a1']]);
+    });
+
+    it('needs no bridge once the order is spent by a listed step', () => {
+      expect(kinds([reForward, toAdapter, forward, place])).toEqual([['d4', 'c3x', 'b2', 'a1']]);
+    });
+  });
+
   it('draws in only the steps that are loaded', () => {
     expect(kinds([fill])).toEqual(['c3']);
     expect(kinds([fill, forward])).toEqual([['c3', 'b2']]);
