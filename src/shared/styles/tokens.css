@@ -3,8 +3,9 @@
    Source: the Gero Design Language artifact (2026-07).
    _tokens.scss MUST mirror these values; scripts/design/audit.mjs
    fails the build if the two files diverge.
-   Chain-accent slots (--g-accent, --g-grad-1, --g-grad-2) are
-   OVERRIDDEN at runtime by useChainAccent. Everything
+   Chain-accent slots (--g-accent, --g-grad-1, --g-grad-2,
+   --g-grad-ui-1, --g-grad-ui-2) are OVERRIDDEN at runtime by
+   useChainAccent, per chain and per theme. Everything
    else never changes per chain.
    ============================================================ */
 :root {
@@ -31,6 +32,11 @@
   --g-grad-1: #00DFF3;
   --g-grad-2: #00FAD5;
   --g-grad: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  /* The gradient as a UI part (active tab indicator, header hairline, progress):
+     the CTA stops in dark; darker stops (3:1 on white) in light. */
+  --g-grad-ui-1: var(--g-grad-1);
+  --g-grad-ui-2: var(--g-grad-2);
+  --g-grad-ui: linear-gradient(90deg, var(--g-grad-ui-1), var(--g-grad-ui-2));
   /* Text color ON the gradient (near-black, AA on both stops) */
   --g-on-grad: #06181B;
 

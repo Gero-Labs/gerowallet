@@ -316,7 +316,8 @@ import ChangeLogDialog from '@/options/modules/navigation/dialogs/ChangeLogDialo
 import BackupWalletDialog from '@/modules/navigation/dialogs/BackupWalletDialog.vue';
 import { Blockchain } from '@/models/types';
 import assets from '@/utils/assets';
-import { chainAccents, chainKeyFor } from '@/config/themes';
+import { accentFor } from '@/config/themes';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { CHROME_WEB_STORE_URL_SIDEBAR } from '@/config/storeLinks';
 import { loadingState } from '@/stores/loading';
 import changeLogPlugin from '@/plugins/changeLog';
@@ -440,7 +441,7 @@ const backgroundImageLoaded = ref(false);
 
 // Chain-correct for every chain, Midnight included (the old branching had no
 // Midnight case and fell through to Cardano cyan).
-const primaryColor = computed(() => chainAccents[chainKeyFor(loggedWallet.value?.chain)].accent);
+const primaryColor = computed(() => accentFor(loggedWallet.value?.chain, resolvedTheme.value).accent);
 
 const changeLog = changeLogPlugin;
 const shouldBackup = computed(() => {
@@ -917,12 +918,12 @@ onBeforeUnmount(() => {
 /* Force progress bar colors to use CSS variables with higher specificity */
 .v-progress-linear .v-progress-linear__determinate,
 .v-progress-linear__determinate {
-  background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2)) !important;
-  border-color: var(--g-grad-1) !important;
+  background: var(--g-grad-ui) !important;
+  border-color: var(--g-grad-ui-1) !important;
 }
 
 .epoch-progress-liquid-glass .v-progress-linear__determinate {
-  background: var(--g-grad-1) !important;
+  background: var(--g-grad-ui-1) !important;
 }
 
 /* Ensure v-app has pure black background outside working area */

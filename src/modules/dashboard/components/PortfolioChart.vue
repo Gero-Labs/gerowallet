@@ -192,7 +192,8 @@ import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
-import { chainAccents, chainKeyFor } from '@/config/themes';
+import { chartPaletteFor } from '@/config/themes';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import OdometerCounter from '@/shared/components/OdometerCounter.vue';
 
@@ -245,18 +246,8 @@ const priceFormatter = (price: number) => {
 };
 
 // Follows the chain accent for EVERY chain, so Bitcoin and Midnight do not
-// draw a Cardano cyan line.
-const chartTheme = computed(() => {
-  const hex = chainAccents[chainKeyFor(loggedWallet.value?.chain)].accent;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return {
-    line: hex,
-    topFill: `rgba(${r}, ${g}, ${b}, 0.3)`,
-    bottomFill: `rgba(${r}, ${g}, ${b}, 0)`,
-  };
-});
+// draw a Cardano cyan line, and the appearance, so light draws ink, not white.
+const chartTheme = computed(() => chartPaletteFor(loggedWallet.value?.chain, resolvedTheme.value));
 
 const props = defineProps({
   chartData: {
@@ -751,7 +742,7 @@ const initChart = () => {
           type: 'solid' as const,
           color: 'transparent',
         } as SolidColor,
-        textColor: 'rgba(255, 255, 255, 0.5)',
+        textColor: chartTheme.value.text,
         fontFamily: 'Inter Variable, Inter, sans-serif',
       },
       grid: {
@@ -764,7 +755,7 @@ const initChart = () => {
         scaleMargins: { top: 0.25, bottom: 0.25 },
         entireTextOnly: false,
         ticksVisible: true,
-        textColor: 'rgba(255, 255, 255, 0.35)',
+        textColor: chartTheme.value.scaleText,
         minimumWidth: 60,
       },
       timeScale: {
@@ -776,17 +767,17 @@ const initChart = () => {
       crosshair: {
         mode: 1, // CrosshairMode.Magnet — snaps to nearest point but follows mouse smoothly
         vertLine: {
-          color: 'rgba(255, 255, 255, 0.15)',
+          color: chartTheme.value.crosshair,
           width: 1,
           style: 2, // LineStyle.Dashed
           labelVisible: false,
         },
         horzLine: {
-          color: 'rgba(255, 255, 255, 0.15)',
+          color: chartTheme.value.crosshair,
           width: 1,
           style: 2,
           labelVisible: true,
-          labelBackgroundColor: 'rgba(30, 34, 45, 0.9)',
+          labelBackgroundColor: chartTheme.value.labelBackground,
         },
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
@@ -1079,6 +1070,25 @@ watch(isReadyToRender, (ready) => {
       setTimeout(() => initChart(), 50);
     });
   }
+});
+
+// A theme flip (or chain switch) re-colors the drawn chart without a reload.
+watch(chartTheme, (p) => {
+  if (!chart || !areaSeries) return;
+  chart.applyOptions({
+    layout: { textColor: p.text },
+    rightPriceScale: { textColor: p.scaleText },
+    crosshair: {
+      vertLine: { color: p.crosshair },
+      horzLine: { color: p.crosshair, labelBackgroundColor: p.labelBackground },
+    },
+  });
+  areaSeries.applyOptions({
+    lineColor: p.line,
+    topColor: p.topFill,
+    bottomColor: p.bottomFill,
+    crosshairMarkerBackgroundColor: p.line,
+  });
 });
 
 // Watch hideBalances — re-apply price formatter and crosshair label visibility

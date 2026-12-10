@@ -34,8 +34,19 @@ function chain(key) {
     new RegExp(`${key}:\\s*\\{\\s*accent:\\s*'(#[0-9a-fA-F]{6})',\\s*gradient1:\\s*'(#[0-9a-fA-F]{6})',\\s*gradient2:\\s*'(#[0-9a-fA-F]{6})'(?:,\\s*onGrad:\\s*'(#[0-9a-fA-F]{6})')?`),
   );
   if (!m) { console.error(`FATAL: chainAccents.${key} not parseable from src/config/themes.ts`); process.exit(2); }
+  // The entry's `light` object (accent, UI gradient stops, optional onGrad) follows
+  // the dark fields inside the same entry; nothing before it closes a brace.
+  const l = THEMES.match(
+    new RegExp(`${key}:\\s*\\{[^}]*?light:\\s*\\{\\s*accent:\\s*'(#[0-9a-fA-F]{6})',\\s*gradient1:\\s*'(#[0-9a-fA-F]{6})',\\s*gradient2:\\s*'(#[0-9a-fA-F]{6})'(?:,\\s*onGrad:\\s*'(#[0-9a-fA-F]{6})')?`),
+  );
+  if (!l) { console.error(`FATAL: chainAccents.${key}.light not parseable from src/config/themes.ts`); process.exit(2); }
   // onGrad is optional per chain; a chain without it inherits the global token.
-  return { accent: m[1], gradient1: m[2], gradient2: m[3], onGrad: m[4] || tok('g-on-grad') };
+  const onGrad = m[4] || tok('g-on-grad');
+  return {
+    accent: m[1], gradient1: m[2], gradient2: m[3], onGrad,
+    // In light the CTA keeps the chain's own gradient, and its text unless light overrides it.
+    light: { accent: l[1], uiGradient1: l[2], uiGradient2: l[3], onGrad: l[4] || onGrad },
+  };
 }
 
 const T = {
@@ -62,7 +73,7 @@ const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x
 
 const checks = [];
 // Surfaces, text and semantic colors are checked per theme. Chain accents and
-// gradients are still dark-only (light chain accents come with their own task).
+// gradients are checked below, per theme.
 function themeChecks(theme, TT, withAccent) {
   const label = `[${theme}] `;
   // Dark keeps its accepted relaxed floors; light holds everything to AA-normal (4.5:1).
@@ -92,11 +103,26 @@ for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
     if (name.endsWith('Accent')) checks.push([`${name} on ${s}`, hex, T[s], 3.0]);
   }
 }
-// CTA text must survive every chain's gradient stops — using THAT chain's
-// own on-grad color (Midnight uses pure black on its purple gradient).
-for (const [ck, c] of [['bitcoin', bitcoin], ['midnight', midnight], ['solana', solana]]) {
-  checks.push([`onGrad on ${ck}Grad1`, c.onGrad, c.gradient1, 4.5]);
-  checks.push([`onGrad on ${ck}Grad2`, c.onGrad, c.gradient2, 4.5]);
+// CTA text must survive every chain's gradient stops, in both themes, using
+// THAT chain's own on-grad color (Midnight uses white on its purple gradient).
+// Light chain accents. The flat accent is text (links, active tab labels), so it
+// is AA-normal on canvas, surface and raised; overlay (menus, sheets) carries it
+// at the 3:1 floor the dark theme gives text-3 there. The UI gradient stops
+// (--g-grad-ui-1/2: tab indicator, header hairline, progress) are non-text parts,
+// 3:1 on the light canvas. The CTA keeps the chain's own gradient in light, so
+// its text is checked on those stops again with light's on-grad.
+const CHAINS = { cardano, bitcoin, midnight, solana };
+for (const [ck, c] of Object.entries(CHAINS)) {
+  for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
+    checks.push([`[light] ${ck}Accent on ${s}`, c.light.accent, L[s], s === 'overlay' ? 3.0 : 4.5]);
+  }
+  checks.push([`[light] ${ck}GradUi1 on canvas`, c.light.uiGradient1, L.canvas, 3.0]);
+  checks.push([`[light] ${ck}GradUi2 on canvas`, c.light.uiGradient2, L.canvas, 3.0]);
+  for (const theme of ['dark', 'light']) {
+    const on = theme === 'light' ? c.light.onGrad : c.onGrad;
+    checks.push([`[${theme}] onGrad on ${ck}Grad1`, on, c.gradient1, 4.5]);
+    checks.push([`[${theme}] onGrad on ${ck}Grad2`, on, c.gradient2, 4.5]);
+  }
 }
 
 let failed = 0;
