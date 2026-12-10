@@ -299,13 +299,46 @@ describe('dApp-staked holdings', () => {
   });
 
   it('clears on logout and on a wallet switch', () => {
-    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.setDappStaked(held('2611860'), '4000000');
     WalletStore.clearForWalletSwitch();
     expect(walletStore.dappStaked).toEqual({});
+    expect(walletStore.dappStakedLockedLovelace).toBe('0');
 
-    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.setDappStaked(held('2611860'), '4000000');
     WalletStore.logout();
     expect(walletStore.dappStaked).toEqual({});
+    expect(walletStore.dappStakedLockedLovelace).toBe('0');
     expect(totalDappStakedLovelace()).toBe(0n);
+  });
+
+  // A position not shown (no verified pool yet, a receipt elsewhere, a stray UTxO at the script)
+  // is still at the script under this wallet's stake key: unspendable, and inside the total.
+  it('nets the lovelace of every dApp-staked UTxO, shown or not', () => {
+    WalletStore.setDappStaked({}, '3000000');
+    WalletStore.setAccount(account('10000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('7000000');
+    expect(totalDappStakedLovelace()).toBe(0n);
+  });
+
+  it('nets the locked total, not the shown sum, when both are given', () => {
+    WalletStore.setDappStaked(held('2000000'), '3500000');
+    WalletStore.setAccount(account('10000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('6500000');
+    expect(totalDappStakedLovelace()).toBe(2_000_000n);
+  });
+
+  it('re-derives the account when only the unshown share changes', () => {
+    WalletStore.setAccount(account('10000000'));
+    WalletStore.setDappStaked({}, '1000000');
+
+    expect(walletStore.account?.controlled_amount).toBe('9000000');
+  });
+
+  it('counts a malformed locked total as zero without throwing', () => {
+    WalletStore.setDappStaked({}, 'x');
+    WalletStore.setAccount(account('5000000'));
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
   });
 });
