@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { DappStakedPoolGate, type PoolVerdictStore } from './dappStakedPoolGate';
+import { DappStakedPoolGate, MAX_ANCESTORS, MAX_CONCURRENT_FETCHES, type PoolVerdictStore } from './dappStakedPoolGate';
 import type { DappStakedPosition } from './dappStaked';
 import type { PoolCheck } from './dappStakedPool';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
@@ -11,6 +11,7 @@ import {
   FLUID_STAKE_TX,
   FLUID_STAKE_TX_CBOR,
 } from './__fixtures__/fluidtokensMainnet';
+import * as MOVE from './__fixtures__/fluidtokensMainnetMove';
 
 const DEPLOYMENT: DappStakingDeployment = {
   id: 'fluidtokens-fldt-v1',
@@ -21,7 +22,10 @@ const DEPLOYMENT: DappStakingDeployment = {
   pools: {
     configScriptHash: '66994f43c47764fc3fdedec722c9b00b6fad18c6ebe7d6829d8a53bb',
     poolNftPolicy: 'bdda596c88f334673c6da8804b133d447f4218a7a8d4dfa372e8a187',
-    poolNftNames: ['7b9fcb72be695c9c2627d3b5c523ea217ec10e59e553669ae1f499f963433b01'],
+    poolNftNames: [
+      '7b9fcb72be695c9c2627d3b5c523ea217ec10e59e553669ae1f499f963433b01',
+      '45fc40447868f92279f7be6105e3a7999cb1afa74cd72181f9ca461bee4ca102',
+    ],
   },
   evidence: { stakingTx: FLUID_STAKE_TX, source: 'test', reviewedAt: '2026-12-10' },
 };
@@ -40,15 +44,34 @@ function memoryStore(initial: unknown = undefined): PoolVerdictStore & { saved: 
   const store = {
     saved: initial,
     load: async () => store.saved,
-    save: async (entries: Record<string, string>) => { store.saved = JSON.parse(JSON.stringify(entries)); },
+    save: async (record: unknown) => { store.saved = JSON.parse(JSON.stringify(record)); },
   };
   return store;
 }
 
-const chainSource: TxCborSource = async (ids) => {
-  const all: Record<string, string> = { [FLUID_STAKE_TX]: FLUID_STAKE_TX_CBOR, [FLUID_CONFIG_TX]: FLUID_CONFIG_TX_CBOR };
-  return new Map(ids.filter((id) => all[id]).map((id) => [id, all[id]]));
+const ALL_TXS: Record<string, string> = {
+  [FLUID_STAKE_TX]: FLUID_STAKE_TX_CBOR,
+  [FLUID_CONFIG_TX]: FLUID_CONFIG_TX_CBOR,
+  [MOVE.FLUID_MOVE_TX]: MOVE.FLUID_MOVE_TX_CBOR,
+  [MOVE.FLUID_MOVE_MINT_TX]: MOVE.FLUID_MOVE_MINT_TX_CBOR,
+  [MOVE.FLUID_MOVE_CONFIG_IN_TX]: MOVE.FLUID_MOVE_CONFIG_IN_TX_CBOR,
+  [MOVE.FLUID_MOVE_WALLET_IN_A_TX]: MOVE.FLUID_MOVE_WALLET_IN_A_TX_CBOR,
+  [MOVE.FLUID_MOVE_WALLET_IN_B_TX]: MOVE.FLUID_MOVE_WALLET_IN_B_TX_CBOR,
+  [MOVE.FLUID_MOVE_CONFIG_TX]: MOVE.FLUID_MOVE_CONFIG_TX_CBOR,
 };
+
+const chainSource: TxCborSource = async (ids) => new Map(ids.filter((id) => ALL_TXS[id]).map((id) => [id, ALL_TXS[id]]));
+
+const MOVE_NAME = '2ed43175b17eb0878b7373d20fa4481d7b59abf9b37b5749d5567772a5ecdd82';
+
+/** Position `index` of `txId` as the chain holds it, with proof token MOVE_NAME. */
+function movePosition(txId: string, index = 1, deployment: DappStakingDeployment = DEPLOYMENT): DappStakedPosition {
+  const txOut = Serialization.Transaction.fromCbor(ALL_TXS[txId] as never).body().outputs()[index].toCore();
+  return { utxo: [{ txId: txId as Cardano.TransactionId, index, address: txOut.address }, txOut], deployment, proofName: MOVE_NAME };
+}
+
+const verdictsOf = (saved: unknown) => (saved as { verdicts: Record<string, string> }).verdicts;
+const ancestorsOf = (saved: unknown) => (saved as { ancestors: Record<string, string> }).ancestors;
 
 interface Harness {
   gate: DappStakedPoolGate;
@@ -85,7 +108,7 @@ describe('DappStakedPoolGate', () => {
 
     expect(h.gate.isVerified(realPosition())).toBe(true);
     expect(h.onVerdict).toHaveBeenCalledTimes(1);
-    expect(Object.values(h.store.saved as Record<string, string>)).toEqual(['verified']);
+    expect(Object.values(verdictsOf(h.store.saved))).toEqual(['verified']);
   });
 
   it('reads a remembered verdict at login without asking any source', async () => {
@@ -112,7 +135,7 @@ describe('DappStakedPoolGate', () => {
 
     expect(check).toHaveBeenCalledTimes(1);
     expect(h.gate.isVerified(realPosition())).toBe(false);
-    expect(Object.values(h.store.saved as Record<string, string>)).toEqual(['rejected']);
+    expect(Object.values(verdictsOf(h.store.saved))).toEqual(['rejected']);
   });
 
   it('never caches a network failure: it backs off and tries again', async () => {
@@ -245,9 +268,113 @@ describe('DappStakedPoolGate', () => {
     h.gate.request([realPosition()]);
     await h.gate.settled();
     await h.gate.retainOnly([realPosition().utxo]);
-    expect(Object.keys(h.store.saved as object)).toHaveLength(1);
+    expect(Object.keys(verdictsOf(h.store.saved))).toHaveLength(1);
     await h.gate.retainOnly([]);
-    expect(h.store.saved).toEqual({});
+    expect(h.store.saved).toEqual({ verdicts: {}, ancestors: {} });
     expect(h.gate.isVerified(realPosition())).toBe(false);
   });
+
+  it('follows a re-created mainnet position back to its mint', async () => {
+    const h = harness();
+    h.gate.request([movePosition(MOVE.FLUID_MOVE_TX)]);
+    await h.gate.settled();
+    expect(h.gate.isVerified(movePosition(MOVE.FLUID_MOVE_TX))).toBe(true);
+    expect(Object.keys(ancestorsOf(h.store.saved)).map((k) => k.split('|')[0]).sort())
+      .toEqual([`${MOVE.FLUID_MOVE_MINT_TX}#1`, `${MOVE.FLUID_MOVE_TX}#1`].sort());
+  });
+
+  it('verifies a later move from the remembered chain without reading it again', async () => {
+    const first = harness();
+    first.gate.request([movePosition(MOVE.FLUID_MOVE_MINT_TX)]);
+    await first.gate.settled();
+    expect(first.gate.isVerified(movePosition(MOVE.FLUID_MOVE_MINT_TX))).toBe(true);
+
+    // After a restart, the position has moved.
+    const source = vi.fn(chainSource);
+    const second = harness({ sources: [source], store: memoryStore(first.store.saved) });
+    second.gate.request([movePosition(MOVE.FLUID_MOVE_TX)]);
+    await second.gate.settled();
+    expect(second.gate.isVerified(movePosition(MOVE.FLUID_MOVE_TX))).toBe(true);
+    const asked = source.mock.calls.flatMap(([ids]) => ids);
+    expect(asked).not.toContain(MOVE.FLUID_MOVE_MINT_TX);
+    expect(asked).not.toContain(MOVE.FLUID_MOVE_CONFIG_TX);
+    // The move and the creating transactions of its three other inputs.
+    expect(new Set(asked)).toEqual(new Set([
+      MOVE.FLUID_MOVE_TX, MOVE.FLUID_MOVE_CONFIG_IN_TX, MOVE.FLUID_MOVE_WALLET_IN_A_TX, MOVE.FLUID_MOVE_WALLET_IN_B_TX,
+    ]));
+  });
+
+  it('uses a remembered ancestor only under the same deployment facts', async () => {
+    const first = harness();
+    first.gate.request([movePosition(MOVE.FLUID_MOVE_MINT_TX)]);
+    await first.gate.settled();
+
+    const other = { ...DEPLOYMENT, pools: { ...DEPLOYMENT.pools!, poolNftNames: [...DEPLOYMENT.pools!.poolNftNames, 'ab'] } };
+    const source = vi.fn(chainSource);
+    const second = harness({ sources: [source], store: memoryStore(first.store.saved) });
+    second.gate.request([movePosition(MOVE.FLUID_MOVE_TX, 1, other)]);
+    await second.gate.settled();
+    expect(source.mock.calls.flatMap(([ids]) => ids)).toContain(MOVE.FLUID_MOVE_MINT_TX);
+  });
+
+  it('keeps the ancestors of a proof token still held, and forgets the rest', async () => {
+    const h = harness();
+    h.gate.request([movePosition(MOVE.FLUID_MOVE_MINT_TX), realPosition()]);
+    await h.gate.settled();
+    expect(Object.keys(ancestorsOf(h.store.saved))).toHaveLength(2);
+    // The MOVE position moved (a new out-ref, same proof token); the FLUID one was unstaked.
+    await h.gate.retainOnly([movePosition(MOVE.FLUID_MOVE_TX).utxo]);
+    expect(Object.keys(ancestorsOf(h.store.saved)).map((k) => k.split('|')[0])).toEqual([`${MOVE.FLUID_MOVE_MINT_TX}#1`]);
+  });
+
+  it(`remembers at most ${MAX_ANCESTORS} ancestors, dropping the oldest`, async () => {
+    const many = Object.fromEntries(Array.from({ length: MAX_ANCESTORS + 10 }, (_, i) => [
+      `${i.toString(16).padStart(64, '0')}#0|fp`, `${'ab'.repeat(32)}`,
+    ]));
+    const h = harness({ store: memoryStore({ verdicts: {}, ancestors: many }) });
+    h.gate.request([realPosition()]);
+    await h.gate.settled();
+    const kept = Object.keys(ancestorsOf(h.store.saved));
+    expect(kept).toHaveLength(MAX_ANCESTORS);
+    expect(kept).not.toContain(`${'0'.repeat(64)}#0|fp`);
+    expect(kept.some((k) => k.startsWith(`${FLUID_STAKE_TX}#1|`))).toBe(true);
+  });
+
+  it('fetches a transaction once for every position of one run that needs it', async () => {
+    const source = vi.fn(chainSource);
+    const check = (args: { cbor: (id: string) => string | undefined }): PoolCheck => (args.cbor(FLUID_CONFIG_TX)
+      ? { verdict: 'verified', chain: [] }
+      : { verdict: 'need', txId: FLUID_CONFIG_TX });
+    const h = harness({ sources: [source], check: check as never });
+    const a = realPosition();
+    const b = { ...a, utxo: [{ ...a.utxo[0], index: 5 }, a.utxo[1]] as Cardano.Utxo };
+    h.gate.request([a, b]);
+    await h.gate.settled();
+    expect(h.gate.isVerified(a) && h.gate.isVerified(b)).toBe(true);
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+
+  it(`fetches at most ${MAX_CONCURRENT_FETCHES} transactions at a time`, async () => {
+    const ids = Object.keys(ALL_TXS);
+    let inFlight = 0;
+    let most = 0;
+    const source: TxCborSource = async (asked) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      return chainSource(asked);
+    };
+    const check = (args: { cbor: (id: string) => string | undefined; position: Cardano.Utxo }): PoolCheck => {
+      const want = ids[args.position[0].index];
+      return args.cbor(want) ? { verdict: 'verified', chain: [] } : { verdict: 'need', txId: want };
+    };
+    const h = harness({ sources: [source], check: check as never });
+    const base = realPosition();
+    h.gate.request(ids.map((_, i) => ({ ...base, utxo: [{ ...base.utxo[0], index: i }, base.utxo[1]] as Cardano.Utxo })));
+    await h.gate.settled();
+    expect(most).toBe(MAX_CONCURRENT_FETCHES);
+    expect(Object.values(verdictsOf(h.store.saved))).toHaveLength(ids.length);
+  });
 });
+

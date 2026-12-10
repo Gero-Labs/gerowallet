@@ -14,6 +14,15 @@
 // deployment's reviewed facts (a build with another pools list checks again). A source that
 // fails or has no answer is NOT a verdict: the position stays hidden, and is asked about again
 // with backoff, while the wallet is still the one served.
+//
+// A verified chain (a position FluidTokens re-created, followed back to its mint) is remembered
+// in the same record as ancestors, `ref|fingerprint` -> proof name and output digest, so the next
+// move of that position stops one hop back. Ancestors are kept while the wallet holds a UTxO
+// with their proof token name (retainOnly), and never more than MAX_ANCESTORS (oldest dropped).
+// A name is only the retention key: the walk accepts an ancestor by its out-ref.
+//
+// Within one run (the checks running together) a transaction is fetched once for every position
+// that needs it, and at most MAX_CONCURRENT_FETCHES fetches are in flight.
 import { Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -21,17 +30,24 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { debugLog } from '@/utils/debug';
 import { outputRef, type TxCborSource } from '@/shared/utils/provenInputs';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
-import { checkPoolPosition, type PoolCheck } from './dappStakedPool';
+import { checkPoolPosition, MAX_TX_READS, type ChainLink, type ParsedTxMemo, type PoolCheck } from './dappStakedPool';
 import type { DappStakedPosition } from './dappStaked';
 import { outputDigest, proofRetryDelayMs } from './utxoProofGate';
 import type { Cardano } from '@cardano-sdk/core';
 
 export type PoolVerdict = 'verified' | 'rejected';
 
-/** Persisted verdicts of one wallet, keyed by `ref|digest|fingerprint`. */
+/** What one wallet's gate keeps in the private store. */
+export interface PoolGateRecord {
+  /** Final verdicts, keyed by `ref|digest|fingerprint`. */
+  verdicts: Record<string, PoolVerdict>;
+  /** Out-refs on verified chains, keyed by `ref|fingerprint`: `proofName|digestHash`. */
+  ancestors: Record<string, string>;
+}
+
 export interface PoolVerdictStore {
   load(): Promise<unknown>;
-  save(entries: Record<string, PoolVerdict>): Promise<void>;
+  save(record: PoolGateRecord): Promise<void>;
 }
 
 export interface DappStakedPoolGateDeps {
@@ -47,12 +63,21 @@ export interface DappStakedPoolGateDeps {
   setTimer?: (fn: () => void, ms: number) => unknown;
 }
 
-/** The transactions a check can ask for: the stake, then the config input's creating transaction. */
-const MAX_FETCHES = 2;
+/** Ancestors remembered per wallet: well above 16 hops for every position a wallet holds. */
+export const MAX_ANCESTORS = 1024;
+/** Transaction fetches in flight at once, over every check of the gate. */
+export const MAX_CONCURRENT_FETCHES = 2;
+/** Fetched transactions shared by the checks of one run. */
+const RUN_CACHE_LIMIT = 128;
+/** Changes when the check's rules change, so no verdict of an older rule is reused. */
+const CHECK_VERSION = 'trace-to-mint-1';
+const ANCESTOR_VALUE = /^[0-9a-f]{64}(?:\|[0-9a-f]+)?$/;
+const PROOF_NAME = /^[0-9a-f]{64}$/;
 
 function fingerprint(deployment: DappStakingDeployment): string {
   const pools = deployment.pools;
   const facts = [
+    CHECK_VERSION,
     deployment.id,
     deployment.scriptHash,
     deployment.proofPolicy,
@@ -73,6 +98,22 @@ function refOfKey(key: string): string {
   return key.slice(0, key.indexOf('|'));
 }
 
+function ancestorKey(ref: string, fp: string): string {
+  return `${ref}|${fp}`;
+}
+
+/** The proof token names (64 hex asset names) `utxos` hold, whatever the policy. */
+function heldNames(utxos: readonly Cardano.Utxo[]): Set<string> {
+  const names = new Set<string>();
+  for (const [, txOut] of utxos) {
+    for (const unit of txOut.value?.assets?.keys() ?? []) {
+      const name = String(unit).slice(56).toLowerCase();
+      if (PROOF_NAME.test(name)) names.add(name);
+    }
+  }
+  return names;
+}
+
 /** Whether `cbor` is transaction `txId` (its body hashes to the id). */
 function isTransaction(cbor: unknown, txId: string): cbor is string {
   if (typeof cbor !== 'string' || !cbor) return false;
@@ -85,6 +126,12 @@ function isTransaction(cbor: unknown, txId: string): cbor is string {
 
 export class DappStakedPoolGate {
   private verdicts = new Map<string, PoolVerdict>();
+  /** `ref|fingerprint` -> `proofName|digestHash`, oldest first. */
+  private ancestors = new Map<string, string>();
+  /** Fetches shared by the checks running together; dropped when none runs. */
+  private runCache = new Map<string, Promise<string | undefined>>();
+  private fetching = 0;
+  private fetchWaiters: (() => void)[] = [];
   private loaded: Promise<void> | null = null;
   /** Positions of the latest request, by key: what a retry checks again. */
   private wanted = new Map<string, DappStakedPosition>();
@@ -101,10 +148,19 @@ export class DappStakedPoolGate {
       this.loaded = Promise.resolve()
         .then(() => this.deps.store.load())
         .then(
-          (entries) => {
-            if (!entries || typeof entries !== 'object') return;
-            for (const [key, verdict] of Object.entries(entries as Record<string, unknown>)) {
-              if (verdict === 'verified' || verdict === 'rejected') this.verdicts.set(key, verdict);
+          (record) => {
+            if (!record || typeof record !== 'object') return;
+            const { verdicts, ancestors } = record as Partial<Record<keyof PoolGateRecord, unknown>>;
+            if (verdicts && typeof verdicts === 'object') {
+              for (const [key, verdict] of Object.entries(verdicts as Record<string, unknown>)) {
+                if (verdict === 'verified' || verdict === 'rejected') this.verdicts.set(key, verdict);
+              }
+            }
+            if (ancestors && typeof ancestors === 'object') {
+              for (const [key, value] of Object.entries(ancestors as Record<string, unknown>)) {
+                if (typeof value === 'string' && ANCESTOR_VALUE.test(value)) this.ancestors.set(key, value);
+              }
+              this.trimAncestors();
             }
           },
           (e) => debugLog('dApp staking: the remembered pool verdicts could not be read', e),
@@ -135,14 +191,24 @@ export class DappStakedPoolGate {
     while (this.running.size > 0) await Promise.all([...this.running]);
   }
 
-  /** Forget verdicts of UTxOs no longer in the wallet's dApp-staked set. */
+  /**
+   * Forget verdicts of UTxOs no longer in the wallet's dApp-staked set, and ancestors of proof
+   * tokens none of them holds (a moved position keeps its name, so its chain stays).
+   */
   async retainOnly(utxos: readonly Cardano.Utxo[]): Promise<void> {
     await this.ready();
     const keep = new Set(utxos.map(([txIn]) => outputRef(txIn)));
+    const names = heldNames(utxos);
     let dropped = false;
     for (const key of [...this.verdicts.keys()]) {
       if (!keep.has(refOfKey(key))) {
         this.verdicts.delete(key);
+        dropped = true;
+      }
+    }
+    for (const [key, value] of [...this.ancestors]) {
+      if (!names.has(value.slice(0, 64))) {
+        this.ancestors.delete(key);
         dropped = true;
       }
     }
@@ -151,7 +217,10 @@ export class DappStakedPoolGate {
 
   private start(key: string, position: DappStakedPosition): void {
     this.pending.add(key);
-    const run = this.verify(key, position).finally(() => this.running.delete(run));
+    const run = this.verify(key, position).finally(() => {
+      this.running.delete(run);
+      if (this.running.size === 0) this.runCache.clear();
+    });
     this.running.add(run);
   }
 
@@ -185,7 +254,9 @@ export class DappStakedPoolGate {
     const check = this.deps.check ?? checkPoolPosition;
     const pools = position.deployment.pools;
     if (!pools) return null;
+    const fp = fingerprint(position.deployment);
     const cbors = new Map<string, string>();
+    const memo: ParsedTxMemo = new Map();
     for (let fetches = 0; ; fetches++) {
       const result = await check({
         position: position.utxo,
@@ -195,12 +266,62 @@ export class DappStakedPoolGate {
         receiptPolicy: position.deployment.receiptPolicy,
         scriptHash: position.deployment.scriptHash,
         cbor: (txId) => cbors.get(txId),
+        ancestor: (ref) => this.ancestors.get(ancestorKey(ref, fp))?.slice(0, 64),
+        memo,
       });
+      if (result.verdict === 'verified') this.rememberChain(result.chain, position.proofName, fp);
       if (result.verdict !== 'need') return result.verdict;
-      if (fetches >= MAX_FETCHES || cbors.has(result.txId)) return null;
-      const cbor = await this.fetchTransaction(result.txId);
+      // The check itself stops at MAX_TX_READS (final); this only guards a check that loops.
+      if (fetches >= MAX_TX_READS || cbors.has(result.txId)) return null;
+      const cbor = await this.fetchShared(result.txId);
       if (!cbor) return null;
       cbors.set(result.txId, cbor);
+    }
+  }
+
+  /** Remember every out-ref of a verified chain as an ancestor (newest last), within the cap. */
+  private rememberChain(chain: readonly ChainLink[] | undefined, proofName: string, fp: string): void {
+    const name = String(proofName).toLowerCase();
+    if (!PROOF_NAME.test(name)) return;
+    for (const link of chain ?? []) {
+      const key = ancestorKey(link.ref, fp);
+      this.ancestors.delete(key);
+      const digest = bytesToHex(sha256(utf8ToBytes(outputDigest(link.output)))).slice(0, 16);
+      this.ancestors.set(key, `${name}|${digest}`);
+    }
+    this.trimAncestors();
+  }
+
+  private trimAncestors(): void {
+    for (const key of this.ancestors.keys()) {
+      if (this.ancestors.size <= MAX_ANCESTORS) break;
+      this.ancestors.delete(key);
+    }
+  }
+
+  /** `txId` fetched once for the checks running together, through the concurrency cap. */
+  private fetchShared(txId: string): Promise<string | undefined> {
+    const known = this.runCache.get(txId);
+    if (known) return known;
+    const fetched = this.limited(() => this.fetchTransaction(txId)).then((cbor) => {
+      // A failure is not shared: a retry asks again.
+      if (!cbor) this.runCache.delete(txId);
+      return cbor;
+    });
+    if (this.runCache.size < RUN_CACHE_LIMIT) this.runCache.set(txId, fetched);
+    return fetched;
+  }
+
+  private async limited<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.fetching >= MAX_CONCURRENT_FETCHES) {
+      await new Promise<void>((resolve) => this.fetchWaiters.push(resolve));
+    }
+    this.fetching++;
+    try {
+      return await fn();
+    } finally {
+      this.fetching--;
+      this.fetchWaiters.shift()?.();
     }
   }
 
@@ -235,7 +356,7 @@ export class DappStakedPoolGate {
 
   private async persist(): Promise<void> {
     try {
-      await this.deps.store.save(Object.fromEntries(this.verdicts));
+      await this.deps.store.save({ verdicts: Object.fromEntries(this.verdicts), ancestors: Object.fromEntries(this.ancestors) });
     } catch (e) {
       debugLog('dApp staking: could not remember the pool verdicts', e);
     }

@@ -6,7 +6,7 @@ import {
   isStakedUnit,
   type DappStakedHoldings,
 } from './dappStaked';
-import { DappStakedPoolGate, type DappStakedPoolGateDeps, type PoolVerdict } from './dappStakedPoolGate';
+import { DappStakedPoolGate, type DappStakedPoolGateDeps, type PoolGateRecord } from './dappStakedPoolGate';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 import type Dexie from 'dexie';
 import { type StoredTransaction } from '@/models/transaction.types';
@@ -682,8 +682,8 @@ export class WalletBg {
     return new DappStakedPoolGate({
       sources: () => [...this.ownRecordSources(), backendSource(this.network)],
       store: {
-        load: () => getPrivate<Record<string, PoolVerdict>>(this.dappStakedPoolKey()),
-        save: (entries) => setPrivate(this.dappStakedPoolKey(), entries),
+        load: () => getPrivate<PoolGateRecord>(this.dappStakedPoolKey()),
+        save: (record) => setPrivate(this.dappStakedPoolKey(), record),
       },
       // A verdict that lands after a switch, a lock or a logout must not reach the store.
       active: () => this.servesLoggedWallet(),

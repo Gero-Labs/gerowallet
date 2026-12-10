@@ -780,7 +780,7 @@ describe('dApp-staked UTxOs: the partition', () => {
     }
 
     it('hides a position until its pool is verified, then shows it without another push', async () => {
-      const { bg } = loggedWallet(() => ({ verdict: 'verified' }));
+      const { bg } = loggedWallet(() => ({ verdict: 'verified', chain: [] }));
 
       await bg.applyUtxos([spendableUtxo(), position()]);
       expect(bg.dappStaked).toEqual({});
@@ -828,7 +828,7 @@ describe('dApp-staked UTxOs: the partition', () => {
       const wait = new Promise<void>((r) => { release = r; });
       const { bg } = loggedWallet(async () => {
         await wait;
-        return { verdict: 'verified' };
+        return { verdict: 'verified', chain: [] };
       });
 
       await bg.applyUtxos([spendableUtxo(), position()]);
@@ -841,7 +841,7 @@ describe('dApp-staked UTxOs: the partition', () => {
     });
 
     it('shows a remembered verdict at once on the next login, without checking again', async () => {
-      const { bg, wallet } = loggedWallet(() => ({ verdict: 'verified' }));
+      const { bg, wallet } = loggedWallet(() => ({ verdict: 'verified', chain: [] }));
       await bg.applyUtxos([spendableUtxo(), position()], true);
       await bg.dappStakedPoolGate.settled();
 
@@ -857,7 +857,7 @@ describe('dApp-staked UTxOs: the partition', () => {
     });
 
     it('does not carry one wallet\'s verdicts into another wallet', async () => {
-      const { bg } = loggedWallet(() => ({ verdict: 'verified' }));
+      const { bg } = loggedWallet(() => ({ verdict: 'verified', chain: [] }));
       await bg.applyUtxos([spendableUtxo(), position()]);
       await bg.dappStakedPoolGate.settled();
       expect(bg.dappStaked).toEqual(shown);
