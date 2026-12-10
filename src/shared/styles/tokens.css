@@ -298,6 +298,25 @@
   --g-chart-green: rgba(117, 224, 167, 0.7);
   --g-chart-amber-bar: rgba(253, 176, 34, 0.5);
   --g-chart-green-bar: rgba(117, 224, 167, 0.35);
+  /* Side panel (Task 11). Same rule: each dark value is the literal it replaced. */
+  /* Bottom-sheet drag handle and its hover */
+  --g-tint-30: rgba(255, 255, 255, 0.3);
+  --g-tint-50: rgba(255, 255, 255, 0.5);
+  /* The no-wallet screen's backdrop */
+  --g-canvas-soft: #0A0A0A;
+  /* An idle grey glyph (DUST battery icon when not charging) */
+  --g-icon-dim: #888888;
+  /* DUST battery gold: the charging icon and value */
+  --g-dust-gold: #ECC985;
+  --g-dust-gold-hi: #F3DDAE;
+  /* The Cardano cyan as an icon (pending dApp request banner) */
+  --g-cyan-icon: #33C7DD;
+  /* Midnight navy wells: the proof-server toggle track and the DUST bar track */
+  --g-navy-well-35: rgba(2, 6, 18, 0.35);
+  --g-navy-well-55: rgba(2, 6, 18, 0.55);
+  /* Secondary copy on promo artwork that stays dark in both themes (cashback
+     card): the same light grey in light, so no light override. */
+  --g-on-media-2: #B8BCC4;
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -507,6 +526,15 @@
   --g-chart-green: #12703F;
   --g-chart-amber-bar: rgba(131, 86, 0, 0.5);
   --g-chart-green-bar: rgba(18, 112, 63, 0.35);
+  --g-tint-30: rgba(15, 26, 36, 0.24);
+  --g-tint-50: rgba(15, 26, 36, 0.36);
+  --g-canvas-soft: #FFFFFF;
+  --g-icon-dim: #53606C;
+  --g-dust-gold: #7A5300;
+  --g-dust-gold-hi: #7A5300;
+  --g-cyan-icon: #0B7285;
+  --g-navy-well-35: rgba(15, 26, 36, 0.06);
+  --g-navy-well-55: rgba(15, 26, 36, 0.10);
 
   /* Illustration edges were white-on-dark; on light they need to be ink. */
   --g-iso-edge: rgba(15, 26, 36, 0.28);

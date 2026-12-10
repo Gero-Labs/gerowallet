@@ -3,7 +3,7 @@
     <!-- {{ $t('miniGero.stakepool') }} Row -->
     <div class="status-row">
       <div class="status-label">
-        <v-icon size="small" color="grey lighten-1" class="mr-1">mdi-server-network</v-icon>
+        <v-icon size="small" color="var(--g-icon-faint)" class="mr-1">mdi-server-network</v-icon>
         <span class="grey--text text--lighten-1 text-caption">{{ $t('miniGero.stakepool') }}</span>
       </div>
       <div class="status-value">
@@ -17,7 +17,7 @@
     <!-- DRep Row -->
     <div class="status-row">
       <div class="status-label">
-        <v-icon size="small" color="grey lighten-1" class="mr-1">mdi-vote</v-icon>
+        <v-icon size="small" color="var(--g-icon-faint)" class="mr-1">mdi-vote</v-icon>
         <span class="grey--text text--lighten-1 text-caption">{{ $t('miniGero.drep') }}</span>
       </div>
       <div class="status-value">
@@ -28,7 +28,7 @@
     <!-- Rewards Row -->
     <div class="status-row rewards-row">
       <div class="status-label">
-        <v-icon size="small" color="grey lighten-1" class="mr-1">mdi-gift-outline</v-icon>
+        <v-icon size="small" color="var(--g-icon-faint)" class="mr-1">mdi-gift-outline</v-icon>
         <span class="grey--text text--lighten-1 text-caption">{{ $t('miniGero.rewards') }}</span>
       </div>
       <div class="status-value d-flex align-center">

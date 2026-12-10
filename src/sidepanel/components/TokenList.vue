@@ -31,7 +31,7 @@
       <div class="token-left">
         <v-avatar size="36" class="token-avatar" :class="{ 'ada-avatar': !row.image }">
           <img v-if="row.image" :src="row.image" :alt="row.ticker" />
-          <v-icon v-else size="20" color="grey">mdi-circle-multiple-outline</v-icon>
+          <v-icon v-else size="20" color="var(--g-icon-faint)">mdi-circle-multiple-outline</v-icon>
         </v-avatar>
         <div class="token-info">
           <div class="token-name text-body-2 text-truncate" style="font-weight: 600">{{ row.ticker }}</div>

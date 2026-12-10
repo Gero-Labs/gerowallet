@@ -28,7 +28,7 @@ function openDashboard() {
   align-items: center;
   justify-content: center;
   height: 100vh;
-  background: #0a0a0a;
+  background: var(--g-canvas-soft);
 }
 
 .content {

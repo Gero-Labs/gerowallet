@@ -1,6 +1,6 @@
 {
-  "hexOccurrences": 503,
-  "hexDistinct": 226,
+  "hexOccurrences": 504,
+  "hexDistinct": 225,
   "fontSizeDistinct": 61,
   "radiusDistinct": 42,
   "zIndexDistinct": 16,
@@ -8,11 +8,11 @@
   "uppercase": 81,
   "infiniteAnimations": 55,
   "importantCount": 1432,
-  "lowAlphaText": 3,
+  "lowAlphaText": 0,
   "transitionAll": 1,
   "corruptedMdiNames": 0,
   "formatFnForks": 13,
   "clickableDivs": 88,
   "outlineNone": 16,
-  "rawMonoColors": 151
+  "rawMonoColors": 0
 }

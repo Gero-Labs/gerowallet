@@ -110,6 +110,7 @@ for (const [name, min] of [
   ['g-text-flat', 4.5], ['g-cyan-text', 4.5], ['g-link-hover', 4.5], ['g-dust-text', 4.5],
   ['g-icon-faint', 3.0],
   ['g-text-a60', 4.5], ['g-success-soft', 4.5], ['g-chart-cyan-axis', 4.5], ['g-chart-amber-axis', 4.5],
+  ['g-icon-dim', 3.0], ['g-dust-gold', 4.5], ['g-dust-gold-hi', 4.5], ['g-cyan-icon', 3.0],
 ]) {
   const hex = tok(name, 'light');
   for (const s of ['canvas', 'surface', 'raised', 'overlay']) checks.push([`[light] ${name} on ${s}`, hex, L[s], min]);

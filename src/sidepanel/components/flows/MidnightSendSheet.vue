@@ -59,7 +59,6 @@
                 :placeholder="$t('common.recipientAddress')"
                 variant="outlined"
                 density="compact"
-                theme="dark"
                 hide-details="auto"
                 class="mt-2"
                 :error-messages="recipientError"
@@ -117,7 +116,6 @@
                     item-title="ticker"
                     density="compact"
                     variant="outlined"
-                    theme="dark"
                     hide-details
                     attach
                     class="asset-select"
@@ -144,7 +142,6 @@
                     :step="amountStep"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     placeholder="0"
                     class="flex-grow-1"
@@ -183,7 +180,6 @@
                       autocomplete="off"
                       density="compact"
                       variant="outlined"
-                      theme="dark"
                       hide-details="auto"
                       :label="$t('midnight.sponsor.passwordLabel', { name: sponsorWallet.name })"
                     />
@@ -325,7 +321,6 @@
                     :type="showPassword ? 'text' : 'password'"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :placeholder="$t('miniGero.enterPassword')"
                     :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
