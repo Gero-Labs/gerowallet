@@ -24,7 +24,24 @@ export interface DappStakingDeployment {
    * receipt, not the stake key on the staked UTxO, is what unstakes it.
    */
   receiptPolicy?: string;
+  /**
+   * The dApp's own pools, where anyone can mint a genuine proof token through a pool of their
+   * own. When set, a position counts only when the transaction that staked it spent a UTxO at
+   * `configScriptHash` holding exactly one NFT of `poolNftPolicy` named in `poolNftNames`, and
+   * that spent UTxO is the one the proof token is named after (dappStakedPool.ts). A pool not
+   * in the list stays hidden until it is reviewed and added. Fails closed.
+   */
+  pools?: DappStakingPools;
   evidence: { stakingTx: string; source: string; reviewedAt: string };
+}
+
+export interface DappStakingPools {
+  /** Payment script hash of the address a pool's config UTxO sits at (56 lowercase hex). */
+  configScriptHash: string;
+  /** Policy of the pool NFT a real pool's config UTxO holds (56 lowercase hex). */
+  poolNftPolicy: string;
+  /** Asset names (hex) of the dApp's own pool NFTs under that policy. */
+  poolNftNames: readonly string[];
 }
 
 export const DAPP_STAKING_MAINNET: readonly DappStakingDeployment[] = [
@@ -88,6 +105,25 @@ const HASH_56 = /^[0-9a-f]{56}$/;
 const UNIT = /^[0-9a-f]{56}(?:[0-9a-f]{2})*$/;
 const TX_ID = /^[0-9a-f]{64}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** A non-empty asset name: 1 to 32 bytes as lowercase hex. */
+const ASSET_NAME = /^(?:[0-9a-f]{2}){1,32}$/;
+
+/**
+ * The pools, normalized (hashes and names trimmed and lower-cased, names deduplicated), or null
+ * when anything is missing or malformed: the hashes must be 56 lowercase hex and the names a
+ * non-empty list of 1 to 32 byte hex asset names.
+ */
+function validPools(pools: unknown): DappStakingPools | null {
+  if (!pools || typeof pools !== 'object') return null;
+  const p = pools as Partial<DappStakingPools>;
+  const configScriptHash = String(p.configScriptHash ?? '').trim().toLowerCase();
+  const poolNftPolicy = String(p.poolNftPolicy ?? '').trim().toLowerCase();
+  if (!HASH_56.test(configScriptHash) || !HASH_56.test(poolNftPolicy)) return null;
+  if (!Array.isArray(p.poolNftNames) || p.poolNftNames.length === 0) return null;
+  const names = [...new Set(p.poolNftNames.map((n) => String(n).trim().toLowerCase()))];
+  if (!names.every((n) => ASSET_NAME.test(n))) return null;
+  return { configScriptHash, poolNftPolicy, poolNftNames: names };
+}
 
 /** The review evidence, trimmed, or null when any part is missing or malformed. */
 function validEvidence(evidence: DappStakingDeployment['evidence'] | undefined): DappStakingDeployment['evidence'] | null {
@@ -102,7 +138,8 @@ function validEvidence(evidence: DappStakingDeployment['evidence'] | undefined):
 /**
  * Keeps only well-formed entries: script hash and proof policy (and the receipt policy, when
  * given, which must differ from the proof policy) are 56 lowercase hex, every
- * staked unit is 56+ hex (policy id plus optional asset name), the dApp name is not blank, the
+ * staked unit is 56+ hex (policy id plus optional asset name), `pools`, when given, is well formed
+ * (validPools; a malformed one drops the entry), the dApp name is not blank, the
  * evidence names a 64-hex staking tx, a non-empty source and a YYYY-MM-DD review date (an entry
  * without review evidence is not reviewed), ids are unique (the first wins). Values are trimmed
  * and hashes lower-cased. Everything downstream takes the result as granted.
@@ -122,7 +159,9 @@ export function validDappStakingDeployments(
     const units = (entry.stakedUnits ?? []).map((u) => String(u).trim().toLowerCase());
     const dappName = String(entry.dappName ?? '').trim();
     const evidence = validEvidence(entry.evidence);
+    const pools = entry.pools === undefined ? undefined : validPools(entry.pools);
     if (!id || ids.has(id)) continue;
+    if (pools === null) continue;
     if (!dappName || !evidence) continue;
     if (!HASH_56.test(scriptHash) || !HASH_56.test(proofPolicy)) continue;
     if (receiptPolicy !== undefined && (!HASH_56.test(receiptPolicy) || receiptPolicy === proofPolicy)) continue;
@@ -135,6 +174,7 @@ export function validDappStakingDeployments(
       scriptHash,
       proofPolicy,
       ...(receiptPolicy !== undefined ? { receiptPolicy } : {}),
+      ...(pools !== undefined ? { pools } : {}),
       stakedUnits: units,
       evidence,
     });

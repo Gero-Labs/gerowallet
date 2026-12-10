@@ -94,6 +94,56 @@ describe('validDappStakingDeployments', () => {
   });
 });
 
+describe('validDappStakingDeployments: pools', () => {
+  const pools = (over: Partial<NonNullable<DappStakingDeployment['pools']>> = {}): DappStakingDeployment['pools'] => ({
+    configScriptHash: 'e'.repeat(56),
+    poolNftPolicy: 'f'.repeat(56),
+    poolNftNames: ['01'.repeat(32), 'ab'],
+    ...over,
+  });
+
+  it('keeps an entry with well-formed pools, normalized', () => {
+    const out = validDappStakingDeployments([entry({
+      pools: pools({
+        configScriptHash: ` ${'E'.repeat(56)} `,
+        poolNftPolicy: 'F'.repeat(56),
+        poolNftNames: [' AB ', 'ab', '01'.repeat(32)],
+      }),
+    })]);
+    expect(out).toHaveLength(1);
+    expect(out[0].pools).toEqual({
+      configScriptHash: 'e'.repeat(56),
+      poolNftPolicy: 'f'.repeat(56),
+      poolNftNames: ['ab', '01'.repeat(32)],
+    });
+  });
+
+  it('leaves an entry without pools without the field', () => {
+    expect(validDappStakingDeployments([entry()])[0]).not.toHaveProperty('pools');
+  });
+
+  it('drops an entry whose config script hash or pool NFT policy is not 56 lowercase hex', () => {
+    expect(validDappStakingDeployments([entry({ pools: pools({ configScriptHash: 'e'.repeat(55) }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ configScriptHash: '' }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftPolicy: 'g'.repeat(56) }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftPolicy: undefined as unknown as string }) })])).toEqual([]);
+  });
+
+  it('drops an entry whose pool NFT names are empty, odd-length, not hex or longer than 64', () => {
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftNames: [] }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftNames: ['abc'] }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftNames: ['zz'] }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftNames: [''] }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftNames: ['ab'.repeat(33)] }) })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: pools({ poolNftNames: 'ab' as unknown as string[] }) })])).toEqual([]);
+  });
+
+  it('drops an entry whose pools is not an object', () => {
+    expect(validDappStakingDeployments([entry({ pools: 'x' as unknown as DappStakingDeployment['pools'] })])).toEqual([]);
+    expect(validDappStakingDeployments([entry({ pools: null as unknown as DappStakingDeployment['pools'] })])).toEqual([]);
+  });
+});
+
 describe('shipped lists', () => {
   it('are empty until a deployment is reviewed', () => {
     expect(DAPP_STAKING_MAINNET).toEqual([]);
