@@ -3,7 +3,7 @@
     <!-- Wavy background image (same as dashboard) -->
     <div
       class="mini-bg"
-      :class="{ 'mini-bg--midnight': isMidnight, 'mini-bg--cardano': isCardanoBg }"
+      :class="{ 'mini-bg--midnight': isMidnight, 'mini-bg--cardano': isCardanoBg, 'is-light': resolvedTheme === 'light' }"
       :style="{ backgroundImage: `url(${bgImage})` }"
     ></div>
 
@@ -37,6 +37,7 @@ import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain } from '@/models/types';
 import { useChainContext } from '../composables/useChainContext';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 const showSwap = ref(false);
 
@@ -146,20 +147,27 @@ watch(() => route.path, (to) => {
   filter: brightness(0.6);
   mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 8%,
-    rgba(0, 0, 0, 0.5) 18%,
-    rgba(0, 0, 0, 0.15) 30%,
-    rgba(0, 0, 0, 0) 42%
+    rgba(0, 0, 0, 1) 0%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 1) 8%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 0.5) 18%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 0.15) 30%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 0) 42% /* theme-invariant: a mask reads only alpha */
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 8%,
-    rgba(0, 0, 0, 0.5) 18%,
-    rgba(0, 0, 0, 0.15) 30%,
-    rgba(0, 0, 0, 0) 42%
+    rgba(0, 0, 0, 1) 0%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 1) 8%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 0.5) 18%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 0.15) 30%, /* theme-invariant: a mask reads only alpha */
+    rgba(0, 0, 0, 0) 42% /* theme-invariant: a mask reads only alpha */
   );
+}
+
+/* Light (Frost): the same artwork inverted with the hues turned back, as the
+   dashboard does, so the black sky becomes white and the chain colours stay.
+   Replaces the dark brightness filters; `is-light` is bound only in light. */
+.mini-bg.is-light {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .mini-content {

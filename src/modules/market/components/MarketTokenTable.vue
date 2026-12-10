@@ -57,7 +57,7 @@
     <!-- Token name column -->
     <template v-slot:[`item.name`]="{ item }">
       <div class="name-cell d-flex align-center">
-        <div class="token-avatar mr-2" style="position: relative; width: 26px; height: 26px; flex-shrink: 0;">
+        <div :class="['token-avatar', 'mr-2', { 'g-logo-mono': item.ticker === 'NIGHT' }]" style="position: relative; width: 26px; height: 26px; flex-shrink: 0;">
           <v-avatar size="26">
             <img v-if="item.img" :src="item.img" :alt="`${item.ticker} Logo`" @error="handleImgError" />
             <img v-else-if="chainLogo" :src="chainLogo" :alt="`${item.ticker} Logo`" style="opacity: 0.5" />
@@ -78,7 +78,7 @@
           <v-icon
             v-else-if="item.isSnekFun"
             class="snek-badge"
-            style="position: absolute; right: -4px; bottom: -4px; font-size: 14px; color: #A3E635; background: var(--g-surface); border-radius: 50%;"
+            style="position: absolute; right: -4px; bottom: -4px; font-size: 14px; color: var(--g-snek-lime); background: var(--g-surface); border-radius: 50%;"
             :title="$t(LAUNCHPADS.snekfun.labelKey)"
             :icon="LAUNCHPADS.snekfun.icon"
           />
@@ -197,7 +197,7 @@
         <polyline
           :points="sparklinePoints(item.sparkline)"
           fill="none"
-          :stroke="sparklineColor(item.sparkline, item.change24h, item.change7d)"
+          :style="{ stroke: sparklineColor(item.sparkline, item.change24h, item.change7d) }"
           stroke-width="1.5"
           stroke-linejoin="round"
           stroke-linecap="round"
@@ -728,11 +728,12 @@ function sparklinePoints(series: number[]): string {
  * close *before* it; for a sparse token the two can have opposite signs.
  */
 function sparklineColor(series: number[], change24h?: number | null, change7d?: number | null): string {
-  if (!series || series.length < 2) return '#A3A3A3';
+  // Returned as CSS (a style, not the stroke attribute) so tokens can be used.
+  if (!series || series.length < 2) return 'var(--g-text-flat)';
   if (change24h != null && Number.isFinite(change24h)) return changeColor(change24h);
   const hasChange = change7d != null && Number.isFinite(change7d) && change7d !== 0;
   const up = hasChange ? change7d > 0 : series[series.length - 1] >= series[0];
-  return up ? '#47CD89' : '#F97066';
+  return up ? 'var(--g-success)' : 'var(--g-error)';
 }
 
 function changeIcon(change: number): string {
@@ -924,6 +925,13 @@ html .holdings-listed-chip {
   max-width: 100px;
 }
 
+/* The percentage sits on the fill: dark keeps the chain gradient (the global
+   progress rule's default), light a pale accent so the ink label stays readable.
+   The global rule in ContentLayout reads --g-progress-fill. */
+.allocation-bar {
+  --g-progress-fill: var(--g-alloc-fill);
+}
+
 .allocation-label {
   font-size: 11px;
   color: var(--g-text-1);
@@ -959,7 +967,7 @@ html .holdings-listed-chip {
   width: 50px;
   height: 12px;
   border-radius: 4px;
-  background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.04) 75%);
+  background: linear-gradient(90deg, var(--g-tint-04) 25%, var(--g-tint-08) 50%, var(--g-tint-04) 75%);
   background-size: 200% 100%;
   animation: pnlShimmer 1.5s infinite;
 }

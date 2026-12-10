@@ -315,7 +315,7 @@
                         </v-icon>
                       </div>
                       <v-list-item-title style="font-size: 13px;">
-                        <v-icon size="x-small" color="#A3E635" class="mr-1" :icon="LAUNCHPADS.snekfun.icon" />{{ $t(LAUNCHPADS.snekfun.labelKey) }}
+                        <v-icon size="x-small" color="var(--g-snek-lime)" class="mr-1" :icon="LAUNCHPADS.snekfun.icon" />{{ $t(LAUNCHPADS.snekfun.labelKey) }}
                       </v-list-item-title>
                     </v-list-item>
                     <!-- Solada tokens (curve-stage and graduated): same contract as snek.fun -->
@@ -1496,9 +1496,9 @@ function closeDustRegistration() {
 
 .skeleton-line {
   background: linear-gradient(90deg,
-    rgba(255, 255, 255, 0.04) 25%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(255, 255, 255, 0.04) 75%
+    var(--g-tint-04) 25%,
+    var(--g-tint-08) 50%,
+    var(--g-tint-04) 75%
   );
   background-size: 200% 100%;
   animation: shimmer 1.2s ease infinite;
@@ -1535,17 +1535,16 @@ function closeDustRegistration() {
   min-width: 220px;
   padding-bottom: 4px !important;
   background:
-    linear-gradient(135deg, rgba(19, 22, 27, 0.75) 0%, rgba(19, 22, 27, 0.65) 100%),
+    linear-gradient(135deg, var(--g-panel-fill-75) 0%, var(--g-panel-fill-65) 100%),
     radial-gradient(circle at 20% 50%, rgba(45, 240, 247, 0.04) 0%, transparent 50%),
-    radial-gradient(circle at 80% 20%, rgba(255, 255, 255, 0.03) 0%, transparent 50%) !important;
+    radial-gradient(circle at 80% 20%, var(--g-tint-03) 0%, transparent 50%) !important;
   background-color: transparent !important;
   backdrop-filter: blur(24px) saturate(1.8) !important;
   -webkit-backdrop-filter: blur(24px) saturate(1.8) !important;
   border: 1px solid var(--g-hairline-3) !important;
   border-radius: var(--g-r-card) !important;
   box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    var(--g-shadow-glass),
     inset -1px 0 0 rgba(45, 240, 247, 0.08) !important;
   isolation: isolate !important;
 }

@@ -5,7 +5,7 @@
         <v-card flat variant="outlined" class="liquid-glass" style="min-height: calc(100vh - 80px);">
           <v-row no-gutters v-if="!musicPlaylist?.length" class="fill-height align-center justify-center"   style="min-height: calc(-80px + 100vh)">
             <v-col cols="12" class="text-center pa-8">
-              <v-icon size="64" color="grey lighten-1">mdi-music-off</v-icon>
+              <v-icon size="64" color="var(--g-icon-faint)">mdi-music-off</v-icon>
               <div class="mt-4 text-h6 grey--text text--lighten-1">{{ $t('emptyState.noMediaNFTs') }}</div>
               <div class="mt-2 body-2 grey--text">{{ $t('emptyState.noMediaNFTsDescription') }}</div>
             </v-col>
@@ -66,7 +66,7 @@
                                 >
                                   <v-progress-circular
                                     indeterminate
-                                    color="grey lighten-5"
+                                    color="var(--g-icon-faint)"
                                   ></v-progress-circular>
                                 </v-row>
                               </template>
@@ -167,7 +167,7 @@ const isCurrentTrack = (track: MusicTrack) => {
   display: flex;
   justify-content: center;
   margin-inline: auto;
-  background-color: black;
+  background-color: black; /* theme-invariant: behind video */
 }
 
 .video-container.theater,
@@ -193,7 +193,7 @@ video {
   bottom: 0;
   left: 0;
   right: 0;
-  color: white;
+  color: white; /* theme-invariant: controls over video */
   z-index: 100;
   opacity: 0;
   transition: opacity 150ms ease-in-out;
@@ -203,7 +203,7 @@ video {
   content: "";
   position: absolute;
   bottom: 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, .75), transparent);
+  background: linear-gradient(to top, rgba(0, 0, 0, .75), transparent); /* theme-invariant: shade over video */
   width: 100%;
   aspect-ratio: 6 / 1;
   z-index: -1;
@@ -360,7 +360,7 @@ video {
   transform: translate(-50%, -100%);
   left: calc(var(--preview-position) * 100%);
   border-radius: .25rem;
-  border: 2px solid white;
+  border: 2px solid white; /* theme-invariant: frame over video */
   display: none;
 }
 
@@ -403,8 +403,8 @@ video {
   position: -webkit-sticky; /* For Safari */
   position: sticky;
   top: 0;
-  color: white;
-  background-color: #1E1E1E; /* Adjust as needed */
+  color: var(--g-text-0);
+  background-color: var(--g-sticky-fill);
   z-index: 1; /* Make sure it stays above other content */
   padding-top: 8px; /* Adjust padding as needed */
   padding-bottom: 8px;
@@ -418,7 +418,7 @@ video {
 }
 
 .current-playing .v-list-item-title {
-  color: #00c7f3 !important;
+  color: var(--g-cyan-text) !important;
   font-weight: 600 !important;
 }
 

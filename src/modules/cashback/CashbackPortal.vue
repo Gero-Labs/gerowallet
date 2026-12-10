@@ -36,6 +36,7 @@ import networks from '@/utils/networks';
 import snackbar from '@/plugins/snackbar';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import CashbackSignDialog, { type CashbackSignature } from './CashbackSignDialog.vue';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import {
   isTrustedPortalMessage,
   pinnedPortalUrl,
@@ -52,7 +53,8 @@ const portalUrl = ref('');
 const loading = ref(false);
 const errorState = ref(false);
 
-const theme = 'dark';
+// The portal is asked for the theme the wallet shows now (Bring styles it).
+const theme = () => resolvedTheme.value;
 
 /** Bumped whenever the portal document is torn down (leaving the page), so a
  *  bootstrap still in flight from before never loads into or posts to the new one. */
@@ -108,7 +110,7 @@ async function bootstrap(reason: 'initial' | 'resync' = 'initial') {
   }
   const started = generation;
   try {
-    const res = await cashbackApi.portal(baseAddress(), theme);
+    const res = await cashbackApi.portal(baseAddress(), theme());
     if (started !== generation) return;
     if (reason === 'initial' || !portalUrl.value) {
       // Only a pinned portal origin is ever loaded (and so ever trusted to
@@ -213,6 +215,15 @@ watch(() => walletStore.loggedWallet?.baseAddress, (addr, prev) => {
   if (portalUrl.value && active) bootstrap('resync');
 });
 
+// The theme is baked into the portal document, so a switch reloads it with a fresh
+// bootstrap (the same path as a return visit), dropping anything in flight.
+watch(resolvedTheme, (next, prev) => {
+  if (next === prev || !active) return;
+  generation++;
+  portalUrl.value = '';
+  bootstrap('initial');
+});
+
 onMounted(() => {
   window.addEventListener('message', onMessage);
   active = true;
@@ -253,7 +264,12 @@ onBeforeUnmount(() => {
 .portal-frame {
   flex: 1; width: 100%; min-height: 0; border: 0; display: block;
   color-scheme: normal;
-  background: transparent;
+  /* Bring's portal is dark whatever theme it is asked for (the backend does not
+     pass it on yet), so in light it sits on a dark panel instead of the page. */
+  background: var(--g-portal-backdrop);
+}
+:root[data-theme='light'] .portal-frame {
+  border-radius: var(--g-r-card);
 }
 /* Normal flex-flow (not absolute) so the loading/error state stays inside the
    portal's own box and never overlaps sibling chrome (e.g. quick actions). */

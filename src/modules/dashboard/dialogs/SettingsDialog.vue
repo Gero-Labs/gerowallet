@@ -14,7 +14,7 @@
       <v-tabs
         align-tabs="center"
         v-model="tab"
-        color="white"
+        color="var(--g-text-0)"
         class="v-tabs-border-bottom mb-0"
         bg-color="transparent"
         show-arrows
@@ -151,7 +151,7 @@ function loadingChange(val: boolean) {
 </script>
 <style>
 .v-tabs-border-bottom {
-  border-bottom: 2px #333333 solid;
+  border-bottom: 2px var(--g-line-333) solid;
   margin-bottom: 1rem;
 }
 

@@ -83,7 +83,7 @@ const dividerCount = computed(() => (props.small ? 7 : 11));
   position: relative;
   flex: 1;
   border-radius: var(--g-r-control);
-  background: rgba(2, 6, 18, 0.55);
+  background: var(--g-navy-well-55);
   border: 1px solid rgba(236, 201, 133, 0.12);
   overflow: hidden;
 }
@@ -96,7 +96,7 @@ const dividerCount = computed(() => (props.small ? 7 : 11));
 .battery__cells--unk {
   background:
     repeating-linear-gradient(135deg, rgba(236, 201, 133, 0.06) 0 4px, transparent 4px 10px),
-    rgba(2, 6, 18, 0.55);
+    var(--g-navy-well-55);
 
   .battery__divider {
     background: rgba(236, 201, 133, 0.18);
@@ -107,7 +107,7 @@ const dividerCount = computed(() => (props.small ? 7 : 11));
   border-color: var(--g-hairline-2);
 
   .battery__divider {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--g-tint-08);
   }
 }
 
@@ -135,7 +135,7 @@ const dividerCount = computed(() => (props.small ? 7 : 11));
 }
 
 .battery__divider--covered {
-  background: rgba(0, 0, 0, 0.38);
+  background: rgba(0, 0, 0, 0.38); /* theme-invariant: divider drawn on the fixed violet fill */
 }
 
 .battery__nub {

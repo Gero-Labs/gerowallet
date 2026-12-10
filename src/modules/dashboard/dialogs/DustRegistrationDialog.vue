@@ -97,7 +97,7 @@
       <div class="flow-diagram">
         <div class="flow-stop">
           <div class="flow-stop-icon flow-stop-icon--cardano">
-            <v-icon size="small" color="white">mdi-link-variant</v-icon>
+            <v-icon size="small" color="white">mdi-link-variant</v-icon> <!-- theme-invariant: on the fixed coloured flow-stop disc -->
           </div>
           <div class="flow-stop-label">Cardano cNIGHT</div>
         </div>
@@ -107,7 +107,7 @@
         </div>
         <div class="flow-stop">
           <div class="flow-stop-icon flow-stop-icon--validator">
-            <v-icon size="small" color="white">mdi-shield-key</v-icon>
+            <v-icon size="small" color="white">mdi-shield-key</v-icon> <!-- theme-invariant: on the fixed coloured flow-stop disc -->
           </div>
           <div class="flow-stop-label">{{ t('midnight.flowValidator') }}</div>
         </div>
@@ -117,7 +117,7 @@
         </div>
         <div class="flow-stop">
           <div class="flow-stop-icon flow-stop-icon--midnight">
-            <v-icon size="small" color="white">mdi-star-four-points</v-icon>
+            <v-icon size="small" color="white">mdi-star-four-points</v-icon> <!-- theme-invariant: on the fixed coloured flow-stop disc -->
           </div>
           <div class="flow-stop-label">{{ t('midnight.flowDust') }}</div>
         </div>

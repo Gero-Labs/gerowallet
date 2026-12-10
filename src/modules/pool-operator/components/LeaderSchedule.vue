@@ -362,7 +362,7 @@ watch(scheduleView, () => {
 }
 
 .slot-item:last-child { border-bottom: none; }
-.slot-item:hover { background: rgba(255,255,255,0.02); }
+.slot-item:hover { background: var(--g-tint-02); }
 
 .slot-past { opacity: 0.45; }
 .slot-next {

@@ -174,7 +174,7 @@
 
           <div v-if="!candlesLoading && convertedCandles.length === 0" class="chart-no-data d-flex align-center justify-center" :style="{ height: chartHeight }">
             <div class="text-center">
-              <v-icon color="grey" size="32" class="mb-2">mdi-chart-line-variant</v-icon>
+              <v-icon color="var(--g-icon-faint)" size="32" class="mb-2">mdi-chart-line-variant</v-icon>
               <div class="text--secondary text-caption">{{ $t('market.noChartData') }}</div>
             </div>
           </div>
@@ -841,7 +841,7 @@ watch(selectedCurrency, () => {
   padding: 1px 7px;
   border-radius: var(--g-r-chip);
   background: rgba(232, 199, 137, 0.14);
-  color: rgb(245, 224, 178);
+  color: var(--g-dust-text);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -853,7 +853,7 @@ watch(selectedCurrency, () => {
 }
 
 .dust-reg-status.is-live {
-  color: rgb(245, 224, 178);
+  color: var(--g-dust-text);
 }
 
 .dust-reg-tx {

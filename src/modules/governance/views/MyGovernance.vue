@@ -1049,7 +1049,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   height: 2px;
   background: var(--g-hairline-3);
 }
-.my-governance__hero--success::before { background: var(--g-grad); }
+.my-governance__hero--success::before { background: var(--g-grad-ui); }
 .my-governance__hero--warning::before { background: var(--g-warning); }
 .my-governance__hero--critical::before { background: var(--g-error); }
 .my-governance__hero-top {

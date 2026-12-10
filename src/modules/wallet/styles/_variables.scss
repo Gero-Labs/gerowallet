@@ -12,16 +12,18 @@ $tier-pro-purple: #9c27b0;
 $tier-pro-pink: #e91e63;
 $tier-pro-orange: #ff9800;
 
-$background-dark: #0c0e12;
-$background-card: #13161b;
-$background-secondary: #22262f;
+// Neutrals are theme tokens (tokens.css): each dark value is the literal this
+// file carried, so dark renders unchanged. Never pass these to a sass colour
+// function (lighten, rgba): they are var() references.
+$background-card: var(--g-card-ink);
+$background-card-hover: var(--g-card-ink-hover); // was the card fill lightened by 2%
+$background-secondary: var(--g-line-222);
 
-$text-primary: #f7f7f7;
-$text-secondary: #cecfd2;
-$text-muted: #94979c;
+$text-primary: var(--g-text-snow);
+$text-secondary: var(--g-text-pale);
 
-$border-primary: #373a41;
-$border-secondary: #22262f;
+$border-primary: var(--g-line-373);
+$border-secondary: var(--g-line-222);
 
 // Typography
 $font-family-primary: 'Inter Variable', 'Inter', sans-serif;
@@ -62,11 +64,8 @@ $border-radius-lg: 12px;
 $border-radius-xl: 16px;
 $border-radius-full: 9999px;
 
-// Shadows. These were all rgba(255,255,255,0) — fully transparent, so all 12
-// consumer sites rendered no elevation at all. Real dark-theme values now.
-$shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-$shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
-$shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
+// Shadows: the sheet shadow token (its dark value is the literal this was).
+$shadow-lg: var(--g-shadow-sheet);
 $shadow-button: inset 0px -2px 0px 0px rgba(12, 14, 18, 0.05), inset 0px 0px 0px 1px rgba(12, 14, 18, 0.18);
 
 // Breakpoints

@@ -33,7 +33,7 @@
       <div class="tx-hero__value">
         <div class="tx-hero__amount">
           <span v-if="verb" class="t-caption">{{ verb }}</span>
-          <span :class="['t-display', 'g-num', 'tx-hero__amount-value', amountClass]">{{ heroAmount }}</span>
+          <span :class="[noBalanceChange ? 't-title' : 't-display', 'g-num', 'tx-hero__amount-value', amountClass]">{{ heroAmount }}</span>
           <span v-if="fiatLine" class="t-caption g-num">{{ fiatLine }}</span>
         </div>
         <span :class="['tx-status', `tx-status--${status}`]">
@@ -451,7 +451,7 @@ import TxTag from '@/modules/transactions/components/TxTag.vue';
 import TxFlowDiagram from '@/shared/components/TxFlowDiagram.vue';
 import { useTxFlow } from '@/shared/composables/useTxFlow';
 import filters from '@/shared/utils/filters';
-import { resolveAsset } from '@/shared/utils/resolver';
+import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import ReportDialog from '@/shared/dialogs/ReportDialog.vue';
 import { Cardano, Serialization } from '@cardano-sdk/core';
@@ -634,13 +634,20 @@ const verb = computed(() => {
   return '';
 });
 
+// Settled, with no ADA and no token moved for the wallet's own keys (an order moving
+// between DEX contracts, say): said in words instead of "+ ₳0".
+const noBalanceChange = computed(() => status.value === 'confirmed' && adaDelta.value === 0 && ledger.value.length === 0);
+
 const heroAmount = computed(() =>
-  withMinusSign(filters.toCurrency(adaDelta.value, true, 0, currencySymbol.value, '', false))
+  noBalanceChange.value
+    ? t('transactions.noBalanceChange')
+    : withMinusSign(filters.toCurrency(adaDelta.value, true, 0, currencySymbol.value, '', false))
 );
 
 const amountClass = computed(() => {
   if (status.value === 'failed') return 'tx-hero__amount-value--failed';
   if (status.value === 'pending') return 'tx-hero__amount-value--pending';
+  if (noBalanceChange.value) return 'tx-hero__amount-value--none';
   return adaDelta.value > 0 ? 'tx-hero__amount-value--in' : '';
 });
 
@@ -673,7 +680,11 @@ const ioSummary = computed(() =>
  */
 const withMarketImage = (info: ReturnType<typeof resolveAsset>) => {
   const marketImg = info?.unit ? getTokenByUnit(info.unit)?.img : undefined;
-  return marketImg ? { ...info, img: marketImg } : info;
+  const withMarket = marketImg ? { ...info, img: marketImg } : info;
+  // NIGHT wears the bundled Midnight mark, which the light theme draws black.
+  if (!withMarket?.img) return withMarket;
+  const img = applyTokenImageOverride(withMarket.ticker || withMarket.name, withMarket.img);
+  return img === withMarket.img ? withMarket : { ...withMarket, img };
 };
 
 const txAssets = computed(() => {

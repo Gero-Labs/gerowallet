@@ -67,7 +67,7 @@
                     <v-list-item-subtitle class="text-caption">{{ result.subtitle }}</v-list-item-subtitle>
                   </div>
                   <div class="ma-0 g-list-action">
-                    <v-icon size="x-small" color="grey lighten-1">mdi-chevron-right</v-icon>
+                    <v-icon size="x-small" color="var(--g-icon-faint)">mdi-chevron-right</v-icon>
                   </div>
                 </v-list-item>
               </v-list>
@@ -76,7 +76,7 @@
 
           <!-- Loading more from API -->
           <div v-if="searching" class="text-center py-2">
-            <v-progress-circular indeterminate size="16" width="2" color="grey" />
+            <v-progress-circular indeterminate size="16" width="2" color="var(--g-icon-faint)" />
           </div>
         </template>
       </div>
@@ -254,7 +254,7 @@ watch(isOpen, (val) => {
 
 <style scoped>
 .global-search-card {
-  background-color: #1a2035 !important;
+  background-color: var(--g-search-card) !important;
 }
 
 .global-search-input {
@@ -282,7 +282,7 @@ watch(isOpen, (val) => {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: #8e99a4;
+  color: var(--g-search-heading);
   padding: 10px 16px 4px;
 }
 
@@ -294,11 +294,11 @@ watch(isOpen, (val) => {
 
 .global-search-item:hover,
 .global-search-item-active {
-  background-color: rgba(255, 255, 255, 0.06) !important;
+  background-color: var(--g-tint-06) !important;
 }
 
 .global-search-footer {
-  background-color: rgba(0, 0, 0, 0.15);
+  background-color: var(--g-recess);
 }
 
 .monospace {

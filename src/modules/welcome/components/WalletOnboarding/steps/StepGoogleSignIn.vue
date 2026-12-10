@@ -3,7 +3,7 @@
     <div class="step-scroll">
     <div class="google-signin-panel glass-tier">
       <div class="google-signin-icon">
-        <v-avatar size="56" color="rgba(255,255,255,0.05)">
+        <v-avatar size="56" color="var(--g-tint-05)">
           <v-img :src="google"  width="28" />
         </v-avatar>
       </div>

@@ -35,17 +35,17 @@
       <v-layout>
         <v-row no-gutters>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{
+            <v-card-title class="pt-0" style="color: var(--g-text-0)">{{
               pool.block_count?.toLocaleString('en-US')
             }}</v-card-title>
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.lifetimeBlocks') }}</v-card-subtitle>
           </v-col>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{ pool.live_delegators }}</v-card-title>
+            <v-card-title class="pt-0" style="color: var(--g-text-0)">{{ pool.live_delegators }}</v-card-title>
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.liveDelegators') }}</v-card-subtitle>
           </v-col>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{
+            <v-card-title class="pt-0" style="color: var(--g-text-0)">{{
               filters.toCurrency(
                 pool.live_stake,
                 false,
@@ -56,14 +56,14 @@
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.liveStake') }}</v-card-subtitle>
           </v-col>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white"
+            <v-card-title class="pt-0" style="color: var(--g-text-0)"
               >{{ pool.ros?.toLocaleString('en-US', { maximumFractionDigits: 2 }) }}%
             </v-card-title>
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.ros') }}</v-card-subtitle>
           </v-col>
         </v-row>
       </v-layout>
-      <v-card-title class="pt-0 px-0" style="color: white">
+      <v-card-title class="pt-0 px-0" style="color: var(--g-text-0)">
         <v-progress-linear
           rounded
           :color="filters.getColor(pool.live_saturation)"

@@ -15,10 +15,10 @@
 
       <div class="promo-content">
         <div class="promo-text">
-          <div class="promo-title text-subtitle-2 white--text font-weight-bold cashback-title-text">
+          <div class="promo-title text-subtitle-2 font-weight-bold cashback-title-text">
             {{ $t('miniGero.cashback') }}
           </div>
-          <div class="promo-subtitle text-caption" style="color: var(--g-text-2);">
+          <div class="promo-subtitle text-caption">
             {{ $t('miniGero.cashbackPoweredBy') }}
           </div>
         </div>
@@ -108,8 +108,8 @@ function openCashback() {
 /* Mask the glow to only show at the edges — center is transparent so background shows through */
 .ai-glow {
   -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
+    linear-gradient(#fff 0 0) content-box, /* theme-invariant: a mask reads only alpha */
+    linear-gradient(#fff 0 0); /* theme-invariant: a mask reads only alpha */
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   padding: 3px;
@@ -150,11 +150,15 @@ function openCashback() {
   font-size: 14px !important;
 }
 
+/* The card is dark green artwork in both themes, so its copy stays light: the
+   title as .white--text drew it in dark (--g-text-1), the subtitle as --g-text-2. */
 .cashback-title-text {
+  color: var(--g-on-media);
   text-shadow: 0 1px 8px rgba(71, 205, 137, 0.3);
 }
 
 .promo-subtitle {
+  color: var(--g-on-media-2);
   font-size: 11px !important;
   line-height: 1.3;
 }

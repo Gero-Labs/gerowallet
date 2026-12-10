@@ -315,7 +315,7 @@ const DREP_FORMAT_LABELS: Record<DrepFormat, string> = { cip129: 'CIP-129', cip1
 const USED_PREVIEW_COUNT = 6;
 const QR_SIZE = 192;
 const QR_EXPORT_SIZE = 1024;
-const QR_BACKGROUND = '#ffffff';
+const QR_BACKGROUND = '#ffffff'; // theme-invariant: scanners need the QR on white
 const COPIED_FEEDBACK_MS = 1600;
 
 const selected = ref('payment');
@@ -736,7 +736,7 @@ onBeforeUnmount(() => {
   padding: var(--g-s-1);
   border-radius: var(--g-r-card);
   border: 1px solid var(--g-hairline-1);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--g-tint-04);
 }
 
 .receive-segment {
@@ -770,7 +770,7 @@ onBeforeUnmount(() => {
   border-color: var(--g-hairline-2);
   color: var(--g-text-1);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 2px var(--g-drop-40);
 }
 
 .receive-segment__dot {
@@ -789,7 +789,7 @@ onBeforeUnmount(() => {
   padding: var(--g-s-5);
 }
 
-/* Justified solid: a QR needs a white quiet zone to scan. */
+/* Justified solid, a QR needs a white quiet zone to scan: theme-invariant */
 .receive-qr {
   flex: 0 0 auto;
   width: 212px;
@@ -797,14 +797,14 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   padding: 10px;
   border-radius: var(--g-r-card);
-  background: rgb(255, 255, 255);
+  background: rgb(255, 255, 255); /* theme-invariant: scanners need the QR on white */
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .receive-qr--empty {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--g-tint-04);
   border: 1px dashed var(--g-hairline-2);
 }
 
@@ -916,7 +916,7 @@ onBeforeUnmount(() => {
 
 .receive-format--active {
   color: var(--g-text-1);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-08);
   border-color: var(--g-hairline-3);
 }
 
@@ -999,7 +999,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   border-radius: var(--g-r-control);
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--g-tint-05);
 }
 
 .receive-count {
@@ -1011,7 +1011,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   border-radius: var(--g-r-pill);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-06);
   font-size: 12px;
   font-weight: 600;
   color: var(--g-text-2);
@@ -1039,7 +1039,7 @@ onBeforeUnmount(() => {
   transition: background-color var(--g-dur-fast) var(--g-ease);
 
   &:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--g-tint-04);
   }
 }
 
@@ -1140,7 +1140,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   border-radius: var(--g-r-chip);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-06);
   font-size: 11px;
   font-weight: 500;
   color: var(--g-text-2);

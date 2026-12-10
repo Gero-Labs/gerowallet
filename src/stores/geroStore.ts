@@ -15,10 +15,53 @@ import networks, { NetworkInfo } from '@/utils/networks';
 import { prepareSpendingPasswordRotation } from '@/shared/utils/passwordRotation';
 import { childAccounts } from '@/shared/utils/walletAccount';
 import { getContextType } from '@/utils/storageSync';
+import {
+  APPEARANCE_MIRROR_KEY,
+  applyTheme,
+  currentTheme,
+  type AppearanceMode,
+  type ResolvedTheme,
+} from '@/shared/appearance/appearance';
 import storeMessaging from '@/services/storeMessaging.service';
 import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
 import { redactWalletRecords, stripWalletSecretsFromAll } from '@/utils/storageRedaction';
 import { getPrivate, setPrivate } from '@/utils/privateStore';
+
+function readMirrorRaw(): string | null {
+  try {
+    return localStorage.getItem(APPEARANCE_MIRROR_KEY);
+  } catch {
+    return null;
+  }
+}
+
+// Puts the mirror back exactly as it was (removed if it had no entry), so the
+// next boot shows what the user saw before the failed attempt.
+function restoreMirrorRaw(raw: string | null): void {
+  try {
+    if (raw === null) localStorage.removeItem(APPEARANCE_MIRROR_KEY);
+    else localStorage.setItem(APPEARANCE_MIRROR_KEY, raw);
+  } catch {
+    // The mirror only speeds up first paint.
+  }
+}
+
+// setAppearance bookkeeping: the newest call's number, and the saved state a
+// failing newest call goes back to (null while no save is in flight).
+/** A hung gero-db write (for example a blocked open) must not stall later saves. */
+const APPEARANCE_WRITE_TIMEOUT_MS = 10_000;
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Appearance save timed out')), ms);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+let appearanceGeneration = 0;
+let appearanceWrites: Promise<void> = Promise.resolve();
+let appearanceSaved: { appearance: AppearanceMode | undefined; shown: ResolvedTheme | undefined; mirror: string | null } | null = null;
 
 export interface GeroStore {
   wallets: Record<number, Wallet>;
@@ -469,6 +512,63 @@ export default {
       geroStore.config.walletListBalances = previous;
       broadcastFromBackground({ config: geroStore.config }, true);
       throw error;
+    }
+  },
+  /**
+   * Dark / Light / Match-system appearance. App-wide, stored in gero-db like the
+   * language, so every page's config live query hands it to `startAppearanceSync`.
+   */
+  async setAppearance(mode: AppearanceMode) {
+    const generation = ++appearanceGeneration;
+    // The last SAVED state, taken when no save is in flight. A save that lands
+    // while a newer one is still pending moves it on, so a failing newest save
+    // goes back to what gero-db really holds.
+    if (!appearanceSaved) {
+      // What this page shows now, so a failed save can put it back even when the
+      // stored value was never set (the sync ignores `undefined`, by design).
+      const hasDom = typeof document !== 'undefined';
+      appearanceSaved = {
+        appearance: geroStore.config.appearance,
+        shown: hasDom ? currentTheme() : undefined,
+        mirror: hasDom ? readMirrorRaw() : null,
+      };
+    }
+    geroStore.config.appearance = mode;
+    broadcastFromBackground({ config: geroStore.config }, true);
+    // One write at a time, in the order chosen, so each outcome is known before
+    // the next write starts and gero-db ends with the newest choice that saved.
+    const write = appearanceWrites.then(() =>
+      withTimeout(
+        (async () => {
+          const { setConfiguration } = await import('@/db/gero-db');
+          await setConfiguration('appearance', mode);
+        })(),
+        APPEARANCE_WRITE_TIMEOUT_MS,
+      ),
+    );
+    appearanceWrites = write.catch(() => undefined);
+    try {
+      await write;
+    } catch (error) {
+      // Superseded: a newer choice is on screen and settles itself. Touch nothing.
+      if (generation !== appearanceGeneration) return;
+      const saved = appearanceSaved;
+      appearanceSaved = null;
+      // Never show a choice that wasn't saved.
+      geroStore.config.appearance = saved?.appearance;
+      if (saved?.shown) {
+        applyTheme(saved.shown);
+        restoreMirrorRaw(saved.mirror);
+      }
+      broadcastFromBackground({ config: geroStore.config }, true);
+      throw error;
+    }
+    if (generation === appearanceGeneration) {
+      appearanceSaved = null;
+    } else if (appearanceSaved) {
+      // Saved, but a newer choice is still pending. Its theme and mirror follow
+      // from the stored value through the appearance sync, so only the value is kept.
+      appearanceSaved = { appearance: mode, shown: undefined, mirror: null };
     }
   },
   setNetwork(network: NetworkInfo) {

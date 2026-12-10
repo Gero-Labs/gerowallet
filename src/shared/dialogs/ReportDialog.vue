@@ -115,7 +115,6 @@
               <template v-slot:selection="{ fileNames }">
                 <v-chip v-for="fileName in fileNames" :key="fileName"
                   color="primary"
-                  theme="dark"
                   label
                   size="small"
                 >

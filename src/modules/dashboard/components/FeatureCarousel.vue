@@ -315,17 +315,17 @@ onUnmounted(() => {
   justify-content: center;
   align-items: center;
   height: 100%;
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(0, 0, 0, 0.3); /* theme-invariant: veil and shadow over the carousel artwork */
   padding: 20px;
   overflow: visible;
 }
 
 .carousel-overlay-transparent {
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.1); /* theme-invariant: veil and shadow over the carousel artwork */
 }
 
 .carousel-overlay-darkened {
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.6); /* theme-invariant: veil and shadow over the carousel artwork */
 }
 
 .carousel-content {
@@ -352,7 +352,13 @@ onUnmounted(() => {
   z-index: 5;
   width: 90%;
   pointer-events: none;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9), 0 0 24px rgba(0, 0, 0, 0.7), 0 4px 20px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9), 0 0 24px rgba(0, 0, 0, 0.7), 0 4px 20px rgba(0, 0, 0, 0.6); /* theme-invariant: veil and shadow over the carousel artwork */
+}
+
+/* The copy sits on the artwork under a black veil in both themes, so it stays
+   light (.white--text would follow the theme to ink). */
+.carousel-text-overlay .white--text {
+  color: var(--g-on-media);
 }
 
 .carousel-logo {
@@ -431,19 +437,19 @@ onUnmounted(() => {
 .debit-card-title {
   font-size: 1.1rem !important;
   font-weight: 700 !important;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9), 0 0 24px rgba(0, 0, 0, 0.7);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9), 0 0 24px rgba(0, 0, 0, 0.7); /* theme-invariant: veil and shadow over the carousel artwork */
 }
 
 .debit-card-description {
   font-size: 0.8rem;
   font-weight: 500;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9), 0 0 20px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9), 0 0 20px rgba(0, 0, 0, 0.6); /* theme-invariant: veil and shadow over the carousel artwork */
 }
 
 .debit-card-coming-soon {
   font-size: 0.7rem !important;
   font-weight: 600 !important;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9), 0 0 20px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9), 0 0 20px rgba(0, 0, 0, 0.6); /* theme-invariant: veil and shadow over the carousel artwork */
 }
 
 /* Cashback specific styles */

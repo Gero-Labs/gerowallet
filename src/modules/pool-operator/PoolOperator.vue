@@ -318,10 +318,10 @@ const kesDaysLeft = computed(() => {
 });
 const kesColor = computed(() => {
   const r = kesRemaining.value;
-  if (r == null) return 'rgba(255,255,255,0.5)';
-  if (r < 20) return '#FDA29B';
-  if (r < 50) return '#FDB022';
-  return '#75E0A7';
+  if (r == null) return 'var(--g-text-a50)';
+  if (r < 20) return 'var(--g-risk-high)';
+  if (r < 50) return 'var(--g-warning)';
+  return 'var(--g-success-soft)';
 });
 const kesTextClass = computed(() => {
   const r = kesRemaining.value;

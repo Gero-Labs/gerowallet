@@ -45,7 +45,7 @@
                 </v-btn>
               </v-alert>
               <div style="display: flex; align-items: flex-start; gap: 12px">
-                <v-avatar v-if="handleImg || resolving" size="106" rounded style="border-radius: 8px; border: 1px #444 solid; flex-shrink: 0">
+                <v-avatar v-if="handleImg || resolving" size="106" rounded style="border-radius: 8px; border: 1px var(--g-line-444) solid; flex-shrink: 0">
                   <v-img v-if="handleImg" :src="handleImg"  />
                   <v-progress-circular v-else indeterminate color="primary" />
                 </v-avatar>
@@ -298,7 +298,7 @@ const save = async () => {
   font-weight: 400;
   line-height: 20px;
   text-align: left;
-  color: #94969C;
+  color: var(--g-text-muted);
 }
 
 .v-data-table {

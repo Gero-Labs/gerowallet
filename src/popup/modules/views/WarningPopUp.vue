@@ -97,11 +97,11 @@ onMounted(async () => {
 
 #report-btn {
   background-color: #002a23;
-  color: white;
+  color: white; /* theme-invariant: on the fixed dark-green report button */
   border: 2px solid #00f6d7;
 }
 #main-content {
-  color: #ffffff;
+  color: var(--g-text-0);
   font-size: 1rem;
   font-weight: 400;
   text-align: left;

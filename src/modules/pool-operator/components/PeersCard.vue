@@ -252,7 +252,7 @@ function rttClass(rtt: number): string {
   border-radius: var(--g-r-control);
 }
 .mode-p2p { background: rgba(160,120,255,0.15); color: var(--g-info); }
-.mode-legacy { background: rgba(255,255,255,0.06); color: var(--g-text-3); }
+.mode-legacy { background: var(--g-tint-06); color: var(--g-text-3); }
 
 .peers-offline {
   display: flex; align-items: center; gap: 8px;
@@ -274,12 +274,12 @@ function rttClass(rtt: number): string {
   display: inline-flex; align-items: center; gap: 3px;
   font-size: 11px; font-weight: 600; padding: 3px 8px;
   border-radius: var(--g-r-card); cursor: pointer; white-space: nowrap;
-  background: rgba(255,255,255,0.04); color: var(--g-text-3);
+  background: var(--g-tint-04); color: var(--g-text-3);
   border: 1px solid transparent;
   transition: color var(--g-dur-fast), background-color var(--g-dur-fast), border-color var(--g-dur-fast);
 }
-.chip:hover { background: rgba(255,255,255,0.08); color: var(--g-text-2); }
-.chip-active { border-color: var(--g-hairline-3); color: var(--g-text-1); background: rgba(255,255,255,0.08); }
+.chip:hover { background: var(--g-tint-08); color: var(--g-text-2); }
+.chip-active { border-color: var(--g-hairline-3); color: var(--g-text-1); background: var(--g-tint-08); }
 
 .chip-in.chip-active { border-color: rgba(45,240,247,0.3); background: rgba(45,240,247,0.08); }
 .chip-out.chip-active { border-color: rgba(253,176,34,0.3); background: rgba(253,176,34,0.08); }
@@ -322,7 +322,7 @@ function rttClass(rtt: number): string {
 }
 
 .peer-list::-webkit-scrollbar { width: 3px; }
-.peer-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+.peer-list::-webkit-scrollbar-thumb { background: var(--g-tint-10); border-radius: 2px; }
 
 .peer-row {
   display: flex;
@@ -330,10 +330,10 @@ function rttClass(rtt: number): string {
   gap: 6px;
   padding: 4px 6px;
   border-radius: var(--g-r-control);
-  background: rgba(255,255,255,0.02);
+  background: var(--g-tint-02);
   transition: background var(--g-dur-fast);
 }
-.peer-row:hover { background: rgba(255,255,255,0.05); }
+.peer-row:hover { background: var(--g-tint-05); }
 
 .peer-dir { flex-shrink: 0; display: flex; align-items: center; }
 

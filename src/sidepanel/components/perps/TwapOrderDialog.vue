@@ -3,8 +3,7 @@
     :model-value="modelValue"
     persistent
     max-width="420"
-    theme="dark"
-    scrim="var(--g-canvas)"
+    scrim="var(--g-scrim)"
     :opacity="0.6"
     @update:model-value="onDialogInput"
   >
@@ -36,7 +35,6 @@
         :label="$t('perps.algo.symbol')"
         variant="outlined"
         density="compact"
-        theme="dark"
         hide-details
         class="td-input mb-2"
       />
@@ -47,7 +45,6 @@
         :label="$t('perps.algo.totalSize')"
         variant="outlined"
         density="compact"
-        theme="dark"
         hide-details
         class="td-input mb-2"
         type="number"
@@ -61,7 +58,6 @@
           :label="$t('perps.algo.durationMin')"
           variant="outlined"
           density="compact"
-          theme="dark"
           hide-details
           class="td-input"
           type="number"
@@ -73,7 +69,6 @@
           :label="$t('perps.algo.intervalSec')"
           variant="outlined"
           density="compact"
-          theme="dark"
           hide-details
           class="td-input"
           type="number"
@@ -87,7 +82,6 @@
         :label="$t('perps.algo.limitPrice')"
         variant="outlined"
         density="compact"
-        theme="dark"
         hide-details
         class="td-input mb-2"
         type="number"
@@ -283,7 +277,7 @@ async function submit(): Promise<void> {
 
 .td-close:hover {
   color: var(--g-text-1);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-08);
 }
 
 .td-description {
@@ -295,7 +289,7 @@ async function submit(): Promise<void> {
 
 .td-side-toggle {
   display: flex;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--g-tint-04);
   border-radius: var(--g-r-control);
   padding: 3px;
   margin-bottom: 4px;
@@ -327,7 +321,7 @@ async function submit(): Promise<void> {
   --v-input-control-height: 36px;
   --v-input-padding-top: calc((var(--v-input-control-height) - 1.5rem) / 2);
   --v-field-padding-bottom: var(--v-input-padding-top);
-  background: rgba(255, 255, 255, 0.03) !important;
+  background: var(--g-tint-03) !important;
   border-radius: var(--g-r-control) !important;
   min-height: 36px !important;
 }
@@ -424,12 +418,12 @@ async function submit(): Promise<void> {
 }
 
 .td-btn--ghost {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-06);
   color: var(--g-text-2);
 }
 
 .td-btn--ghost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--g-tint-10);
 }
 
 .td-btn--primary {

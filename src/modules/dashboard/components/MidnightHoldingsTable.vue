@@ -291,13 +291,13 @@ const rows = computed<MidnightHoldingRow[]>(() => [
 }
 
 .tokens-table :deep(th) {
-  background: rgba(10, 14, 20, 0.8) !important;
-  color: rgba(255, 255, 255, 0.5) !important;
+  background: var(--g-table-head) !important;
+  color: var(--g-text-a50) !important;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   font-size: 11px !important;
   font-weight: 600 !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+  border-bottom: 1px solid var(--g-tint-06) !important;
 }
 
 .tokens-table :deep(tbody tr) {
@@ -309,7 +309,7 @@ const rows = computed<MidnightHoldingRow[]>(() => [
 }
 
 .tokens-table :deep(tbody tr td) {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04) !important;
+  border-bottom: 1px solid var(--g-tint-04) !important;
   padding-top: 8px !important;
   padding-bottom: 8px !important;
 }

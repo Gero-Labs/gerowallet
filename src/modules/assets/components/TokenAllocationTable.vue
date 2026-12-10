@@ -45,10 +45,10 @@
             </v-btn>
           </v-badge>
         </template>
-        <v-card variant="outlined" class="liquid-glass-dialog" style="border: 1px solid rgba(255, 255, 255, 0.15) !important;">
+        <v-card variant="outlined" class="liquid-glass-dialog" style="border: 1px solid var(--g-tint-15) !important;">
           <v-card-text class="pa-0">
-            <div class="filter-header px-3 py-2" style="background-color: rgba(255, 255, 255, 0.05); border-bottom: 1px solid rgba(255, 255, 255, 0.1);">
-              <div class="text-caption" style="color: #00c7f3; font-weight: 600;">
+            <div class="filter-header px-3 py-2" style="background-color: var(--g-tint-05); border-bottom: 1px solid var(--g-tint-10);">
+              <div class="text-caption" style="color: var(--g-cyan-text); font-weight: 600;">
                 {{ currentTab === 0 ? $t('assets.assetsFilters') : $t('assets.collectiblesFilters') }}
               </div>
             </div>
@@ -102,12 +102,12 @@
         <v-tab :value="0" class="responsive-tab">
           <v-icon class="tab-icon" :class="{ 'd-none': !useIconMode }">mdi-chart-line</v-icon>
           <span class="tab-text" :class="{ 'd-none': useIconMode }">{{ $t('assets.assets') }}</span>
-          <span class="tab-count" style="color: white">&nbsp;{{ `(${tokensCount})` }}</span>
+          <span class="tab-count">&nbsp;{{ `(${tokensCount})` }}</span>
         </v-tab>
         <v-tab :value="1" class="responsive-tab" :disabled="collectiblesLength === 0">
           <v-icon class="tab-icon" :class="{ 'd-none': !useIconMode }">mdi-image-multiple</v-icon>
           <span class="tab-text" :class="{ 'd-none': useIconMode }">{{ $t('assets.collectibles') }}</span>
-          <span class="tab-count" style="color: white">&nbsp;{{`(${collectiblesLength})`}}</span>
+          <span class="tab-count">&nbsp;{{`(${collectiblesLength})`}}</span>
         </v-tab>
       </v-tabs>
     </v-card-title>
@@ -430,15 +430,20 @@ watch([tokensCount, collectiblesLength, searchTerm], debouncedCheck)
 
 /* Liquid glass styling for the main filters dialog */
 .liquid-glass-dialog.v-card {
-  background-color: rgba(0, 0, 0, 0.4) !important;
+  background-color: var(--g-glass-fill) !important;
   background-image: none !important;
   backdrop-filter: blur(20px) saturate(1.8) !important;
   -webkit-backdrop-filter: blur(20px) saturate(1.8) !important;
   border-radius: 12px !important;
   position: relative !important;
   overflow: hidden !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  box-shadow: var(--g-shadow-glass) !important;
   isolation: isolate !important;
+}
+
+/* The count beside a tab label (was an inline white). */
+.tab-count {
+  color: var(--g-text-0);
 }
 
 /* Dynamic responsive tabs styling */

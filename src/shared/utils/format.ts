@@ -205,6 +205,6 @@ export function toPickerDay(value: Date | string | null): string | null {
 
 /** Return a color string for positive/negative/zero change. Canon token values. */
 export function changeColor(change: number): string {
-  if (change === 0) return '#7A8088'; // --g-text-3 (was #A3A3A3)
-  return change > 0 ? '#47CD89' : '#F97066';
+  if (change === 0) return 'var(--g-text-3)';
+  return change > 0 ? 'var(--g-success)' : 'var(--g-error)';
 }

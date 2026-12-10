@@ -66,7 +66,7 @@ withDefaults(defineProps<{
 }
 .v-btn.g-btn.g-btn--secondary:hover {
   border-color: var(--g-hairline-3);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--g-tint-03);
 }
 .v-btn.g-btn.g-btn--tertiary {
   background: transparent;

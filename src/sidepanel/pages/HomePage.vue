@@ -100,7 +100,7 @@
           </div>
         </div>
 
-        <v-divider theme="dark" class="my-4" />
+        <v-divider class="my-4" />
 
         <!-- The issuer is winding this token down (issue 1780). -->
         <TokenSunsetNotice :sunset="marketDetail?.sunset" class="mb-4" />

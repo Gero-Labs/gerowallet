@@ -44,7 +44,7 @@
               <span v-if="activeFilterCount > 0" class="tx-icon-btn__badge g-num">{{ activeFilterCount }}</span>
             </button>
           </template>
-          <v-card class="glass-popover" theme="dark">
+          <v-card class="glass-popover">
             <v-card-text class="pa-3">
               <!-- Date range -->
               <div class="filter-section-label t-label">{{ $t('transactions.dateRange') }}</div>
@@ -83,7 +83,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                     class="filter-date-picker"
                   />
@@ -122,7 +121,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                     class="filter-date-picker"
                   />
@@ -224,11 +222,51 @@
             <span>{{ group.label }}</span>
             <span v-if="group.net" class="tx-day__net g-num">{{ group.net }}</span>
           </h3>
+          <template v-for="entry in group.entries" :key="entry.key">
+          <div v-if="entry.chain" :class="['tx-row', 'tx-row--chain', { 'tx-row--open': entry.open }]">
+            <button
+              type="button"
+              class="tx-row__main"
+              :aria-expanded="entry.open ? 'true' : 'false'"
+              @click="toggleChain(entry.key)"
+            >
+              <TxGlyph :icon="view(entry.chain[0]).icon" :tone="view(entry.chain[0]).tone" />
+              <span class="tx-row__text">
+                <span class="tx-row__title">
+                  <span class="tx-row__title-text">{{ chainView(entry.key).title }}</span>
+                </span>
+                <span class="tx-row__meta">
+                  <span :title="absoluteTime(entry.chain[0])">{{ relativeTime(entry.chain[0]) }}</span>
+                  <span class="tx-row__steps">{{ $t('transactions.swapSteps', { count: entry.chain.length }) }}</span>
+                  <TxTag v-for="tag in chainView(entry.key).tags" :key="tag.key" :tag="tag" />
+                </span>
+              </span>
+              <span v-if="chainView(entry.key).tokens.length" class="tx-row__tokens">
+                <span v-for="token in chainView(entry.key).tokens" :key="token.key" class="tx-row__token">
+                  <img :src="token.img" :alt="token.name" />
+                </span>
+                <span v-if="chainView(entry.key).moreTokens" class="tx-row__token tx-row__token--more g-num">
+                  +{{ chainView(entry.key).moreTokens }}
+                </span>
+              </span>
+              <span v-if="loggedWallet" class="tx-row__value">
+                <span :class="['tx-row__amount', 'g-num', chainAmountClass(entry.key)]">
+                  <template v-if="hideBalances">••••••</template>
+                  <template v-else>{{ formatChainAmount(entry.key) }}</template>
+                </span>
+                <span v-if="nativePrice > 0 && !chainNoChange(entry.key)" class="tx-row__fiat g-num">
+                  <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
+                  <template v-else>{{ formatChainFiat(entry.key) }}</template>
+                </span>
+              </span>
+              <v-icon size="small" class="tx-row__chevron" aria-hidden="true">mdi-chevron-down</v-icon>
+            </button>
+          </div>
           <div
-            v-for="item in group.items"
+            v-for="item in entry.items"
             :key="item.id"
             :data-id="item.id"
-            :class="['tx-row', { 'selected-transaction': isSelected(item) }]"
+            :class="['tx-row', { 'selected-transaction': isSelected(item), 'tx-row--step': !!entry.chain }]"
           >
             <button
               type="button"
@@ -271,7 +309,7 @@
                   <template v-if="hideBalances">••••••</template>
                   <template v-else>{{ formatRowAmount(item) }}</template>
                 </span>
-                <span v-if="nativePrice > 0" class="tx-row__fiat g-num">
+                <span v-if="nativePrice > 0 && !noBalanceChange(item)" class="tx-row__fiat g-num">
                   <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
                   <template v-else>{{ formatRowFiat(item) }}</template>
                 </span>
@@ -288,6 +326,7 @@
               <v-icon size="small">mdi-delete-outline</v-icon>
             </button>
           </div>
+          </template>
         </section>
 
         <div v-if="isFullList && isLoadingMore" class="tx-list__footer">
@@ -353,7 +392,7 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import debounce from 'lodash/debounce';
 import { isCardanoTx, StoredTransaction, TxAsset } from '@/models/transaction.types';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
-import { resolveAsset } from '@/shared/utils/resolver';
+import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
 import {
@@ -369,7 +408,9 @@ import {
   isGeroSwap,
   isInternalTransfer,
   isJpgStore,
+  isDexOrderCancellation,
   isMinswap,
+  isMinswapForward,
   isMuesliSwap,
   isPendingTooLong,
   isSplash,
@@ -386,6 +427,7 @@ import {
   TxTone,
   withMinusSign,
 } from '@/modules/dashboard/utils/transactionClassifier';
+import { groupSwapChains } from '@/modules/dashboard/utils/swapChains';
 
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 
@@ -764,7 +806,10 @@ const rowToken = (asset: TxAsset): RowToken => {
     // Gero's market logo first, as the holdings list shows it: a token's own metadata can
     // carry an old image (GERO's did). Then that image, then the placeholder.
     const img = getTokenByUnit(asset.unit)?.img || resolved?.img || assts.questionMarkDark;
-    return { key: asset.unit, img, name: resolved?.name || '' };
+    // NIGHT wears the bundled Midnight mark (as the holdings list shows it), which the
+    // light theme draws black; the market logo is a pale ring that vanishes on white.
+    const overridden = applyTokenImageOverride(resolved?.ticker || resolved?.name, img);
+    return { key: asset.unit, img: overridden, name: resolved?.name || '' };
   } catch {
     return { key: asset.unit, img: assts.questionMarkDark, name: '' };
   }
@@ -801,7 +846,13 @@ const currencySymbol = computed(() =>
 const formatNativeAmount = (amount: number): string =>
   withMinusSign(filters.toCurrency(amount, true, isBitcoin.value ? 8 : 0, currencySymbol.value, '', false, nativeDecimals.value));
 
-const formatRowAmount = (item: StoredTransaction): string => formatNativeAmount(item.ada ?? 0);
+// Settled, with no ADA and no token moved for the wallet's own keys (an order moving
+// between DEX contracts, say): "+ ₳0 / + $0" would read as a zero-value receipt.
+const noBalanceChange = (item: StoredTransaction): boolean =>
+  !item.pending && (item.ada ?? 0) === 0 && view(item).tokens.length === 0;
+
+const formatRowAmount = (item: StoredTransaction): string =>
+  noBalanceChange(item) ? t('transactions.noBalanceChange') : formatNativeAmount(item.ada ?? 0);
 
 const formatRowFiat = (item: StoredTransaction): string =>
   withMinusSign(filters.toCurrency(convertFiat((item.ada ?? 0) * nativePrice.value), true, 0, getCurrencySymbol(), '', false, nativeDecimals.value));
@@ -809,6 +860,7 @@ const formatRowFiat = (item: StoredTransaction): string =>
 const amountClass = (item: StoredTransaction): string => {
   if (isPendingTooLong(item)) return 'tx-row__amount--failed';
   if (item.pending) return 'tx-row__amount--pending';
+  if (noBalanceChange(item)) return 'tx-row__amount--none';
   return item.ada > 0 ? 'tx-row__amount--in' : '';
 };
 
@@ -856,9 +908,98 @@ const dayNets = computed(() => {
   return nets;
 });
 
+// ---------------------------------------------------------------------------
+// Swap chains: the steps of one order (placed, forwarded, re-created, filled) as one
+// row that opens to its steps. The middle steps move nothing for the wallet's keys.
+// ---------------------------------------------------------------------------
+interface ListEntry {
+  key: string;
+  /** The chain's steps, newest first; absent for a lone transaction. */
+  chain?: StoredTransaction[];
+  open: boolean;
+  /** The transaction rows drawn under this entry. */
+  items: StoredTransaction[];
+}
+
+interface ChainView {
+  title: string;
+  tags: TxTagData[];
+  tokens: RowToken[];
+  moreTokens: number;
+  ada: number;
+}
+
+const openChains = ref<Set<string>>(new Set());
+const swapEntries = computed(() => groupSwapChains(displayedTransactions.value));
+
+const toggleChain = (key: string): void => {
+  const next = new Set(openChains.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  openChains.value = next;
+};
+
+// A chain holding the transaction shown in the details pane stays open, so its row is visible.
+const chainHoldsSelection = (items: StoredTransaction[]): boolean =>
+  !!props.selectedTransaction && items.some((item) => item.id === props.selectedTransaction?.id);
+
+// One tag per venue: a routed step's "SundaeSwap via Minswap" wins over the plain tag,
+// and then names Minswap already.
+const chainTags = (items: StoredTransaction[]): TxTagData[] => {
+  const routed = items.filter((item) => isMinswapForward(item));
+  const tags = new Map<string, TxTagData>();
+  for (const item of [...routed, ...items]) {
+    for (const tag of view(item).tags) if (!tags.has(tag.key)) tags.set(tag.key, tag);
+  }
+  const minswapLabel = t('transactions.minswap');
+  if (routed.length && [...tags.values()].some((tag) => tag.key !== 'minswap' && tag.label.includes(minswapLabel))) {
+    tags.delete('minswap');
+  }
+  return [...tags.values()];
+};
+
+const chainViews = computed(() => {
+  const views = new Map<string, ChainView>();
+  for (const entry of swapEntries.value) {
+    if (entry.kind !== 'chain') continue;
+    const cancelled = entry.items.find((item) => isDexOrderCancellation(item));
+    const net = new Map<string, { asset: TxAsset; quantity: number }>();
+    for (const item of entry.items) {
+      for (const asset of item.assets ?? []) {
+        if (asset.unit === 'lovelace' || asset.policy_id === '') continue;
+        const sum = net.get(asset.unit) ?? { asset, quantity: 0 };
+        sum.quantity += Number(asset.quantity);
+        net.set(asset.unit, sum);
+      }
+    }
+    const moved = [...net.values()].filter((sum) => sum.quantity !== 0).map((sum) => sum.asset);
+    views.set(entry.key, {
+      title: cancelled ? getTransactionStatus(cancelled) : t('transactions.swap'),
+      tags: chainTags(entry.items),
+      tokens: moved.slice(0, ROW_TOKEN_LIMIT).map(rowToken),
+      moreTokens: Math.max(0, moved.length - ROW_TOKEN_LIMIT),
+      ada: entry.items.reduce((total, item) => total + (item.ada ?? 0), 0),
+    });
+  }
+  return views;
+});
+
+const EMPTY_CHAIN: ChainView = { title: '', tags: [], tokens: [], moreTokens: 0, ada: 0 };
+const chainView = (key: string): ChainView => chainViews.value.get(key) ?? EMPTY_CHAIN;
+const chainNoChange = (key: string): boolean => chainView(key).ada === 0 && chainView(key).tokens.length === 0;
+const formatChainAmount = (key: string): string =>
+  chainNoChange(key) ? t('transactions.noBalanceChange') : formatNativeAmount(chainView(key).ada);
+const formatChainFiat = (key: string): string =>
+  withMinusSign(filters.toCurrency(convertFiat(chainView(key).ada * nativePrice.value), true, 0, getCurrencySymbol(), '', false, nativeDecimals.value));
+const chainAmountClass = (key: string): string => {
+  if (chainNoChange(key)) return 'tx-row__amount--none';
+  return chainView(key).ada > 0 ? 'tx-row__amount--in' : '';
+};
+
 const groupedTransactions = computed(() => {
-  const groups: { key: string; label: string; net: string; items: StoredTransaction[] }[] = [];
-  for (const item of displayedTransactions.value) {
+  const groups: { key: string; label: string; net: string; entries: ListEntry[] }[] = [];
+  for (const swapEntry of swapEntries.value) {
+    const item = swapEntry.kind === 'tx' ? swapEntry.item : swapEntry.items[0];
     const key = dayKey(item.tx_timestamp);
     let group = groups[groups.length - 1];
     if (!group || group.key !== key) {
@@ -869,11 +1010,16 @@ const groupedTransactions = computed(() => {
         net: hideBalances.value || !loggedWallet.value
           ? ''
           : formatNativeAmount(net),
-        items: [],
+        entries: [],
       };
       groups.push(group);
     }
-    group.items.push(item);
+    if (swapEntry.kind === 'tx') {
+      group.entries.push({ key: item.id, open: false, items: [item] });
+    } else {
+      const open = openChains.value.has(swapEntry.key) || chainHoldsSelection(swapEntry.items);
+      group.entries.push({ key: swapEntry.key, chain: swapEntry.items, open, items: open ? swapEntry.items : [] });
+    }
   }
   return groups;
 });
@@ -1272,7 +1418,7 @@ a.tx-list__title:hover {
   margin: 0;
   padding: var(--g-s-3) var(--g-s-3) var(--g-s-2);
   /* Tinted so the label stays legible over the rows scrolling beneath it */
-  background: rgba(6, 8, 10, 0.72);
+  background: var(--g-sticky-head);
   color: var(--g-text-2);
   font-size: 12px;
   font-weight: 600;
@@ -1413,6 +1559,32 @@ a.tx-list__title:hover {
 
 .tx-row__amount--in {
   color: var(--g-success);
+}
+
+.tx-row__steps {
+  color: var(--g-text-3);
+  white-space: nowrap;
+}
+
+.tx-row__chevron {
+  flex: 0 0 auto;
+  color: var(--g-text-3);
+  transition: transform var(--g-dur-fast) var(--g-ease);
+}
+
+.tx-row--open .tx-row__chevron {
+  transform: rotate(180deg);
+}
+
+/* A step of an open swap chain, set in under its chain row. */
+.tx-row--step {
+  margin-left: var(--g-s-5);
+  border-left: 1px solid var(--g-hairline-2);
+}
+
+.tx-row__amount--none {
+  color: var(--g-text-3);
+  font-weight: 500;
 }
 
 .tx-row__amount--pending {

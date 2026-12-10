@@ -1,5 +1,7 @@
 // Keep first: wraps fetch before anything can call it (signed-response check).
 import '@/api/signedFetchInstall';
+// Before Vue mounts (idempotent: the blocking head script src/boot/theme-boot.js already set the first frame's theme).
+import '../shared/appearance/appearanceBoot';
 import '../shared/styles/tokens.css';
 import '@fontsource-variable/inter';
 import '@fontsource/jetbrains-mono/400.css';

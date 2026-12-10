@@ -171,7 +171,7 @@ function rowProps(item: HelpUpdate): Record<string, unknown> {
   display: flex; align-items: flex-start; gap: var(--g-s-4); padding: var(--g-s-4); border-radius: var(--g-r-control);
   color: inherit; text-decoration: none; transition: background-color var(--g-dur-fast) var(--g-ease);
 }
-a.update-row:hover { background-color: rgba(255, 255, 255, 0.03); }
+a.update-row:hover { background-color: var(--g-tint-03); }
 .update-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--g-s-1); }
 .update-body--social { gap: var(--g-s-2); }
 .update-body p, .update-body h2 { margin: 0; }

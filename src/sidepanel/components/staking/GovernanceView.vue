@@ -8,7 +8,7 @@
       <div class="drep-id-row" v-if="drepId">
         <span class="text-caption white--text">{{ truncate(drepId) }}</span>
         <v-btn icon variant="text" size="x-small" class="ml-1" @click="copyToClipboard(drepId)">
-          <v-icon size="x-small" color="grey">mdi-content-copy</v-icon>
+          <v-icon size="x-small" color="var(--g-icon-faint)">mdi-content-copy</v-icon>
         </v-btn>
         <ExplorerLink type="drep" :id="drepId" x-small />
       </div>
@@ -37,7 +37,6 @@
         placeholder="Quick delegate..."
         class="delegation-select"
         attach
-        theme="dark"
       />
       <v-btn
         size="small"
@@ -60,7 +59,6 @@
       prepend-inner-icon="mdi-magnify"
       clearable
       class="drep-search mb-3"
-      theme="dark"
     />
 
     <!-- Loading -->
@@ -79,7 +77,7 @@
     <!-- DRep List -->
     <div v-else class="drep-list">
       <div v-if="drepsList.length === 0" class="text-center py-6">
-        <v-icon color="grey" class="mb-2">mdi-account-group-outline</v-icon>
+        <v-icon color="var(--g-icon-faint)" class="mb-2">mdi-account-group-outline</v-icon>
         <div class="grey--text text-caption">No DReps found</div>
       </div>
 
@@ -94,7 +92,7 @@
             <v-img :src="toInAppImageUrl(drep.image) ?? undefined"  />
           </v-avatar>
           <v-avatar size="28" rounded class="mr-2 drep-avatar-placeholder" v-else>
-            <v-icon size="small" color="grey">mdi-account</v-icon>
+            <v-icon size="small" color="var(--g-icon-faint)">mdi-account</v-icon>
           </v-avatar>
           <div class="drep-info">
             <div class="drep-name">{{ drep.name }}</div>

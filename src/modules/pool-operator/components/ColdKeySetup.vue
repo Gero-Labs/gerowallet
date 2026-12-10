@@ -140,7 +140,7 @@ function onConfigured() {
   border-radius: var(--g-r-card);
   padding: 1px;
   background: var(--accent);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); /* theme-invariant: mask shape, only its alpha is used */
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   opacity: 0;
@@ -237,7 +237,7 @@ function onConfigured() {
   left: -60%;
   width: 40%;
   height: 100%;
-  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.08), transparent);
+  background: linear-gradient(100deg, transparent, var(--g-tint-08), transparent);
   transform: skewX(-18deg);
   transition: left 0.5s ease;
   pointer-events: none;

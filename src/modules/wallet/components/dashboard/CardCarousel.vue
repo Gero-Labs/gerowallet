@@ -220,7 +220,7 @@ const handleCardMouseMove = (event: MouseEvent) => {
     transform: `scale(0.7) perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateZ(5px)`,
     transition: 'transform 0.1s ease-out',
     boxShadow: `
-      0 10px 30px rgba(0, 0, 0, 0.3),
+      0 10px 30px var(--g-drop-30),
       ${glowOffsetX}px ${glowOffsetY}px 120px rgba(0, 200, 200, 0.12),
       ${glowOffsetX * 0.5}px ${glowOffsetY * 0.5}px 60px rgba(0, 200, 200, 0.08)
     `,
@@ -228,8 +228,8 @@ const handleCardMouseMove = (event: MouseEvent) => {
 
   cardShineStyle.value = {
     background: `
-      radial-gradient(circle at ${percentX}% ${percentY}%, rgba(255, 255, 255, 0.08) 0%, transparent 50%),
-      linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, transparent 50%, rgba(255, 255, 255, 0.02) 100%)
+      radial-gradient(circle at ${percentX}% ${percentY}%, var(--card-sheen-08) 0%, transparent 50%),
+      linear-gradient(135deg, var(--card-sheen-03) 0%, transparent 50%, var(--card-sheen-02) 100%)
     `,
     opacity: 1,
   };
@@ -240,7 +240,7 @@ const handleCardMouseLeave = () => {
     transform: 'scale(0.7) perspective(1000px) rotateX(0deg) rotateY(0deg) translateZ(0px)',
     transition: 'transform 0.3s ease-out',
     boxShadow: `
-      0 10px 30px rgba(0, 0, 0, 0.3),
+      0 10px 30px var(--g-drop-30),
       0 0 120px rgba(0, 200, 200, 0.12),
       0 0 60px rgba(0, 200, 200, 0.08)
     `,
@@ -357,9 +357,13 @@ const handleCardMouseLeave = () => {
   background-position: center;
   background-repeat: no-repeat;
   border-radius: var(--g-r-sheet);
+  /* The pointer sheen over the card artwork (.card-shine): white in both themes. */
+  --card-sheen-08: rgba(255, 255, 255, 0.08); /* theme-invariant: sheen on card artwork */
+  --card-sheen-03: rgba(255, 255, 255, 0.03); /* theme-invariant: sheen on card artwork */
+  --card-sheen-02: rgba(255, 255, 255, 0.02); /* theme-invariant: sheen on card artwork */
   padding: 2rem;
-  color: var(--g-text-1);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), 0 0 120px rgba(0, 200, 200, 0.12), 0 0 60px rgba(0, 200, 200, 0.08);
+  color: var(--g-on-media);
+  box-shadow: 0 10px 30px var(--g-drop-30), 0 0 120px rgba(0, 200, 200, 0.12), 0 0 60px rgba(0, 200, 200, 0.08);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -390,8 +394,8 @@ const handleCardMouseLeave = () => {
   font-weight: 700;
   letter-spacing: 0.08rem;
   text-transform: uppercase;
-  color: var(--g-text-1);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  color: var(--g-on-media);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); /* theme-invariant: text on the card artwork */
 }
 
 .card-number {

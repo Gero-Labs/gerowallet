@@ -62,6 +62,14 @@ async function copyDevAssets() {
   // viteStaticCopy (vite.config.mts) copies only gero-swap.js — the css is
   // emitted to assets/ with its href rewritten there — but the dev stub keeps
   // the /vendor href untouched, so without the css here it 404s.
+  // The blocking head theme script: the dev stubs keep its absolute /boot/ src.
+  try {
+    await fs.copy(r('src/boot/theme-boot.js'), r('extension/boot/theme-boot.js'), { overwrite: true })
+    log('PRE', 'copied theme boot script')
+  } catch (error) {
+    console.warn('Failed to copy theme boot script:', error)
+  }
+
   const geroSwapVendor = r('src/vendor/gero-swap')
   if (await fs.pathExists(geroSwapVendor)) {
     try {

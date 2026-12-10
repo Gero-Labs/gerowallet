@@ -111,10 +111,11 @@ describe('market table real Vuetify 4 contract', () => {
     ]);
     const stroke = (ticker: string) => wrapper.findAll('tbody tr')
       .find(tr => tr.find('.token-ticker').text() === ticker)!
-      .get('polyline').attributes('stroke');
-    expect(stroke('DOWN24')).toBe('#F97066');
-    expect(stroke('UP24')).toBe('#47CD89');
-    expect(stroke('NO24')).toBe('#F97066');
+      .get('polyline').attributes('style');
+    // The colour is a style (so the 7D fallback can be a theme token), not the stroke attribute.
+    expect(stroke('DOWN24')).toBe('stroke: var(--g-error);');
+    expect(stroke('UP24')).toBe('stroke: var(--g-success);');
+    expect(stroke('NO24')).toBe('stroke: var(--g-error);');
     columns.visible = ['mcap', 'allocation'];
   });
 });

@@ -7,7 +7,7 @@
     <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('solana.hardware.signOnDevice', { device: walletType }) }}</p>
     <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
     <div class="action-buttons">
-      <v-btn variant="outlined" rounded theme="dark" @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
+      <v-btn variant="outlined" rounded @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
       <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!canSign" @click="emit('sign-hardware')">
         {{ signLabel }}
       </v-btn>
@@ -21,14 +21,14 @@
       :label="$t('miniGero.spendingPassword')"
       :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
       :error-messages="signError"
-      variant="outlined" density="compact" theme="dark"
+      variant="outlined" density="compact"
       class="password-input"
       @update:model-value="emit('update:password', $event ?? '')"
       @click:append-inner="showPassword = !showPassword"
       @keyup.enter="canSign && password && emit('sign-password')"
     />
     <div class="action-buttons">
-      <v-btn variant="outlined" rounded theme="dark" @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
+      <v-btn variant="outlined" rounded @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
       <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!password || !canSign" @click="emit('sign-password')">
         {{ signLabel }}
       </v-btn>
@@ -39,7 +39,7 @@
     <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
     <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
     <div class="action-buttons">
-      <v-btn variant="outlined" rounded theme="dark" @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
+      <v-btn variant="outlined" rounded @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
       <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!canSign" @click="emit('sign-prf')">
         {{ signLabel }}
       </v-btn>
@@ -49,7 +49,7 @@
   <template v-else>
     <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ unsupportedText }}</p>
     <div class="action-buttons">
-      <v-btn variant="outlined" rounded theme="dark" block @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
+      <v-btn variant="outlined" rounded block @click="emit('reject')">{{ $t('miniGero.reject') }}</v-btn>
     </div>
   </template>
 </template>

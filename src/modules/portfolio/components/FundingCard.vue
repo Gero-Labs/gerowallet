@@ -107,7 +107,7 @@ const copyAddress = async () => {
   bottom: 0;
   left: -55%;
   width: 40%;
-  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent); /* theme-invariant: sheen on the gradient CTA */
   transform: skewX(-18deg);
   pointer-events: none;
   animation: fc-sheen 4200ms var(--g-ease) infinite;

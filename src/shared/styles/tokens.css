@@ -3,8 +3,9 @@
    Source: the Gero Design Language artifact (2026-07).
    _tokens.scss MUST mirror these values; scripts/design/audit.mjs
    fails the build if the two files diverge.
-   Chain-accent slots (--g-accent, --g-grad-1, --g-grad-2) are
-   OVERRIDDEN at runtime by useChainAccent. Everything
+   Chain-accent slots (--g-accent, --g-grad-1, --g-grad-2,
+   --g-grad-ui-1, --g-grad-ui-2) are OVERRIDDEN at runtime by
+   useChainAccent, per chain and per theme. Everything
    else never changes per chain.
    ============================================================ */
 :root {
@@ -31,6 +32,11 @@
   --g-grad-1: #00DFF3;
   --g-grad-2: #00FAD5;
   --g-grad: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  /* The gradient as a UI part (active tab indicator, header hairline, progress):
+     the CTA stops in dark; darker stops (3:1 on white) in light. */
+  --g-grad-ui-1: var(--g-grad-1);
+  --g-grad-ui-2: var(--g-grad-2);
+  --g-grad-ui: linear-gradient(90deg, var(--g-grad-ui-1), var(--g-grad-ui-2));
   /* Text color ON the gradient (near-black, AA on both stops) */
   --g-on-grad: #06181B;
 
@@ -46,6 +52,9 @@
      network picker). A badge colour, not a status: nothing has failed, so it is
      not --g-error. --g-text-1 on it reads at 5.8:1. */
   --g-ribbon: #BD1550;
+  /* Label on a colored ribbon (QuickActionsBox): --g-text-1 in dark, white in
+     light where --g-error is darker. */
+  --g-ribbon-text: #F7F8F9;
 
   /* Semantic */
   --g-error: #F97066;
@@ -103,6 +112,246 @@
   /* Shadows: ONLY for true overlays */
   --g-shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.55);
   --g-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
+  /* Modal scrim (v-dialog / v-overlay `scrim`); Vuetify applies its own opacity.
+     Black in dark, as --g-canvas and `black` were; a dark ink in light. */
+  --g-scrim: #000;
+  /* Scrim of a dialog stacked over a dialog: the overlay grey in dark (as it
+     rendered), the ink scrim in light. */
+  --g-scrim-soft: var(--g-overlay);
+  /* Cover: an overlay whose own content (a form, QR instructions, the camera
+     scanner) is drawn on the scrim. Black in dark, as it rendered; a pale cover
+     in light so that content keeps the ink text ramp. */
+  --g-scrim-cover: #000;
+
+  /* Glass materials (liquid-glass.css classes and _glass.scss mixins read these).
+     Each dark value is the exact literal the materials carried before themes;
+     src/shared/styles/glassTokens.spec.ts holds them to it. */
+  --g-glass-chrome-fill: rgba(0, 0, 0, 0);
+  --g-glass-chrome-solid: rgba(0, 0, 0, 0.96);
+  --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%);
+  --g-glass-overlay-fill: rgba(18, 21, 28, 0.68);
+  --g-glass-overlay-highlight: rgba(255, 255, 255, 0.18);
+  --g-glass-shade: rgba(255, 255, 255, 0.04);
+  --g-glass-solid: rgba(18, 21, 28, 0.98);
+  --g-glass-popover-fill: rgba(18, 21, 28, 0.97);
+  --g-glass-fill: rgba(0, 0, 0, 0.4);
+  --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%);
+  --g-glass-liquid-fill: rgba(12, 15, 21, 0.42);
+  --g-glass-highlight: rgba(255, 255, 255, 0.24);
+  --g-glass-fill-tier: rgba(18, 21, 28, 0.3);
+  --g-glass-fill-tier-hover: rgba(18, 21, 28, 0.5);
+  --g-glass-fill-tier-active: rgba(18, 21, 28, 0.62);
+
+  /* Base-style neutrals (baseline.css, vuetify-compat.css) */
+  --g-shimmer: rgba(255, 255, 255, 0.06);
+  --g-scrollbar-hover: rgba(255, 255, 255, 0.22);
+  /* Vuetify 2's dark neutral chip fill, kept for legacy chips */
+  --g-chip-neutral: rgb(85, 85, 85);
+
+  /* Component neutrals. Each dark value is the exact literal a component
+     carried before themes (white, black or grey), so dark renders unchanged.
+     Text: pure and alpha white; light maps them onto the text ramp. */
+  --g-text-0: #FFFFFF;
+  --g-text-a87: rgba(255, 255, 255, 0.87);
+  --g-text-a70: rgba(255, 255, 255, 0.7);
+  --g-text-a50: rgba(255, 255, 255, 0.5);
+  --g-text-label: #CCCCCC;
+  --g-icon-muted: #C4C4C4;
+  /* Toast text on the glass notification */
+  --g-note-text-success: #F5FBF8;
+  --g-note-text-error: #F5FFF6;
+  /* Tints: white over dark for hovers, fills and lines; dark ink in light */
+  --g-tint-03: rgba(255, 255, 255, 0.03);
+  --g-tint-05: rgba(255, 255, 255, 0.05);
+  --g-tint-06: rgba(255, 255, 255, 0.06);
+  --g-tint-07: #FFFFFF12;
+  --g-tint-08: rgba(255, 255, 255, 0.08);
+  --g-tint-10: rgba(255, 255, 255, 0.1);
+  --g-tint-15: rgba(255, 255, 255, 0.15);
+  --g-tint-17: #FFFFFF2B;
+  --g-tint-20: rgba(255, 255, 255, 0.2);
+  --g-tint-27: #FFFFFF44;
+  /* Veils: black panes and backdrops in dark; white frost in light */
+  --g-veil-30: rgba(0, 0, 0, 0.3);
+  --g-veil-50: #00000080;
+  --g-veil-67: #000000AB;
+  --g-veil-88: #000000E0;
+  --g-veil-90: rgba(0, 0, 0, 0.90);
+  --g-veil-93: #000000EE;
+  /* A band set into a menu (search footer) */
+  --g-recess: rgba(0, 0, 0, 0.15);
+  /* The legacy see-through card (liquid-glass-card) */
+  --g-glass-card-fill: rgba(255, 255, 255, 0.18);
+  /* Legacy solid fields and wells */
+  --g-field: #0F0F0F;
+  --g-field-line: #272930;
+  --g-control: #292929;
+  --g-well: #141414;
+  --g-seed-chip: #5553;
+  /* Floating glass: drop shadow plus a top highlight */
+  --g-shadow-glass: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --g-shadow-lift: 0 8px 32px rgba(0, 0, 0, 0.3);
+  /* Dashboard and welcome neutrals (Task 9a). Same rule: each dark value is
+     the exact literal it replaced. */
+  --g-text-soft: #F5F5F6;
+  --g-text-cool: #EAECEF;
+  --g-text-muted: #94969C;
+  --g-text-dim: #8A8A8A;
+  --g-text-a80: rgba(255, 255, 255, 0.8);
+  --g-text-a55: rgba(255, 255, 255, 0.55);
+  --g-text-a45: rgba(255, 255, 255, 0.45);
+  --g-text-a35: rgba(255, 255, 255, 0.35);
+  --g-tint-02: rgba(255, 255, 255, 0.02);
+  --g-tint-035: rgba(255, 255, 255, 0.035);
+  --g-tint-04: rgba(255, 255, 255, 0.04);
+  --g-tint-12: rgba(255, 255, 255, 0.12);
+  --g-veil-10: rgba(0, 0, 0, 0.1);
+  --g-veil-20: rgba(0, 0, 0, 0.2);
+  --g-veil-half: rgba(0, 0, 0, 0.5);
+  --g-veil-58: rgba(0, 0, 0, 0.58);
+  --g-veil-60: rgba(0, 0, 0, 0.6);
+  --g-veil-80: #000000CC;
+  --g-veil-85: rgba(0, 0, 0, 0.85);
+  /* Drop-shadow colours (the colour slot of a box-shadow) */
+  --g-drop-30: rgba(0, 0, 0, 0.3);
+  --g-drop-40: rgba(0, 0, 0, 0.4);
+  --g-drop-45: rgba(0, 0, 0, 0.45);
+  /* Legacy solid grey lines */
+  --g-line-333: #333333;
+  --g-line-444: #444444;
+  --g-line-454: #454545;
+  --g-line-e0: #E0E0E0;
+  /* The portfolio chart's crosshair tooltip */
+  --g-chart-tip: rgba(20, 24, 32, 0.88);
+  /* Text on artwork under a black veil that stays in both themes (dashboard
+     carousel): --g-text-1 in dark, white in light. */
+  --g-on-media: #F7F8F9;
+  /* Dimming scrim drawn in CSS under a sheet (welcome help on a phone) */
+  --g-scrim-45: rgba(0, 0, 0, 0.45);
+  /* Near-black fills that carry themed text (dashboard): a sticky table head,
+     the sticky day header of the transactions list, the remote-signing card. */
+  --g-table-head: rgba(10, 14, 20, 0.8);
+  --g-sticky-head: rgba(6, 8, 10, 0.72);
+  --g-card-solid: rgba(18, 20, 26, 0.92);
+  --g-card-solid-hi: rgba(18, 20, 26, 0.96);
+  /* Glyph on a flat chain-accent fill (selection check badges): black on the
+     bright dark-theme accents, white on the darker light-theme accents. */
+  --g-on-accent: #000000;
+  /* Transaction risk badge text and border (Send summary) */
+  --g-risk-high: #FDA29B;
+  --g-risk-medium: #FFD54F;
+  --g-risk-low: #94CFA8;
+  /* Perps terminal greys */
+  --g-perps-muted: #848E9C;
+  --g-perps-line: #2B2F36;
+  /* 2FA backup-code grid: a light-grey wash and a light-grey cell border */
+  --g-tint-f5-08: rgba(245, 245, 245, 0.08);
+  --g-line-e0-42: rgba(224, 224, 224, 0.42);
+  /* Module neutrals (Task 9b). Same rule: each dark value is the exact literal
+     it replaced. */
+  --g-text-a85: rgba(255, 255, 255, 0.85);
+  --g-text-a40: rgba(255, 255, 255, 0.4);
+  --g-text-snow: #F7F7F7;
+  --g-text-pale: #CECFD2;
+  /* A price that did not move (assets list, market sparkline) */
+  --g-text-flat: #A3A3A3;
+  /* The Cardano cyan used as text (asset filter heading) */
+  --g-cyan-text: #00C7F3;
+  /* Hover on a ticker link (market stat bar) */
+  --g-link-hover: #90CAF9;
+  --g-tint-25: rgba(255, 255, 255, 0.25);
+  /* The media player's dock: a drop shadow above it plus a top highlight */
+  --g-shadow-dock: 0 -8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  /* Sticky category header of the media playlist */
+  --g-sticky-fill: #1E1E1E;
+  /* Slider track (media player progress and volume) */
+  --g-track: #737575;
+  /* Allocation bar track (assets list) */
+  --g-bar-track: #333741;
+  /* Portfolio filter menu: the two stops of its see-through fill */
+  --g-panel-fill-75: rgba(19, 22, 27, 0.75);
+  --g-panel-fill-65: rgba(19, 22, 27, 0.65);
+  /* Wallet export menu card and its hover (sass lighten(.., 2%) of the card) */
+  --g-card-ink: #13161B;
+  --g-card-ink-hover: rgb(9.1031543052%, 10.5404944587%, 12.9360613811%);
+  /* Wallet export menu lines */
+  --g-line-222: #22262F;
+  --g-line-373: #373A41;
+  /* Pale gold DUST text (Midnight token panel) */
+  --g-dust-text: rgb(245, 224, 178);
+  /* Vuetify's fixed grey for a large empty-state icon (media player) */
+  --g-icon-faint: #9E9E9E;
+  /* Border of the assets pie chart tooltip */
+  --g-tip-line: #1F242F;
+  /* Vuetify grey (#9E9E9E) as a fill or a track */
+  --g-fill-grey: #9E9E9E;
+  --g-grey-track: #9E9E9E;
+  /* Pool operator (Task 10). Same rule: each dark value is the literal it replaced. */
+  --g-text-a60: rgba(255, 255, 255, 0.6);
+  --g-veil-12: rgba(0, 0, 0, 0.12);
+  /* Highcharts tooltip fill (epoch history) */
+  --g-tip-fill: rgba(19, 22, 27, 0.95);
+  /* Pale green text (KES healthy) */
+  --g-success-soft: #75E0A7;
+  /* Epoch history series: axis-label tones and the lines or bars they name */
+  --g-chart-cyan: rgba(45, 240, 247, 0.7);
+  --g-chart-cyan-axis: rgba(45, 240, 247, 0.6);
+  --g-chart-amber-axis: rgba(253, 176, 34, 0.6);
+  --g-chart-rose: rgba(253, 162, 155, 0.8);
+  --g-chart-green: rgba(117, 224, 167, 0.7);
+  --g-chart-amber-bar: rgba(253, 176, 34, 0.5);
+  --g-chart-green-bar: rgba(117, 224, 167, 0.35);
+  /* Side panel (Task 11). Same rule: each dark value is the literal it replaced. */
+  /* Bottom-sheet drag handle and its hover */
+  --g-tint-30: rgba(255, 255, 255, 0.3);
+  --g-tint-50: rgba(255, 255, 255, 0.5);
+  /* The no-wallet screen's backdrop */
+  --g-canvas-soft: #0A0A0A;
+  /* An idle grey glyph (DUST battery icon when not charging) */
+  --g-icon-dim: #888888;
+  /* DUST battery gold: the charging icon and value */
+  --g-dust-gold: #ECC985;
+  --g-dust-gold-hi: #F3DDAE;
+  /* A pending amount (recent transactions), and the full-battery DUST value */
+  --g-pending: #FEC84B;
+  --g-dust-pale: #FFE9B2;
+  /* Bright cyan for a checked consent box, and the error / perps greens and reds
+     that were literals: each dark value is the literal it replaced */
+  --g-cyan-bright: #00DFF3;
+  --g-error-bright: #FF5252;
+  --g-perps-up: #26FAB0;
+  --g-perps-down: #F6465D;
+  /* The Cardano cyan as an icon (pending dApp request banner) */
+  --g-cyan-icon: #33C7DD;
+  /* Midnight navy wells: the proof-server toggle track and the DUST bar track */
+  --g-navy-well-35: rgba(2, 6, 18, 0.35);
+  --g-navy-well-55: rgba(2, 6, 18, 0.55);
+  /* Secondary copy on promo artwork that stays dark in both themes (cashback
+     card): the same light grey in light, so no light override. */
+  --g-on-media-2: #B8BCC4;
+  /* The quick-actions dock (Buy / Send / Receive / Swap / Perps): its glass fill */
+  --g-dock-glass: rgba(10, 12, 16, 0.55);
+  /* DUST promo line: the warm label and Set up link of an unregistered NIGHT row */
+  --g-dust-warm: rgb(255, 236, 190);
+  /* Holdings allocation bar fill (the percentage label sits on top of it) */
+  --g-alloc-fill: var(--g-grad-ui);
+  /* Plate behind a token logo: none in dark; ink in light, so a white logo on a
+     transparent ground (the chain logos) stays visible */
+  --g-logo-plate: transparent;
+  /* Global search dialog: its card fill and the category headings */
+  --g-search-card: #1A2035;
+  /* Backdrop behind the Bring cashback portal, which only ships a dark design:
+     none in dark (the page shows through), a dark panel in light. */
+  --g-portal-backdrop: transparent;
+  --g-search-heading: #8E99A4;
+  /* Perps account row labels (one step dimmer than --g-perps-muted) */
+  --g-perps-faint: #5E6673;
+  /* Settings danger zone heading and frame */
+  --g-danger-soft: #FF6464;
+  /* Recovery phrase word numbers (backup dialog) */
+  --g-seed-index: #2F9CAC;
+  /* snek.fun launchpad mark */
+  --g-snek-lime: #A3E635;
 
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
@@ -134,4 +383,220 @@
   --g-iso-edge: rgba(255, 255, 255, 0.32);
   --g-iso-tape: rgba(255, 255, 255, 0.22);
   --g-iso-rail-base: rgba(255, 255, 255, 0.09);
+}
+
+/* ============================================================
+   Light theme. Keyed on the attribute the boot script sets on <html>.
+   Only COLOR tokens that differ from dark are redefined; type, radii,
+   spacing, motion and z-ladder are shared. Surfaces are solid hex so
+   scripts/design/contrast.mjs can read them (glass alpha lives in the
+   glass tokens). _tokens.scss mirrors the dark values only.
+   Chain accent slots (--g-accent, --g-grad-*) stay runtime-owned.
+   ============================================================ */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* Chain accent default until useChainAccent runs: Cardano's light pair
+     (src/config/themes.ts), so the first frame is not dark cyan on white. */
+  --g-accent: #0B7285;
+  --g-grad-1: #0891B2;
+  --g-grad-2: #0D9488;
+
+  --g-canvas: #FFFFFF;
+  --g-surface: #F6F8FA;
+  --g-raised: #EEF1F4;
+  --g-overlay: #E8ECEF;
+
+  --g-hairline-1: rgba(15, 26, 36, 0.08);
+  --g-hairline-2: rgba(15, 26, 36, 0.12);
+  --g-hairline-3: rgba(15, 26, 36, 0.18);
+
+  --g-text-1: #0F1A24;
+  --g-text-2: #3C4955;
+  --g-text-3: #53606C;
+
+  --g-error: #C4281C;
+  --g-success: #12703F;
+  --g-warning: #835600;
+  --g-info: #1F55C0;
+  --g-error-fill: rgba(196, 40, 28, 0.10);
+  --g-error-line: rgba(196, 40, 28, 0.28);
+  --g-success-fill: rgba(18, 112, 63, 0.10);
+  --g-success-line: rgba(18, 112, 63, 0.28);
+  --g-warning-fill: rgba(131, 86, 0, 0.10);
+  --g-warning-line: rgba(131, 86, 0, 0.28);
+
+  --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
+  --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
+  --g-scrim: #0F1A24;
+  --g-scrim-soft: var(--g-scrim);
+  --g-scrim-cover: #F6F8FA;
+  --g-ribbon-text: #FFFFFF;
+
+  /* Frost: white see-through panes over the inverted chain artwork, a bright
+     white top edge and a soft ink shade at the bottom. Dialogs and menus carry
+     more white than cards so dense forms and numbers stay legible. */
+  --g-glass-chrome-fill: rgba(255, 255, 255, 0);
+  --g-glass-chrome-solid: rgba(255, 255, 255, 0.96);
+  --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.1) 45%, rgba(255, 255, 255, 0.3) 100%);
+  --g-glass-overlay-fill: rgba(255, 255, 255, 0.72);
+  --g-glass-overlay-highlight: rgba(255, 255, 255, 0.9);
+  --g-glass-shade: rgba(15, 26, 36, 0.06);
+  --g-glass-solid: rgba(255, 255, 255, 0.98);
+  --g-glass-popover-fill: rgba(255, 255, 255, 0.97);
+  --g-glass-fill: rgba(255, 255, 255, 0.6);
+  --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.15) 45%, rgba(255, 255, 255, 0.4) 100%);
+  --g-glass-liquid-fill: rgba(255, 255, 255, 0.55);
+  --g-glass-highlight: rgba(255, 255, 255, 0.9);
+  --g-glass-fill-tier: rgba(255, 255, 255, 0.22);
+  --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.42);
+  --g-glass-fill-tier-active: rgba(255, 255, 255, 0.6);
+
+  --g-shimmer: rgba(15, 26, 36, 0.06);
+  --g-scrollbar-hover: rgba(15, 26, 36, 0.28);
+  /* Vuetify 2's light neutral chip fill */
+  --g-chip-neutral: rgb(224, 224, 224);
+
+  /* Component neutrals: text lands on the light text ramp (AA, contrast.mjs),
+     tints become dark ink, veils become white frost. */
+  --g-text-0: #0F1A24;
+  --g-text-a87: #0F1A24;
+  --g-text-a70: #3C4955;
+  --g-text-a50: #53606C;
+  --g-text-label: #3C4955;
+  --g-icon-muted: #53606C;
+  --g-note-text-success: #0F1A24;
+  --g-note-text-error: #0F1A24;
+  --g-tint-03: rgba(15, 26, 36, 0.03);
+  --g-tint-05: rgba(15, 26, 36, 0.05);
+  --g-tint-06: rgba(15, 26, 36, 0.06);
+  --g-tint-07: rgba(15, 26, 36, 0.07);
+  --g-tint-08: rgba(15, 26, 36, 0.08);
+  --g-tint-10: rgba(15, 26, 36, 0.10);
+  --g-tint-15: rgba(15, 26, 36, 0.14);
+  --g-tint-17: rgba(15, 26, 36, 0.16);
+  --g-tint-20: rgba(15, 26, 36, 0.18);
+  --g-tint-27: rgba(15, 26, 36, 0.22);
+  --g-veil-30: rgba(255, 255, 255, 0.5);
+  --g-veil-50: rgba(255, 255, 255, 0.5);
+  --g-veil-67: rgba(255, 255, 255, 0.67);
+  --g-veil-88: rgba(255, 255, 255, 0.88);
+  --g-veil-90: rgba(255, 255, 255, 0.90);
+  --g-veil-93: rgba(255, 255, 255, 0.93);
+  --g-recess: rgba(15, 26, 36, 0.04);
+  --g-glass-card-fill: rgba(255, 255, 255, 0.6);
+  --g-field: #F6F8FA;
+  --g-field-line: rgba(15, 26, 36, 0.12);
+  --g-control: #EEF1F4;
+  --g-well: #F6F8FA;
+  --g-seed-chip: rgba(15, 26, 36, 0.08);
+  --g-shadow-glass: 0 8px 32px rgba(15, 26, 36, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --g-shadow-lift: 0 8px 32px rgba(15, 26, 36, 0.12);
+
+  --g-text-soft: #0F1A24;
+  --g-text-cool: #0F1A24;
+  --g-text-muted: #53606C;
+  --g-text-dim: #53606C;
+  --g-text-a80: #3C4955;
+  --g-text-a55: #53606C;
+  --g-text-a45: #53606C;
+  --g-text-a35: #53606C;
+  --g-tint-02: rgba(15, 26, 36, 0.02);
+  --g-tint-035: rgba(15, 26, 36, 0.035);
+  --g-tint-04: rgba(15, 26, 36, 0.04);
+  --g-tint-12: rgba(15, 26, 36, 0.12);
+  --g-veil-10: rgba(255, 255, 255, 0.1);
+  --g-veil-20: rgba(255, 255, 255, 0.2);
+  --g-veil-half: rgba(255, 255, 255, 0.5);
+  --g-veil-58: rgba(255, 255, 255, 0.58);
+  --g-veil-60: rgba(255, 255, 255, 0.6);
+  --g-veil-80: rgba(255, 255, 255, 0.8);
+  --g-veil-85: rgba(255, 255, 255, 0.85);
+  --g-drop-30: rgba(15, 26, 36, 0.12);
+  --g-drop-40: rgba(15, 26, 36, 0.14);
+  --g-drop-45: rgba(15, 26, 36, 0.16);
+  --g-line-333: rgba(15, 26, 36, 0.12);
+  --g-line-444: rgba(15, 26, 36, 0.14);
+  --g-line-454: rgba(15, 26, 36, 0.14);
+  --g-line-e0: rgba(15, 26, 36, 0.24);
+  --g-chart-tip: rgba(255, 255, 255, 0.94);
+  --g-on-media: #FFFFFF;
+  --g-scrim-45: rgba(15, 26, 36, 0.32);
+  --g-table-head: rgba(246, 248, 250, 0.92);
+  --g-sticky-head: rgba(255, 255, 255, 0.85);
+  --g-card-solid: rgba(255, 255, 255, 0.92);
+  --g-card-solid-hi: rgba(255, 255, 255, 0.96);
+  --g-on-accent: #FFFFFF;
+  --g-risk-high: #C4281C;
+  --g-risk-medium: #835600;
+  --g-risk-low: #12703F;
+  --g-perps-muted: #53606C;
+  --g-perps-line: rgba(15, 26, 36, 0.12);
+  --g-tint-f5-08: rgba(15, 26, 36, 0.06);
+  --g-line-e0-42: rgba(15, 26, 36, 0.24);
+  --g-text-a85: #0F1A24;
+  --g-text-a40: #53606C;
+  --g-text-snow: #0F1A24;
+  --g-text-pale: #3C4955;
+  --g-text-flat: #53606C;
+  --g-cyan-text: #0B7285;
+  --g-link-hover: #1F55C0;
+  --g-tint-25: rgba(15, 26, 36, 0.22);
+  --g-shadow-dock: 0 -8px 32px rgba(15, 26, 36, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --g-sticky-fill: #EEF1F4;
+  --g-track: rgba(15, 26, 36, 0.24);
+  --g-bar-track: rgba(15, 26, 36, 0.12);
+  --g-panel-fill-75: rgba(255, 255, 255, 0.85);
+  --g-panel-fill-65: rgba(255, 255, 255, 0.78);
+  --g-card-ink: #FFFFFF;
+  --g-card-ink-hover: #F6F8FA;
+  --g-line-222: rgba(15, 26, 36, 0.12);
+  --g-line-373: rgba(15, 26, 36, 0.18);
+  --g-dust-text: #7A5300;
+  --g-icon-faint: #53606C;
+  --g-tip-line: rgba(15, 26, 36, 0.12);
+  --g-fill-grey: #6B7683;
+  --g-grey-track: #B4BDC6;
+  --g-text-a60: #53606C;
+  --g-veil-12: rgba(15, 26, 36, 0.04);
+  --g-tip-fill: rgba(255, 255, 255, 0.97);
+  --g-success-soft: #12703F;
+  --g-chart-cyan: #0B7285;
+  --g-chart-cyan-axis: #0B7285;
+  --g-chart-amber-axis: #835600;
+  --g-chart-rose: #C4281C;
+  --g-chart-green: #12703F;
+  --g-chart-amber-bar: rgba(131, 86, 0, 0.5);
+  --g-chart-green-bar: rgba(18, 112, 63, 0.35);
+  --g-tint-30: rgba(15, 26, 36, 0.24);
+  --g-tint-50: rgba(15, 26, 36, 0.36);
+  --g-canvas-soft: #FFFFFF;
+  --g-icon-dim: #53606C;
+  --g-dust-gold: #7A5300;
+  --g-dust-gold-hi: #7A5300;
+  --g-pending: var(--g-warning);
+  --g-dust-pale: var(--g-dust-text);
+  --g-cyan-bright: var(--g-cyan-text);
+  --g-error-bright: var(--g-error);
+  --g-perps-up: var(--g-success);
+  --g-perps-down: var(--g-error);
+  --g-cyan-icon: #0B7285;
+  --g-navy-well-35: rgba(15, 26, 36, 0.06);
+  --g-navy-well-55: rgba(15, 26, 36, 0.10);
+  --g-dock-glass: rgba(255, 255, 255, 0.72);
+  --g-dust-warm: var(--g-dust-text);
+  --g-alloc-fill: color-mix(in srgb, var(--g-accent) 28%, var(--g-canvas));
+  --g-logo-plate: var(--g-text-1);
+  --g-search-card: var(--g-canvas);
+  --g-portal-backdrop: #0C0E12;
+  --g-search-heading: var(--g-text-3);
+  --g-perps-faint: var(--g-text-3);
+  --g-danger-soft: var(--g-error);
+  --g-seed-index: var(--g-cyan-text);
+  --g-snek-lime: var(--g-success);
+
+  /* Illustration edges were white-on-dark; on light they need to be ink. */
+  --g-iso-edge: rgba(15, 26, 36, 0.28);
+  --g-iso-tape: rgba(15, 26, 36, 0.18);
+  --g-iso-rail-base: rgba(15, 26, 36, 0.08);
 }
