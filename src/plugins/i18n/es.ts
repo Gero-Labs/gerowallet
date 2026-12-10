@@ -5999,6 +5999,7 @@ export default {
   'transactions.searchPlaceholder': 'Buscar tokens, contactos, exchanges o ID de tx',
   'transactions.noMatches': 'Ninguna transacción coincide con estos filtros',
   'transactions.balanceChange': 'Cambio de saldo',
+  'transactions.noBalanceChange': 'Sin cambio de saldo',
   'transactions.moreTokens': '+{count} más',
   'transactions.showAllInputs': 'Mostrar las {count} entradas',
   'transactions.showAllOutputs': 'Mostrar las {count} salidas',

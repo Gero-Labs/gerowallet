@@ -269,7 +269,7 @@
                   <template v-if="hideBalances">••••••</template>
                   <template v-else>{{ formatRowAmount(item) }}</template>
                 </span>
-                <span v-if="nativePrice > 0" class="tx-row__fiat g-num">
+                <span v-if="nativePrice > 0 && !noBalanceChange(item)" class="tx-row__fiat g-num">
                   <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
                   <template v-else>{{ formatRowFiat(item) }}</template>
                 </span>
@@ -799,7 +799,13 @@ const currencySymbol = computed(() =>
 const formatNativeAmount = (amount: number): string =>
   withMinusSign(filters.toCurrency(amount, true, isBitcoin.value ? 8 : 0, currencySymbol.value, '', false, nativeDecimals.value));
 
-const formatRowAmount = (item: StoredTransaction): string => formatNativeAmount(item.ada ?? 0);
+// Settled, with no ADA and no token moved for the wallet's own keys (an order moving
+// between DEX contracts, say): "+ ₳0 / + $0" would read as a zero-value receipt.
+const noBalanceChange = (item: StoredTransaction): boolean =>
+  !item.pending && (item.ada ?? 0) === 0 && view(item).tokens.length === 0;
+
+const formatRowAmount = (item: StoredTransaction): string =>
+  noBalanceChange(item) ? t('transactions.noBalanceChange') : formatNativeAmount(item.ada ?? 0);
 
 const formatRowFiat = (item: StoredTransaction): string =>
   withMinusSign(filters.toCurrency(convertFiat((item.ada ?? 0) * nativePrice.value), true, 0, getCurrencySymbol(), '', false, nativeDecimals.value));
@@ -807,6 +813,7 @@ const formatRowFiat = (item: StoredTransaction): string =>
 const amountClass = (item: StoredTransaction): string => {
   if (isPendingTooLong(item)) return 'tx-row__amount--failed';
   if (item.pending) return 'tx-row__amount--pending';
+  if (noBalanceChange(item)) return 'tx-row__amount--none';
   return item.ada > 0 ? 'tx-row__amount--in' : '';
 };
 
@@ -1411,6 +1418,11 @@ a.tx-list__title:hover {
 
 .tx-row__amount--in {
   color: var(--g-success);
+}
+
+.tx-row__amount--none {
+  color: var(--g-text-3);
+  font-weight: 500;
 }
 
 .tx-row__amount--pending {

@@ -6068,6 +6068,7 @@ export default {
   'transactions.searchPlaceholder': 'Search tokens, contacts, venues or tx ID',
   'transactions.noMatches': 'No transactions match these filters',
   'transactions.balanceChange': 'Balance change',
+  'transactions.noBalanceChange': 'No balance change',
   'transactions.moreTokens': '+{count} more',
   'transactions.showAllInputs': 'Show all {count} inputs',
   'transactions.showAllOutputs': 'Show all {count} outputs',

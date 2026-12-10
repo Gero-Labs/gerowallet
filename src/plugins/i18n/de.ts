@@ -6587,6 +6587,7 @@ export default {
   'transactions.searchPlaceholder': 'Tokens, Kontakte, Börsen oder Tx-ID suchen',
   'transactions.noMatches': 'Keine Transaktionen entsprechen diesen Filtern',
   'transactions.balanceChange': 'Saldoänderung',
+  'transactions.noBalanceChange': 'Keine Saldoänderung',
   'transactions.moreTokens': '+{count} weitere',
   'transactions.showAllInputs': 'Alle {count} Eingaben anzeigen',
   'transactions.showAllOutputs': 'Alle {count} Ausgaben anzeigen',

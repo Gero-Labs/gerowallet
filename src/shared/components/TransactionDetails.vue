@@ -33,7 +33,7 @@
       <div class="tx-hero__value">
         <div class="tx-hero__amount">
           <span v-if="verb" class="t-caption">{{ verb }}</span>
-          <span :class="['t-display', 'g-num', 'tx-hero__amount-value', amountClass]">{{ heroAmount }}</span>
+          <span :class="[noBalanceChange ? 't-title' : 't-display', 'g-num', 'tx-hero__amount-value', amountClass]">{{ heroAmount }}</span>
           <span v-if="fiatLine" class="t-caption g-num">{{ fiatLine }}</span>
         </div>
         <span :class="['tx-status', `tx-status--${status}`]">
@@ -634,13 +634,20 @@ const verb = computed(() => {
   return '';
 });
 
+// Settled, with no ADA and no token moved for the wallet's own keys (an order moving
+// between DEX contracts, say): said in words instead of "+ ₳0".
+const noBalanceChange = computed(() => status.value === 'confirmed' && adaDelta.value === 0 && ledger.value.length === 0);
+
 const heroAmount = computed(() =>
-  withMinusSign(filters.toCurrency(adaDelta.value, true, 0, currencySymbol.value, '', false))
+  noBalanceChange.value
+    ? t('transactions.noBalanceChange')
+    : withMinusSign(filters.toCurrency(adaDelta.value, true, 0, currencySymbol.value, '', false))
 );
 
 const amountClass = computed(() => {
   if (status.value === 'failed') return 'tx-hero__amount-value--failed';
   if (status.value === 'pending') return 'tx-hero__amount-value--pending';
+  if (noBalanceChange.value) return 'tx-hero__amount-value--none';
   return adaDelta.value > 0 ? 'tx-hero__amount-value--in' : '';
 });
 
