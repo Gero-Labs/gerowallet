@@ -10,6 +10,7 @@ import { isRealFiAsset } from '@/modules/realfi/assets';
 import { launchpadOf } from '@/modules/market/utils/launchpads';
 import { parseTokenSunset, type TokenSunset } from '@/shared/utils/tokenSunset';
 import { nativeChangesFromRate, organicShareOf } from '@/modules/market/utils/marketTableMetrics';
+import { keepHeldPrices } from '@/modules/market/utils/heldPrices';
 import {
   currencyRateOrNull,
   flowOf,
@@ -203,6 +204,14 @@ function shownSparklines(): Record<string, number[]> {
     if (token.sparkline?.length) map[token.unit] = token.sparkline;
   }
   return map;
+}
+
+function heldUnits(): Set<string> {
+  return new Set([
+    'lovelace',
+    ...Object.keys(walletStore.tokens || {}),
+    ...Object.keys(walletStore.programmableTokens || {}),
+  ]);
 }
 
 function pageHidden(): boolean {
@@ -420,8 +429,11 @@ async function fetchAllTokens(silent = false): Promise<void> {
     // Remove any existing lovelace entry, then prepend native token
     const filtered = tokens.filter(t => t.unit !== 'lovelace');
     allTokens.value = decorateMarketTokens([nativeToken, ...filtered]);
-    if (allPrices) listRetryUsed = false;
-    else if (filtered.length === 0) scheduleListRetry();
+    if (allPrices) {
+      listRetryUsed = false;
+      // The wallet's own rows, for its portfolio value on the next open (heldPrices.ts).
+      keepHeldPrices(allTokens.value, walletStore.loggedWallet?.stakeAddress, heldUnits());
+    } else if (filtered.length === 0) scheduleListRetry();
 
     // RSI, order flow, ADA's past prices, largest trade: at most once a minute per route, Cardano
     // mainnet only, never blocking the table. Asked only after the price list, so they never join

@@ -193,7 +193,7 @@
             :total-realized-pnl="isMainnetCardano ? (pnlSummary?.totalRealizedPnlAda ?? null) : null"
             :total-unrealized-pnl="isMainnetCardano ? (pnlSummary?.totalUnrealizedPnlAda ?? null) : null"
             :pnl-incomplete="isMainnetCardano && (pnlSummary?.tokens?.some(to => to.costBasisComplete === false) ?? false)"
-            :pnl-loading="isMainnetCardano && (pnlLoading || pnlPending)"
+            :pnl-loading="pnlShimmer"
             :history-pending="historyPending"
             @refresh="refreshPortfolioChart"
             @timeframe-change="handleChartTimeframeChange"
@@ -379,7 +379,7 @@
               :show-holdings-columns="activeView === 'holdings'"
               :show-owned-badge="activeView !== 'holdings'"
               :loading="isMainnetCardano && marketLoading"
-              :pnl-loading="isMainnetCardano && (pnlLoading || pnlPending)"
+              :pnl-loading="pnlShimmer"
               @token-click="openToken"
               @dust-setup="cnightDialogOpen = true"
             />
@@ -557,7 +557,7 @@ const {
   wsConnected: marketWsConnected,
 } = useMarketData();
 const { isWatched, watchlistCount } = useWatchlist();
-const { pnlSummary, pnlLoading, pnlPending, fetchPnl, getTokenPnl } = useWalletPnl();
+const { pnlSummary, pnlLoading, pnlPending, ensurePnl, getTokenPnl } = useWalletPnl();
 const { usdToEurRate, loadExchangeRate } = useCurrencyConverter();
 const { columns: columnPrefs, hasCustomColumns, toggleColumn, resetToDefaults } = useColumnPreferences();
 const { rsiReady: marketRsiReady, flowsReady: marketFlowsReady } = useMarketTableData();
@@ -621,6 +621,8 @@ const isSolana = computed(() => loggedWallet.value?.chain === Blockchain.SOLANA)
 const isMainnetCardano = computed(() =>
   loggedWallet.value?.chain === Blockchain.CARDANO && loggedWallet.value?.network === Network.MAINNET
 );
+// A P&L already shown (the last-known one while a fresh one loads) stays; only an empty one shimmers.
+const pnlShimmer = computed(() => isMainnetCardano.value && ((pnlLoading.value && !pnlSummary.value) || pnlPending.value));
 
 // ── cNIGHT → DUST registration (Path B) ──────────────────────────────────────
 // The inline DUST line under the NIGHT holdings row (and the token drawer) is
@@ -1184,8 +1186,9 @@ onMounted(() => {
   document.addEventListener('pointerdown', handlePointerDown, true);
   document.addEventListener('click', handleOutsideClick);
   loadExchangeRate();
+  // The wallet watcher in useWalletPnl has usually asked already: ask only if it has not.
   if (isMainnetCardano.value) {
-    fetchPnl();
+    ensurePnl();
   }
 });
 
