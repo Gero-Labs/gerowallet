@@ -39,6 +39,22 @@ html :is(.v-application, .v-overlay-container) :is(
 :is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not(.v-btn--round):not(.v-btn--fab):not(.v-btn--tile):not(.v-btn--icon):not(.v-btn--rounded):not(.g-btn):not(.geroButton) {
   border-radius: var(--g-r-control);
 }
+/* Liquid glass (2026-12-11): a raw button with a body (elevated, flat, outlined, tonal) is a
+   pill like GButton. A neutral one (outlined, tonal, or elevated/flat with no colour) is the
+   glass pill; a coloured one (bg-*) keeps its colour, lit like the tinted GButton tiers.
+   Text, icon, tab and grouped buttons keep their shape; disabled ones keep Vuetify's look. */
+:is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not(.v-btn--round):not(.v-btn--fab):not(.v-btn--tile):not(.v-btn--icon):not(.v-btn--rounded):not(.g-btn):not(.geroButton):not(.v-btn-group > .v-btn):is(.v-btn--variant-elevated, .v-btn--variant-flat, .v-btn--variant-outlined, .v-btn--variant-tonal) {
+  border-radius: var(--g-r-pill);
+}
+:is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not(.v-btn--icon):not(.g-btn):not(.geroButton):not(.v-btn-group > .v-btn):not(.v-btn--disabled):is(.v-btn--variant-outlined, .v-btn--variant-tonal, .v-btn--variant-elevated:not([class*='bg-']), .v-btn--variant-flat:not([class*='bg-'])) {
+  border-color: transparent;
+  background: var(--g-pill-glass);
+  box-shadow: var(--g-pill-glass-light);
+}
+:is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not(.v-btn--icon):not(.g-btn):not(.geroButton):not(.v-btn-group > .v-btn):not(.v-btn--disabled):is(.v-btn--variant-elevated, .v-btn--variant-flat)[class*='bg-'] {
+  background-image: var(--g-btn-sheen);
+  box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
+}
 :is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not([aria-disabled="true"]):active {
   transform: translateY(1px);
   filter: brightness(0.96);

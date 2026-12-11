@@ -158,6 +158,11 @@
      a faint bottom catch, a thin rim and a lift; the short blur behind it is brightened. */
   --g-pill-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.05));
   --g-pill-glass-light: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 4px 14px rgba(0, 0, 0, 0.45);
+  /* Glass field: the pill's light on an input. A top-lit translucent body, a bright top
+     edge and a thin rim (the outlined variant keeps its own notched border in this colour). */
+  --g-field-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
+  --g-field-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --g-field-rim: rgba(255, 255, 255, 0.18);
 
   /* Buttons (2026-12-10: pill, rim-lit). GButton and .geroButton read them. The tinted
      tiers (the gradient CTA, destructive) are a sheen over their fill, a 1px edge, an
@@ -495,6 +500,9 @@
   --g-shadow-lens: 0 4px 12px rgba(15, 26, 36, 0.12);
   --g-pill-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.72));
   --g-pill-glass-light: inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 -1px 0 rgba(15, 26, 36, 0.05), inset 0 0 0 1px rgba(15, 26, 36, 0.10), 0 2px 8px rgba(15, 26, 36, 0.12);
+  --g-field-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.78));
+  --g-field-highlight: inset 0 1px 0 rgba(255, 255, 255, 1);
+  --g-field-rim: rgba(15, 26, 36, 0.22);
   --g-btn-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 60%);
   --g-btn-edge: rgba(15, 26, 36, 0.06);
   --g-btn-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.35);
