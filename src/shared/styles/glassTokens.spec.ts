@@ -141,3 +141,48 @@ describe('glass and base-style theme tokens', () => {
     }
   });
 });
+
+// Concentric corners: a rounded shape nested in another takes the container's radius minus the
+// gap between their edges (never below --g-r-nested-min). Containers publish it as --g-r-in;
+// nested cards and fields read it, and it is a card's radius outside any container.
+describe('concentric corners', () => {
+  const rule = (text: string, selector: string): string => {
+    const at = text.indexOf(`${selector} {`);
+    expect(at, selector).toBeGreaterThan(-1);
+    return text.slice(at, text.indexOf('}', at));
+  };
+  const mixin = (name: string): string => {
+    const at = glassScss.indexOf(`@mixin ${name}(`);
+    expect(at, name).toBeGreaterThan(-1);
+    return glassScss.slice(at, glassScss.indexOf('\n}', at));
+  };
+
+  it('has a floor and a card-sized default', () => {
+    expect(valueIn(darkBlock, '--g-r-nested-min')).toBe('var(--g-r-chip)');
+    expect(valueIn(darkBlock, '--g-r-in')).toBe('var(--g-r-card)');
+  });
+
+  it.each([
+    ['.glass-overlay,\n.liquid-glass-dialog', 'var(--g-r-sheet)'],
+    ['.glass-popover', 'var(--g-r-card)'],
+    ['.glass-panel,\n.liquid-glass,\n.liquid-glass-subtle,\n.liquid-glass-compact,\n.glass-liquid', 'var(--g-r-card)'],
+  ])('%s publishes its radius minus its inset', (selector, radius) => {
+    const body = rule(glassCss.slice(glassCss.indexOf('---- Concentric corners ----')), selector);
+    expect(body).toMatch(/--g-inset: var\(--g-s-\d\);/);
+    expect(body).toContain(`--g-r-in: max(var(--g-r-nested-min), calc(${radius} - var(--g-inset)));`);
+  });
+
+  it('the panel and overlay mixins publish it too, through g-nest', () => {
+    expect(mixin('g-nest')).toContain('--g-r-in: max(var(--g-r-nested-min), calc(#{$radius} - var(--g-inset)));');
+    expect(mixin('g-glass-panel')).toContain('@include g-nest(var(--g-r-card), var(--g-s-4));');
+    expect(mixin('g-glass-overlay')).toContain('@include g-nest(var(--g-r-sheet), var(--g-s-5));');
+  });
+
+  it('the tier, a nested container and fields read it', () => {
+    expect(rule(glassCss, '.glass-tier')).toContain('border-radius: var(--g-r-in);');
+    expect(rule(glassCss, '.v-card.glass-tier')).toContain('border-radius: var(--g-r-in) !important;');
+    expect(mixin('g-glass-tier')).toContain('border-radius: var(--g-r-in);');
+    expect(glassCss).toMatch(/\.glass-tier\) :is\(\.glass-panel[^{]*\{\s*--g-r-in: inherit;\s*border-radius: var\(--g-r-in\);/);
+    expect(compat).toMatch(/\.v-field:is\(\.v-field--variant-outlined[^{]*\{\s*border-radius: var\(--g-r-in\);/);
+  });
+});

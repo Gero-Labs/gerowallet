@@ -81,6 +81,14 @@
   --g-r-card: 12px;
   --g-r-sheet: 16px;
   --g-r-pill: 999px;
+  /* Concentric corners: a rounded shape nested in another shares its corner centre, so its
+     radius is the container's minus the gap between their edges, never below this floor (the
+     floor is reached once the gap is as large as the container's radius). Containers publish
+     the result as --g-r-in (the glass materials in liquid-glass.css and _glass.scss, g-nest for
+     the rest); nested cards, rows and fields read it. Pills stay pills. Outside any container
+     --g-r-in is a card's radius, the radius a tier or a field has on its own. */
+  --g-r-nested-min: var(--g-r-chip);
+  --g-r-in: var(--g-r-card);
 
   /* Spacing: nothing off this grid */
   --g-s-1: 4px;

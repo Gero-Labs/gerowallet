@@ -477,7 +477,7 @@ defineExpose({ cardTotalAmounts });
      parallel border — the outer one just doubled up. Keep a transparent border
      so the expanded-state accent highlight below still has something to color. */
   border: 1px solid transparent !important;
-  border-radius: var(--g-r-card) !important;
+  border-radius: var(--g-r-in) !important;
   transition: border-color 0.2s ease;
 }
 
@@ -562,7 +562,7 @@ defineExpose({ cardTotalAmounts });
   --v-field-input-padding-top: 0px;
   --v-field-input-padding-bottom: 0px;
   background-color: var(--g-raised) !important;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   min-height: 32px !important;
   padding: 0 8px !important;
 }
@@ -646,7 +646,7 @@ defineExpose({ cardTotalAmounts });
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
@@ -698,7 +698,7 @@ defineExpose({ cardTotalAmounts });
   --v-field-input-padding-top: 0px;
   --v-field-input-padding-bottom: 0px;
   background-color: var(--g-raised) !important;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   min-height: 32px !important;
   padding: 0 8px !important;
 }

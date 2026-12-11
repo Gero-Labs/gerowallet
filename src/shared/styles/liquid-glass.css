@@ -209,13 +209,47 @@
   backdrop-filter: blur(14px) saturate(1.25);
   -webkit-backdrop-filter: blur(14px) saturate(1.25);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 
 .v-card.glass-tier {
   background: var(--g-glass-fill-tier) !important;
   border: 1px solid var(--g-hairline-1) !important;
-  border-radius: var(--g-r-card) !important;
+  border-radius: var(--g-r-in) !important;
+}
+
+/* ---- Concentric corners ----
+   Each container material publishes the radius of what it holds, --g-r-in: its own radius
+   minus its inner padding (--g-inset, the material's usual padding; a component with another
+   padding sets --g-inset on the container), never below --g-r-nested-min. A nested surface
+   reads it: the tier, a panel inside a panel or a dialog, fields (vuetify-compat.css), and
+   rows and tiles inside containers. Outside any container it is a card's radius (tokens.css).
+   A container inside another passes its parent's value on rather than
+   deriving its own (CSS cannot read a property's inherited value while setting it): two
+   levels in, the floor has always been reached. Pills stay pills. */
+.glass-overlay,
+.liquid-glass-dialog {
+  --g-inset: var(--g-s-5);
+  --g-r-in: max(var(--g-r-nested-min), calc(var(--g-r-sheet) - var(--g-inset)));
+}
+.glass-popover {
+  --g-inset: var(--g-s-2);
+  --g-r-in: max(var(--g-r-nested-min), calc(var(--g-r-card) - var(--g-inset)));
+}
+.glass-panel,
+.liquid-glass,
+.liquid-glass-subtle,
+.liquid-glass-compact,
+.glass-liquid {
+  --g-inset: var(--g-s-4);
+  --g-r-in: max(var(--g-r-nested-min), calc(var(--g-r-card) - var(--g-inset)));
+}
+:is(.glass-overlay, .liquid-glass-dialog, .glass-popover, .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid, .glass-tier) :is(.glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid) {
+  --g-r-in: inherit;
+  border-radius: var(--g-r-in);
+}
+:is(.glass-overlay, .liquid-glass-dialog, .glass-popover, .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid, .glass-tier) .v-card:is(.glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid) {
+  border-radius: var(--g-r-in) !important;
 }
 
 /* No-blur fallback: go opaque */

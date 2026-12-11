@@ -220,9 +220,10 @@
      component's own styles and Vuetify's utility classes (rounded-0, elevation-0, bg-*)
      still win. No backdrop blur: over a card it would show nothing for its cost. */
 
-  /* Fields: a top-lit translucent body with a bright top edge, 12px corners. */
+  /* Fields: a top-lit translucent body with a bright top edge. 12px corners on their own;
+     inside a card, a dialog or a menu the container's concentric radius (--g-r-in). */
   :is(.v-application, .v-overlay-container) .v-field:is(.v-field--variant-outlined, .v-field--variant-filled, .v-field--variant-solo, .v-field--variant-solo-filled) {
-    border-radius: var(--g-r-card);
+    border-radius: var(--g-r-in);
     background: var(--g-field-glass);
     box-shadow: var(--g-field-highlight);
   }

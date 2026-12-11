@@ -1990,7 +1990,7 @@ onMounted(() => {
   margin-top: 4px;
   background: var(--g-raised);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .global-total__row {

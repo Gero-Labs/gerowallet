@@ -1930,7 +1930,7 @@ function shortToken(colour: string): string {
   @include g-glass-tier(false);
   display: flex;
   align-items: center;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 6px 10px;
   gap: 6px;
 }
@@ -2049,7 +2049,7 @@ function shortToken(colour: string): string {
   line-height: 1.4;
   color: var(--g-text-2);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 10px;
 }
 
@@ -2210,7 +2210,7 @@ function shortToken(colour: string): string {
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .sponsor-review .grow {

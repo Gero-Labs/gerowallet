@@ -486,6 +486,6 @@ onMounted(() => {
   gap: var(--g-s-3);
   padding: var(--g-s-2) var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 </style>

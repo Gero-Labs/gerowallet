@@ -1695,7 +1695,7 @@ function teardownNftObserver() {
 .tx-id-box {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 12px;
   cursor: pointer;
   display: flex;
@@ -1706,7 +1706,7 @@ function teardownNftObserver() {
 .stepper-step {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   overflow: hidden;
   transition: border-color var(--g-dur-base), background var(--g-dur-base);
 }
@@ -1818,7 +1818,7 @@ function teardownNftObserver() {
   align-items: center;
   background: var(--g-success-fill);
   border: 1px solid var(--g-success-line);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 10px;
 }
 .handle-info {
@@ -1833,7 +1833,7 @@ function teardownNftObserver() {
   overflow-y: auto;
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .contact-row {
   display: flex;
@@ -1855,7 +1855,7 @@ function teardownNftObserver() {
 .asset-input-section {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 10px;
 }
 .asset-input-section.ada-primary {
@@ -1899,7 +1899,7 @@ function teardownNftObserver() {
 .token-picker {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px;
 }
 .token-picker-list {
@@ -1911,7 +1911,7 @@ function teardownNftObserver() {
   align-items: center;
   padding: 8px 6px;
   cursor: pointer;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   transition: background var(--g-dur-fast);
 }
 .token-picker-item:hover {
@@ -1939,7 +1939,7 @@ function teardownNftObserver() {
   padding: 8px 10px;
   background: var(--g-hairline-1);
   border: 2px solid transparent;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   cursor: pointer;
   transition: background var(--g-dur-fast), border-color var(--g-dur-fast);
 }
@@ -2007,7 +2007,7 @@ function teardownNftObserver() {
 .review-card {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 14px;
 }
 .review-row {

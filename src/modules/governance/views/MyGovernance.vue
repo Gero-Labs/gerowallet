@@ -1130,7 +1130,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-3);
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-error-line);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .my-governance__locked-icon {
   width: 40px;
@@ -1165,7 +1165,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-1);
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 /* ---- The three unlock choices ---- */
@@ -1230,7 +1230,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   padding: var(--g-s-3);
   margin-bottom: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .my-governance__pending-text {
   display: flex;
@@ -1414,7 +1414,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-3);
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 .my-governance__honesty-text {
   margin: 0;

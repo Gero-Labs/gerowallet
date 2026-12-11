@@ -440,7 +440,7 @@ onMounted(async () => {
 .drep-item {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 10px 12px;
   cursor: pointer;
   display: flex;
@@ -502,7 +502,7 @@ onMounted(async () => {
 .confirm-drep-info {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 14px;
 }
 

@@ -490,7 +490,7 @@ function onImgError(event: Event) {
   padding: 10px 16px;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   margin: 2px 8px;
   border: 1px solid transparent;
 }

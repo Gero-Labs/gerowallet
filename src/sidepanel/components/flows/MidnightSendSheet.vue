@@ -1279,7 +1279,7 @@ const timelineNodes = useMidnightSendTimeline(
 .tx-id-box {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 12px;
   cursor: pointer;
   display: flex;
@@ -1292,7 +1292,7 @@ const timelineNodes = useMidnightSendTimeline(
 .stepper-step {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   overflow: hidden;
   transition: border-color var(--g-dur-base), background var(--g-dur-base);
 }
@@ -1378,7 +1378,7 @@ const timelineNodes = useMidnightSendTimeline(
 .asset-input-section {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 10px;
 }
 .asset-input-header {
@@ -1425,7 +1425,7 @@ const timelineNodes = useMidnightSendTimeline(
   line-height: 1.4;
   color: var(--g-text-2);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 10px;
 }
 
@@ -1455,7 +1455,7 @@ input[type='number'] {
   padding: 8px;
   background: var(--g-raised);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   font-size: 11px;
   line-height: 1.45;
   color: var(--g-text-2);

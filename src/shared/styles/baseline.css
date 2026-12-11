@@ -36,8 +36,10 @@ html :is(.v-application, .v-overlay-container) :is(
               background-color var(--g-dur-fast) ease-out,
               filter var(--g-dur-fast) ease-out;
 }
+/* Raw buttons: 8px, or the concentric radius of the card, dialog or menu they sit in when
+   that is smaller (tokens.css --g-r-in). Bodied ones become pills just below. */
 :is(.v-application, .v-overlay-container) .v-btn:not(.v-tab):not(.v-btn--round):not(.v-btn--fab):not(.v-btn--tile):not(.v-btn--icon):not(.v-btn--rounded):not(.g-btn):not(.geroButton) {
-  border-radius: var(--g-r-control);
+  border-radius: min(var(--g-r-control), var(--g-r-in));
 }
 /* Liquid glass (2026-12-11): a raw button with a body (elevated, flat, outlined, tonal) is a
    pill like GButton. A neutral one (outlined, tonal, or elevated/flat with no colour) is the
