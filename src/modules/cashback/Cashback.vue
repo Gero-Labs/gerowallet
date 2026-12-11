@@ -5,9 +5,11 @@
 </template>
 <script setup lang="ts">
 import CashbackPortal from '@/modules/cashback/CashbackPortal.vue';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { onActivated } from 'vue';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
-trackUsageOnce({ type: 'feature_open', subject: 'cashback_open' });
+// A route page in the router's <keep-alive>: every visit is an activation, the first one included.
+onActivated(() => trackUsage({ type: 'feature_open', subject: 'cashback_open' }));
 </script>
 <style scoped>
 .cashback-root {

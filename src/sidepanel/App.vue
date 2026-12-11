@@ -119,7 +119,7 @@ import { useChainContext } from './composables/useChainContext';
 import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
-import { setUsageSurface, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { setUsageSurface, trackUsage } from '@/services/usageCounters/trackUsage';
 import { reportPageOpened } from '@/services/usageCounters/reportPageOpened';
 
 const { t } = useTranslation();
@@ -138,7 +138,7 @@ useMidnightTokenCatalog();
 setUsageSurface('sidepanel');
 onMounted(() => {
   reportPageOpened();
-  trackUsageOnce({ type: 'feature_open', subject: 'sidepanel_open' });
+  trackUsage({ type: 'feature_open', subject: 'sidepanel_open' });
 });
 
 // Panel-lifetime dApp port: must outlive lock/logout so requests park instead

@@ -33,11 +33,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onActivated, onMounted } from 'vue';
 import { useWalletStatus } from '@/composables/useWalletStatus';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import cardStore from '@/stores/modules/card';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import KaiserexAuthPage from '@/modules/wallet/components/KaiserexAuthPage.vue';
@@ -112,8 +112,10 @@ async function handleLogout(): Promise<void> {
   }
 }
 
+// A route page in the router's <keep-alive>: every visit is an activation, the first one included.
+onActivated(() => trackUsage({ type: 'feature_open', subject: 'card_open' }));
+
 onMounted(async () => {
-  trackUsageOnce({ type: 'feature_open', subject: 'card_open' });
   try {
     await initialize();
   } catch {

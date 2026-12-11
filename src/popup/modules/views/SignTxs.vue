@@ -81,7 +81,7 @@ import { TxSignError } from '@/chrome/config';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signRefusalText } from '@/shared/utils/txErrors';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import filters from '@/shared/utils/filters';
@@ -167,7 +167,7 @@ function onPassKeyError(error: Error) {
 }
 
 onMounted(async () => {
-  trackUsageOnce({ type: 'feature_open', subject: 'dapp_sign' });
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // Opened only as a standalone popup window (routeDappSignPrompt in background.ts).
   controller.value = Messaging.createInternalController();
   request.value = await controller.value.requestData() as SignTxsRequest;

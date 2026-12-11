@@ -292,7 +292,7 @@ import {
 import { PROPOSAL_POLL_MS, PROPOSAL_UPLOAD_POLL_MS, SUBMITTED_CHAIN_POLL_MS, useProposalPush } from '@/modules/gerovault/proposals/useVaultProposals';
 import { useVaultChainTick } from '@/modules/gerovault/detail/context';
 import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 defineOptions({ name: 'ProposalDialog' });
 
@@ -301,7 +301,7 @@ defineOptions({ name: 'ProposalDialog' });
  * who signed, and what this wallet can do with it. `changed` tells the inbox behind it to read again.
  */
 const props = defineProps<{ vaultId: string; proposalId: string }>();
-trackUsageOnce({ type: 'feature_open', subject: 'vault_sign' });
+trackUsage({ type: 'feature_open', subject: 'vault_sign' });
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed'): void }>();
 const { t } = useTranslation();
 const client = useProposalClient();

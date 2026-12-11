@@ -148,7 +148,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import snackbar from '@/plugins/snackbar';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import { toRefs } from 'vue';
@@ -461,7 +461,7 @@ const backKeystoneScan = () => {
 };
 
 onMounted(async () => {
-  trackUsageOnce({ type: 'feature_open', subject: 'dapp_sign' });
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see the
   // BITCOIN_METHOD.signPsbt(s) popup fallback in background.ts, which always
   // targets index.html) — never inside the side panel, which renders

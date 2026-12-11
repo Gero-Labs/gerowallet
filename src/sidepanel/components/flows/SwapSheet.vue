@@ -17,13 +17,13 @@ import { computed, watch } from 'vue';
 import BottomSheet from '../BottomSheet.vue';
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
 import featureFlagsStore from '@/stores/featureFlagsStore';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
 
 const isSwapEnabled = computed(() => featureFlagsStore.isSwapEnabled());
-watch(() => props.modelValue, open => { if (open) trackUsageOnce({ type: 'feature_open', subject: 'swap' }); }, { immediate: true });
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'swap' }); }, { immediate: true });
 
 function onSheetInput(val: boolean) {
   emit('update:modelValue', val);

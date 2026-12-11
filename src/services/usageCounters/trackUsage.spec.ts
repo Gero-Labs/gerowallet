@@ -57,28 +57,16 @@ describe('trackUsage', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('trackUsageOnce sends a step once per page', async () => {
-    const { trackUsageOnce } = await load();
-    trackUsageOnce({ type: 'feature_open', subject: 'swap' });
-    trackUsageOnce({ type: 'feature_open', subject: 'swap' });
-    trackUsageOnce({ type: 'onboarding_start' });
-    trackUsageOnce({ type: 'onboarding_start' });
+  it('counts every call: an open is counted per opening, by the caller', async () => {
+    const { trackUsage } = await load();
+    trackUsage({ type: 'feature_open', subject: 'swap' });
+    trackUsage({ type: 'feature_open', subject: 'swap' });
     await advance(2000);
-    expect(sent().map((e) => e['type'])).toEqual(['feature_open', 'onboarding_start']);
+    expect(sent().map((e) => e['subject'])).toEqual(['swap', 'swap']);
   });
 
-  it('trackUsageOnce keeps the step when the event could not be queued', async () => {
-    const { trackUsageOnce } = await load();
-    vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ version: '2.9.0-beta.1' }) } });
-    trackUsageOnce({ type: 'onboarding_start' });
-    vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ version: '2.9.0' }) } });
-    trackUsageOnce({ type: 'onboarding_start' });
-    await advance(2000);
-    expect(sent().map((e) => e['type'])).toEqual(['onboarding_start']);
-  });
-
-  it('trackUsageOnce never throws', async () => {
-    const { trackUsageOnce } = await load();
-    expect(() => trackUsageOnce(null as never)).not.toThrow();
+  it('never throws', async () => {
+    const { trackUsage } = await load();
+    expect(() => trackUsage(null as never)).not.toThrow();
   });
 });

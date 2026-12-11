@@ -324,7 +324,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { trackError } from '@/services/usageCounters/trackError';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
@@ -1600,7 +1600,7 @@ async function sendEntireWallet(recipientId: string) {
 }
 
 // Counted apart from the reset below, so a dialog mounted already open counts too.
-watch(() => props.isOpen, open => { if (open) trackUsageOnce({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.isOpen, (val) => {
   if (val) {
     resetData();

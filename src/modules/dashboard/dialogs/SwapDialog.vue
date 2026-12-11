@@ -23,7 +23,7 @@
 <script setup lang="ts">
 import { watch } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BaseDialog from "@/shared/dialogs/BaseDialog.vue";
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
 import assets from '@/utils/assets';
@@ -34,7 +34,7 @@ interface Props {
   buyTokenUnit?: string;
 }
 const props = defineProps<Props>();
-watch(() => props.isOpen, open => { if (open) trackUsageOnce({ type: 'feature_open', subject: 'swap' }); }, { immediate: true });
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'swap' }); }, { immediate: true });
 const emit = defineEmits<{
   (event: 'close'): void;
   (event: 'swap-submitted', detail: unknown): void;

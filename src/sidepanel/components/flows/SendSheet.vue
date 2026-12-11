@@ -552,7 +552,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { trackError } from '@/services/usageCounters/trackError';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
@@ -1358,7 +1358,7 @@ function onPassKeyError(error: Error) {
 }
 
 async function signLedger() {
-  trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Ledger', i18n.t('wallet.ledgerPreparingTransaction') as string);
     try {
@@ -1376,7 +1376,7 @@ async function signLedger() {
 }
 
 async function signTrezor() {
-  trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Trezor', i18n.t('wallet.confirmOnTrezor') as string);
     try {
@@ -1395,7 +1395,7 @@ async function signTrezor() {
 }
 
 async function signKeystone() {
-  trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   if (submitting.value) return;
   const attempt = captureSend();
   if (!attempt) return;
@@ -1577,7 +1577,7 @@ function resetAll() {
 
 // ── Watchers ──
 // Counted apart from the reset below, so a sheet mounted already open counts too.
-watch(() => props.modelValue, open => { if (open) trackUsageOnce({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
   if (!val) return;
   resetAll();

@@ -332,7 +332,7 @@ import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUt
 import filters from '@/shared/utils/filters';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import { walletStore } from '@/stores/walletStore';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { networkStore } from '@/stores/networkStore';
 import { Cardano, Serialization } from '@cardano-sdk/core';
@@ -1152,7 +1152,7 @@ const init = async () => {
 };
 
 onMounted(async () => {
-  trackUsageOnce({ type: 'feature_open', subject: 'dapp_sign' });
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see
   // openPopupForSignTx in background.ts, which always targets index.html) —
   // never inside the side panel, which renders DAppOverlay.vue instead. It

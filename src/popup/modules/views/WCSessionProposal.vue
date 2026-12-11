@@ -66,7 +66,7 @@ import { computed, onMounted, ref } from 'vue';
 import PopupHeader from '@/popup/modules/components/PopupHeader.vue';
 import { Messaging } from '@/chrome/messaging';
 import { resolveGeroChain } from '@/services/walletConnect/chainUtils';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t } = useTranslation();
 
@@ -128,7 +128,7 @@ const approve = async () => {
 };
 
 onMounted(async () => {
-  trackUsageOnce({ type: 'feature_open', subject: 'walletconnect_pair' });
+  trackUsage({ type: 'feature_open', subject: 'walletconnect_pair' });
   // This view is only ever opened inside a standalone popup window (see
   // onSessionProposal's focusOrCreatePopup call in background.ts, which
   // always targets index.html) — never inside the side panel, which renders

@@ -53,7 +53,7 @@ import { APIError } from '@/chrome/config';
 import filters from '@/shared/utils/filters';
 import ConnectAccountPicker from '@/shared/components/ConnectAccountPicker.vue';
 import { useConnectAccount } from '@/shared/composables/useConnectAccount';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t } = useTranslation();
 
@@ -107,7 +107,7 @@ const confirm = async () => {
 
 // Lifecycle
 onMounted(() => {
-  trackUsageOnce({ type: 'feature_open', subject: 'dapp_connect' });
+  trackUsage({ type: 'feature_open', subject: 'dapp_connect' });
   // This view is only ever opened inside a standalone popup window (see the
   // Cardano/Bitcoin enable() popup fallbacks in background.ts, which always
   // target index.html) — never inside the side panel, which renders

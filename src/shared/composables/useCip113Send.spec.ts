@@ -40,7 +40,7 @@ vi.mock('@/shared/utils/witnessSets', () => ({
 vi.mock('@/plugins/hardwareLoading', () => ({ default: prompt }));
 vi.mock('@/api/api', () => ({ Api: class { getAssetsInfo(units: string[]) { return getAssetsInfo(units); } } }));
 const { trackUsage, trackFunnel } = vi.hoisted(() => ({ trackUsage: vi.fn(), trackFunnel: vi.fn() }));
-vi.mock('@/services/usageCounters/trackUsage', () => ({ trackUsage, trackUsageOnce: vi.fn() }));
+vi.mock('@/services/usageCounters/trackUsage', () => ({ trackUsage }));
 vi.mock('@/services/usageCounters/trackFunnel', () => ({ trackFunnel }));
 
 import { cip113SendErrorKey, useCip113Send } from './useCip113Send';

@@ -175,7 +175,7 @@ import type { Lookalike } from '@/modules/market/utils/lookalike';
 import { resolveNftUnit } from '@/shared/composables/useCollectibleCollections';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useNftMarketFlow } from '@/shared/composables/useNftMarketFlow';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { usePreparedTxCredentials } from '@/shared/composables/usePreparedTxCredentials';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import filters from '@/shared/utils/filters';
@@ -350,7 +350,7 @@ watch([stage, failureKind], ([s, kind]) => {
 // dialog fades out. Starts the build, whose outcome everything above watches.
 watch(() => props.isOpen, (open) => {
   if (!open) return;
-  trackUsageOnce({ type: 'feature_open', subject: 'nft_buy' });
+  trackUsage({ type: 'feature_open', subject: 'nft_buy' });
   start();
 }, { immediate: true });
 watch(stage, (s) => { if (s === 'done') trackUsage({ type: 'feature_done', subject: 'nft_buy' }); });

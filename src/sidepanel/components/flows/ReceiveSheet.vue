@@ -61,7 +61,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BottomSheet from '../BottomSheet.vue';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
@@ -125,11 +125,17 @@ const addressInfo = computed(() => {
   return t('miniGero.shareAddress');
 });
 
+// Once per opening: the address can change while the sheet is open (another account or tab).
+let openCounted = false;
+watch(() => props.modelValue, (isOpen) => { if (!isOpen) openCounted = false; });
 // Generate QR code when sheet opens and address is available
 watch([() => props.modelValue, receiveAddress], async ([isOpen, addr]) => {
   if (isOpen && addr) {
     trackFunnel({ type: 'first_receive_view' });
-    trackUsageOnce({ type: 'feature_open', subject: 'receive' });
+    if (!openCounted) {
+      openCounted = true;
+      trackUsage({ type: 'feature_open', subject: 'receive' });
+    }
     await nextTick();
     generateQrCode(addr);
   }

@@ -11,7 +11,7 @@ const sources = import.meta.glob<string>(
   { query: '?raw', import: 'default', eager: true },
 );
 
-const FEATURE_CALL = /trackUsage(?:Once)?\(\s*\{\s*type:\s*'feature_(?:open|done)',\s*subject:\s*'([a-z_]+)'/g;
+const FEATURE_CALL = /trackUsage\(\s*\{\s*type:\s*'feature_(?:open|done)',\s*subject:\s*'([a-z_]+)'/g;
 
 function featureCalls(source: string): string[] {
   return [...source.matchAll(FEATURE_CALL)].map((m) => m[1]);
@@ -39,6 +39,13 @@ describe('feature counter call sites', () => {
     const unknown = Object.entries(sources).flatMap(([path, source]) =>
       featureCalls(source).filter((key) => !known.has(key)).map((key) => `${path}: ${key}`));
     expect(unknown).toEqual([]);
+  });
+
+  it('counts an open per opening, never once per page lifetime', () => {
+    // A once-per-page open would let a dashboard tab open all day count one open against many dones.
+    const oncePerPage = Object.entries(sources).filter(([, source]) =>
+      /\w+Once\(\s*\{\s*type:\s*'feature_open'/.test(source)).map(([path]) => path);
+    expect(oncePerPage).toEqual([]);
   });
 
   it('never counts from the inject or content scripts', () => {

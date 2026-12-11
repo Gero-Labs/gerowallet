@@ -10,7 +10,7 @@ import ledgerUtils from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { createKeystoneSignRequest, keystoneTxWitnessSet } from '@/shared/utils/keystone';
 import networks from '@/utils/networks';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import i18n from '@/plugins/i18n';
 import type Transport from '@ledgerhq/hw-transport';
 
@@ -219,7 +219,7 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
 
   /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */
   async function sign(cbor: string): Promise<string> {
-    if (signsOnDevice(walletStore.loggedWallet?.type)) trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
+    if (signsOnDevice(walletStore.loggedWallet?.type)) trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
     const witnessHex = await signOnLoggedDevice(cbor);
     trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     return witnessHex;

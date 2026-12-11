@@ -168,7 +168,7 @@ import type { OwnListing } from '@/chrome/nftMarket/ownListings';
 import { resolveNftUnit } from '@/shared/composables/useCollectibleCollections';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useNftMarketFlow } from '@/shared/composables/useNftMarketFlow';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { usePreparedTxCredentials } from '@/shared/composables/usePreparedTxCredentials';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import filters from '@/shared/utils/filters';
@@ -349,7 +349,7 @@ function close(): void {
 // dialog fades out.
 watch(() => props.isOpen, (open) => {
   if (!open) return;
-  if (!isReprice) trackUsageOnce({ type: 'feature_open', subject: 'nft_list' });
+  if (!isReprice) trackUsage({ type: 'feature_open', subject: 'nft_list' });
   start();
 }, { immediate: true });
 // A new listing submitted (a price change is not a new listing).

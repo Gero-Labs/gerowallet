@@ -62,7 +62,7 @@ import { isSameWalletKey } from '@/db/walletIdentity';
 import { formatBalance } from '@/shared/utils/format';
 import { nextAccountIndex, type AccountXpub } from '@/shared/utils/walletAccount';
 import type { NetworkInfo } from '@/utils/networks';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const props = defineProps<{
   network: NetworkInfo;
@@ -226,7 +226,7 @@ const shortAddress = (address: string) => (address.length > 24 ? `${address.slic
 
 // A Google wallet needs no credential here: it uses the session it was unlocked with.
 onMounted(() => {
-  trackUsageOnce({ type: 'feature_open', subject: 'account_add' });
+  trackUsage({ type: 'feature_open', subject: 'account_add' });
   if (kind.value === 'google') void unlock();
 });
 </script>

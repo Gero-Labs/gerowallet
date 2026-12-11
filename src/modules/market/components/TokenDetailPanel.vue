@@ -380,7 +380,7 @@ import { getDustPending } from '@/shared/composables/useDustPending';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { PANEL_MIN_WIDTH, maxPanelWidth, useResizablePanel } from '@/modules/market/composables/useResizablePanel';
 import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const chainLogo = computed(() =>
   networks.resolveCurrencyImage(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network) || ''
@@ -531,7 +531,7 @@ const selectedTimeframe = ref('1h');
 const rightTab = ref('swap');
 // Swap is the default tab, so only the user choosing it counts as opening the swap.
 function onRightTabChosen(tab: unknown) {
-  if (tab === 'swap') trackUsageOnce({ type: 'feature_open', subject: 'swap' });
+  if (tab === 'swap') trackUsage({ type: 'feature_open', subject: 'swap' });
 }
 
 const tokenPnl = computed(() => getTokenPnl(props.token.unit));

@@ -13,29 +13,15 @@ export { setUsageSurface } from './usagePageContext';
  */
 
 const queue = createBeaconQueue<UsageWireEvent>({ path: '/api/usage/events', allowed: usageAllowed });
-const once = new Set<string>();
 
-/** Queues the event; true only when it was valid and queued. */
-function enqueue(event: UsageEventInput): boolean {
-  if (browserPrivacySignal() || !usageEndpoint('')) return false;
-  const wire = toUsageWire(event, usagePageContext());
-  if (!wire) return false;
-  queue.push(wire);
-  return true;
-}
-
-/** Counts one anonymous event. Never throws and never waits for the network. */
+/**
+ * Counts one anonymous event. Never throws and never waits for the network. A feature's open is
+ * counted at each closed-to-open change of its dialog, sheet or page, so it has the unit of its done.
+ */
 export function trackUsage(event: UsageEventInput): void {
   try {
-    enqueue(event);
-  } catch { debugLog('usage counters: event dropped'); }
-}
-
-/** As `trackUsage`, once per page lifetime for each `type:subject`; a step that was not queued stays open. */
-export function trackUsageOnce(event: UsageEventInput): void {
-  try {
-    const key = `${event.type}:${event.subject ?? ''}`;
-    if (once.has(key)) return;
-    if (enqueue(event)) once.add(key);
+    if (browserPrivacySignal() || !usageEndpoint('')) return;
+    const wire = toUsageWire(event, usagePageContext());
+    if (wire) queue.push(wire);
   } catch { debugLog('usage counters: event dropped'); }
 }

@@ -190,7 +190,7 @@ import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import AnimatedQRCode from '@/shared/components/AnimatedQRCode.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import { walletStore } from '@/stores/walletStore';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { MessageTypes } from '@/models/MessageTypes';
 import ledger from '@/shared/utils/ledger';
@@ -747,7 +747,7 @@ const init = async () => {
 };
 
 onMounted(async () => {
-  trackUsageOnce({ type: 'feature_open', subject: 'dapp_sign' });
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see
   // openSidePanelForSignData's popup fallback in background.ts, which always
   // targets index.html) — never inside the side panel, which renders

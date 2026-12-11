@@ -27,9 +27,11 @@
 </template>
 <script setup lang="ts">
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { onActivated } from 'vue';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
-trackUsageOnce({ type: 'feature_open', subject: 'swap' });
+// A route page in the router's <keep-alive>: every visit is an activation, the first one included.
+onActivated(() => trackUsage({ type: 'feature_open', subject: 'swap' }));
 </script>
 
 <style scoped>

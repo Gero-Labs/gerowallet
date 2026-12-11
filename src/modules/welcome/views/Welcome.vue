@@ -118,7 +118,7 @@ import { applyChainAccent } from '@/shared/composables/useChainAccent';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
-import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 // Help panel: one toggle button in the corner. The panel itself owns focus, Escape and its fallbacks.
 const helpOpen = ref(false);
@@ -186,7 +186,7 @@ watch(() => [route?.query['addAccount'], geroStore.wallets, featureFlagsStore.is
   started.value = true;
 }, { immediate: true });
 // With wallets here already, getting started adds another wallet (an added account is not one).
-watch(started, (s) => { if (s && hasWallets.value && !addAccountTo.value) trackUsageOnce({ type: 'feature_open', subject: 'wallet_add' }); });
+watch(started, (s) => { if (s && hasWallets.value && !addAccountTo.value) trackUsage({ type: 'feature_open', subject: 'wallet_add' }); });
 
 const onOnboardingNetwork = (n: NetworkInfo): void => {
   selectedNetwork.value = n;

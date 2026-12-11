@@ -252,7 +252,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, toRefs } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { walletStore } from '@/stores/walletStore';
@@ -547,7 +547,7 @@ function closeDialog() {
 // Immediate: the quick-action state outlives this dialog, so it can mount already open
 watch(() => props.modelValue, (val) => {
   if (!val) return;
-  trackUsageOnce({ type: 'feature_open', subject: 'send' });
+  trackUsage({ type: 'feature_open', subject: 'send' });
   updateFeeEstimate();
 }, { immediate: true });
 // An amount typed before the rates arrived was checked against a fee of 0

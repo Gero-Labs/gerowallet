@@ -247,7 +247,7 @@
 import { ref, toRefs, watch, computed } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { useTransactionSigning } from '@/shared/composables/useTransactionSigning';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
@@ -332,7 +332,7 @@ const {
 const formRef = ref<{ validate: () => Promise<{ valid: boolean }>; resetValidation: () => void } | null>(null);
 
 // Counted apart from the reset below, so a dialog mounted already open counts too.
-watch(() => props.isOpen, open => { if (open) trackUsageOnce({ type: 'feature_open', subject: 'stake_delegate' }); }, { immediate: true });
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'stake_delegate' }); }, { immediate: true });
 watch(
   () => props.isOpen,
   val => {

@@ -273,7 +273,7 @@
 // fee price itself, signs and submits.
 import { computed, onBeforeUnmount, ref, toRefs, watch } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
 import { Messaging } from '@/chrome/messaging';
@@ -652,7 +652,7 @@ function reset(): void {
 // Immediate: a host's open state can outlive this form, so it can mount already open
 watch(() => props.open, (open) => {
   if (!open) return reset();
-  trackUsageOnce({ type: 'feature_open', subject: 'send' });
+  trackUsage({ type: 'feature_open', subject: 'send' });
   applyNft();
   void loadQuote();
 }, { immediate: true });
