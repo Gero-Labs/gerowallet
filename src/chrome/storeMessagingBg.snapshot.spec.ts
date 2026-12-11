@@ -22,7 +22,12 @@ function port(sender: chrome.runtime.MessageSender = { id: 'wallet-extension', u
     onDisconnect: { addListener: (fn: typeof disconnect) => { disconnect = fn; } },
   } as unknown as chrome.runtime.Port;
   env.connect!(value);
-  return { send, acks, subscribe: () => receive({ type: 'STORE_SUBSCRIBE', storeName: 'walletStore' }), disconnect: () => disconnect() };
+  return {
+    send, acks,
+    subscribe: () => receive({ type: 'STORE_SUBSCRIBE', storeName: 'walletStore' }),
+    fetch: (fields: unknown, storeName = 'walletStore') => receive({ type: 'STORE_FETCH', storeName, fields }),
+    disconnect: () => disconnect(),
+  };
 }
 
 describe('live state on subscription', () => {
@@ -125,5 +130,71 @@ describe('the answer to a subscription', () => {
     const content = port({ id: 'wallet-extension', url: 'https://example.com' });
     content.subscribe();
     expect(content.acks).not.toHaveBeenCalled();
+  });
+});
+
+// The whole walletStore went to every page that opened (26M code units for a large wallet). Bulk fields
+// whose cached copy is the worker's value now go by reference; the page reads them from the cache.
+describe('a snapshot with bulk fields by reference', () => {
+  it('sends the values, then the references on the same port', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    bg.registerBulkSnapshot('walletStore', () => ({ updates: { isLocked: false }, refs: { transactions: '1|9|42' } }), Promise.resolve());
+    const page = port();
+    page.subscribe();
+    await Promise.resolve();
+    expect(page.send.mock.calls.map(([m]) => m)).toEqual([
+      expect.objectContaining({ type: 'STORE_UPDATE', updates: { isLocked: false } }),
+      expect.objectContaining({ type: 'STORE_REFS', storeName: 'walletStore', refs: { transactions: '1|9|42' } }),
+    ]);
+  });
+
+  it('sends no references when every field goes as a value', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    bg.registerBulkSnapshot('walletStore', () => ({ updates: { transactions: [] }, refs: {} }), Promise.resolve());
+    const page = port();
+    page.subscribe();
+    await Promise.resolve();
+    expect(page.send).toHaveBeenCalledTimes(1);
+    expect(page.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { transactions: [] } }));
+  });
+
+  it('answers a fetch with the current values, to the asking page only', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    const fetch = vi.fn((fields: readonly string[]) => Object.fromEntries(fields.map(f => [f, [f]])));
+    bg.registerBulkSnapshot('walletStore', () => ({ updates: {}, refs: { transactions: 'a' } }), Promise.resolve(), fetch);
+    const asking = port();
+    const other = port();
+    asking.subscribe();
+    other.subscribe();
+    await Promise.resolve();
+    asking.send.mockClear();
+    other.send.mockClear();
+    asking.fetch(['transactions']);
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledWith(['transactions']);
+    expect(asking.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { transactions: ['transactions'] } }));
+    expect(other.send).not.toHaveBeenCalled();
+  });
+
+  it('ignores a malformed fetch, one from a page that did not subscribe, and one for a store with no fetch', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    const fetch = vi.fn(() => ({ transactions: [] }));
+    bg.registerBulkSnapshot('walletStore', () => ({ updates: {}, refs: {} }), Promise.resolve(), fetch);
+    bg.registerSnapshot('geroStore', () => ({}), Promise.resolve());
+    const page = port();
+    const stranger = port();
+    page.subscribe();
+    await Promise.resolve();
+    page.send.mockClear();
+    page.fetch('transactions');
+    page.fetch([]);
+    page.fetch([1, 2]);
+    page.fetch(Array.from({ length: 65 }, (_, i) => `f${i}`));
+    page.fetch(['wallets'], 'geroStore');
+    stranger.fetch(['transactions']);
+    await Promise.resolve();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(page.send).not.toHaveBeenCalled();
+    expect(stranger.send).not.toHaveBeenCalled();
   });
 });

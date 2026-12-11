@@ -1,7 +1,7 @@
 import { reactive } from 'vue';
 import { Cardano } from '@cardano-sdk/core';
 import { getContextType } from '@/utils/storageSync';
-import { StorePersister } from '@/utils/storePersistence';
+import { StorePersister, jsonFingerprint } from '@/utils/storePersistence';
 import storeMessaging from '@/services/storeMessaging.service';
 import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
 import { SENDER, SOLANA_ACCOUNT_SIGNAL, TARGET } from '@/chrome/config';
@@ -399,6 +399,14 @@ const BULK_FIELDS: (keyof WalletStore)[] = [
   'transactions', 'utxos', 'tokens', 'collections', 'programmableTokens', 'dappStaked', 'dappStakedLockedLovelace', 'listedListings', 'rewards', 'keys',
   'solanaTransactions', 'solanaNfts', 'solanaAssets',
 ];
+const BULK_FIELD_SET: ReadonlySet<string> = new Set(BULK_FIELDS);
+/**
+ * Fingerprint of each bulk field's JSON as last broadcast. Every open page holds that value: it heard
+ * the broadcast, or subscribed after it and was sent the worker's state then. A setter that writes the
+ * same content again (a new block re-deriving unchanged tokens, the transaction list read again) is
+ * then not sent: for a large wallet each such field is megabytes parsed on every page.
+ */
+const lastBroadcast = new Map<string, string>();
 
 /**
  * What the compact chrome.storage.local record may hold. Content scripts can read and
@@ -436,16 +444,25 @@ if (context === 'browser') {
   // Fields the port has delivered: fresher than anything hydration reads back.
   const deliveredFields = new Set<string>();
 
-  // Browser context: Subscribe to updates from background
+  // Browser context: Subscribe to updates from background. The worker's snapshot names the bulk
+  // fields whose cached copy is its current value instead of sending them (bulkRefs): they come from
+  // the cache this page hydrates from, and only a field the cache cannot give at that fingerprint is
+  // asked for over the port.
+  const onRefs = (refs: Record<string, string>) => {
+    void persister.adoptBulkRefs(refs, hydration ?? undefined).then((missing) => {
+      if (missing.length > 0) storeMessaging.fetchFields(STORE_NAME, missing);
+    });
+  };
   storeMessaging.subscribe(STORE_NAME, (updates: Partial<WalletStore>) => {
     // Apply updates to the observable state
     Object.keys(updates).forEach(key => {
       if (key in walletStore) {
         deliveredFields.add(key);
+        persister.noteDelivered(key);
         (walletStore as unknown as Record<string, unknown>)[key] = updates[key as keyof WalletStore];
       }
     });
-  });
+  }, { onRefs });
 
   // Initial hydration from persisted state (fallback for initial state)
   hydration = persister.hydrate({ skip: deliveredFields }).then((stored) => {
@@ -474,11 +491,28 @@ if (context === 'background') {
       reviveHydratedListings();
       return restoreConnectedDapps();
     });
-  backgroundStoreMessaging.registerSnapshot(
-    STORE_NAME,
-    () => JSON.parse(JSON.stringify(walletStore, serializeValue)),
-    hydration,
-  );
+  backgroundStoreMessaging.registerBulkSnapshot(STORE_NAME, pageSnapshot, hydration, (fields) => {
+    const values: Record<string, unknown> = {};
+    for (const field of fields) {
+      if (BULK_FIELD_SET.has(field)) values[field] = (walletStore as unknown as Record<string, unknown>)[field];
+    }
+    return JSON.parse(JSON.stringify(values, serializeValue));
+  });
+}
+
+/**
+ * What a page that subscribes is sent: every small field, and each bulk field either by value or,
+ * when the store cache holds exactly the worker's current value, by the fingerprint of that copy.
+ * The page hydrates from the same cache, so the multi-MB fields (transactions, UTxOs, tokens, NFT
+ * collections) are not serialized here and parsed there a second time.
+ */
+function pageSnapshot(): { updates: Record<string, unknown>; refs: Record<string, string> } {
+  const refs = persister.bulkRefs();
+  const view: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(walletStore)) {
+    if (!(field in refs)) view[field] = value;
+  }
+  return { updates: JSON.parse(JSON.stringify(view, serializeValue)), refs };
 }
 
 /**
@@ -544,10 +578,23 @@ export function serializeValue(key: string, value: unknown): unknown {
 function broadcastFromBackground(updates: Partial<WalletStore>) {
   if (context === 'background') {
     // Serialize data for broadcasting (handle BigInt, Maps, etc.)
-    const serializedUpdates = JSON.parse(JSON.stringify(updates, serializeValue));
+    const serializedUpdates: Record<string, unknown> = {};
+    for (const [field, value] of Object.entries(updates)) {
+      const json = JSON.stringify(value, serializeValue);
+      // As JSON.stringify of the whole update would: an undefined field is left out.
+      if (json === undefined) continue;
+      if (BULK_FIELD_SET.has(field)) {
+        const fp = jsonFingerprint(json);
+        if (lastBroadcast.get(field) === fp) continue;
+        lastBroadcast.set(field, fp);
+      }
+      serializedUpdates[field] = JSON.parse(json);
+    }
 
     // Broadcast to all connected browser contexts (immediate)
-    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+    if (Object.keys(serializedUpdates).length > 0) {
+      backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+    }
 
     // Persist only what changed. The persister reads the in-memory store when it
     // writes, so rapid updates still coalesce into one write per debounce window.

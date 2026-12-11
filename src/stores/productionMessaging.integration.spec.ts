@@ -178,3 +178,80 @@ describe('Vue3 production store and port synchronization', () => {
     expect(received).toHaveLength(1);
   });
 });
+
+/** What the worker sent a page for walletStore: values by field, and the fields named by reference. */
+function walletStoreToPage() {
+  const values: string[] = [];
+  const refs: string[] = [];
+  for (const message of env.wire) {
+    if (message['storeName'] !== 'walletStore') continue;
+    if (message['type'] === 'STORE_UPDATE') values.push(...Object.keys(message['updates'] as object));
+    if (message['type'] === 'STORE_REFS') refs.push(...Object.keys(message['refs'] as object));
+  }
+  return { values, refs };
+}
+
+describe('walletStore bulk fields over the port', () => {
+  it('a page that opens on a running worker reads them from the store cache, not the port', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+    worker.wallet.default.setTokens({ asset: { quantity: '10' } });
+    await worker.wallet.flushWalletStorePersistence();
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(walletStoreToPage().refs).toEqual(expect.arrayContaining(['transactions', 'tokens'])));
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+    expect(page.wallet.walletStore.tokens).toEqual({ asset: { quantity: '10' } });
+    expect(page.wallet.walletStore.loggedWallet.id).toBe(1);
+    const { values } = walletStoreToPage();
+    expect(values).toContain('loggedWallet');
+    expect(values).not.toContain('transactions');
+    expect(values).not.toContain('tokens');
+  });
+
+  it('a value not written to the cache yet goes over the port', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'pending-write' }]);
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'pending-write' }]));
+    expect(walletStoreToPage().values).toContain('transactions');
+    expect(walletStoreToPage().refs).not.toContain('transactions');
+  });
+
+  it('a page whose cache cannot give the named copy asks the worker for it', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'cached' }]);
+    await worker.wallet.flushWalletStorePersistence();
+    await worker.cache.deleteStoreCacheScope('1');
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'cached' }]));
+    expect(env.wire).toContainEqual(expect.objectContaining({ type: 'STORE_FETCH', storeName: 'walletStore', fields: expect.arrayContaining(['transactions']) }));
+  });
+
+  it('a bulk field set again with the same content is not sent again; small fields always are', async () => {
+    const worker = await loadContext('background');
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(worker.background.getConnectionCount()).toBe(1));
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    env.wire.length = 0;
+
+    worker.wallet.default.setTokens({ asset: { quantity: '10' } });
+    worker.wallet.default.setTokens({ asset: { quantity: '10' } });
+    worker.wallet.default.setSyncing(false);
+    worker.wallet.default.setSyncing(false);
+    expect(walletStoreToPage().values.filter(field => field === 'tokens')).toHaveLength(1);
+    expect(walletStoreToPage().values.filter(field => field === 'isSyncing')).toHaveLength(2);
+
+    worker.wallet.default.setTokens({ asset: { quantity: '11' } });
+    expect(walletStoreToPage().values.filter(field => field === 'tokens')).toHaveLength(2);
+    expect(page.wallet.walletStore.tokens).toEqual({ asset: { quantity: '11' } });
+  });
+});

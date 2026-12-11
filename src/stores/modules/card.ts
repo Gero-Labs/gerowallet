@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { reactive, watch } from 'vue';
 import type {
   AuthTokens, HistoryParams, CardState, CardTransactionHistory, CardInfo, ExchangeRate, CardData,
   KycLinkResponse, CardOrderResponse, CardOrderStatus,
@@ -114,20 +114,19 @@ async function initCardStore() {
       Object.assign(cardStore, storedData);
     }
 
-    // Watch for wallet lock state changes via store messaging system
-    // This runs in browser context, listening for background context wallet state changes
+    // Locking the wallet ends the card session. Read from this page's walletStore, which the
+    // worker keeps current, not from a second store-sync subscription: each subscription made the
+    // worker send the whole walletStore to the page again.
     if (typeof chrome !== 'undefined') {
-      const { storeMessaging } = await import('@/services/storeMessaging.service');
-
-      storeMessaging.subscribe('walletStore', async (updates) => {
-        if ('isLocked' in updates && updates['isLocked'] && cardStore.accessToken) {
+      watch(() => walletStore.isLocked, async (isLocked) => {
+        if (isLocked && cardStore.accessToken) {
           try {
             await cardStoreInstance.logout();
           } catch (error) {
             // Silent error handling
           }
         }
-      });
+      }, { immediate: true });
     }
   } catch (error) {
     // Silent error handling

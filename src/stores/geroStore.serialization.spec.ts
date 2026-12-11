@@ -12,7 +12,7 @@ const env = vi.hoisted(() => {
   return { writes, set, broadcast: vi.fn() };
 });
 vi.mock('@/utils/storageSync', () => ({ getContextType: () => 'background' }));
-vi.mock('@/chrome/storeMessagingBg', () => ({ default: { broadcastUpdate: env.broadcast, registerSnapshot: vi.fn() } }));
+vi.mock('@/chrome/storeMessagingBg', () => ({ default: { broadcastUpdate: env.broadcast, registerSnapshot: vi.fn(), registerBulkSnapshot: vi.fn() } }));
 vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.fn() } }));
 vi.mock('@/db/gero-db', () => ({
   deleteWallet: vi.fn(), createNewWallet: vi.fn(), createNewHardwareWallet: vi.fn(),
