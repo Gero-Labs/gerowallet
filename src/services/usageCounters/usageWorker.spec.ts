@@ -311,8 +311,36 @@ describe('usageWorker', () => {
       await usageWorker.pageOpened(report());
       fetchMock.mockClear();
       h.switchOn = false;
+      vi.setSystemTime(new Date('2026-12-10T09:01:01Z'));
       await usageWorker.error('login_failed');
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('sends one event per code per minute, decided before any store read', async () => {
+      const { usageWorker } = await load();
+      const { getPrivate } = await import('@/utils/privateStore');
+      await usageWorker.pageOpened(report());
+      fetchMock.mockClear();
+      await usageWorker.error('dapp_sign_refused');
+      const reads = vi.mocked(getPrivate).mock.calls.length;
+      vi.setSystemTime(new Date('2026-12-10T09:00:59Z'));
+      await usageWorker.error('dapp_sign_refused');
+      expect(vi.mocked(getPrivate).mock.calls.length).toBe(reads);
+      expect(sent().map((e) => e['subject'])).toEqual(['dapp_sign_refused']);
+      vi.setSystemTime(new Date('2026-12-10T09:01:00Z'));
+      await usageWorker.error('dapp_sign_refused');
+      expect(sent().map((e) => e['subject'])).toEqual(['dapp_sign_refused', 'dapp_sign_refused']);
+    });
+
+    it('throttles each code on its own', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.pageOpened(report());
+      fetchMock.mockClear();
+      await usageWorker.error('dapp_sign_refused');
+      await usageWorker.error('sync_stalled');
+      await usageWorker.error('dapp_sign_refused');
+      await usageWorker.error('sync_stalled');
+      expect(sent().map((e) => e['subject'])).toEqual(['dapp_sign_refused', 'sync_stalled']);
     });
   });
 });

@@ -187,6 +187,19 @@ async function errorNow(code: unknown): Promise<void> {
   if (wire) send([wire]);
 }
 
+/** At most one worker error event per code in this window, so a looping dApp or a flapping socket sends one, not hundreds. */
+export const ERROR_THROTTLE_MS = 60_000;
+/** Code -> when it was last let through. Worker memory only; keys are catalogue codes, so it stays small. */
+const errorLastSent = new Map<string, number>();
+
+function errorThrottled(code: string): boolean {
+  const now = Date.now();
+  const last = errorLastSent.get(code);
+  if (last !== undefined && now - last < ERROR_THROTTLE_MS) return true;
+  errorLastSent.set(code, now);
+  return false;
+}
+
 export const usageWorker = {
   /** `chrome.runtime.onInstalled`: an install stores its ISO week as the cohort; an update queues `updated`. */
   noteInstall(reason: string, previousVersion?: string): Promise<void> {
@@ -200,8 +213,13 @@ export const usageWorker = {
   funnel(event: unknown, report: unknown): Promise<void> {
     return serial(() => funnelNow(event, report));
   },
-  /** A known failure seen in the worker, by catalogue code (anything else is `other`). Never rejects. */
+  /**
+   * A known failure seen in the worker, by catalogue code (anything else is `other`). Never rejects.
+   * Each code goes on at most once per `ERROR_THROTTLE_MS`, decided here before the store is read.
+   */
   error(code: string): Promise<void> {
-    return serial(() => errorNow(code));
+    const subject = errorCodeOf(code);
+    if (errorThrottled(subject)) return Promise.resolve();
+    return serial(() => errorNow(subject));
   },
 };
