@@ -188,6 +188,7 @@ import type { AccountXpub } from '@/shared/utils/walletAccount';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 interface Props {
   network: NetworkInfo;
@@ -390,6 +391,7 @@ const walletCreationStep = async (): Promise<void> => {
       method: MessageTypes.LOGIN,
       data: { wallet },
     });
+    trackWalletReady(props.securityMethod === 'prf' ? 'passkey' : 'create', wallet);
 
     const hasError = response && typeof response === 'object' && 'error' in response;
     if (response && !hasError) {

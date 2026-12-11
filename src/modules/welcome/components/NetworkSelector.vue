@@ -58,6 +58,7 @@ import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { Blockchain } from '@/models/types';
 import { isMidnightReadOnlyNetwork } from '@/chains/midnight/midnightConfig';
+import { trackNetworkChosen } from '@/services/usageCounters/trackFunnel';
 
 interface Family {
   name: string;
@@ -132,6 +133,7 @@ const optionLabel = (net: NetworkInfo): string => {
 };
 
 const commit = (net: NetworkInfo): void => {
+  trackNetworkChosen(net.blockchain);
   updateVuetifyTheme(net.blockchain);
   emit('change', net);
 };

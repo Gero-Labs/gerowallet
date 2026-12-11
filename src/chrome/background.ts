@@ -3835,6 +3835,14 @@ app.addToOptions(MessageTypes.USAGE_PAGE_OPENED, async (request, sendResponse) =
   sendResponse(crossDeviceReply(request.id, { success: true }));
 });
 
+// An onboarding funnel step. The worker re-validates the step and the report and alone decides
+// whether it counts (new installs, still onboarding, first-ever); the page is told only success.
+app.addToOptions(MessageTypes.USAGE_FUNNEL, async (request, sendResponse) => {
+  const data = (request.data ?? {}) as { event?: unknown; report?: unknown };
+  await usageWorker.funnel(data.event, data.report);
+  sendResponse(crossDeviceReply(request.id, { success: true }));
+});
+
 // The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
 app.addToOptions(MessageTypes.NOTIFY_INBOX_SETTLE, async (request, sendResponse) => {
   try {

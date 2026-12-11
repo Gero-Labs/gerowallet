@@ -3,18 +3,26 @@ import { MessageTypes } from '@/models/MessageTypes';
 import { debugLog } from '@/utils/debug';
 import { usagePageContext } from './usagePageContext';
 import { browserPrivacySignal } from './usageSwitch';
+import type { PageOpenedReport } from './usageWorker';
 
 /**
- * Tells the worker a wallet page was opened (spec section 3: only a page opening is activity) and what
- * the browser's Do Not Track / Global Privacy Control say, which the worker cannot read itself. Carries
- * only the closed-list context, no version (the worker reads its own). Fire and forget: never throws.
+ * What a page tells the worker about itself: the closed-list context and the browser's Do Not Track /
+ * Global Privacy Control, which the worker cannot read itself. No version (the worker reads its own).
+ */
+export function pageReport(): PageOpenedReport {
+  const { surface, chain, network, locale } = usagePageContext();
+  return { surface, chain, network, locale, privacySignal: browserPrivacySignal() };
+}
+
+/**
+ * Tells the worker a wallet page was opened (spec section 3: only a page opening is activity).
+ * Fire and forget: never throws.
  */
 export function reportPageOpened(): void {
   try {
-    const { surface, chain, network, locale } = usagePageContext();
     void Promise.resolve(Messaging.sendToBackgroundFromOptions({
       method: MessageTypes.USAGE_PAGE_OPENED,
-      data: { surface, chain, network, locale, privacySignal: browserPrivacySignal() },
+      data: pageReport(),
     })).catch(() => { debugLog('usage counters: page report not delivered'); });
   } catch { debugLog('usage counters: page report not sent'); }
 }

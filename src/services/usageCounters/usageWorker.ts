@@ -11,7 +11,7 @@
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { debugLog } from '@/utils/debug';
 import {
-  COHORT, toUsageWire, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
+  COHORT, FUNNEL_TYPES, toUsageWire, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
   type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageNetwork, type UsageWireEvent,
 } from './usageCatalogue';
 import { duePings, isoWeekLabel, type UsagePeriods } from './usageWeeks';
@@ -125,6 +125,48 @@ async function pageOpenedNow(raw: unknown): Promise<void> {
   send(events.flatMap((event) => toUsageWire(event, ctx, state.cohort) ?? []));
 }
 
+/**
+ * Once-ever funnel steps: counted the first time only, before or after the first ready wallet. A new
+ * wallet's recovery phrase is backed up after the wallet is made (onboarding defers it), so
+ * `phrase_backed_up` is one of them; as a plain step it would never be counted.
+ */
+const ONCE_STEPS: ReadonlySet<string> = new Set(['first_receive_view', 'first_send_done', 'phrase_backed_up']);
+const FUNNEL_SET: ReadonlySet<string> = new Set(FUNNEL_TYPES);
+
+/** The funnel step as `{ type, subject? }`, or null when it is not one. Its subject is checked by `toUsageWire`. */
+function readFunnelStep(raw: unknown): UsageEventInput | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r['type'] !== 'string' || !FUNNEL_SET.has(r['type'])) return null;
+  return (r['subject'] === undefined ? { type: r['type'] } : { type: r['type'], subject: r['subject'] }) as UsageEventInput;
+}
+
+async function funnelNow(rawEvent: unknown, rawReport: unknown): Promise<void> {
+  const report = readPageReport(rawReport);
+  const event = readFunnelStep(rawEvent);
+  if (!report || !event) return;
+  const ctx: UsageContext = { ...report, version: chrome.runtime.getManifest().version };
+  const wire = toUsageWire(event, ctx);
+  if (!wire) return;
+  // No state: the worker never saw this install's onInstalled, so it predates the counters.
+  const state = await readState();
+  if (!state) return;
+  if (ONCE_STEPS.has(event.type)) {
+    const once = state.once ?? [];
+    if (once.includes(event.type)) return;
+    // Marked whether or not it is sent: a later switch-on never counts a "first" that was not.
+    await setPrivate(USAGE_STATE_KEY, { ...state, once: [...once, event.type] } satisfies UsageState);
+  } else {
+    if (state.onboarded) return;
+    // The funnel closes at the first ready wallet, sent or not: a later wallet is never a funnel step.
+    if (event.type === 'wallet_ready') await setPrivate(USAGE_STATE_KEY, { ...state, onboarded: true } satisfies UsageState);
+  }
+  // Funnel counts new installs only (spec section 9); no cohort on the event.
+  if (state.cohort === 'pre') return;
+  if (!(await usageAllowed({ privacySignal: report.privacySignal }))) return;
+  send([wire]);
+}
+
 export const usageWorker = {
   /** `chrome.runtime.onInstalled`: an install stores its ISO week as the cohort; an update queues `updated`. */
   noteInstall(reason: string, previousVersion?: string): Promise<void> {
@@ -133,5 +175,9 @@ export const usageWorker = {
   /** A wallet page opened: sends what is pending and the active pings due, if counting is allowed. */
   pageOpened(report: unknown): Promise<void> {
     return serial(() => pageOpenedNow(report));
+  },
+  /** A page reached an onboarding funnel step; sent only for a new install still onboarding, or a first-ever step. */
+  funnel(event: unknown, report: unknown): Promise<void> {
+    return serial(() => funnelNow(event, report));
   },
 };

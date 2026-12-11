@@ -551,6 +551,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import debounce from 'lodash/debounce';
 import BottomSheet from '../BottomSheet.vue';
@@ -1455,6 +1456,7 @@ async function submitApproved(attempt: SendApproval, witnessHex: string) {
     if (typeof submittedId !== 'string' || !submittedId.trim()) throw new Error(i18n.t('errors.submitUnconfirmed') as string);
     txId.value = submittedId;
     txSuccess.value = true;
+    trackFunnel({ type: 'first_send_done' });
     snackbar.fireSuccess(i18n.t('miniGero.txSubmitted') as string);
   } finally {
     broadcasting.value = false;

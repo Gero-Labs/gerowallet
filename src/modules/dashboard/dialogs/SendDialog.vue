@@ -323,6 +323,7 @@
 </template>
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -622,6 +623,7 @@ const {
   closeOnSuccess: () => !sweepDone.value,
   successMessageKey: 'wallet.txSubmittedSuccess',
   onSuccess: (txId) => {
+    trackFunnel({ type: 'first_send_done' });
     // Read off the sweep and payment now: the dialog's state resets behind this.
     if (sweep.value && tx.value) sweepDone.value = sweepDoneSummary(txId, tx.value, sweep.value, ownAddresses());
     // If this send swept rewards (auto-withdraw), zero the local balance so a

@@ -272,6 +272,7 @@
 // worker (chrome/solanaSend.ts) re-checks everything shown here, reads the balance and
 // fee price itself, signs and submits.
 import { computed, onBeforeUnmount, ref, toRefs, watch } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
 import { Messaging } from '@/chrome/messaging';
@@ -331,6 +332,8 @@ const prfBytes = ref<Uint8Array | null>(null);
 const loading = ref(false);
 const sendError = ref('');
 const sentSignature = ref('');
+// Both send paths (software and device) end by setting it: the one place a Solana send is known done.
+watch(sentSignature, (signature) => { if (signature) trackFunnel({ type: 'first_send_done' }); });
 
 const stepLabels = computed(() => [t('send.recipient'), t('send.confirm')]);
 const ticker = computed(() => networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network));

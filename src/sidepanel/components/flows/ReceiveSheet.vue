@@ -60,6 +60,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import BottomSheet from '../BottomSheet.vue';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
@@ -126,6 +127,7 @@ const addressInfo = computed(() => {
 // Generate QR code when sheet opens and address is available
 watch([() => props.modelValue, receiveAddress], async ([isOpen, addr]) => {
   if (isOpen && addr) {
+    trackFunnel({ type: 'first_receive_view' });
     await nextTick();
     generateQrCode(addr);
   }

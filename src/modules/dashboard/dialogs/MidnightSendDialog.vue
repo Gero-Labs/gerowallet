@@ -494,6 +494,7 @@ import { MIDNIGHT_DUST_FEE_ESTIMATE_DISPLAY, dustShortForFee } from '@/chains/mi
 import { hasMidnightProvingConsent, type MidnightRemoteProver } from '@/chains/midnight/midnightProvingConsent';
 import MidnightPrivateBalances from '@/modules/dashboard/components/MidnightPrivateBalances.vue';
 import { computed, nextTick, onBeforeUnmount, ref, toRefs, watch } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -1468,6 +1469,7 @@ async function sendUnshielded(credentials: { password?: string; prfSecret?: Uint
         current,
         busyHandlers(current),
       );
+    trackFunnel({ type: 'first_send_done' });
     debugLog('🌙 Midnight unshielded tx submitted:', result.txHash, 'ledger:', result.ledgerTxHash ?? 'n/a',
       'status:', result.status, 'sponsor:', paying?.id ?? 'none');
     // The hash history will know this tx by — the ledger hash, not the
@@ -1590,6 +1592,7 @@ async function sendShielded(credentials: { password?: string; prfSecret?: Uint8A
       current,
       busyHandlers(current),
     );
+    trackFunnel({ type: 'first_send_done' });
     debugLog('🌙 Midnight shielded tx submitted:', result.txHash, 'ledger:', result.ledgerTxHash ?? 'n/a', 'status:', result.status);
     // Accepted: in history right away, whether or not this view is still current
     // (but only this wallet's history).

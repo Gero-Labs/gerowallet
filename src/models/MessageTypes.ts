@@ -273,6 +273,9 @@ export enum MessageTypes {
   // A wallet page opened: { surface, chain, network, locale, privacySignal }, every field from the
   // catalogue's closed lists and checked again by the worker. Answers { success: true } always.
   USAGE_PAGE_OPENED = 'USAGE_PAGE_OPENED',
+  // An onboarding funnel step: { event: { type, subject? }, report } with report as USAGE_PAGE_OPENED's.
+  // The worker decides whether it counts. Answers { success: true } always.
+  USAGE_FUNNEL = 'USAGE_FUNNEL',
   // The CIP-113 signing refusal for a signer outside the worker (Trezor over WebUSB,
   // trezorDispatch.ts): the refusal index lives in the worker, so it asks before signing.
   // Answers { success, refused }. Extension-page-only (senderTrust).

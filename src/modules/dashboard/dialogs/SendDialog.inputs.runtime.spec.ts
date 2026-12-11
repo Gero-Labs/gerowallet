@@ -51,6 +51,7 @@ vi.mock('@/shared/utils/autoWithdraw', () => ({ currentRewardWithdrawals: () => 
 vi.mock('@/utils/networks', () => ({ default: { resolveCurrencyTicker: () => 'ADA' } }));
 vi.mock('@/utils/assets', () => ({ default: { sendSvg: '' } }));
 vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
+vi.mock('@/services/usageCounters/trackFunnel', () => ({ trackFunnel: vi.fn() }));
 vi.mock('@/utils/rules', () => ({ default: { recipientRules: () => () => true } }));
 vi.mock('@/shared/utils/filters', () => ({ default: { toCurrency: (value: number) => String(value / 1_000_000) } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, tc: (key: string) => key }) }));

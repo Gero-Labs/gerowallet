@@ -96,7 +96,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { Wallet } from '@/models/types';
 import { geroStore } from '@/stores/geroStore';
@@ -117,6 +117,7 @@ import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
 import { applyChainAccent } from '@/shared/composables/useChainAccent';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 
 // Help panel: one toggle button in the corner. The panel itself owns focus, Escape and its fallbacks.
 const helpOpen = ref(false);
@@ -137,6 +138,8 @@ const selectedNetwork = ref<NetworkInfo>(networks.networks[0]);
 // sign-in view to the full-width onboarding hero.
 const { hasWallets } = useAvailableWallets();
 const devMode = ref<boolean>(localStorage.getItem(DEV_NETWORKS_KEY) === 'true');
+// The funnel starts on a welcome screen with no wallet (the wallet list is hydrated before mount).
+onMounted(() => { if (!hasWallets.value) trackFunnel({ type: 'onboarding_start' }); });
 
 watch(devMode, (val) => {
   localStorage.setItem(DEV_NETWORKS_KEY, String(val));

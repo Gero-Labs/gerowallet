@@ -34,7 +34,7 @@ export const FUNNEL_TYPES = [
 ] as const;
 export const WALLET_READY_METHODS = ['create', 'restore', 'hardware', 'passkey', 'google'] as const;
 export const HARDWARE = ['ledger', 'trezor', 'keystone'] as const;
-const NETWORK_CHOSEN_CHAINS = ['cardano', 'bitcoin', 'midnight', 'solana'] as const;
+export const NETWORK_CHOSEN_CHAINS = ['cardano', 'bitcoin', 'midnight', 'solana'] as const;
 const ACTIVE_TYPES = ['active_day', 'active_week', 'active_month'] as const;
 const LIFECYCLE_TYPES = ['installed', 'updated'] as const;
 

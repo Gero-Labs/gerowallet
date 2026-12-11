@@ -151,4 +151,130 @@ describe('usageWorker', () => {
     await Promise.all([usageWorker.noteInstall('install'), usageWorker.pageOpened(report()), usageWorker.pageOpened(report())]);
     expect(sent().map((e) => e['type'])).toEqual(['installed', 'active_day', 'active_week', 'active_month']);
   });
+  describe('funnel', () => {
+    const step = (type: string, subject?: string): Record<string, unknown> => (subject ? { type, subject } : { type });
+    const base = { surface: 'dashboard', chain: 'none', network: 'none', version: '2.9.0', locale: 'en-US' };
+    const fresh = (): Record<string, unknown> => report({ chain: 'none', network: 'none' });
+
+    it('funnel sends steps for a new cohort', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      await usageWorker.funnel(step('network_chosen', 'cardano'), fresh());
+      await usageWorker.funnel(step('hardware_started', 'ledger'), fresh());
+      expect(sent()).toEqual([
+        { type: 'onboarding_start', ...base },
+        { type: 'network_chosen', subject: 'cardano', ...base },
+        { type: 'hardware_started', subject: 'ledger', ...base },
+      ]);
+      expect(sent().some((e) => 'cohort' in e)).toBe(false);
+    });
+
+    it('funnel sends nothing for cohort pre', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('update', '2.8.1');
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      await usageWorker.funnel(step('wallet_ready', 'create'), report());
+      await usageWorker.funnel(step('first_receive_view'), report());
+      await usageWorker.funnel(step('first_send_done'), report());
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('funnel with no state at all (no onInstalled seen) counts as pre', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      await usageWorker.funnel(step('first_send_done'), report());
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(state()).toBeUndefined();
+    });
+
+    it('steps stop after wallet_ready', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.funnel(step('create_started'), fresh());
+      await usageWorker.funnel(step('wallet_ready', 'create'), report());
+      await usageWorker.funnel(step('create_started'), fresh());
+      await usageWorker.funnel(step('wallet_ready', 'restore'), report());
+      expect(sent()).toEqual([
+        { type: 'create_started', ...base },
+        { type: 'wallet_ready', subject: 'create', surface: 'dashboard', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US' },
+      ]);
+      expect(state()).toMatchObject({ onboarded: true });
+    });
+
+    it('first_send_done is sent once ever', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.funnel(step('wallet_ready', 'create'), report());
+      fetchMock.mockClear();
+      await usageWorker.funnel(step('first_send_done'), report());
+      await usageWorker.funnel(step('first_send_done'), report({ surface: 'sidepanel' }));
+      const again = await load();
+      await again.usageWorker.funnel(step('first_send_done'), report());
+      await again.usageWorker.funnel(step('first_receive_view'), report());
+      await again.usageWorker.funnel(step('first_receive_view'), report());
+      expect(sent().map((e) => e['type'])).toEqual(['first_send_done', 'first_receive_view']);
+      expect(state()).toMatchObject({ once: ['first_send_done', 'first_receive_view'] });
+    });
+
+    it('adding a second wallet after onboarding sends nothing from the funnel', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.funnel(step('wallet_ready', 'create'), report());
+      fetchMock.mockClear();
+      for (const s of [step('onboarding_start'), step('network_chosen', 'bitcoin'), step('restore_started'),
+        step('passkey_chosen'), step('wallet_ready', 'restore')]) {
+        await usageWorker.funnel(s, report());
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('phrase_backed_up counts after wallet_ready, once ever (a new wallet is backed up after it is made)', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.funnel(step('wallet_ready', 'create'), report());
+      fetchMock.mockClear();
+      await usageWorker.funnel(step('phrase_backed_up'), report());
+      const again = await load();
+      await again.usageWorker.funnel(step('phrase_backed_up'), report());
+      expect(sent().map((e) => e['type'])).toEqual(['phrase_backed_up']);
+    });
+
+    it('wallet_ready with counting off still closes the funnel, so switching on never replays it', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      h.switchOn = false;
+      await usageWorker.funnel(step('wallet_ready', 'passkey'), report());
+      await usageWorker.funnel(step('first_receive_view'), report());
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(state()).toMatchObject({ onboarded: true, once: ['first_receive_view'] });
+      h.switchOn = true;
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      await usageWorker.funnel(step('first_receive_view'), report());
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('a privacy signal in the report blocks the send', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      fetchMock.mockClear();
+      await usageWorker.funnel(step('create_started'), report({ privacySignal: true }));
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('drops anything that is not a funnel step with its catalogue subject', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      for (const bad of [
+        step('active_day'), step('feature_done', 'wallet_add'), step('network_chosen', 'ethereum'),
+        step('hardware_started'), step('wallet_ready', 'seed'), step('onboarding_start', 'x'),
+        { type: 'first_send_done', subject: 'addr1qxyz' }, null, 'onboarding_start',
+      ]) await usageWorker.funnel(bad, report());
+      await usageWorker.funnel(step('onboarding_start'), report({ chain: 'ethereum' }));
+      await usageWorker.funnel(step('wallet_ready', 'create'), null);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(state()).not.toHaveProperty('onboarded');
+    });
+  });
 });
