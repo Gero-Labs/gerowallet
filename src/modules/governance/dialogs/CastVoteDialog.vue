@@ -189,6 +189,7 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning } from '@/shared/composables/useTransactionSigning';
 import { useVoting } from '@/shared/composables/useVoting';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { useHolderAnswers } from '@/modules/governance/composables/useHolderAnswers';
 import { checkActionsStillOpen } from '@/modules/governance/dialogs/voteLiveness';
 import type { VoteChoice, VoteIntent } from '@/shared/utils/voteBuilder';
@@ -367,7 +368,10 @@ const {
     (reviewExpiresAt.value === null || Date.now() < reviewExpiresAt.value),
   tx: txRef,
   get successMessageKey() { return isAnswer.value ? 'governance.holderSubmitted' : 'governance.voteTxSubmitted'; },
-  onSuccess: (txId: string) => emit('submitted', txId),
+  onSuccess: (txId: string) => {
+    trackUsage({ type: 'feature_done', subject: 'governance_vote' });
+    emit('submitted', txId);
+  },
   onClose: () => emit('close'),
 });
 const remoteRequired = computed(() => isAnswer.value && requiresRemoteForSend.value);
@@ -437,6 +441,9 @@ watch(reviewExpiresAt, (expiresAt, _, onCleanup) => {
   }, Math.max(0, expiresAt - Date.now()));
   onCleanup(() => clearTimeout(timer));
 }, { flush: 'sync' });
+
+// Counted on its own watch: the reset below also runs for a new action or wallet while open.
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'governance_vote' }); }, { immediate: true });
 
 const signAndSubmitVoteTx = async (): Promise<void> => {
   if (canSign.value) await handleSign(form.value || undefined);

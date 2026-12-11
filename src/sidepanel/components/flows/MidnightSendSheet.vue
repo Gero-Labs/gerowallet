@@ -431,6 +431,8 @@
 <script setup lang="ts">
 import { MIDNIGHT_DUST_FEE_ESTIMATE_DISPLAY, dustShortForFee } from '@/chains/midnight/midnightFeeEstimate';
 import { ref, computed, watch, nextTick, toRefs, onBeforeUnmount } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { geroStore } from '@/stores/geroStore';
 import { useMidnightSendTimeline } from '@/shared/composables/useMidnightSendTimeline';
 import { provingDetail } from '@/shared/composables/useProvingElapsed';
@@ -1012,6 +1014,8 @@ async function submitSend(credentials: { password?: string; prfSecret?: Uint8Arr
         current,
         busyHandlers(current),
       );
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
     debugLog('🌙 mini-Gero Midnight unshielded tx submitted:', result.txHash, 'ledger:', result.ledgerTxHash ?? 'n/a',
       'status:', result.status, 'sponsor:', paying?.id ?? 'none');
     // The hash history will know this tx by — the ledger hash, not the
@@ -1178,6 +1182,8 @@ function resetAll() {
   txId.value = '';
 }
 
+// Counted apart from the reset below, so a sheet mounted already open counts too.
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
   if (!val) return;
   resetAll();

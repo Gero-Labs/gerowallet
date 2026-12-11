@@ -190,6 +190,8 @@ import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import AnimatedQRCode from '@/shared/components/AnimatedQRCode.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import { walletStore } from '@/stores/walletStore';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { MessageTypes } from '@/models/MessageTypes';
 import ledger from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
@@ -281,6 +283,8 @@ const confirm = async () => {
     return;
   }
   await awaitFreshApproval(async () => (controller.value.returnData({ data: signature.value, error: undefined })), approvalCurrent);
+  if (signsOnDevice(walletStore.loggedWallet?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
+  trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
   window.close();
 };
 
@@ -526,6 +530,7 @@ const sign = () => approval.run(async () => {
       // wrapped it; an error the wallet threw itself as it is.
       const fallback = e instanceof Error && e.message ? e.message : t('wallet.ledgerSigningFailed');
       snackbar.setError(ledger.ledgerSignErrorText(e, fallback));
+      ledger.countLedgerFailure(e);
     } finally {
       loading.value = false;
       hardwareLoading.end();
@@ -742,6 +747,7 @@ const init = async () => {
 };
 
 onMounted(async () => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see
   // openSidePanelForSignData's popup fallback in background.ts, which always
   // targets index.html) — never inside the side panel, which renders

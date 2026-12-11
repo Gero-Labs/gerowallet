@@ -1,0 +1,27 @@
+import { debugLog } from '@/utils/debug';
+import { createBeaconQueue } from './beaconQueue';
+import { toUsageWire, type UsageEventInput, type UsageWireEvent } from './usageCatalogue';
+import { usagePageContext } from './usagePageContext';
+import { browserPrivacySignal, usageAllowed, usageEndpoint } from './usageSwitch';
+
+export { setUsageSurface } from './usagePageContext';
+
+/**
+ * Anonymous app-wide usage counters from a page (gero-backend `POST /api/usage/events`). Each event is
+ * a catalogue type and one allow-listed subject plus coarse context: surface, chain, mainnet or
+ * testnet, language and version. No identifier of any kind. Fire and forget: never throws, never waits.
+ */
+
+const queue = createBeaconQueue<UsageWireEvent>({ path: '/api/usage/events', allowed: usageAllowed });
+
+/**
+ * Counts one anonymous event. Never throws and never waits for the network. A feature's open is
+ * counted at each closed-to-open change of its dialog, sheet or page, so it has the unit of its done.
+ */
+export function trackUsage(event: UsageEventInput): void {
+  try {
+    if (browserPrivacySignal() || !usageEndpoint('')) return;
+    const wire = toUsageWire(event, usagePageContext());
+    if (wire) queue.push(wire);
+  } catch { debugLog('usage counters: event dropped'); }
+}

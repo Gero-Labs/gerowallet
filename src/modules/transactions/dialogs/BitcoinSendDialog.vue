@@ -251,6 +251,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, toRefs } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { walletStore } from '@/stores/walletStore';
@@ -514,6 +516,8 @@ async function confirmSend() {
       data: signingData,
     });
     if (!response.data.success) throw new Error(response.data.error || t('send.transactionFailed'));
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
     txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
     emit('success', response.data.txId);
     setTimeout(() => closeDialog(), 2000);
@@ -541,7 +545,11 @@ function closeDialog() {
 }
 
 // Immediate: the quick-action state outlives this dialog, so it can mount already open
-watch(() => props.modelValue, (val) => { if (val) updateFeeEstimate(); }, { immediate: true });
+watch(() => props.modelValue, (val) => {
+  if (!val) return;
+  trackUsage({ type: 'feature_open', subject: 'send' });
+  updateFeeEstimate();
+}, { immediate: true });
 // An amount typed before the rates arrived was checked against a fee of 0
 watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 </script>

@@ -81,6 +81,7 @@ import { TxSignError } from '@/chrome/config';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signRefusalText } from '@/shared/utils/txErrors';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import filters from '@/shared/utils/filters';
@@ -144,6 +145,7 @@ function sign(privateKeyBytes?: Uint8Array) {
       })), approvalCurrent) as { data: { witnesses?: string[]; error?: string } };
       if (result.data.error) throw new Error(result.data.error);
       await awaitFreshApproval(async () => (controller.value?.returnData({ data: result.data.witnesses, error: undefined })), approvalCurrent);
+      trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
       spendingPassword.value = '';
       window.close();
     } catch (error) {
@@ -165,6 +167,7 @@ function onPassKeyError(error: Error) {
 }
 
 onMounted(async () => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // Opened only as a standalone popup window (routeDappSignPrompt in background.ts).
   controller.value = Messaging.createInternalController();
   request.value = await controller.value.requestData() as SignTxsRequest;

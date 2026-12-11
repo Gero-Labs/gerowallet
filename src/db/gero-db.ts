@@ -248,6 +248,13 @@ export async function setConfiguration(key, value) {
   }
 }
 
+/** The app-wide config value stored under `key`, or undefined when it was never written. */
+export async function getConfiguration(key: string): Promise<unknown> {
+  const db: Dexie = await getDb();
+  const configuration = await db['config'].where({ key: key }).first();
+  return configuration?.value;
+}
+
 export async function getLatestWalletByOrder() {
   const db: Dexie = await getDb();
   const orderArray = await db['wallets'].orderBy('order').reverse().limit(1).keys();

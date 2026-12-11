@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ i18n: { locale: 'us' } }));
 vi.mock('@/plugins/i18n', () => ({ default: h.i18n }));
+// The usage switch lives in gero-db; the kill switch in the flag mirror.
+const sw = vi.hoisted(() => ({ stored: undefined as unknown }));
+vi.mock('@/db/gero-db', () => ({ getConfiguration: vi.fn(async () => sw.stored) }));
+vi.mock('@/shared/utils/featureFlagMirror', () => ({ readFeatureFlagMirror: vi.fn(async () => ({})) }));
 
 type Analytics = typeof import('./helpAnalytics');
 const BACKEND = 'https://backend.test';
@@ -16,14 +20,22 @@ async function load(): Promise<Analytics> {
 const sent = (call = 0): { events: Array<Record<string, unknown>> } => JSON.parse(fetchMock.mock.calls[call]![1].body as string);
 // The real page, kept apart from the globals a test may replace.
 const page = { document, window };
-const setVisibility = (state: 'hidden' | 'visible'): void => {
+// A flush asks the usage switch (async) before it sends: let that chain finish.
+const settle = async (): Promise<void> => { for (let tick = 0; tick < 20; tick++) await Promise.resolve(); };
+const advance = async (ms: number): Promise<void> => { await vi.advanceTimersByTimeAsync(ms); await settle(); };
+const setVisibility = async (state: 'hidden' | 'visible'): Promise<void> => {
   Object.defineProperty(page.document, 'visibilityState', { configurable: true, get: () => state });
   page.document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
 };
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv('VITE_BACKEND_URL', BACKEND);
+  // The usage gate needs a production build; vitest runs in 'test' mode.
+  vi.stubEnv('MODE', 'production');
+  vi.stubEnv('VITE_IS_BETA', '');
+  sw.stored = undefined;
   h.i18n.locale = 'us';
   fetchMock = vi.fn().mockResolvedValue({ status: 202 });
   vi.stubGlobal('fetch', fetchMock);
@@ -31,6 +43,7 @@ beforeEach(() => {
 afterEach(async () => {
   // Drain whatever a test left queued so a stale page listener can never send into the next test.
   (await import('./helpAnalytics')).flushHelpEvents();
+  await settle();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -41,9 +54,9 @@ describe('batching', () => {
   it('waits for 2 s of quiet, then sends everything queued in one request', async () => {
     const { trackHelp } = await load();
     trackHelp({ type: 'home_click', subject: 'blog', surface: 'help' });
-    vi.advanceTimersByTime(1999);
+    await advance(1999);
     expect(fetchMock).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    await advance(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sent().events).toHaveLength(1);
   });
@@ -51,11 +64,11 @@ describe('batching', () => {
   it('restarts the quiet period with every new event', async () => {
     const { trackHelp } = await load();
     trackHelp({ type: 'home_click', subject: 'blog', surface: 'help' });
-    vi.advanceTimersByTime(1500);
+    await advance(1500);
     trackHelp({ type: 'home_click', subject: 'topic', surface: 'help' });
-    vi.advanceTimersByTime(1999);
+    await advance(1999);
     expect(fetchMock).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    await advance(1);
     expect(sent().events.map(event => event['subject'])).toEqual(['blog', 'topic']);
   });
 
@@ -64,10 +77,11 @@ describe('batching', () => {
     for (let index = 0; index < 24; index++) trackHelp({ type: 'home_click', subject: 'topic', surface: 'help' });
     expect(fetchMock).not.toHaveBeenCalled();
     trackHelp({ type: 'home_click', subject: 'topic', surface: 'help' });
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sent().events).toHaveLength(25);
     trackHelp({ type: 'search', subject: 'empty', surface: 'help' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sent(1).events).toHaveLength(1);
   });
@@ -75,15 +89,16 @@ describe('batching', () => {
   it('flushes when the page is hidden and when it is closed, but not when it becomes visible', async () => {
     const { trackHelp } = await load();
     trackHelp({ type: 'support_chat_started', surface: 'help' });
-    setVisibility('visible');
+    await setVisibility('visible');
     expect(fetchMock).not.toHaveBeenCalled();
-    setVisibility('hidden');
+    await setVisibility('hidden');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     trackHelp({ type: 'welcome_open_full', surface: 'welcome' });
     page.window.dispatchEvent(new Event('pagehide'));
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     // Nothing is left to send, so the quiet-period timer does not send a duplicate.
-    vi.advanceTimersByTime(5000);
+    await advance(5000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -91,7 +106,7 @@ describe('batching', () => {
     vi.stubEnv('VITE_BACKEND_URL', BACKEND + '/');
     const { trackHelp } = await load();
     trackHelp({ type: 'search', subject: 'results', surface: 'help' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(BACKEND + '/api/help/events');
     expect(init).toEqual({
@@ -110,7 +125,7 @@ describe('what is sent', () => {
     trackHelp(hostile as never);
     trackHelp({ type: 'article_view', subject: 'backup', surface: 'welcome' });
     trackHelp({ type: 'support_chat_started', surface: 'help' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     const body = fetchMock.mock.calls[0]![1].body as string;
     expect(Object.keys(JSON.parse(body))).toEqual(['events']);
     for (const event of sent().events) expect(Object.keys(event).every(key => WIRE_KEYS.includes(key))).toBe(true);
@@ -132,7 +147,7 @@ describe('what is sent', () => {
       { type: 'support_email_copied', subject: 'welcome' }, { type: 'welcome_open', subject: 'setup' }, { type: 'welcome_open_full' },
     ];
     for (const row of rows) trackHelp({ ...row, surface: 'help' } as never);
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     const events = sent().events;
     expect(events).toHaveLength(rows.length);
     for (const [index, row] of rows.entries()) {
@@ -146,7 +161,7 @@ describe('what is sent', () => {
     for (const [app, wire] of [['us', 'en-US'], ['de', 'de-DE'], ['es', 'es-ES']] as const) {
       h.i18n.locale = app;
       trackHelp({ type: 'home_click', subject: 'blog', surface: 'help' });
-      vi.advanceTimersByTime(2000);
+      await advance(2000);
       expect(sent(fetchMock.mock.calls.length - 1).events[0]).toMatchObject({ locale: wire, chain: 'all' });
     }
   });
@@ -161,7 +176,7 @@ describe('what is sent', () => {
     ];
     for (const event of bad) trackHelp({ surface: 'help', ...event } as never);
     trackHelp({ type: 'home_click', subject: 'blog', surface: 'help' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     expect(sent().events).toEqual([{ type: 'home_click', surface: 'help', locale: 'en-US', chain: 'all', subject: 'blog' }]);
   });
 
@@ -174,14 +189,14 @@ describe('what is sent', () => {
     // Only article views are deduplicated.
     trackHelp({ type: 'article_helpful_yes', subject: 'backup', surface: 'help' });
     trackHelp({ type: 'article_helpful_yes', subject: 'backup', surface: 'help' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     expect(sent().events.map(event => `${event['type']}:${event['surface']}:${event['subject']}`)).toEqual([
       'article_view:help:backup', 'article_view:welcome:backup', 'article_view:help:restore',
       'article_helpful_yes:help:backup', 'article_helpful_yes:help:backup',
     ]);
-    vi.advanceTimersByTime(60_000);
+    await advance(60_000);
     trackHelp({ type: 'article_view', subject: 'backup', surface: 'help' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -192,9 +207,10 @@ describe('when nothing is sent', () => {
     const { trackHelp } = await load();
     trackHelp({ type: 'article_view', subject: 'backup', surface: 'help' });
     trackHelp({ type: 'support_chat_started', surface: 'help' });
-    vi.advanceTimersByTime(10_000);
-    setVisibility('hidden');
+    await advance(10_000);
+    await setVisibility('hidden');
     page.window.dispatchEvent(new Event('pagehide'));
+    await settle();
     expect(fetchMock).not.toHaveBeenCalled();
   }
 
@@ -209,15 +225,44 @@ describe('when nothing is sent', () => {
     vi.stubGlobal('navigator', { doNotTrack: '0', globalPrivacyControl: false });
     const { trackHelp } = await load();
     trackHelp({ type: 'support_chat_started', surface: 'help' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the usage switch is off', async () => {
+    sw.stored = false;
+    const { trackHelp, flushHelpEvents } = await load();
+    trackHelp({ type: 'support_chat_started', surface: 'help' });
+    flushHelpEvents();
+    await settle();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('drops events queued before the switch was turned off', async () => {
+    const { trackHelp } = await load();
+    trackHelp({ type: 'support_chat_started', surface: 'help' });
+    sw.stored = false;
+    await advance(2000);
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Nothing stays queued to go out if the switch comes back on.
+    sw.stored = true;
+    await advance(10_000);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing outside a production build', async () => {
+    vi.stubEnv('VITE_IS_BETA', 'true');
+    const { trackHelp } = await load();
+    trackHelp({ type: 'support_chat_started', surface: 'help' });
+    await advance(2000);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('drops what was queued if the person opts out before it is sent', async () => {
     const { trackHelp } = await load();
     trackHelp({ type: 'support_chat_started', surface: 'help' });
     vi.stubGlobal('navigator', { doNotTrack: '1' });
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -233,7 +278,7 @@ describe('failure handling', () => {
     fetchMock.mockReturnValueOnce(undefined);
     for (const subject of ['blog', 'topic', 'most_viewed'] as const) {
       expect(() => trackHelp({ type: 'home_click', subject, surface: 'help' })).not.toThrow();
-      vi.advanceTimersByTime(2000);
+      await advance(2000);
     }
     await vi.advanceTimersByTimeAsync(10_000);
     // No retry: three batches, three requests, however they ended.
@@ -249,7 +294,7 @@ describe('failure handling', () => {
     for (const event of [undefined, null, {}, { type: 5 }, { type: 'search', surface: {} }, 'search'] as unknown[]) {
       expect(() => trackHelp(event as never)).not.toThrow();
     }
-    vi.advanceTimersByTime(2000);
+    await advance(2000);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -257,10 +302,12 @@ describe('failure handling', () => {
     const first = await load();
     first.trackHelp({ type: 'article_view', subject: 'backup', surface: 'help' });
     first.flushHelpEvents();
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const second = await load();
     second.trackHelp({ type: 'article_view', subject: 'backup', surface: 'help' });
     second.flushHelpEvents();
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);

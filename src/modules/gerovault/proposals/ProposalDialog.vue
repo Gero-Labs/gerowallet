@@ -292,6 +292,7 @@ import {
 import { PROPOSAL_POLL_MS, PROPOSAL_UPLOAD_POLL_MS, SUBMITTED_CHAIN_POLL_MS, useProposalPush } from '@/modules/gerovault/proposals/useVaultProposals';
 import { useVaultChainTick } from '@/modules/gerovault/detail/context';
 import { TIP_SETTLE_MS } from '@/modules/gerovault/detail/useVaultChain';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 defineOptions({ name: 'ProposalDialog' });
 
@@ -300,6 +301,7 @@ defineOptions({ name: 'ProposalDialog' });
  * who signed, and what this wallet can do with it. `changed` tells the inbox behind it to read again.
  */
 const props = defineProps<{ vaultId: string; proposalId: string }>();
+trackUsage({ type: 'feature_open', subject: 'vault_sign' });
 const emit = defineEmits<{ (e: 'close'): void; (e: 'changed'): void }>();
 const { t } = useTranslation();
 const client = useProposalClient();
@@ -619,6 +621,7 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
         ...(password ? { password } : {}),
         ...(keyBytes ? { privateKeyBytes: keyBytes } : {}),
       });
+      trackUsage({ type: 'feature_done', subject: 'vault_sign' });
     } catch (error) {
       passwordToo.value = passwordToo.value || needsPasswordToo(error);
       signError.value = needsPasswordToo(error) ? t('gerovault.spend.sign.passkeyPasswordToo') : describe(error);

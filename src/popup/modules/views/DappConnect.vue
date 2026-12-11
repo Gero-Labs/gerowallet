@@ -53,6 +53,7 @@ import { APIError } from '@/chrome/config';
 import filters from '@/shared/utils/filters';
 import ConnectAccountPicker from '@/shared/components/ConnectAccountPicker.vue';
 import { useConnectAccount } from '@/shared/composables/useConnectAccount';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t } = useTranslation();
 
@@ -97,6 +98,7 @@ const confirm = async () => {
   // first when it isn't the logged one), as for the side panel.
   try {
     await controller.value?.returnData({ data: connectApproval(), error: {} });
+    trackUsage({ type: 'feature_done', subject: 'dapp_connect' });
   } catch (e) {
     console.warn('[DappConnect] returnData failed:', e);
   }
@@ -105,6 +107,7 @@ const confirm = async () => {
 
 // Lifecycle
 onMounted(() => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_connect' });
   // This view is only ever opened inside a standalone popup window (see the
   // Cardano/Bitcoin enable() popup fallbacks in background.ts, which always
   // target index.html) — never inside the side panel, which renders

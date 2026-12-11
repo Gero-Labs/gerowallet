@@ -256,6 +256,7 @@ import {
 } from '@/chrome/solanaSend';
 import { prepareSolanaHardwareStake, quoteSolanaStake, sendSolanaStake } from '@/chrome/solanaStake';
 import { isSolanaHardware } from '@/chains/solana/solanaHardwarePolicy';
+import { usageWorker } from '@/services/usageCounters/usageWorker';
 
 type WalletConnectServiceInstance = typeof walletConnectService;
 
@@ -497,6 +498,8 @@ if (!isBeta) {
 // the browser language through the selector's normal storage path.
 chrome.runtime.onInstalled.addListener((details) => {
   void clearRetiredOwnershipPairing(details.reason);
+  // Install cohort and installed/updated; nothing is sent until a wallet page opens.
+  void usageWorker.noteInstall(details.reason, details.previousVersion);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
@@ -2141,6 +2144,8 @@ app.add(METHOD.signTx, async (request, sendResponse) => {
 
   const signRefusal = dappSignRefusal(request.data?.tx);
   if (signRefusal) {
+    // Counted by code only: never the dApp's origin, the transaction or the reason's text.
+    void usageWorker.error('dapp_sign_refused');
     // Refused, like the whitelist check above: this returns before the approval UI opens
     // and Gero does hold the key, so the wallet is declining by policy.
     return signTxReply({ error: { code: APIError.Refused.code, info: signRefusal } });
@@ -2199,6 +2204,7 @@ app.add(METHOD.signTxs, async (request, sendResponse) => {
   for (let i = 0; i < parsed.txs.length; i++) {
     const refusal = dappSignRefusal(parsed.txs[i].cbor);
     if (refusal) {
+      void usageWorker.error('dapp_sign_refused');
       return signTxsReply({ error: { code: APIError.Refused.code, info: batchFailureMessage(i, refusal) } });
     }
   }
@@ -3682,6 +3688,11 @@ function crossDeviceReply(id: string, data: unknown) {
   return { id, data, target: TARGET, sender: SENDER.extension };
 }
 
+/** The reply envelope of an extension-page handler that belongs to no one feature. */
+function optionsReply(id: string, data: unknown) {
+  return { id, data, target: TARGET, sender: SENDER.extension };
+}
+
 // ---- Push notifications (handover B2) -------------------------------------
 // The worker owns the subscription, the relay-key signatures and every call to the
 // notify API; the UI only sends these. The mutators are extension-page-only
@@ -3822,6 +3833,22 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }
+});
+
+// ---- anonymous usage counters (extension pages only: senderTrust.ts) ----
+// A wallet page opened. The worker re-validates the report and drops it when any field is outside
+// the catalogue; the page is never told anything but success.
+app.addToOptions(MessageTypes.USAGE_PAGE_OPENED, async (request, sendResponse) => {
+  await usageWorker.pageOpened(request.data);
+  sendResponse(optionsReply(request.id, { success: true }));
+});
+
+// An onboarding funnel step. The worker re-validates the step and the report and alone decides
+// whether it counts (new installs, still onboarding, first-ever); the page is told only success.
+app.addToOptions(MessageTypes.USAGE_FUNNEL, async (request, sendResponse) => {
+  const data = (request.data ?? {}) as { event?: unknown; report?: unknown };
+  await usageWorker.funnel(data.event, data.report);
+  sendResponse(optionsReply(request.id, { success: true }));
 });
 
 // The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
@@ -5182,6 +5209,7 @@ app.addToOptions(MessageTypes.LOGIN, async (request, sendResponse) => {
         target: TARGET,
         sender: SENDER.extension,
       })
+      void usageWorker.error('login_failed');
     }
   } catch (err) {
     console.log('login error', err)
@@ -5192,6 +5220,7 @@ app.addToOptions(MessageTypes.LOGIN, async (request, sendResponse) => {
       sender: SENDER.extension,
       error: err,
     })
+    void usageWorker.error('login_failed');
   }
 });
 
@@ -6401,6 +6430,7 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
             const wcTx = wcParams.tx || wcParams;
             const wcSignRefusal = dappSignRefusal(wcTx);
             if (wcSignRefusal) {
+              void usageWorker.error('dapp_sign_refused');
               await wcService.respondError(topic, id, 4100, wcSignRefusal);
               return;
             }
@@ -6732,6 +6762,7 @@ app.addToOptions(MessageTypes.CIP45_INVOKE, async (request, sendResponse) => {
         // The same entry refusal as CIP-30 signTx, before the approval UI opens.
         const signRefusal = dappSignRefusal(params.tx);
         if (signRefusal) {
+          void usageWorker.error('dapp_sign_refused');
           fail(APIError.Refused.code, signRefusal);
           break;
         }

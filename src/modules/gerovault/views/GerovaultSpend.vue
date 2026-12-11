@@ -338,8 +338,11 @@ import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptShee
 import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 defineOptions({ name: 'GerovaultSpend' });
+// A route page in the router's <keep-alive>: every visit is an activation, the first one included.
+onActivated(() => trackUsage({ type: 'feature_open', subject: 'vault_sign' }));
 
 /**
  * One token or NFT line. `quantity` is typed in display units with `decimals` (fixed when the line

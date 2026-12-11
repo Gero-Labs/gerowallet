@@ -168,6 +168,7 @@ import type { OwnListing } from '@/chrome/nftMarket/ownListings';
 import { resolveNftUnit } from '@/shared/composables/useCollectibleCollections';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useNftMarketFlow } from '@/shared/composables/useNftMarketFlow';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { usePreparedTxCredentials } from '@/shared/composables/usePreparedTxCredentials';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import filters from '@/shared/utils/filters';
@@ -346,7 +347,13 @@ function close(): void {
 
 // State is reset when the dialog opens, not when it closes: the content stays as it was while the
 // dialog fades out.
-watch(() => props.isOpen, (open) => { if (open) start(); }, { immediate: true });
+watch(() => props.isOpen, (open) => {
+  if (!open) return;
+  if (!isReprice) trackUsage({ type: 'feature_open', subject: 'nft_list' });
+  start();
+}, { immediate: true });
+// A new listing submitted (a price change is not a new listing).
+watch(stage, (s) => { if (s === 'done' && !isReprice) trackUsage({ type: 'feature_done', subject: 'nft_list' }); });
 </script>
 
 <style scoped lang="scss">

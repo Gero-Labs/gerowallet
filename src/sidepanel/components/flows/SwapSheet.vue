@@ -13,15 +13,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import BottomSheet from '../BottomSheet.vue';
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
 import featureFlagsStore from '@/stores/featureFlagsStore';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
-defineProps<{ modelValue: boolean }>();
+const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
 
 const isSwapEnabled = computed(() => featureFlagsStore.isSwapEnabled());
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'swap' }); }, { immediate: true });
 
 function onSheetInput(val: boolean) {
   emit('update:modelValue', val);

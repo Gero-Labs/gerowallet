@@ -60,6 +60,16 @@
           <ToggleSwitch text-left="OFF" text-right="ON" font-size="10px" v-model="walletListBalances" :label="$t('settings.walletListBalances')" style="margin: auto" />
         </v-col>
       </v-row>
+      <v-row no-gutters class="py-2">
+        <v-col cols="9" class="text-left">
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.usageCounters') }}</h3>
+          <span class="helper my-0">{{ $t('settings.usageCountersHelper') }}</span>
+          <a class="helper-link" href="https://gerowallet.io/legal/privacy/" target="_blank" rel="noopener noreferrer">{{ $t('navigation.privacyPolicy') }}</a>
+        </v-col>
+        <v-col cols="3" style="display: flex;">
+          <ToggleSwitch text-left="OFF" text-right="ON" font-size="10px" v-model="usageCounters" :label="$t('settings.usageCounters')" style="margin: auto" />
+        </v-col>
+      </v-row>
       <!-- Only rendered when the dock could exist at all: with both flags off
            there is nothing for this switch to show or hide. -->
       <v-row no-gutters class="py-2" v-if="isSupportChatAvailable">
@@ -282,6 +292,18 @@ const walletListBalances = computed({
   },
 });
 
+// "Share anonymous usage counts": app-wide, in gero-db. Absent means on.
+const usageCounters = computed({
+  get() {
+    return geroStore.config?.usageCounters !== false;
+  },
+  set(on: boolean) {
+    GeroStore.setUsageCounters(on).catch((error: unknown) => {
+      console.error('Failed to save the usage counts setting:', error);
+    });
+  },
+});
+
 const supportChatButton = computed({
   get() {
     return !agentDockPrefsStore.hidden;
@@ -436,6 +458,15 @@ onMounted(() => {
 });
 </script>
 <style scoped lang="scss">
+.helper-link {
+  margin-left: 4px;
+  color: var(--g-accent);
+  text-decoration: underline;
+}
+.helper-link:focus-visible {
+  outline: 2px solid var(--g-accent);
+  outline-offset: 2px;
+}
 .custom-loader {
   animation: loader 1s infinite;
   display: flex;

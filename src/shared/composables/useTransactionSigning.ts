@@ -22,6 +22,8 @@ import { chainedPrerequisites, SweepChainError, type DecodedMerge, type SweepPre
 import type { HexBlob } from '@cardano-sdk/util';
 import { useTranslation } from './useTranslation';
 import { UR } from '@keystonehq/keystone-sdk';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { signsOnDevice } from './useHardwareTxSigner';
 
 /** The subset of the password field component instance this composable drives. */
 interface PasswordFieldRef {
@@ -69,6 +71,8 @@ export interface TransactionSigningOptions {
   onProgress?: (progress: SweepProgress | null) => void;
   /** A sweep's failed submission is reported here instead of a snackbar. */
   onInterrupted?: (stop: SweepStop) => void;
+  /** Told, with nothing about the failure, when a submission failed (after the usual error handling). */
+  onSubmitFailed?: () => void;
   /** Return false to keep the dialog open after a successful submit, e.g. to show a done state; defaults to closing. */
   closeOnSuccess?: () => boolean;
   /**
@@ -704,6 +708,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
 
       snackbar.fireSuccess(t(options.successMessageKey, { txId: submitResult.txId }));
       options.onSuccess?.(submitResult.txId);
+      if (signsOnDevice(loggedWallet.value?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
       if (options.closeOnSuccess?.() ?? true) options.onClose?.();
     } catch (e) {
       if (!attempt.current()) return;
@@ -726,6 +731,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
         ...(unconfirmedStep ? { unconfirmedStep } : {}),
       });
       else snackbar.setError(total > 1 ? t('send.sweepInterrupted', { step, total, reason }) : reason);
+      options.onSubmitFailed?.();
     } finally {
       submitting = false;
       if (total > 1) options.onProgress?.(null);
@@ -816,6 +822,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       // MPC (Sign-in-with-Google) wallets are WalletType.Google but sign locally
       // like a Normal wallet — via the session-cached reconstructed key. Without
       // this branch, clicking Sign on an MPC wallet fell through and did nothing.
+      if (signsOnDevice(loggedWallet.value?.type)) trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
       if (loggedWallet.value?.type === WalletType.Normal || loggedWallet.value?.type === WalletType.Google) {
         if (formRef && !(await formRef.validate()).valid) return;
         if (!attempt.current()) return;

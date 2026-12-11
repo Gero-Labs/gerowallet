@@ -34,6 +34,7 @@ import { checkPendingTx, keptRowsToCheck, keptRowsRetryDelay } from '@/chains/mi
 import webSocketService from './websocket.service';
 import { midnightActions, midnightStore } from '@/stores/midnightStore';
 import { debugLog } from '@/utils/debug';
+import { usageWorker } from '@/services/usageCounters/usageWorker';
 import { Network } from '@/models/types';
 import { getMidnightApi } from '@/api/midnight-api';
 import { blockTimeToMs } from '@/chains/midnight/midnightDataFreshness';
@@ -518,6 +519,8 @@ class MidnightSyncService {
       void this.checkKeptPendingRows();
       return;
     }
+    // Counted once per stall, when the refresh turns stalled: the code only.
+    if (verdict === 'stalled' && midnightStore.refreshing?.stalled !== true) void usageWorker.error('sync_stalled');
     midnightActions.setRefreshStatus({ stalled: verdict === 'stalled' });
     if (!this.refreshTimer) this.scheduleRefreshCheck();
   }

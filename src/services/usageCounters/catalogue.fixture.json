@@ -1,0 +1,113 @@
+{
+  "types": {
+    "active_day": null,
+    "active_month": null,
+    "active_week": null,
+    "create_started": null,
+    "error": [
+      "dapp_sign_refused",
+      "hw_not_found",
+      "hw_refused",
+      "login_failed",
+      "other",
+      "passkey_failed",
+      "send_build_failed",
+      "send_submit_failed",
+      "sync_stalled"
+    ],
+    "feature_done": [
+      "account_add",
+      "card_open",
+      "cashback_open",
+      "dapp_connect",
+      "dapp_sign",
+      "governance_vote",
+      "hardware_sign",
+      "help_open",
+      "nft_buy",
+      "nft_list",
+      "receive",
+      "send",
+      "sidepanel_open",
+      "stake_delegate",
+      "swap",
+      "vault_create",
+      "vault_sign",
+      "wallet_add",
+      "walletconnect_pair"
+    ],
+    "feature_open": [
+      "account_add",
+      "card_open",
+      "cashback_open",
+      "dapp_connect",
+      "dapp_sign",
+      "governance_vote",
+      "hardware_sign",
+      "help_open",
+      "nft_buy",
+      "nft_list",
+      "receive",
+      "send",
+      "sidepanel_open",
+      "stake_delegate",
+      "swap",
+      "vault_create",
+      "vault_sign",
+      "wallet_add",
+      "walletconnect_pair"
+    ],
+    "first_receive_view": null,
+    "first_send_done": null,
+    "google_chosen": null,
+    "hardware_started": [
+      "keystone",
+      "ledger",
+      "trezor"
+    ],
+    "installed": null,
+    "network_chosen": [
+      "bitcoin",
+      "cardano",
+      "midnight",
+      "solana"
+    ],
+    "onboarding_start": null,
+    "passkey_chosen": null,
+    "phrase_backed_up": null,
+    "restore_started": null,
+    "updated": null,
+    "wallet_ready": [
+      "create",
+      "google",
+      "hardware",
+      "passkey",
+      "restore"
+    ]
+  },
+  "surfaces": [
+    "dashboard",
+    "popup",
+    "sidepanel",
+    "worker"
+  ],
+  "chains": [
+    "bitcoin",
+    "cardano",
+    "midnight",
+    "none",
+    "solana"
+  ],
+  "networks": [
+    "mainnet",
+    "none",
+    "testnet"
+  ],
+  "locales": [
+    "de-DE",
+    "en-US",
+    "es-ES"
+  ],
+  "versionPattern": "^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$",
+  "cohortPattern": "^(\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])|pre)$"
+}

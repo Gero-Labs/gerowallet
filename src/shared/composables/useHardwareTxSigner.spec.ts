@@ -29,6 +29,7 @@ vi.mock('@/shared/utils/ledger', () => ({
     connectViaUSB: (...args: unknown[]) => connectViaUSB(...args),
     connectViaBT: (...args: unknown[]) => connectViaBT(...args),
     releaseTransport: (...args: unknown[]) => releaseTransport(...args),
+    countLedgerFailure: () => undefined,
     classifyLedgerError: (e: { message?: string }) =>
       e?.message?.includes('No device selected')
         ? { message: 'No Ledger device found.', recognized: true }

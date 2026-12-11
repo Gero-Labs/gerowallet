@@ -92,6 +92,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import snackbar from '@/plugins/snackbar';
 import { toRefs } from 'vue';
 
@@ -191,6 +192,7 @@ const sign = () => approval.run(async () => {
     if (!response.data.success) throw new Error(response.data.error || 'Signing failed');
 
     await awaitFreshApproval(async () => (controller.value.returnData({ data: response.data.signature })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -200,6 +202,7 @@ const sign = () => approval.run(async () => {
 });
 
 onMounted(async () => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see the
   // BITCOIN_METHOD.signMessage popup fallback in background.ts, which always
   // targets index.html) — never inside the side panel, which renders

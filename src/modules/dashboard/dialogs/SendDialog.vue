@@ -323,6 +323,9 @@
 </template>
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { trackError } from '@/services/usageCounters/trackError';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -617,11 +620,14 @@ const {
     if (progress) sweepStop.value = null;
   },
   onInterrupted: (stop) => { sweepStop.value = stop; },
+  onSubmitFailed: () => trackError('send_submit_failed'),
   // The signer asks this right after onSuccess: the dialog stays open exactly when it
   // has a done panel to show, so the two can never disagree.
   closeOnSuccess: () => !sweepDone.value,
   successMessageKey: 'wallet.txSubmittedSuccess',
   onSuccess: (txId) => {
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
     // Read off the sweep and payment now: the dialog's state resets behind this.
     if (sweep.value && tx.value) sweepDone.value = sweepDoneSummary(txId, tx.value, sweep.value, ownAddresses());
     // If this send swept rewards (auto-withdraw), zero the local balance so a
@@ -1593,6 +1599,8 @@ async function sendEntireWallet(recipientId: string) {
   await setMax(recipientId, 0);
 }
 
+// Counted apart from the reset below, so a dialog mounted already open counts too.
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.isOpen, (val) => {
   if (val) {
     resetData();
@@ -1741,6 +1749,7 @@ async function runBuild(): Promise<void> {
       // Anything Nexus or the client refused for a reason the hints above do not
       // cover: say what it was instead of only greying out Continue.
       buildError.value = friendlyTxError(e);
+      trackError('send_build_failed');
     }
     txValid.value = false;
     // Clear any stale tx so the summary step can't display / the user can't

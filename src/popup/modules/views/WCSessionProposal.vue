@@ -66,6 +66,7 @@ import { computed, onMounted, ref } from 'vue';
 import PopupHeader from '@/popup/modules/components/PopupHeader.vue';
 import { Messaging } from '@/chrome/messaging';
 import { resolveGeroChain } from '@/services/walletConnect/chainUtils';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t } = useTranslation();
 
@@ -119,6 +120,7 @@ const approve = async () => {
   loading.value = true;
   try {
     await controller.value.returnData({ data: { approved: true, proposalId: proposalData.value?.id }, error: undefined });
+    trackUsage({ type: 'feature_done', subject: 'walletconnect_pair' });
   } catch (e) {
     console.warn('[WCSessionProposal] returnData failed on approve:', e);
   }
@@ -126,6 +128,7 @@ const approve = async () => {
 };
 
 onMounted(async () => {
+  trackUsage({ type: 'feature_open', subject: 'walletconnect_pair' });
   // This view is only ever opened inside a standalone popup window (see
   // onSessionProposal's focusOrCreatePopup call in background.ts, which
   // always targets index.html) — never inside the side panel, which renders

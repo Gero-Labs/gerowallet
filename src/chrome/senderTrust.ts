@@ -66,6 +66,11 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'ANNOUNCEMENT_READ',
   'ANNOUNCEMENT_DISMISS_BANNER',
   'ANNOUNCEMENTS_SET_PREFS',
+  // Anonymous usage counters: a web page must not be able to count itself as the user opening
+  // the wallet or report the browser's privacy signals in the user's place.
+  'USAGE_PAGE_OPENED',
+  // ... or close the onboarding funnel, or count a first send or receive, in the user's place.
+  'USAGE_FUNNEL',
   // Starts Gero Prover on this computer, runs a test proof in it, switches its graphics
   // processor and deletes its key files: the Proof server page's controls, never a web page's.
   'GERO_PROVER',

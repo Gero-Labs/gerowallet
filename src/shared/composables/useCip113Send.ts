@@ -12,6 +12,8 @@ import {
 } from '@/shared/composables/usePreparedTxFlow';
 import type { Cip113TransferSummary } from '@/chrome/cip113VerifyTransfer';
 import { confirmTokenDecimals, TokenDecimalsError, type DecimalsTarget } from '@/shared/utils/verifiedDecimals';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 /**
  * Gero's own Send of a CIP-113 programmable token, page side (options and side panel).
@@ -156,5 +158,15 @@ export function useCip113Send(options: Cip113SendOptions = {}) {
     });
   }
 
-  return { ...flow, prepare };
+  /** Sign and submit the prepared transfer; a submitted one counts as a send. */
+  async function signAndSubmit(credentials?: PreparedTxCredentials): Promise<boolean> {
+    const sent = await flow.signAndSubmit(credentials);
+    if (sent) {
+      trackFunnel({ type: 'first_send_done' });
+      trackUsage({ type: 'feature_done', subject: 'send' });
+    }
+    return sent;
+  }
+
+  return { ...flow, prepare, signAndSubmit };
 }

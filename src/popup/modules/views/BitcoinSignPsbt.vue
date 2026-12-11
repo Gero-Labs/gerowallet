@@ -148,6 +148,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import snackbar from '@/plugins/snackbar';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import { toRefs } from 'vue';
@@ -258,6 +259,7 @@ const returnSigned = async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) return;
   await awaitFreshApproval(async () => (controller.value.returnData({ data: signedHex.value })), approvalCurrent);
+  trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
   window.close();
 };
 
@@ -288,6 +290,7 @@ const doSign = async () => {
 
     // Auto-confirm (txAutoSubmit or after PRF)
     await awaitFreshApproval(async () => (controller.value.returnData({ data: signedHex.value })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -346,6 +349,8 @@ const signWithLedger = async () => {
     }
 
     await awaitFreshApproval(async () => (controller.value.returnData({ data: returnHex })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -380,6 +385,8 @@ const signWithTrezor = async () => {
     }
 
     await awaitFreshApproval(async () => (controller.value.returnData({ data: returnHex })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -433,6 +440,8 @@ const onKeystoneScan = (ur: UR) => approval.run(async () => {
     }
 
     await awaitFreshApproval(async () => (controller.value.returnData({ data: returnHex })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -452,6 +461,7 @@ const backKeystoneScan = () => {
 };
 
 onMounted(async () => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see the
   // BITCOIN_METHOD.signPsbt(s) popup fallback in background.ts, which always
   // targets index.html) — never inside the side panel, which renders

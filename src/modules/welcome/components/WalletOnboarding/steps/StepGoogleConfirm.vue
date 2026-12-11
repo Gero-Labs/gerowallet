@@ -75,6 +75,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { authPayloadToWireFields, type GoogleWalletBgResponse, type GoogleAuthPayload } from './googleWalletMessages';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 interface Props {
   network: NetworkInfo;
@@ -126,6 +127,7 @@ const finish = async (): Promise<void> => {
       method: MessageTypes.LOGIN,
       data: { wallet },
     });
+    trackWalletReady('google', wallet);
 
     const hasError = loginResponse && typeof loginResponse === 'object' && 'error' in loginResponse;
     if (loginResponse && !hasError) {

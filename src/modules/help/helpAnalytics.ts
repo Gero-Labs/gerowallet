@@ -1,6 +1,8 @@
 import i18n from '@/plugins/i18n';
 import { helpLocale } from '@/api/help.api';
 import { debugLog } from '@/utils/debug';
+import { createBeaconQueue } from '@/services/usageCounters/beaconQueue';
+import { browserPrivacySignal, usageAllowed, usageEndpoint } from '@/services/usageCounters/usageSwitch';
 import type { HelpChain } from './helpContent';
 
 /**
@@ -12,7 +14,9 @@ import type { HelpChain } from './helpContent';
  *
  * Fire and forget: nothing here throws, retries, persists or logs to the console, and a failure never
  * reaches the person using the wallet. Nothing is sent at all when the browser signals Do Not Track
- * or Global Privacy Control, when no backend is configured, or outside a browser page.
+ * or Global Privacy Control, when no backend is configured, outside a browser page, or whenever the
+ * shared usage gate (`usageAllowed()`) says no: the user's "Share anonymous usage counts" switch, the
+ * remote kill switch, or a build that is not production.
  */
 
 export type HelpSurface = 'help' | 'welcome';
@@ -64,28 +68,12 @@ const SUBJECTS = new Map<string, ReadonlySet<string> | RegExp | null>([
 
 interface WireEvent { type: string; surface: HelpSurface; locale: HelpEventLocale; chain: HelpChain; subject?: string }
 
-/** The backend accepts 1-25 events per request. */
-const MAX_BATCH = 25;
-const QUIET_MS = 2000;
-const queue: WireEvent[] = [];
 // article_view counts once per surface and article for as long as the page lives.
 const viewed = new Set<string>();
-let timer: ReturnType<typeof setTimeout> | undefined;
-let listening = false;
+const beacons = createBeaconQueue<WireEvent>({ path: '/api/help/events', allowed: usageAllowed });
 
 function endpoint(): string | null {
-  const base: unknown = import.meta.env['VITE_BACKEND_URL'];
-  if (typeof base !== 'string' || !base) return null;
-  try {
-    const { protocol } = new URL(base);
-    if (protocol !== 'https:' && protocol !== 'http:') return null;
-  } catch { return null; }
-  return `${base.replace(/\/+$/, '')}/api/help/events`;
-}
-
-function optedOut(): boolean {
-  const privacy = navigator as Navigator & { globalPrivacyControl?: boolean };
-  return privacy.doNotTrack === '1' || privacy.globalPrivacyControl === true;
+  return usageEndpoint('/api/help/events');
 }
 
 function available(): boolean {
@@ -103,43 +91,15 @@ function toWire(event: HelpEvent): WireEvent | null {
   return wire;
 }
 
-function send(url: string, events: WireEvent[]): void {
-  try {
-    void Promise.resolve(fetch(url, {
-      method: 'POST', keepalive: true, credentials: 'omit',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events }),
-    })).catch(() => { debugLog('help analytics: batch not delivered'); });
-  } catch { debugLog('help analytics: batch not sent'); }
-}
-
 /** Sends everything queued, in batches the backend accepts. The page calls this when it is hidden. */
 export function flushHelpEvents(): void {
-  clearTimeout(timer);
-  timer = undefined;
-  const events = queue.splice(0, queue.length);
-  if (!events.length) return;
-  try {
-    const url = available() && !optedOut() ? endpoint() : null;
-    if (!url) return;
-    for (let start = 0; start < events.length; start += MAX_BATCH) send(url, events.slice(start, start + MAX_BATCH));
-  } catch { debugLog('help analytics: flush failed'); }
-}
-
-function flushWhenHidden(): void {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') flushHelpEvents();
-}
-
-function listen(): void {
-  if (listening) return;
-  listening = true;
-  document.addEventListener('visibilitychange', flushWhenHidden);
-  window.addEventListener('pagehide', flushHelpEvents);
+  beacons.flush();
 }
 
 /** Counts one anonymous Help Center event. Never throws and never waits for the network. */
 export function trackHelp(event: HelpEvent): void {
   try {
-    if (!available() || optedOut() || !endpoint()) return;
+    if (!available() || browserPrivacySignal() || !endpoint()) return;
     const wire = toWire(event);
     if (!wire) return;
     if (wire.type === 'article_view') {
@@ -147,10 +107,6 @@ export function trackHelp(event: HelpEvent): void {
       if (viewed.has(key)) return;
       viewed.add(key);
     }
-    queue.push(wire);
-    listen();
-    clearTimeout(timer);
-    if (queue.length >= MAX_BATCH) flushHelpEvents();
-    else timer = setTimeout(flushHelpEvents, QUIET_MS);
+    beacons.push(wire);
   } catch { debugLog('help analytics: event dropped'); }
 }

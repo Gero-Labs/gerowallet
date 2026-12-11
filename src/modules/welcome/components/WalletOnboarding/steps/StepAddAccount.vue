@@ -62,6 +62,7 @@ import { isSameWalletKey } from '@/db/walletIdentity';
 import { formatBalance } from '@/shared/utils/format';
 import { nextAccountIndex, type AccountXpub } from '@/shared/utils/walletAccount';
 import type { NetworkInfo } from '@/utils/networks';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const props = defineProps<{
   network: NetworkInfo;
@@ -199,6 +200,7 @@ async function add(): Promise<void> {
       accountIndex: account.value.accountIndex,
     }]);
     if (created) {
+      trackUsage({ type: 'feature_done', subject: 'account_add' });
       await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.LOGIN, data: { wallet: created } });
     }
     await router.push('/').catch(() => undefined);
@@ -224,6 +226,7 @@ const shortAddress = (address: string) => (address.length > 24 ? `${address.slic
 
 // A Google wallet needs no credential here: it uses the session it was unlocked with.
 onMounted(() => {
+  trackUsage({ type: 'feature_open', subject: 'account_add' });
   if (kind.value === 'google') void unlock();
 });
 </script>

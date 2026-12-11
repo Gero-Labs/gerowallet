@@ -10,6 +10,7 @@ import ledgerUtils from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { createKeystoneSignRequest, keystoneTxWitnessSet } from '@/shared/utils/keystone';
 import networks from '@/utils/networks';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import i18n from '@/plugins/i18n';
 import type Transport from '@ledgerhq/hw-transport';
 
@@ -73,6 +74,7 @@ function isChooserCancel(e: unknown): e is Error {
 export function deviceConnectError(e: unknown): Error {
   if (e instanceof DeviceConnectError || isChooserCancel(e)) return e;
   const { message, recognized } = ledgerUtils.classifyLedgerError(e);
+  ledgerUtils.countLedgerFailure(e);
   return new DeviceConnectError(recognized ? message : String(i18n.t('wallet.ledgerConnectionError')));
 }
 
@@ -206,14 +208,21 @@ export function useHardwareTxSigner(opts: HardwareTxSignerOptions = {}) {
     await ledgerUtils.releaseTransport(only ?? undefined);
   }
 
-  /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */
-  function sign(cbor: string): Promise<string> {
+  function signOnLoggedDevice(cbor: string): Promise<string> {
     switch (walletStore.loggedWallet?.type) {
       case WalletType.Ledger: return signLedger(cbor);
       case WalletType.Trezor: return signTrezor(cbor);
       case WalletType.Keystone: return signKeystone(cbor);
       default: return Promise.reject(new Error('This wallet does not sign on a hardware device'));
     }
+  }
+
+  /** Sign on the logged wallet's device. Throws for a wallet that does not sign on one. */
+  async function sign(cbor: string): Promise<string> {
+    if (signsOnDevice(walletStore.loggedWallet?.type)) trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
+    const witnessHex = await signOnLoggedDevice(cbor);
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
+    return witnessHex;
   }
 
   return {
