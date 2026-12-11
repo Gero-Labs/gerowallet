@@ -325,6 +325,7 @@
 import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackError } from '@/services/usageCounters/trackError';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -619,6 +620,7 @@ const {
     if (progress) sweepStop.value = null;
   },
   onInterrupted: (stop) => { sweepStop.value = stop; },
+  onSubmitFailed: () => trackError('send_submit_failed'),
   // The signer asks this right after onSuccess: the dialog stays open exactly when it
   // has a done panel to show, so the two can never disagree.
   closeOnSuccess: () => !sweepDone.value,
@@ -1747,6 +1749,7 @@ async function runBuild(): Promise<void> {
       // Anything Nexus or the client refused for a reason the hints above do not
       // cover: say what it was instead of only greying out Continue.
       buildError.value = friendlyTxError(e);
+      trackError('send_build_failed');
     }
     txValid.value = false;
     // Clear any stale tx so the summary step can't display / the user can't

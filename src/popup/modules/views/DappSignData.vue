@@ -530,6 +530,7 @@ const sign = () => approval.run(async () => {
       // wrapped it; an error the wallet threw itself as it is.
       const fallback = e instanceof Error && e.message ? e.message : t('wallet.ledgerSigningFailed');
       snackbar.setError(ledger.ledgerSignErrorText(e, fallback));
+      ledger.countLedgerFailure(e);
     } finally {
       loading.value = false;
       hardwareLoading.end();

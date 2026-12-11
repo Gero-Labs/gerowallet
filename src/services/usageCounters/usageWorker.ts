@@ -11,7 +11,7 @@
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { debugLog } from '@/utils/debug';
 import {
-  COHORT, FUNNEL_TYPES, toUsageWire, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
+  COHORT, errorCodeOf, FUNNEL_TYPES, toUsageWire, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
   type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageNetwork, type UsageWireEvent,
 } from './usageCatalogue';
 import { duePings, isoWeekLabel, type UsagePeriods } from './usageWeeks';
@@ -29,6 +29,8 @@ export interface UsageState {
   last?: UsagePeriods;
   pending?: PendingEvent[];
   privacySignal?: boolean;
+  /** The last page report's chain, network class and language: the context of an error the worker counts. */
+  context?: { chain: UsageChain; network: UsageNetwork; locale: UsageLocale };
 }
 
 /** What a wallet page says when it opens. Every field is checked again here. */
@@ -115,6 +117,7 @@ async function pageOpenedNow(raw: unknown): Promise<void> {
   // or a page without the signal, never backfills what happened while counting was off.
   await setPrivate(USAGE_STATE_KEY, {
     ...state, privacySignal: report.privacySignal, pending: [], last: next,
+    context: { chain: report.chain, network: report.network, locale: report.locale },
   } satisfies UsageState);
   if (!allowed) return;
   const ctx: UsageContext = {
@@ -167,6 +170,23 @@ async function funnelNow(rawEvent: unknown, rawReport: unknown): Promise<void> {
   send([wire]);
 }
 
+/**
+ * A failure the worker itself sees (spec section 6): the closed-list code only, never a message. It
+ * takes the last page report's context and privacy signal; before any page reported, nothing is sent.
+ */
+async function errorNow(code: unknown): Promise<void> {
+  const state = await readState();
+  const context = state?.context;
+  if (!state || state.privacySignal !== false || !context) return;
+  if (!oneOf(USAGE_CHAINS, context.chain) || !oneOf(USAGE_NETWORKS, context.network) || !oneOf(USAGE_LOCALES, context.locale)) return;
+  if (!(await usageAllowed({ privacySignal: state.privacySignal }))) return;
+  const wire = toUsageWire({ type: 'error', subject: errorCodeOf(code) }, {
+    surface: 'worker', chain: context.chain, network: context.network, locale: context.locale,
+    version: chrome.runtime.getManifest().version,
+  });
+  if (wire) send([wire]);
+}
+
 export const usageWorker = {
   /** `chrome.runtime.onInstalled`: an install stores its ISO week as the cohort; an update queues `updated`. */
   noteInstall(reason: string, previousVersion?: string): Promise<void> {
@@ -179,5 +199,9 @@ export const usageWorker = {
   /** A page reached an onboarding funnel step; sent only for a new install still onboarding, or a first-ever step. */
   funnel(event: unknown, report: unknown): Promise<void> {
     return serial(() => funnelNow(event, report));
+  },
+  /** A known failure seen in the worker, by catalogue code (anything else is `other`). Never rejects. */
+  error(code: string): Promise<void> {
+    return serial(() => errorNow(code));
   },
 };

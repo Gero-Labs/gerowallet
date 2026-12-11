@@ -16,6 +16,8 @@ const ble = vi.hoisted(() => ({ isSupported: vi.fn(), create: vi.fn() }));
 vi.mock('@ledgerhq/hw-transport-web-ble', () => ({ default: ble }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { setText: vi.fn(), setLoading: vi.fn() } }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess: vi.fn() } }));
+const usage = vi.hoisted(() => ({ trackError: vi.fn() }));
+vi.mock('@/services/usageCounters/trackError', () => usage);
 
 import ledger, { LEDGER_TRANSPORT_SUPERSEDED } from './ledger';
 import i18n from '@/plugins/i18n';
@@ -289,5 +291,25 @@ describe('ledger.classifyLedgerError', () => {
       const text = String(i18n.t(key));
       expect(ledger.classifyLedgerError(new Error(text))).toEqual({ message: text, recognized: true });
     }
+  });
+});
+
+describe('ledger.countLedgerFailure', () => {
+  beforeEach(() => usage.trackError.mockReset());
+
+  it('counts a device refusal and no device, by code only; a rejection on the device is not counted', () => {
+    ledger.countLedgerFailure(new errors.TransportError('Ledger transport failed', new DeviceStatusError(0x5515)));
+    ledger.countLedgerFailure(new DeviceStatusError(0x6e01));
+    ledger.countLedgerFailure(new Error("Failed to execute 'requestDevice' on 'USB': No device selected."));
+    ledger.countLedgerFailure(new errors.TransportError('Ledger transport failed', new DeviceStatusError(0x6985)));
+    ledger.countLedgerFailure(new DeviceStatusError(0x6e09));
+    ledger.countLedgerFailure(new Error('something at bundle.js:1:2'));
+    ledger.countLedgerFailure(undefined);
+    expect(usage.trackError.mock.calls).toEqual([['hw_refused'], ['hw_refused'], ['hw_not_found']]);
+  });
+
+  it('ledgerErrorHandling counts once', () => {
+    ledger.ledgerErrorHandling(new DeviceStatusError(0x6a80));
+    expect(usage.trackError.mock.calls).toEqual([['hw_refused']]);
   });
 });

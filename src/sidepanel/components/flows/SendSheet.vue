@@ -553,6 +553,7 @@
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackError } from '@/services/usageCounters/trackError';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import debounce from 'lodash/debounce';
@@ -1236,6 +1237,7 @@ async function buildTransaction() {
       txBuildError.value = 'Not enough UTxOs. Try reducing the amount slightly.';
     } else {
       txBuildError.value = msg;
+      trackError('send_build_failed');
     }
     console.error('Build tx error:', e);
     return false;
@@ -1465,6 +1467,10 @@ async function submitApproved(attempt: SendApproval, witnessHex: string) {
     trackUsage({ type: 'feature_done', subject: 'send' });
     if (signsOnDevice(attempt.wallet?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     snackbar.fireSuccess(i18n.t('miniGero.txSubmitted') as string);
+  } catch (error) {
+    // Dispatched and failed (a stale approval is not a failure): counted by code, then handled as before.
+    if (!(error instanceof StaleApprovalError)) trackError('send_submit_failed');
+    throw error;
   } finally {
     broadcasting.value = false;
   }

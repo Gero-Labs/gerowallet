@@ -74,6 +74,7 @@ function isChooserCancel(e: unknown): e is Error {
 export function deviceConnectError(e: unknown): Error {
   if (e instanceof DeviceConnectError || isChooserCancel(e)) return e;
   const { message, recognized } = ledgerUtils.classifyLedgerError(e);
+  ledgerUtils.countLedgerFailure(e);
   return new DeviceConnectError(recognized ? message : String(i18n.t('wallet.ledgerConnectionError')));
 }
 

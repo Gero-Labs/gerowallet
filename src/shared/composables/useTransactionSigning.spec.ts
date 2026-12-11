@@ -539,6 +539,21 @@ describe('sweep prerequisites', () => {
     expect(mocks.error).not.toHaveBeenCalled();
   });
 
+  it('tells onSubmitFailed, with nothing about the failure, when a submission failed', async () => {
+    mocks.send.mockImplementation(async ({ method, data }) => {
+      if (method === MessageTypes.VERIFY_SPENDING_PASSWORD) return { data: { success: true } };
+      if (method === MessageTypes.SIGN_TX) return { data: { witnesses: 'witness' } };
+      if (JSON.parse(data.txCbor).id === 'm1') return { data: { error: 'node busy' } };
+      return { data: { txId: 'submitted' } };
+    });
+    const onSubmitFailed = vi.fn();
+    const { signing } = sweeper(['m1'], ['m1'], merge, { onSubmitFailed });
+    await signing.handleSign();
+    await flushPromises();
+    expect(onSubmitFailed).toHaveBeenCalledTimes(1);
+    expect(onSubmitFailed).toHaveBeenCalledWith();
+  });
+
   it('keeps the dialog open after a sweep when asked', async () => {
     const onSuccess = vi.fn();
     const onClose = vi.fn();
@@ -552,10 +567,12 @@ describe('sweep prerequisites', () => {
 
   it('closes after success by default', async () => {
     const onClose = vi.fn();
-    const { signing } = sweeper(['m1'], ['m1'], merge, { onClose });
+    const onSubmitFailed = vi.fn();
+    const { signing } = sweeper(['m1'], ['m1'], merge, { onClose, onSubmitFailed });
     await signing.handleSign();
     await flushPromises();
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSubmitFailed).not.toHaveBeenCalled();
   });
 });
 

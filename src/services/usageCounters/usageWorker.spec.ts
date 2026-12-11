@@ -277,4 +277,42 @@ describe('usageWorker', () => {
       expect(state()).not.toHaveProperty('onboarded');
     });
   });
+
+  describe('error', () => {
+    it('sends nothing before a page reported', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.error('sync_stalled');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('sends the code with the last page report\'s context, no cohort and no message', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.pageOpened(report({ chain: 'midnight', network: 'testnet', locale: 'de-DE' }));
+      fetchMock.mockClear();
+      await usageWorker.error('sync_stalled');
+      expect(sent()).toEqual([{ type: 'error', subject: 'sync_stalled', surface: 'worker', chain: 'midnight', network: 'testnet', version: '2.9.0', locale: 'de-DE' }]);
+    });
+
+    it('maps an unknown code to other', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.pageOpened(report());
+      fetchMock.mockClear();
+      await usageWorker.error('Refused: addr1qxyz');
+      expect(sent().map((e) => e['subject'])).toEqual(['other']);
+    });
+
+    it('a privacy signal in the last report or the switch off blocks it', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.pageOpened(report({ privacySignal: true }));
+      await usageWorker.error('login_failed');
+      expect(fetchMock).not.toHaveBeenCalled();
+      await usageWorker.pageOpened(report());
+      fetchMock.mockClear();
+      h.switchOn = false;
+      await usageWorker.error('login_failed');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
 });

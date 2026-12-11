@@ -941,6 +941,7 @@ const sign = () => approval.run(async () => {
       // wrapped it; anything else as the other signers' errors are shown.
       if (ledgerUtils.ledgerDeviceStatus(e)) {
         snackbar.setError(ledgerUtils.classifyLedgerError(e).message);
+        ledgerUtils.countLedgerFailure(e);
       } else {
         debugLog('[SIGN] Transaction error:', e);
         snackbar.setError(signErrorText(e, t('errors.unknownError')));

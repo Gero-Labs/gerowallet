@@ -44,6 +44,13 @@ export type WalletReadyMethod = (typeof WALLET_READY_METHODS)[number];
 export type HardwareKind = (typeof HARDWARE)[number];
 export type UsageActiveType = (typeof ACTIVE_TYPES)[number];
 
+const ERROR_CODE_SET: ReadonlySet<string> = new Set(ERROR_CODES);
+
+/** The catalogue error code `code` names, or `other` for anything else (a message, an object, an unknown code). */
+export function errorCodeOf(code: unknown): ErrorCode {
+  return typeof code === 'string' && ERROR_CODE_SET.has(code) ? code as ErrorCode : 'other';
+}
+
 /** Strict `major.minor.patch` from the manifest: no pre-release suffix, so no build is singled out. */
 export const USAGE_VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 /** ISO week of the install (`2026-W50`), or `pre` for an install that predates the counters. */

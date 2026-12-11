@@ -74,6 +74,8 @@ export interface TransactionSigningOptions {
   onProgress?: (progress: SweepProgress | null) => void;
   /** A sweep's failed submission is reported here instead of a snackbar. */
   onInterrupted?: (stop: SweepStop) => void;
+  /** Told, with nothing about the failure, when a submission failed (after the usual error handling). */
+  onSubmitFailed?: () => void;
   /** Return false to keep the dialog open after a successful submit, e.g. to show a done state; defaults to closing. */
   closeOnSuccess?: () => boolean;
   /**
@@ -732,6 +734,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
         ...(unconfirmedStep ? { unconfirmedStep } : {}),
       });
       else snackbar.setError(total > 1 ? t('send.sweepInterrupted', { step, total, reason }) : reason);
+      options.onSubmitFailed?.();
     } finally {
       submitting = false;
       if (total > 1) options.onProgress?.(null);

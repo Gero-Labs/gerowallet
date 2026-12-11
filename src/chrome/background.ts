@@ -2144,6 +2144,8 @@ app.add(METHOD.signTx, async (request, sendResponse) => {
 
   const signRefusal = dappSignRefusal(request.data?.tx);
   if (signRefusal) {
+    // Counted by code only: never the dApp's origin, the transaction or the reason's text.
+    void usageWorker.error('dapp_sign_refused');
     // Refused, like the whitelist check above: this returns before the approval UI opens
     // and Gero does hold the key, so the wallet is declining by policy.
     return signTxReply({ error: { code: APIError.Refused.code, info: signRefusal } });
@@ -2202,6 +2204,7 @@ app.add(METHOD.signTxs, async (request, sendResponse) => {
   for (let i = 0; i < parsed.txs.length; i++) {
     const refusal = dappSignRefusal(parsed.txs[i].cbor);
     if (refusal) {
+      void usageWorker.error('dapp_sign_refused');
       return signTxsReply({ error: { code: APIError.Refused.code, info: batchFailureMessage(i, refusal) } });
     }
   }
@@ -5201,6 +5204,7 @@ app.addToOptions(MessageTypes.LOGIN, async (request, sendResponse) => {
         target: TARGET,
         sender: SENDER.extension,
       })
+      void usageWorker.error('login_failed');
     }
   } catch (err) {
     console.log('login error', err)
@@ -5211,6 +5215,7 @@ app.addToOptions(MessageTypes.LOGIN, async (request, sendResponse) => {
       sender: SENDER.extension,
       error: err,
     })
+    void usageWorker.error('login_failed');
   }
 });
 
@@ -6420,6 +6425,7 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
             const wcTx = wcParams.tx || wcParams;
             const wcSignRefusal = dappSignRefusal(wcTx);
             if (wcSignRefusal) {
+              void usageWorker.error('dapp_sign_refused');
               await wcService.respondError(topic, id, 4100, wcSignRefusal);
               return;
             }
@@ -6751,6 +6757,7 @@ app.addToOptions(MessageTypes.CIP45_INVOKE, async (request, sendResponse) => {
         // The same entry refusal as CIP-30 signTx, before the approval UI opens.
         const signRefusal = dappSignRefusal(params.tx);
         if (signRefusal) {
+          void usageWorker.error('dapp_sign_refused');
           fail(APIError.Refused.code, signRefusal);
           break;
         }
