@@ -254,16 +254,8 @@
 
   /* Buttons: see baseline.css (its unlayered radius rule would outrank anything here). */
 
-  /* Sliders: a rounded track, and the thumb is a glass pill (the canvas's slider). */
-  :is(.v-application, .v-overlay-container) .v-slider-thumb__surface {
-    width: calc(var(--v-slider-thumb-size) * 1.6);
-    border-radius: var(--g-r-pill);
-    background: var(--g-pill-glass), rgb(var(--v-theme-surface-variant));
-    box-shadow: var(--g-pill-glass-light);
-  }
-  :is(.v-application, .v-overlay-container) .v-slider-thumb__surface::before {
-    border-radius: var(--g-r-pill);
-  }
+  /* Sliders: a rounded track. The thumb's glass pill is in baseline.css: Vuetify puts its
+     elevation-1 utility class on the thumb, which beats anything in this layer. */
   :is(.v-application, .v-overlay-container) :is(.v-slider-track__background, .v-slider-track__fill) {
     border-radius: var(--g-r-pill);
   }
