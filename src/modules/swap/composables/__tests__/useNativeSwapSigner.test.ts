@@ -18,6 +18,7 @@ vi.mock('@/chrome/messaging', () => ({
 }));
 vi.mock('@/models/MessageTypes', () => ({ MessageTypes: { SIGN_TX: 'SIGN_TX', VERIFY_SPENDING_PASSWORD: 'VERIFY_SPENDING_PASSWORD', TREZOR: 'TREZOR' } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: walletState }));
+vi.mock('@/services/usageCounters/trackUsage', () => ({ trackUsage: vi.fn(), trackUsageOnce: vi.fn() }));
 vi.mock('@/models/types', () => ({
   WalletType: { Normal: 'Normal', Ledger: 'Ledger', Trezor: 'Trezor', Keystone: 'Keystone' },
   Network: { MAINNET: 'Mainnet', PREPROD: 'Preprod', PREVIEW: 'Preview' },

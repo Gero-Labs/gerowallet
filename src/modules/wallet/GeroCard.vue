@@ -37,6 +37,7 @@ import { computed, onMounted } from 'vue';
 import { useWalletStatus } from '@/composables/useWalletStatus';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import cardStore from '@/stores/modules/card';
+import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import KaiserexAuthPage from '@/modules/wallet/components/KaiserexAuthPage.vue';
@@ -112,6 +113,7 @@ async function handleLogout(): Promise<void> {
 }
 
 onMounted(async () => {
+  trackUsageOnce({ type: 'feature_open', subject: 'card_open' });
   try {
     await initialize();
   } catch {

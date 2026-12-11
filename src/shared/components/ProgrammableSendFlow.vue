@@ -188,6 +188,7 @@ import CopyButton from '@/shared/components/CopyButton.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
+import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
 
 /**
  * Gero's own Send of a CIP-113 programmable token: amount and recipient, then the review of
@@ -217,6 +218,7 @@ const { t } = useTranslation();
 // Ledger only: Bluetooth when the user picks it for this signature, USB otherwise.
 const isBT = ref(false);
 const flow = useCip113Send({ getIsBT: () => isBT.value });
+trackUsageOnce({ type: 'feature_open', subject: 'send' });
 const { explorerUrl } = useExplorer();
 
 const amountInput = ref('');

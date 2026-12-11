@@ -432,6 +432,7 @@
 import { MIDNIGHT_DUST_FEE_ESTIMATE_DISPLAY, dustShortForFee } from '@/chains/midnight/midnightFeeEstimate';
 import { ref, computed, watch, nextTick, toRefs, onBeforeUnmount } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
 import { geroStore } from '@/stores/geroStore';
 import { useMidnightSendTimeline } from '@/shared/composables/useMidnightSendTimeline';
 import { provingDetail } from '@/shared/composables/useProvingElapsed';
@@ -1014,6 +1015,7 @@ async function submitSend(credentials: { password?: string; prfSecret?: Uint8Arr
         busyHandlers(current),
       );
     trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
     debugLog('🌙 mini-Gero Midnight unshielded tx submitted:', result.txHash, 'ledger:', result.ledgerTxHash ?? 'n/a',
       'status:', result.status, 'sponsor:', paying?.id ?? 'none');
     // The hash history will know this tx by — the ledger hash, not the
@@ -1182,6 +1184,7 @@ function resetAll() {
 
 watch(() => props.modelValue, (val) => {
   if (!val) return;
+  trackUsageOnce({ type: 'feature_open', subject: 'send' });
   resetAll();
   applySendAgain();
 });

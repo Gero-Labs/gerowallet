@@ -22,6 +22,7 @@ import { chainedPrerequisites, SweepChainError, type DecodedMerge, type SweepPre
 import type { HexBlob } from '@cardano-sdk/util';
 import { useTranslation } from './useTranslation';
 import { UR } from '@keystonehq/keystone-sdk';
+import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
 
 /** The subset of the password field component instance this composable drives. */
 interface PasswordFieldRef {
@@ -33,6 +34,10 @@ interface PasswordFieldRef {
  * ("Could not serialize message") and a Map arrives empty. Bigints become strings and Maps
  * objects, as the stores broadcast them.
  */
+/** Ledger, Trezor and Keystone sign on the device: counted as a hardware signature. */
+const DEVICE_WALLET_TYPES: readonly string[] = [WalletType.Ledger, WalletType.Trezor, WalletType.Keystone];
+const signsOnDevice = (type: string | undefined): boolean => DEVICE_WALLET_TYPES.includes(type ?? '');
+
 function messageSafe<T>(value: T): T {
   return JSON.parse(JSON.stringify(value, (_key, item: unknown) => {
     if (typeof item === 'bigint') return item.toString();
@@ -704,6 +709,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
 
       snackbar.fireSuccess(t(options.successMessageKey, { txId: submitResult.txId }));
       options.onSuccess?.(submitResult.txId);
+      if (signsOnDevice(loggedWallet.value?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
       if (options.closeOnSuccess?.() ?? true) options.onClose?.();
     } catch (e) {
       if (!attempt.current()) return;
@@ -816,6 +822,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       // MPC (Sign-in-with-Google) wallets are WalletType.Google but sign locally
       // like a Normal wallet — via the session-cached reconstructed key. Without
       // this branch, clicking Sign on an MPC wallet fell through and did nothing.
+      if (signsOnDevice(loggedWallet.value?.type)) trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
       if (loggedWallet.value?.type === WalletType.Normal || loggedWallet.value?.type === WalletType.Google) {
         if (formRef && !(await formRef.validate()).valid) return;
         if (!attempt.current()) return;

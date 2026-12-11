@@ -219,6 +219,7 @@ import { RESTART_SAVE_PROBLEMS, UNAVAILABLE_KEYS, saveProblemKey } from '@/modul
 import { passKeyMultisigAccountKey, requestMultisigAccountKey } from '@/modules/gerovault/create/ownAccountKey';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
 import { useCreateVault } from '@/modules/gerovault/create/useCreateVault';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import type { CreateEntryState } from '@/modules/gerovault/create/createEntry';
 import { sameVaultKeyWalletIds } from '@/modules/gerovault/create/vaultKeyGroup';
 import { createVaultChainReader } from '@/modules/gerovault/chain/vaultChainReader';
@@ -414,6 +415,7 @@ async function noteOnOldVault(patch: { setupId?: string; successorVaultId?: stri
   }
 }
 if (flow) {
+  watch(flow.saved, saved => { if (saved) trackUsage({ type: 'feature_done', subject: 'vault_create' }); });
   watch(() => flow.setup.value?.setupId, setupId => {
     if (setupId && flow.successorOf.value && oldRecord.value?.ownerChange?.setupId !== setupId) void noteOnOldVault({ setupId });
   });

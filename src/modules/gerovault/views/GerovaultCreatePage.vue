@@ -9,8 +9,10 @@ import { walletStore } from '@/stores/walletStore';
 import { GEROVAULT_CREATE_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { restartsCreate, setupQuery, successorQuery, type CreateEntryState } from '@/modules/gerovault/create/createEntry';
 import GerovaultCreate from './GerovaultCreate.vue';
+import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
 
 defineOptions({ name: 'GerovaultCreatePage' });
+trackUsageOnce({ type: 'feature_open', subject: 'vault_create' });
 
 /**
  * The Create route's component. It stays in the router's `<keep-alive>`; the page inside it is

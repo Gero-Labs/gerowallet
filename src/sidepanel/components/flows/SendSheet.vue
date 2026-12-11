@@ -552,6 +552,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import debounce from 'lodash/debounce';
 import BottomSheet from '../BottomSheet.vue';
@@ -1354,6 +1356,7 @@ function onPassKeyError(error: Error) {
 }
 
 async function signLedger() {
+  trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Ledger', i18n.t('wallet.ledgerPreparingTransaction') as string);
     try {
@@ -1371,6 +1374,7 @@ async function signLedger() {
 }
 
 async function signTrezor() {
+  trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Trezor', i18n.t('wallet.confirmOnTrezor') as string);
     try {
@@ -1389,6 +1393,7 @@ async function signTrezor() {
 }
 
 async function signKeystone() {
+  trackUsageOnce({ type: 'feature_open', subject: 'hardware_sign' });
   if (submitting.value) return;
   const attempt = captureSend();
   if (!attempt) return;
@@ -1457,6 +1462,8 @@ async function submitApproved(attempt: SendApproval, witnessHex: string) {
     txId.value = submittedId;
     txSuccess.value = true;
     trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
+    if (signsOnDevice(attempt.wallet?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     snackbar.fireSuccess(i18n.t('miniGero.txSubmitted') as string);
   } finally {
     broadcasting.value = false;
@@ -1564,7 +1571,9 @@ function resetAll() {
 
 // ── Watchers ──
 watch(() => props.modelValue, (val) => {
-  if (val) resetAll();
+  if (!val) return;
+  trackUsageOnce({ type: 'feature_open', subject: 'send' });
+  resetAll();
 });
 
 function clearBuiltTransaction() {

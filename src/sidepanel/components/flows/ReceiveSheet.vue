@@ -61,6 +61,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
 import BottomSheet from '../BottomSheet.vue';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
@@ -128,6 +129,7 @@ const addressInfo = computed(() => {
 watch([() => props.modelValue, receiveAddress], async ([isOpen, addr]) => {
   if (isOpen && addr) {
     trackFunnel({ type: 'first_receive_view' });
+    trackUsageOnce({ type: 'feature_open', subject: 'receive' });
     await nextTick();
     generateQrCode(addr);
   }

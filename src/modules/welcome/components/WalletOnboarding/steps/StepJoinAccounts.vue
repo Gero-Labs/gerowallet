@@ -30,6 +30,7 @@ import { Messaging } from '@/chrome/messaging';
 import GeroStore from '@/stores/geroStore';
 import snackbar from '@/plugins/snackbar';
 import type { AccountXpub } from '@/shared/utils/walletAccount';
+import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
 
 const props = defineProps<{
   /** The stored account #0 of the recovery phrase. */
@@ -41,6 +42,7 @@ defineEmits<{ (e: 'back'): void }>();
 const { t, tc } = useTranslation();
 const router = useRouter();
 const busy = ref(false);
+trackUsageOnce({ type: 'feature_open', subject: 'account_add' });
 
 const list = computed(() => props.accounts.map((account) => t('accounts.label', { index: account.accountIndex })).join(', '));
 
@@ -53,6 +55,7 @@ async function add(): Promise<void> {
       publicKey: account.publicKey,
       accountIndex: account.accountIndex,
     })));
+    if (created.length > 0) trackUsage({ type: 'feature_done', subject: 'account_add' });
     const wallet = created[0] ?? props.wallet;
     await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.LOGIN, data: { wallet } });
     await router.push('/').catch(() => undefined);

@@ -82,12 +82,14 @@ import { openSupport } from './supportIntent';
 import { useHelpContent } from './useHelpContent';
 import { useHelpTracking } from './useHelpTracking';
 import { renderHelpArticle } from './helpRichText';
+import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
 
 const { t, tc } = useTranslation();
 const route = useRoute();
 const router = useRouter();
 const { chain, destination, answerDestination, selectChain } = useHelpNavigation();
 const { track } = useHelpTracking();
+trackUsageOnce({ type: 'feature_open', subject: 'help_open' });
 const view = computed(() => route.path.startsWith('/help/articles/') ? 'article' : route.path.startsWith('/help/topics/') ? 'topic' : route.path === '/help/search' ? 'search' : route.path === '/help/updates' ? 'updates' : 'home');
 const topic = computed(() => typeof route.params['topic'] === 'string' ? route.params['topic'] : '');
 const slug = computed(() => typeof route.params['slug'] === 'string' ? route.params['slug'] : '');

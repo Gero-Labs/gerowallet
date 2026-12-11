@@ -5,6 +5,9 @@
 </template>
 <script setup lang="ts">
 import CashbackPortal from '@/modules/cashback/CashbackPortal.vue';
+import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+
+trackUsageOnce({ type: 'feature_open', subject: 'cashback_open' });
 </script>
 <style scoped>
 .cashback-root {

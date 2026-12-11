@@ -192,6 +192,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import i18n from '@/plugins/i18n';
 import TokenSunsetTooltip from '@/shared/components/TokenSunsetTooltip.vue';
 import { isWoundDown, TOKEN_WOUND_DOWN } from '@/shared/utils/tokenSunset';
+import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
 
 interface Props {
   tokenIn?: string;
@@ -778,6 +779,7 @@ function onSwapSubmitted(e: Event) {
   // The quote is spent: a later signature (e.g. an order cancel) gets no budget from it.
   quotedRoute = null;
   const detail = widgetPayload(e);
+  trackUsage({ type: 'feature_done', subject: 'swap' });
   emit('swap-submitted', detail);
   registerSwapForAlerts(detail);
 }
@@ -852,6 +854,7 @@ function detach() {
 }
 
 onMounted(attach);
+onMounted(() => trackUsageOnce({ type: 'feature_open', subject: 'swap' }));
 // The token list is loaded at login and kept; refresh it if this page's copy is old, so a
 // newly listed token appears in the picker without a lock/unlock. The catalog watch below
 // rebuilds the picker when it lands.

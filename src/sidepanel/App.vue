@@ -119,7 +119,7 @@ import { useChainContext } from './composables/useChainContext';
 import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
-import { setUsageSurface } from '@/services/usageCounters/trackUsage';
+import { setUsageSurface, trackUsageOnce } from '@/services/usageCounters/trackUsage';
 import { reportPageOpened } from '@/services/usageCounters/reportPageOpened';
 
 const { t } = useTranslation();
@@ -136,7 +136,10 @@ useMidnightTokenCatalog();
 
 // Anonymous usage counters: this page is the side panel, and opening it is activity.
 setUsageSurface('sidepanel');
-onMounted(reportPageOpened);
+onMounted(() => {
+  reportPageOpened();
+  trackUsageOnce({ type: 'feature_open', subject: 'sidepanel_open' });
+});
 
 // Panel-lifetime dApp port: must outlive lock/logout so requests park instead
 // of being rejected when the overlay unmounts.

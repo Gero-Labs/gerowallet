@@ -247,6 +247,7 @@
 import { ref, toRefs, watch, computed } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { useTransactionSigning } from '@/shared/composables/useTransactionSigning';
+import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
@@ -324,6 +325,7 @@ const {
   active: () => props.isOpen,
   tx: txRef,
   successMessageKey: 'staking.delegationTxSubmitted',
+  onSuccess: () => trackUsage({ type: 'feature_done', subject: 'stake_delegate' }),
   onClose: () => emit('close'),
 });
 
@@ -333,6 +335,7 @@ watch(
   () => props.isOpen,
   val => {
     if (val) {
+      trackUsageOnce({ type: 'feature_open', subject: 'stake_delegate' });
       resetState();
       if (formRef.value) {
         formRef.value.resetValidation();

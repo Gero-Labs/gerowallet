@@ -1,4 +1,8 @@
 import { ref } from 'vue';
+import { WalletType } from '@/models/types';
+import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import type { FeatureKey } from '@/services/usageCounters/usageCatalogue';
+import { walletStore } from '@/stores/walletStore';
 
 export interface DAppRequest {
   type: 'dapp-request';
@@ -53,6 +57,29 @@ const seenRequestIds = new Set<string>();
 // prompt's answer. When the primary is approved/rejected they all get the same
 // response — approving once connects, no prompt spam.
 const coalescedEnables = new Map<string, string[]>();
+
+/**
+ * The feature a request counts as in the anonymous usage counters: a connection, a signature or a
+ * WalletConnect pairing, never its origin. The Midnight proving-access prompts count as none.
+ */
+function countedFeature(method: DAppRequest['method']): FeatureKey | null {
+  if (method === 'enable' || method === 'midnight_connect' || method === 'solana_connect') return 'dapp_connect';
+  if (method === 'wcSessionProposal') return 'walletconnect_pair';
+  if (method === 'midnight_privateBalanceAccess' || method === 'midnight_provingServer') return null;
+  return 'dapp_sign';
+}
+
+const DEVICE_WALLETS: readonly string[] = [WalletType.Ledger, WalletType.Trezor, WalletType.Keystone];
+
+/** An approved request: its feature is done, and a signature made on a device is a hardware signature too. */
+function countApproved(method: DAppRequest['method']): void {
+  const feature = countedFeature(method);
+  if (!feature) return;
+  trackUsage({ type: 'feature_done', subject: feature });
+  if (feature === 'dapp_sign' && DEVICE_WALLETS.includes(String(walletStore.loggedWallet?.type))) {
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
+  }
+}
 
 function originOf(req: DAppRequest): string {
   const p = req.payload as { website?: string } | null;
@@ -241,6 +268,8 @@ function promoteNext() {
   if (next) {
     currentRequest.value = next;
     isVisible.value = true;
+    const feature = countedFeature(next.method);
+    if (feature) trackUsageOnce({ type: 'feature_open', subject: feature });
   }
 }
 
@@ -260,7 +289,10 @@ function setOverlayReady(ready: boolean) {
 }
 
 function approve(data: DAppResponseData) {
-  if (currentRequest.value) respond(currentRequest.value.requestId, data);
+  if (!currentRequest.value) return;
+  const { method, requestId } = currentRequest.value;
+  respond(requestId, data);
+  countApproved(method);
 }
 
 function reject(reason = 'user_rejected') {
