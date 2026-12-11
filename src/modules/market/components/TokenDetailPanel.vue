@@ -892,7 +892,7 @@ watch(selectedCurrency, () => {
 .swap-shell {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in, var(--g-r-card));
   padding: 10px;
 }
 
@@ -1039,7 +1039,7 @@ watch(selectedCurrency, () => {
   gap: 2px;
   padding: 7px 9px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
   transition: border-color var(--g-dur-fast) ease, background-color var(--g-dur-fast) ease;
 }
 
@@ -1073,7 +1073,7 @@ watch(selectedCurrency, () => {
 .policy-row {
   padding: 6px 8px;
   background: var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
 }
 
 .policy-id {
@@ -1170,7 +1170,7 @@ watch(selectedCurrency, () => {
   align-items: center;
   gap: 2px;
   background: var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
   padding: 2px;
   width: fit-content;
 }
@@ -1197,7 +1197,7 @@ watch(selectedCurrency, () => {
 
 .chart-no-data {
   @include g-glass-tier(false);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
   border: 1px solid var(--g-hairline-1);
 }
 </style>

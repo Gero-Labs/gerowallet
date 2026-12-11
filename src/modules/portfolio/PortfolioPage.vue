@@ -1400,7 +1400,7 @@ function closeDustRegistration() {
   height: 28px !important;
   /* Match the table/search control radius (8px) instead of Vuetify's fully
      rounded chip pill, which clashed with the card's rounding. */
-  border-radius: var(--g-r-control) !important;
+  border-radius: var(--g-r-in, var(--g-r-control)) !important;
 }
 
 /* Neutral tabs used the theme divider before Vuetify's outlined variant
@@ -1436,7 +1436,7 @@ function closeDustRegistration() {
 }
 
 .header-search :deep(.v-field) {
-  border-radius: var(--g-r-control) !important;
+  border-radius: var(--g-r-in, var(--g-r-control)) !important;
   padding: 0 12px !important;
 }
 
@@ -1658,7 +1658,7 @@ function closeDustRegistration() {
   min-height: 34px !important;
   font-size: 13px;
   background: var(--g-hairline-1) !important;
-  border-radius: var(--g-r-control) !important;
+  border-radius: var(--g-r-in, var(--g-r-control)) !important;
   color: var(--g-text-1) !important;
 }
 
