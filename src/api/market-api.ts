@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
 
 // Market data is routed through gero-backend's Nexus proxy
 // (VITE_NEXUS_URL → <backend>/api/nexus), which injects the Nexus API key
@@ -9,6 +9,36 @@ const axiosInstance = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+// gero-backend's Nexus proxy limits each IP (10 reads a second) and answers 429 with
+// Retry-After: 1. Opening the dashboard sends a burst that can pass it, and the read refused is
+// whichever came last, often the token price list. A GET refused that way is asked again once,
+// after the wait the proxy names (capped), spread a little so the retries do not arrive together.
+// Only GETs: a refused POST is its caller's to repeat.
+export const RATE_LIMIT_DEFAULT_WAIT_MS = 1000;
+export const RATE_LIMIT_MAX_WAIT_MS = 5000;
+const RATE_LIMIT_SPREAD_MS = 300;
+
+/** How long to wait before repeating a read the proxy refused with 429. `spread` is 0..1. */
+export function rateLimitWaitMs(retryAfter: unknown, spread: number = Math.random()): number {
+  const seconds = Number(retryAfter);
+  const base = Number.isFinite(seconds) && seconds > 0
+    ? Math.min(seconds * 1000, RATE_LIMIT_MAX_WAIT_MS)
+    : RATE_LIMIT_DEFAULT_WAIT_MS;
+  return Math.round(base + spread * RATE_LIMIT_SPREAD_MS);
+}
+
+type RateLimitedConfig = InternalAxiosRequestConfig & { rateLimitRetried?: boolean };
+
+axiosInstance.interceptors.response.use(undefined, async (err: unknown) => {
+  if (!axios.isAxiosError(err) || err.response?.status !== 429) throw err;
+  const config = err.config as RateLimitedConfig | undefined;
+  if (!config || config.rateLimitRetried || (config.method ?? 'get').toLowerCase() !== 'get') throw err;
+  config.rateLimitRetried = true;
+  const wait = rateLimitWaitMs(err.response.headers?.['retry-after']);
+  await new Promise(resolve => setTimeout(resolve, wait));
+  return axiosInstance.request(config);
 });
 
 export { axiosInstance as marketAxiosInstance };

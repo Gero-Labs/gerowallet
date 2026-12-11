@@ -141,6 +141,15 @@ let refreshInterval: ReturnType<typeof setInterval> | null = null;
 // fetch has already started ("last requested wins", not "last resolved wins").
 let fetchSeq = 0;
 
+/** How often prices are polled while the page is visible. */
+export const MARKET_POLL_MS = 15_000;
+/** The price list failed with no rows to show: ask once more after this, not at the next poll. */
+export const MARKET_LIST_RETRY_MS = 3_000;
+let lastPollAt = 0;
+let listRetryTimer: ReturnType<typeof setTimeout> | null = null;
+// One quick retry per failure streak; a loaded list re-arms it.
+let listRetryUsed = false;
+
 // Load the shared USD→EUR rate as soon as the market module is in use.
 const { loadExchangeRate: _loadExchangeRate } = useCurrencyConverter();
 _loadExchangeRate();
@@ -185,6 +194,29 @@ function decorateAllLists(): void {
   allTokens.value = decorateMarketTokens(allTokens.value);
   snekTokens.value = decorateMarketTokens(snekTokens.value);
   soladaTokens.value = decorateMarketTokens(soladaTokens.value);
+}
+
+/** The 7d sparklines the table shows now, by unit: kept when the sparkline route fails. */
+function shownSparklines(): Record<string, number[]> {
+  const map: Record<string, number[]> = {};
+  for (const token of allTokens.value) {
+    if (token.sparkline?.length) map[token.unit] = token.sparkline;
+  }
+  return map;
+}
+
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden;
+}
+
+function scheduleListRetry(): void {
+  if (listRetryTimer || listRetryUsed) return;
+  listRetryUsed = true;
+  listRetryTimer = setTimeout(() => {
+    listRetryTimer = null;
+    // A hidden page is fetched when it is shown again (onVisibilityChange).
+    if (initialized && !pageHidden()) pollPrices(true);
+  }, MARKET_LIST_RETRY_MS);
 }
 
 function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<string, number[]>): MarketToken {
@@ -287,11 +319,6 @@ async function fetchAllTokens(silent = false): Promise<void> {
   if (!silent) loading.value = true;
   error.value = null;
 
-  // RSI, order flow, ADA's past prices, largest trade: at most once a minute per route, Cardano
-  // mainnet only, never blocking the table. Rows are stamped with whatever is known when they are
-  // built, and again whenever an answer changes something.
-  void refreshMarketTableExtras().then(changed => { if (changed) decorateAllLists(); });
-
   try {
     const chain = walletStore.loggedWallet?.chain;
 
@@ -323,28 +350,31 @@ async function fetchAllTokens(silent = false): Promise<void> {
       };
     }
 
-    // Full token list is best-effort: the
-    // /api/market/prices aggregate is large and slow (7-15s) — a timeout or error
-    // here must NOT blank the native token or trip the whole fetch. Degrade to
-    // native-only; the next poll refills the list. (Native price is fetched above.)
-    let allPrices: Awaited<ReturnType<typeof marketApi.getAllPrices>> = [];
+    // Full token list is best-effort: the /api/market/prices aggregate is large and can be slow
+    // or refused (the proxy's rate limit) — a failure here must NOT blank the native token or
+    // trip the whole fetch. The rows already shown stay, with their last prices, until a later
+    // fetch refills them: wiping them showed a wallet's tokens at $0 and an ADA-only total.
+    let allPrices: TokenPriceResponse[] | null = null;
     try {
       allPrices = await marketApi.getAllPrices();
     } catch (e) {
       console.debug('Market: token list unavailable (prices endpoint slow/unreachable)', e);
     }
 
-    // 7D sparklines (best-effort — failure must not block the table)
+    // 7D sparklines (best-effort — failure must not block the table; the shown ones stay)
     let sparklineMap: Record<string, number[]> = {};
     try {
       const resp = await marketApi.getSparklines('7d');
       sparklineMap = resp?.data ?? {};
     } catch (e) {
       console.debug('Market: sparklines unavailable', e);
+      sparklineMap = shownSparklines();
     }
 
     // Map API tokens through enrichment (backend already aggregates per token)
-    const tokens: MarketToken[] = allPrices.map(tp => enrichWithStores(tp, sparklineMap));
+    const tokens: MarketToken[] = allPrices
+      ? allPrices.map(tp => enrichWithStores(tp, sparklineMap))
+      : allTokens.value.filter(t => !t.isNative);
 
     // Build the native token at position 0
     const nativeName = networks.resolveCurrencyName(chain, walletStore.loggedWallet?.network) || 'Cardano';
@@ -390,6 +420,14 @@ async function fetchAllTokens(silent = false): Promise<void> {
     // Remove any existing lovelace entry, then prepend native token
     const filtered = tokens.filter(t => t.unit !== 'lovelace');
     allTokens.value = decorateMarketTokens([nativeToken, ...filtered]);
+    if (allPrices) listRetryUsed = false;
+    else if (filtered.length === 0) scheduleListRetry();
+
+    // RSI, order flow, ADA's past prices, largest trade: at most once a minute per route, Cardano
+    // mainnet only, never blocking the table. Asked only after the price list, so they never join
+    // the burst that reaches the proxy's rate limit first. Rows are stamped with whatever is known
+    // when they are built, and again whenever an answer changes something.
+    void refreshMarketTableExtras().then(changed => { if (changed) decorateAllLists(); });
 
     // snek.fun and Solada bonding-curve tokens (separate lists, shown under their
     // launchpad filters). Fire-and-forget so they never block the main table.
@@ -630,9 +668,23 @@ const wsConnected = ref(false);
 
 /** Refresh all token prices via the backend proxy and track freshness. */
 function pollPrices(silent: boolean): void {
+  lastPollAt = Date.now();
   void fetchAllTokens(silent).finally(() => {
     wsConnected.value = !error.value;
   });
+}
+
+/**
+ * The poll skips a hidden page, so a page shown again would otherwise wait up to a whole interval
+ * for fresh prices, or, if its list never loaded, keep showing ADA alone until then.
+ */
+function onVisibilityChange(): void {
+  if (pageHidden()) return;
+  const sinceLastPoll = Date.now() - lastPollAt;
+  const noTokenRows = !allTokens.value.some(t => !t.isNative);
+  if (sinceLastPoll >= MARKET_POLL_MS || (noTokenRows && sinceLastPoll >= MARKET_LIST_RETRY_MS)) {
+    pollPrices(true);
+  }
 }
 
 // --- Cleanup ---
@@ -643,6 +695,13 @@ function cleanup(): void {
   if (refreshInterval) {
     clearInterval(refreshInterval);
     refreshInterval = null;
+  }
+  if (listRetryTimer) {
+    clearTimeout(listRetryTimer);
+    listRetryTimer = null;
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
   }
   if (chainWatcherStop) {
     chainWatcherStop();
@@ -660,8 +719,11 @@ export function useMarketData() {
     pollPrices(false); // initial load
     // Poll prices every 15s while the tab is visible (replaces the live WebSocket).
     refreshInterval = setInterval(() => {
-      if (!document.hidden) pollPrices(true);
-    }, 15_000);
+      if (!pageHidden()) pollPrices(true);
+    }, MARKET_POLL_MS);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
   }
 
   // Watch for wallet chain changes — re-fetch data when switching wallets

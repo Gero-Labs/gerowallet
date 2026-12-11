@@ -1,6 +1,7 @@
 // Which market views the dashboard card offers. A route answering "unavailable" (403/404/405/501)
 // hides its view; a real failure shows it (the view renders its own error); each is asked once a
-// page session, with one row, and never off Cardano mainnet.
+// page session, with one row, and never off Cardano mainnet. Probes wait MARKET_VIEW_PROBE_DELAY_MS
+// after mount, so they stay out of the dashboard's first burst of reads.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, type EffectScope } from 'vue';
 
@@ -20,13 +21,13 @@ vi.mock('@/modules/market/composables/useMarketData', async () => {
 });
 
 import { walletStore } from '@/stores/walletStore';
-import { resetMarketViewAvailability, useMarketViewAvailability } from './useMarketViewAvailability';
+import { MARKET_VIEW_PROBE_DELAY_MS, resetMarketViewAvailability, useMarketViewAvailability } from './useMarketViewAvailability';
 import { resetMarketViewLiquidity } from './useMarketViewLiquidity';
 
 const ready = (data: unknown) => ({ state: 'ready', data });
 const unavailable = { state: 'unavailable', status: 404 };
 const mainnet = { chain: 'Cardano', network: 'Mainnet', baseAddress: 'addr1', stakeAddress: 'stake1u' };
-const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+const flush = () => vi.advanceTimersByTimeAsync(MARKET_VIEW_PROBE_DELAY_MS);
 const lp = (valueAda: number | null) => ({
   poolId: `p${valueAda}`, dex: 'MINSWAP_V2', tokenAName: 'ADA', tokenBName: 'SNEK', lpHeld: 1, lpShare: 0.001,
   underlyingA: 1, underlyingB: 1, valueAda,
@@ -37,9 +38,13 @@ function mountViews() {
   scopes.push(scope);
   return scope.run(() => useMarketViewAvailability())!;
 }
-afterEach(() => scopes.splice(0).forEach(scope => scope.stop()));
+afterEach(() => {
+  scopes.splice(0).forEach(scope => scope.stop());
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
+  vi.useFakeTimers();
   resetMarketViewAvailability();
   resetMarketViewLiquidity();
   Object.values(api).forEach(fn => fn.mockReset());
@@ -65,6 +70,25 @@ describe('useMarketViewAvailability', () => {
     expect(views.pools.value).toBe(false);
     expect(views.largeTrades.value).toBe(true);
     expect(views.liquidity.value).toBe(true);
+  });
+
+  it('waits before probing, so the probes stay out of the first burst of reads', async () => {
+    api.getOwnerOrders.mockResolvedValue(ready({ orders: [] }));
+    api.getPoolStats.mockResolvedValue(ready({ pools: [] }));
+    api.getRecentSwaps.mockResolvedValue(ready([]));
+    getWalletHoldings.mockResolvedValue({ lpPositions: [], lpValueAda: 0 });
+
+    const views = mountViews();
+    await vi.advanceTimersByTimeAsync(MARKET_VIEW_PROBE_DELAY_MS - 1);
+    expect(api.getOwnerOrders).not.toHaveBeenCalled();
+    expect(api.getPoolStats).not.toHaveBeenCalled();
+    expect(api.getRecentSwaps).not.toHaveBeenCalled();
+    expect(getWalletHoldings).not.toHaveBeenCalled();
+    expect(views.state('pools')).toBe('checking');
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.getPoolStats).toHaveBeenCalledTimes(1);
+    expect(views.pools.value).toBe(true);
   });
 
   it('shows a view whose probe failed (the view renders its own error)', async () => {

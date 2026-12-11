@@ -47,16 +47,25 @@ const probes: Record<MarketViewKey, (scope: string) => Promise<MarketViewState>>
   },
 };
 
+/**
+ * Probes wait this long after the card mounts. gero-backend's Nexus proxy allows each IP 10 reads
+ * a second, and the dashboard's own first reads (ADA price, the token price list, the wallet's
+ * history) fill most of that second; four probes on top pushed the price list past the limit.
+ */
+export const MARKET_VIEW_PROBE_DELAY_MS = 2_000;
+
 function probe(view: MarketViewKey, scope: string): void {
   const key = `${view}:${scope}`;
   if (states[key]) return;
   states[key] = 'checking';
-  probes[view](scope).then(
-    (state) => { states[key] = state; },
-    // A real failure (network, 5xx): show the view, which renders its own error state. Not
-    // liquidity: its view has no error state, so a failed read offers no chip.
-    () => { states[key] = view === 'liquidity' ? 'unavailable' : 'available'; },
-  );
+  setTimeout(() => {
+    probes[view](scope).then(
+      (state) => { states[key] = state; },
+      // A real failure (network, 5xx): show the view, which renders its own error state. Not
+      // liquidity: its view has no error state, so a failed read offers no chip.
+      () => { states[key] = view === 'liquidity' ? 'unavailable' : 'available'; },
+    );
+  }, MARKET_VIEW_PROBE_DELAY_MS);
 }
 
 export function useMarketViewAvailability(): Record<MarketViewKey, ComputedRef<boolean>> & {
