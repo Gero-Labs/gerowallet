@@ -261,8 +261,8 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-/* The resting pill, under the checked label. Its 1px edge is always there (transparent
-   in dark), so the lens rim never changes its size. */
+/* The resting pill, under the checked label: lit control glass (the trading terminal
+   canvas). Its 1px edge is always there (transparent), so the lens rim never changes its size. */
 .g-seg__pill {
   position: absolute;
   top: 2px;
@@ -271,13 +271,11 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   border: 1px solid transparent;
   border-radius: var(--g-r-pill);
-  background: var(--g-seg-pill);
+  @include g-glass-pill;
   transform: translateX(var(--seg-x, 0));
   transition: transform var(--g-dur-slow) var(--g-ease-spring), width var(--g-dur-slow) var(--g-ease-spring);
   pointer-events: none;
 }
-/* Light: the pill is as light as the page, so it needs its edge to read on the track. */
-:root[data-theme='light'] .g-seg__pill:not(.g-seg__pill--lens) { border-color: var(--g-hairline-2); }
 
 /* Moving: a clear lens ABOVE the labels, slightly swollen, so the labels it crosses show
    through it. Only for LENS_MS after a change, never at rest. */

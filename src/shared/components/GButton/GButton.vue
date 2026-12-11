@@ -198,19 +198,13 @@ watch([current, stateLabel], ([state, label]) => {
   box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
   color: var(--g-btn-fg, var(--g-on-grad));
 }
-/* Secondary: clear glass (the lens material, which bends what is behind), with
-   its own sheen, rim and highlight and the same lift. The second rule sits
-   after the lens's own fallbacks, so it states them again: opaque under reduced
-   transparency or more contrast. Hover is the scale below, never a repaint. */
+/* Secondary: the lit glass pill (the trading terminal canvas): a top-lit gradient, a
+   bright top edge, a thin rim and a lift. Its 1px border stays transparent so the states
+   can colour it. Hover is the scale below, never a repaint. */
 .v-btn.g-btn.g-btn--secondary {
-  @include g-glass-lens(false);
-}
-.v-btn.g-btn.g-btn--secondary {
-  background: var(--g-btn-clear-sheen), var(--g-glass-clear);
-  border: 1px solid var(--g-glass-rim);
-  box-shadow: var(--g-btn-clear-highlight), var(--g-btn-lift);
+  @include g-glass-pill;
+  border: 1px solid transparent;
   color: var(--g-btn-fg, var(--g-text-1));
-  @include g-glass-fallbacks(var(--g-seg-pill));
 }
 .v-btn.g-btn.g-btn--tertiary {
   background: transparent;
@@ -337,8 +331,8 @@ watch([current, stateLabel], ([state, label]) => {
   box-shadow: var(--g-btn-highlight), var(--g-btn-lift);
 }
 .v-btn.g-btn.g-btn--stateful.g-btn--state-pending.g-btn--secondary {
-  border-color: var(--g-glass-rim);
-  box-shadow: var(--g-btn-clear-highlight), var(--g-btn-lift);
+  border-color: transparent;
+  box-shadow: var(--g-pill-glass-light);
 }
 
 /* Success: one look for every tier, success text on its fill (contrast.mjs

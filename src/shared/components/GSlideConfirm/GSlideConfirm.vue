@@ -45,7 +45,7 @@
         <path d="M3.5 8.5 6.5 11.5 12.5 5" pathLength="1" />
       </svg>
       <svg v-else class="g-slide__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <path d="M6.5 4 10.5 8 6.5 12" />
+        <path d="M3.5 4 7.5 8 3.5 12M8.5 4 12.5 8 8.5 12" />
       </svg>
     </div>
     <span :id="hintId" class="g-sr-only">{{ t('slideConfirm.keyboardHint') }}</span>
@@ -93,8 +93,8 @@ const { t } = useTranslation();
 
 /** Px between the track's edge and the thumb. The track is 48px with a 1px edge: 46 inside. */
 const PAD = 3;
-/** The thumb at rest: a 40px knob. */
-const KNOB = 40;
+/** The thumb at rest: a 48px glass pill (the trading terminal canvas). */
+const KNOB = 48;
 /** The thumb while held: wider, so the lens it becomes reads as glass. */
 const HELD = 56;
 /** Px past the knob's home slot that still grab it: a press at home while it springs back. */
@@ -334,9 +334,6 @@ onBeforeUnmount(() => {
    thumb's left, the fill's width, the label's clip. */
 .g-slide {
   --slide-travel: calc(var(--slide-p) * (100% - var(--slide-w) - 2 * var(--slide-pad)));
-  /* The knob is the lightest tone of each theme, its chevron the darkest. */
-  --slide-knob: var(--g-text-1);
-  --slide-knob-ink: var(--g-canvas);
   position: relative;
   isolation: isolate;
   box-sizing: border-box;
@@ -351,18 +348,14 @@ onBeforeUnmount(() => {
   -webkit-tap-highlight-color: transparent;
   transition: background-color var(--g-dur-fast) var(--g-ease), border-color var(--g-dur-fast) var(--g-ease);
 }
-:root[data-theme='light'] .g-slide {
-  --slide-knob: var(--g-canvas);
-  --slide-knob-ink: var(--g-text-1);
-}
-
-/* Behind the thumb from the start: at home a ring around the knob, at the end the whole track. */
+/* Behind the thumb as it travels, the whole track at the end. At home there is none: the
+   glass pill rests on the bare track (the trading terminal canvas); the first move shows it. */
 .g-slide__fill {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 0;
-  width: calc(var(--slide-travel) + var(--slide-w) + 2 * var(--slide-pad));
+  width: calc(var(--slide-travel) + (var(--slide-w) + 2 * var(--slide-pad)) * min(1, var(--slide-p) * 20));
   border-radius: var(--g-r-pill);
   background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
   pointer-events: none;
@@ -420,10 +413,11 @@ onBeforeUnmount(() => {
   height: calc(100% - 2 * var(--slide-pad));
   margin: 0;
   padding: 0;
-  border: 1px solid var(--g-hairline-2);
+  border: 1px solid transparent;
   border-radius: var(--g-r-pill);
-  background: var(--slide-knob);
-  color: var(--slide-knob-ink);
+  /* At rest: the lit glass pill (the trading terminal canvas), its chevrons in the text tone. */
+  @include g-glass-pill;
+  color: var(--g-text-1);
   cursor: grab;
   touch-action: pan-y;
   transition:
@@ -485,6 +479,7 @@ onBeforeUnmount(() => {
 .g-slide--disabled .g-slide__fill { visibility: hidden; }
 .g-slide--disabled .g-slide__thumb {
   background: var(--g-raised);
+  box-shadow: none;
   color: var(--g-text-3);
   cursor: not-allowed;
 }

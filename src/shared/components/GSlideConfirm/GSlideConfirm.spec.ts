@@ -385,7 +385,7 @@ describe('GSlideConfirm reduced motion', () => {
     await down(w);
     expect(w.classes()).toContain('g-slide--held');
     expect(w.classes()).not.toContain('g-slide--lens');
-    expect((w.element as HTMLElement).style.getPropertyValue('--slide-w')).toBe('40px');
+    expect((w.element as HTMLElement).style.getPropertyValue('--slide-w')).toBe('48px');
     // The knob travels its full track at rest width: 302 - 6 - 40 = 256 px.
     await move(w, 256);
     expect(confirms(w)).toBe(1);
@@ -395,7 +395,7 @@ describe('GSlideConfirm reduced motion', () => {
     window.matchMedia = original;
     const w = render();
     expect(w.classes()).not.toContain('g-slide--still');
-    expect((w.element as HTMLElement).style.getPropertyValue('--slide-w')).toBe('40px');
+    expect((w.element as HTMLElement).style.getPropertyValue('--slide-w')).toBe('48px');
     await down(w);
     expect((w.element as HTMLElement).style.getPropertyValue('--slide-w')).toBe('56px');
   });

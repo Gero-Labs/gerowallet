@@ -60,8 +60,6 @@
   backdrop-filter: blur(30px) saturate(1.3) !important;
   -webkit-backdrop-filter: blur(30px) saturate(1.3) !important;
   border-right: 1px solid var(--g-hairline-1) !important;
-  /* A lit inner edge beside the hairline: the frame reads as a pane, not a line. */
-  box-shadow: var(--g-glass-chrome-light);
 }
 
 /* Material 2: overlay (dialogs, sheets). Liquid glass, like Material 5, but it
@@ -79,7 +77,7 @@
     var(--g-glass-overlay-fill) !important;
   backdrop-filter: blur(56px) saturate(1.6) !important;
   -webkit-backdrop-filter: blur(56px) saturate(1.6) !important;
-  border: 1px solid var(--g-glass-overlay-edge) !important;
+  border: 1px solid var(--g-hairline-2) !important;
   border-radius: var(--g-r-sheet) !important;
   box-shadow:
     inset 0 1px 0 var(--g-glass-overlay-highlight),
@@ -109,13 +107,11 @@
   -webkit-backdrop-filter: blur(26px) saturate(1.25) !important;
   border: 1px solid var(--g-hairline-2) !important;
   border-radius: var(--g-r-card) !important;
-  box-shadow: var(--g-glass-tier-light), var(--g-shadow-menu) !important;
+  box-shadow: var(--g-shadow-menu) !important;
 }
 
 /* Material 4: panel — THE default in-page card (hero panels, table/widget
-   cards, page sections). Visibly see-through, and lit: a sheen brightest at the
-   top, a rim, a specular top edge and a soft depth shadow, so the card reads as
-   glass even over the plain canvas, where the blur has nothing to show. Base rule stays unflagged for
+   cards, page sections). Visibly see-through. Base rule stays unflagged for
    plain-div consumers; the flagged .v-card variant exists because of the
    specificity note above (App.vue's global .v-card background would repaint
    them solid, and Vuetify's .v-sheet.v-card radius/border would win the tie).
@@ -124,22 +120,20 @@
 .liquid-glass,
 .liquid-glass-subtle,
 .liquid-glass-compact {
-  background: var(--g-glass-panel-sheen), var(--g-glass-fill);
+  background: var(--g-glass-fill);
   backdrop-filter: blur(20px) saturate(1.8);
   -webkit-backdrop-filter: blur(20px) saturate(1.8);
-  border: 1px solid var(--g-glass-edge);
+  border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-card);
-  box-shadow: var(--g-glass-panel-light), var(--g-glass-depth);
 }
 
 .v-card.glass-panel,
 .v-card.liquid-glass,
 .v-card.liquid-glass-subtle,
 .v-card.liquid-glass-compact {
-  background: var(--g-glass-panel-sheen), var(--g-glass-fill) !important;
-  border: 1px solid var(--g-glass-edge) !important;
+  background: var(--g-glass-fill) !important;
+  border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
-  box-shadow: var(--g-glass-panel-light), var(--g-glass-depth);
 }
 
 /* Material 5: liquid (cards sitting directly on imagery: the welcome
@@ -191,30 +185,37 @@
   .glass-lens, .glass-lens--soft { background: var(--g-seg-pill); backdrop-filter: none; }
 }
 
+/* Material 8: pill — lit control glass (the trading terminal canvas): a selected segment,
+   a glass button, a thumb. A top-lit gradient, a bright top edge and a thin rim over a short,
+   brightened blur, and a lift. Mirror of `g-glass-pill` in _glass.scss. */
+.glass-pill {
+  background: var(--g-pill-glass);
+  backdrop-filter: blur(3px) saturate(1.8) brightness(1.2);
+  -webkit-backdrop-filter: blur(3px) saturate(1.8) brightness(1.2);
+  border-radius: var(--g-r-pill);
+  box-shadow: var(--g-pill-glass-light);
+}
+
 /* Material 6: tier — a card nested inside another glass surface (pool cards
    in the staking panel, governance action rows, blog cards, choice cards and
    summary boxes inside dialogs). A lighter pane over the parent: cooler tint
    than the panel, shorter blur so it reads as a second sheet rather than a
-   second wall. Lit like the panel (sheen, rim, specular top edge) but with no
-   depth shadow: tiers repeat in lists, and a shadow per row is paint for little.
-   Interactive tiers lift the hairline to the accent on hover
+   second wall. Interactive tiers lift the hairline to the accent on hover
    (see `g-glass-tier-hover`); the selected state deepens the tint
    (`g-glass-tier-active`) instead of painting a solid token.
    Mirror of `g-glass-tier` in _glass.scss — change both together. */
 .glass-tier {
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier);
+  background: var(--g-glass-fill-tier);
   backdrop-filter: blur(14px) saturate(1.25);
   -webkit-backdrop-filter: blur(14px) saturate(1.25);
-  border: 1px solid var(--g-glass-tier-edge);
+  border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-card);
-  box-shadow: var(--g-glass-tier-light);
 }
 
 .v-card.glass-tier {
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier) !important;
-  border: 1px solid var(--g-glass-tier-edge) !important;
+  background: var(--g-glass-fill-tier) !important;
+  border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
-  box-shadow: var(--g-glass-tier-light);
 }
 
 /* No-blur fallback: go opaque */
@@ -238,6 +239,7 @@
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
   .glass-popover, .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid, .glass-tier,
+  .glass-pill,
   .v-navigation-drawer.liquid-glass-nav-drawer,
   .v-card.liquid-glass-dialog,
   .v-card.glass-popover,
@@ -254,6 +256,7 @@
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
   .glass-popover, .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid, .glass-tier,
+  .glass-pill,
   .v-navigation-drawer.liquid-glass-nav-drawer,
   .v-card.liquid-glass-dialog,
   .v-card.glass-popover,

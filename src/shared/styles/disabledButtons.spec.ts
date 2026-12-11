@@ -42,7 +42,7 @@ describe('disabled buttons', () => {
       expect(at, tier).toBeGreaterThan(-1);
       expect(gbutton.slice(at, gbutton.indexOf('}', at))).toContain('border: 1px solid var(--g-btn-edge);');
     }
-    expect(gbutton).toMatch(/\.v-btn\.g-btn\.g-btn--secondary \{[^}]*border: 1px solid var\(--g-glass-rim\);/);
+    expect(gbutton).toMatch(/\.v-btn\.g-btn\.g-btn--secondary \{[^}]*border: 1px solid transparent;/);
   });
 
   it('draws the hairline inside for the tier without a border (tertiary), so nothing grows', () => {

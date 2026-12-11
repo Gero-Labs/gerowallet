@@ -26,28 +26,25 @@
   }
 }
 
-// Material 4: panel — the default in-page card: sheen, rim, specular top edge, depth.
+// Material 4: panel — the default in-page card.
 @mixin g-glass-panel($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-panel-sheen), var(--g-glass-fill) #{$i};
+  background: var(--g-glass-fill) #{$i};
   backdrop-filter: blur(20px) saturate(1.8) #{$i};
   -webkit-backdrop-filter: blur(20px) saturate(1.8) #{$i};
-  border: 1px solid var(--g-glass-edge) #{$i};
+  border: 1px solid var(--g-hairline-1) #{$i};
   border-radius: var(--g-r-card);
-  box-shadow: var(--g-glass-panel-light), var(--g-glass-depth) #{$i};
   @include g-glass-fallbacks(var(--g-surface), $important);
 }
 
-// Material 6: tier — a card nested inside another glass surface: lit like the
-// panel, no depth shadow (tiers repeat in lists).
+// Material 6: tier — a card nested inside another glass surface.
 @mixin g-glass-tier($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier) #{$i};
+  background: var(--g-glass-fill-tier) #{$i};
   backdrop-filter: blur(14px) saturate(1.25) #{$i};
   -webkit-backdrop-filter: blur(14px) saturate(1.25) #{$i};
-  border: 1px solid var(--g-glass-tier-edge) #{$i};
+  border: 1px solid var(--g-hairline-1) #{$i};
   border-radius: var(--g-r-card);
-  box-shadow: var(--g-glass-tier-light) #{$i};
   @include g-glass-fallbacks(var(--g-raised), $important);
 }
 
@@ -55,14 +52,14 @@
 // active/selected deepens the tint so the state survives on any backdrop.
 @mixin g-glass-tier-hover($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier-hover) #{$i};
+  background: var(--g-glass-fill-tier-hover) #{$i};
   border-color: var(--g-hairline-3) #{$i};
   @include g-glass-state-fallback($important);
 }
 
 @mixin g-glass-tier-active($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier-active) #{$i};
+  background: var(--g-glass-fill-tier-active) #{$i};
   border-color: color-mix(in srgb, var(--g-accent) 45%, transparent) #{$i};
   @include g-glass-state-fallback($important);
 }
@@ -88,9 +85,7 @@
     var(--g-glass-overlay-fill) #{$i};
   backdrop-filter: blur(56px) saturate(1.6) #{$i};
   -webkit-backdrop-filter: blur(56px) saturate(1.6) #{$i};
-  border: 1px solid var(--g-glass-overlay-edge) #{$i};
-  // The class's lit edges; its sheet shadow stays the caller's (sheets cast their own).
-  box-shadow: inset 0 1px 0 var(--g-glass-overlay-highlight), inset 0 -1px 0 var(--g-glass-shade) #{$i};
+  border: 1px solid var(--g-hairline-2) #{$i};
   @include g-glass-fallbacks(var(--g-glass-solid), $important);
 }
 
@@ -104,6 +99,16 @@
   border: 1px solid var(--g-glass-rim);
   box-shadow: inset 1px 1px 0 var(--g-glass-highlight), var(--g-shadow-lens);
   backdrop-filter: url('##{$lens}') saturate(1.6);
+  @include g-glass-fallbacks(var(--g-seg-pill));
+}
+
+// Material 8: pill — lit control glass (a selected segment, a glass button, a thumb).
+// Mirror of .glass-pill. Opaque under reduced transparency or more contrast.
+@mixin g-glass-pill {
+  background: var(--g-pill-glass);
+  backdrop-filter: blur(3px) saturate(1.8) brightness(1.2);
+  -webkit-backdrop-filter: blur(3px) saturate(1.8) brightness(1.2);
+  box-shadow: var(--g-pill-glass-light);
   @include g-glass-fallbacks(var(--g-seg-pill));
 }
 

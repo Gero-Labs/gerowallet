@@ -1,5 +1,5 @@
 <template>
-  <div class="g-toast" :class="`g-toast--${theme}`" :role="ariaRole">
+  <div class="g-toast glass-liquid" :class="`g-toast--${theme}`" :role="ariaRole">
     <div class="g-toast__inner">
       <span v-if="hasTile" class="g-toast__tile" :class="[`g-toast__tile--${theme}`, tileClass]">
         <slot name="icon">
@@ -19,7 +19,7 @@
 </template>
 
 <script setup lang="ts">
-// The one toast card: overlay glass, a tinted tile for its kind, its text and a close button.
+// The one toast card: liquid glass, a tinted tile for its kind, its text and a close button.
 // The snackbar stack (ToastNotifications) and the push snackbar (NotifySnackbar) both draw it.
 // An error is announced assertively (role="alert"), anything else politely (role="status").
 import { computed, useSlots } from 'vue';
@@ -55,11 +55,10 @@ const iconColor = computed(() => (props.theme === 'pending' || props.theme === '
 
 <style scoped lang="scss">
 .g-toast {
-  // Overlay material: it floats above the page, over charts and tables.
-  @include g-glass-overlay();
+  // The liquid material (the `glass-liquid` class, as on the trading terminal canvas): a lit
+  // card floating above the page.
   box-sizing: border-box;
   border-radius: var(--g-r-card);
-  box-shadow: var(--g-shadow-menu);
   color: var(--g-text-1);
   font-size: 14px;
   line-height: 1.5;
