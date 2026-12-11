@@ -54,10 +54,13 @@ export function usageEndpoint(path: string): string | null {
 
 /**
  * May a counter be sent now? Pages pass nothing and the browser's signal is read here; the worker has
- * no such signal of its own and passes the last page report.
+ * no such signal of its own and passes the last page report; without one it sends nothing.
  */
 export async function usageAllowed(opts: { privacySignal?: boolean } = {}): Promise<boolean> {
   if (!isProductionBuild() || !usageEndpoint('')) return false;
+  // A worker has no page to read DNT/GPC from: until a page reports, it counts as blocked.
+  const inPage = typeof window !== 'undefined' && typeof document !== 'undefined';
+  if (opts.privacySignal === undefined && !inPage) return false;
   if (opts.privacySignal ?? browserPrivacySignal()) return false;
   if (!(await switchOn())) return false;
   return !(await killSwitchOn());

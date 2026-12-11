@@ -122,4 +122,16 @@ describe('browser privacy signals', () => {
     setNavigator({ doNotTrack: '1' });
     expect(await usageAllowed({ privacySignal: false })).toBe(true);
   });
+
+  it('in the worker (no window or document) is blocked until a page has reported', async () => {
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('document', undefined);
+    expect(await usageAllowed()).toBe(false);
+  });
+  it('in the worker a reported privacySignal false still allows', async () => {
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('document', undefined);
+    expect(await usageAllowed({ privacySignal: false })).toBe(true);
+    expect(await usageAllowed({ privacySignal: true })).toBe(false);
+  });
 });
