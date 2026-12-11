@@ -111,7 +111,7 @@ import GeroStore from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import GButton from '@/shared/components/GButton/GButton.vue';
-import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackFunnel, trackNetworkChosen } from '@/services/usageCounters/trackFunnel';
 
 type Method = 'create' | 'restore' | 'pair' | 'google' | 'googleRestore';
 // The funnel step each method starts; pairing counts once a device is picked (StepDevice).
@@ -174,6 +174,8 @@ const onNetworkChange = (n: NetworkInfo): void => {
 
 const onContinue = (): void => {
   if (!selectedMethod.value) return;
+  // The chain the user goes on with, kept default or picked: counted here, once, not on every pick.
+  trackNetworkChosen(localNetwork.value?.blockchain);
   const funnelStep = METHOD_STEP[selectedMethod.value];
   if (funnelStep) trackFunnel({ type: funnelStep });
   emit('select', selectedMethod.value);
