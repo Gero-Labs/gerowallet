@@ -1,13 +1,10 @@
-import i18n from '@/plugins/i18n';
-import { helpLocale } from '@/api/help.api';
-import { walletStore } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
 import { createBeaconQueue } from './beaconQueue';
-import {
-  networkClass, toUsageWire, USAGE_CHAINS,
-  type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageSurface, type UsageWireEvent,
-} from './usageCatalogue';
+import { toUsageWire, type UsageEventInput, type UsageWireEvent } from './usageCatalogue';
+import { usagePageContext } from './usagePageContext';
 import { browserPrivacySignal, usageAllowed, usageEndpoint } from './usageSwitch';
+
+export { setUsageSurface } from './usagePageContext';
 
 /**
  * Anonymous app-wide usage counters from a page (gero-backend `POST /api/usage/events`). Each event is
@@ -17,43 +14,28 @@ import { browserPrivacySignal, usageAllowed, usageEndpoint } from './usageSwitch
 
 const queue = createBeaconQueue<UsageWireEvent>({ path: '/api/usage/events', allowed: usageAllowed });
 const once = new Set<string>();
-let surface: Exclude<UsageSurface, 'worker'> = 'dashboard';
 
-/** Names the page's surface; `dashboard` until a side panel or popup entry says otherwise. */
-export function setUsageSurface(next: Exclude<UsageSurface, 'worker'>): void {
-  surface = next;
-}
-
-function walletChain(chain: unknown): UsageChain {
-  const key = typeof chain === 'string' ? chain.toLowerCase() : '';
-  return (USAGE_CHAINS as readonly string[]).includes(key) && key !== 'none' ? key as UsageChain : 'none';
-}
-
-function pageContext(): UsageContext {
-  const wallet = walletStore.loggedWallet as { chain?: unknown; network?: unknown } | null;
-  const network = typeof wallet?.network === 'string' ? wallet.network.toLowerCase() : '';
-  return {
-    surface,
-    chain: walletChain(wallet?.chain),
-    network: networkClass(network),
-    locale: helpLocale(i18n.locale) as UsageLocale,
-    version: chrome.runtime.getManifest().version,
-  };
+/** Queues the event; true only when it was valid and queued. */
+function enqueue(event: UsageEventInput): boolean {
+  if (browserPrivacySignal() || !usageEndpoint('')) return false;
+  const wire = toUsageWire(event, usagePageContext());
+  if (!wire) return false;
+  queue.push(wire);
+  return true;
 }
 
 /** Counts one anonymous event. Never throws and never waits for the network. */
 export function trackUsage(event: UsageEventInput): void {
   try {
-    if (browserPrivacySignal() || !usageEndpoint('')) return;
-    const wire = toUsageWire(event, pageContext());
-    if (wire) queue.push(wire);
+    enqueue(event);
   } catch { debugLog('usage counters: event dropped'); }
 }
 
-/** As `trackUsage`, once per page lifetime for each `type:subject`. */
+/** As `trackUsage`, once per page lifetime for each `type:subject`; a step that was not queued stays open. */
 export function trackUsageOnce(event: UsageEventInput): void {
-  const key = `${event.type}:${event.subject ?? ''}`;
-  if (once.has(key)) return;
-  once.add(key);
-  trackUsage(event);
+  try {
+    const key = `${event.type}:${event.subject ?? ''}`;
+    if (once.has(key)) return;
+    if (enqueue(event)) once.add(key);
+  } catch { debugLog('usage counters: event dropped'); }
 }

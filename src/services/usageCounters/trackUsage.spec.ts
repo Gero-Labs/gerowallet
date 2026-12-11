@@ -66,4 +66,19 @@ describe('trackUsage', () => {
     await advance(2000);
     expect(sent().map((e) => e['type'])).toEqual(['feature_open', 'onboarding_start']);
   });
+
+  it('trackUsageOnce keeps the step when the event could not be queued', async () => {
+    const { trackUsageOnce } = await load();
+    vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ version: '2.9.0-beta.1' }) } });
+    trackUsageOnce({ type: 'onboarding_start' });
+    vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ version: '2.9.0' }) } });
+    trackUsageOnce({ type: 'onboarding_start' });
+    await advance(2000);
+    expect(sent().map((e) => e['type'])).toEqual(['onboarding_start']);
+  });
+
+  it('trackUsageOnce never throws', async () => {
+    const { trackUsageOnce } = await load();
+    expect(() => trackUsageOnce(null as never)).not.toThrow();
+  });
 });

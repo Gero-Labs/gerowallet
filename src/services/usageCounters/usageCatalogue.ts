@@ -109,10 +109,13 @@ export function usageTypeSubjects(): Record<string, string[] | null> {
   return out;
 }
 
-/** `mainnet` stays `mainnet`, an empty id (no wallet) is `none`, every other network collapses to `testnet`. */
+/**
+ * `mainnet` (any case: the wallet's own values are `Mainnet`, `Preprod`, ...) stays `mainnet`, an empty id
+ * (no wallet) is `none`, every other network collapses to `testnet`.
+ */
 export function networkClass(networkId: string): UsageNetwork {
   if (!networkId) return 'none';
-  return networkId === 'mainnet' ? 'mainnet' : 'testnet';
+  return networkId.toLowerCase() === 'mainnet' ? 'mainnet' : 'testnet';
 }
 
 /**

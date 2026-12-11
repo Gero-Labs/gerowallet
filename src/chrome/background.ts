@@ -256,6 +256,7 @@ import {
 } from '@/chrome/solanaSend';
 import { prepareSolanaHardwareStake, quoteSolanaStake, sendSolanaStake } from '@/chrome/solanaStake';
 import { isSolanaHardware } from '@/chains/solana/solanaHardwarePolicy';
+import { usageWorker } from '@/services/usageCounters/usageWorker';
 
 type WalletConnectServiceInstance = typeof walletConnectService;
 
@@ -497,6 +498,8 @@ if (!isBeta) {
 // the browser language through the selector's normal storage path.
 chrome.runtime.onInstalled.addListener((details) => {
   void clearRetiredOwnershipPairing(details.reason);
+  // Install cohort and installed/updated; nothing is sent until a wallet page opens.
+  void usageWorker.noteInstall(details.reason, details.previousVersion);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
@@ -3822,6 +3825,14 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }
+});
+
+// ---- anonymous usage counters (extension pages only: senderTrust.ts) ----
+// A wallet page opened. The worker re-validates the report and drops it when any field is outside
+// the catalogue; the page is never told anything but success.
+app.addToOptions(MessageTypes.USAGE_PAGE_OPENED, async (request, sendResponse) => {
+  await usageWorker.pageOpened(request.data);
+  sendResponse(crossDeviceReply(request.id, { success: true }));
 });
 
 // The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".

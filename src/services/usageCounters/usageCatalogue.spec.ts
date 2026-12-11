@@ -69,6 +69,11 @@ describe('networkClass', () => {
     expect(networkClass('signet')).toBe('testnet');
     expect(networkClass('')).toBe('none');
   });
+
+  it('reads the repo\'s capitalised network names', () => {
+    expect(networkClass('Mainnet')).toBe('mainnet');
+    expect(networkClass('Preprod')).toBe('testnet');
+  });
 });
 
 describe('patterns', () => {

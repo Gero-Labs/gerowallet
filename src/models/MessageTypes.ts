@@ -269,6 +269,10 @@ export enum MessageTypes {
   ANNOUNCEMENT_READ = 'ANNOUNCEMENT_READ', // { id } or {} for all
   ANNOUNCEMENT_DISMISS_BANNER = 'ANNOUNCEMENT_DISMISS_BANNER', // { id }
   ANNOUNCEMENTS_SET_PREFS = 'ANNOUNCEMENTS_SET_PREFS', // { off: ('product' | 'news')[] }
+  // Anonymous usage counters (services/usageCounters/usageWorker.ts). Extension pages only.
+  // A wallet page opened: { surface, chain, network, locale, privacySignal }, every field from the
+  // catalogue's closed lists and checked again by the worker. Answers { success: true } always.
+  USAGE_PAGE_OPENED = 'USAGE_PAGE_OPENED',
   // The CIP-113 signing refusal for a signer outside the worker (Trezor over WebUSB,
   // trezorDispatch.ts): the refusal index lives in the worker, so it asks before signing.
   // Answers { success, refused }. Extension-page-only (senderTrust).

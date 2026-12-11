@@ -88,7 +88,7 @@
   </v-app>
 </template>
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import i18n, { updateI18nLocale } from '@/plugins/i18n';
 import { geroStore } from '@/stores/geroStore';
 import { walletStore } from '@/stores/walletStore';
@@ -119,6 +119,8 @@ import { useChainContext } from './composables/useChainContext';
 import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
+import { setUsageSurface } from '@/services/usageCounters/trackUsage';
+import { reportPageOpened } from '@/services/usageCounters/reportPageOpened';
 
 const { t } = useTranslation();
 // Answer the worker's NOTIFY_PRESENT when the panel is the focused page (B8).
@@ -131,6 +133,10 @@ useChainContext();
 startAppearanceSync();
 // Token names on Midnight screens come from Nexus's catalog (midnightTokenCatalog.ts).
 useMidnightTokenCatalog();
+
+// Anonymous usage counters: this page is the side panel, and opening it is activity.
+setUsageSurface('sidepanel');
+onMounted(reportPageOpened);
 
 // Panel-lifetime dApp port: must outlive lock/logout so requests park instead
 // of being rejected when the overlay unmounts.
