@@ -1,6 +1,7 @@
 import i18n from '@/plugins/i18n';
 import { helpLocale } from '@/api/help.api';
 import { debugLog } from '@/utils/debug';
+import { createBeaconQueue } from '@/services/usageCounters/beaconQueue';
 import { browserPrivacySignal, usageAllowed, usageEndpoint } from '@/services/usageCounters/usageSwitch';
 import type { HelpChain } from './helpContent';
 
@@ -67,14 +68,9 @@ const SUBJECTS = new Map<string, ReadonlySet<string> | RegExp | null>([
 
 interface WireEvent { type: string; surface: HelpSurface; locale: HelpEventLocale; chain: HelpChain; subject?: string }
 
-/** The backend accepts 1-25 events per request. */
-const MAX_BATCH = 25;
-const QUIET_MS = 2000;
-const queue: WireEvent[] = [];
 // article_view counts once per surface and article for as long as the page lives.
 const viewed = new Set<string>();
-let timer: ReturnType<typeof setTimeout> | undefined;
-let listening = false;
+const beacons = createBeaconQueue<WireEvent>({ path: '/api/help/events', allowed: usageAllowed });
 
 function endpoint(): string | null {
   return usageEndpoint('/api/help/events');
@@ -95,41 +91,9 @@ function toWire(event: HelpEvent): WireEvent | null {
   return wire;
 }
 
-function send(url: string, events: WireEvent[]): void {
-  try {
-    void Promise.resolve(fetch(url, {
-      method: 'POST', keepalive: true, credentials: 'omit',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events }),
-    })).catch(() => { debugLog('help analytics: batch not delivered'); });
-  } catch { debugLog('help analytics: batch not sent'); }
-}
-
 /** Sends everything queued, in batches the backend accepts. The page calls this when it is hidden. */
 export function flushHelpEvents(): void {
-  clearTimeout(timer);
-  timer = undefined;
-  const events = queue.splice(0, queue.length);
-  if (!events.length) return;
-  try {
-    const url = available() ? endpoint() : null;
-    if (!url) return;
-    // Asked after the splice: a switch turned off with events queued drops them.
-    void usageAllowed().then((allowed) => {
-      if (!allowed) return;
-      for (let start = 0; start < events.length; start += MAX_BATCH) send(url, events.slice(start, start + MAX_BATCH));
-    }).catch(() => { debugLog('help analytics: flush failed'); });
-  } catch { debugLog('help analytics: flush failed'); }
-}
-
-function flushWhenHidden(): void {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') flushHelpEvents();
-}
-
-function listen(): void {
-  if (listening) return;
-  listening = true;
-  document.addEventListener('visibilitychange', flushWhenHidden);
-  window.addEventListener('pagehide', flushHelpEvents);
+  beacons.flush();
 }
 
 /** Counts one anonymous Help Center event. Never throws and never waits for the network. */
@@ -143,10 +107,6 @@ export function trackHelp(event: HelpEvent): void {
       if (viewed.has(key)) return;
       viewed.add(key);
     }
-    queue.push(wire);
-    listen();
-    clearTimeout(timer);
-    if (queue.length >= MAX_BATCH) flushHelpEvents();
-    else timer = setTimeout(flushHelpEvents, QUIET_MS);
+    beacons.push(wire);
   } catch { debugLog('help analytics: event dropped'); }
 }
