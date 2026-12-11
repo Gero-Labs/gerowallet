@@ -1,0 +1,139 @@
+/**
+ * The one allow-list for anonymous usage counters (gero-backend `POST /api/usage/events`).
+ *
+ * Anti-goals: no identifier of any kind (install, wallet, device or session id, address, stake key, tx id,
+ * amount, token name, dApp origin, error message text) and no free text. Every field is from a closed list
+ * here, or `version` matching `USAGE_VERSION`. Anything else is dropped before it can be queued.
+ *
+ * Adding a type, subject, feature key or error code is a reviewed change and MUST land in the backend's
+ * `UsageEventRules` too (it validates again), and in `catalogue.fixture.json`, which the backend copies.
+ */
+
+export const USAGE_SURFACES = ['dashboard', 'sidepanel', 'popup', 'worker'] as const;
+export const USAGE_CHAINS = ['cardano', 'bitcoin', 'midnight', 'solana', 'none'] as const;
+export const USAGE_NETWORKS = ['mainnet', 'testnet', 'none'] as const;
+export const USAGE_LOCALES = ['en-US', 'de-DE', 'es-ES'] as const;
+
+export type UsageSurface = (typeof USAGE_SURFACES)[number];
+export type UsageChain = (typeof USAGE_CHAINS)[number];
+export type UsageNetwork = (typeof USAGE_NETWORKS)[number];
+export type UsageLocale = (typeof USAGE_LOCALES)[number];
+
+export const FEATURE_KEYS = [
+  'send', 'receive', 'swap', 'stake_delegate', 'governance_vote', 'nft_list', 'nft_buy', 'vault_create', 'vault_sign',
+  'dapp_connect', 'dapp_sign', 'walletconnect_pair', 'card_open', 'cashback_open', 'help_open', 'sidepanel_open',
+  'account_add', 'hardware_sign', 'wallet_add',
+] as const;
+export const ERROR_CODES = [
+  'send_build_failed', 'send_submit_failed', 'hw_refused', 'hw_not_found', 'sync_stalled', 'login_failed',
+  'passkey_failed', 'dapp_sign_refused', 'other',
+] as const;
+export const FUNNEL_TYPES = [
+  'onboarding_start', 'network_chosen', 'create_started', 'restore_started', 'hardware_started', 'passkey_chosen',
+  'google_chosen', 'phrase_backed_up', 'wallet_ready', 'first_receive_view', 'first_send_done',
+] as const;
+export const WALLET_READY_METHODS = ['create', 'restore', 'hardware', 'passkey', 'google'] as const;
+export const HARDWARE = ['ledger', 'trezor', 'keystone'] as const;
+const NETWORK_CHOSEN_CHAINS = ['cardano', 'bitcoin', 'midnight', 'solana'] as const;
+const ACTIVE_TYPES = ['active_day', 'active_week', 'active_month'] as const;
+const LIFECYCLE_TYPES = ['installed', 'updated'] as const;
+
+export type FeatureKey = (typeof FEATURE_KEYS)[number];
+export type ErrorCode = (typeof ERROR_CODES)[number];
+export type WalletReadyMethod = (typeof WALLET_READY_METHODS)[number];
+export type HardwareKind = (typeof HARDWARE)[number];
+export type UsageActiveType = (typeof ACTIVE_TYPES)[number];
+
+/** Strict `major.minor.patch` from the manifest: no pre-release suffix, so no build is singled out. */
+export const USAGE_VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+/** ISO week of the install (`2026-W50`), or `pre` for an install that predates the counters. */
+export const COHORT = /^(\d{4}-W(0[1-9]|[1-4]\d|5[0-3])|pre)$/;
+
+/** What happened. Every type carries exactly the subject the catalogue allows for it. */
+export type UsageEventInput =
+  | { type: UsageActiveType | 'installed' | 'updated' | 'onboarding_start' | 'passkey_chosen' | 'google_chosen'
+      | 'create_started' | 'restore_started' | 'phrase_backed_up' | 'first_receive_view' | 'first_send_done';
+      subject?: undefined }
+  | { type: 'network_chosen'; subject: (typeof NETWORK_CHOSEN_CHAINS)[number] }
+  | { type: 'hardware_started'; subject: HardwareKind }
+  | { type: 'wallet_ready'; subject: WalletReadyMethod }
+  | { type: 'feature_open' | 'feature_done'; subject: FeatureKey }
+  | { type: 'error'; subject: ErrorCode };
+
+/** Where and in what state it happened. Validated like the event. */
+export interface UsageContext {
+  surface: UsageSurface;
+  chain: UsageChain;
+  network: UsageNetwork;
+  locale: UsageLocale;
+  version: string;
+}
+
+export interface UsageWireEvent {
+  type: string;
+  subject?: string;
+  surface: UsageSurface;
+  chain: UsageChain;
+  network: UsageNetwork;
+  version: string;
+  locale: UsageLocale;
+  cohort?: string;
+}
+
+/** Type -> its allowed subjects (`null` = takes none). The backend keeps the same table. */
+const SUBJECTS = new Map<string, ReadonlySet<string> | null>([
+  ...ACTIVE_TYPES.map((t): [string, null] => [t, null]),
+  ...LIFECYCLE_TYPES.map((t): [string, null] => [t, null]),
+  ...FUNNEL_TYPES.map((t): [string, ReadonlySet<string> | null] => [t, null]),
+  ['network_chosen', new Set<string>(NETWORK_CHOSEN_CHAINS)],
+  ['hardware_started', new Set<string>(HARDWARE)],
+  ['wallet_ready', new Set<string>(WALLET_READY_METHODS)],
+  ['feature_open', new Set<string>(FEATURE_KEYS)],
+  ['feature_done', new Set<string>(FEATURE_KEYS)],
+  ['error', new Set<string>(ERROR_CODES)],
+]);
+
+const SURFACE_SET: ReadonlySet<string> = new Set(USAGE_SURFACES);
+const CHAIN_SET: ReadonlySet<string> = new Set(USAGE_CHAINS);
+const NETWORK_SET: ReadonlySet<string> = new Set(USAGE_NETWORKS);
+const LOCALE_SET: ReadonlySet<string> = new Set(USAGE_LOCALES);
+const ACTIVE_SET: ReadonlySet<string> = new Set(ACTIVE_TYPES);
+
+/** Every type with its allowed subjects (sorted), `null` for none. Serialised into `catalogue.fixture.json`. */
+export function usageTypeSubjects(): Record<string, string[] | null> {
+  const out: Record<string, string[] | null> = {};
+  for (const type of [...SUBJECTS.keys()].sort()) {
+    const subjects = SUBJECTS.get(type) ?? null;
+    out[type] = subjects ? [...subjects].sort() : null;
+  }
+  return out;
+}
+
+/** `mainnet` stays `mainnet`, an empty id (no wallet) is `none`, every other network collapses to `testnet`. */
+export function networkClass(networkId: string): UsageNetwork {
+  if (!networkId) return 'none';
+  return networkId === 'mainnet' ? 'mainnet' : 'testnet';
+}
+
+/**
+ * The wire event, or `null` when any part is outside the catalogue. The cohort is kept only on active
+ * pings, where it is required; anywhere else it is left off.
+ */
+export function toUsageWire(event: UsageEventInput, ctx: UsageContext, cohort?: string): UsageWireEvent | null {
+  if (!SUBJECTS.has(event.type)) return null;
+  const allowed = SUBJECTS.get(event.type) ?? null;
+  const subject: unknown = event.subject;
+  if (allowed === null ? subject !== undefined : typeof subject !== 'string' || !allowed.has(subject)) return null;
+  if (!SURFACE_SET.has(ctx.surface) || !CHAIN_SET.has(ctx.chain) || !NETWORK_SET.has(ctx.network)
+    || !LOCALE_SET.has(ctx.locale) || typeof ctx.version !== 'string' || !USAGE_VERSION.test(ctx.version)) return null;
+  const wire: UsageWireEvent = {
+    type: event.type,
+    ...(allowed === null ? {} : { subject: subject as string }),
+    surface: ctx.surface, chain: ctx.chain, network: ctx.network, version: ctx.version, locale: ctx.locale,
+  };
+  if (ACTIVE_SET.has(event.type)) {
+    if (typeof cohort !== 'string' || !COHORT.test(cohort)) return null;
+    wire.cohort = cohort;
+  }
+  return wire;
+}
