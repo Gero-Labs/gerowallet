@@ -68,10 +68,11 @@ const rawMonoColors = BASE_FILES.filter((f) => !RAW_MONO_SKIP.has(rel(f)))
   .reduce((n, f) => n + countRawMono(read(f)), 0);
 
 // Concentric corners (tokens.css --g-r-in): a nested card, a block that includes the
-// g-glass-tier mixin, takes its container's radius minus the gap between them. One that pins a
-// fixed radius over it (a token, a px value) is counted here; pills, circles, 0 and inherit are
-// shapes of their own. A heuristic over each `}`-separated chunk, like the other metrics.
-const FIXED_NESTED_RADIUS = /border-radius:(?!\s*(?:var\(--g-r-in\)|inherit|var\(--g-r-pill\)|50%|0[;\s]))/;
+// g-glass-tier mixin, takes its container's radius minus the gap between them (var(--g-r-in),
+// with or without a fallback). One that pins a fixed radius over it (a token, a px value) is
+// counted here; pills, circles, 0 and inherit are shapes of their own. A heuristic over each
+// `}`-separated chunk, like the other metrics.
+const FIXED_NESTED_RADIUS = /border-radius:(?!\s*(?:var\(--g-r-in\s*[),]|inherit|var\(--g-r-pill\)|50%|0[;\s]))/;
 const fixedNestedRadius = BASE_FILES.reduce((n, f) => n + read(f).split('}')
   .filter((chunk) => /@include g-glass-tier(\(|;)/.test(chunk) && FIXED_NESTED_RADIUS.test(chunk)).length, 0);
 
