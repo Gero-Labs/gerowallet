@@ -10,7 +10,9 @@
          class would not reach it). A pointer pressed anywhere on it stops here: the side
          panel's BottomSheet would otherwise start a sheet drag from it. The track takes the
          press, so one at home grabs a thumb that is still springing back to it. -->
-    <span class="g-slide__fill" aria-hidden="true" />
+    <!-- The fill inside a clip of the track's own pill shape: a narrow fill (a short drag, the
+         spring home) never pokes out of the rounded end. -->
+    <span class="g-slide__clip" aria-hidden="true"><span class="g-slide__fill" /></span>
     <!-- Pending and success: the state's label on the full fill. Otherwise the instruction,
          wiped by the thumb as it passes, so no text ever sits under the thumb. -->
     <span v-if="shownState" class="g-slide__status" aria-hidden="true" data-test="g-slide-status">
@@ -350,6 +352,13 @@ onBeforeUnmount(() => {
 }
 /* Behind the thumb as it travels, the whole track at the end. At home there is none: the
    glass pill rests on the bare track (the trading terminal canvas); the first move shows it. */
+.g-slide__clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
 .g-slide__fill {
   position: absolute;
   top: 0;
@@ -467,6 +476,13 @@ onBeforeUnmount(() => {
   from { stroke-dashoffset: 1; }
   to { stroke-dashoffset: 0; }
 }
+
+/* The fill follows the state: the chain gradient while sliding and sending, the success tint
+   once sent (its label in the success colour, as GButton's), the error tint while a failed
+   send is slid again. */
+.g-slide--success .g-slide__fill { background: var(--g-success-fill); }
+.g-slide--success .g-slide__status { color: var(--g-success); }
+.g-slide--error .g-slide__fill { background: color-mix(in srgb, var(--g-error) 40%, transparent); }
 
 /* Error: the thumb is home, the edge and the instruction in the error tint. */
 .g-slide--error {
