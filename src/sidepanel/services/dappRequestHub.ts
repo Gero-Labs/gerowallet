@@ -1,6 +1,6 @@
 import { ref } from 'vue';
-import { WalletType } from '@/models/types';
-import { trackUsage, trackUsageOnce } from '@/services/usageCounters/trackUsage';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import type { FeatureKey } from '@/services/usageCounters/usageCatalogue';
 import { walletStore } from '@/stores/walletStore';
 
@@ -69,14 +69,15 @@ function countedFeature(method: DAppRequest['method']): FeatureKey | null {
   return 'dapp_sign';
 }
 
-const DEVICE_WALLETS: readonly string[] = [WalletType.Ledger, WalletType.Trezor, WalletType.Keystone];
+/** The requests already counted as opened: the same object is parked and promoted again. */
+const openedRequests = new WeakSet<DAppRequest>();
 
 /** An approved request: its feature is done, and a signature made on a device is a hardware signature too. */
 function countApproved(method: DAppRequest['method']): void {
   const feature = countedFeature(method);
   if (!feature) return;
   trackUsage({ type: 'feature_done', subject: feature });
-  if (feature === 'dapp_sign' && DEVICE_WALLETS.includes(String(walletStore.loggedWallet?.type))) {
+  if (feature === 'dapp_sign' && signsOnDevice(walletStore.loggedWallet?.type)) {
     trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
   }
 }
@@ -268,8 +269,12 @@ function promoteNext() {
   if (next) {
     currentRequest.value = next;
     isVisible.value = true;
+    // Counted once per request: one parked while the overlay was gone is shown again, not opened again.
     const feature = countedFeature(next.method);
-    if (feature) trackUsageOnce({ type: 'feature_open', subject: feature });
+    if (feature && !openedRequests.has(next)) {
+      openedRequests.add(next);
+      trackUsage({ type: 'feature_open', subject: feature });
+    }
   }
 }
 

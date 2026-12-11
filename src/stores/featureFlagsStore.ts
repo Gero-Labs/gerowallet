@@ -248,7 +248,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isVaultsKeystoneEnabled: false,
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
-    isUsageCountersEnabled: true,
+      isUsageCountersEnabled: true,
     isKeyEnvelopeV2Enabled: false,
     collateralTrustedDapps: [],
   },
@@ -968,7 +968,7 @@ export const featureFlagsStore = {
       isVaultsKeystoneEnabled: false,
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,
-    isUsageCountersEnabled: true,
+      isUsageCountersEnabled: true,
       isKeyEnvelopeV2Enabled: false,
       collateralTrustedDapps: [],
     };

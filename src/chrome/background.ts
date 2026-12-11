@@ -3688,6 +3688,11 @@ function crossDeviceReply(id: string, data: unknown) {
   return { id, data, target: TARGET, sender: SENDER.extension };
 }
 
+/** The reply envelope of an extension-page handler that belongs to no one feature. */
+function optionsReply(id: string, data: unknown) {
+  return { id, data, target: TARGET, sender: SENDER.extension };
+}
+
 // ---- Push notifications (handover B2) -------------------------------------
 // The worker owns the subscription, the relay-key signatures and every call to the
 // notify API; the UI only sends these. The mutators are extension-page-only
@@ -3835,7 +3840,7 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_SET_PREFS, async (request, sendRespo
 // the catalogue; the page is never told anything but success.
 app.addToOptions(MessageTypes.USAGE_PAGE_OPENED, async (request, sendResponse) => {
   await usageWorker.pageOpened(request.data);
-  sendResponse(crossDeviceReply(request.id, { success: true }));
+  sendResponse(optionsReply(request.id, { success: true }));
 });
 
 // An onboarding funnel step. The worker re-validates the step and the report and alone decides
@@ -3843,7 +3848,7 @@ app.addToOptions(MessageTypes.USAGE_PAGE_OPENED, async (request, sendResponse) =
 app.addToOptions(MessageTypes.USAGE_FUNNEL, async (request, sendResponse) => {
   const data = (request.data ?? {}) as { event?: unknown; report?: unknown };
   await usageWorker.funnel(data.event, data.report);
-  sendResponse(crossDeviceReply(request.id, { success: true }));
+  sendResponse(optionsReply(request.id, { success: true }));
 });
 
 // The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
