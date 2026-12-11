@@ -515,6 +515,24 @@ export default {
     }
   },
   /**
+   * "Share anonymous usage counts". App-wide, stored in gero-db like the language. Absent or true is
+   * on; the usage gate (usageSwitch.ts) reads gero-db itself, never this in-memory copy.
+   */
+  async setUsageCounters(on: boolean) {
+    const previous = geroStore.config.usageCounters;
+    geroStore.config.usageCounters = on;
+    broadcastFromBackground({ config: geroStore.config }, true);
+    try {
+      const { setConfiguration } = await import('@/db/gero-db');
+      await setConfiguration('usageCounters', on);
+    } catch (error) {
+      // As setWalletListBalances does: never show a choice that wasn't saved.
+      geroStore.config.usageCounters = previous;
+      broadcastFromBackground({ config: geroStore.config }, true);
+      throw error;
+    }
+  },
+  /**
    * Dark / Light / Match-system appearance. App-wide, stored in gero-db like the
    * language, so every page's config live query hands it to `startAppearanceSync`.
    */
