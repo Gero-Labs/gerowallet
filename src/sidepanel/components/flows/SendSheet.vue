@@ -1570,9 +1570,10 @@ function resetAll() {
 }
 
 // ── Watchers ──
+// Counted apart from the reset below, so a sheet mounted already open counts too.
+watch(() => props.modelValue, open => { if (open) trackUsageOnce({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
   if (!val) return;
-  trackUsageOnce({ type: 'feature_open', subject: 'send' });
   resetAll();
 });
 

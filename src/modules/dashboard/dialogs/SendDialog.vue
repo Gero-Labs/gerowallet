@@ -1597,9 +1597,10 @@ async function sendEntireWallet(recipientId: string) {
   await setMax(recipientId, 0);
 }
 
+// Counted apart from the reset below, so a dialog mounted already open counts too.
+watch(() => props.isOpen, open => { if (open) trackUsageOnce({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.isOpen, (val) => {
   if (val) {
-    trackUsageOnce({ type: 'feature_open', subject: 'send' });
     resetData();
     // A new payment: a vault warning confirmed for the last one asks again.
     deposits.reset();

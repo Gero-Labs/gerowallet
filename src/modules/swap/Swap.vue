@@ -27,6 +27,9 @@
 </template>
 <script setup lang="ts">
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
+import { trackUsageOnce } from '@/services/usageCounters/trackUsage';
+
+trackUsageOnce({ type: 'feature_open', subject: 'swap' });
 </script>
 
 <style scoped>
