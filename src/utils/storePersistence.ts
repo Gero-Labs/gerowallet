@@ -133,13 +133,22 @@ function hash53(str: string): number {
   return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 }
 
-function fingerprint(scope: string | null, json: string): string {
-  return `${scope ?? ''}|${json.length}|${hash53(json)}`;
-}
-
 /** Fingerprint of a JSON string alone, for telling a repeated value from a changed one. */
 export function jsonFingerprint(json: string): string {
   return `${json.length}|${hash53(json)}`;
+}
+
+function fingerprint(scope: string | null, json: string): string {
+  return fingerprintOfContent(scope, jsonFingerprint(json));
+}
+
+function fingerprintOfContent(scope: string | null, content: string): string {
+  return `${scope ?? ''}|${content}`;
+}
+
+/** The jsonFingerprint part of a cache fingerprint (bulkRefs): its content without its scope. */
+export function contentFingerprint(cacheFingerprint: string): string {
+  return cacheFingerprint.split('|').slice(-2).join('|');
 }
 
 /** An entry's fingerprint: as written with it, or worked out for an entry from before that. */
@@ -204,6 +213,8 @@ export class StorePersister {
   private readonly lastBulkValue = new Map<string, unknown>();
   /** Per bulk field, how many values the port has delivered (a page's context; see adoptBulkRefs). */
   private readonly deliveries = new Map<string, number>();
+  /** Bulk fields whose IndexedDB write has started and not ended. */
+  private readonly bulkWriting = new Set<string>();
   /** Fields set while a hydration is awaiting storage; it must not overwrite them. */
   private readonly hydrationWatchers = new Set<Set<string>>();
   /**
@@ -301,6 +312,24 @@ export class StorePersister {
       refs[field] = fp;
     }
     return refs;
+  }
+
+  /**
+   * `field` was just set to a value whose JSON has fingerprint `content` (jsonFingerprint). When that is
+   * exactly the cached copy of this session, the new value is taken as that copy and nothing needs
+   * writing: true, and the caller does not mark the field dirty. Login and every block set fields to
+   * what they already were; marking them dirty kept them out of bulkRefs until a write found nothing to
+   * do, and a page opening in that time was sent them whole. False for anything else, a field with a
+   * write pending or under way included.
+   */
+  adoptIfCached(field: string, content: string): boolean {
+    if (!this.bulkFields.has(field) || this.bulkDirty.has(field) || this.bulkWriting.has(field)) return false;
+    if (this.legacyHeld.has(field) || this.legacyInline.has(field)) return false;
+    if (this.lastBulk.get(field) !== fingerprintOfContent(this.scope(), content)) return false;
+    const own = this.state[field];
+    if (!Object.is(this.standInFor(field, own), own)) return false;
+    this.lastBulkValue.set(field, own);
+    return true;
   }
 
   /** A page's port delivered `field`: newer than any cached copy a snapshot named before it. */
@@ -440,6 +469,7 @@ export class StorePersister {
         written.set(field, stored);
       }
       if (entries.length > 0) {
+        pending.forEach((_fp, field) => this.bulkWriting.add(field));
         try {
           await this.bulk.write(entries);
           pending.forEach((fp, field) => {
@@ -454,6 +484,8 @@ export class StorePersister {
           // A field still carried inline takes its latest value there instead.
           if (failedBulk.some((field) => this.legacyInline.has(field))) writeCompact = true;
           console.error(`Failed to persist ${storeName} (${failedBulk.join(', ')}):`, error);
+        } finally {
+          pending.forEach((_fp, field) => this.bulkWriting.delete(field));
         }
       }
     }

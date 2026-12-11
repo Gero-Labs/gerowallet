@@ -1,7 +1,7 @@
 import { reactive } from 'vue';
 import { Cardano } from '@cardano-sdk/core';
 import { getContextType } from '@/utils/storageSync';
-import { StorePersister, jsonFingerprint } from '@/utils/storePersistence';
+import { StorePersister, contentFingerprint, jsonFingerprint } from '@/utils/storePersistence';
 import storeMessaging from '@/services/storeMessaging.service';
 import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
 import { SENDER, SOLANA_ACCOUNT_SIGNAL, TARGET } from '@/chrome/config';
@@ -489,6 +489,7 @@ if (context === 'background') {
   hydration = persister.hydrate({ migrate: true, skip: new Set(['connectedDapps']) })
     .then(() => {
       reviveHydratedListings();
+      noteRestoredAsBroadcast();
       return restoreConnectedDapps();
     });
   backgroundStoreMessaging.registerBulkSnapshot(STORE_NAME, pageSnapshot, hydration, (fields) => {
@@ -513,6 +514,18 @@ function pageSnapshot(): { updates: Record<string, unknown>; refs: Record<string
     if (!(field in refs)) view[field] = value;
   }
   return { updates: JSON.parse(JSON.stringify(view, serializeValue)), refs };
+}
+
+/**
+ * What the worker restored from the cache counts as sent: no page has heard this worker yet, and each
+ * page that subscribes is sent its state (these fields by reference, see pageSnapshot). So when login
+ * reads the same data back from the wallet's database, it is not sent to every page again. A field a
+ * setter already broadcast, or one whose cached copy is not the store's value, keeps what it has.
+ */
+function noteRestoredAsBroadcast(): void {
+  for (const [field, fp] of Object.entries(persister.bulkRefs())) {
+    if (!lastBroadcast.has(field)) lastBroadcast.set(field, contentFingerprint(fp));
+  }
 }
 
 /**
@@ -579,16 +592,20 @@ function broadcastFromBackground(updates: Partial<WalletStore>) {
   if (context === 'background') {
     // Serialize data for broadcasting (handle BigInt, Maps, etc.)
     const serializedUpdates: Record<string, unknown> = {};
+    const changed: string[] = [];
     for (const [field, value] of Object.entries(updates)) {
       const json = JSON.stringify(value, serializeValue);
-      // As JSON.stringify of the whole update would: an undefined field is left out.
-      if (json === undefined) continue;
-      if (BULK_FIELD_SET.has(field)) {
+      if (BULK_FIELD_SET.has(field) && json !== undefined) {
         const fp = jsonFingerprint(json);
+        // The same content as the cached copy needs no write, and stays named by reference.
+        if (!persister.adoptIfCached(field, fp)) changed.push(field);
         if (lastBroadcast.get(field) === fp) continue;
         lastBroadcast.set(field, fp);
+      } else {
+        changed.push(field);
       }
-      serializedUpdates[field] = JSON.parse(json);
+      // As JSON.stringify of the whole update would: an undefined field is left out.
+      if (json !== undefined) serializedUpdates[field] = JSON.parse(json);
     }
 
     // Broadcast to all connected browser contexts (immediate)
@@ -598,7 +615,7 @@ function broadcastFromBackground(updates: Partial<WalletStore>) {
 
     // Persist only what changed. The persister reads the in-memory store when it
     // writes, so rapid updates still coalesce into one write per debounce window.
-    persister.markDirty(Object.keys(updates));
+    if (changed.length > 0) persister.markDirty(changed);
   }
 }
 
@@ -989,6 +1006,19 @@ export default {
 
     // Clear wallet-specific alarms only (keep system alarms like auto-lock-check)
     clearWalletSpecificAlarms();
+  },
+
+  /**
+   * Login of the Cardano wallet this store was restored for, when the worker starts again: what
+   * clearForWalletSwitch does besides emptying the wallet's data, which stays. That data is this
+   * wallet's (bulk fields are restored only under its id), and login replaces every field from the
+   * wallet's database; emptying it first sent every open page an empty wallet and then the whole
+   * wallet again. walletManager decides when this applies (keepsRestoredWallet).
+   */
+  resumeRestoredWallet() {
+    priceService.disconnect();
+    clearWalletSpecificAlarms();
+    LoadingState.setLoadingTxs(false);
   },
 
   clearForWalletSwitch() {

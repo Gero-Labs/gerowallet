@@ -101,6 +101,25 @@ const RECORD_IDENTITY_FIELDS: readonly string[] = [
 ];
 
 /**
+ * True when a login keeps walletStore's data rather than emptying it: the worker has started again
+ * (no wallet instance yet) and the store was restored for this same Cardano wallet. Its bulk fields
+ * were restored only under this wallet's id, and login reads every field back from the wallet's
+ * database. Any other case is cleared as a switch, as before: a different wallet (a logout or switch
+ * empties `loggedWallet` first), and other chains, whose history lives only in the store and whose
+ * sync resumes from a cursor that may be ahead of what the store last wrote (the wipe is what sends
+ * Bitcoin back to a full catch-up then: sync.service resetStaleBitcoinCheckpoint).
+ */
+export function keepsRestoredWallet(current: WalletBg | null, wallet: { id?: unknown; chain?: unknown }): boolean {
+  const restored = walletStore.loggedWallet as { id?: unknown; chain?: unknown } | null;
+  return current === null
+    && restored != null
+    && typeof wallet.id === 'number'
+    && restored.id === wallet.id
+    && wallet.chain === Blockchain.CARDANO
+    && restored.chain === Blockchain.CARDANO;
+}
+
+/**
  * WalletManager service to handle wallet login/logout and lifecycle management
  * Provides centralized management of wallet instances with proper cleanup
  */
@@ -380,8 +399,10 @@ export class WalletManager {
 
       // Create a new wallet instance if needed
       if (!this.walletBg || this.currentWalletId !== wallet.id) {
-        // Clear wallet store data immediately to prevent cross-wallet contamination
-        WalletStore.clearForWalletSwitch();
+        // Clear wallet store data immediately to prevent cross-wallet contamination, unless the
+        // worker is starting again with this same wallet (keepsRestoredWallet).
+        if (keepsRestoredWallet(this.walletBg, wallet)) WalletStore.resumeRestoredWallet();
+        else WalletStore.clearForWalletSwitch();
         // NOTE: do NOT clear mpcSessionCache / mpcLoginShareCache here. Login runs
         // right AFTER UNLOCK_MPC_WALLET has populated them for THIS wallet, so
         // clearing here would wipe the just-established session (breaking signing

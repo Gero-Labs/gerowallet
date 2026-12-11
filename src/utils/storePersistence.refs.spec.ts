@@ -6,7 +6,7 @@
 // older value than the one the worker holds.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
-import { StorePersister, type BulkStorage, type CompactStorage } from './storePersistence';
+import { StorePersister, jsonFingerprint, type BulkStorage, type CompactStorage } from './storePersistence';
 import type { StoreCacheEntry } from './storeCache';
 
 class MemoryCompact implements CompactStorage {
@@ -172,6 +172,59 @@ describe('bulk fields by reference', () => {
       worker.markDirty(['items']);
       await worker.flush();
       expect(worker.bulkRefs()).toEqual({});
+    });
+  });
+
+  // Login and every block set fields to what they already hold. Marked dirty, such a field stayed out of
+  // bulkRefs until a write found nothing to do, and a page opening meanwhile was sent it whole.
+  describe('a field set again to its cached content (adoptIfCached)', () => {
+    const content = (value: unknown) => jsonFingerprint(JSON.stringify(value));
+
+    it('takes the new value as the cached copy: still named, nothing written', async () => {
+      const state = fresh();
+      const worker = persisterFor(state, compact, bulk);
+      state.items = items(20);
+      worker.markDirty(['session', 'items']);
+      await worker.flush();
+      const refs = worker.bulkRefs();
+      const writes = bulk.writes;
+
+      state.items = items(20);
+      expect(worker.adoptIfCached('items', content(state.items))).toBe(true);
+      expect(worker.bulkRefs()).toEqual(refs);
+      await worker.flush();
+      expect(bulk.writes).toBe(writes);
+    });
+
+    it('refuses other content, another session, a field not cached yet, and a field being written', async () => {
+      const state = fresh();
+      const worker = persisterFor(state, compact, bulk);
+      expect(worker.adoptIfCached('items', content([]))).toBe(false);
+      state.items = items(20);
+      worker.markDirty(['session', 'items']);
+      await worker.flush();
+
+      state.items = items(21);
+      expect(worker.adoptIfCached('items', content(state.items))).toBe(false);
+
+      state.items = items(20);
+      state.session = { id: 2 };
+      expect(worker.adoptIfCached('items', content(state.items))).toBe(false);
+      state.session = { id: 1 };
+
+      // A different value is on its way to the cache: the cached copy is about to change.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const write = bulk.write.bind(bulk);
+      bulk.write = async (entries) => { await gate; return write(entries); };
+      state.items = items(30);
+      worker.markDirty(['items']);
+      const flushing = worker.flush();
+      await Promise.resolve();
+      state.items = items(20);
+      expect(worker.adoptIfCached('items', content(state.items))).toBe(false);
+      release();
+      await flushing;
     });
   });
 

@@ -254,4 +254,42 @@ describe('walletStore bulk fields over the port', () => {
     expect(walletStoreToPage().values.filter(field => field === 'tokens')).toHaveLength(2);
     expect(page.wallet.walletStore.tokens).toEqual({ asset: { quantity: '11' } });
   });
+
+  it('a page that opens just after login set the same data again still reads it from the cache', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    await worker.wallet.flushWalletStorePersistence();
+    worker.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(walletStoreToPage().refs).toContain('transactions'));
+    expect(walletStoreToPage().values).not.toContain('transactions');
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]);
+  });
+
+  it('a restarted worker logging the same wallet back in does not resend what it restored', async () => {
+    const before = await loadContext('background');
+    before.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    before.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    before.wallet.default.setTokens({ asset: { quantity: '10' } });
+    await before.wallet.flushWalletStorePersistence();
+
+    const restarted = await loadContext('background');
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]));
+    env.wire.length = 0;
+
+    // Login reads the same history and holdings back from the wallet's database.
+    restarted.wallet.default.resumeRestoredWallet();
+    restarted.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    restarted.wallet.default.setTokens({ asset: { quantity: '10' } });
+    expect(walletStoreToPage().values).toEqual([]);
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]);
+
+    restarted.wallet.default.setTransactions([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+    expect(walletStoreToPage().values).toEqual(['transactions']);
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+  });
 });

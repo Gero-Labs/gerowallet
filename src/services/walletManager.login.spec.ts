@@ -28,7 +28,7 @@ vi.mock('@/chrome/walletBg', () => ({
 vi.mock('@/stores/walletStore', () => ({
   walletStore: env.state,
   default: {
-    setSyncing: env.syncing, setLocked: env.locked, clearForWalletSwitch: vi.fn(),
+    setSyncing: env.syncing, setLocked: env.locked, clearForWalletSwitch: vi.fn(), resumeRestoredWallet: vi.fn(),
     setLoggedWallet: (wallet: { id: number }) => { env.state.loggedWallet = wallet; },
   },
 }));
@@ -203,5 +203,51 @@ describe('wallet login after worker startup', () => {
     expect(env.loading).toEqual({ loading: false, isRestoring: false });
     await expect(instance.login(wallet)).resolves.not.toBeNull();
     expect(env.constructed).toHaveBeenCalledTimes(2);
+  });
+});
+
+// A worker that starts again logs the persisted wallet back in. Emptying the store first sent every open
+// page an empty wallet and then the whole wallet again (26M code units for a large one), so the data the
+// store was restored with stays when it is this same Cardano wallet. Everything else is a switch.
+describe('the store a worker restart logs back in to', () => {
+  async function storeCalls() {
+    const store = (await import('@/stores/walletStore')).default as unknown as {
+      clearForWalletSwitch: ReturnType<typeof vi.fn>;
+      resumeRestoredWallet: ReturnType<typeof vi.fn>;
+    };
+    return store;
+  }
+
+  it('keeps the data restored for this Cardano wallet', async () => {
+    const { instance } = await manager();
+    env.state.loggedWallet = { id: 1, chain: 'Cardano' } as { id: number };
+    await instance.login(wallet);
+    const store = await storeCalls();
+    expect(store.resumeRestoredWallet).toHaveBeenCalledTimes(1);
+    expect(store.clearForWalletSwitch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no wallet was restored', null, wallet],
+    ['another wallet was restored', { id: 2, chain: 'Cardano' }, wallet],
+    ['the wallet is not a Cardano wallet', { id: 1, chain: 'Bitcoin' }, { ...wallet, chain: 'Bitcoin' }],
+  ])('empties it when %s', async (_case, restored, requested) => {
+    const { instance } = await manager();
+    env.state.loggedWallet = restored as { id: number } | null;
+    await instance.login(requested);
+    const store = await storeCalls();
+    expect(store.clearForWalletSwitch).toHaveBeenCalledTimes(1);
+    expect(store.resumeRestoredWallet).not.toHaveBeenCalled();
+  });
+
+  it('empties it for a switch made after startup, even back to a wallet logged in before', async () => {
+    const { instance } = await manager();
+    env.state.loggedWallet = { id: 1, chain: 'Cardano' } as { id: number };
+    await instance.login(wallet);
+    await instance.login({ ...wallet, id: 2 });
+    await instance.login(wallet);
+    const store = await storeCalls();
+    expect(store.resumeRestoredWallet).toHaveBeenCalledTimes(1);
+    expect(store.clearForWalletSwitch).toHaveBeenCalledTimes(2);
   });
 });
