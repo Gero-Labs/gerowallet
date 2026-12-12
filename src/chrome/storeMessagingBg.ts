@@ -59,6 +59,8 @@ type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMess
 export interface StoreSnapshot {
   updates: Record<string, unknown>;
   refs: Record<string, string>;
+  /** JSON members already encoded for content comparison, with their quoted keys. */
+  encoded?: readonly string[];
 }
 
 /** The most fields one STORE_FETCH may name. */
@@ -196,9 +198,9 @@ class BackgroundStoreMessaging {
         if (!this.connectedPorts.has(port)) return;
         // Read after readiness, immediately before sending. A state change during
         // hydration is therefore included, rather than overwritten by an old copy.
-        const { updates, refs } = snapshot.read();
+        const { updates, refs, encoded } = snapshot.read();
         const timestamp = Date.now();
-        for (const message of this.buildMessages(storeName, updates, timestamp, snapshot.replacer)) {
+        for (const message of this.buildMessages(storeName, updates, timestamp, snapshot.replacer, encoded)) {
           port.postMessage(message);
         }
         // After the values, on the same port: an update the page hears later is newer than both.

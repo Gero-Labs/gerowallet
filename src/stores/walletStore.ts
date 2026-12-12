@@ -575,26 +575,28 @@ if (context === 'background') {
 function pageSnapshot(): StoreSnapshot {
   const refs = persister.bulkRefs();
   const updates: Record<string, unknown> = {};
+  const encoded: string[] = [];
   for (const [field, value] of Object.entries(walletStore)) {
     if (field in refs) {
       lastBroadcast.set(field, contentFingerprint(refs[field]));
       continue;
     }
-    if (!bulkKeys.has(field) || lastBroadcast.get(field) !== null) {
+    const key = bulkKeys.get(field);
+    if (!key || lastBroadcast.get(field) !== null) {
       updates[field] = value;
       continue;
     }
     // Nobody was listening when this field changed. If the next page arrives
-    // before persistence runs, a matching cache entry can still be used.
+    // before persistence runs, compare once and reuse the JSON on a cache miss.
     const json = JSON.stringify(value, serializeValue);
     if (json === undefined) continue;
     const fp = jsonFingerprint(json);
     const cached = persister.matchingBulkRef(field, fp);
     if (cached) refs[field] = cached;
-    else updates[field] = value;
+    else encoded.push(key + json);
     lastBroadcast.set(field, fp);
   }
-  return { updates, refs };
+  return { updates, refs, encoded };
 }
 
 /**

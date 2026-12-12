@@ -439,6 +439,19 @@ describe('store encoding costs', () => {
     expect(combined).toBe(JSON.stringify({ transactions: huge }, worker.wallet.serializeValue));
   });
 
+  it('keeps ordinary fields alongside encoded bulk data and sends them even when the bulk value repeats', async () => {
+    const worker = await loadContext('background');
+    connectPorts();
+    const programmableTokens = { 'asset"1': { quantity: 23n } };
+    worker.wallet.default.setProgrammableTokens(programmableTokens, '900', '20');
+    worker.wallet.default.setProgrammableTokens(programmableTokens, '800', '10');
+    const updates = env.wire.map(m => m['updates'] as Record<string, unknown>).filter(m => 'programmableLockedLovelace' in m);
+    expect(updates).toEqual([
+      { programmableTokens: { 'asset"1': { quantity: '23' } }, programmableLockedLovelace: '900', programmableLockedLovelaceOutsideStake: '20' },
+      { programmableLockedLovelace: '800', programmableLockedLovelaceOutsideStake: '10' },
+    ]);
+  });
+
   it('delivers an older value again after a disconnected update and a new snapshot', async () => {
     const worker = await loadContext('background');
     const connection = connectPorts();
