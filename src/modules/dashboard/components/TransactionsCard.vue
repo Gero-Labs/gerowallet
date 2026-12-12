@@ -368,6 +368,8 @@
   </v-card>
 </template>
 <script setup lang="ts">
+import { readPublicMessage } from '@/shared/utils/cip20';
+import { csvCell } from '@/shared/utils/csvCell';
 import '@/shared/styles/compact-pagination.css';
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, toRefs, watch, type PropType } from 'vue';
 import { toPickerDay } from '@/shared/utils/format';
@@ -561,11 +563,14 @@ function exportToCsv() {
   filterMenuOpen.value = false;
   const rows = transactions.value;
   const csvHeaders = ['Date', 'Type', 'Amount (ADA)', 'Transaction ID'];
-  const csvRows = rows.map(tx => {
+  const messages = rows.map(tx => isCardanoTx(tx) ? readPublicMessage(tx.auxiliaryData?.blob)?.join('\n') : undefined);
+  const withMessages = messages.some(Boolean);
+  if (withMessages) csvHeaders.push('Public message');
+  const csvRows = rows.map((tx, index) => {
     const date = new Date(tx.tx_timestamp * 1000).toISOString();
     const status = transactionStatuses.value[tx.id] || buildTxTitle(tx, classifyCtx.value, t);
     const ada = (tx.ada / 1_000_000).toFixed(6);
-    return [date, `"${status}"`, ada, tx.id].join(',');
+    return [date, status, ada, tx.id, ...(withMessages ? [messages[index] ?? ''] : [])].map(csvCell).join(',');
   });
   const csv = [csvHeaders.join(','), ...csvRows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv' });
