@@ -12,6 +12,9 @@ vi.mock('@/chrome/storeMessagingBg', () => ({ default: { broadcastUpdate: vi.fn(
 vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.fn() } }));
 vi.mock('@/stores/priceStore', () => ({ default: { initialize: vi.fn(), disconnect: vi.fn() } }));
 
+import * as resolver from '@/shared/utils/resolver';
+import { musicStore } from '@/stores/musicStore';
+import NetworkStore from '@/stores/networkStore';
 import { WalletBg } from './walletBg';
 import { getAddress } from './serialization';
 import WalletStore, { walletStore, hasLockedLovelace, type Account } from '@/stores/walletStore';
@@ -74,6 +77,51 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
   beforeEach(() => {
     WalletStore.clearForWalletSwitch();
     WalletStore.setLocked(false);
+  });
+
+  it.each([true, false])('clears the last music NFT when only ADA or nothing remains (ADA=%s)', (keepAda) => {
+    const bg = bootWallet();
+    const before = NetworkStore.state.assets;
+    try {
+      NetworkStore.setAssets({
+        [TOKEN]: {
+          asset: TOKEN, asset_name: '474552', policy_id: 'a'.repeat(56),
+          onchain_metadata: {
+            '721': {
+              ['a'.repeat(56)]: {
+                GER: { name: 'Song', files: [{ mediaType: 'audio/mp3', src: 'https://example.com/song.mp3' }] },
+              },
+            },
+          },
+        },
+      });
+      bg.setAssets([utxo('a'.repeat(64), 10_000_000n, [[TOKEN, 1n]])]);
+      expect(Object.keys(walletStore.collections)).toHaveLength(1);
+      expect(musicStore.musicPlaylist).toHaveLength(1);
+      bg.setAssets(keepAda ? [utxo('b'.repeat(64), 10_000_000n)] : []);
+      expect(walletStore.collections).toEqual({});
+      expect(musicStore.musicPlaylist).toEqual([]);
+      expect(Object.keys(walletStore.tokens)).toEqual(keepAda ? ['lovelace'] : []);
+    } finally {
+      NetworkStore.setAssets(before);
+    }
+  });
+
+  it('resolves each unit once and reclassifies a second copy as a token', () => {
+    const bg = bootWallet();
+    const resolve = vi.spyOn(resolver, 'resolveAsset');
+    try {
+      const first = utxo('a'.repeat(64), 10_000_000n, [[TOKEN, 1n]]);
+      bg.setAssets([first]);
+      expect(Object.keys(walletStore.collections)).toHaveLength(1);
+      expect(resolve).toHaveBeenCalledTimes(1);
+      bg.setAssets([first, utxo('b'.repeat(64), 10_000_000n, [[TOKEN, 1n]])]);
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(walletStore.collections).toEqual({});
+      expect(Number(walletStore.tokens[TOKEN].quantity)).toBe(2);
+    } finally {
+      resolve.mockRestore();
+    }
   });
 
   it('keeps a made-up output unconfirmed and spends only the proven one', async () => {
