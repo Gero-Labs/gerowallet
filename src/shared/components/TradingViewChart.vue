@@ -26,6 +26,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { IChartApi, ISeriesApi, MouseEventParams, SolidColor, Time } from 'lightweight-charts';
 import { CandlestickSeries, createChart } from 'lightweight-charts';
+import { candleColorsFor } from '@/config/themes';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 interface CandlestickDataPoint {
@@ -196,11 +197,8 @@ const initChart = async () => {
     // Create candlestick series using the correct v5 API
     try {
       const candlestickOptions = {
-        upColor: '#26FAB0', // Strike Finance green for bullish candles
-        downColor: '#FF5252', // Red for bearish candles
+        ...candleColorsFor(chartTheme.value),
         borderVisible: false,
-        wickUpColor: '#26FAB0',
-        wickDownColor: '#FF5252',
         priceFormat: {
           type: 'price' as const,
           precision: props.pricePrecision,

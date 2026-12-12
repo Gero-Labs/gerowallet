@@ -8,6 +8,7 @@
       type="button"
       class="action-btn"
       :class="{ 'action-btn--held': isHeld(action.id) }"
+      :style="isHeld(action.id) ? undefined : { color: action.color }"
       :aria-disabled="isHeld(action.id) ? 'true' : undefined"
       :aria-describedby="isHeld(action.id) ? describedBy : undefined"
       :data-testid="`quick-action-${action.id}`"
@@ -20,16 +21,9 @@
           borderColor: action.borderColor,
         }"
       >
-        <v-avatar rounded="0" size="18">
-          <v-img
-            :src="action.svg"
-            :alt="action.label"
-
-            :style="{ filter: action.filter }"
-          />
-        </v-avatar>
+        <span class="action-glyph" aria-hidden="true" :style="{ maskImage: cssUrl(action.svg) }"></span>
       </div>
-      <span class="action-label text-caption" :style="isHeld(action.id) ? undefined : { color: action.color }">{{ action.label }}</span>
+      <span class="action-label text-caption">{{ action.label }}</span>
     </button>
   </div>
 </template>
@@ -38,6 +32,7 @@
 import { computed } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useChainContext } from '../composables/useChainContext';
+import { cssUrl } from '@/shared/utils/cssUrl';
 import assets from '@/utils/assets';
 
 const { t } = useTranslation();
@@ -66,17 +61,12 @@ interface QuickAction {
   color: string;
   bgColor: string;
   borderColor: string;
-  filter: string;
   enabled: boolean;
 }
 
 const allActions = computed<QuickAction[]>(() => {
   return [
-    // Fixed tokens for every action - the chain accent is deliberately NOT
-    // used here (it previously made Send a mixed purple-circle/cyan-icon odd
-    // one out on Midnight while its siblings kept stable colors). Send is
-    // neutral white rather than a semantic color: it's the primary action, and
-    // the semantic tokens are spoken for by its siblings (success/info).
+    // Send uses neutral ink on every chain. Receive and Perps keep their semantic colors.
     // Swap is not here — it owns the center slot of the bottom nav.
     {
       id: 'send',
@@ -85,7 +75,6 @@ const allActions = computed<QuickAction[]>(() => {
       color: 'var(--g-text-1)',
       bgColor: 'color-mix(in srgb, var(--g-text-1) 10%, transparent)',
       borderColor: 'color-mix(in srgb, var(--g-text-1) 35%, transparent)',
-      filter: 'brightness(0) invert(1)',
       enabled: canTransact.value,
     },
     {
@@ -95,7 +84,6 @@ const allActions = computed<QuickAction[]>(() => {
       color: 'var(--g-success)',
       bgColor: 'color-mix(in srgb, var(--g-success) 12%, transparent)',
       borderColor: 'color-mix(in srgb, var(--g-success) 40%, transparent)',
-      filter: 'invert(83%) sepia(16%) saturate(992%) hue-rotate(92deg) brightness(94%) contrast(92%)',
       enabled: canTransact.value,
     },
     {
@@ -105,7 +93,6 @@ const allActions = computed<QuickAction[]>(() => {
       color: 'var(--g-info)',
       bgColor: 'color-mix(in srgb, var(--g-info) 12%, transparent)',
       borderColor: 'color-mix(in srgb, var(--g-info) 40%, transparent)',
-      filter: 'invert(66%) sepia(41%) saturate(458%) hue-rotate(226deg) brightness(95%) contrast(96%)',
       enabled: !!networkInfo.value?.perpetualsSupport,
     },
   ];
@@ -155,6 +142,13 @@ function handleAction(id: string) {
   border: 1px solid;
 }
 
+.action-glyph {
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  mask: no-repeat center / contain;
+}
+
 .action-btn:hover .action-icon {
   transform: scale(1.05);
 }
@@ -164,8 +158,10 @@ function handleAction(id: string) {
   font-weight: 500;
 }
 
-/* Held: the design system's disabled look (raised fill, hairline, muted text), no motion. */
+/* Held: the design system's disabled look (raised fill, hairline, muted text), no motion.
+   The glyph is drawn in currentColor, so it takes the muted text colour with the label. */
 .action-btn--held {
+  color: var(--g-text-3);
   cursor: not-allowed;
 }
 
@@ -177,13 +173,5 @@ function handleAction(id: string) {
 .action-btn--held:hover .action-icon,
 .action-btn--held:active .action-icon {
   transform: none;
-}
-
-.action-btn--held .action-label {
-  color: var(--g-text-3);
-}
-
-.action-btn--held :deep(.v-img) {
-  opacity: 0.4;
 }
 </style>

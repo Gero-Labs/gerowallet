@@ -1,0 +1,41 @@
+/* Scoped to the dashboard header and its preview in the welcome tour. */
+.buy-button {
+  --qa-color: var(--g-warning);
+}
+.send-button {
+  /* Send stays cyan even when the chain accent changes. */
+  --qa-color: var(--g-cyan-icon);
+}
+.receive-button {
+  --qa-color: var(--g-success);
+}
+.swap-button {
+  --qa-color: var(--g-error);
+}
+.perpetuals-button {
+  --qa-color: var(--g-info);
+}
+
+/* Scope the tints to the bar to override Vuetify's filled button colors. */
+.quick-actions-container .expandable-button,
+.tour-preview .expandable-button {
+  --qa-ink: var(--qa-color);
+  background: color-mix(in srgb, var(--qa-color) 12%, transparent) !important;
+}
+.quick-actions-container .expandable-button:hover {
+  background: color-mix(in srgb, var(--qa-color) 22%, transparent) !important;
+}
+
+:root[data-theme='light'] .expandable-button {
+  --qa-ink: color-mix(in srgb, var(--qa-color) 85%, var(--g-text-1));
+}
+
+/* Keep each action's hue, with even lightness across the five tints. */
+@supports (color: oklch(from currentColor l c h)) {
+  :root[data-theme='light'] .expandable-button {
+    background: oklch(from var(--qa-color) 95% 0.035 h / 85%) !important;
+  }
+  :root[data-theme='light'] .quick-actions-container .expandable-button:hover {
+    background: oklch(from var(--qa-color) 91% 0.06 h / 85%) !important;
+  }
+}

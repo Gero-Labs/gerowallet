@@ -131,6 +131,13 @@ for (const [name, hex] of [['text1', L.text1], ['text2', L.text2], ['text3', L.t
 checks.push(['[light] white on fill-grey', '#FFFFFF', tok('g-fill-grey', 'light'), 4.5]);
 // The ribbon label sits on the error color; light's darker error needs white.
 checks.push(['[light] ribbon-text on error', tok('g-ribbon-text', 'light'), L.error, 4.5]);
+// The destructive button is a solid --g-error fill: its label is AA-normal in both themes.
+checks.push(['[dark] on-error on error', tok('g-on-error'), T.error, 4.5]);
+checks.push(['[light] on-error on error', tok('g-on-error', 'light'), L.error, 4.5]);
+// Completed Send steps use a canvas-colored check on the success fill.
+for (const theme of ['dark', 'light']) {
+  checks.push([`[${theme}] check on success`, tok('g-canvas', theme), tok('g-success', theme), 3.0]);
+}
 checks.push(['onGrad on grad1', T.onGrad, T.grad1, 4.5]);
 checks.push(['onGrad on grad2', T.onGrad, T.grad2, 4.5]);
 for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
@@ -152,9 +159,9 @@ for (const [ck, c] of Object.entries(CHAINS)) {
     checks.push([`[light] ${ck}GradUi1 on ${s}`, c.light.uiGradient1, L[s], 3.0]);
     checks.push([`[light] ${ck}GradUi2 on ${s}`, c.light.uiGradient2, L[s], 3.0]);
   }
-  // A check glyph on the flat accent fill (selection badges) is a UI part: 3:1.
-  checks.push([`[dark] on-accent on ${ck}Accent`, tok('g-on-accent'), c.accent, 3.0]);
-  checks.push([`[light] on-accent on ${ck}Accent`, tok('g-on-accent', 'light'), c.light.accent, 3.0]);
+  // The solid accent also carries small text in badges, steps and action buttons.
+  checks.push([`[dark] on-accent on ${ck}Accent`, tok('g-on-accent'), c.accent, 4.5]);
+  checks.push([`[light] on-accent on ${ck}Accent`, tok('g-on-accent', 'light'), c.light.accent, 4.5]);
   for (const theme of ['dark', 'light']) {
     const on = theme === 'light' ? c.light.onGrad : c.onGrad;
     checks.push([`[${theme}] onGrad on ${ck}Grad1`, on, c.gradient1, 4.5]);
