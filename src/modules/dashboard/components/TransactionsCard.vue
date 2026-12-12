@@ -1346,7 +1346,7 @@ a.tx-list__title:hover {
   padding: 0 3px;
   border-radius: var(--g-r-pill);
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
   font-size: 11px;
   font-weight: 700;
   line-height: 14px;
@@ -1780,9 +1780,12 @@ a.tx-list__title:hover {
   background: color-mix(in srgb, var(--g-accent) 8%, transparent) !important;
 }
 
+/* Vuetify marks a selected day on its wrapper, months and years on the button. */
+.filter-date-picker :deep(.v-date-picker-month__day--selected .v-btn),
 .filter-date-picker :deep(.v-btn--active) {
+  --v-activated-opacity: 0;
   background-color: var(--g-accent) !important;
-  color: var(--g-on-grad) !important;
+  color: var(--g-on-accent) !important;
 }
 
 .filter-date-picker :deep(.v-date-picker-table--date .v-btn--disabled) {

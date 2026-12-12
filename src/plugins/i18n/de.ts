@@ -6295,6 +6295,8 @@ export default {
   'settings.extensionClickActionHelper': 'Wählen Sie, was beim Klicken auf das GeroWallet-Erweiterungssymbol geöffnet wird',
   'settings.walletListBalances': 'Guthaben in der Wallet-Liste',
   'settings.walletListBalancesHelper': 'Zeigt in der Wallet-Liste, was jede Wallet wert ist, Token eingeschlossen, auch bevor Sie sie entsperren. Nur Cardano-Mainnet-Wallets',
+  'settings.usageCounters': 'Anonyme Nutzungszahlen teilen',
+  'settings.usageCountersHelper': 'Zählt als Tagessummen, welche Bildschirme und Funktionen genutzt werden. Niemals Ihre Wallets, Adressen, Beträge oder etwas, das Sie identifiziert.',
   'settings.supportChatButton': 'Support-Chat-Schaltfläche',
   'settings.supportChatButtonHelper': 'Die schwebende Support-Schaltfläche auf dem Dashboard anzeigen',
   'settings.uploadPicture': 'Bild hochladen',

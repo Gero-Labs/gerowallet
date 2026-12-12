@@ -261,6 +261,8 @@
 
 <script setup lang="ts">
 import { ref, watch, nextTick, toRefs, computed, onBeforeUnmount } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import QRCodeStyling, { type Options as QrOptions } from 'qr-code-styling';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -697,6 +699,8 @@ watch(
   () => props.isOpen,
   async (open) => {
     if (!open) return;
+    trackFunnel({ type: 'first_receive_view' });
+    trackUsage({ type: 'feature_open', subject: 'receive' });
     copied.value = false;
     showFull.value = false;
 

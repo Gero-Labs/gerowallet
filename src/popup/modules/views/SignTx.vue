@@ -332,6 +332,8 @@ import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUt
 import filters from '@/shared/utils/filters';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import { walletStore } from '@/stores/walletStore';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { networkStore } from '@/stores/networkStore';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
@@ -939,6 +941,7 @@ const sign = () => approval.run(async () => {
       // wrapped it; anything else as the other signers' errors are shown.
       if (ledgerUtils.ledgerDeviceStatus(e)) {
         snackbar.setError(ledgerUtils.classifyLedgerError(e).message);
+        ledgerUtils.countLedgerFailure(e);
       } else {
         debugLog('[SIGN] Transaction error:', e);
         snackbar.setError(signErrorText(e, t('errors.unknownError')));
@@ -1086,6 +1089,8 @@ const confirm = async () => {
     return;
   }
   await awaitFreshApproval(async () => (controller.value.returnData({ data: witnesses.value, error: undefined })), approvalCurrent);
+  if (signsOnDevice(walletStore.loggedWallet?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
+  trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
   window.close();
 };
 
@@ -1147,6 +1152,7 @@ const init = async () => {
 };
 
 onMounted(async () => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see
   // openPopupForSignTx in background.ts, which always targets index.html) —
   // never inside the side panel, which renders DAppOverlay.vue instead. It
