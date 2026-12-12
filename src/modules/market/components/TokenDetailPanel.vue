@@ -214,7 +214,7 @@
       <!-- ═══ RIGHT COLUMN: Swap/Depth tabs + Token Info ═══ -->
       <div class="right-col">
         <!-- Right column tabs -->
-        <v-tabs v-model="rightTab" density="compact" bg-color="transparent" height="28" class="detail-sub-tabs mb-3">
+        <v-tabs v-model="rightTab" density="compact" bg-color="transparent" height="28" class="detail-sub-tabs mb-3" @update:model-value="onRightTabChosen">
           <!-- Shown for a programmable token too: rightTab defaults here, and this is
                where the reason the widget is suppressed gets explained. -->
           <v-tab value="swap">{{ $t('market.swap') }}</v-tab>
@@ -380,6 +380,7 @@ import { getDustPending } from '@/shared/composables/useDustPending';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { PANEL_MIN_WIDTH, maxPanelWidth, useResizablePanel } from '@/modules/market/composables/useResizablePanel';
 import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const chainLogo = computed(() =>
   networks.resolveCurrencyImage(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network) || ''
@@ -528,6 +529,10 @@ const secondaryPrice = computed(() => {
 
 const selectedTimeframe = ref('1h');
 const rightTab = ref('swap');
+// Swap is the default tab, so only the user choosing it counts as opening the swap.
+function onRightTabChosen(tab: unknown) {
+  if (tab === 'swap') trackUsage({ type: 'feature_open', subject: 'swap' });
+}
 
 const tokenPnl = computed(() => getTokenPnl(props.token.unit));
 const totalPnl = computed(() => {
