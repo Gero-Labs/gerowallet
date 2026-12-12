@@ -31,7 +31,11 @@ const env = vi.hoisted(() => {
 
 vi.mock('@/utils/storageSync', () => ({ getContextType: () => env.context }));
 vi.mock('@/chrome/storeMessagingBg', () => ({
-  default: { broadcastUpdate: (_store: string, updates: Record<string, unknown>) => env.broadcasts.push(updates) },
+  default: {
+    // Capture what the page receives after the transport applies the store's replacer.
+    broadcastUpdate: (_store: string, updates: Record<string, unknown>, replacer: (key: string, value: unknown) => unknown) =>
+      env.broadcasts.push(JSON.parse(JSON.stringify(updates, replacer))),
+  },
 }));
 vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: () => () => undefined } }));
 

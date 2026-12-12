@@ -9,6 +9,8 @@ import { debugLog } from '@/utils/debug';
 import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
 import { addWorkerConnectHandler } from '@/chrome/workerEventGate';
 
+type Replacer = (key: string, value: unknown) => unknown;
+
 type StoreUpdateMessage = {
   type: 'STORE_UPDATE';
   storeName: string;
@@ -45,11 +47,17 @@ class BackgroundStoreMessaging {
   private connectedPorts = new Set<chrome.runtime.Port>();
   private storeSubscriptions = new Map<string, Set<chrome.runtime.Port>>();
   private updateSeq = 0;
-  private snapshots = new Map<string, { read: () => Record<string, unknown>; ready: Promise<unknown> }>();
+  private snapshots = new Map<string, {
+    read: () => Record<string, unknown>;
+    ready: Promise<unknown>;
+    replacer?: Replacer;
+  }>();
 
   /** Register a live snapshot; subscribers must not depend on an earlier broadcast. */
-  public registerSnapshot(storeName: string, read: () => Record<string, unknown>, ready: Promise<unknown>): void {
-    this.snapshots.set(storeName, { read, ready });
+  public registerSnapshot(
+    storeName: string, read: () => Record<string, unknown>, ready: Promise<unknown>, replacer?: Replacer,
+  ): void {
+    this.snapshots.set(storeName, { read, ready, replacer });
     this.storeSubscriptions.get(storeName)?.forEach(port => this.sendSnapshot(storeName, port));
   }
 
@@ -140,32 +148,24 @@ class BackgroundStoreMessaging {
         if (!this.connectedPorts.has(port)) return;
         // Read after readiness, immediately before sending. A state change during
         // hydration is therefore included, rather than overwritten by an old copy.
-        for (const message of this.buildMessages(storeName, snapshot.read(), Date.now())) {
+        for (const message of this.buildMessages(storeName, snapshot.read(), Date.now(), snapshot.replacer)) {
           port.postMessage(message);
         }
       }).catch(() => console.warn(`Failed to send ${storeName} startup snapshot`));
     }
   }
 
-  /**
-   * Broadcast store update to all subscribed ports
-   */
-  public broadcastUpdate(storeName: string, updates: Record<string, unknown>) {
-    const timestamp = Date.now();
-    const messages = this.buildMessages(storeName, updates, timestamp);
-
-    const subscribedPorts = this.storeSubscriptions.get(storeName);
-    const targets = new Set<chrome.runtime.Port>();
-    if (subscribedPorts) subscribedPorts.forEach(p => targets.add(p));
-    this.connectedPorts.forEach(p => targets.add(p));
-
-    targets.forEach(port => {
+  /** Live updates reach every connected page, including one still subscribing. */
+  public broadcastUpdate(storeName: string, updates: Record<string, unknown>, replacer?: Replacer) {
+    if (!this.hasConnections()) return;
+    const messages = this.buildMessages(storeName, updates, Date.now(), replacer);
+    this.connectedPorts.forEach(port => {
       for (const msg of messages) {
         try {
           port.postMessage(msg);
         } catch (error) {
           console.error('Failed to send update to port:', error);
-          subscribedPorts?.delete(port);
+          this.storeSubscriptions.forEach(ports => ports.delete(port));
           this.connectedPorts.delete(port);
           break;
         }
@@ -181,10 +181,11 @@ class BackgroundStoreMessaging {
     storeName: string,
     updates: Record<string, unknown>,
     timestamp: number,
+    replacer?: Replacer,
   ): Message[] {
     let serialized: string;
     try {
-      serialized = JSON.stringify(updates);
+      serialized = JSON.stringify(updates, replacer);
     } catch (error) {
       console.error('Failed to serialize store update:', error);
       return [];
