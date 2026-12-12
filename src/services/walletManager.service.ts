@@ -1,4 +1,4 @@
-import { WalletBg, alarmListener } from '@/chrome/walletBg';
+import { WalletBg } from '@/chrome/walletBg';
 import LoadingState from '@/stores/loading';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
@@ -253,7 +253,8 @@ export class WalletManager {
         this.walletBg = walletBg;
         if (!walletStore.isLocked) void activateMidnightPrivateSession(walletBg.id, walletBg.network).catch(() => {});
 
-        await walletBg.syncService.resync();
+        // A restore can still open the last complete cache while the server is offline.
+        await walletBg.syncService.resync().catch(error => debugLog('Restore refresh failed', error));
 
         LoadingState.setText('Wallet ready');
 
@@ -773,9 +774,10 @@ export class WalletManager {
         // signed registration; only if none arrives within 5 s does the legacy
         // unsigned frame go out (relay in mode `off`, or older than contract §5).
         onSocketOpen: () => this.xdevSession.onSocketOpen(),
-        onSync: async (data: WsSyncMessage) => {
+        onSync: async (data: WsSyncMessage, rebuildCurrent) => {
           await this.tipMutex.runExclusive(async () => {
-            await walletBg.syncService.setSync(data);
+            if (rebuildCurrent) await walletBg.syncService.applyHistory(data, rebuildCurrent);
+            else await walletBg.syncService.setSync(data);
           });
         },
         onRollback: async (data: WsSyncMessage) => {
@@ -786,32 +788,7 @@ export class WalletManager {
           }
         },
         onForceResync: async () => {
-          debugLog('Force resync: clearing sync state and resubscribing via gero-sync');
-          const startTime = Date.now();
-          LoadingState.setRestoring(true);
-          LoadingState.setProgress(5);
-          LoadingState.setText('Syncing wallet data...');
-          webSocketService.pauseSyncCheck();
-          try {
-            const db = await walletBg.getDb();
-            await db.table('sync').clear();
-            await db.table('transactions').clear();
-            await db.table('account').clear();
-            const syncPromise = webSocketService.waitForSync();
-            webSocketService.resubscribe(0);
-            await syncPromise;
-            // Ensure overlay is visible for at least 1.5s so user sees progress
-            const elapsed = Date.now() - startTime;
-            if (elapsed < 1500) {
-              await new Promise(r => setTimeout(r, 1500 - elapsed));
-            }
-          } finally {
-            LoadingState.setProgress(0);
-            LoadingState.setRestoring(false);
-            LoadingState.setText('');
-            webSocketService.resumeSyncCheck();
-          }
-          debugLog('Force resync complete');
+          await walletBg.syncService.resync().catch(error => debugLog('Force resync failed', error));
         },
       }, credentials, undefined, undefined, programmableAddresses);
     } else if (btcWsEnabled) {
@@ -1021,10 +998,6 @@ export class WalletManager {
 
       // Close extension popups and cleanup subscriptions
       this.closeAllOtherExtensionPopups();
-      // Clean up alarms
-      if (chrome?.alarms?.onAlarm?.hasListeners()) {
-        chrome.alarms.onAlarm.removeListener(alarmListener);
-      }
 
       // Clean up WebSocket service
       try {

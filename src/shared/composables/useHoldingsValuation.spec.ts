@@ -11,7 +11,7 @@ vi.mock('@/chrome/serialization', () => ({
 }));
 const market = vi.hoisted(() => ({ tokens: [] as Array<Record<string, unknown>> }));
 vi.mock('@/modules/market/composables/useMarketData', () => ({
-  useMarketData: () => ({ allTokens: { get value() { return market.tokens; } } }),
+  useMarketData: () => ({ getTokenByUnit: (unit: string) => market.tokens.find(t => t['unit'] === unit) }),
 }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ usdToEurRate: { value: 1 } }),

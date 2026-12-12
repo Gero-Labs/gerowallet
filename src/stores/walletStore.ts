@@ -476,8 +476,9 @@ if (context === 'background') {
     });
   backgroundStoreMessaging.registerSnapshot(
     STORE_NAME,
-    () => JSON.parse(JSON.stringify(walletStore, serializeValue)),
+    () => ({ ...walletStore }),
     hydration,
+    serializeValue,
   );
 }
 
@@ -543,11 +544,7 @@ export function serializeValue(key: string, value: unknown): unknown {
  */
 function broadcastFromBackground(updates: Partial<WalletStore>) {
   if (context === 'background') {
-    // Serialize data for broadcasting (handle BigInt, Maps, etc.)
-    const serializedUpdates = JSON.parse(JSON.stringify(updates, serializeValue));
-
-    // Broadcast to all connected browser contexts (immediate)
-    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, updates, serializeValue);
 
     // Persist only what changed. The persister reads the in-memory store when it
     // writes, so rapid updates still coalesce into one write per debounce window.

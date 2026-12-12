@@ -35,6 +35,7 @@ vi.mock('@/plugins/snackbar', () => ({ default: { fireSuccess: vi.fn(), setError
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/shared/composables/useFeatureNotifications', () => ({ isFeatureNew: () => false, markFeatureAsSeen: vi.fn() }));
 
+import snackbar from '@/plugins/snackbar';
 import AdvancedSettingsTab from './AdvancedSettingsTab.vue';
 import { geroStore } from '@/stores/geroStore';
 import { walletStore } from '@/stores/walletStore';
@@ -120,4 +121,19 @@ describe('Delete wallet on account #0', () => {
     expect(sent()).not.toContain(MessageTypes.LOGIN);
     expect(sent()).toContain(MessageTypes.LOGOUT);
   });
+});
+
+it.each(['failure', 'rejection'])('releases the resync button and reports a background %s', async failure => {
+  const view = render(daily);
+  await flushPromises();
+  if (failure === 'failure') env.send.mockResolvedValueOnce({ data: { success: false } });
+  else env.send.mockRejectedValueOnce(new Error('background stopped'));
+  const button = view.findAll('button').find(b => b.text().includes('settings.reSync'))!;
+  await button.trigger('click');
+  await flushPromises();
+  expect(sent()).toContain(MessageTypes.RESYNC);
+  expect(snackbar.setError).toHaveBeenCalledWith('common.somethingWentWrong');
+  expect(view.emitted('loading')).toEqual([[true], [false]]);
+  expect(button.attributes('disabled')).toBeUndefined();
+  view.unmount();
 });

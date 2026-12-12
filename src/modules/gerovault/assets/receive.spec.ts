@@ -18,10 +18,11 @@ vi.mock('./vaultAssetMeta', async () => {
   const { ref } = await import('vue');
   return { useVaultAssetMeta: () => ({ meta: ref(new Map([[`${'aa'.repeat(28)}534e454b`, { name: 'SNEK', ticker: 'SNEK', decimals: 0, registry: true, isScam: false }]])), resolving: ref(false) }) };
 });
-vi.mock('@/modules/market/composables/useMarketData', async () => {
-  const { ref } = await import('vue');
-  return { useMarketData: () => ({ allTokens: ref([{ unit: `${'aa'.repeat(28)}534e454b`, verified: true }]) }) };
-});
+vi.mock('@/modules/market/composables/useMarketData', () => ({
+  useMarketData: () => ({
+    getTokenByUnit: (unit: string) => [{ unit: `${'aa'.repeat(28)}534e454b`, verified: true }].find(token => token.unit === unit),
+  }),
+}));
 
 import VaultReceiveDialog from './VaultReceiveDialog.vue';
 import VaultAddressPanel from '@/modules/gerovault/detail/components/VaultAddressPanel.vue';

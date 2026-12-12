@@ -26,6 +26,32 @@ function port(sender: chrome.runtime.MessageSender = { id: 'wallet-extension', u
 }
 
 describe('live state on subscription', () => {
+  it('uses the store conversion when a page subscribes after a disconnected update', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    const convert = (_key: string, value: unknown) => typeof value === 'bigint' ? value.toString() : value;
+    const state = { balance: 17n };
+    bg.registerSnapshot('walletStore', () => ({ ...state }), Promise.resolve(), convert);
+    state.balance = 18n;
+    bg.broadcastUpdate('walletStore', state, convert);
+    const page = port();
+    page.subscribe();
+    await Promise.resolve();
+    expect(page.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { balance: '18' } }));
+  });
+
+  it('skips conversion without pages and does it once for multiple listeners', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    const convert = vi.fn((_key: string, value: unknown) => typeof value === 'bigint' ? value.toString() : value);
+    bg.broadcastUpdate('networkStore', { tip: 17n }, convert);
+    expect(convert).not.toHaveBeenCalled();
+    const pages = [port(), port()];
+    bg.broadcastUpdate('networkStore', { tip: 18n }, convert);
+    expect(convert.mock.calls.filter(([key]) => key === 'tip')).toHaveLength(1);
+    for (const page of pages) {
+      expect(page.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { tip: '18' } }));
+    }
+  });
+
   it('does not send wallet data to a content-script port', async () => {
     const { default: bg } = await import('./storeMessagingBg');
     bg.registerSnapshot('walletStore', () => ({ loggedWallet: { id: 1 } }), Promise.resolve());
