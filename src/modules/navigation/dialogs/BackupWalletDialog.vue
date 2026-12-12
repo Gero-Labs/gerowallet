@@ -89,11 +89,11 @@
                   <v-hover v-slot="{ isHovering: hover, props: hoverProps }">
                     <v-card v-bind="hoverProps" flat variant="outlined" class="mb-4 position-relative"
                             :min-height="overlay ? 280 : undefined"
-                            :style="overlay ? {backgroundColor: 'black'} : {backgroundColor: 'transparent'}">
+                            :style="overlay ? {backgroundColor: 'var(--g-canvas)'} : {backgroundColor: 'transparent'}">
                       <v-row no-gutters>
                         <v-col class="pa-2" cols="12" md="3" sm="4" v-for="(item,index) in seedPhrase" :key="index">
-                          <v-chip color="#5553" size="large" style="width: 100%; height: 30px"><span
-                            style="color: #2f9cac">{{ (index + 1) + '.' }}</span>&nbsp;&nbsp;{{ item }}
+                          <v-chip color="var(--g-seed-chip)" size="large" style="width: 100%; height: 30px"><span
+                            style="color: var(--g-seed-index)">{{ (index + 1) + '.' }}</span>&nbsp;&nbsp;{{ item }}
                           </v-chip>
                         </v-col>
                       </v-row>
@@ -103,7 +103,7 @@
                         class="align-center justify-center"
                         :opacity="hover ? 0.4 : 1"
                         :style=" hover && overlay ? { backdropFilter: 'blur(6px)' } : {}"
-                        scrim="black"
+                        scrim="var(--g-scrim-cover)"
                         :model-value="overlay"
                       >
                         <v-form ref="formUnlock" v-model="validUnlock" style="max-width: 340px">

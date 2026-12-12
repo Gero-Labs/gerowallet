@@ -300,7 +300,7 @@ function onToggle(): void {
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  background: rgba(2, 6, 18, 0.35);
+  background: var(--g-navy-well-35);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
 }
@@ -489,7 +489,7 @@ function onToggle(): void {
   padding: 0;
   border: 0;
   border-radius: var(--g-r-pill);
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--g-tint-20);
   flex-shrink: 0;
 
   i {
@@ -501,7 +501,7 @@ function onToggle(): void {
     height: 18px;
     border-radius: 50%;
     background: var(--g-text-2);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 1px 3px var(--g-drop-45);
     transition: left var(--g-dur-fast) ease, background-color var(--g-dur-fast) ease;
   }
 

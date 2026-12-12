@@ -190,7 +190,7 @@ watch(() => props.modelValue, (open) => {
 }
 
 .choice-card:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-08);
   border-color: color-mix(in srgb, var(--g-accent) 30%, transparent);
 }
 

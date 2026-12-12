@@ -48,7 +48,6 @@
             v-model="decodeFailedAck"
             color="error"
             hide-details
-            theme="dark"
             density="compact"
             class="mt-2"
             :label="$t('signTx.decodeFailedAck')"
@@ -58,7 +57,7 @@
           {{ $t('navigation.youreGiving') }}
           <v-tooltip location="bottom" >
             <template v-slot:activator="{ props: activatorProps }">
-              <v-icon class="ml-1" size="small" color="#C4C4C4" v-bind="activatorProps" >
+              <v-icon class="ml-1" size="small" color="var(--g-icon-muted)" v-bind="activatorProps" >
                 mdi-information-outline
               </v-icon>
             </template>
@@ -71,7 +70,7 @@
           {{ $t('navigation.youreReceiving') }}
           <v-tooltip location="bottom"  content-class="custom-tooltip">
             <template v-slot:activator="{ props: activatorProps }">
-              <v-icon class="ml-1" size="small" color="#C4C4C4" v-bind="activatorProps" >
+              <v-icon class="ml-1" size="small" color="var(--g-icon-muted)" v-bind="activatorProps" >
                 mdi-information-outline
               </v-icon>
             </template>
@@ -172,7 +171,7 @@
               </v-btn>
             </v-col>
             <v-col cols="12" v-else-if="loggedWallet.btSupported" class="py-0">
-              <v-card-subtitle class="pa-0 text-center justify-center pt-0" style="color: white">
+              <v-card-subtitle class="pa-0 text-center justify-center pt-0" style="color: var(--g-text-0)">
                 <ToggleSwitch
                   :text-left="t('wallet.usb')"
                   icon-left="mdi-usb"
@@ -185,14 +184,14 @@
             </v-col>
             <v-col cols="12" v-else-if="loggedWallet.type === WalletType.Keystone" class="pt-3 pb-0">
               <v-alert type="info" color="primary" variant="text" border="start" density="compact" class="py-1 my-0" style="line-height: 1.2">
-                <span style="color: white; font-size: 12px">
+                <span style="color: var(--g-text-0); font-size: 12px">
                   {{ $t('wallet.scanQRWithKeystone') }}
                 </span>
               </v-alert>
             </v-col>
             <v-col cols="12" v-else-if="loggedWallet.type === WalletType.Trezor" class="pt-3 pb-0">
               <v-alert type="info" color="primary" variant="text" border="start" density="compact" class="py-1 my-0" style="line-height: 1.2">
-                <span style="color: white; font-size: 12px">
+                <span style="color: var(--g-text-0); font-size: 12px">
                   {{ $t('wallet.signTxWithTrezor') }}
                 </span>
               </v-alert>
@@ -216,13 +215,14 @@
       <v-overlay
 
         opacity="0.99"
+        scrim="var(--g-scrim-cover)"
         :model-value="keystoneOverlay"
         persistent
         contained
         class="hardwareOverlay align-center justify-center"
       >
         <v-alert
-          color="white"
+          color="var(--g-text-0)"
           density="compact"
           variant="outlined"
           type="info"
@@ -241,7 +241,7 @@
         </v-alert>
 
         <v-alert
-          color="white"
+          color="var(--g-text-0)"
           density="compact"
           variant="outlined"
           type="info"
@@ -1211,30 +1211,6 @@ onMounted(async () => {
   border-top: 1px solid var(--g-hairline-1);
 }
 
-.warn {
-  color: #FF7777;
-  font-size: 14px;
-  font-weight: 900;
-  line-height: 14px;
-}
-
-.succ {
-  color: #00C77A;
-  font-size: 14px;
-  font-weight: 900;
-  line-height: 14px;
-}
-
-.v-tooltip__content {
-  background: rgba(15, 19, 21, 1);
-  border:1px solid #C4C4C4;
-  line-height: 18px;
-  padding: 10px;
-  font-size: 14px;
-}
-.v-tooltip__content.menuable__content__active {
-  opacity: 1;
-}
 
 .w-100 {
   width: 100%;

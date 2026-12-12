@@ -11,6 +11,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { IChartApi, ISeriesApi, Time, SolidColor } from 'lightweight-charts';
 import { CandlestickSeries, LineSeries, HistogramSeries, createChart } from 'lightweight-charts';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import {
   calculateSMA,
   calculateEMA,
@@ -41,6 +42,25 @@ const chartContainer = ref<HTMLElement>();
 const showFallback = ref(true);
 
 let chart: IChartApi | null = null;
+
+// Axis text, grid and scale borders: the dark values the chart always had, the
+// same light values as the shared TradingViewChart.
+function chartChrome() {
+  const dark = resolvedTheme.value === 'dark';
+  const grid = dark ? 'rgba(197, 203, 206, 0.07)' : 'rgba(197, 203, 206, 0.5)';
+  const border = dark ? 'rgba(197, 203, 206, 0.2)' : 'rgba(197, 203, 206, 0.8)';
+  return {
+    layout: { textColor: dark ? '#D1D4DC' : '#3C4955' },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: border },
+    timeScale: { borderColor: border },
+  };
+}
+
+// The RSI overbought/oversold guides (--g-tint-15: white in dark, ink in light).
+function rsiGuideColor(): string {
+  return getComputedStyle(document.documentElement).getPropertyValue('--g-tint-15').trim();
+}
 let candleSeries: ISeriesApi<'Candlestick'> | null = null;
 let volumeSeries: ISeriesApi<'Histogram'> | null = null;
 let smaSeries: ISeriesApi<'Line'> | null = null;
@@ -171,19 +191,16 @@ async function initChart() {
       layout: {
         attributionLogo: false,
         background: { type: 'solid' as const, color: 'transparent' } as SolidColor,
-        textColor: '#D1D4DC',
+        textColor: chartChrome().layout.textColor,
       },
-      grid: {
-        vertLines: { color: 'rgba(197, 203, 206, 0.07)' },
-        horzLines: { color: 'rgba(197, 203, 206, 0.07)' },
-      },
+      grid: chartChrome().grid,
       crosshair: { mode: 1 },
       rightPriceScale: {
-        borderColor: 'rgba(197, 203, 206, 0.2)',
+        borderColor: chartChrome().rightPriceScale.borderColor,
         visible: true,
       },
       timeScale: {
-        borderColor: 'rgba(197, 203, 206, 0.2)',
+        borderColor: chartChrome().timeScale.borderColor,
         timeVisible: true,
         secondsVisible: false,
         // Room after the newest candle: with none, its time label sat on the price scale's
@@ -363,7 +380,7 @@ function applyIndicators() {
 
       // Overbought/Oversold lines
       rsiUpperLine = chart.addSeries(LineSeries, {
-        color: 'rgba(255, 255, 255, 0.15)',
+        color: rsiGuideColor(),
         lineWidth: 1,
         lineStyle: 2,
         priceLineVisible: false,
@@ -371,7 +388,7 @@ function applyIndicators() {
       }, rsiPane);
 
       rsiLowerLine = chart.addSeries(LineSeries, {
-        color: 'rgba(255, 255, 255, 0.15)',
+        color: rsiGuideColor(),
         lineWidth: 1,
         lineStyle: 2,
         priceLineVisible: false,
@@ -458,6 +475,14 @@ watch(() => props.candles, () => {
   }
 });
 
+watch(resolvedTheme, () => {
+  if (!chart) return;
+  chart.applyOptions(chartChrome());
+  const color = rsiGuideColor();
+  rsiUpperLine?.applyOptions({ color });
+  rsiLowerLine?.applyOptions({ color });
+});
+
 // Watch for indicator toggle — only reapply overlays, no full rebuild
 watch(() => props.indicators, () => {
   if (chart) {
@@ -490,7 +515,7 @@ onBeforeUnmount(() => {
 }
 
 .chart-fallback {
-  background: rgba(0, 0, 0, 0.2);
+  background: var(--g-veil-20);
   border-radius: var(--g-r-control);
 }
 </style>

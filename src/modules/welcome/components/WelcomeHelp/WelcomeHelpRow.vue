@@ -40,7 +40,7 @@ const { t } = useTranslation();
   cursor: pointer;
   transition: background-color var(--g-dur-fast) var(--g-ease);
 }
-.whelp-row:hover { background-color: rgba(255, 255, 255, 0.04); }
+.whelp-row:hover { background-color: var(--g-tint-04); }
 
 .whelp-row__copy {
   flex: 1 1 auto;

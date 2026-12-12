@@ -57,7 +57,6 @@
                 :placeholder="isMainnet ? $t('wallet.enterRecipientOrHandle') : $t('wallet.enterRecipientAddress')"
                 variant="outlined"
                 density="compact"
-                theme="dark"
                 rows="2"
                 no-resize
                 hide-details="auto"
@@ -148,7 +147,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(adaAmount, 6) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -189,7 +187,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(token.sendAmount, token.decimals ?? 0) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -217,7 +214,6 @@
                     :placeholder="$t('assets.searchAssets')"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details
                     class="mini-input mb-1"
                     prepend-inner-icon="mdi-magnify"
@@ -260,7 +256,6 @@
                       :placeholder="$t('assets.searchAssets')"
                       variant="outlined"
                       density="compact"
-                      theme="dark"
                       hide-details
                       class="mini-input mb-1"
                       prepend-inner-icon="mdi-magnify"
@@ -384,7 +379,6 @@
                   :type="showPassword ? 'text' : 'password'"
                   variant="outlined"
                   density="compact"
-                  theme="dark"
                   hide-details="auto"
                   :error-messages="passwordError"
                   class="mini-input"

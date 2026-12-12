@@ -16,7 +16,7 @@
       </div>
 
       <!-- Margin Mode Dialog -->
-      <v-dialog v-model="showMarginDialog" max-width="420" theme="dark">
+      <v-dialog v-model="showMarginDialog" max-width="420">
         <v-card class="perps-modal">
           <div class="perps-modal__header">
             <span class="perps-modal__title">{{ $t('perpetuals.marginMode') }}</span>
@@ -57,7 +57,7 @@
       </v-dialog>
 
       <!-- Leverage Dialog -->
-      <v-dialog v-model="showLeverageDialog" max-width="420" theme="dark">
+      <v-dialog v-model="showLeverageDialog" max-width="420">
         <v-card class="perps-modal">
           <div class="perps-modal__header">
             <span class="perps-modal__title">{{ $t('perpetuals.adjustLeverage') }}</span>
@@ -96,7 +96,7 @@
       </v-dialog>
 
       <!-- Position Mode Dialog -->
-      <v-dialog v-model="showPosModeDialog" max-width="420" theme="dark">
+      <v-dialog v-model="showPosModeDialog" max-width="420">
         <v-card class="perps-modal">
           <div class="perps-modal__header">
             <span class="perps-modal__title">{{ $t('perpetuals.positionMode') }}</span>
@@ -184,7 +184,7 @@
               <v-icon size="12" class="ml-1">mdi-chevron-down</v-icon>
             </span>
           </template>
-          <v-list density="compact" theme="dark" class="of-asset-list">
+          <v-list density="compact" class="of-asset-list">
             <v-list-item
               v-for="a in ['USD', baseAsset]"
               :key="a"

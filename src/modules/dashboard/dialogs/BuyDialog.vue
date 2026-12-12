@@ -70,7 +70,7 @@
                 >
                   <v-progress-circular size="60" color="primary" indeterminate v-show="loading" />
                   <iframe v-if="url && method" v-show="!loading"
-                    style="border-radius: 24px; border: 1px solid #454545"
+                    style="border-radius: 24px; border: 1px solid var(--g-line-454)"
                     allow="accelerometer; autoplay; camera; gyroscope; payment"
                     height="100%"
                     :src="url"

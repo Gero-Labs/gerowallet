@@ -35,7 +35,7 @@
       <div class="px-4 py-2">
         <v-checkbox
           class="mt-0"
-          color="#00DFF3"
+          color="var(--g-cyan-bright)"
           v-model="consent"
           hide-details
           :label="$t('navigation.viewAddressAndBalance')"

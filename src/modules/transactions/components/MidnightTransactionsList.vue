@@ -63,7 +63,7 @@
               </v-badge>
             </v-btn>
           </template>
-          <v-card class="glass-popover" theme="dark">
+          <v-card class="glass-popover">
             <v-card-text class="pa-3">
               <div class="t-label mb-1">{{ $t('transactions.dateRange') }}</div>
               <div class="d-flex align-center" style="gap: 6px">
@@ -95,7 +95,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                   />
                 </v-menu>
@@ -127,7 +126,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                   />
                 </v-menu>
@@ -516,9 +514,9 @@ function typeLabel(type: MidnightTransactionType): string {
 function amountColor(type: MidnightTransactionType): string {
   // While Midnight data is rebuilt these are the last rows the wallet knew: metadata, not news.
   if (midnightRefreshing.value) return 'var(--g-text-3)';
-  if (type === 'receive') return '#47CD89';
-  if (type === 'send') return '#F97066';
-  return '#c4c4c4';
+  if (type === 'receive') return 'var(--g-success)';
+  if (type === 'send') return 'var(--g-error)';
+  return 'var(--g-icon-muted)';
 }
 
 function formatAmountSigned(tx: MidnightTransaction): string {
@@ -595,7 +593,7 @@ onMounted(loadSponsorAttribution);
 .mn-tx-list__title {
   font-size: 13px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--g-text-a85);
 }
 
 .mn-tx-list__toolbar {
@@ -617,7 +615,7 @@ onMounted(loadSponsorAttribution);
   padding: 32px 0;
   text-align: center;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--g-text-a40);
 }
 
 .mn-tx-list__hidden-notice {
@@ -632,7 +630,7 @@ onMounted(loadSponsorAttribution);
 .mn-tx-row-wrap {
   display: flex;
   align-items: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid var(--g-tint-05);
 }
 
 .mn-tx-row-wrap:last-child {
@@ -685,12 +683,12 @@ onMounted(loadSponsorAttribution);
 .mn-tx-row__type {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--g-text-a85);
 }
 
 .mn-tx-row__meta {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -704,7 +702,7 @@ onMounted(loadSponsorAttribution);
   flex-shrink: 0;
   font-family: 'Roboto Mono', monospace;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
 }
 
 .mn-tx-row__amount {

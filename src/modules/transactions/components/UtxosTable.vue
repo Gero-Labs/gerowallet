@@ -58,7 +58,7 @@
               <div style="font-size: 13px; white-space: nowrap;">
                 {{ formatAda(item.lovelace) }} <span style="opacity: 0.6; font-size: 11px">ADA</span>
               </div>
-              <div v-if="item.tokenCount > 0" style="font-size: 11px; color: #c4c4c4; white-space: nowrap">
+              <div v-if="item.tokenCount > 0" style="font-size: 11px; color: var(--g-icon-muted); white-space: nowrap">
                 +{{ item.tokenCount }} {{ $t('transactions.tokens').toLowerCase() }}
               </div>
             </div>
@@ -185,10 +185,10 @@ function handleRowClick(_event: Event, { item }: { item: UtxoRow }) {
   cursor: pointer;
 }
 .utxos-table :deep(tr:hover) {
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: var(--g-tint-05) !important;
 }
 .utxos-table :deep(tr.selected-utxo) {
-  background: rgba(255, 255, 255, 0.08) !important;
+  background: var(--g-tint-08) !important;
 }
 .table-container {
   overflow-y: auto;

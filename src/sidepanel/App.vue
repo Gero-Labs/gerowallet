@@ -116,6 +116,7 @@ import { useNotifyPresent } from '@/shared/composables/useNotifyPresent';
 import { Wallet } from '@/models/types';
 import { secretsWallet, secretsWalletId } from '@/shared/utils/walletAccount';
 import { useChainContext } from './composables/useChainContext';
+import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
 
@@ -126,6 +127,8 @@ useNotifyPresent('sidepanel');
 // Initialize chain context — applies CSS variables for the active wallet's theme.
 // Other components that call useChainContext() reuse the singleton CSS-variable watcher.
 useChainContext();
+// Keeps data-theme in step with the stored appearance and the system scheme.
+startAppearanceSync();
 // Token names on Midnight screens come from Nexus's catalog (midnightTokenCatalog.ts).
 useMidnightTokenCatalog();
 

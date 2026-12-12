@@ -10,7 +10,6 @@
       prepend-inner-icon="mdi-magnify"
       clearable
       class="pool-search mb-3"
-      theme="dark"
     />
 
     <!-- Filter toggles -->
@@ -43,7 +42,7 @@
     <!-- Pool List -->
     <div v-else class="pool-list">
       <div v-if="pools.length === 0" class="text-center py-6">
-        <v-icon color="grey" class="mb-2">mdi-database-off-outline</v-icon>
+        <v-icon color="var(--g-icon-faint)" class="mb-2">mdi-database-off-outline</v-icon>
         <div class="grey--text text-caption">No pools found</div>
       </div>
 

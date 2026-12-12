@@ -42,7 +42,7 @@
 @mixin gradient-button {
   @include button-base;
   background: $primary-gradient;
-  color: white;
+  color: white; // theme-invariant: text on the cyan gradient
   border-image: linear-gradient(135deg, #00dff3 0%, #00818d 100%) 1;
   box-shadow: $shadow-button;
 

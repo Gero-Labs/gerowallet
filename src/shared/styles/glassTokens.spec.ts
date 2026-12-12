@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// The glass materials and base styles read theme tokens. Dark must render
+// pixel-identical to the pre-theme build, so each token's DARK value is pinned
+// to the exact literal it replaced. Change one here only with a dark-theme
+// design decision behind it.
+const read = (name: string): string => readFileSync(join(__dirname, name), 'utf8');
+const tokens = read('tokens.css');
+const glassCss = read('liquid-glass.css');
+const glassScss = read('_glass.scss');
+const baseline = read('baseline.css');
+const compat = read('vuetify-compat.css');
+
+const block = (selector: string): string => {
+  const at = tokens.indexOf(`${selector} {`);
+  expect(at, selector).toBeGreaterThan(-1);
+  return tokens.slice(at, tokens.indexOf('\n}', at));
+};
+const darkBlock = block(':root');
+const lightBlock = block(":root[data-theme='light']");
+const valueIn = (text: string, name: string): string | undefined =>
+  (text.match(new RegExp(`^\\s*${name}:\\s*([^;]+);`, 'm')) || [])[1]?.trim();
+
+const DARK_LITERALS: Record<string, string> = {
+  '--g-glass-chrome-fill': 'rgba(0, 0, 0, 0)',
+  '--g-glass-chrome-solid': 'rgba(0, 0, 0, 0.96)',
+  '--g-glass-overlay-sheen':
+    'linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%)',
+  '--g-glass-overlay-fill': 'rgba(18, 21, 28, 0.68)',
+  '--g-glass-overlay-highlight': 'rgba(255, 255, 255, 0.18)',
+  '--g-glass-shade': 'rgba(255, 255, 255, 0.04)',
+  '--g-glass-solid': 'rgba(18, 21, 28, 0.98)',
+  '--g-glass-popover-fill': 'rgba(18, 21, 28, 0.97)',
+  '--g-glass-fill': 'rgba(0, 0, 0, 0.4)',
+  '--g-glass-liquid-sheen':
+    'linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%)',
+  '--g-glass-liquid-fill': 'rgba(12, 15, 21, 0.42)',
+  '--g-glass-highlight': 'rgba(255, 255, 255, 0.24)',
+  '--g-glass-fill-tier': 'rgba(18, 21, 28, 0.3)',
+  '--g-glass-fill-tier-hover': 'rgba(18, 21, 28, 0.5)',
+  '--g-glass-fill-tier-active': 'rgba(18, 21, 28, 0.62)',
+  '--g-shimmer': 'rgba(255, 255, 255, 0.06)',
+  '--g-scrollbar-hover': 'rgba(255, 255, 255, 0.22)',
+  '--g-chip-neutral': 'rgb(85, 85, 85)',
+};
+
+// Modal scrims: dark was --g-canvas (#000000) or `black`; light must stay a dark
+// ink, never the white canvas. Vuetify applies its own scrim opacity.
+const SCRIM_DARK = '#000';
+const SCRIM_SITES = [
+  '../dialogs/BaseDialog.vue',
+  '../../sidepanel/components/perps/TwapOrderDialog.vue',
+  '../../modules/help/HelpSupportAction.vue',
+];
+
+// Covers: overlays whose own content (a form, QR instructions, a camera scanner)
+// is drawn ON the scrim. Dark keeps the black they rendered with (Vuetify's #000
+// default or --g-scrim); light needs a pale cover so the ink text stays readable.
+const COVER_SITES = [
+  '../../modules/navigation/dialogs/BackupWalletDialog.vue',
+  '../../popup/modules/views/SignTx.vue',
+  '../../popup/modules/views/DappSignData.vue',
+  '../../popup/modules/views/BitcoinSignPsbt.vue',
+];
+
+// Any color literal: rgb()/rgba()/hsl()/hsla() or a hex.
+const COLOR_LITERAL = /(?:rgba?|hsla?)\(\s*\d|#[0-9a-f]{3,8}\b/i;
+
+describe('glass and base-style theme tokens', () => {
+  it.each(Object.entries(DARK_LITERALS))('%s keeps its pre-theme dark value', (name, literal) => {
+    expect(valueIn(darkBlock, name)).toBe(literal);
+  });
+
+  it.each(Object.keys(DARK_LITERALS))('%s has a light value of its own', (name) => {
+    const light = valueIn(lightBlock, name);
+    expect(light).toBeDefined();
+    expect(light).not.toBe(DARK_LITERALS[name]);
+  });
+
+  it.each(Object.keys(DARK_LITERALS))('%s is read by a material or base style', (name) => {
+    expect([glassCss, glassScss, baseline, compat].some((f) => f.includes(`var(${name})`))).toBe(true);
+  });
+
+  it.each([
+    ['liquid-glass.css', glassCss],
+    ['_glass.scss', glassScss],
+  ])('%s holds no color literal', (_name, text) => {
+    const offenders = text.split('\n').filter((line) => COLOR_LITERAL.test(line));
+    expect(offenders).toEqual([]);
+  });
+
+  it('baseline and vuetify-compat hold no neutral literal', () => {
+    for (const text of [baseline, compat]) {
+      expect(text).not.toMatch(/rgba?\(\s*(?:255\s*,\s*255\s*,\s*255|0\s*,\s*0\s*,\s*0|85\s*,\s*85\s*,\s*85)\b/);
+    }
+  });
+
+  it('--g-scrim keeps the dark black and is a dark ink in light', () => {
+    expect(valueIn(darkBlock, '--g-scrim')).toBe(SCRIM_DARK);
+    expect(valueIn(lightBlock, '--g-scrim')).toBe('#0F1A24');
+  });
+
+  it.each(SCRIM_SITES)('%s dims with --g-scrim', (path) => {
+    const text = read(path);
+    expect(text).not.toMatch(/scrim="(?:var\(--g-canvas\)|black)"/);
+    expect(text).toContain('scrim="var(--g-scrim)"');
+  });
+
+  it('--g-scrim-cover keeps the dark black and is a pale cover in light', () => {
+    expect(valueIn(darkBlock, '--g-scrim-cover')).toBe(SCRIM_DARK);
+    expect(valueIn(lightBlock, '--g-scrim-cover')).toBe('#F6F8FA');
+  });
+
+  it.each(COVER_SITES)('%s covers with --g-scrim-cover', (path) => {
+    const text = read(path);
+    expect(text).not.toContain('scrim="var(--g-scrim)"');
+    expect(text).toContain('scrim="var(--g-scrim-cover)"');
+    expect(text).not.toMatch(/scrimText/);
+  });
+
+  it('class and mixin of each material read the same tokens', () => {
+    // [mixin, tokens, has a class form] — the tier states exist as mixins only.
+    const pairs: Array<[string, string[], boolean]> = [
+      ['g-glass-panel', ['--g-glass-fill'], true],
+      ['g-glass-tier', ['--g-glass-fill-tier'], true],
+      ['g-glass-tier-hover', ['--g-glass-fill-tier-hover'], false],
+      ['g-glass-tier-active', ['--g-glass-fill-tier-active'], false],
+      ['g-glass-overlay', ['--g-glass-overlay-sheen', '--g-glass-overlay-fill', '--g-glass-solid'], true],
+      ['g-glass-chrome', ['--g-glass-chrome-fill', '--g-glass-chrome-solid'], true],
+    ];
+    for (const [mixin, names, hasClass] of pairs) {
+      const at = glassScss.indexOf(`@mixin ${mixin}(`);
+      expect(at, mixin).toBeGreaterThan(-1);
+      const body = glassScss.slice(at, glassScss.indexOf('\n}', at));
+      for (const name of names) {
+        expect(body, `${mixin} ${name}`).toContain(`var(${name})`);
+        if (hasClass) expect(glassCss, `liquid-glass.css ${name}`).toContain(`var(${name})`);
+      }
+    }
+  });
+});

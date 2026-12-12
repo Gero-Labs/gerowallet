@@ -168,7 +168,7 @@ function remoteDestination(answer: HelpResult) {
   display: flex; flex-direction: column; gap: 2px; padding: var(--g-s-3); border-radius: var(--g-r-control); color: var(--g-text-1); text-decoration: none;
   transition: background-color var(--g-dur-fast) var(--g-ease);
 }
-.result-row:hover { background-color: rgba(255, 255, 255, 0.03); }
+.result-row:hover { background-color: var(--g-tint-03); }
 .result-title { font-size: 14px; font-weight: 500; line-height: 20px; }
 .results-more { align-self: center; margin: var(--g-s-3) 0; }
 .help-empty { padding: var(--g-s-5) var(--g-s-3); }

@@ -515,7 +515,7 @@ onActivated(() => {
 .vault-gov__card--tight { padding: var(--g-s-4); gap: var(--g-s-3); }
 .vault-gov__card h2 { margin: 0; }
 .vault-gov__hero { position: relative; overflow: hidden; }
-.vault-gov__hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2)); }
+.vault-gov__hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--g-grad-ui); }
 .vault-gov__row { display: flex; justify-content: space-between; align-items: center; gap: var(--g-s-3); flex-wrap: wrap; }
 .vault-gov__title { display: flex; align-items: center; gap: var(--g-s-2); }
 .vault-gov__dot { width: 10px; height: 10px; border-radius: var(--g-r-pill); background: var(--g-text-3); }

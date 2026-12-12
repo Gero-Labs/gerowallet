@@ -71,6 +71,18 @@ async function loadOrderBook() {
 }
 
 import { formatCompact } from '@/modules/market/utils/formatters';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
+
+// Axis text, grid and scale border: the dark values the chart always had, the
+// same light values as the shared TradingViewChart.
+function chartChrome() {
+  const dark = resolvedTheme.value === 'dark';
+  return {
+    layout: { textColor: dark ? '#D1D4DC' : '#3C4955' },
+    grid: { horzLines: { color: dark ? 'rgba(197,203,206,0.07)' : 'rgba(197, 203, 206, 0.5)' } },
+    rightPriceScale: { borderColor: dark ? 'rgba(197,203,206,0.2)' : 'rgba(197, 203, 206, 0.8)' },
+  };
+}
 
 function renderChart() {
   if (!chartEl.value || !orderBook.value) return;
@@ -125,12 +137,10 @@ function renderChart() {
     layout: {
       attributionLogo: false,
       background: { type: 'solid', color: 'transparent' } as SolidColor,
-      textColor: '#D1D4DC',
+      textColor: chartChrome().layout.textColor,
     },
-    grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(197,203,206,0.07)' } },
-    rightPriceScale: {
-      borderColor: 'rgba(197,203,206,0.2)',
-    },
+    grid: { vertLines: { visible: false }, horzLines: chartChrome().grid.horzLines },
+    rightPriceScale: chartChrome().rightPriceScale,
     timeScale: { visible: false },
     crosshair: { mode: 0 },
     localization: {
@@ -165,6 +175,7 @@ function renderChart() {
 
 watch([() => props.policyId, () => props.assetName], () => loadOrderBook());
 watch(depthSource, () => loadOrderBook());
+watch(resolvedTheme, () => chart?.applyOptions(chartChrome()));
 
 // Re-render chart when container becomes visible / resizes (tab switch)
 let resizeObserver: ResizeObserver | null = null;
@@ -190,11 +201,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .depth-chart-container {
-  border: 1px solid rgba(255,255,255,0.06);
+  border: 1px solid var(--g-tint-06);
   border-radius: 8px;
   padding: 12px;
 }
 .depth-area { border-radius: 6px; overflow: hidden; }
-.depth-toggle { background: rgba(255,255,255,0.04) !important; }
+.depth-toggle { background: var(--g-tint-04) !important; }
 .depth-toggle :deep(.v-btn) { font-size: 10px !important; text-transform: none !important; letter-spacing: 0; }
 </style>

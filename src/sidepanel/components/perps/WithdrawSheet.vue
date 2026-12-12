@@ -151,7 +151,6 @@
           :label="$t('perpetuals.spendingPassword')"
           variant="outlined"
           density="compact"
-          theme="dark"
           hide-details
           class="perp-input mt-3"
           :type="showPassword ? 'text' : 'password'"
@@ -839,8 +838,8 @@ watch(() => props.modelValue, (val) => {
 .message-body.collapsed {
   max-height: 60px;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 50%, transparent 100%);
-          mask-image: linear-gradient(180deg, #000 50%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 50%, transparent 100%); /* theme-invariant: a mask reads only alpha */
+          mask-image: linear-gradient(180deg, #000 50%, transparent 100%); /* theme-invariant: a mask reads only alpha */
 }
 
 /* ── Banners ── */

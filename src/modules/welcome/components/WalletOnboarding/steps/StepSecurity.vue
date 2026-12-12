@@ -38,7 +38,7 @@
               <span class="security-tile__name t-body-sm">{{ $t('welcome.passKeyMethod') }}</span>
               <v-tooltip location="bottom"  max-width="260" content-class="custom-tooltip">
                 <template v-slot:activator="{ props: activatorProps }">
-                  <v-icon v-bind="activatorProps" size="x-small" class="ml-auto" color="grey lighten-1"  @click.stop>mdi-information-outline</v-icon>
+                  <v-icon v-bind="activatorProps" size="x-small" class="ml-auto" color="var(--g-icon-faint)"  @click.stop>mdi-information-outline</v-icon>
                 </template>
                 <span class="t-body-sm">{{ $t('welcome.passKeyLearnMoreFull') }}</span>
               </v-tooltip>
@@ -58,7 +58,7 @@
             @click="pickMethod('password')"
           >
             <div class="security-tile__head">
-              <v-icon size="15" color="grey lighten-1">mdi-key-variant</v-icon>
+              <v-icon size="15" color="var(--g-icon-faint)">mdi-key-variant</v-icon>
               <span class="security-tile__name t-body-sm">{{ $t('welcome.passwordMethod') }}</span>
             </div>
             <span class="security-tile__sub t-caption mt-2">{{ $t('welcome.passwordMethodDesc') }}</span>

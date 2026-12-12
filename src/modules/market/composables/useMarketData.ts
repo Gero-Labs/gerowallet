@@ -65,6 +65,14 @@ export interface MarketToken {
   /** Holdings rows only: the ADA held by the wallet's own Gero listings (their deposits), owned
    *  but not spendable until the listing is bought or cancelled. */
   isListed?: boolean;
+  /** Holdings rows only: the part of `balance` staked in each dApp (decimals applied), valued at
+   *  the row's price. Absent when nothing of the unit is staked. */
+  stakedInDapps?: { dappName: string; balance: number; value: number }[];
+  /** Holdings rows only: the spendable part of `balance` (decimals applied). Set where part or all
+   *  of the row is not spendable through Gero. The token detail shows it as the Available line;
+   *  Send, swap and max never read a holdings row: they size from walletStore.tokens, whose
+   *  records hold only this part. */
+  availableBalance?: number;
   /** Holdings rows only: locked at the PLB address AND listed in the CIP-113 registry (issue 1267). */
   cip113Registered?: boolean;
   // Stable row identity: a unit can appear twice (spendable + locked), and `unit`
