@@ -390,6 +390,47 @@ export const walletStore = reactive<WalletStore>({
 const STORE_NAME = 'walletStore';
 const context = getContextType();
 
+/** Every field that belongs to the logged wallet, emptied: what a wallet switch clears. */
+function emptyWalletData(): Partial<WalletStore> {
+  return {
+    account: null,
+    transactions: [],
+    utxos: [],
+    collateral: null,
+    keys: null,
+    tokens: {},
+    collections: {},
+    programmableTokens: {},
+    programmableLockedLovelace: '0',
+    programmableLockedLovelaceOutsideStake: '0',
+    dappStaked: {},
+    dappStakedLockedLovelace: '0',
+    listedListings: [],
+    unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
+    rewards: [],
+    contacts: {},
+    connectedDapps: [],
+    bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+    bitcoinHistoryTruncated: false,
+    solana: emptySolanaState(),
+    solanaTransactions: [],
+    solanaNfts: {},
+    solanaAssets: [],
+  };
+}
+
+/** The fields only a UTxO set fills (WalletBg.applyUtxos): spendable outputs and what is derived from them. */
+const UTXO_HOLDING_FIELDS = [
+  'utxos', 'collateral', 'tokens', 'collections', 'unconfirmedFunds',
+  'programmableTokens', 'programmableLockedLovelace', 'programmableLockedLovelaceOutsideStake',
+  'dappStaked', 'dappStakedLockedLovelace', 'listedListings',
+] as const satisfies readonly (keyof WalletStore)[];
+
+function walletIdOf(wallet: unknown): string | null {
+  const id = (wallet as { id?: unknown } | null | undefined)?.id;
+  return id == null ? null : String(id);
+}
+
 /**
  * Persisted to IndexedDB, not chrome.storage (see storeCache.ts). These are the
  * multi-MB fields. Everything else stays in the small `walletStore` record that
@@ -454,6 +495,19 @@ if (context === 'browser') {
     });
   };
   storeMessaging.subscribe(STORE_NAME, (updates: Partial<WalletStore>) => {
+    // A page that missed a wallet switch (its port was down) learns of it from the next snapshot, whose
+    // bulk fields may follow by reference, read from the cache later (onRefs). Until then nothing of the
+    // previous wallet may be shown beside the new one, so its data is emptied first, as the worker's
+    // own switch does. A live switch has already sent the emptied fields before the new wallet.
+    if ('loggedWallet' in updates) {
+      const shown = walletIdOf(walletStore.loggedWallet);
+      if (shown !== null && shown !== walletIdOf(updates.loggedWallet)) {
+        const emptied = emptyWalletData() as Record<string, unknown>;
+        for (const field of Object.keys(emptied)) {
+          if (!(field in updates)) (walletStore as unknown as Record<string, unknown>)[field] = emptied[field];
+        }
+      }
+    }
     // Apply updates to the observable state
     Object.keys(updates).forEach(key => {
       if (key in walletStore) {
@@ -1021,6 +1075,19 @@ export default {
     LoadingState.setLoadingTxs(false);
   },
 
+  /**
+   * Empty what only a UTxO set fills, for a login whose wallet database gives no complete set
+   * (WalletBg.loadCachedUtxos). A resumed login keeps what the worker restored, and that must not
+   * outlive the set it came from: the previous worker's outputs, or small fields read back from
+   * chrome.storage.local, which a content script can write.
+   */
+  clearUtxoHoldings() {
+    const empty = emptyWalletData();
+    const cleared = Object.fromEntries(UTXO_HOLDING_FIELDS.map((field) => [field, empty[field]])) as Partial<WalletStore>;
+    Object.assign(walletStore, cleared);
+    broadcastFromBackground(cleared);
+  },
+
   clearForWalletSwitch() {
     // Reconnect price service for the new wallet context
     priceService.disconnect();
@@ -1030,31 +1097,7 @@ export default {
 
     // Clear all wallet-specific data immediately during wallet switching
     // This prevents cross-wallet data contamination
-    const clearedState: Partial<WalletStore> = {
-      account: null,
-      transactions: [],
-      utxos: [],
-      collateral: null,
-      keys: null,
-      tokens: {},
-      collections: {},
-      programmableTokens: {},
-      programmableLockedLovelace: '0',
-      programmableLockedLovelaceOutsideStake: '0',
-      dappStaked: {},
-      dappStakedLockedLovelace: '0',
-      listedListings: [],
-      unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
-      rewards: [],
-      contacts: {},
-      connectedDapps: [],
-      bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
-      bitcoinHistoryTruncated: false,
-      solana: emptySolanaState(),
-      solanaTransactions: [],
-      solanaNfts: {},
-      solanaAssets: [],
-    };
+    const clearedState = emptyWalletData();
 
     // Apply to a local state
     Object.assign(walletStore, clearedState);

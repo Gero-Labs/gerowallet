@@ -1246,22 +1246,31 @@ export class WalletBg {
   /**
    * Load persisted UTxOs from per-wallet DB. Fast — no server needed.
    */
+  /**
+   * Login's UTxO set from the per-wallet DB. A login that resumes the store a restarted worker
+   * restored (resumeRestoredWallet) still holds the previous worker's set, so whatever this cannot
+   * replace is emptied: no rows (a failed or interrupted write leaves none), an unreadable table, and
+   * the halves a cache written before the partition was persisted does not hold. Sync fills them.
+   */
   public async loadCachedUtxos() {
     try {
       const db = await this.getDb();
       const table = db.table('utxos');
       const rows = await table.toArray();
-      if (!rows || rows.length === 0) return;
+      if (rows && rows.length > 0) {
+        debugLog(`📦 Loading ${rows.length} persisted UTxOs from DB`);
 
-      debugLog(`📦 Loading ${rows.length} persisted UTxOs from DB`);
-
-      // Both halves go back through applyUtxos, which re-runs classifyUtxoAddress over
-      // them — the cache supplies the UTxOs, never the verdict.
-      const { utxos, partitionKnown } = readCachedUtxoRows(rows);
-      await this.applyUtxos(utxos, false, partitionKnown);
+        // Both halves go back through applyUtxos, which re-runs classifyUtxoAddress over
+        // them — the cache supplies the UTxOs, never the verdict.
+        const { utxos, partitionKnown } = readCachedUtxoRows(rows);
+        if (!partitionKnown) WalletStore.clearUtxoHoldings();
+        await this.applyUtxos(utxos, false, partitionKnown);
+        return;
+      }
     } catch (e) {
       debugLog('Failed to load cached UTxOs:', e);
     }
+    WalletStore.clearUtxoHoldings();
   }
 
   /**

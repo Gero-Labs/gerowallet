@@ -76,6 +76,12 @@ export interface StorePersisterOptions {
 /** The longest a bulk read at hydration may hold writes back (hydrateWith's `bulk`). */
 export const BULK_HYDRATE_TIMEOUT_MS = 3_000;
 
+/**
+ * The longest a page waits for its own hydration and store-cache read before it asks the worker for
+ * the fields a snapshot named (adoptBulkRefs). A stalled IndexedDB must not leave a page without them.
+ */
+export const BULK_REFS_WAIT_MS = 10_000;
+
 /** `promise`'s value, or null when it takes longer than `ms` (or fails). */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -344,25 +350,25 @@ export class StorePersister {
    * for `after` (the page's own hydration, which usually holds them already). A field the port
    * delivered after the snapshot is left alone; that value is newer. Returns the fields that could not
    * be read with the named fingerprint (the worker wrote a newer copy, or the cache failed): the
-   * caller asks the worker for those.
+   * caller asks the worker for those. Hydration and the read together get BULK_REFS_WAIT_MS; past
+   * that the fields still wanted count as missing, and a read that answers later is not applied.
    */
   async adoptBulkRefs(refs: Record<string, string>, after?: Promise<unknown>): Promise<string[]> {
     const named = Object.entries(refs).filter(([field, fp]) => this.bulkFields.has(field) && typeof fp === 'string');
     const seen = new Map(named.map(([field]) => [field, this.deliveries.get(field) ?? 0]));
     const unchanged = (field: string) => (this.deliveries.get(field) ?? 0) === seen.get(field);
-    try {
-      await after;
-    } catch {
-      // The cache read below decides.
-    }
+    const deadline = Date.now() + BULK_REFS_WAIT_MS;
+    // A hydration that fails or does not end: the cache read below decides.
+    if (after) await withTimeout(after, BULK_REFS_WAIT_MS);
     const wanted = named.filter(([field, fp]) => unchanged(field) && this.heldFingerprint(field) !== fp);
     if (wanted.length === 0) return [];
-    let entries = new Map<string, StoreCacheEntry>();
-    try {
-      entries = await this.bulk.read(wanted.map(([field]) => this.bulkKey(field)));
-    } catch (error) {
+    const left = deadline - Date.now();
+    if (left <= 0) return wanted.map(([field]) => field);
+    const read = this.bulk.read(wanted.map(([field]) => this.bulkKey(field))).catch((error: unknown) => {
       console.error(`Failed to read cached ${this.options.storeName}:`, error);
-    }
+      return null;
+    });
+    const entries = (await withTimeout(read, left)) ?? new Map<string, StoreCacheEntry>();
     const missing: string[] = [];
     for (const [field, fp] of wanted) {
       if (!unchanged(field)) continue;

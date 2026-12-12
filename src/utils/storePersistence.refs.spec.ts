@@ -6,7 +6,7 @@
 // older value than the one the worker holds.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
-import { StorePersister, jsonFingerprint, type BulkStorage, type CompactStorage } from './storePersistence';
+import { BULK_REFS_WAIT_MS, StorePersister, jsonFingerprint, type BulkStorage, type CompactStorage } from './storePersistence';
 import type { StoreCacheEntry } from './storeCache';
 
 class MemoryCompact implements CompactStorage {
@@ -25,8 +25,11 @@ class MemoryBulk implements BulkStorage {
   writes = 0;
   failWrite = 0;
   failRead = 0;
+  /** While set, a read waits for it: an IndexedDB request that has not answered yet. */
+  gate: Promise<void> | null = null;
   async read(keys: string[]) {
     this.reads++;
+    if (this.gate) await this.gate;
     if (this.failRead > 0) {
       this.failRead--;
       throw new Error('IndexedDB unavailable');
@@ -276,6 +279,75 @@ describe('bulk fields by reference', () => {
       hydrated();
       expect(await adopted).toEqual([]);
       expect(page.items).toEqual(items(2, 500));
+    });
+
+    it('keeps a value the port delivered while the cache read was under way', async () => {
+      const { worker } = await workerWith(items(30));
+      const page = fresh();
+      const pagePersister = persisterFor(page, compact, bulk);
+      let answered!: () => void;
+      bulk.gate = new Promise<void>((resolve) => { answered = resolve; });
+      const adopted = pagePersister.adoptBulkRefs(worker.bulkRefs());
+      await vi.waitFor(() => expect(bulk.reads).toBe(1));
+
+      page.items = items(2, 500);
+      pagePersister.noteDelivered('items');
+      answered();
+      expect(await adopted).toEqual([]);
+      expect(page.items).toEqual(items(2, 500));
+    });
+
+    describe('a page whose own storage does not answer', () => {
+      beforeEach(() => vi.useFakeTimers());
+      afterEach(() => vi.useRealTimers());
+
+      it('stops waiting for a hydration that never ends and asks the worker', async () => {
+        const { worker } = await workerWith(items(30));
+        const page = fresh();
+        const pagePersister = persisterFor(page, compact, bulk);
+        bulk.gate = new Promise<void>(() => {});
+        let missing: string[] | undefined;
+        void pagePersister.adoptBulkRefs(worker.bulkRefs(), new Promise<void>(() => {})).then((fields) => { missing = fields; });
+
+        await vi.advanceTimersByTimeAsync(BULK_REFS_WAIT_MS - 1);
+        expect(missing).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(missing).toEqual(['items']);
+      });
+
+      it('stops waiting for a cache read that never answers, and asks only for what the port has not sent since', async () => {
+        const { state, worker } = await workerWith(items(30));
+        const page = fresh();
+        const pagePersister = persisterFor(page, compact, bulk);
+        const ready = pagePersister.hydrate();
+        await vi.advanceTimersByTimeAsync(0);
+        await ready;
+        state.items = items(31);
+        worker.markDirty(['items']);
+        const written = worker.flush();
+        await vi.advanceTimersByTimeAsync(0);
+        await written;
+        // The snapshot names both fields at copies this page does not hold; the read then stalls.
+        const refs = { items: worker.bulkRefs()['items'], index: '1|2|3' };
+        let answered!: () => void;
+        bulk.gate = new Promise<void>((resolve) => { answered = resolve; });
+        let missing: string[] | undefined;
+        void pagePersister.adoptBulkRefs(refs).then((fields) => { missing = fields; });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(bulk.reads).toBe(2);
+        const before = page.items;
+
+        page.index = { fresh: 1 };
+        pagePersister.noteDelivered('index');
+        await vi.advanceTimersByTimeAsync(BULK_REFS_WAIT_MS);
+        expect(missing).toEqual(['items']);
+
+        // A read that answers after the deadline changes nothing: the worker's answer is on its way.
+        answered();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(page.items).toBe(before);
+        expect(page.index).toEqual({ fresh: 1 });
+      });
     });
 
     it('asks for a field the cache holds at another fingerprint, or cannot read', async () => {

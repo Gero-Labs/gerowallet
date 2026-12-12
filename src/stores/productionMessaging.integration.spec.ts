@@ -292,4 +292,39 @@ describe('walletStore bulk fields over the port', () => {
     expect(walletStoreToPage().values).toEqual(['transactions']);
     expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
   });
+
+  it('a page that missed a wallet switch never shows the new wallet with the old wallet\'s data', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'wallet-1' }]);
+    worker.wallet.default.setTokens({ 'asset-1': { quantity: '1' } });
+    await worker.wallet.flushWalletStorePersistence();
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'wallet-1' }]));
+
+    // The page's port drops (the worker restarted, or the page slept) while the worker switches wallet.
+    env.disconnects.forEach(disconnect => disconnect());
+    worker.wallet.default.clearForWalletSwitch();
+    worker.wallet.default.setLoggedWallet({ id: 2, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'wallet-2' }]);
+    worker.wallet.default.setTokens({ 'asset-2': { quantity: '2' } });
+    await worker.wallet.flushWalletStorePersistence();
+
+    const mixed: string[] = [];
+    watch(
+      () => [page.wallet.walletStore.loggedWallet?.id, page.wallet.walletStore.transactions, page.wallet.walletStore.tokens] as const,
+      ([id, transactions, tokens]) => {
+        if (id !== 2) return;
+        if (JSON.stringify(transactions).includes('wallet-1')) mixed.push('transactions');
+        if (JSON.stringify(tokens).includes('asset-1')) mixed.push('tokens');
+      },
+      { flush: 'sync', deep: true },
+    );
+    env.wire.length = 0;
+    await page.messaging.reconnect();
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'wallet-2' }]));
+    expect(page.wallet.walletStore.tokens).toEqual({ 'asset-2': { quantity: '2' } });
+    expect(walletStoreToPage().refs).toEqual(expect.arrayContaining(['transactions', 'tokens']));
+    expect(mixed).toEqual([]);
+  });
 });
