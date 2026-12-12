@@ -144,3 +144,29 @@ describe('market refresh scheduling', () => {
     expect(market.getTokenByUnit('new')).toBeDefined();
   });
 });
+
+describe('passive market lookups', () => {
+  it('reads 1,000 units with one index per snapshot and preserves first matches', async () => {
+    let reads = 0;
+    const rows = Array.from({ length: 1000 }, (_, i) => ({
+      get unit() { ++reads; return String(i); },
+      price: i,
+    }));
+    // Publish a fixture directly so there is no active polling consumer.
+    type Token = import('./useMarketData').MarketToken;
+    const cache = market.marketTokensRef as import('vue').Ref<Token[]>;
+    cache.value = [...rows, { unit: '0', price: -1 }] as Token[];
+    expect(reads).toBe(0);
+    for (let i = 0; i < rows.length; i++) expect(market.getTokenByUnit(String(i))?.price).toBe(i);
+    expect(market.getTokenByUnit('missing')).toBeUndefined();
+    expect(reads).toBe(1000);
+    cache.value[0].price = 123;
+    expect(market.getTokenByUnit('0')?.price).toBe(123);
+    expect(reads).toBe(1000);
+    cache.value = [{ unit: 'new', price: 1 }] as Token[];
+    expect(market.getTokenByUnit('0')).toBeUndefined();
+    expect(market.getTokenByUnit('new')?.price).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.getAllPrices).not.toHaveBeenCalled();
+  });
+});

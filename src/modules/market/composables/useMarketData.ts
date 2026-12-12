@@ -533,8 +533,18 @@ function searchTokens(query: string): MarketToken[] {
 // useMarketData(), which would register a poll consumer and start the 15s
 // interval. These read the shared `allTokens` ref with no side effects; they
 // return empty/undefined until some active useMarketData() consumer fills it.
+const tokensByUnit = computed(() => {
+  const index = new Map<string, MarketToken>();
+  for (const token of allTokens.value) {
+    const unit = token.unit;
+    // Preserve Array.find's first match, including duplicate units across venues.
+    if (!index.has(unit)) index.set(unit, token);
+  }
+  return index;
+});
+
 export function getTokenByUnit(unit: string): MarketToken | undefined {
-  return allTokens.value.find(t => t.unit === unit);
+  return tokensByUnit.value.get(unit);
 }
 
 /**
