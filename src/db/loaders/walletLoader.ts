@@ -73,7 +73,9 @@ export class AccountLoader extends BaseLoader {
         // at the tip, is not until the next SYNC_CHECK_OK carries an account.
         // An empty answer about the current wallet is information; withholding
         // it only makes the gap silent.
-        WalletStore.setAccount(account);
+        // Dexie returns undefined for a missing row. JSON drops undefined fields,
+        // so send an explicit null to clear the restored account on open pages.
+        WalletStore.setAccount(account ?? null);
       },
       (error) => {
         console.error('Failed to Fetch AccountInfo:', error);
@@ -205,7 +207,6 @@ export class TransactionsLoader extends BaseLoader {
       /** WalletBg.ownProgrammableAddressMatcher: this wallet's CIP-113 addresses, or null. */
       ownProgrammableAddressMatcher?: () => ((address: string) => boolean) | null;
       networkId: () => number;
-      setUtxosAndAddresses: (transactions: StoredTransaction[]) => Promise<void>;
       triggerResync?: () => Promise<void>;
     }
   ) {
@@ -348,12 +349,6 @@ export class TransactionsLoader extends BaseLoader {
             });
           }
           WalletStore.setTransactions(transactions);
-
-          try {
-            await this.walletContext.setUtxosAndAddresses(transactions);
-          } catch (error) {
-            console.error('setUtxosAndAddresses failed:', error);
-          }
         } catch (e) {
           console.error(e);
           // Return an empty array on error instead of failing completely
@@ -514,12 +509,7 @@ export class TransactionsLoader extends BaseLoader {
       console.log('🔄 Detected old transaction format, triggering resync...');
 
       try {
-        // Clear old transaction data to prepare for fresh sync
-        const walletDB = await this.getDb();
-        await walletDB.table('transactions').clear();
-        console.log('✅ Cleared old transaction data');
-
-        // Trigger resync if the method is available
+        // The rebuild replaces the old rows only after a complete snapshot arrives.
         if (this.walletContext.triggerResync) {
           await this.walletContext.triggerResync();
           console.log('✅ Resync triggered successfully');

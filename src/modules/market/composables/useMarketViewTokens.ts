@@ -2,12 +2,12 @@
  * Shared helpers of the dashboard card's market views (Orders, Pools, Large trades, Liquidity).
  *
  * Token names and logos come from the market token list the wallet already holds in memory
- * (`marketTokensRef`, the read-only view of useMarketData's cache: reading it starts no polling of
+ * (`getTokenByUnit`, the read-only view of useMarketData's cache: reading it starts no polling of
  * its own). A unit the list does not know falls back to its decoded asset name, else a shortened
  * unit, so a row is never nameless.
  */
 import { computed, type ComputedRef } from 'vue';
-import { marketTokensRef, type MarketToken } from '@/modules/market/composables/useMarketData';
+import { getTokenByUnit, type MarketToken } from '@/modules/market/composables/useMarketData';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain, Network } from '@/models/types';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
@@ -123,17 +123,12 @@ export function useMarketViewTokens(): {
   adaUsd: ComputedRef<number>;
   adaToFiat: (ada: number | null | undefined) => string | null;
 } {
-  const byUnit = computed(() => {
-    const map = new Map<string, MarketToken>();
-    for (const token of marketTokensRef.value) map.set(token.unit, token);
-    return map;
-  });
   const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
   // Same ADA price the dashboard totals use (useHoldingsValuation.nativePriceUsd).
-  const adaUsd = computed(() => byUnit.value.get(ADA_UNIT)?.price || 0);
+  const adaUsd = computed(() => getTokenByUnit(ADA_UNIT)?.price || 0);
 
   return {
-    tokenLabel: (unit: string) => labelOfUnit(unit, u => byUnit.value.get(u)),
+    tokenLabel: (unit: string) => labelOfUnit(unit, getTokenByUnit),
     adaUsd,
     adaToFiat: (ada) => {
       if (ada == null || !Number.isFinite(ada) || adaUsd.value <= 0) return null;

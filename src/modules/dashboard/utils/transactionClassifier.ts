@@ -883,8 +883,13 @@ export const addFundTransferStatus = (
   }
 };
 
-/** A transaction's title without pool metadata (the list upgrades delegations to "Delegating to TICKER"). */
-export const buildTxTitle = (item: StoredTransaction, ctx: TxClassifyContext, t: Translator): string => {
+/** The history list can supply pool tickers as they arrive. */
+export const buildTxTitle = (
+  item: StoredTransaction,
+  ctx: TxClassifyContext,
+  t: Translator,
+  poolTickers?: ReadonlyMap<string, string>,
+): string => {
   switch (btcType(item)) {
     case undefined:
       break;
@@ -901,7 +906,11 @@ export const buildTxTitle = (item: StoredTransaction, ctx: TxClassifyContext, t:
   const statuses: string[] = [];
   if (isCardanoTx(item) && item.body?.certificates?.length > 0) {
     item.body.certificates.forEach((certificate: Cardano.Certificate) => {
-      const status = getCertificateBaseStatus(certificate.__typename, t);
+      const ticker = (certificate.__typename === Cardano.CertificateType.StakeDelegation ||
+        certificate.__typename === Cardano.CertificateType.StakeRegistrationDelegation)
+        ? poolTickers?.get(certificate.poolId)
+        : undefined;
+      const status = ticker ? t('transactions.delegatingTo', { pool: ticker }) : getCertificateBaseStatus(certificate.__typename, t);
       if (status) statuses.push(status);
     });
   }

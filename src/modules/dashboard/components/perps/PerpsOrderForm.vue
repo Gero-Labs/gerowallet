@@ -952,6 +952,12 @@ async function placeOrderAction() {
   opacity: 1 !important;
 }
 
+/* The solid fill already marks the active side. Keep hover and focus
+   feedback without stacking a second overlay over the label's background. */
+.of-side-btn.v-btn--active {
+  --v-activated-opacity: 0;
+}
+
 .of-side-btn--buy {
   background: var(--g-success-fill) !important;
   color: var(--g-success) !important;
@@ -967,7 +973,7 @@ async function placeOrderAction() {
 }
 .of-side-btn--sell.v-btn--active {
   background: var(--g-error) !important;
-  color: var(--g-text-1) !important;
+  color: var(--g-on-error) !important;
 }
 
 /* ── Info rows ───────────────────────────────────────────────────────── */

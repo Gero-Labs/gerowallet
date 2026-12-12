@@ -68,6 +68,7 @@ vi.mock('@/stores/walletStore', () => ({
 }));
 vi.mock('@/plugins/i18n', () => ({
   default: { locale: 'en-US', t: (key: string) => key },
+  getLocaleCode: () => 'en-US',
 }));
 
 import RealFiSfc from './RealFi.vue';

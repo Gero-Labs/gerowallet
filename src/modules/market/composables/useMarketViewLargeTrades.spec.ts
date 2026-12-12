@@ -10,10 +10,9 @@ vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   return { walletStore: reactive({ loggedWallet: { chain: 'Cardano', network: 'Mainnet' }, config: {} }) };
 });
-vi.mock('@/modules/market/composables/useMarketData', async () => {
-  const { ref } = await import('vue');
-  return { marketTokensRef: ref([]) };
-});
+vi.mock('@/modules/market/composables/useMarketData', () => ({
+  getTokenByUnit: () => undefined,
+}));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ convertFiat: (v: number) => v, getCurrencySymbol: () => '$' }),
 }));

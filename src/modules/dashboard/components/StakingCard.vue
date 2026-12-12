@@ -18,7 +18,7 @@
                    copy, explorer) has the column's full width and nothing overlaps. -->
               <div class="stk-name-row">
                 <div class="stk-pname">{{ pool ? `[${pool.ticker}] ${pool.name}` : $t('staking.loadingPool') }}</div>
-                <div class="stk-socials">
+                <div class="stk-socials g-ink-in-light">
                   <v-btn v-if="pool?.homepage" icon variant="text" size="x-small" class="stk-soc" :href="pool.homepage" target="_blank" :aria-label="$t('staking.website')">
                     <v-icon size="15">mdi-web</v-icon>
                   </v-btn>

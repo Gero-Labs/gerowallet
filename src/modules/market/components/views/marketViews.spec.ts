@@ -29,10 +29,11 @@ vi.mock('@/stores/walletStore', async () => {
 });
 vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isSwapEnabled: () => true } }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('@/modules/market/composables/useMarketData', async () => {
-  const { ref } = await import('vue');
-  return { marketTokensRef: ref([{ unit: SNEK, ticker: 'SNEK', name: 'Snek', img: '', decimals: 0, price: 0 }]) };
-});
+vi.mock('@/modules/market/composables/useMarketData', () => ({
+  getTokenByUnit: (unit: string) => unit === SNEK
+    ? { unit: SNEK, ticker: 'SNEK', name: 'Snek', img: '', decimals: 0, price: 0 }
+    : undefined,
+}));
 vi.mock('@/modules/market/composables/useNativeCurrency', async () => {
   const { ref } = await import('vue');
   return { useNativeCurrency: () => ({ currencySymbol: ref('₳') }) };

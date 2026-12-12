@@ -14,10 +14,9 @@ vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   return { walletStore: reactive({ loggedWallet: { chain: 'Cardano', network: 'Mainnet', stakeAddress: 'stake1u' }, config: {} }) };
 });
-vi.mock('@/modules/market/composables/useMarketData', async () => {
-  const { ref } = await import('vue');
-  return { marketTokensRef: ref([]) };
-});
+vi.mock('@/modules/market/composables/useMarketData', () => ({
+  getTokenByUnit: () => undefined,
+}));
 
 import {
   LIQUIDITY_DUST_MIN_ADA, hasListedPosition, loadWalletLiquidity, resetMarketViewLiquidity, splitLiquidityRows, toLiquidityRows,

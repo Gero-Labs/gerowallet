@@ -15,10 +15,9 @@ vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   return { walletStore: reactive({ loggedWallet: null as unknown, config: {} }) };
 });
-vi.mock('@/modules/market/composables/useMarketData', async () => {
-  const { ref } = await import('vue');
-  return { marketTokensRef: ref([]) };
-});
+vi.mock('@/modules/market/composables/useMarketData', () => ({
+  getTokenByUnit: () => undefined,
+}));
 
 import { walletStore } from '@/stores/walletStore';
 import { MARKET_VIEW_PROBE_DELAY_MS, resetMarketViewAvailability, useMarketViewAvailability } from './useMarketViewAvailability';
