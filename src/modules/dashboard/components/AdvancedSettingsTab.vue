@@ -321,12 +321,18 @@ const updateCashbackPopups = async (val: boolean) => {
 const reSync = async () => {
   reSyncLoading.value = true;
   emit('loading', true);
-  await Messaging.sendToBackgroundFromOptions({
-    method: MessageTypes.RESYNC,
-    data: {},
-  });
-  reSyncLoading.value = false;
-  emit('loading', false);
+  try {
+    const response = await Messaging.sendToBackgroundFromOptions({
+      method: MessageTypes.RESYNC,
+      data: {},
+    }) as { data?: { success?: boolean } } | undefined;
+    if (!response?.data?.success) snackbar.setError(t('common.somethingWentWrong'));
+  } catch {
+    snackbar.setError(t('common.somethingWentWrong'));
+  } finally {
+    reSyncLoading.value = false;
+    emit('loading', false);
+  }
 };
 
 async function submitLogout() {

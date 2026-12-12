@@ -514,12 +514,7 @@ export class TransactionsLoader extends BaseLoader {
       console.log('🔄 Detected old transaction format, triggering resync...');
 
       try {
-        // Clear old transaction data to prepare for fresh sync
-        const walletDB = await this.getDb();
-        await walletDB.table('transactions').clear();
-        console.log('✅ Cleared old transaction data');
-
-        // Trigger resync if the method is available
+        // The rebuild replaces the old rows only after a complete snapshot arrives.
         if (this.walletContext.triggerResync) {
           await this.walletContext.triggerResync();
           console.log('✅ Resync triggered successfully');

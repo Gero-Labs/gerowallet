@@ -1541,6 +1541,46 @@ export class WalletBg {
       });
   }
 
+  /** Publish a complete replacement with its checkpoint in one Dexie commit. */
+  async replaceHistory(
+    transactions: Parameters<typeof convertTransactionsForStorage>[0],
+    block: { height: number; hash: string },
+    isCurrent: () => boolean
+  ): Promise<void> {
+    const assertCurrent = () => {
+      if (!isCurrent()) throw new Error('Resync superseded');
+    };
+    assertCurrent();
+    const rows = convertTransactionsForStorage(transactions, WalletStore.state.utxos as Cardano.Utxo[]);
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (!row.id || !/^[0-9a-f]{64}$/i.test(row.id) || ids.has(row.id) ||
+          !Array.isArray(row.utxo?.inputs) || !Array.isArray(row.utxo?.outputs)) {
+        throw new Error('Invalid transaction in history snapshot');
+      }
+      ids.add(row.id);
+    }
+
+    const db = await this.getDb();
+    const history = db.table('transactions');
+    const sync = db.table('sync');
+    await db.transaction('rw', history, sync, async () => {
+      const checkpoint = await sync.get(1);
+      if (checkpoint?.height > block.height) throw new Error('Newer checkpoint already committed');
+      // A pending send may arrive while the server is preparing the snapshot.
+      // Keep it until confirmed, retaining its body on a thin confirmation.
+      const pending = await history.filter(tx => tx.pending === true).toArray();
+      const pendingById = new Map(pending.map(tx => [tx.id, tx]));
+      const next = rows.map(row => mergeTxRecord(pendingById.get(row.id), row));
+      next.push(...pending.filter(tx => !ids.has(tx.id)));
+      assertCurrent();
+      await history.clear();
+      if (next.length) await history.bulkPut(next);
+      await sync.put({ ...block, id: 1 });
+      assertCurrent();
+    });
+  }
+
   async setLastSyncInfo(tip: Tip): Promise<void> {
     await this.getDb()
       .then(db => {
