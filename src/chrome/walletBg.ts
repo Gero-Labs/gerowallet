@@ -1244,10 +1244,7 @@ export class WalletBg {
   }
 
   /**
-   * Load persisted UTxOs from per-wallet DB. Fast — no server needed.
-   */
-  /**
-   * Login's UTxO set from the per-wallet DB. A login that resumes the store a restarted worker
+   * Login's UTxO set from the per-wallet DB, fast and with no server. A login that resumes the store a restarted worker
    * restored (resumeRestoredWallet) still holds the previous worker's set, so whatever this cannot
    * replace is emptied: no rows (a failed or interrupted write leaves none), an unreadable table, and
    * the halves a cache written before the partition was persisted does not hold. Sync fills them.

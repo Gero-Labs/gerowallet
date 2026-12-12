@@ -419,6 +419,14 @@ function emptyWalletData(): Partial<WalletStore> {
   };
 }
 
+/**
+ * Another chain's fields. A Cardano wallet never fills them, so on its resumed login they can only hold
+ * what the chrome.storage.local record says, which a content script can write (resumeRestoredWallet).
+ */
+const OTHER_CHAIN_FIELDS = [
+  'bitcoinBalance', 'bitcoinHistoryTruncated', 'solana', 'solanaTransactions', 'solanaNfts', 'solanaAssets',
+] as const satisfies readonly (keyof WalletStore)[];
+
 /** The fields only a UTxO set fills (WalletBg.applyUtxos): spendable outputs and what is derived from them. */
 const UTXO_HOLDING_FIELDS = [
   'utxos', 'collateral', 'tokens', 'collections', 'unconfirmedFunds',
@@ -1066,12 +1074,24 @@ export default {
    * Login of the Cardano wallet this store was restored for, when the worker starts again: what
    * clearForWalletSwitch does besides emptying the wallet's data, which stays. That data is this
    * wallet's (bulk fields are restored only under its id), and login replaces every field from the
-   * wallet's database; emptying it first sent every open page an empty wallet and then the whole
-   * wallet again. walletManager decides when this applies (keepsRestoredWallet).
+   * wallet's database (a loader that finds nothing empties its fields: loadCachedUtxos); emptying it
+   * first sent every open page an empty wallet and then the whole wallet again. Other chains' fields
+   * are still emptied: a Cardano wallet never fills them. walletManager decides when this applies
+   * (keepsRestoredWallet).
    */
   resumeRestoredWallet() {
     priceService.disconnect();
     clearWalletSpecificAlarms();
+    // Only what is not empty already, so a restart with nothing planted sends nothing.
+    const empty = emptyWalletData();
+    const json = (value: unknown) => JSON.stringify(value, serializeValue);
+    const otherChains = Object.fromEntries(OTHER_CHAIN_FIELDS
+      .filter((field) => json(walletStore[field]) !== json(empty[field]))
+      .map((field) => [field, empty[field]])) as Partial<WalletStore>;
+    if (Object.keys(otherChains).length > 0) {
+      Object.assign(walletStore, otherChains);
+      broadcastFromBackground(otherChains);
+    }
     LoadingState.setLoadingTxs(false);
   },
 

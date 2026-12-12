@@ -819,7 +819,9 @@ export class StorePersister {
         } else if (entry && entry.scope === scope) {
           const fp = entryFingerprint(entry);
           // A field the port already delivered (or a setter wrote) is not read back: on a page
-          // that is a multi-MB parse thrown away.
+          // that is a multi-MB parse thrown away. lastBulk then names a copy the store does not
+          // hold; lastBulkValue (left unset, or cleared by noteDelivered) is what says so, so read
+          // the two together (heldFingerprint, bulkRefs), never lastBulk alone.
           if (!keep(field)) this.lastBulk.set(field, fp);
           else {
             try {

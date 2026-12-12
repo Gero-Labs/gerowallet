@@ -293,6 +293,22 @@ describe('walletStore bulk fields over the port', () => {
     expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
   });
 
+  it('a resumed Cardano login empties another chain\'s fields read back from chrome.storage.local', async () => {
+    const before = await loadContext('background');
+    before.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    before.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    await before.wallet.flushWalletStorePersistence();
+    // A content script rewrote the compact record while the worker was down.
+    const record = env.data.get('walletStore') as Record<string, unknown>;
+    env.data.set('walletStore', { ...record, bitcoinBalance: { available: '5', total: '5', locked: '0' } });
+
+    const restarted = await loadContext('background');
+    expect(restarted.wallet.walletStore.bitcoinBalance).toEqual({ available: '5', total: '5', locked: '0' });
+    restarted.wallet.default.resumeRestoredWallet();
+    expect(restarted.wallet.walletStore.bitcoinBalance).toEqual({ available: 0n, total: 0n, locked: 0n });
+    expect(restarted.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]);
+  });
+
   it('a page that missed a wallet switch never shows the new wallet with the old wallet\'s data', async () => {
     const worker = await loadContext('background');
     worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
