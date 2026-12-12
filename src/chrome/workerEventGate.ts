@@ -319,7 +319,11 @@ export function createWorkerMessageGate(holdLimitMs = HOLD_LIMIT_MS): WorkerMess
 export type WorkerInstalledDetails = chrome.runtime.InstalledDetails;
 export type WorkerInstalledHandler = (details: WorkerInstalledDetails) => void;
 
-/** At most this many onInstalled events are kept for handlers that register later (Chrome sends one per start). */
+/**
+ * At most this many onInstalled events are kept for handlers that register later. Chrome sends one
+ * only for an install, an update or a Chrome update, so a worker sees one at most in practice; past
+ * the cap the newer events still reach the handlers already registered, and are not kept.
+ */
 export const MAX_KEPT_INSTALLS = 8;
 
 export interface WorkerInstalledGate {
