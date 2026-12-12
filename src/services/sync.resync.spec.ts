@@ -89,9 +89,21 @@ describe('Cardano history rebuild', () => {
     expect(await rows()).toEqual([pending]);
   });
 
+  // /sync2 sets `transactions` only when it has some (gero-backend SyncService), so a
+  // wallet that never transacted answers with no list at all.
+  it('accepts an empty history sent as no list, once the transaction list confirms it', async () => {
+    vi.mocked(bg.api.getAccountTransactions).mockResolvedValue([]);
+    vi.mocked(blockchainApi.syncRest).mockResolvedValue({ success: true, block: tip });
+    await bg.syncService.resync();
+    expect(await rows()).toEqual([pending]);
+    expect(await bg.getLastSyncInfo()).toEqual({ id: 1, ...tip });
+  });
+
   it.each([
     { success: false },
     { ...snapshot, transactions: undefined },
+    { ...snapshot, transactions: null },
+    { ...snapshot, transactions: 'none' },
     { ...snapshot, transactions: [{ id: fresh.id }] },
     { ...snapshot, transactions: [fresh, fresh] },
     { ...snapshot, block: { ...tip, height: 41 } },

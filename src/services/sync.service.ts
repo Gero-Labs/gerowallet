@@ -201,19 +201,23 @@ export class SyncService {
     const tip = await this.api.getTip();
     // Sending the cached balance would let /sync2 skip fetching unchanged history.
     const response = await this.requestRest(tip, 0);
+    // /sync2 sends no `transactions` at all when it has none to send: an address that
+    // never transacted, and equally one whose reads all failed. Only a value that is
+    // there and is not a list is malformed.
+    const transactions = response?.transactions ?? [];
     if (response?.success !== true || response.block?.height !== tip.height ||
-        response.block?.hash !== tip.hash || !Array.isArray(response.transactions)) {
+        response.block?.hash !== tip.hash || !Array.isArray(transactions)) {
       throw new Error('Incomplete REST history');
     }
     // /sync2 can omit a failed CBOR chunk even on success. Check the independent
-    // transaction list before accepting a destructive replacement, including [].
+    // transaction list before accepting a destructive replacement, including none.
     if (!current() || walletStore.loggedWallet?.id !== this.walletBg.id) throw new Error('Resync superseded');
     const history = await this.api.getAccountTransactions(this.historyAddress(), 0, true);
-    const hashes = new Set(response.transactions.map(tx => tx?.tx_hash || tx?.id || tx?.hash));
+    const hashes = new Set(transactions.map(tx => tx?.tx_hash || tx?.id || tx?.hash));
     if (!Array.isArray(history) || history.length !== hashes.size || history.some(tx => !hashes.delete(tx.tx_hash))) {
       throw new Error('Incomplete REST transaction batch');
     }
-    await this.applyHistory(response, current);
+    await this.applyHistory({ ...response, transactions }, current);
   }
 
   /** The socket caller holds the same tip mutex used by incremental updates. */

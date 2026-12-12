@@ -118,10 +118,37 @@ let fetchSeq = 0;
 let cacheScope: string | undefined;
 let inFlight: { scope: string; request: Promise<void> } | undefined;
 let sparklineMap: Record<string, number[]> = {};
+// Moves when the market changes or polling stops: nothing requested before it may publish.
+let marketEpoch = 0;
+// The request each optional feed last published. A slower, older reply never replaces it.
+const feedSeq = { sparklines: 0, snekfun: 0, solada: 0 };
+type OptionalFeed = keyof typeof feedSeq;
 
+/**
+ * What the rows depend on: prices are per chain and network, not per wallet. Another
+ * account on the same network keeps the table, so its totals never fall to zero while
+ * the bulk price read (several seconds) runs again. The one field a wallet does own,
+ * `isProgrammable`, follows the wallet through restampProgrammable().
+ */
 function marketScope(): string {
   const wallet = walletStore.loggedWallet;
-  return JSON.stringify([wallet?.id, wallet?.chain, wallet?.network]);
+  return JSON.stringify([wallet?.chain, wallet?.network]);
+}
+
+/** A unit the wallet holds at a CIP-113 address: the same test enrichWithStores() stamps rows with. */
+function isHeldProgrammable(unit: string): boolean {
+  return Object.prototype.hasOwnProperty.call(walletStore.programmableTokens || {}, unit);
+}
+
+/** Re-stamps the rows on screen when the wallet, or what it holds, changes between two polls. */
+function restampProgrammable(): void {
+  for (const rows of [allTokens, snekTokens, soladaTokens]) {
+    for (const token of rows.value) {
+      if (token.isNative) continue;
+      const held = isHeldProgrammable(token.unit);
+      if (!!token.isProgrammable !== held) token.isProgrammable = held;
+    }
+  }
 }
 
 // Load the shared USD→EUR rate as soon as the market module is in use.
@@ -159,10 +186,7 @@ function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<st
   // to move, so the badge and — more importantly — the swap-widget suppression in
   // TokenDetailPanel have to hold for the row opened from Market too, not just for the
   // holdings rows useHoldingsValuation stamps.
-  const isProgrammable = Object.prototype.hasOwnProperty.call(
-    walletStore.programmableTokens || {},
-    assetId,
-  );
+  const isProgrammable = isHeldProgrammable(assetId);
 
   return {
     unit: assetId,
@@ -223,6 +247,7 @@ function fetchAllTokens(silent = false): Promise<void> {
   const seq = ++fetchSeq;
   const isStale = () => seq !== fetchSeq || scope !== marketScope();
   if (scope !== cacheScope) {
+    ++marketEpoch;
     inFlight = undefined;
     cacheScope = scope;
     allTokens.value = [];
@@ -236,7 +261,17 @@ function fetchAllTokens(silent = false): Promise<void> {
   }
   if (walletStore.loggedWallet?.chain === Blockchain.BITCOIN) return Promise.resolve();
 
-  const request = loadPrices(silent, isStale).finally(() => {
+  // Charts and launchpad lists are requested after the table is published, so the next
+  // poll has usually started by the time they answer. They still describe this market:
+  // only another market, a stopped poll or a newer reply of the same feed drops one.
+  const epoch = marketEpoch;
+  const takeFeed = (feed: OptionalFeed): boolean => {
+    if (epoch !== marketEpoch || seq < feedSeq[feed]) return false;
+    feedSeq[feed] = seq;
+    return true;
+  };
+
+  const request = loadPrices(silent, isStale, takeFeed).finally(() => {
     if (inFlight?.request === request) inFlight = undefined;
     if (!isStale()) {
       loading.value = false;
@@ -247,7 +282,11 @@ function fetchAllTokens(silent = false): Promise<void> {
   return request;
 }
 
-async function loadPrices(silent: boolean, isStale: () => boolean): Promise<void> {
+async function loadPrices(
+  silent: boolean,
+  isStale: () => boolean,
+  takeFeed: (feed: OptionalFeed) => boolean,
+): Promise<void> {
   if (!silent) loading.value = true;
   error.value = null;
 
@@ -336,7 +375,7 @@ async function loadPrices(silent: boolean, isStale: () => boolean): Promise<void
     // Charts and bonding curves have independent endpoints. They can finish in
     // either order, and neither should hold up the table or a future price poll.
     void marketApi.getSparklines('7d').then(resp => {
-      if (isStale() || !resp?.data) return;
+      if (!resp?.data || !takeFeed('sparklines')) return;
       sparklineMap = resp.data;
       for (const rows of [allTokens, snekTokens, soladaTokens]) {
         for (const token of rows.value) {
@@ -346,17 +385,17 @@ async function loadPrices(silent: boolean, isStale: () => boolean): Promise<void
       }
     }).catch(e => console.debug('Market: sparklines unavailable', e));
 
-    // Graduated tokens already have richer rows in the bulk feed.
-    const existing = new Set(filtered.map(t => t.unit));
-    existing.add(nativeToken.unit);
-    const publishLaunchpad = (target: Ref<MarketToken[]>) => (rows: TokenPriceResponse[]) => {
-      if (isStale()) return;
+    const publishLaunchpad = (feed: OptionalFeed, target: Ref<MarketToken[]>) => (rows: TokenPriceResponse[]) => {
+      if (!takeFeed(feed)) return;
+      // Graduated tokens already have richer rows in the bulk feed: the table as it is
+      // when the reply lands, which a later poll may have replaced.
+      const existing = new Set(allTokens.value.map(t => t.unit));
       target.value = (rows ?? [])
         .map(tp => enrichWithStores(tp, sparklineMap))
         .filter(t => !existing.has(t.unit));
     };
-    void marketApi.getSnekFunTokens().then(publishLaunchpad(snekTokens)).catch(() => {});
-    void marketApi.getSoladaTokens().then(publishLaunchpad(soladaTokens)).catch(() => {});
+    void marketApi.getSnekFunTokens().then(publishLaunchpad('snekfun', snekTokens)).catch(() => {});
+    void marketApi.getSoladaTokens().then(publishLaunchpad('solada', soladaTokens)).catch(() => {});
 
     // Set adaData ref (used for native currency price display)
     adaData.value = {
@@ -584,6 +623,7 @@ function cleanup(): void {
   stopMarketWatcher?.();
   stopMarketWatcher = null;
   ++fetchSeq;
+  ++marketEpoch;
   inFlight = undefined;
   loading.value = false;
   initialized = false;
@@ -596,9 +636,15 @@ export function useMarketData() {
   if (!initialized) {
     initialized = true;
     // Shared by all consumers, even after the first component unmounts.
-    stopMarketWatcher = effectScope(true).run(() =>
-      watch(marketScope, () => { void fetchAllTokens(); }, { immediate: true })
-    )!;
+    stopMarketWatcher = effectScope(true).run(() => {
+      const stopScope = watch(marketScope, () => { void fetchAllTokens(); }, { immediate: true });
+      // The wallet's CIP-113 holdings: another account, or a unit that arrived or left.
+      const stopHeld = watch(
+        () => Object.keys(walletStore.programmableTokens || {}).join(','),
+        restampProgrammable,
+      );
+      return () => { stopScope(); stopHeld(); };
+    })!;
     // Poll prices every 15s while the tab is visible (replaces the live WebSocket).
     refreshInterval = setInterval(() => {
       if (!document.hidden) void fetchAllTokens(true);

@@ -27,6 +27,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.resetAllMocks();
   wallet.loggedWallet = { id: 1, chain: 'Cardano', network: 'Preview' };
+  wallet.programmableTokens = {};
   api.getAdaPrice.mockResolvedValue({ priceUsd: 1 });
   api.getAllPrices.mockResolvedValue([row('first')]);
   api.getSparklines.mockResolvedValue({ data: {} });
@@ -64,7 +65,59 @@ describe('market refresh scheduling', () => {
     expect(market.getTokenByUnit('first')?.sparkline).toEqual([1, 2]);
   });
 
-  it('ignores stale wallet results, including late launchpad and chart data', async () => {
+  it('shows a chart that answers after the next poll has started', async () => {
+    const charts: ((value: unknown) => void)[] = [];
+    api.getSparklines.mockImplementation(() => new Promise(resolve => { charts.push(resolve); }));
+    active = market.useMarketData();
+    await settle();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(2);
+    charts[0]({ data: { first: [1, 2] } });
+    await settle();
+    expect(market.getTokenByUnit('first')?.sparkline).toEqual([1, 2]);
+    charts[1]({ data: { first: [3] } });
+    await settle();
+    expect(market.getTokenByUnit('first')?.sparkline).toEqual([3]);
+  });
+
+  it('never replaces a launchpad list with an older reply', async () => {
+    let finish!: (value: unknown) => void;
+    api.getSnekFunTokens.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    active = market.useMarketData();
+    await settle();
+    api.getSnekFunTokens.mockResolvedValue([row('newer')]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(active.snekTokens.value.map(token => token.unit)).toEqual(['newer']);
+    finish([row('older')]);
+    await settle();
+    expect(active.snekTokens.value.map(token => token.unit)).toEqual(['newer']);
+  });
+
+  it('keeps the prices for another account on the same network', async () => {
+    active = market.useMarketData();
+    await settle();
+    wallet.loggedWallet = { id: 2, chain: 'Cardano', network: 'Preview' };
+    await settle();
+    expect(market.getTokenByUnit('first')?.price).toBe(1);
+    expect(market.getTokenByUnit('lovelace')?.price).toBe(1);
+    expect(active.loading.value).toBe(false);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the CIP-113 holdings of the wallet without asking for prices again', async () => {
+    active = market.useMarketData();
+    await settle();
+    expect(market.getTokenByUnit('first')?.isProgrammable).toBe(false);
+    wallet.programmableTokens = { first: {} };
+    await settle();
+    expect(market.getTokenByUnit('first')?.isProgrammable).toBe(true);
+    wallet.programmableTokens = {};
+    await settle();
+    expect(market.getTokenByUnit('first')?.isProgrammable).toBe(false);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores late launchpad and chart data of another market', async () => {
     let finish!: (value: unknown) => void;
     const pending = new Promise(resolve => { finish = resolve; });
     let finishChart!: (value: unknown) => void;
@@ -74,7 +127,7 @@ describe('market refresh scheduling', () => {
     active = market.useMarketData();
     await settle();
     api.getAllPrices.mockResolvedValue([row('second')]);
-    wallet.loggedWallet.id = 2;
+    wallet.loggedWallet.network = 'Preprod';
     await settle();
     finish([row('old')]);
     finishChart({ data: { second: [9, 9] } });
