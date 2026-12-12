@@ -1,0 +1,146 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reactive } from 'vue';
+
+const api = vi.hoisted(() => ({
+  getAdaPrice: vi.fn(), getAllPrices: vi.fn(), getSparklines: vi.fn(),
+  getSnekFunTokens: vi.fn(), getSoladaTokens: vi.fn(),
+}));
+vi.mock('@/api/market-api', () => ({ default: api }));
+vi.mock('@/stores/walletStore', () => ({ walletStore: wallet }));
+vi.mock('@/stores/tokenMetadataStore', () => ({ tokenMetadataStore: { tokens: {} } }));
+vi.mock('@/utils/networks', () => ({
+  default: { resolveCurrencyName: () => 'Cardano', resolveCurrencyTicker: () => 'ADA', resolveCurrencyImage: () => '' },
+}));
+vi.mock('@/shared/composables/useCurrencyConverter', () => ({ useCurrencyConverter: () => ({ loadExchangeRate: vi.fn() }) }));
+vi.mock('@/shared/utils/resolver', () => ({ applyTokenImageOverride: () => '' }));
+vi.mock('@/api/market-terminal-api', () => ({ default: {} }));
+
+const wallet = reactive({ loggedWallet: { id: 1, chain: 'Cardano', network: 'Preview' }, programmableTokens: {} });
+type Market = typeof import('./useMarketData');
+let market: Market;
+let active: ReturnType<Market['useMarketData']>;
+const row = (assetId: string) => ({ assetId, name: assetId, ticker: assetId, priceUsd: 1, priceAda: 2 });
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.resetModules();
+  vi.resetAllMocks();
+  wallet.loggedWallet = { id: 1, chain: 'Cardano', network: 'Preview' };
+  api.getAdaPrice.mockResolvedValue({ priceUsd: 1 });
+  api.getAllPrices.mockResolvedValue([row('first')]);
+  api.getSparklines.mockResolvedValue({ data: {} });
+  api.getSnekFunTokens.mockResolvedValue([]);
+  api.getSoladaTokens.mockResolvedValue([]);
+  market = await import('./useMarketData');
+});
+afterEach(() => {
+  active?.cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('market refresh scheduling', () => {
+  it('publishes 20-second replies with a 15-second interval and never overlaps requests', async () => {
+    api.getAllPrices.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve([row('slow')]), 20_000)));
+    active = market.useMarketData();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(market.getTokenByUnit('slow')).toBeDefined();
+    expect(active.loading.value).toBe(false);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(2);
+  });
+
+  it('publishes prices without waiting for the optional sparkline response', async () => {
+    let finish!: (value: unknown) => void;
+    api.getSparklines.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    active = market.useMarketData();
+    await settle();
+    expect(market.getTokenByUnit('first')).toBeDefined();
+    expect(active.loading.value).toBe(false);
+    finish({ data: { first: [1, 2] } });
+    await settle();
+    expect(market.getTokenByUnit('first')?.sparkline).toEqual([1, 2]);
+  });
+
+  it('ignores stale wallet results, including late launchpad and chart data', async () => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    let finishChart!: (value: unknown) => void;
+    api.getSparklines.mockReturnValueOnce(new Promise(resolve => { finishChart = resolve; }));
+    api.getSnekFunTokens.mockReturnValueOnce(pending);
+    api.getSoladaTokens.mockReturnValueOnce(pending);
+    active = market.useMarketData();
+    await settle();
+    api.getAllPrices.mockResolvedValue([row('second')]);
+    wallet.loggedWallet.id = 2;
+    await settle();
+    finish([row('old')]);
+    finishChart({ data: { second: [9, 9] } });
+    await settle();
+    expect(market.getTokenByUnit('second')?.sparkline).toEqual([]);
+    expect(active.snekTokens.value).toEqual([]);
+    expect(active.soladaTokens.value).toEqual([]);
+  });
+
+  it('starts a fresh poll after switching to Bitcoin and back during a request', async () => {
+    let finish!: (value: unknown) => void;
+    api.getAllPrices.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    active = market.useMarketData();
+    await settle();
+    wallet.loggedWallet.chain = 'Bitcoin';
+    await settle();
+    expect(active.loading.value).toBe(false);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(1);
+    wallet.loggedWallet.chain = 'Cardano';
+    await settle();
+    finish([row('late')]);
+    await settle();
+    expect(market.getTokenByUnit('first')).toBeDefined();
+    expect(market.getTokenByUnit('late')).toBeUndefined();
+  });
+
+  it('skips hidden ticks and shares a refresh with explicit requests', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    active = market.useMarketData();
+    await Promise.all([active.fetchAllTokens(), active.fetchAllTokens(true)]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops pending results and polling on cleanup', async () => {
+    let finish!: (value: unknown) => void;
+    api.getAllPrices.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    active = market.useMarketData();
+    await settle();
+    active.cleanup();
+    finish([row('late')]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(market.getTokenByUnit('late')).toBeUndefined();
+    expect(active.loading.value).toBe(false);
+    expect(api.getAllPrices).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases a failed request and ignores late prices after switching network', async () => {
+    let finish!: (value: unknown) => void;
+    api.getAllPrices.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    active = market.useMarketData();
+    await settle();
+    wallet.loggedWallet.network = 'Preprod';
+    await settle();
+    finish([row('stale')]);
+    await settle();
+    expect(market.getTokenByUnit('stale')).toBeUndefined();
+    expect(market.getTokenByUnit('first')).toBeDefined();
+    api.getAllPrices.mockRejectedValueOnce(new Error('temporarily unavailable'));
+    await active.fetchAllTokens(true);
+    expect(market.getTokenByUnit('first')).toBeDefined();
+    api.getAllPrices.mockResolvedValue([row('new')]);
+    await active.fetchAllTokens(true);
+    expect(market.getTokenByUnit('new')).toBeDefined();
+  });
+});
