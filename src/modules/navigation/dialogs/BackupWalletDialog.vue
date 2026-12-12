@@ -255,6 +255,7 @@ import WalletStore, { walletStore } from '@/stores/walletStore';
 import assets from '@/utils/assets';
 import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness';
 import { secretsWalletId } from '@/shared/utils/walletAccount';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 
 const { t } = useTranslation();
 
@@ -385,6 +386,7 @@ const backupWalletStep2 = (): Promise<void> => approval.run(async () => {
       vmProxy.$snackbar?.setError(t('walletLibrary.saveFailed'));
       return;
     }
+    trackFunnel({ type: 'phrase_backed_up' });
     emit('close')
     resetDialog()
     nextTick(() => {

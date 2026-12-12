@@ -1,4 +1,4 @@
-import { ref, computed, watch, onUnmounted, getCurrentInstance, type Ref, type ComputedRef, type WatchStopHandle } from 'vue';
+import { ref, computed, effectScope, watch, onUnmounted, getCurrentInstance, type Ref, type ComputedRef, type WatchStopHandle } from 'vue';
 import marketApi, { type TokenPriceResponse, type CandleResponse } from '@/api/market-api';
 import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { walletStore } from '@/stores/walletStore';
@@ -114,11 +114,42 @@ const error: Ref<string | null> = ref(null);
 
 let initialized = false;
 let refreshInterval: ReturnType<typeof setInterval> | null = null;
-// Monotonic id for in-flight fetchAllTokens calls. Polls are fire-and-forget on a
-// 15s interval while getAllPrices can now take up to 30s, so calls can overlap and
-// resolve out of order — this lets a call bail out of writing shared refs if a newer
-// fetch has already started ("last requested wins", not "last resolved wins").
 let fetchSeq = 0;
+let cacheScope: string | undefined;
+let inFlight: { scope: string; request: Promise<void> } | undefined;
+let sparklineMap: Record<string, number[]> = {};
+// Moves when the market changes or polling stops: nothing requested before it may publish.
+let marketEpoch = 0;
+// The request each optional feed last published. A slower, older reply never replaces it.
+const feedSeq = { sparklines: 0, snekfun: 0, solada: 0 };
+type OptionalFeed = keyof typeof feedSeq;
+
+/**
+ * What the rows depend on: prices are per chain and network, not per wallet. Another
+ * account on the same network keeps the table, so its totals never fall to zero while
+ * the bulk price read (several seconds) runs again. The one field a wallet does own,
+ * `isProgrammable`, follows the wallet through restampProgrammable().
+ */
+function marketScope(): string {
+  const wallet = walletStore.loggedWallet;
+  return JSON.stringify([wallet?.chain, wallet?.network]);
+}
+
+/** A unit the wallet holds at a CIP-113 address: the same test enrichWithStores() stamps rows with. */
+function isHeldProgrammable(unit: string): boolean {
+  return Object.prototype.hasOwnProperty.call(walletStore.programmableTokens || {}, unit);
+}
+
+/** Re-stamps the rows on screen when the wallet, or what it holds, changes between two polls. */
+function restampProgrammable(): void {
+  for (const rows of [allTokens, snekTokens, soladaTokens]) {
+    for (const token of rows.value) {
+      if (token.isNative) continue;
+      const held = isHeldProgrammable(token.unit);
+      if (!!token.isProgrammable !== held) token.isProgrammable = held;
+    }
+  }
+}
 
 // Load the shared USD→EUR rate as soon as the market module is in use.
 const { loadExchangeRate: _loadExchangeRate } = useCurrencyConverter();
@@ -155,10 +186,7 @@ function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<st
   // to move, so the badge and — more importantly — the swap-widget suppression in
   // TokenDetailPanel have to hold for the row opened from Market too, not just for the
   // holdings rows useHoldingsValuation stamps.
-  const isProgrammable = Object.prototype.hasOwnProperty.call(
-    walletStore.programmableTokens || {},
-    assetId,
-  );
+  const isProgrammable = isHeldProgrammable(assetId);
 
   return {
     unit: assetId,
@@ -211,16 +239,54 @@ function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<st
 
 // --- Fetch all tokens ---
 
-async function fetchAllTokens(silent = false): Promise<void> {
-  // Bitcoin renders its own dashboard (BitcoinPriceChart + bitcoinBalance) and never
-  // consumes the Cardano market feed — so don't poll the ADA price / token list /
-  // sparklines / snek.fun for a BTC wallet (was firing ~every 15s for nothing).
-  if (walletStore.loggedWallet?.chain === Blockchain.BITCOIN) {
-    if (!silent) loading.value = false;
-    return;
-  }
+function fetchAllTokens(silent = false): Promise<void> {
+  const scope = marketScope();
+  // A slow poll must get a chance to publish before another poll starts.
+  if (inFlight?.scope === scope) return inFlight.request;
+
   const seq = ++fetchSeq;
-  const isStale = () => seq !== fetchSeq; // a newer fetch superseded this one
+  const isStale = () => seq !== fetchSeq || scope !== marketScope();
+  if (scope !== cacheScope) {
+    ++marketEpoch;
+    inFlight = undefined;
+    cacheScope = scope;
+    allTokens.value = [];
+    snekTokens.value = [];
+    soladaTokens.value = [];
+    adaData.value = null;
+    sparklineMap = {};
+    error.value = null;
+    loading.value = false;
+    wsConnected.value = false;
+  }
+  if (walletStore.loggedWallet?.chain === Blockchain.BITCOIN) return Promise.resolve();
+
+  // Charts and launchpad lists are requested after the table is published, so the next
+  // poll has usually started by the time they answer. They still describe this market:
+  // only another market, a stopped poll or a newer reply of the same feed drops one.
+  const epoch = marketEpoch;
+  const takeFeed = (feed: OptionalFeed): boolean => {
+    if (epoch !== marketEpoch || seq < feedSeq[feed]) return false;
+    feedSeq[feed] = seq;
+    return true;
+  };
+
+  const request = loadPrices(silent, isStale, takeFeed).finally(() => {
+    if (inFlight?.request === request) inFlight = undefined;
+    if (!isStale()) {
+      loading.value = false;
+      wsConnected.value = !error.value;
+    }
+  });
+  inFlight = { scope, request };
+  return request;
+}
+
+async function loadPrices(
+  silent: boolean,
+  isStale: () => boolean,
+  takeFeed: (feed: OptionalFeed) => boolean,
+): Promise<void> {
   if (!silent) loading.value = true;
   error.value = null;
 
@@ -255,28 +321,18 @@ async function fetchAllTokens(silent = false): Promise<void> {
       };
     }
 
-    // Full token list is best-effort: the
-    // /api/market/prices aggregate is large and slow (7-15s) — a timeout or error
-    // here must NOT blank the native token or trip the whole fetch. Degrade to
-    // native-only; the next poll refills the list. (Native price is fetched above.)
-    let allPrices: Awaited<ReturnType<typeof marketApi.getAllPrices>> = [];
+    if (isStale()) return;
+    // A temporary failure of the bulk endpoint should only delay token updates.
+    let allPrices: TokenPriceResponse[] | undefined;
     try {
       allPrices = await marketApi.getAllPrices();
     } catch (e) {
       console.debug('Market: token list unavailable (prices endpoint slow/unreachable)', e);
     }
-
-    // 7D sparklines (best-effort — failure must not block the table)
-    let sparklineMap: Record<string, number[]> = {};
-    try {
-      const resp = await marketApi.getSparklines('7d');
-      sparklineMap = resp?.data ?? {};
-    } catch (e) {
-      console.debug('Market: sparklines unavailable', e);
-    }
-
-    // Map API tokens through enrichment (backend already aggregates per token)
-    const tokens: MarketToken[] = allPrices.map(tp => enrichWithStores(tp, sparklineMap));
+    if (isStale()) return;
+    const tokens = allPrices?.length
+      ? allPrices.map(tp => enrichWithStores(tp, sparklineMap))
+      : allTokens.value;
 
     // Build the native token at position 0
     const nativeName = networks.resolveCurrencyName(chain, walletStore.loggedWallet?.network) || 'Cardano';
@@ -313,41 +369,33 @@ async function fetchAllTokens(silent = false): Promise<void> {
       isNative: true,
     };
 
-    // A newer fetch started while this one was awaiting — drop these results so we
-    // don't clobber fresher data with a slow, stale response.
-    if (isStale()) return;
-
-    // Remove any existing lovelace entry, then prepend native token
     const filtered = tokens.filter(t => t.unit !== 'lovelace');
     allTokens.value = [nativeToken, ...filtered];
 
-    // snek.fun and Solada bonding-curve tokens (separate lists, shown under their
-    // launchpad filters). Fire-and-forget so they never block the main table.
-    marketApi.getSnekFunTokens()
-      .then(snekRaw => {
-        // Graduated snek tokens (source SNEKFUN_GRADUATE) already appear in the
-        // bulk /prices feed above with RICHER data (real price, changes, volume,
-        // txns). Keep only the snek-feed tokens NOT already in the bulk feed
-        // (pre-graduation bonding-curve tokens) so we never surface the partial
-        // snek snapshot in place of the rich one. Pass sparklineMap so these get
-        // mini-charts too.
-        const existing = new Set(allTokens.value.map(t => t.unit));
-        snekTokens.value = (snekRaw || [])
-          .map(tp => enrichWithStores(tp, sparklineMap))
-          .filter(t => !existing.has(t.unit));
-      })
-      .catch(() => { /* snek feed is optional — ignore failures */ });
+    // Charts and bonding curves have independent endpoints. They can finish in
+    // either order, and neither should hold up the table or a future price poll.
+    void marketApi.getSparklines('7d').then(resp => {
+      if (!resp?.data || !takeFeed('sparklines')) return;
+      sparklineMap = resp.data;
+      for (const rows of [allTokens, snekTokens, soladaTokens]) {
+        for (const token of rows.value) {
+          const points = sparklineMap[token.unit];
+          if (points) token.sparkline = points;
+        }
+      }
+    }).catch(e => console.debug('Market: sparklines unavailable', e));
 
-    // Solada bonding-curve tokens: same contract as the snek feed above (its
-    // graduates, source SOLADA_GRADUATE, are already in the bulk list).
-    marketApi.getSoladaTokens()
-      .then(soladaRaw => {
-        const existing = new Set(allTokens.value.map(t => t.unit));
-        soladaTokens.value = (soladaRaw || [])
-          .map(tp => enrichWithStores(tp, sparklineMap))
-          .filter(t => !existing.has(t.unit));
-      })
-      .catch(() => { /* Solada feed is optional — ignore failures */ });
+    const publishLaunchpad = (feed: OptionalFeed, target: Ref<MarketToken[]>) => (rows: TokenPriceResponse[]) => {
+      if (!takeFeed(feed)) return;
+      // Graduated tokens already have richer rows in the bulk feed: the table as it is
+      // when the reply lands, which a later poll may have replaced.
+      const existing = new Set(allTokens.value.map(t => t.unit));
+      target.value = (rows ?? [])
+        .map(tp => enrichWithStores(tp, sparklineMap))
+        .filter(t => !existing.has(t.unit));
+    };
+    void marketApi.getSnekFunTokens().then(publishLaunchpad('snekfun', snekTokens)).catch(() => {});
+    void marketApi.getSoladaTokens().then(publishLaunchpad('solada', soladaTokens)).catch(() => {});
 
     // Set adaData ref (used for native currency price display)
     adaData.value = {
@@ -363,9 +411,6 @@ async function fetchAllTokens(silent = false): Promise<void> {
       console.error('Market: Failed to fetch tokens', e);
       error.value = (e instanceof Error ? e.message : '') || 'Failed to load market data';
     }
-  } finally {
-    // Only the latest in-flight call owns the loading flag.
-    if (!isStale()) loading.value = false;
   }
 }
 
@@ -527,8 +572,18 @@ function searchTokens(query: string): MarketToken[] {
 // useMarketData(), which would register a poll consumer and start the 15s
 // interval. These read the shared `allTokens` ref with no side effects; they
 // return empty/undefined until some active useMarketData() consumer fills it.
+const tokensByUnit = computed(() => {
+  const index = new Map<string, MarketToken>();
+  for (const token of allTokens.value) {
+    const unit = token.unit;
+    // Preserve Array.find's first match, including duplicate units across venues.
+    if (!index.has(unit)) index.set(unit, token);
+  }
+  return index;
+});
+
 export function getTokenByUnit(unit: string): MarketToken | undefined {
-  return allTokens.value.find(t => t.unit === unit);
+  return tokensByUnit.value.get(unit);
 }
 
 /**
@@ -558,26 +613,19 @@ export function getTokenImage(token: { unit?: string; ticker?: string; name?: st
 // whether the most recent price poll succeeded.
 const wsConnected = ref(false);
 
-/** Refresh all token prices via the backend proxy and track freshness. */
-function pollPrices(silent: boolean): void {
-  void fetchAllTokens(silent).finally(() => {
-    wsConnected.value = !error.value;
-  });
-}
-
-// --- Cleanup ---
-
-let chainWatcherStop: WatchStopHandle | null = null;
+let stopMarketWatcher: WatchStopHandle | null = null;
 
 function cleanup(): void {
   if (refreshInterval) {
     clearInterval(refreshInterval);
     refreshInterval = null;
   }
-  if (chainWatcherStop) {
-    chainWatcherStop();
-    chainWatcherStop = null;
-  }
+  stopMarketWatcher?.();
+  stopMarketWatcher = null;
+  ++fetchSeq;
+  ++marketEpoch;
+  inFlight = undefined;
+  loading.value = false;
   initialized = false;
 }
 
@@ -587,18 +635,20 @@ export function useMarketData() {
   // Initialize once on first composable call
   if (!initialized) {
     initialized = true;
-    pollPrices(false); // initial load
+    // Shared by all consumers, even after the first component unmounts.
+    stopMarketWatcher = effectScope(true).run(() => {
+      const stopScope = watch(marketScope, () => { void fetchAllTokens(); }, { immediate: true });
+      // The wallet's CIP-113 holdings: another account, or a unit that arrived or left.
+      const stopHeld = watch(
+        () => Object.keys(walletStore.programmableTokens || {}).join(','),
+        restampProgrammable,
+      );
+      return () => { stopScope(); stopHeld(); };
+    })!;
     // Poll prices every 15s while the tab is visible (replaces the live WebSocket).
     refreshInterval = setInterval(() => {
-      if (!document.hidden) pollPrices(true);
+      if (!document.hidden) void fetchAllTokens(true);
     }, 15_000);
-  }
-
-  // Watch for wallet chain changes — re-fetch data when switching wallets
-  if (!chainWatcherStop) {
-    chainWatcherStop = watch(() => walletStore.loggedWallet?.chain, () => {
-      pollPrices(false);
-    });
   }
 
   // Track consumers to cleanup interval when no components are using it

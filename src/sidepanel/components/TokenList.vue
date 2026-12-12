@@ -199,7 +199,7 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { resolveIcon, applyTokenImageOverride } from '@/shared/utils/resolver';
 import { useAdaLovelace } from '../composables/useAdaLovelace';
-import { useMarketData } from '@/modules/market/composables/useMarketData';
+import { getTokenByUnit, useMarketData } from '@/modules/market/composables/useMarketData';
 import assetsUtil from '@/utils/assets';
 import networks from '@/utils/networks';
 import midnightLogo from '@/assets/svg/midnight.svg';
@@ -208,7 +208,6 @@ import { Blockchain, Network } from '@/models/types';
 import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
 import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
-import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import { formatTokenQuantity, formatUsd } from '@/shared/utils/format';
 import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, withStakedLovelace } from '../composables/listedTokens';
@@ -346,7 +345,7 @@ const hasProgrammableHoldings = computed(() => {
   return Object.keys(rawProgrammableTokens.value || {}).length > 0;
 });
 const hideBalances = computed(() => walletStore.config?.hideBalances || false);
-const { allTokens: marketTokens, adaData } = useMarketData();
+const { adaData } = useMarketData();
 
 const adaPrice = computed(() => adaData.value?.priceUsd || priceStore.adaUsd?.lastPrice || 0);
 
@@ -405,7 +404,7 @@ const filteredTokens = computed(() =>
     stakedPartsByUnit(walletStore.dappStaked),
     // A unit held only staked has no wallet record: its decimals, ticker and logo come from the
     // network store, then this market data, then the registry (stakedOnlyToken).
-    { market: unit => marketTokens.value.find(t => t.unit === unit) },
+    { market: getTokenByUnit },
   ).sort((a: TokenLike, b: TokenLike) => getTokenFiatValue(b) - getTokenFiatValue(a)),
 );
 
@@ -417,7 +416,7 @@ function getTokenImg(token: TokenLike): string {
   const name = token.metadata?.ticker || token.name || token.metadata?.name;
   // Prefer main-page market data logo (single source of truth, keyed by unit),
   // then fall back to the token's own / on-chain metadata image.
-  const marketImg = marketTokens.value.find(t => t.unit === token.unit)?.img;
+  const marketImg = getTokenByUnit(token.unit)?.img;
   const baseImg = marketImg || token.img || (token.metadata?.logo ? resolveIcon(token.metadata.logo) : '') || (token.metadata?.image ? resolveIcon(token.metadata.image) : '') || '';
   return applyTokenImageOverride(name, baseImg);
 }
@@ -427,13 +426,13 @@ function getTokenName(token: TokenLike): string {
 }
 
 function getTokenPrice(token: TokenLike): number {
-  const marketToken = marketTokens.value.find(t => t.unit === token.unit);
+  const marketToken = getTokenByUnit(token.unit);
   if (marketToken?.price) return marketToken.price;
   return 0;
 }
 
 function getTokenChange(token: TokenLike): number | null {
-  const marketToken = marketTokens.value.find(t => t.unit === token.unit);
+  const marketToken = getTokenByUnit(token.unit);
   return marketToken?.change24h ?? null;
 }
 

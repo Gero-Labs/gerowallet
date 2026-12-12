@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createWorkerConnectGate, createWorkerEventGate, createWorkerMessageGate, HOLD_LIMIT_MS, isWorkerRequest, MAX_HELD_MESSAGES, NO_RESPONSE, WORKER_NOT_READY, type WorkerMessageListener } from './workerEventGate';
+import { createWorkerConnectGate, createWorkerEventGate, createWorkerInstalledGate, createWorkerMessageGate, HOLD_LIMIT_MS, isWorkerRequest, MAX_HELD_MESSAGES, MAX_KEPT_INSTALLS, NO_RESPONSE, WORKER_NOT_READY, type WorkerMessageListener } from './workerEventGate';
 import { SENDER } from './config';
 
 function fakeEvent() {
@@ -331,5 +331,50 @@ describe('worker message gate', () => {
     gate.open();
     expect(sendResponse).toHaveBeenCalledTimes(1);
     expect(sendResponse).toHaveBeenCalledWith('now');
+  });
+});
+
+describe('worker installed gate', () => {
+  const install = { reason: 'install' } as chrome.runtime.InstalledDetails;
+  const update = { reason: 'update', previousVersion: '2.8.1' } as chrome.runtime.InstalledDetails;
+
+  it('hands an install that fired before the handler registered to the handler, once (the late-listener bug)', () => {
+    const gate = createWorkerInstalledGate();
+    gate.listener(install);
+    const handler = vi.fn();
+    gate.addHandler(handler);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith(install);
+  });
+
+  it('passes later events straight to registered handlers, and stops after removal', () => {
+    const gate = createWorkerInstalledGate();
+    const handler = vi.fn();
+    const remove = gate.addHandler(handler);
+    expect(handler).not.toHaveBeenCalled();
+    gate.listener(update);
+    expect(handler).toHaveBeenCalledWith(update);
+    remove();
+    gate.listener(install);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a failing handler from stopping the others', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const gate = createWorkerInstalledGate();
+    gate.listener(install);
+    const after = vi.fn();
+    gate.addHandler(() => { throw new Error('boom'); });
+    gate.addHandler(after);
+    expect(after).toHaveBeenCalledWith(install);
+    error.mockRestore();
+  });
+
+  it('keeps at most MAX_KEPT_INSTALLS events for late handlers', () => {
+    const gate = createWorkerInstalledGate();
+    for (let i = 0; i < MAX_KEPT_INSTALLS + 3; i++) gate.listener(update);
+    const handler = vi.fn();
+    gate.addHandler(handler);
+    expect(handler).toHaveBeenCalledTimes(MAX_KEPT_INSTALLS);
   });
 });

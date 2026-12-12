@@ -428,10 +428,10 @@ async function submit(): Promise<void> {
 
 .td-btn--primary {
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
 }
 
 .td-btn--primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--g-accent) 88%, var(--g-canvas));
+  background: color-mix(in srgb, var(--g-accent) 90%, var(--g-text-1));
 }
 </style>

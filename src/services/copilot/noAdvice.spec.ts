@@ -59,6 +59,17 @@ const EDGE_AFTER = '(?![\\p{L}\\p{N}])';
 const word = (src: string) => new RegExp(`${EDGE_BEFORE}(?:${src})${EDGE_AFTER}`, 'iu');
 const stem = (src: string) => new RegExp(`${EDGE_BEFORE}(?:${src})`, 'iu');
 
+// Neither helper works for a language written without spaces. In Japanese the
+// character before a term is nearly always another letter (the を in
+// この銘柄を購入すべきです, "you should buy this token"), so the edge before the term
+// never holds: `word('購入')` and `stem('購入')` both pass that sentence. A Japanese
+// list writes every term with `anywhere()`, a Latin one left in the text included
+// (`word('pump')` misses ADAをpumpする). Without edges nothing keeps a term out of a
+// longer, neutral word either: 買 (buy) is also in 売買高 (trading volume). Such a
+// word is excluded by name with a lookaround, as the Spanish list does for
+// "sigue a la baja". The list's own test must hold both kinds of sentence.
+const anywhere = (src: string) => new RegExp(src, 'iu');
+
 // Spanish future tense is morphological, so "will" is covered by a future-tense
 // ending pattern and the "va a + infinitive" periphrasis rather than one token. Whole words, not bare
 // stems, wherever a stem is also an everyday word: `venta` starts "ventana"
@@ -133,6 +144,19 @@ describe('feed no-advice rule (every narration string, every language)', () => {
     ]) {
       expect(matches(s), s).toBe(false);
     }
+  });
+
+  it('a term in a language written without spaces is matched inside the sentence', () => {
+    const advice = 'この銘柄を購入すべきです';
+    expect(word('購入').test(advice)).toBe(false);
+    expect(stem('購入').test(advice)).toBe(false);
+    expect(anywhere('購入').test(advice)).toBe(true);
+    expect(word('pump').test('ADAをpumpする')).toBe(false);
+    expect(anywhere('pump').test('ADAをpumpする')).toBe(true);
+    // No edges, so no protection: the neutral word is excluded by name.
+    expect(anywhere('買').test('売買高が増えています')).toBe(true);
+    expect(anywhere('(?<!売)買').test('売買高が増えています')).toBe(false);
+    expect(anywhere('(?<!売)買').test('今すぐ買うべきです')).toBe(true);
   });
 
   it('no Spanish narration string contains a forbidden advice/prediction token', () => {

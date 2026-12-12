@@ -192,6 +192,35 @@ function walletStoreToPage() {
 }
 
 describe('walletStore bulk fields over the port', () => {
+  it('clears a restored balance on a connected page when the resumed account has no database row', async () => {
+    const before = await loadContext('background');
+    before.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    before.wallet.default.setAccount({
+      id: 1, walletId: 1, active: true, active_epoch: 1, controlled_amount: '5000000',
+      drep_id: '', pool_id: '', reserves_sum: '0', rewards_sum: '0', treasury_sum: '0',
+      withdrawable_amount: '0', withdrawals_sum: '0',
+    });
+    await before.wallet.flushWalletStorePersistence();
+
+    const worker = await loadContext('background');
+    const { AccountLoader } = await import('@/db/loaders/walletLoader');
+    const { default: Dexie } = await import('dexie');
+    const db = new Dexie('resumed-account-spec');
+    db.version(1).stores({ account: 'id, walletId' });
+    const loader = new AccountLoader(async () => db, 1);
+    try {
+      const page = await loadContext('browser');
+      await vi.waitFor(() => expect(page.wallet.walletStore.account?.controlled_amount).toBe('5000000'));
+      worker.wallet.default.resumeRestoredWallet();
+      await loader.load();
+      expect(page.wallet.walletStore.account).toBeNull();
+      expect(worker.wallet.walletStore.account).toBeNull();
+    } finally {
+      loader.unsubscribe();
+      await db.delete();
+    }
+  });
+
   it('a page that opens on a running worker reads them from the store cache, not the port', async () => {
     const worker = await loadContext('background');
     worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });

@@ -9,7 +9,6 @@ import {
 import { DappStakedPoolGate, type DappStakedPoolGateDeps, type PoolGateRecord } from './dappStakedPoolGate';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 import type Dexie from 'dexie';
-import { type StoredTransaction } from '@/models/transaction.types';
 import { Api } from '@/api/api';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
@@ -114,7 +113,7 @@ import {
   Ed25519PrivateKey,
   Ed25519PublicKey,
 } from '@cardano-sdk/crypto';
-import { debugLog } from '@/utils/debug';
+import { DEBUG_ENABLED, debugLog } from '@/utils/debug';
 import type { GroupedAddress } from '@/chrome/serialization';
 import { signDataCip8 } from '@/chrome/serialization';
 import { InvalidAccountIndexError, cardanoAccountPath, deriveSigningAccountKey, resolveAccountIndex, withGroupSecrets } from '@/shared/utils/walletAccount';
@@ -375,7 +374,6 @@ export class WalletBg {
       networkId: this.networkId.bind(this),
       getDb: this.getDb.bind(this),
       getBlockchainDb: this.getBlockchainDb.bind(this),
-      setUtxosAndAddresses: this.setUtxosAndAddresses.bind(this),
       triggerResync: this.triggerResync.bind(this),
     });
     this.loaderFactory.createAllLoaders();
@@ -1345,17 +1343,6 @@ export class WalletBg {
     }
   }
 
-  /**
-   * Dexie subscription callback — kept for Bitcoin wallets only.
-   * Cardano UTxOs come from server via applyUtxos().
-   */
-  async setUtxosAndAddresses(transactions: StoredTransaction[]) {
-    if (this.chain === Blockchain.BITCOIN) {
-      debugLog('🔄 setUtxosAndAddresses (Bitcoin) with', transactions?.length || 0, 'transactions');
-      return;
-    }
-  }
-
   setAssets(utxos?: Cardano.Utxo[]) {
     if (!utxos) {
       return;
@@ -1364,24 +1351,19 @@ export class WalletBg {
     let adaBalance: bigint = 0n;
     utxos.values().forEach((utxo: Cardano.Utxo) => {
       adaBalance += utxo[1].value.coins;
-      utxo[1].value.assets?.entries().forEach(asset => {
-        const key: Cardano.AssetId = asset[0];
-        const policyId: Cardano.PolicyId = Cardano.AssetId.getPolicyId(asset[0]);
-        const assetName: Cardano.AssetName = Cardano.AssetId.getAssetName(asset[0]);
-        if (!assets[key]) {
-          assets[key] = {
+      utxo[1].value.assets?.forEach((quantity, unit) => {
+        if (!assets[unit]) {
+          const policyId = Cardano.AssetId.getPolicyId(unit);
+          const assetName = Cardano.AssetId.getAssetName(unit);
+          assets[unit] = {
             quantity: 0n,
-            policy_id: '',
-            asset_name: '',
-            unit: '',
-            fingerprint: '',
+            policy_id: policyId,
+            asset_name: assetName,
+            unit,
+            fingerprint: Cardano.AssetFingerprint.fromParts(policyId, assetName),
           };
         }
-        assets[key].quantity += asset[1];
-        assets[key].policy_id = Cardano.AssetId.getPolicyId(asset[0]);
-        assets[key].asset_name = Cardano.AssetId.getAssetName(asset[0]);
-        assets[key].unit = asset[0];
-        assets[key].fingerprint = Cardano.AssetFingerprint.fromParts(policyId, assetName);
+        assets[unit].quantity += quantity;
       });
     });
     if (adaBalance > 0) {
@@ -1405,10 +1387,6 @@ export class WalletBg {
       };
     }
 
-    const resolvedAssets = Object.entries(assets).map(
-      ([key, asset]) => [key, asset['policy_id'] === '' ? asset : resolveAsset(asset)] as const
-    );
-
     // Classify assets into fungible Tokens vs non-fungible Collectibles.
     // Fungibility, not metadata presence, is the real signal: an NFT has an
     // on-chain supply of 1, so any asset held in quantity > 1 is fungible and
@@ -1421,54 +1399,38 @@ export class WalletBg {
       return !resolved.metadata;
     };
 
-    // Set Tokens
-    const tokens = Object.fromEntries(resolvedAssets.filter(([, resolved]) => !isCollectible(resolved)));
+    const tokens: Record<string, unknown> = {};
+    const collections = {};
+    for (const [unit, asset] of Object.entries(assets)) {
+      const resolved = unit === 'lovelace' ? asset : resolveAsset(asset);
+      if (!isCollectible(resolved)) {
+        tokens[unit] = resolved;
+        continue;
+      }
 
-    {
+      const policy = resolved.policy_id;
+      const collection = (collections[policy] ??= {
+        items: [],
+        name: findCollectionName(resolved),
+        img: resolved.img,
+        quantity: 0,
+        isScam: resolved.isScam,
+      });
+      collection.items.push(resolved);
+      collection.quantity += Number(resolved.quantity);
+      const description = findCollectionDescription(resolved);
+      if (description) collection.description = description;
+    }
+
+    if (DEBUG_ENABLED) {
       const entries = Object.entries(tokens) as [string, { metadata?: { decimals?: number } }][];
       const noMeta = entries.filter(([unit, t]) => unit !== 'lovelace' && !t.metadata);
       debugLog(`🔬 setAssets: built ${entries.length} tokens; withoutMetadata=${noMeta.length}${noMeta.length ? ` sample=${noMeta[0][0].slice(0, 20)}…` : ''}; networkAssetMapSize=${Object.keys(NetworkStore.state.assets || {}).length}`);
     }
 
     WalletStore.setTokens(tokens);
-    chrome.alarms.onAlarm.addListener(alarmListener);
-    const isStakingSupported = networks.resolveStakingSupport(this.chain, this.network);
-    if (!this.isEnterpriseAddress() && isStakingSupported) {
-      chrome.alarms.create('refreshStakingPools', { delayInMinutes: 0, periodInMinutes: 240 });
-    }
-    // Set Collections
-    const collectibles = Object.fromEntries(resolvedAssets.filter(([, resolved]) => isCollectible(resolved)));
-    if (Object.values(collectibles).length === 0) {
-      return;
-    }
-    const collections = {};
-    Object.values(collectibles).forEach((collectible: { policy_id: string; quantity: string | number }) => {
-      let resolvedAsset;
-      if (collectible.policy_id === '') {
-        resolvedAsset = collectible;
-      } else {
-        resolvedAsset = resolveAsset(collectible);
-      }
-      if (collections[collectible.policy_id]) {
-        collections[collectible.policy_id]['items'].push(collectible);
-        collections[collectible.policy_id]['quantity'] += Number(collectible.quantity);
-        const description = findCollectionDescription(resolvedAsset);
-        if (description) {
-          collections[collectible.policy_id]['description'] = description;
-        }
-      } else {
-        collections[collectible.policy_id] = {};
-        collections[collectible.policy_id]['items'] = [resolvedAsset];
-        collections[collectible.policy_id]['name'] = findCollectionName(resolvedAsset);
-        const description = findCollectionDescription(resolvedAsset);
-        if (description) {
-          collections[collectible.policy_id]['description'] = description;
-        }
-        collections[collectible.policy_id]['img'] = collections[collectible.policy_id]['items'][0].img;
-        collections[collectible.policy_id]['quantity'] = Number(collectible.quantity);
-        collections[collectible.policy_id]['isScam'] = resolvedAsset.isScam;
-      }
-    });
+
+    // Publish empty collections too, so selling the last NFT clears the picker and playlist.
     Object.values(collections).forEach(collection => {
       const items = collection['items'];
       if (items[0]['policy_id'] === 'f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a') {
@@ -1545,6 +1507,46 @@ export class WalletBg {
       .catch(err => {
         console.error(`Failed to open database: ${err.stack || err}`);
       });
+  }
+
+  /** Publish a complete replacement with its checkpoint in one Dexie commit. */
+  async replaceHistory(
+    transactions: Parameters<typeof convertTransactionsForStorage>[0],
+    block: { height: number; hash: string },
+    isCurrent: () => boolean
+  ): Promise<void> {
+    const assertCurrent = () => {
+      if (!isCurrent()) throw new Error('Resync superseded');
+    };
+    assertCurrent();
+    const rows = convertTransactionsForStorage(transactions, WalletStore.state.utxos as Cardano.Utxo[]);
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (!row.id || !/^[0-9a-f]{64}$/i.test(row.id) || ids.has(row.id) ||
+          !Array.isArray(row.utxo?.inputs) || !Array.isArray(row.utxo?.outputs)) {
+        throw new Error('Invalid transaction in history snapshot');
+      }
+      ids.add(row.id);
+    }
+
+    const db = await this.getDb();
+    const history = db.table('transactions');
+    const sync = db.table('sync');
+    await db.transaction('rw', history, sync, async () => {
+      const checkpoint = await sync.get(1);
+      if (checkpoint?.height > block.height) throw new Error('Newer checkpoint already committed');
+      // A pending send may arrive while the server is preparing the snapshot.
+      // Keep it until confirmed, retaining its body on a thin confirmation.
+      const pending = await history.filter(tx => tx.pending === true).toArray();
+      const pendingById = new Map(pending.map(tx => [tx.id, tx]));
+      const next = rows.map(row => mergeTxRecord(pendingById.get(row.id), row));
+      next.push(...pending.filter(tx => !ids.has(tx.id)));
+      assertCurrent();
+      await history.clear();
+      if (next.length) await history.bulkPut(next);
+      await sync.put({ ...block, id: 1 });
+      assertCurrent();
+    });
   }
 
   async setLastSyncInfo(tip: Tip): Promise<void> {
@@ -4678,9 +4680,4 @@ export class WalletBg {
     return db;
   }
 
-}
-
-export function alarmListener(_alarm) {
-  // No-op: Xerberus risk-refresh alarm removed. Kept (exported + registered) because
-  // walletManager.service.ts relies on this reference for addListener/removeListener.
 }
