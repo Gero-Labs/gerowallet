@@ -56,7 +56,7 @@
               <v-badge color="transparent" avatar :model-value="activeFilterCount > 0" :content="activeFilterCount" overlap>
                 <template v-slot:badge>
                   <v-avatar size="14" height="14" color="primary">
-                    <span style="font-size: 11px; color: var(--g-on-grad)">{{ activeFilterCount }}</span>
+                    <span style="font-size: 11px; color: var(--g-on-accent)">{{ activeFilterCount }}</span>
                   </v-avatar>
                 </template>
                 <v-icon size="small">mdi-tune-variant</v-icon>

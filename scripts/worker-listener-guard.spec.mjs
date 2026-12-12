@@ -46,15 +46,6 @@ describe('analyseWorkerListeners', () => {
     expect(problems[0]).toMatch(/'notificationclick'.*inside a function/);
   });
 
-  it('requires the install listener before the first await so a new profile gets its locale', () => {
-    const install = 'chrome.runtime.onInstalled.addListener(i.listener);';
-    const rest = listeners().replace(install, '');
-    const missing = analyseWorkerListeners(tlaIife(rest + wasmAwait));
-    expect(missing.problems).toEqual([expect.stringContaining('No chrome.runtime.onInstalled.addListener()')]);
-    const late = analyseWorkerListeners(tlaIife(listeners() + wasmAwait + install));
-    expect(late.problems).toEqual([expect.stringMatching(/onInstalled.*after the first top-level await/)]);
-  });
-
   it('reports a missing event', () => {
     const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);chrome.runtime.onConnect.addListener(c);chrome.runtime.onMessage.addListener(m);chrome.runtime.onInstalled.addListener(i);${wasmAwait}`));
     expect(problems).toEqual([expect.stringContaining("No addEventListener('pushsubscriptionchange')")]);
@@ -101,8 +92,19 @@ describe('analyseWorkerListeners', () => {
     expect(wrongEvent.problems).toEqual([expect.stringMatching(/onConnect.*inside a function/)]);
   });
 
+  it('reports a missing or late runtime.onInstalled listener (the install and update handlers never ran)', () => {
+    const all = listeners().replace('chrome.runtime.onInstalled.addListener(i.listener);', '');
+    const missing = analyseWorkerListeners(tlaIife(`${all}${wasmAwait}`));
+    expect(missing.problems).toEqual([expect.stringContaining('No chrome.runtime.onInstalled.addListener()')]);
+    const late = analyseWorkerListeners(tlaIife(`${all}${wasmAwait}chrome.runtime.onInstalled.addListener(e=>{"update"===e.reason&&n()});`));
+    expect(late.problems).toEqual([
+      expect.stringMatching(/onInstalled.*after the first top-level await/),
+      expect.stringContaining('No chrome.runtime.onInstalled.addListener()'),
+    ]);
+  });
+
   it('does not count other chrome events, nor handlers registered through a variable', () => {
-    const { problems } = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}chrome.runtime.onStartup.addListener(i);function f(){const e=chrome.runtime.onConnect;e.addListener(h);const o=chrome.runtime.onMessage;o.addListener(h)}`));
+    const { problems } = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}chrome.runtime.onStartup.addListener(i);function f(){const e=chrome.runtime.onConnect;e.addListener(h);const o=chrome.runtime.onMessage;o.addListener(h);const n=chrome.runtime.onInstalled;n.addListener(h)}`));
     expect(problems).toEqual([]);
   });
 

@@ -4,6 +4,7 @@ import FIFOCache from 'tiny-fifo-cache';
 import { midnightStore } from '@/stores/midnightStore';
 import { PROVE_MESSAGE_TYPES } from '@/services/crossDevice/proveProtocol';
 import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
+import { usageWorker } from '@/services/usageCounters/usageWorker';
 
 interface WsSyncBlock {
   hash: string;
@@ -753,6 +754,8 @@ class WebSocketService {
       setTimeout(() => {
         if (this.syncResolve === resolve) {
           debugLog('⏰ waitForSync timed out');
+          // The catch-up never answered: counted as a stalled sync, by code only.
+          void usageWorker.error('sync_stalled');
           // Flush any pending batches accumulated during catch-up
           if (this.pendingTxBatches.length > 0) {
             const allTransactions = this.pendingTxBatches.flatMap(batch =>

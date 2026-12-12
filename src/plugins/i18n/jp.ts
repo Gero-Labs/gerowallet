@@ -5563,6 +5563,8 @@ export default {
   "settings.extensionClickActionHelper": "ジロウォレットの拡張機能アイコンをクリックしたときに開く画面を選択します。",
   "settings.walletListBalances": "ウォレット一覧の残高",
   "settings.walletListBalancesHelper": "ロックを解除する前でも、ウォレット一覧に各ウォレットの評価額（トークンを含む）を表示します。Cardanoメインネットのウォレットのみが対象です。",
+  "settings.usageCounters": "匿名の利用回数を共有",
+  "settings.usageCountersHelper": "どの画面や機能が使われたかを、1日ごとの合計として数えます。ウォレット、アドレス、金額や、利用者を特定できる情報は一切含みません。",
   "settings.supportChatButton": "サポートチャットボタン",
   "settings.supportChatButtonHelper": "ダッシュボードにフローティングのサポートボタンを表示します。",
   "settings.uploadPicture": "画像をアップロード",

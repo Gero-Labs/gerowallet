@@ -18,12 +18,17 @@
  * listeners (store-sync, the dApp panel, the Midnight prover, approval popups)
  * were all late in the same way.
  *
+ * `chrome.runtime.onInstalled` is dispatched the same way, once: the install and
+ * update listeners sat after that await too, so the update notification, the
+ * install language and the usage counters' install never ran.
+ *
  * The listeners now live in `src/chrome/workerEventGate.ts`, imported first by
  * `background.ts`. This fails a build where any `addEventListener('<event>')`
- * for these events, or any runtime onConnect, onInstalled or
- * `….runtime.onMessage.addListener(…)`, is not reached before that first await:
- * inside a function, or after it. Other code registers with
- * `addWorkerConnectHandler()` / `addWorkerMessageListener()`.
+ * for these events, or any `….onConnect.addListener(…)`,
+ * `….runtime.onMessage.addListener(…)` or `….runtime.onInstalled.addListener(…)`,
+ * is not reached before that first await: inside a function, or after it. Other
+ * code registers with `addWorkerConnectHandler()` / `addWorkerMessageListener()` /
+ * `addWorkerInstalledHandler()`.
  */
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +42,8 @@ export const ON_CONNECT = 'runtime.onConnect';
 
 /** The key for `chrome.runtime.onMessage.addListener(…)` (a port's `onMessage` is not it). */
 export const ON_MESSAGE = 'runtime.onMessage';
+
+/** The key for `chrome.runtime.onInstalled.addListener(…)`. */
 export const ON_INSTALLED = 'runtime.onInstalled';
 
 /** Everything that must be registered in the first evaluation. */
@@ -80,7 +87,8 @@ const memberName = (node) => (node?.type === 'MemberExpression' ? (node.computed
 /**
  * The event name when `node` is `<anything>.addEventListener('<event>', …)`,
  * ON_CONNECT when it is `<anything>.onConnect.addListener(…)`, ON_MESSAGE when it
- * is `<anything>.runtime.onMessage.addListener(…)`, and ON_INSTALLED for runtime.onInstalled.
+ * is `<anything>.runtime.onMessage.addListener(…)`, ON_INSTALLED when it is
+ * `<anything>.runtime.onInstalled.addListener(…)`, else undefined.
  */
 function listenerEvent(node) {
   if (node.type !== 'CallExpression') return undefined;

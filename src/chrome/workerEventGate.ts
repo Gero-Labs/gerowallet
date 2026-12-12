@@ -2,10 +2,11 @@
  * The worker's wake-up listeners, added in its FIRST evaluation.
  *
  * Chrome wakes a stopped MV3 worker for a push, a notification click, a push
- * subscription change, installation or update, a page's `chrome.runtime.connect()` or its
+ * subscription change, a page's `chrome.runtime.connect()` or its
  * `chrome.runtime.sendMessage()`, and dispatches
  * the event once the script's first evaluation is over. Only listeners added
- * by then receive it.
+ * by then receive it. `chrome.runtime.onInstalled` (install, update) is
+ * dispatched the same way, once, right after the first evaluation.
  *
  * The background bundle is one iife that rollup-plugin-tla makes async, so its
  * first evaluation ends at the first top-level `await __vite__initWasm(...)`.
@@ -17,12 +18,13 @@
  *   reached its handler (`store-sync` left pages without store updates until a
  *   reload, issue seen on preprod and worked around page-side in #1802);
  * - a request that woke the worker failed with "Could not establish connection.
- *   Receiving end does not exist." (only unlock retried, unlockTransport.ts).
+ *   Receiving end does not exist." (only unlock retried, unlockTransport.ts);
+ * - `onInstalled` never ran: no update notification, no install language, and
+ *   the usage counters never saw an install.
  *
  * This module imports nothing and is imported first by `background.ts`, so
  * Rollup emits it ahead of every wasm await. In the worker it adds the
  * listeners at once and holds what arrives early:
- * - installation details until the locale and update handler is ready;
  * - a push event, inside `waitUntil`, until `notifyBackground.ts` installs its
  *   handler (`setWorkerEventHandler`);
  * - a port, with its messages buffered, until `background.ts` has registered
@@ -33,7 +35,9 @@
  * - a request for the worker (`sender` webpage or options, with a `method`),
  *   its channel kept open, until the same point (`addWorkerMessageListener`,
  *   `openWorkerGates()`). It then goes to the listeners with its own
- *   `sendResponse`, as Chrome would have delivered it.
+ *   `sendResponse`, as Chrome would have delivered it;
+ * - an install or update, kept for the life of the worker, and handed to each
+ *   handler as it registers (`addWorkerInstalledHandler`).
  * Nothing is held longer than `HOLD_LIMIT_MS`: if start-up never gets that far,
  * a held push is let go, a held port is disconnected (the page reconnects) and a
  * held request is answered with an error.
@@ -45,9 +49,9 @@
 /** How long an early event waits for its handler before it is let go. */
 export const HOLD_LIMIT_MS = 60_000;
 
-// -------------------------------------------------- push and lifecycle events
+// ---------------------------------------------------------------- push events
 
-export type GatedWorkerEvent = 'push' | 'notificationclick' | 'pushsubscriptionchange' | 'installed';
+export type GatedWorkerEvent = 'push' | 'notificationclick' | 'pushsubscriptionchange';
 
 type ExtendableEvent = { waitUntil?: (p: Promise<unknown>) => void };
 
@@ -56,7 +60,7 @@ export type GatedWorkerHandler = (event: never) => Promise<unknown>;
 
 export interface WorkerEventGate {
   /** The listener to add for `type`. */
-  listener(type: GatedWorkerEvent): (event: ExtendableEvent | chrome.runtime.InstalledDetails) => void;
+  listener(type: GatedWorkerEvent): (event: ExtendableEvent) => void;
   /** Installs the real handler and releases the events held for it. */
   setHandler(type: GatedWorkerEvent, handler: GatedWorkerHandler): void;
 }
@@ -88,9 +92,7 @@ export function createWorkerEventGate(holdLimitMs = HOLD_LIMIT_MS): WorkerEventG
         ? ready(event as never)
         : handlerFor(type).then((handler) => handler?.(event as never));
       const settled = work.then(() => undefined, () => undefined);
-      if ('waitUntil' in event) {
-        try { event.waitUntil?.(settled); } catch { /* synthetic or no longer extendable */ }
-      }
+      try { event.waitUntil?.(settled); } catch { /* synthetic or no longer extendable */ }
     },
     setHandler: (type, handler) => {
       handlers.set(type, handler);
@@ -313,6 +315,49 @@ export function createWorkerMessageGate(holdLimitMs = HOLD_LIMIT_MS): WorkerMess
   };
 }
 
+/** The `chrome.runtime.onInstalled` details a handler receives. */
+export type WorkerInstalledDetails = chrome.runtime.InstalledDetails;
+export type WorkerInstalledHandler = (details: WorkerInstalledDetails) => void;
+
+/**
+ * At most this many onInstalled events are kept for handlers that register later. Chrome sends one
+ * only for an install, an update or a Chrome update, so a worker sees one at most in practice; past
+ * the cap the newer events still reach the handlers already registered, and are not kept.
+ */
+export const MAX_KEPT_INSTALLS = 8;
+
+export interface WorkerInstalledGate {
+  /** The `chrome.runtime.onInstalled` listener. */
+  listener: (details: WorkerInstalledDetails) => void;
+  /** Adds a handler, which first gets every event already seen; returns its removal. */
+  addHandler(handler: WorkerInstalledHandler): () => void;
+}
+
+/**
+ * Chrome fires onInstalled once, right after the worker's first evaluation, so a
+ * handler registered after the first top-level await would never see it. The
+ * gate keeps what it saw and hands it to each handler as it registers. No hold
+ * limit: the event is not a request waiting for an answer.
+ */
+export function createWorkerInstalledGate(): WorkerInstalledGate {
+  const handlers = new Set<WorkerInstalledHandler>();
+  const seen: WorkerInstalledDetails[] = [];
+  const run = (handler: WorkerInstalledHandler, details: WorkerInstalledDetails) => {
+    try { handler(details); } catch (e) { console.error('[workerEventGate] onInstalled handler failed', e); }
+  };
+  return {
+    listener: (details) => {
+      if (seen.length < MAX_KEPT_INSTALLS) seen.push(details);
+      for (const handler of [...handlers]) run(handler, details);
+    },
+    addHandler: (handler) => {
+      handlers.add(handler);
+      for (const details of seen) run(handler, details);
+      return () => { handlers.delete(handler); };
+    },
+  };
+}
+
 // ------------------------------------------------------------------- install
 
 const isServiceWorker = (() => {
@@ -323,6 +368,7 @@ const isServiceWorker = (() => {
 const gate = createWorkerEventGate();
 const connectGate = createWorkerConnectGate();
 const messageGate = createWorkerMessageGate();
+const installedGate = createWorkerInstalledGate();
 
 export const setWorkerEventHandler: WorkerEventGate['setHandler'] = gate.setHandler;
 
@@ -355,6 +401,20 @@ export function addWorkerMessageListener(listener: WorkerMessageListener): () =>
   return () => onMessage.removeListener(listener);
 }
 
+/**
+ * Registers a `chrome.runtime.onInstalled` handler of the worker. In the worker it
+ * goes through the gate, so a handler registered after the first top-level await
+ * still gets the install or update that started this worker; anywhere else it
+ * is a plain listener, as for addWorkerConnectHandler.
+ */
+export function addWorkerInstalledHandler(handler: WorkerInstalledHandler): () => void {
+  if (isServiceWorker) return installedGate.addHandler(handler);
+  // Not the worker: the guard only looks for `….runtime.onInstalled.addListener(` calls.
+  const onInstalled = chrome.runtime.onInstalled;
+  onInstalled.addListener(handler);
+  return () => onInstalled.removeListener(handler);
+}
+
 /** Called once, last, by `background.ts`: every connect handler and message listener is registered. */
 export function openWorkerGates(): void {
   connectGate.open();
@@ -369,5 +429,5 @@ if (isServiceWorker) {
   worker.addEventListener('pushsubscriptionchange', gate.listener('pushsubscriptionchange') as (event: never) => void);
   chrome.runtime.onConnect.addListener(connectGate.listener);
   chrome.runtime.onMessage.addListener(messageGate.listener);
-  chrome.runtime.onInstalled.addListener(gate.listener('installed'));
+  chrome.runtime.onInstalled.addListener(installedGate.listener);
 }
