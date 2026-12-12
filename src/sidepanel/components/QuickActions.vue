@@ -158,7 +158,8 @@ function handleAction(id: string) {
   font-weight: 500;
 }
 
-/* Held: the design system's disabled look (raised fill, hairline, muted text), no motion. */
+/* Held: the design system's disabled look (raised fill, hairline, muted text), no motion.
+   The glyph is drawn in currentColor, so it takes the muted text colour with the label. */
 .action-btn--held {
   color: var(--g-text-3);
   cursor: not-allowed;
@@ -172,9 +173,5 @@ function handleAction(id: string) {
 .action-btn--held:hover .action-icon,
 .action-btn--held:active .action-icon {
   transform: none;
-}
-
-.action-btn--held .action-glyph {
-  opacity: 0.4;
 }
 </style>
