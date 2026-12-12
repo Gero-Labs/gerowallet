@@ -9,7 +9,6 @@ import {
 import { DappStakedPoolGate, type DappStakedPoolGateDeps, type PoolGateRecord } from './dappStakedPoolGate';
 import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 import type Dexie from 'dexie';
-import { type StoredTransaction } from '@/models/transaction.types';
 import { Api } from '@/api/api';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
@@ -375,7 +374,6 @@ export class WalletBg {
       networkId: this.networkId.bind(this),
       getDb: this.getDb.bind(this),
       getBlockchainDb: this.getBlockchainDb.bind(this),
-      setUtxosAndAddresses: this.setUtxosAndAddresses.bind(this),
       triggerResync: this.triggerResync.bind(this),
     });
     this.loaderFactory.createAllLoaders();
@@ -1339,17 +1337,6 @@ export class WalletBg {
     }
   }
 
-  /**
-   * Dexie subscription callback — kept for Bitcoin wallets only.
-   * Cardano UTxOs come from server via applyUtxos().
-   */
-  async setUtxosAndAddresses(transactions: StoredTransaction[]) {
-    if (this.chain === Blockchain.BITCOIN) {
-      debugLog('🔄 setUtxosAndAddresses (Bitcoin) with', transactions?.length || 0, 'transactions');
-      return;
-    }
-  }
-
   setAssets(utxos?: Cardano.Utxo[]) {
     if (!utxos) {
       return;
@@ -1436,11 +1423,6 @@ export class WalletBg {
     }
 
     WalletStore.setTokens(tokens);
-    chrome.alarms.onAlarm.addListener(alarmListener);
-    const isStakingSupported = networks.resolveStakingSupport(this.chain, this.network);
-    if (!this.isEnterpriseAddress() && isStakingSupported) {
-      chrome.alarms.create('refreshStakingPools', { delayInMinutes: 0, periodInMinutes: 240 });
-    }
 
     // Publish empty collections too, so selling the last NFT clears the picker and playlist.
     Object.values(collections).forEach(collection => {
@@ -4692,9 +4674,4 @@ export class WalletBg {
     return db;
   }
 
-}
-
-export function alarmListener(_alarm) {
-  // No-op: Xerberus risk-refresh alarm removed. Kept (exported + registered) because
-  // walletManager.service.ts relies on this reference for addListener/removeListener.
 }

@@ -497,6 +497,8 @@ if (!isBeta) {
 // the browser language through the selector's normal storage path.
 chrome.runtime.onInstalled.addListener((details) => {
   void clearRetiredOwnershipPairing(details.reason);
+  // Older versions persisted a four-hour alarm with no refresh handler.
+  if (details.reason === 'update') void chrome.alarms.clear('refreshStakingPools');
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));

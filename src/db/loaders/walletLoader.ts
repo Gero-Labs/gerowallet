@@ -205,7 +205,6 @@ export class TransactionsLoader extends BaseLoader {
       /** WalletBg.ownProgrammableAddressMatcher: this wallet's CIP-113 addresses, or null. */
       ownProgrammableAddressMatcher?: () => ((address: string) => boolean) | null;
       networkId: () => number;
-      setUtxosAndAddresses: (transactions: StoredTransaction[]) => Promise<void>;
       triggerResync?: () => Promise<void>;
     }
   ) {
@@ -348,12 +347,6 @@ export class TransactionsLoader extends BaseLoader {
             });
           }
           WalletStore.setTransactions(transactions);
-
-          try {
-            await this.walletContext.setUtxosAndAddresses(transactions);
-          } catch (error) {
-            console.error('setUtxosAndAddresses failed:', error);
-          }
         } catch (e) {
           console.error(e);
           // Return an empty array on error instead of failing completely

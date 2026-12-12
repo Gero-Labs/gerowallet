@@ -1,4 +1,4 @@
-import { WalletBg, alarmListener } from '@/chrome/walletBg';
+import { WalletBg } from '@/chrome/walletBg';
 import LoadingState from '@/stores/loading';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
@@ -998,10 +998,6 @@ export class WalletManager {
 
       // Close extension popups and cleanup subscriptions
       this.closeAllOtherExtensionPopups();
-      // Clean up alarms
-      if (chrome?.alarms?.onAlarm?.hasListeners()) {
-        chrome.alarms.onAlarm.removeListener(alarmListener);
-      }
 
       // Clean up WebSocket service
       try {

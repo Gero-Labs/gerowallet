@@ -79,6 +79,16 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
     WalletStore.setLocked(false);
   });
 
+  it('publishes asset updates without registering or rescheduling the retired staking alarm', () => {
+    const bg = bootWallet();
+    vi.mocked(chrome.alarms.create).mockClear();
+    vi.mocked(chrome.alarms.onAlarm.addListener).mockClear();
+    bg.setAssets([]);
+    bg.setAssets([utxo('b'.repeat(64), 10_000_000n)]);
+    expect(chrome.alarms.create).not.toHaveBeenCalledWith('refreshStakingPools', expect.anything());
+    expect(chrome.alarms.onAlarm.addListener).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('clears the last music NFT when only ADA or nothing remains (ADA=%s)', (keepAda) => {
     const bg = bootWallet();
     const before = NetworkStore.state.assets;
