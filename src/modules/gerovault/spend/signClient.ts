@@ -16,6 +16,7 @@ import type { UnsignedTxBundle, VaultWitnessFile } from '@/modules/gerovault/con
 import { signingFileText } from './bundle';
 import { VaultSpendError, type VaultSpendErrorCode } from './errors';
 import { parseWitnessFile } from './witnesses';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 export type SendToBackground = (request: { method: string; data: unknown }) => Promise<unknown>;
 
@@ -61,6 +62,12 @@ const defaultLedger: LedgerSigner = (input) => {
   return null;
 };
 
+/** A witness file this wallet made counts as a vault signature (anonymously: no vault, no amount). */
+function countedSignature(file: VaultWitnessFile): VaultWitnessFile {
+  trackUsage({ type: 'feature_done', subject: 'vault_sign' });
+  return file;
+}
+
 /**
  * Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`, and
  * the rest of `CODES`. For a Ledger, Keystone or Trezor wallet, the device signs instead
@@ -74,7 +81,11 @@ export async function requestVaultWitnessFile(
   ledger: LedgerSigner = defaultLedger,
 ): Promise<VaultWitnessFile> {
   const onLedger = ledger({ walletId: input.walletId, vaultId: input.vaultId, bundle: input.bundle });
-  if (onLedger) return onLedger;
+  if (onLedger) {
+    const file = await onLedger;
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
+    return countedSignature(file);
+  }
   const reply = await send({
     method: MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE,
     data: {
@@ -89,7 +100,7 @@ export async function requestVaultWitnessFile(
   const data = reply?.data;
   if (!data) throw new VaultSpendError('UNSUPPORTED_WALLET', 'The background did not answer', 'unavailable');
   if (data.success === true && data.witnessFile && typeof data.witnessFile === 'object') {
-    return parseWitnessFile(signingFileText(data.witnessFile));
+    return countedSignature(parseWitnessFile(signingFileText(data.witnessFile)));
   }
   const error = typeof data.error === 'string' ? data.error : '';
   const code = Object.prototype.hasOwnProperty.call(CODES, error) ? CODES[error] : 'UNSUPPORTED_WALLET';

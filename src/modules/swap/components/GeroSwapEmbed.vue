@@ -192,6 +192,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import i18n from '@/plugins/i18n';
 import TokenSunsetTooltip from '@/shared/components/TokenSunsetTooltip.vue';
 import { isWoundDown, TOKEN_WOUND_DOWN } from '@/shared/utils/tokenSunset';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 interface Props {
   tokenIn?: string;
@@ -778,6 +779,7 @@ function onSwapSubmitted(e: Event) {
   // The quote is spent: a later signature (e.g. an order cancel) gets no budget from it.
   quotedRoute = null;
   const detail = widgetPayload(e);
+  trackUsage({ type: 'feature_done', subject: 'swap' });
   emit('swap-submitted', detail);
   registerSwapForAlerts(detail);
 }
