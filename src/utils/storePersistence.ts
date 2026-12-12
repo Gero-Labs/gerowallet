@@ -326,10 +326,10 @@ export class StorePersister {
    * Never name an entry that an outstanding write could replace.
    */
   matchingBulkRef(field: string, content: string): string | undefined {
-    if (!this.bulkFields.has(field) || this.bulkWriting.has(field)) return;
-    if (this.legacyHeld.has(field) || this.legacyInline.has(field)) return;
+    if (!this.bulkFields.has(field) || this.bulkWriting.has(field)) return undefined;
+    if (this.legacyHeld.has(field) || this.legacyInline.has(field)) return undefined;
     const fp = this.lastBulk.get(field);
-    if (fp !== fingerprintOfContent(this.scope(), content)) return;
+    if (fp !== fingerprintOfContent(this.scope(), content)) return undefined;
     const own = this.state[field];
     return Object.is(this.standInFor(field, own), own) ? fp : undefined;
   }
