@@ -1122,7 +1122,7 @@ function storedOutputs(outputs: SdkLikeOutput[], previous: LegacyTxOutput[]): Le
 
 function decodeForStorage(tx: LegacyTxRecord) {
   // A serialized transaction starts with a CBOR array. A bare body is a map.
-  if (tx.body || typeof tx.cbor !== 'string' || (parseInt(tx.cbor.slice(0, 2), 16) >> 5) !== 4) return;
+  if (tx.body || typeof tx.cbor !== 'string' || (parseInt(tx.cbor.slice(0, 2), 16) >> 5) !== 4) return undefined;
   try {
     return { value: Serialization.TxCBOR.deserialize(Serialization.TxCBOR(tx.cbor)) };
   } catch (error) {
