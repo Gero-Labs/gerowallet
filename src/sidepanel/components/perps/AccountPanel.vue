@@ -332,7 +332,7 @@ const riskFillClass = computed((): string => {
 
 .ap-btn--deposit {
   background: var(--g-accent) !important;
-  color: var(--g-on-grad) !important;
+  color: var(--g-on-accent) !important;
 }
 
 .ap-btn--withdraw {

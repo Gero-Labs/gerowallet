@@ -198,7 +198,7 @@ const handleContinue = (): void => {
 
   &[aria-pressed='true'] {
     background: var(--g-accent);
-    color: var(--g-on-grad);
+    color: var(--g-on-accent);
   }
 
   &:focus-visible {

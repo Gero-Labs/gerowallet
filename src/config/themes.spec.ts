@@ -1,6 +1,6 @@
 // Each chain's wallets get their own accent; Solana's is its purple -> green brand.
 import { describe, expect, it } from 'vitest';
-import { accentFor, chainAccents, chainKeyFor, chartPaletteFor, legacyPaletteFor, themes, type ChainKey } from './themes';
+import { accentFor, candleColorsFor, chainAccents, chainKeyFor, chartPaletteFor, indicatorColorsFor, legacyPaletteFor, themes, type ChainKey } from './themes';
 
 const lin = (c: number) => {
   const v = c / 255;
@@ -111,6 +111,18 @@ describe('legacyPaletteFor', () => {
     expect(p.primary).toBe('#0B7285');
     expect(p.gradient1).toBe(chainAccents.cardano.light.gradient1);
     expect(p.secondary).toBe(chainAccents.cardano.light.gradient2);
+  });
+});
+
+describe('Technical chart colors', () => {
+  it.each(['dark', 'light'] as const)('keeps %s candles, wicks and indicator lines visible on the chart', theme => {
+    const colors = candleColorsFor(theme);
+    expect(colors.wickUpColor).toBe(colors.upColor);
+    expect(colors.wickDownColor).toBe(colors.downColor);
+    const surface = theme === 'light' ? '#F6F8FA' : '#0C0E12';
+    for (const color of [colors.upColor, colors.downColor, ...Object.values(indicatorColorsFor(theme))]) {
+      expect(contrast(color, surface)).toBeGreaterThanOrEqual(3);
+    }
   });
 });
 
