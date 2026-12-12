@@ -127,6 +127,7 @@
               <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.spend.addRecipient') }}
             </GButton>
 
+            <PublicMessageField v-model="publicMessage" vault :disabled="building" />
             <p class="t-caption gerovault-spend__hint">{{ $t('gerovault.spend.validity') }}</p>
             <GNote v-if="buildError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="build-error">{{ buildError }}</GNote>
             <GButton tier="primary" type="submit" :loading="building" :disabled="!utxos" data-test="build-button">
@@ -278,6 +279,7 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
 import { computed, onActivated, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
@@ -371,6 +373,7 @@ const describe = (error: unknown) => errorText(error, t);
 let nextId = 1;
 const newRecipient = (): RecipientDraft => ({ id: nextId++, recipient: { entry: '', choice: null }, address: '', ada: '', tokens: [] });
 const recipients = reactive<RecipientDraft[]>([newRecipient()]);
+const publicMessage = ref('');
 const fieldErrors = ref<Record<string, string>>({});
 const buildError = ref<string | null>(null);
 // The release cap (GV-37) of any other vault of this wallet the send pays.
@@ -620,7 +623,7 @@ async function measure(): Promise<void> {
   }
   const mine = ++trialRun;
   try {
-    const built = await buildVaultSpend({ context: current.context, utxos: utxos.value, recipients: read, protocolParameters: params, currentSlot: slot });
+    const built = await buildVaultSpend({ context: current.context, utxos: utxos.value, recipients: read, publicMessage: publicMessage.value, protocolParameters: params, currentSlot: slot });
     if (mine === trialRun) trial.value = { status: 'ok', share: spendSizeShare(built, params), fee: built.fee };
   } catch (error) {
     if (mine !== trialRun) return;
@@ -635,6 +638,7 @@ async function measure(): Promise<void> {
 watch(
   () => [
     recipients.map(r => [r.address, r.ada, r.tokens.map(token => [token.unit, token.quantity, token.decimals, token.base])]),
+    publicMessage.value,
     utxos.value,
     protocolParameters.value,
     currentSlot.value,
@@ -764,6 +768,7 @@ async function build(): Promise<void> {
       context: current.context,
       utxos: utxos.value,
       recipients: read,
+      publicMessage: publicMessage.value,
       protocolParameters: protocolParameters.value,
       currentSlot: currentSlot.value,
     });
@@ -855,9 +860,9 @@ const rebuilt = ref(false);
 /** The proposal the form was filled from: named when the new one is sent, so the old row stops offering Rebuild. */
 const rebuiltFrom = ref<string | null>(null);
 /** What an earlier proposal would fill in, held back because the form was already typed into. */
-const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string; reference: string } | null>(null);
+const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string; reference: string; publicMessage: string } | null>(null);
 
-function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string, ref = ''): void {
+function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string, ref: string, message: string): void {
   recipients.splice(0, recipients.length, ...drafts.map(draft => ({
     id: nextId++,
     recipient: rebuiltRecipient(draft.address),
@@ -867,6 +872,7 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
     tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity, decimals: 0, base: true })),
   })));
   memo.value = note;
+  publicMessage.value = message;
   // The reference goes with the rebuilt request too (review finding).
   reference.value = ref;
   fieldErrors.value = {};
@@ -876,7 +882,7 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
 }
 function useRebuildOffer(): void {
   const offer = rebuildOffer.value;
-  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo, offer.reference);
+  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo, offer.reference, offer.publicMessage);
 }
 function dismissRebuildOffer(): void {
   rebuildOffer.value = null;
@@ -897,8 +903,9 @@ async function prefillFromProposal(): Promise<void> {
     if (!drafts) return;
     // Only a form nobody typed into is filled by itself (the read above takes a moment, and the
     // form is usable meanwhile); otherwise the earlier proposal is offered and the owner decides.
-    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo, old.reference ?? '');
-    else rebuildOffer.value = { from, drafts, memo: old.memo, reference: old.reference ?? '' };
+    const message = before.status === 'ready' ? before.summary.publicMessage?.join('\n') ?? '' : '';
+    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && !publicMessage.value && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo, old.reference ?? '', message);
+    else rebuildOffer.value = { from, drafts, memo: old.memo, reference: old.reference ?? '', publicMessage: message };
   } catch {
     // The form stays empty: the proposal is not on this device, or no longer reads.
   }
@@ -920,6 +927,7 @@ async function sendToCosigners(): Promise<void> {
     const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(reference.value.trim() ? { reference: reference.value.trim() } : {}), hints: ownHints.value, ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
     clearSpendSession(key);
     memo.value = '';
+    publicMessage.value = '';
     reference.value = '';
     await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: current.context.vaultId, proposalId: proposed.proposalId } });
   } catch (error) {
@@ -985,6 +993,7 @@ function discard(): void {
   signError.value = null;
 }
 
+watch(() => ready.value?.context.vaultId, () => { publicMessage.value = ''; });
 watch(ready, current => {
   if (!current) return;
   void loadUtxos();

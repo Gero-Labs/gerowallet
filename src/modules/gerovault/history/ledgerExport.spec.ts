@@ -46,6 +46,20 @@ const ALL: ExportOptions = { memos: true, approvers: true };
 const NONE: ExportOptions = { memos: false, approvers: false };
 
 describe('the ledger export', () => {
+  it('includes public messages separately while keeping owner metadata private', () => {
+    const publicMessage = ['=SUM(1,2)', 'Funding'];
+    const ledger = new Map(entries).set(hash(2), { ...entries.get(hash(2))!, publicMessage });
+    const rows = exportRows(history, ledger, proposals, TIP, ALL, names);
+    const csv = geroCsv(rows, VAULT_ID, NONE);
+    expect(csv.split('\r\n')[0]).toMatch(/,public_message$/);
+    expect(csv).toContain("\"'=SUM(1,2)\nFunding\"");
+    const json = geroJson(rows, { vaultId: VAULT_ID, network: 'preprod', exportedAt: 0, tipHeight: TIP }, NONE);
+    expect(JSON.parse(json).rows[2].publicMessage).toEqual(publicMessage);
+    const koinly = koinlyCsv(rows, NONE, () => '');
+    expect(koinly).toContain('CIP-20 · =SUM(1,2)\nFunding');
+    for (const file of [csv, json, koinly]) expect(file).not.toContain('HYPERLINK');
+  });
+
   it('reads settlement from the tip: settled at 15 blocks, final at 2,160', () => {
     expect(statusOf(TIP - 13, TIP)).toBe('pending');
     expect(statusOf(TIP - 14, TIP)).toBe('settled');
@@ -70,6 +84,33 @@ describe('the ledger export', () => {
   it('carries memos, the proposer and who approved only when asked', () => {
     const rows = exportRows(history, entries, proposals, TIP, ALL, names);
     expect(rows[2]).toMatchObject({ memo: '=HYPERLINK("x")', proposer: 'Adam', approvers: ['Adam', 'Bob'] });
+  });
+
+  it('includes tags and attributed notes on each leg only by request, preserving the original transaction categories', () => {
+    const notes = new Map([[hash(1), [
+      { credential: 'aa', text: 'Client, "ABC" #grant #Q1', reference: 'INV-42', proof: 'signed' as const },
+      { credential: 'bb', text: 'Matched #grant', proof: 'signed' as const },
+      { credential: 'bb', text: 'Old #ignored', proof: 'invalid' as const },
+    ]]]);
+    const tagged = new Map([[hash(2), { proposalId: 'p', memo: 'Rent #office', reference: 'PO-1', signed: [] }]]);
+    const rows = exportRows(history, entries, tagged, TIP, ALL, names, undefined, notes);
+    const meta = { vaultId: VAULT_ID, network: 'preprod', exportedAt: 0, tipHeight: TIP };
+    const json = JSON.parse(geroJson(rows, meta, ALL));
+    expect(json.rows[2]).toMatchObject({ category: 'payment', memo: 'Rent #office', tags: ['office'], reference: 'PO-1' });
+    expect(json.rows[3]).toMatchObject({ category: 'deposit', tags: ['grant', 'Q1'] });
+    expect(json.rows[3].notes).toEqual([
+      { author: 'Adam', text: 'Client, "ABC" #grant #Q1', reference: 'INV-42' },
+      { author: 'Bob', text: 'Matched #grant' },
+      { proof: 'invalid', text: 'Old #ignored' },
+    ]);
+    const csv = geroCsv(rows, VAULT_ID, ALL).trimEnd().split('\r\n');
+    expect(csv[0]).toBe(`${GERO_CSV_HEADER.join(',')},tags`);
+    expect(csv.slice(-2).every(l => l.includes('INV-42') && l.endsWith(',grant; Q1'))).toBe(true);
+    expect(koinlyCsv(rows, ALL, () => '').match(/INV-42/g)).toHaveLength(2);
+    for (const file of [geroJson(rows, meta, NONE), geroCsv(rows, VAULT_ID, NONE), koinlyCsv(rows, NONE, () => '')]) {
+      expect(file).not.toMatch(/grant|office|INV-42|PO-1/);
+    }
+    expect(exportRows(history, entries, tagged, TIP, NONE, names, undefined, notes)[3]).not.toHaveProperty('tags');
   });
 
   it('writes Gero CSV under the design’s header, one row per asset leg, fiat cells empty and memos never run', () => {

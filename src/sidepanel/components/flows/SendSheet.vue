@@ -293,6 +293,7 @@
                 </v-expand-transition>
               </div>
 
+              <PublicMessageField v-model="publicMessage" :disabled="buildingTx || step !== 2" class="mt-3" />
               <div class="step-actions-row mt-4">
                 <v-btn variant="text" size="small" color="var(--g-text-3)" @click="editStep(1)">{{ $t('miniGero.back') }}</v-btn>
                 <v-btn :color="primaryColor" class="black--text font-weight-bold flex-grow-1 ml-2" :disabled="!isAssetsValid" :loading="buildingTx" @click="goToStep(3)">
@@ -318,6 +319,7 @@
           <v-expand-transition>
             <div v-show="step === 3" class="step-body">
               <div class="review-card">
+                <PublicMessage :lines="builtMessage" context="draft" class="mb-3" />
                 <div class="review-row">
                   <span class="detail-label">{{ $t('miniGero.to') }}</span>
                   <span class="detail-value">
@@ -373,6 +375,7 @@
             <div v-show="step === 4" class="step-body">
               <!-- ── Normal wallet (password) ── -->
               <template v-if="isNormalWallet && !isPrfWallet">
+                <PublicMessage :lines="builtMessage" context="draft" class="mb-3" />
                 <div class="text-caption grey--text mb-2">{{ $t('miniGero.spendingPassword') }}</div>
                 <v-text-field
                   v-model="spendingPassword"
@@ -550,6 +553,9 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
+import PublicMessage from '@/shared/components/PublicMessage.vue';
+import { messageMetadata, readPublicMessage } from '@/shared/utils/cip20';
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
@@ -661,6 +667,8 @@ const stepperEl = ref<HTMLElement | null>(null);
 // Step 1: Recipient
 const address = ref('');
 const paymentAddress = ref('');
+const publicMessage = ref('');
+const builtMessage = computed(() => readPublicMessage(tx.value?.auxiliaryData?.blob));
 const addressError = ref('');
 const handleLoading = ref(false);
 const handleResolved = ref<boolean | undefined>(undefined);
@@ -760,7 +768,7 @@ let keystoneApproval: { attempt: SendApproval; requestId: string; txHash: string
 const approval = useApprovalFreshness(() => [
   loggedWallet.value?.id, loggedWallet.value?.chain, loggedWallet.value?.network,
   loggedWallet.value?.webAuthnCredentialId, walletStore.isLocked,
-  address.value, paymentAddress.value, adaAmount.value, extraTokens.value,
+  address.value, paymentAddress.value, adaAmount.value, extraTokens.value, publicMessage.value,
   selectedNfts.value, tx.value, step.value, requiresRemoteForSend.value,
 ], () => props.modelValue && !!loggedWallet.value?.id && !walletStore.isLocked, () => {
   authorizedSend = null;
@@ -1203,6 +1211,7 @@ async function buildTransaction() {
     const nexusOutputs = outputs.map(txOutToNexusOutput);
     const request: BuildTxRequest = {
       outputs: nexusOutputs,
+      metadata: messageMetadata(publicMessage.value),
       changeAddress: loggedWallet.value.baseAddress,
       utxos: walletUtxosToNexusInputs(withoutPendingSpends(utxos.value as Cardano.Utxo[], walletStore.transactions), walletStore.collateral, true, {
         requiredAssets: requiredAssetsFromOutputs(nexusOutputs),
@@ -1530,6 +1539,7 @@ function onClose(val: boolean) {
 }
 
 function resetAll() {
+  publicMessage.value = '';
   approval.invalidate();
   // A new payment: a vault warning confirmed for the last one asks again.
   deposits.reset();
@@ -1592,7 +1602,7 @@ function clearBuiltTransaction() {
 // clear the approved transaction. Asset edits still need synchronous deep watches.
 watch([
   () => loggedWallet.value?.id, () => loggedWallet.value?.chain, () => loggedWallet.value?.network,
-  address, paymentAddress, adaAmount,
+  address, paymentAddress, adaAmount, publicMessage,
 ], clearBuiltTransaction, { flush: 'sync' });
 watch([extraTokens, selectedNfts], clearBuiltTransaction, { deep: true, flush: 'sync' });
 onScopeDispose(() => { resolveAdaHandle.cancel(); teardownNftObserver(); });

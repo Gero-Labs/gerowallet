@@ -13,6 +13,7 @@ export type BodyField =
   | 'ttl'
   | 'certificates'
   | 'withdrawals'
+  | 'auxiliary_data_hash'
   | 'validity_start'
   | 'collateral_inputs'
   | 'required_signers'
@@ -34,7 +35,7 @@ export const BODY_KEY_RULES: readonly BodyKeyRule[] = [
   { key: 4, name: 'certificates', decode: 'certificates' },
   { key: 5, name: 'withdrawals', decode: 'withdrawals' },
   { key: 6, name: 'update', refuse: 'protocol_update_unsupported' },
-  { key: 7, name: 'auxiliary_data_hash', refuse: 'auxiliary_data_unsupported' },
+  { key: 7, name: 'auxiliary_data_hash', decode: 'auxiliary_data_hash' },
   { key: 8, name: 'validity_interval_start', decode: 'validity_start' },
   { key: 9, name: 'mint', refuse: 'mint_unsupported' },
   { key: 11, name: 'script_data_hash', refuse: 'plutus_transition_unsupported' },
