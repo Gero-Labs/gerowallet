@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import TimeAgo from 'javascript-time-ago';
 import { helpLocale } from '@/api/helpLocale';
 import { formatHelpDate, helpReadsInEnglish } from '@/modules/help/helpFormat';
+import { swapWidgetLocale } from '@/modules/swap/swapWidgetLocale';
 import { LOCALES as ANNOUNCEMENT_LOCALES } from '@/services/announcements/announcementRules';
 import { toBcp47 } from '@/services/notify/notifyRegistration';
 import { getLocaleCode, loadLanguage } from './i18n';
@@ -183,6 +184,17 @@ describe('every ready language', () => {
         expect(helpLocale(key).split('-')[0]).toBe(localeLanguage(key));
         expect(helpReadsInEnglish(key)).toBe(false);
       }
+    });
+  }
+
+  // Languages the vendored swap widget does not carry yet (src/vendor/gero-swap: English, German,
+  // Spanish). The Swap page reads in English for them. Take a key off this list in the change that
+  // vendors a widget build with that language and names it in `swapWidgetLocale`.
+  const SWAP_STILL_IN_ENGLISH: readonly string[] = ['jp'];
+
+  for (const key of READY_LANGUAGES) {
+    it(`${key}: the swap widget is given it, or English on purpose (swap/swapWidgetLocale.ts)`, () => {
+      expect(swapWidgetLocale(key)).toBe(SWAP_STILL_IN_ENGLISH.includes(key) ? 'us' : key);
     });
   }
 
