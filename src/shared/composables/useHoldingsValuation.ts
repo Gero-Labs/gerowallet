@@ -23,16 +23,21 @@ import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { getBalance } from '@/chrome/serialization';
 import type { Cardano } from '@cardano-sdk/core';
 import { useMarketData, type MarketToken } from '@/modules/market/composables/useMarketData';
+import { heldPricesWhileLoading } from '@/modules/market/utils/heldPrices';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 export function useHoldingsValuation() {
   const { utxos, collateral, tokens: walletTokens, programmableTokens, dappStaked } = toRefs(walletStore);
-  const { getTokenByUnit } = useMarketData();
+  const { allTokens, getTokenByUnit } = useMarketData();
   const { usdToEurRate } = useCurrencyConverter();
   const { currencyName: nativeCurrencyName, currencyTicker: nativeCurrencyTicker } = useNativeCurrency();
   const { t } = useTranslation();
+
+  // Until the price list arrives, the wallet's own units carry their last-known prices.
+  const lastKnownHeldRows = computed(() =>
+    heldPricesWhileLoading(allTokens.value, walletStore.loggedWallet?.stakeAddress));
 
   /** ADA (or native) balance from the UTxO set, in whole coins. */
   const adaBalance = computed(() => {
@@ -47,7 +52,7 @@ export function useHoldingsValuation() {
    */
   const nativePriceUsd = computed(() => {
     const marketAdaPrice = getTokenByUnit('lovelace')?.price;
-    return marketAdaPrice || 0;
+    return marketAdaPrice || lastKnownHeldRows.value?.get('lovelace')?.price || 0;
   });
 
   /**
@@ -114,7 +119,7 @@ export function useHoldingsValuation() {
     }
 
     const context: HoldingContext = {
-      marketToken: getTokenByUnit,
+      marketToken: unit => getTokenByUnit(unit) ?? lastKnownHeldRows.value?.get(unit),
       registryToken: unit => (dhTokens as Record<string, RegistryToken | undefined>)[unit],
       adaPriceUsd,
       nativeName: nativeCurrencyName.value,

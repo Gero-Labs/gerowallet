@@ -891,6 +891,14 @@ const initChart = () => {
   }
 };
 
+/**
+ * The value of the newest point drawn: the live tail (activeChartData), which follows the
+ * portfolio value. Null while nothing is drawn.
+ */
+let drawnTailValue: number | null = null;
+/** A tail this far (relative) from the drawn one redraws the chart; smaller drift waits. */
+const TAIL_REDRAW_RATIO = 0.02;
+
 const updateChartData = () => {
   if (!areaSeries || !chart) return;
 
@@ -904,9 +912,11 @@ const updateChartData = () => {
   const chartData = transformData(rawData);
 
   if (chartData.length === 0) {
+    drawnTailValue = null;
     areaSeries.setData([]);
     return;
   }
+  drawnTailValue = chartData[chartData.length - 1].value;
 
   // Use theme-appropriate chart color
   areaSeries.applyOptions({
@@ -939,6 +949,7 @@ const destroyChart = () => {
     }
     chart = null;
     areaSeries = null;
+    drawnTailValue = null;
   }
 };
 
@@ -1010,6 +1021,23 @@ watch(selectedTimeframe, () => {
     updateChartData();
   } catch (error) {
     console.error('PortfolioChart: Failed to update chart on timeframe change:', error);
+  }
+});
+
+// The live tail follows the portfolio value, which jumps once when the token prices arrive:
+// before them it is the ADA-only part. A history that arrived first was drawn ending on that
+// part (a cliff at the right edge, the price axis stretched down to it) and stayed so until a
+// timeframe or currency was picked. Redraw on a jump; small drift waits for the next redraw, so
+// the chart is not re-fitted on every price poll.
+watch(activeChartData, (series) => {
+  if (!chart || !areaSeries || drawnTailValue === null || series.length === 0) return;
+  const tail = series[series.length - 1][1];
+  const scale = Math.max(Math.abs(drawnTailValue), Math.abs(tail), 1);
+  if (Math.abs(tail - drawnTailValue) / scale <= TAIL_REDRAW_RATIO) return;
+  try {
+    updateChartData();
+  } catch (error) {
+    console.error('PortfolioChart: Failed to update chart on a new portfolio value:', error);
   }
 });
 

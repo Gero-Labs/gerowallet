@@ -9,6 +9,14 @@ import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import { isRealFiAsset } from '@/modules/realfi/assets';
 import { launchpadOf } from '@/modules/market/utils/launchpads';
 import { parseTokenSunset, type TokenSunset } from '@/shared/utils/tokenSunset';
+import { nativeChangesFromRate, organicShareOf } from '@/modules/market/utils/marketTableMetrics';
+import { keepHeldPrices } from '@/modules/market/utils/heldPrices';
+import {
+  currencyRateOrNull,
+  flowOf,
+  refreshMarketTableExtras,
+  rsiOf,
+} from '@/modules/market/composables/useMarketTableData';
 
 export interface MarketToken {
   unit: string;
@@ -19,10 +27,13 @@ export interface MarketToken {
   price: number;
   priceAda: number;
   priceEur: number;
-  change1h: number;
+  /** Percent; null = unknown (the table shows the dash). */
+  change1h: number | null;
   change24h: number;
-  change7d: number;
-  change30d?: number;
+  /** Percent; null = unknown. */
+  change7d: number | null;
+  /** Percent; null/undefined = unknown. */
+  change30d?: number | null;
   volume24h: number;
   volume7d?: number;
   txnCount24h?: number | null;
@@ -35,6 +46,8 @@ export interface MarketToken {
   holders: number | null;
   isNew: boolean;
   policyLocked: boolean;
+  /** True when policyLocked came from the price feed; false/absent = unknown (policyLocked is then false). */
+  policyLockKnown?: boolean;
   fingerprint: string;
   decimals: number;
   // True when decimals could not be resolved from registry metadata or any
@@ -48,6 +61,15 @@ export interface MarketToken {
   allocation?: number;
   // Additional fields from API
   organicVolume24h?: number;
+  /** organicVolume24h / volume24h as a FRACTION 0..1; null when either is missing or volume is 0. */
+  organicShare24h?: number | null;
+  /** RSI(14) on hourly candles, 0..100; absent when the RSI route is not ready or does not list the token. */
+  rsi1h?: number;
+  /** 24h ADA spent buying minus ADA received selling, in ADA; absent outside the flows route's returned set. */
+  netFlowAda24h?: number;
+  /** Distinct buying / selling wallets over the same 24h; set together with netFlowAda24h. */
+  flowBuyers24h?: number;
+  flowSellers24h?: number;
   dex?: string;
   // Raw feed origin (TokenPriceResponse.source), e.g. 'SOLADA_GRADUATE'.
   source?: string | null;
@@ -151,12 +173,82 @@ function restampProgrammable(): void {
   }
 }
 
+/** How often prices are polled while the page is visible. */
+export const MARKET_POLL_MS = 15_000;
+/** The price list failed with no rows to show: ask once more after this, not at the next poll. */
+export const MARKET_LIST_RETRY_MS = 3_000;
+let lastPollAt = 0;
+let listRetryTimer: ReturnType<typeof setTimeout> | null = null;
+// One quick retry per failure streak; a loaded list re-arms it.
+let listRetryUsed = false;
+
 // Load the shared USD→EUR rate as soon as the market module is in use.
 const { loadExchangeRate: _loadExchangeRate } = useCurrencyConverter();
 _loadExchangeRate();
 let consumerCount = 0;
 
 // --- Helper: enrich API data with store data (token registry as fallback) ---
+
+/**
+ * Stamp the API-backed extras (useMarketTableData) on market rows: RSI and 24h flow on tokens,
+ * the 7d/30d changes on the native row. Rows the extras do not cover lose any earlier stamp, so
+ * a route that stops answering never leaves stale figures behind. Returns new objects only for
+ * rows that change.
+ */
+export function decorateMarketTokens(tokens: MarketToken[]): MarketToken[] {
+  const rate = currencyRateOrNull();
+  return tokens.map(token => {
+    if (token.isNative) {
+      const { change7d, change30d } = nativeChangesFromRate(rate);
+      if (token.change7d === change7d && token.change30d === change30d) return token;
+      return { ...token, change7d, change30d };
+    }
+    const rsi = rsiOf(token.unit);
+    const flow = flowOf(token.unit);
+    if (token.rsi1h === rsi && token.netFlowAda24h === flow?.netFlowAda
+      && token.flowBuyers24h === flow?.buyers && token.flowSellers24h === flow?.sellers) return token;
+    const next: MarketToken = { ...token, rsi1h: rsi };
+    if (flow) {
+      next.netFlowAda24h = flow.netFlowAda;
+      next.flowBuyers24h = flow.buyers;
+      next.flowSellers24h = flow.sellers;
+    } else {
+      delete next.netFlowAda24h;
+      delete next.flowBuyers24h;
+      delete next.flowSellers24h;
+    }
+    if (rsi === undefined) delete next.rsi1h;
+    return next;
+  });
+}
+
+function decorateAllLists(): void {
+  allTokens.value = decorateMarketTokens(allTokens.value);
+  snekTokens.value = decorateMarketTokens(snekTokens.value);
+  soladaTokens.value = decorateMarketTokens(soladaTokens.value);
+}
+
+function heldUnits(): Set<string> {
+  return new Set([
+    'lovelace',
+    ...Object.keys(walletStore.tokens || {}),
+    ...Object.keys(walletStore.programmableTokens || {}),
+  ]);
+}
+
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden;
+}
+
+function scheduleListRetry(): void {
+  if (listRetryTimer || listRetryUsed) return;
+  listRetryUsed = true;
+  listRetryTimer = setTimeout(() => {
+    listRetryTimer = null;
+    // A hidden page is fetched when it is shown again (onVisibilityChange).
+    if (initialized && !pageHidden()) pollPrices(true);
+  }, MARKET_LIST_RETRY_MS);
+}
 
 function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<string, number[]>): MarketToken {
   const assetId = apiToken.assetId;
@@ -220,10 +312,13 @@ function enrichWithStores(apiToken: TokenPriceResponse, sparklineMap?: Record<st
     // bulk endpoint, or proxy /api/dex/tokens/{p}/{n}/holders.)
     holders: apiToken.holders ?? dhToken?.holders ?? null,
     isNew: apiToken.isNew ?? false,
-    policyLocked: false, // TODO: get from API — default false until backend provides minting policy status
+    // The engine's TokenPrice carries policyLocked, left out of the JSON while unknown.
+    policyLocked: apiToken.policyLocked === true,
+    policyLockKnown: typeof apiToken.policyLocked === 'boolean',
     fingerprint,
     decimals: apiToken.decimals ?? dhToken?.decimals ?? 0,
     organicVolume24h: apiToken.organicVolume24h ?? 0,
+    organicShare24h: organicShareOf(apiToken.organicVolume24h, apiToken.volume24h),
     dex: apiToken.dex ?? undefined,
     source: apiToken.source ?? null,
     // Match both the pre-graduation feed (source 'SNEKFUN' / 'SOLADA') and graduated
@@ -322,17 +417,24 @@ async function loadPrices(
     }
 
     if (isStale()) return;
-    // A temporary failure of the bulk endpoint should only delay token updates.
-    let allPrices: TokenPriceResponse[] | undefined;
+    // Full token list is best-effort: the /api/market/prices aggregate is large and can be slow
+    // or refused (the proxy's rate limit) — a failure here must NOT blank the native token or
+    // trip the whole fetch. The rows already shown stay, with their last prices, until a later
+    // fetch refills them: wiping them showed a wallet's tokens at $0 and an ADA-only total.
+    let allPrices: TokenPriceResponse[] | null = null;
     try {
       allPrices = await marketApi.getAllPrices();
     } catch (e) {
       console.debug('Market: token list unavailable (prices endpoint slow/unreachable)', e);
     }
     if (isStale()) return;
-    const tokens = allPrices?.length
+
+    // Map API tokens through enrichment (backend already aggregates per token). The 7d
+    // sparklines are asked for after the table is published (below): until a reply lands,
+    // rows carry the last ones received for this market.
+    const tokens: MarketToken[] = allPrices
       ? allPrices.map(tp => enrichWithStores(tp, sparklineMap))
-      : allTokens.value;
+      : allTokens.value.filter(t => !t.isNative);
 
     // Build the native token at position 0
     const nativeName = networks.resolveCurrencyName(chain, walletStore.loggedWallet?.network) || 'Cardano';
@@ -348,10 +450,12 @@ async function loadPrices(
       price: nativePrice.priceUsd,
       priceAda: 1,
       priceEur: nativePrice.priceEur,
-      change1h: 0,
+      // No 1h figure for ADA anywhere; 7d/30d come from the currency-rate route through
+      // decorateMarketTokens below, and stay unknown (the dash) while it is not ready.
+      change1h: null,
       change24h: nativePrice.priceChange24h,
-      change7d: 0,
-      change30d: 0,
+      change7d: null,
+      change30d: null,
       volume24h: nativePrice.volume24h,
       volume7d: 0,
       txnCount24h: null,
@@ -370,10 +474,22 @@ async function loadPrices(
     };
 
     const filtered = tokens.filter(t => t.unit !== 'lovelace');
-    allTokens.value = [nativeToken, ...filtered];
+    allTokens.value = decorateMarketTokens([nativeToken, ...filtered]);
+    if (allPrices) {
+      listRetryUsed = false;
+      // The wallet's own rows, for its portfolio value on the next open (heldPrices.ts).
+      keepHeldPrices(allTokens.value, walletStore.loggedWallet?.stakeAddress, heldUnits());
+    } else if (filtered.length === 0) scheduleListRetry();
+
+    // RSI, order flow, ADA's past prices, largest trade: at most once a minute per route, Cardano
+    // mainnet only, never blocking the table. Asked only after the price list, so they never join
+    // the burst that reaches the proxy's rate limit first. Rows are stamped with whatever is known
+    // when they are built, and again whenever an answer changes something.
+    void refreshMarketTableExtras().then(changed => { if (changed) decorateAllLists(); });
 
     // Charts and bonding curves have independent endpoints. They can finish in
     // either order, and neither should hold up the table or a future price poll.
+    // A failed sparkline read keeps the ones already shown.
     void marketApi.getSparklines('7d').then(resp => {
       if (!resp?.data || !takeFeed('sparklines')) return;
       sparklineMap = resp.data;
@@ -390,9 +506,9 @@ async function loadPrices(
       // Graduated tokens already have richer rows in the bulk feed: the table as it is
       // when the reply lands, which a later poll may have replaced.
       const existing = new Set(allTokens.value.map(t => t.unit));
-      target.value = (rows ?? [])
+      target.value = decorateMarketTokens((rows ?? [])
         .map(tp => enrichWithStores(tp, sparklineMap))
-        .filter(t => !existing.has(t.unit));
+        .filter(t => !existing.has(t.unit)));
     };
     void marketApi.getSnekFunTokens().then(publishLaunchpad('snekfun', snekTokens)).catch(() => {});
     void marketApi.getSoladaTokens().then(publishLaunchpad('solada', soladaTokens)).catch(() => {});
@@ -613,12 +729,40 @@ export function getTokenImage(token: { unit?: string; ticker?: string; name?: st
 // whether the most recent price poll succeeded.
 const wsConnected = ref(false);
 
+/** Refresh all token prices via the backend proxy (fetchAllTokens tracks freshness in wsConnected). */
+function pollPrices(silent: boolean): void {
+  lastPollAt = Date.now();
+  void fetchAllTokens(silent);
+}
+
+/**
+ * The poll skips a hidden page, so a page shown again would otherwise wait up to a whole interval
+ * for fresh prices, or, if its list never loaded, keep showing ADA alone until then.
+ */
+function onVisibilityChange(): void {
+  if (pageHidden()) return;
+  const sinceLastPoll = Date.now() - lastPollAt;
+  const noTokenRows = !allTokens.value.some(t => !t.isNative);
+  if (sinceLastPoll >= MARKET_POLL_MS || (noTokenRows && sinceLastPoll >= MARKET_LIST_RETRY_MS)) {
+    pollPrices(true);
+  }
+}
+
+// --- Cleanup ---
+
 let stopMarketWatcher: WatchStopHandle | null = null;
 
 function cleanup(): void {
   if (refreshInterval) {
     clearInterval(refreshInterval);
     refreshInterval = null;
+  }
+  if (listRetryTimer) {
+    clearTimeout(listRetryTimer);
+    listRetryTimer = null;
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
   }
   stopMarketWatcher?.();
   stopMarketWatcher = null;
@@ -637,7 +781,7 @@ export function useMarketData() {
     initialized = true;
     // Shared by all consumers, even after the first component unmounts.
     stopMarketWatcher = effectScope(true).run(() => {
-      const stopScope = watch(marketScope, () => { void fetchAllTokens(); }, { immediate: true });
+      const stopScope = watch(marketScope, () => pollPrices(false), { immediate: true });
       // The wallet's CIP-113 holdings: another account, or a unit that arrived or left.
       const stopHeld = watch(
         () => Object.keys(walletStore.programmableTokens || {}).join(','),
@@ -647,8 +791,11 @@ export function useMarketData() {
     })!;
     // Poll prices every 15s while the tab is visible (replaces the live WebSocket).
     refreshInterval = setInterval(() => {
-      if (!document.hidden) void fetchAllTokens(true);
-    }, 15_000);
+      if (!pageHidden()) pollPrices(true);
+    }, MARKET_POLL_MS);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
   }
 
   // Track consumers to cleanup interval when no components are using it

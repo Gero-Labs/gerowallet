@@ -1,6 +1,7 @@
 import { ref, computed, watch, type Ref, type ComputedRef } from 'vue';
 
-export type ColumnKey = 'change1h' | 'change24h' | 'change7d' | 'change30d' | 'volume24h' | 'volume7d' | 'txnCount24h' | 'makerCount24h' | 'totalSupply' | 'sparkline' | 'mcap' | 'tvl' | 'allocation' | 'avgCostBasis' | 'totalPnl';
+export type ColumnKey = 'change1h' | 'change24h' | 'change7d' | 'change30d' | 'volume24h' | 'volume7d' | 'txnCount24h' | 'makerCount24h' | 'totalSupply' | 'sparkline' | 'mcap' | 'tvl' | 'allocation' | 'avgCostBasis' | 'totalPnl'
+  | 'organicShare24h' | 'rsi1h' | 'netFlowAda24h';
 
 export interface ColumnPreferences {
   change1h: boolean;
@@ -18,6 +19,9 @@ export interface ColumnPreferences {
   allocation: boolean;
   avgCostBasis: boolean;
   totalPnl: boolean;
+  organicShare24h: boolean;
+  rsi1h: boolean;
+  netFlowAda24h: boolean;
 }
 
 // Bumped to _v3 so the leaner default column set applies for everyone (old
@@ -26,9 +30,11 @@ export interface ColumnPreferences {
 const STORAGE_KEY = 'gero_market_columns_v3';
 
 // Default visible data columns: 24H, 7D, LAST 7D (sparkline), VOLUME, MCAP,
-// ALLOCATION, P&L. Everything else is off by default (users opt in via the
-// picker). Core columns #/TOKEN/PRICE (and BALANCE/VALUE in holdings) are
-// locked-on separately in MarketTokenTable.
+// ALLOCATION, P&L, and NET FLOW 24H (market views, once its route is live).
+// Everything else is off by default (users opt in via the picker). Core columns
+// #/TOKEN/PRICE (and BALANCE/VALUE in holdings) are locked-on separately in
+// MarketTokenTable. Columns added later get their default through the merge in
+// loadFromStorage, so a saved choice is never reset.
 const DEFAULTS: ColumnPreferences = {
   change1h: false,
   change24h: true,
@@ -45,6 +51,9 @@ const DEFAULTS: ColumnPreferences = {
   allocation: true,
   avgCostBasis: false,
   totalPnl: true,
+  organicShare24h: false,
+  rsi1h: false,
+  netFlowAda24h: true,
 };
 
 function loadFromStorage(): ColumnPreferences {
