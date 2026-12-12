@@ -482,7 +482,7 @@ export default defineComponent({
   border-radius: var(--g-r-control);
   border: none;
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
   font-weight: 700;
   cursor: pointer;
   font-size: 13px;

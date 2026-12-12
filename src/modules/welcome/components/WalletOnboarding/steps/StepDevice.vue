@@ -127,7 +127,10 @@ const onContinue = (): void => {
     height: 41px;
     object-fit: contain;
     object-position: left center;
-    filter: invert(100%) sepia(20%) saturate(2%) hue-rotate(213deg) brightness(112%) contrast(101%);
+
+    :root:not([data-theme='light']) & {
+      filter: brightness(0) invert(1);
+    }
   }
 
   &__text {

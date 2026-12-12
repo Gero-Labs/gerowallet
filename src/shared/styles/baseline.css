@@ -179,6 +179,40 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
   text-transform: uppercase; color: var(--g-text-3);
 }
 
+/* ---- Japanese. The page language is written by plugins/vuetify.ts. ----
+   Inter has no Japanese glyphs. Left to `system-ui`, they come from whichever
+   font the OS prefers for Han characters, and on a system that is not Japanese
+   that can be a Chinese one: the same code points, other shapes. So the Japanese
+   system fonts are named, after Inter (Latin and digits keep the wallet's face)
+   and before `system-ui`. No Yu Gothic: its regular weight renders thin on
+   Windows, and most text here is a dimmed tone on black.
+   The first and last families must stay those of --g-font-ui in tokens.css
+   (checked by plugins/localeWiring.spec.ts). */
+html:lang(ja) {
+  --g-font-ui: 'Inter Variable', 'Inter', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN',
+               'Noto Sans JP', 'Noto Sans CJK JP', 'Meiryo',
+               system-ui, -apple-system, sans-serif;
+  /* Japanese is written without spaces, so by default a line may end in the
+     middle of a word. Break between phrases, never before a small kana or a
+     long-vowel mark, and let a phrase longer than its box break instead of
+     overflowing. All three are inherited; a rule that sets its own (an address
+     with `break-all`) keeps it. */
+  word-break: auto-phrase;
+  line-break: strict;
+  overflow-wrap: break-word;
+}
+/* Vuetify sets `word-break` on these itself, which would stop the inheritance.
+   `:where()` keeps a component's own rule for one of them ahead of this. */
+html:lang(ja) :where(.v-alert-title, .v-card-title, .v-list-item-title, .v-list-item-subtitle, .v-messages__message),
+html:lang(ja) .v-selection-control .v-label {
+  word-break: auto-phrase;
+}
+/* The ramp's negative tracking is Inter's, for Latin display sizes. Japanese
+   glyphs fill their square: tightened, they touch. */
+html:lang(ja) :is(.t-display, .t-title, .t-heading) { letter-spacing: normal; }
+/* 11px holds a Latin capital. A kanji of a dozen strokes needs the caption size. */
+html:lang(ja) .t-label { font-size: 12px; }
+
 /* Numbers: always tabular */
 .g-num { font-variant-numeric: tabular-nums; }
 
