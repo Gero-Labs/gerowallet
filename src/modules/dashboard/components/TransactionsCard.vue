@@ -192,7 +192,7 @@
       </label>
     </div>
 
-    <div ref="listScroller" class="tx-list__scroll">
+    <div ref="listScroller" class="tx-list__scroll" @scroll.passive="handleScroll">
       <!-- Nothing to show yet and the loader is still writing: placeholders, not
            "no transactions", which would be a claim. -->
       <div v-if="showSkeleton" aria-hidden="true">
@@ -329,11 +329,7 @@
           </template>
         </section>
 
-        <div v-if="isFullList && isLoadingMore" class="tx-list__footer">
-          <v-progress-circular indeterminate :size="14" :width="2" color="var(--g-text-3)" />
-          {{ $t('transactions.loadingMoreTransactions') }}
-        </div>
-        <div v-else-if="isFullList && hasReachedEnd && !debouncedSearch" class="tx-list__footer">
+        <div v-if="isFullList && hasReachedEnd && !debouncedSearch" class="tx-list__footer">
           {{ $t('transactions.noMoreTransactions') }}
         </div>
       </template>
@@ -352,7 +348,6 @@
         :total-visible="7"
         circle
         class="compact-pagination ma-0"
-        @update:model-value="handlePageChange"
       ></v-pagination>
     </v-card-actions>
     <BitcoinTransactionDetailsDialog
@@ -369,7 +364,7 @@
 </template>
 <script setup lang="ts">
 import '@/shared/styles/compact-pagination.css';
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, toRefs, watch, type PropType } from 'vue';
+import { computed, getCurrentInstance, onUnmounted, reactive, ref, shallowRef, toRefs, watch, type ComputedRef, type PropType } from 'vue';
 import { toPickerDay } from '@/shared/utils/format';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import filters from '@/shared/utils/filters';
@@ -394,9 +389,7 @@ import { isCardanoTx, StoredTransaction, TxAsset } from '@/models/transaction.ty
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
-import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
 import {
-  addFundTransferStatus,
   buildClassifyContext,
   buildTxTags,
   buildTxTitle,
@@ -563,7 +556,7 @@ function exportToCsv() {
   const csvHeaders = ['Date', 'Type', 'Amount (ADA)', 'Transaction ID'];
   const csvRows = rows.map(tx => {
     const date = new Date(tx.tx_timestamp * 1000).toISOString();
-    const status = transactionStatuses.value[tx.id] || buildTxTitle(tx, classifyCtx.value, t);
+    const status = titleFor(tx);
     const ada = (tx.ada / 1_000_000).toFixed(6);
     return [date, `"${status}"`, ada, tx.id].join(',');
   });
@@ -577,16 +570,7 @@ function exportToCsv() {
   URL.revokeObjectURL(url);
 }
 
-// Version counter to detect and cancel stale async loads (prevents race conditions when typing fast)
-const loadVersion = ref(0);
-
-// Infinite scroll variables
-const displayedTransactions = shallowRef<StoredTransaction[]>([]);
-const currentIndex = ref<number>(0);
-const isLoadingMore = ref<boolean>(false);
-const hasReachedEnd = ref<boolean>(false);
 const intersectionTarget = ref<HTMLElement | null>(null);
-const intersectionObserver = ref<IntersectionObserver | null>(null);
 const listScroller = ref<HTMLElement | null>(null);
 
 // Pagination variables (for non-full list mode)
@@ -700,85 +684,94 @@ const transactions = computed<StoredTransaction[]>(() => {
   return result.sort((a, b) => (sortDesc.value ? b.tx_timestamp - a.tx_timestamp : a.tx_timestamp - b.tx_timestamp));
 });
 
-// Store for transaction statuses with loaded pool data
-const transactionStatuses = ref<Record<string, string>>({});
+// The store replaces history on sync. Derive the visible slice directly so a
+// replacement with the same count retains the page and scroll position.
+const batchCount = ref(1);
+const hasReachedEnd = computed(() => batchCount.value * itemsPerBatch.value >= transactions.value.length);
+const displayedTransactions = computed(() => {
+  const size = itemsPerBatch.value;
+  if (props.isFullList) return transactions.value.slice(0, batchCount.value * size);
+  const start = (currentPage.value - 1) * size;
+  return transactions.value.slice(start, start + size);
+});
 
-// Preload statuses for displayed transactions
-const preloadTransactionStatuses = async (transactions: StoredTransaction[]): Promise<void> => {
-  const version = loadVersion.value;
-  const promises = transactions.map(async (item) => {
-    const txId = item.id;
+const walletScope = computed(() => {
+  const wallet = loggedWallet.value;
+  return JSON.stringify([wallet?.id, wallet?.chain, wallet?.network]);
+});
 
-    // Skip if already loaded
-    if (transactionStatuses.value[txId]) {
-      return;
-    }
+// Coalesce a filter change and its resulting count change into one reset.
+watch(
+  [walletScope, debouncedSearch, filterDateFrom, filterDateTo, () => filterTypes.value.join(','),
+    filterTokenMode, sortDesc, itemsPerBatch, () => transactions.value.length],
+  () => {
+    batchCount.value = 1;
+    currentPage.value = 1;
+    if (listScroller.value) listScroller.value.scrollTop = 0;
+  },
+);
 
-    // Load status with pool data
-    const statuses: string[] = [];
+// A title belongs to this row instance. Its computed dependencies include
+// late body data, classification context, translations and the relevant pool.
+const titles = new WeakMap<StoredTransaction, ComputedRef<string>>();
+const poolTickers = reactive(new Map<string, string>());
+const requestedPools = new Set<string>();
+let loadVersion = 0;
 
-    if (isCardanoTx(item) && item.body?.certificates?.length) {
-      for (const certificate of item.body?.certificates ?? []) {
-        const status = await processCertificate(certificate, true);
-        if (status) statuses.push(status);
+function titleFor(item: StoredTransaction): string {
+  let title = titles.get(item);
+  if (!title) {
+    title = computed(() => buildTxTitle(item, classifyCtx.value, t, poolTickers));
+    titles.set(item, title);
+  }
+  return title.value;
+}
+
+function getTransactionStatus(item: StoredTransaction): string {
+  return isPendingTooLong(item) ? t('transactions.failedTransaction') : titleFor(item);
+}
+
+watch(walletScope, () => {
+  ++loadVersion;
+  requestedPools.clear();
+  poolTickers.clear();
+});
+
+async function requestTicker(poolId: string) {
+  if (!poolId || requestedPools.has(poolId)) return;
+  requestedPools.add(poolId);
+  const version = loadVersion;
+  try {
+    const pool = await stakingStoreActions.loadPoolById(loggedWallet.value, poolId);
+    if (version !== loadVersion) return;
+    if (pool?.ticker) poolTickers.set(poolId, pool.ticker);
+    else requestedPools.delete(poolId);
+  } catch (error) {
+    if (version === loadVersion) requestedPools.delete(poolId);
+    console.error('Error loading pool by ID:', error);
+  }
+}
+
+// Only visible certificates need metadata. Watch the pool IDs, so an in-place
+// certificate change also issues a lookup without traversing unrelated fields.
+const visiblePools = computed(() => {
+  const ids = new Set<string>();
+  for (const row of displayedTransactions.value) {
+    if (!isCardanoTx(row)) continue;
+    for (const cert of row.body?.certificates ?? []) {
+      if (cert.__typename === Cardano.CertificateType.StakeDelegation ||
+          cert.__typename === Cardano.CertificateType.StakeRegistrationDelegation) {
+        ids.add(cert.poolId);
       }
     }
-
-    addFundTransferStatus(item, statuses, t, classifyCtx.value);
-
-    if (version === loadVersion.value) {
-      transactionStatuses.value = { ...transactionStatuses.value, [txId]: statuses.join(', ') };
-    }
-  });
-
-  await Promise.all(promises);
-};
-
-// Get transaction status (reactive)
-const getTransactionStatus = (item: StoredTransaction): string => {
-  // Pending for more than an hour: it never reached the chain
-  if (isPendingTooLong(item)) {
-    return t('transactions.failedTransaction');
   }
+  return ids;
+});
 
-  // Cached status (with pool ticker) or the basic status as fallback
-  return transactionStatuses.value[item.id] || buildTxTitle(item, classifyCtx.value, t);
-};
-
-// Process single certificate and return status
-const processCertificate = async (certificate: Cardano.Certificate, loadPoolData = false): Promise<string> => {
-  const baseStatus = getCertificateBaseStatus(certificate.__typename, t);
-
-  // For delegation certificates, try to get enhanced status with pool ticker
-  if (
-    (certificate.__typename === Cardano.CertificateType.StakeRegistrationDelegation ||
-      certificate.__typename === Cardano.CertificateType.StakeDelegation) &&
-    loadPoolData
-  ) {
-    const pool = await getPoolByIdFromApi(certificate.poolId);
-    if (pool && pool.ticker) {
-      return t('transactions.delegatingTo', { pool: pool.ticker });
-    }
-  } else if (
-    certificate.__typename === Cardano.CertificateType.Unregistration ||
-    certificate.__typename === Cardano.CertificateType.StakeDeregistration
-  ) {
-    return t('transactions.stakeDeregistration');
-  }
-
-  return baseStatus;
-};
-
-const getPoolByIdFromApi = async (poolId: string) => {
-  if (!poolId) return null;
-
-  try {
-    return await stakingStoreActions.loadPoolById(loggedWallet.value, poolId);
-  } catch (error) {
-    console.error('Error loading pool by ID:', error);
-    return null;
-  }
-};
+watch([walletScope, visiblePools], ([, ids]) => {
+  if (!loggedWallet.value) return;
+  for (const id of ids) void requestTicker(id);
+}, { immediate: true });
 
 // ---------------------------------------------------------------------------
 // Row presentation: glyph, tags and token stack, derived once per displayed row
@@ -1029,187 +1022,26 @@ const showSkeleton = computed(
   () => !!loadingTxs.value && displayedTransactions.value.length === 0 && !hasActiveQuery.value,
 );
 
-// Load more transactions
-const loadMoreTransactions = async () => {
-  if (isLoadingMore.value || hasReachedEnd.value) return;
+function loadMoreTransactions() {
+  if (props.isFullList && !hasReachedEnd.value) batchCount.value++;
+}
 
-  isLoadingMore.value = true;
+// The sentinel is conditional. Observe its actual lifetime, including when
+// a shorter filter removes it and a later query makes it reappear.
+watch(intersectionTarget, (target, _previous, onCleanup) => {
+  if (!target || typeof IntersectionObserver === 'undefined') return;
+  const observer = new IntersectionObserver(entries => {
+    if (intersectionTarget.value === target && entries.some(entry => entry.isIntersecting)) loadMoreTransactions();
+  }, { root: listScroller.value, rootMargin: '100px', threshold: [0, 0.1, 1.0] });
+  observer.observe(target);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 
-  try {
-    let newTransactions: StoredTransaction[];
-
-    if (props.isFullList) {
-      // Infinite scroll mode
-      const endIndex = currentIndex.value + itemsPerBatch.value;
-      newTransactions = transactions.value.slice(currentIndex.value, endIndex);
-
-      displayedTransactions.value = [...displayedTransactions.value, ...newTransactions];
-      currentIndex.value = endIndex;
-
-      // Check if we've reached the end
-      if (endIndex >= transactions.value.length) {
-        hasReachedEnd.value = true;
-      }
-    } else {
-      // Pagination mode
-      const start = (currentPage.value - 1) * itemsPerPage.value;
-      const end = start + itemsPerPage.value;
-      newTransactions = transactions.value.slice(start, end);
-      displayedTransactions.value = newTransactions;
-
-      // Check if we've reached the end
-      if (end >= transactions.value.length) {
-        hasReachedEnd.value = true;
-      }
-    }
-
-    // Pool metadata enhances the label; it must not hold up rows or pagination.
-    if (newTransactions.length > 0) void preloadTransactionStatuses(newTransactions);
-  } finally {
-    isLoadingMore.value = false;
-  }
-};
-
-// Reset infinite scroll when search changes
-const resetInfiniteScroll = async () => {
-  // Increment version to invalidate any in-progress loadMoreTransactions calls
-  loadVersion.value++;
-  isLoadingMore.value = false;
-
-  currentIndex.value = 0;
-  hasReachedEnd.value = false;
-  currentPage.value = 1;
-
-  // Clear cached transaction statuses
-  transactionStatuses.value = {};
-
-  // Load first batch and replace atomically to prevent flicker
-  const endIndex = itemsPerBatch.value;
-  const firstBatch = transactions.value.slice(0, endIndex);
-  currentIndex.value = endIndex;
-  if (endIndex >= transactions.value.length) {
-    hasReachedEnd.value = true;
-  }
-  displayedTransactions.value = firstBatch;
-  isLoadingMore.value = false;
-  // Publish pending rows immediately, using the existing basic status fallback.
-  void preloadTransactionStatuses(firstBatch);
-};
-
-// Watch for debounced search term changes to reset infinite scroll
-watch(
-  () => debouncedSearch.value,
-  async () => {
-    if (props.isFullList) {
-      await resetInfiniteScroll();
-    }
-  }
-);
-
-// Watch for filter and sort changes to reset infinite scroll
-watch(
-  [filterDateFrom, filterDateTo, filterTypes, filterTokenMode, sortDesc],
-  async () => {
-    if (props.isFullList) {
-      await resetInfiniteScroll();
-    }
-  }
-);
-
-// Watch for transactions changes to reset infinite scroll
-// Only reset if the transaction count changes (not for status updates)
-const transactionCount = ref(0);
-watch(
-  () => transactions.value.length,
-  async (newLength, oldLength) => {
-    // Only reset if transaction count actually changed
-    if (newLength !== oldLength) {
-      transactionCount.value = newLength;
-      await resetInfiniteScroll();
-
-      // Recreate intersection observer after reset
-      if (props.isFullList) {
-        if (intersectionObserver.value) {
-          intersectionObserver.value.disconnect();
-        }
-        await nextTick();
-        await new Promise(resolve => setTimeout(resolve, 100));
-        setupIntersectionObserver();
-      }
-    }
-  }
-);
-
-// Watch for changes in transaction data (e.g., pending status updates)
-// This updates displayed transactions without clearing the list
-watch(
-  () => transactions.value,
-  (newTransactions, oldTransactions) => {
-    // Only update if it's a data change (not a count change)
-    if (newTransactions.length === oldTransactions?.length) {
-      // Update displayed transactions to reflect changes (like pending -> confirmed)
-      if (!props.isFullList) {
-        // Pagination mode - update the current page
-        const start = (currentPage.value - 1) * itemsPerPage.value;
-        const end = start + itemsPerPage.value;
-        displayedTransactions.value = transactions.value.slice(start, end);
-      } else {
-        // Infinite scroll mode - update existing items while maintaining scroll position
-        const currentLength = displayedTransactions.value.length;
-        displayedTransactions.value = transactions.value.slice(0, currentLength);
-      }
-    }
-    // If length changed, the other watcher will handle it
-  },
-  { deep: true }
-);
-
-// Setup intersection observer for infinite scroll
-const setupIntersectionObserver = () => {
-  if (!intersectionTarget.value || !props.isFullList) {
-    return;
-  }
-
-  // Disconnect existing observer
-  if (intersectionObserver.value) {
-    intersectionObserver.value.disconnect();
-  }
-
-  intersectionObserver.value = new IntersectionObserver(
-    entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting && !isLoadingMore.value && !hasReachedEnd.value) {
-          loadMoreTransactions();
-        }
-      });
-    },
-    {
-      root: listScroller.value, // The list's own scroll container
-      rootMargin: '100px', // Start loading when 100px away from the target
-      threshold: [0, 0.1, 1.0], // Multiple thresholds for better detection
-    }
-  );
-
-  intersectionObserver.value.observe(intersectionTarget.value);
-};
-
-// Fallback scroll handler
-const handleScroll = () => {
-  if (!listScroller.value || !props.isFullList || isLoadingMore.value || hasReachedEnd.value) return;
-
+function handleScroll() {
+  if (!listScroller.value || !props.isFullList || hasReachedEnd.value) return;
   const { scrollTop, scrollHeight, clientHeight } = listScroller.value;
-  const scrolledToBottom = scrollTop + clientHeight >= scrollHeight - 100; // 100px threshold
-
-  if (scrolledToBottom) {
-    loadMoreTransactions();
-  }
-};
-
-// Setup scroll fallback
-const setupScrollFallback = () => {
-  if (!props.isFullList || !listScroller.value) return;
-  listScroller.value.addEventListener('scroll', handleScroll, { passive: true });
-};
+  if (scrollTop + clientHeight >= scrollHeight - 100) loadMoreTransactions();
+}
 
 const handleOnTransactionsRowClick = (row: StoredTransaction) => {
   transactionInfo.value = row;
@@ -1218,13 +1050,6 @@ const handleOnTransactionsRowClick = (row: StoredTransaction) => {
 
 const handleTransactionModalClose = () => {
   transactionInfo.value = null;
-};
-
-// Handle page change for pagination
-const handlePageChange = async (page: number) => {
-  currentPage.value = page;
-  hasReachedEnd.value = false;
-  await loadMoreTransactions();
 };
 
 // Remove pending transaction
@@ -1246,26 +1071,8 @@ const handleRemovePendingTransaction = async (item: StoredTransaction) => {
   }
 };
 
-// Lifecycle hooks
-onMounted(async () => {
-  await nextTick();
-  await resetInfiniteScroll();
-
-  if (props.isFullList) {
-    // Wait for DOM to fully render before setting up observers
-    await new Promise(resolve => setTimeout(resolve, 100));
-    setupIntersectionObserver();
-    setupScrollFallback();
-  }
-});
-
 onUnmounted(() => {
-  loadVersion.value++;
-  if (intersectionObserver.value) {
-    intersectionObserver.value.disconnect();
-  }
-  listScroller.value?.removeEventListener('scroll', handleScroll);
-  // Cancel pending debounce to prevent state mutation after teardown
+  ++loadVersion;
   debouncedUpdateSearch.cancel();
 });
 </script>
