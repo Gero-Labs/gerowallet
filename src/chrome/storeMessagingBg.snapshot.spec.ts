@@ -158,6 +158,33 @@ describe('a snapshot with bulk fields by reference', () => {
     expect(page.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { transactions: [] } }));
   });
 
+  it('applies the store conversion to both the first snapshot and a later cache miss', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    const convert = (_key: string, value: unknown) => typeof value === 'bigint' ? value.toString() : value;
+    bg.registerBulkSnapshot('walletStore', () => ({ updates: { balance: 17n }, refs: { transactions: 'a' } }),
+      Promise.resolve(), () => ({ transactions: [{ amount: 12n }] }), convert);
+    const page = port();
+    page.subscribe();
+    await Promise.resolve();
+    expect(page.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { balance: '17' } }));
+    page.fetch(['transactions']);
+    await Promise.resolve();
+    expect(page.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { transactions: [{ amount: '12' }] } }));
+  });
+
+  it('skips conversion without pages and does it once for multiple listeners', async () => {
+    const { default: bg } = await import('./storeMessagingBg');
+    const convert = vi.fn((_key: string, value: unknown) => typeof value === 'bigint' ? value.toString() : value);
+    bg.broadcastUpdate('networkStore', { tip: 17n }, convert);
+    expect(convert).not.toHaveBeenCalled();
+    const pages = [port(), port()];
+    bg.broadcastUpdate('networkStore', { tip: 18n }, convert);
+    expect(convert.mock.calls.filter(([key]) => key === 'tip')).toHaveLength(1);
+    for (const page of pages) {
+      expect(page.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'STORE_UPDATE', updates: { tip: '18' } }));
+    }
+  });
+
   it('answers a fetch with the current values, to the asking page only', async () => {
     const { default: bg } = await import('./storeMessagingBg');
     const fetch = vi.fn((fields: readonly string[]) => Object.fromEntries(fields.map(f => [f, [f]])));

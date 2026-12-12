@@ -3,7 +3,7 @@ import Dexie from 'dexie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
 
-vi.mock('@/chrome/storeMessagingBg', () => ({ default: { registerSnapshot: vi.fn(), registerBulkSnapshot: vi.fn(), broadcastUpdate: vi.fn() } }));
+vi.mock('@/chrome/storeMessagingBg', () => ({ default: { registerSnapshot: vi.fn(), hasConnections: () => true, registerBulkSnapshot: vi.fn(), broadcastUpdate: vi.fn() } }));
 vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.fn() } }));
 vi.mock('@/stores/priceStore', () => ({ default: { initialize: vi.fn(), disconnect: vi.fn() } }));
 

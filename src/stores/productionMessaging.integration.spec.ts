@@ -344,3 +344,94 @@ describe('walletStore bulk fields over the port', () => {
     expect(mixed).toEqual([]);
   });
 });
+
+function historyFixture() {
+  return Array.from({ length: 5000 }, (_, i) => ({
+    id: i.toString(16).padStart(64, '0'), tx_timestamp: 1700000000 + i,
+    cbor: 'ff'.repeat(256), pending: false, ada: i, assets: [{ unit: 'lovelace', quantity: BigInt(i) }],
+    utxo: { inputs: [{ index: i, address: 'a'.repeat(56) }], outputs: [
+      { address: 'b'.repeat(56), amount: [{ unit: 'lovelace', quantity: '10' }] },
+    ] },
+    body: { fee: 170000n, outputs: [{ value: { assets: new Map([['abc', BigInt(i)]]) } }] },
+  }));
+}
+
+// Count the synchronous delivery work only. Persistence has a separate debounce and flush.
+function conversionsDuring(send: () => void) {
+  const encode = vi.spyOn(JSON, 'stringify');
+  const decode = vi.spyOn(JSON, 'parse');
+  try {
+    send();
+    return { stringify: encode.mock.calls.length, parse: decode.mock.calls.length };
+  } finally {
+    encode.mockRestore();
+    decode.mockRestore();
+  }
+}
+
+describe('store encoding costs', () => {
+  it.each([0, 1, 3])('encodes a 5 MB history once for %i connected pages and never for none', async count => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    await worker.wallet.flushWalletStorePersistence();
+    const rows = historyFixture();
+    const expected = JSON.stringify({ transactions: rows }, worker.wallet.serializeValue);
+    expect(expected).toHaveLength(5015578);
+    // Even connected pages without a subscription still hear live broadcasts.
+    for (let i = 0; i < count; i++) connectPorts();
+    const costs = conversionsDuring(() => worker.wallet.default.setTransactions(rows));
+    expect(costs).toEqual({ stringify: count ? 1 : 0, parse: count ? 1 : 0 });
+    const messages = env.wire.filter(m => m['type'] === 'STORE_UPDATE');
+    expect(messages).toHaveLength(count);
+    for (const message of messages) expect(JSON.stringify(message['updates'])).toBe(expected);
+    await worker.wallet.flushWalletStorePersistence();
+    if (!count) {
+      expect(conversionsDuring(() => worker.wallet.default.setTransactions([{ id: 'latest' }]))).toEqual({ stringify: 0, parse: 0 });
+      await worker.wallet.flushWalletStorePersistence();
+      const page = await loadContext('browser');
+      await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ id: 'latest' }]));
+    }
+  });
+
+  it('uses the same detached JSON boundary for reactive collections and chunked history', async () => {
+    const worker = await loadContext('background');
+    connectPorts();
+    const record = reactive({ holdings: new Map([['a', 19n]]), tags: new Set(['one', 'two']) });
+    worker.wallet.default.setTokens({ record });
+    record.holdings.set('a', 99n);
+    expect(env.wire.at(-1)?.['updates']).toEqual({ tokens: { record: { holdings: { a: '19' }, tags: ['one', 'two'] } } });
+    env.wire.length = 0;
+    const huge = [{ id: 'chunk', value: 11n, body: 'a'.repeat(16 * 1024 * 1024) }];
+    const costs = conversionsDuring(() => worker.wallet.default.setTransactions(huge));
+    expect(costs).toEqual({ stringify: 1, parse: 0 });
+    expect(env.wire.map(m => m['chunkIndex'])).toEqual([0, 1, 2]);
+    expect(new Set(env.wire.map(m => m['updateId'])).size).toBe(1);
+    const combined = env.wire.map(m => m['data']).join('');
+    expect(combined).toBe(JSON.stringify({ transactions: huge }, worker.wallet.serializeValue));
+  });
+
+  it('keeps ordinary fields alongside encoded bulk data and sends them even when the bulk value repeats', async () => {
+    const worker = await loadContext('background');
+    connectPorts();
+    const programmableTokens = { 'asset"1': { quantity: 23n } };
+    worker.wallet.default.setProgrammableTokens(programmableTokens, '900', '20');
+    worker.wallet.default.setProgrammableTokens(programmableTokens, '800', '10');
+    const updates = env.wire.map(m => m['updates'] as Record<string, unknown>).filter(m => 'programmableLockedLovelace' in m);
+    expect(updates).toEqual([
+      { programmableTokens: { 'asset"1': { quantity: '23' } }, programmableLockedLovelace: '900', programmableLockedLovelaceOutsideStake: '20' },
+      { programmableLockedLovelace: '800', programmableLockedLovelaceOutsideStake: '10' },
+    ]);
+  });
+
+  it('delivers an older value again after a disconnected update and a new snapshot', async () => {
+    const worker = await loadContext('background');
+    const connection = connectPorts();
+    worker.wallet.default.setTokens({ first: 1 });
+    connection.disconnect();
+    worker.wallet.default.setTokens({ second: 2 });
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.tokens).toEqual({ second: 2 }));
+    worker.wallet.default.setTokens({ first: 1 });
+    expect(page.wallet.walletStore.tokens).toEqual({ first: 1 });
+  });
+});

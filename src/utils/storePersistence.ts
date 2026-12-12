@@ -321,6 +321,20 @@ export class StorePersister {
   }
 
   /**
+   * A page connected before the next flush. A pending value can refer to the
+   * previous cache entry only if its content and wallet scope still match.
+   * Never name an entry that an outstanding write could replace.
+   */
+  matchingBulkRef(field: string, content: string): string | undefined {
+    if (!this.bulkFields.has(field) || this.bulkWriting.has(field)) return;
+    if (this.legacyHeld.has(field) || this.legacyInline.has(field)) return;
+    const fp = this.lastBulk.get(field);
+    if (fp !== fingerprintOfContent(this.scope(), content)) return;
+    const own = this.state[field];
+    return Object.is(this.standInFor(field, own), own) ? fp : undefined;
+  }
+
+  /**
    * `field` was just set to a value whose JSON has fingerprint `content` (jsonFingerprint). When that is
    * exactly the cached copy of this session, the new value is taken as that copy and nothing needs
    * writing: true, and the caller does not mark the field dirty. Login and every block set fields to
@@ -329,12 +343,8 @@ export class StorePersister {
    * write pending or under way included.
    */
   adoptIfCached(field: string, content: string): boolean {
-    if (!this.bulkFields.has(field) || this.bulkDirty.has(field) || this.bulkWriting.has(field)) return false;
-    if (this.legacyHeld.has(field) || this.legacyInline.has(field)) return false;
-    if (this.lastBulk.get(field) !== fingerprintOfContent(this.scope(), content)) return false;
-    const own = this.state[field];
-    if (!Object.is(this.standInFor(field, own), own)) return false;
-    this.lastBulkValue.set(field, own);
+    if (this.bulkDirty.has(field) || !this.matchingBulkRef(field, content)) return false;
+    this.lastBulkValue.set(field, this.state[field]);
     return true;
   }
 

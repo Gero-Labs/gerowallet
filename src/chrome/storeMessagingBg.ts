@@ -9,6 +9,8 @@ import { debugLog } from '@/utils/debug';
 import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
 import { addWorkerConnectHandler } from '@/chrome/workerEventGate';
 
+type Replacer = (key: string, value: unknown) => unknown;
+
 type StoreUpdateMessage = {
   type: 'STORE_UPDATE';
   storeName: string;
@@ -57,6 +59,8 @@ type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMess
 export interface StoreSnapshot {
   updates: Record<string, unknown>;
   refs: Record<string, string>;
+  /** JSON members already encoded for content comparison, with their quoted keys. */
+  encoded?: readonly string[];
 }
 
 /** The most fields one STORE_FETCH may name. */
@@ -78,11 +82,14 @@ class BackgroundStoreMessaging {
     read: () => StoreSnapshot;
     ready: Promise<unknown>;
     fetch?: (fields: readonly string[]) => Record<string, unknown>;
+    replacer?: Replacer;
   }>();
 
   /** Register a live snapshot; subscribers must not depend on an earlier broadcast. */
-  public registerSnapshot(storeName: string, read: () => Record<string, unknown>, ready: Promise<unknown>): void {
-    this.registerBulkSnapshot(storeName, () => ({ updates: read(), refs: {} }), ready);
+  public registerSnapshot(
+    storeName: string, read: () => Record<string, unknown>, ready: Promise<unknown>, replacer?: Replacer,
+  ): void {
+    this.registerBulkSnapshot(storeName, () => ({ updates: read(), refs: {} }), ready, undefined, replacer);
   }
 
   /**
@@ -95,8 +102,9 @@ class BackgroundStoreMessaging {
     read: () => StoreSnapshot,
     ready: Promise<unknown>,
     fetch?: (fields: readonly string[]) => Record<string, unknown>,
+    replacer?: Replacer,
   ): void {
-    this.snapshots.set(storeName, { read, ready, fetch });
+    this.snapshots.set(storeName, { read, ready, fetch, replacer });
     this.storeSubscriptions.get(storeName)?.forEach(port => this.sendSnapshot(storeName, port));
   }
 
@@ -190,9 +198,9 @@ class BackgroundStoreMessaging {
         if (!this.connectedPorts.has(port)) return;
         // Read after readiness, immediately before sending. A state change during
         // hydration is therefore included, rather than overwritten by an old copy.
-        const { updates, refs } = snapshot.read();
+        const { updates, refs, encoded } = snapshot.read();
         const timestamp = Date.now();
-        for (const message of this.buildMessages(storeName, updates, timestamp)) {
+        for (const message of this.buildMessages(storeName, updates, timestamp, snapshot.replacer, encoded)) {
           port.postMessage(message);
         }
         // After the values, on the same port: an update the page hears later is newer than both.
@@ -214,31 +222,28 @@ class BackgroundStoreMessaging {
       if (!this.connectedPorts.has(port)) return;
       const values = fetch(fields);
       if (Object.keys(values).length === 0) return;
-      for (const message of this.buildMessages(storeName, values, Date.now())) {
+      for (const message of this.buildMessages(storeName, values, Date.now(), snapshot.replacer)) {
         port.postMessage(message);
       }
     }).catch(() => console.warn(`Failed to answer a ${storeName} fetch`));
   }
 
-  /**
-   * Broadcast store update to all subscribed ports
-   */
-  public broadcastUpdate(storeName: string, updates: Record<string, unknown>) {
-    const timestamp = Date.now();
-    const messages = this.buildMessages(storeName, updates, timestamp);
-
-    const subscribedPorts = this.storeSubscriptions.get(storeName);
-    const targets = new Set<chrome.runtime.Port>();
-    if (subscribedPorts) subscribedPorts.forEach(p => targets.add(p));
-    this.connectedPorts.forEach(p => targets.add(p));
-
-    targets.forEach(port => {
+  /** Live updates reach every connected page, including one still subscribing. */
+  public broadcastUpdate(
+    storeName: string,
+    updates: Record<string, unknown>,
+    replacer?: Replacer,
+    encoded?: readonly string[],
+  ) {
+    if (!this.hasConnections()) return;
+    const messages = this.buildMessages(storeName, updates, Date.now(), replacer, encoded);
+    this.connectedPorts.forEach(port => {
       for (const msg of messages) {
         try {
           port.postMessage(msg);
         } catch (error) {
           console.error('Failed to send update to port:', error);
-          subscribedPorts?.delete(port);
+          this.storeSubscriptions.forEach(ports => ports.delete(port));
           this.connectedPorts.delete(port);
           break;
         }
@@ -254,10 +259,20 @@ class BackgroundStoreMessaging {
     storeName: string,
     updates: Record<string, unknown>,
     timestamp: number,
+    replacer?: Replacer,
+    encoded?: readonly string[],
   ): Message[] {
     let serialized: string;
     try {
-      serialized = JSON.stringify(updates);
+      if (encoded?.length) {
+        // Bulk members already crossed the JSON boundary to get their fingerprint.
+        // Append the small fields to the same object without parsing the large ones.
+        const rest = Object.keys(updates).length ? JSON.stringify(updates, replacer) : '{}';
+        const members = encoded.join(',');
+        serialized = rest === '{}' ? '{' + members + '}' : rest.slice(0, -1) + ',' + members + '}';
+      } else {
+        serialized = JSON.stringify(updates, replacer);
+      }
     } catch (error) {
       console.error('Failed to serialize store update:', error);
       return [];
