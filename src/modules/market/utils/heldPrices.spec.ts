@@ -32,6 +32,16 @@ describe('heldPrices', () => {
     expect(heldPricesWhileLoading([], undefined, NOW)).toBeNull();
   });
 
+  it('saves the next wallet immediately and keeps the first wallet throttled on return', () => {
+    const other = 'stake1uxother';
+    const units = new Set(['held']);
+    keepHeldPrices(list, STAKE, units, NOW);
+    keepHeldPrices([row('held', 5)], other, units, NOW + 1);
+    keepHeldPrices([row('held', 7)], STAKE, units, NOW + 2);
+    expect(heldPricesWhileLoading([], other, NOW + 2)?.get('held')?.price).toBe(5);
+    expect(heldPricesWhileLoading([], STAKE, NOW + 2)?.get('held')?.price).toBe(2);
+  });
+
   it('writes at most once a minute', () => {
     keepHeldPrices(list, STAKE, new Set(['held']), NOW);
     keepHeldPrices([row('held', 5)], STAKE, new Set(['held']), NOW + HELD_PRICES_WRITE_MS - 1);

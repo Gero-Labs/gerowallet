@@ -113,6 +113,24 @@ afterEach(() => {
 });
 
 describe('market-terminal-api: paths, params and payloads', () => {
+  it('encodes each market identifier as one path segment', async () => {
+    const get = getOk([]);
+    await terminalApi.getTopTraders(SNEK_POLICY, 'ADA/USD #1');
+    await terminalApi.getLpHolders('pool+v2');
+    await terminalApi.getTokenMetadata('100%');
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      `/api/dex/tokens/${SNEK_POLICY}/ADA%2FUSD%20%231/top-traders`,
+      '/api/dex/pools/pool%2Bv2/lp-holders',
+      '/api/market/tokens/100%25/metadata',
+    ]);
+  });
+
+  it('rejects a relative path marker in place of an identifier', async () => {
+    const get = getOk([]);
+    await expect(terminalApi.getPool('..')).rejects.toThrow(TypeError);
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it('getFlows sends window, assetId, sort and limit, and returns the report', async () => {
     const get = getOk(FLOWS);
     const result = await terminalApi.getFlows({ window: '7d', assetId: SNEK_POLICY + SNEK_NAME, sort: 'volume', limit: 10 });

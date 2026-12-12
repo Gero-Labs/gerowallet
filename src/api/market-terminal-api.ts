@@ -95,6 +95,12 @@ async function readHolders<T>(request: () => Promise<AxiosResponse<T>>): Promise
   }
 }
 
+function pathSegment(id: string): string {
+  // encodeURIComponent leaves dot segments intact, and URL parsers resolve them as directories.
+  if (id === '.' || id === '..') throw new TypeError('Expected a market identifier');
+  return encodeURIComponent(id);
+}
+
 /** Only the params the caller set: axios would drop undefined anyway, this keeps calls readable. */
 function definedParams<T extends object>(params: T): Partial<T> {
   return Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -650,13 +656,13 @@ export default {
 
   /** GET /api/dex/tokens/{policyId}/{assetName}/top-traders: most active wallets, by trade count. */
   async getTopTraders(policyId: string, assetName: string, limit?: number): Promise<MarketReadResult<TopTrader[]>> {
-    return readMarket(() => http.get<TopTrader[]>(`/api/dex/tokens/${policyId}/${assetName}/top-traders`,
+    return readMarket(() => http.get<TopTrader[]>(`/api/dex/tokens/${pathSegment(policyId)}/${pathSegment(assetName)}/top-traders`,
       { params: definedParams({ limit }) }));
   },
 
   /** GET /api/dex/tokens/{policyId}/{assetName}/holders: top holders. Pending while Nexus computes the snapshot. */
   async getTokenHolders(policyId: string, assetName: string, limit?: number): Promise<MarketPendingReadResult<TokenHolder[]>> {
-    return readHolders(() => http.get<TokenHolder[]>(`/api/dex/tokens/${policyId}/${assetName}/holders`,
+    return readHolders(() => http.get<TokenHolder[]>(`/api/dex/tokens/${pathSegment(policyId)}/${pathSegment(assetName)}/holders`,
       { params: definedParams({ limit }) }));
   },
 
@@ -667,7 +673,7 @@ export default {
 
   /** GET /api/dex/pools/{poolId}. An unknown pool is 'unavailable' (404). */
   async getPool(poolId: string): Promise<MarketReadResult<DexPool>> {
-    return readMarket(() => http.get<DexPool>(`/api/dex/pools/${poolId}`));
+    return readMarket(() => http.get<DexPool>(`/api/dex/pools/${pathSegment(poolId)}`));
   },
 
   /** GET /api/dex/pools/pair: pools of one token pair (ADA = empty policy id and name). */
@@ -685,7 +691,7 @@ export default {
    * without an LP token; pending while Nexus computes the snapshot.
    */
   async getLpHolders(poolId: string, limit?: number): Promise<MarketPendingReadResult<LpHolder[]>> {
-    return readHolders(() => http.get<LpHolder[]>(`/api/dex/pools/${poolId}/lp-holders`,
+    return readHolders(() => http.get<LpHolder[]>(`/api/dex/pools/${pathSegment(poolId)}/lp-holders`,
       { params: definedParams({ limit }) }));
   },
 
@@ -705,7 +711,7 @@ export default {
    * 404 means "nothing for THIS token", and only 403/405/501 mean the route is not served.
    */
   async getTokenMetadata(assetId: string): Promise<MarketReadResult<TokenMetadataProfile>> {
-    return readMarket(() => http.get<TokenMetadataProfile>(`/api/market/tokens/${assetId}/metadata`));
+    return readMarket(() => http.get<TokenMetadataProfile>(`/api/market/tokens/${pathSegment(assetId)}/metadata`));
   },
 
   /**
@@ -713,7 +719,7 @@ export default {
    * FDV, holders and firstSeen that the bulk list leaves out. 404 = no price row for this token.
    */
   async getTokenPriceRow(assetId: string): Promise<MarketReadResult<TokenPriceResponse>> {
-    return readMarket(() => http.get<TokenPriceResponse>(`/api/market/prices/${assetId}`));
+    return readMarket(() => http.get<TokenPriceResponse>(`/api/market/prices/${pathSegment(assetId)}`));
   },
 
   /** GET /api/prices/currency-rate: ADA/USD now and 24 h / 7 d / 30 d ago, plus other currencies. */
@@ -725,19 +731,19 @@ export default {
 
   /** GET /api/dex/orders/owner/{pkh}: the owner's DEX orders, newest first. */
   async getOwnerOrders(paymentKeyHash: string, query: OwnerOrdersQuery = {}): Promise<MarketReadResult<DexOrderPage>> {
-    return readMarket(() => http.get<DexOrderPage>(`/api/dex/orders/owner/${paymentKeyHash}`,
+    return readMarket(() => http.get<DexOrderPage>(`/api/dex/orders/owner/${pathSegment(paymentKeyHash)}`,
       { params: definedParams(query) }));
   },
 
   /** GET /api/wallet/{stake}/trades: one cursor page of the wallet's executed trades. */
   async getWalletTrades(stakeAddress: string, query: WalletTradesQuery = {}): Promise<MarketPendingReadResult<WalletTradesPage>> {
-    return readWallet(() => http.get(`/api/wallet/${stakeAddress}/trades`,
+    return readWallet(() => http.get(`/api/wallet/${pathSegment(stakeAddress)}/trades`,
       { params: definedParams(query), timeout: WALLET_TIMEOUT_MS }));
   },
 
   /** GET /api/wallet/{stake}/loss-harvest: held lots below cost. Server default method AVERAGE. */
   async getWalletLossHarvest(stakeAddress: string, method?: CostBasisMethod): Promise<MarketPendingReadResult<LossHarvestReport>> {
-    return readWallet(() => http.get(`/api/wallet/${stakeAddress}/loss-harvest`,
+    return readWallet(() => http.get(`/api/wallet/${pathSegment(stakeAddress)}/loss-harvest`,
       { params: definedParams({ method }), timeout: WALLET_TIMEOUT_MS }));
   },
 

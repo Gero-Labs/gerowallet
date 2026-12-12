@@ -9,9 +9,9 @@
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
 import { readLastKnown, writeLastKnown } from '@/shared/utils/lastKnown';
 
-/** Held rows are written at most this often (the list is polled every 15 s). */
+/** Held rows are written at most this often per wallet (the list is polled every 15 s). */
 export const HELD_PRICES_WRITE_MS = 60_000;
-let writtenAt = 0;
+const writtenAt = new Map<string, number>();
 
 function isMarketRowList(value: unknown): value is MarketToken[] {
   return Array.isArray(value) && value.every(row => !!row && typeof row === 'object'
@@ -25,10 +25,14 @@ export function keepHeldPrices(
   heldUnits: Set<string>,
   now: number = Date.now(),
 ): void {
-  if (!stakeAddress || now - writtenAt < HELD_PRICES_WRITE_MS) return;
+  if (!stakeAddress) return;
+  for (const [address, at] of writtenAt) {
+    if (at > now || now - at >= HELD_PRICES_WRITE_MS) writtenAt.delete(address);
+  }
+  if (writtenAt.has(stakeAddress)) return;
   const held = rows.filter(row => heldUnits.has(row.unit));
   if (held.length === 0) return;
-  writtenAt = now;
+  writtenAt.set(stakeAddress, now);
   writeLastKnown('heldPrices', stakeAddress, held, now);
 }
 
@@ -48,5 +52,5 @@ export function heldPricesWhileLoading(
 
 /** Test hook: forget when the rows were last written. */
 export function resetHeldPrices(): void {
-  writtenAt = 0;
+  writtenAt.clear();
 }
