@@ -112,6 +112,21 @@ export function accentFor(chain: ChainKey | string | undefined | null, theme: Re
   };
 }
 
+/** Canvas series need concrete colors, including when a chart requests a theme
+ * different from the page. Match --g-perps-up and --g-error-bright. */
+export function candleColorsFor(theme: ResolvedTheme) {
+  const upColor = theme === 'light' ? '#12703F' : '#26FAB0';
+  const downColor = theme === 'light' ? '#C4281C' : '#FF5252';
+  return { upColor, downColor, wickUpColor: upColor, wickDownColor: downColor };
+}
+
+/** Keep indicator hues distinct on both chart backgrounds. */
+export function indicatorColorsFor(theme: ResolvedTheme) {
+  return theme === 'light'
+    ? { sma: '#935B00', ema: '#8340AB', bands: '#557EAE', rsi: '#A320BA', macd: '#1F55C0', signal: '#B54A00' }
+    : { sma: '#FFC107', ema: '#AB47BC', bands: '#1A6CA8', rsi: '#E040FB', macd: '#2196F3', signal: '#FF9800' };
+}
+
 /** Colors for the lightweight-charts price charts. Dark values are the ones the
  *  charts always drew; light swaps white ink for the light text tones. */
 export interface ChartPalette {

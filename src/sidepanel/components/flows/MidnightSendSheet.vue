@@ -29,7 +29,7 @@
         <div class="stepper-step" :class="{ active: step === 1, done: step > 1 }">
           <button type="button" class="step-header" @click="editStep(1)">
             <div class="step-circle" :class="step > 1 ? 'done' : step === 1 ? 'active' : ''">
-              <v-icon v-if="step > 1" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 1" size="x-small">mdi-check</v-icon>
               <span v-else>1</span>
             </div>
             <div class="step-info">
@@ -90,7 +90,7 @@
         <div class="stepper-step" :class="{ active: step === 2, done: step > 2, locked: step < 2 }">
           <button type="button" class="step-header" @click="editStep(2)">
             <div class="step-circle" :class="step > 2 ? 'done' : step === 2 ? 'active' : ''">
-              <v-icon v-if="step > 2" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 2" size="x-small">mdi-check</v-icon>
               <span v-else>2</span>
             </div>
             <div class="step-info">
@@ -224,7 +224,7 @@
         <div class="stepper-step" :class="{ active: step === 3, done: step > 3, locked: step < 3 }">
           <button type="button" class="step-header" @click="editStep(3)">
             <div class="step-circle" :class="step > 3 ? 'done' : step === 3 ? 'active' : ''">
-              <v-icon v-if="step > 3" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 3" size="x-small">mdi-check</v-icon>
               <span v-else>3</span>
             </div>
             <div class="step-info">
@@ -431,6 +431,8 @@
 <script setup lang="ts">
 import { MIDNIGHT_DUST_FEE_ESTIMATE_DISPLAY, dustShortForFee } from '@/chains/midnight/midnightFeeEstimate';
 import { ref, computed, watch, nextTick, toRefs, onBeforeUnmount } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { geroStore } from '@/stores/geroStore';
 import { useMidnightSendTimeline } from '@/shared/composables/useMidnightSendTimeline';
 import { provingDetail } from '@/shared/composables/useProvingElapsed';
@@ -1012,6 +1014,8 @@ async function submitSend(credentials: { password?: string; prfSecret?: Uint8Arr
         current,
         busyHandlers(current),
       );
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
     debugLog('🌙 mini-Gero Midnight unshielded tx submitted:', result.txHash, 'ledger:', result.ledgerTxHash ?? 'n/a',
       'status:', result.status, 'sponsor:', paying?.id ?? 'none');
     // The hash history will know this tx by — the ledger hash, not the
@@ -1178,6 +1182,8 @@ function resetAll() {
   txId.value = '';
 }
 
+// Counted apart from the reset below, so a sheet mounted already open counts too.
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
   if (!val) return;
   resetAll();
@@ -1322,11 +1328,11 @@ const timelineNodes = useMidnightSendTimeline(
 }
 .step-circle.active {
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
 }
 .step-circle.done {
   background: var(--g-success);
-  color: var(--g-on-grad);
+  color: var(--g-canvas);
 }
 
 .step-info {

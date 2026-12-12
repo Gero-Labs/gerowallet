@@ -243,7 +243,6 @@ describe('transaction history of CIP-113 holdings', () => {
       // As LoaderFactory wires it from WalletBg.
       ownProgrammableAddressMatcher: () => bg.ownProgrammableAddressMatcher(),
       networkId: () => 0,
-      setUtxosAndAddresses: async () => {},
     });
     try {
       await db.table('transactions').put({

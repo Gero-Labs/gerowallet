@@ -23,7 +23,7 @@ vi.mock('@/chrome/walletBg', () => ({
       env.constructed(wallet.id);
     }
     getLastSyncInfo = env.lastSync;
-  }, alarmListener: vi.fn(),
+  },
 }));
 vi.mock('@/stores/walletStore', () => ({
   walletStore: env.state,

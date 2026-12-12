@@ -132,6 +132,7 @@ import type { PrfSupportMode } from '@/shared/utils/webauthn-prf';
 import { MAX_ACCOUNTS_PER_EXPORT } from '@/shared/utils/walletAccount';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 
 const vmProxy = getCurrentInstance()!.proxy;
 const { tc } = useTranslation();
@@ -203,6 +204,7 @@ onMounted(async () => {
 
 const handleContinue = (): void => {
   if (!canContinue.value || !name.value.trim()) return;
+  if (selectedSecurityMethod.value === 'prf') trackFunnel({ type: 'passkey_chosen' });
   emit('select', selectedSecurityMethod.value, name.value.trim(), accountCount.value);
   emit('next');
 };

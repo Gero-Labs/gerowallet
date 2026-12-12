@@ -68,6 +68,8 @@
   --g-success-line: rgba(71, 205, 137, 0.25);
   --g-warning-fill: rgba(253, 176, 34, 0.12);
   --g-warning-line: rgba(253, 176, 34, 0.25);
+  /* Text on a solid --g-error fill (the perps Sell side): AA on it in both themes. */
+  --g-on-error: #06181B;
 
   /* Type */
   --g-font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
@@ -425,6 +427,7 @@
   --g-success-line: rgba(18, 112, 63, 0.28);
   --g-warning-fill: rgba(131, 86, 0, 0.10);
   --g-warning-line: rgba(131, 86, 0, 0.28);
+  --g-on-error: #FFFFFF;
 
   --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
   --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);

@@ -16,6 +16,7 @@
 // Dependencies are injected for the unit tests; notifyBackground.ts binds them.
 
 import { pushStrings } from '@/plugins/i18n/push';
+import { localeLanguage } from '@/plugins/i18n.config';
 import { displayLabel } from '@/shared/gerovault/labels';
 import type { PushLookup, StoredAnnouncement } from '@/services/announcements/announcementStore';
 import { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE, announcementTag, parsePushPayload, vaultReminderTag, type PushPayload } from './notifyPayload';
@@ -188,7 +189,7 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
         quiet = found.item === null && found.quiet;
       } catch (e) { log(`announcement lookup failed: ${String(e)}`); }
     }
-    const text = item ? (item.document.content[locale === 'us' ? 'en' : locale] ?? item.document.content['en']) : undefined;
+    const text = item ? (item.document.content[localeLanguage(locale)] ?? item.document.content['en']) : undefined;
     // A headline (feed tier) is signed by the key the server holds, so the least of it is shown: its
     // title and a fixed line that says where it is from. Its summary never reaches a notification.
     const shown = item && text && aid ? { aid, title: text.title, body: item.tier === 'feed' ? pushStrings[locale].PUSH_ANNOUNCEMENT_BLOG : text.summary } : null;

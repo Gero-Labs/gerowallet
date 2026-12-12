@@ -349,8 +349,9 @@ function persistNow(changed: string[]): Promise<void> {
 if (context === 'background') {
   backgroundStoreMessaging.registerSnapshot(
     STORE_NAME,
-    () => JSON.parse(JSON.stringify(geroStore, serializeValue)),
+    () => ({ ...geroStore }),
     walletsHydratedPromise,
+    serializeValue,
   );
 }
 
@@ -367,11 +368,7 @@ if (context === 'background') {
  */
 function broadcastFromBackground(updates: Partial<GeroStore>, immediate = false) {
   if (context === 'background') {
-    // Serialize data for broadcasting
-    const serializedUpdates = JSON.parse(JSON.stringify(updates, serializeValue));
-
-    // Broadcast to all connected browser contexts (immediate)
-    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, updates, serializeValue);
 
     // Not hydrated yet: setWallets() persists everything on its first run.
     if (!walletsHydrated) return;
@@ -510,6 +507,24 @@ export default {
     } catch (error) {
       // As setLocale does: never show a choice that wasn't saved.
       geroStore.config.walletListBalances = previous;
+      broadcastFromBackground({ config: geroStore.config }, true);
+      throw error;
+    }
+  },
+  /**
+   * "Share anonymous usage counts". App-wide, stored in gero-db like the language. Absent or true is
+   * on; the usage gate (usageSwitch.ts) reads gero-db itself, never this in-memory copy.
+   */
+  async setUsageCounters(on: boolean) {
+    const previous = geroStore.config.usageCounters;
+    geroStore.config.usageCounters = on;
+    broadcastFromBackground({ config: geroStore.config }, true);
+    try {
+      const { setConfiguration } = await import('@/db/gero-db');
+      await setConfiguration('usageCounters', on);
+    } catch (error) {
+      // As setWalletListBalances does: never show a choice that wasn't saved.
+      geroStore.config.usageCounters = previous;
       broadcastFromBackground({ config: geroStore.config }, true);
       throw error;
     }

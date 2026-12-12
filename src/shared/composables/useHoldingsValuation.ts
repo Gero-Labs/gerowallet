@@ -29,7 +29,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 
 export function useHoldingsValuation() {
   const { utxos, collateral, tokens: walletTokens, programmableTokens, dappStaked } = toRefs(walletStore);
-  const { allTokens } = useMarketData();
+  const { getTokenByUnit } = useMarketData();
   const { usdToEurRate } = useCurrencyConverter();
   const { currencyName: nativeCurrencyName, currencyTicker: nativeCurrencyTicker } = useNativeCurrency();
   const { t } = useTranslation();
@@ -46,7 +46,7 @@ export function useHoldingsValuation() {
    * (market-API lovelace price first — same source as holdings rows).
    */
   const nativePriceUsd = computed(() => {
-    const marketAdaPrice = allTokens.value.find(t => t.unit === 'lovelace')?.price;
+    const marketAdaPrice = getTokenByUnit('lovelace')?.price;
     return marketAdaPrice || 0;
   });
 
@@ -114,7 +114,7 @@ export function useHoldingsValuation() {
     }
 
     const context: HoldingContext = {
-      marketToken: unit => allTokens.value.find(t => t.unit === unit),
+      marketToken: getTokenByUnit,
       registryToken: unit => (dhTokens as Record<string, RegistryToken | undefined>)[unit],
       adaPriceUsd,
       nativeName: nativeCurrencyName.value,

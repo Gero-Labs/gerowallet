@@ -66,6 +66,6 @@ const current = computed(() => shown.value.indexOf(props.step));
 .create-steps__step--current .create-steps__mark {
   border-color: var(--g-accent);
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
 }
 </style>

@@ -3,7 +3,7 @@ import { Cardano } from '@cardano-sdk/core';
 import { getContextType } from '@/utils/storageSync';
 import { StorePersister, contentFingerprint, jsonFingerprint } from '@/utils/storePersistence';
 import storeMessaging from '@/services/storeMessaging.service';
-import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
+import backgroundStoreMessaging, { type StoreSnapshot } from '@/chrome/storeMessagingBg';
 import { SENDER, SOLANA_ACCOUNT_SIGNAL, TARGET } from '@/chrome/config';
 import { addConnectedDapp, getConnectedDapps, removeDapp, setWalletConfiguration } from '@/db/wallet-db';
 import { redactWalletConfig, redactWalletRecord } from '@/utils/storageRedaction';
@@ -448,14 +448,17 @@ const BULK_FIELDS: (keyof WalletStore)[] = [
   'transactions', 'utxos', 'tokens', 'collections', 'programmableTokens', 'dappStaked', 'dappStakedLockedLovelace', 'listedListings', 'rewards', 'keys',
   'solanaTransactions', 'solanaNfts', 'solanaAssets',
 ];
-const BULK_FIELD_SET: ReadonlySet<string> = new Set(BULK_FIELDS);
+// Quote the fixed field names once. Only values produced by JSON.stringify
+// are ever appended to these keys.
+const bulkKeys = new Map<string, string>(BULK_FIELDS.map(field => [field, JSON.stringify(field) + ':']));
 /**
  * Fingerprint of each bulk field's JSON as last broadcast. Every open page holds that value: it heard
  * the broadcast, or subscribed after it and was sent the worker's state then. A setter that writes the
  * same content again (a new block re-deriving unchanged tokens, the transaction list read again) is
  * then not sent: for a large wallet each such field is megabytes parsed on every page.
+ * null means a setter ran without a listener. Defer comparison to the next snapshot.
  */
-const lastBroadcast = new Map<string, string>();
+const lastBroadcast = new Map<string, string | null>();
 
 /**
  * What the compact chrome.storage.local record may hold. Content scripts can read and
@@ -557,10 +560,10 @@ if (context === 'background') {
   backgroundStoreMessaging.registerBulkSnapshot(STORE_NAME, pageSnapshot, hydration, (fields) => {
     const values: Record<string, unknown> = {};
     for (const field of fields) {
-      if (BULK_FIELD_SET.has(field)) values[field] = (walletStore as unknown as Record<string, unknown>)[field];
+      if (bulkKeys.has(field)) values[field] = (walletStore as unknown as Record<string, unknown>)[field];
     }
-    return JSON.parse(JSON.stringify(values, serializeValue));
-  });
+    return values;
+  }, serializeValue);
 }
 
 /**
@@ -569,13 +572,29 @@ if (context === 'background') {
  * The page hydrates from the same cache, so the multi-MB fields (transactions, UTxOs, tokens, NFT
  * collections) are not serialized here and parsed there a second time.
  */
-function pageSnapshot(): { updates: Record<string, unknown>; refs: Record<string, string> } {
+function pageSnapshot(): StoreSnapshot {
   const refs = persister.bulkRefs();
-  const view: Record<string, unknown> = {};
+  const updates: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(walletStore)) {
-    if (!(field in refs)) view[field] = value;
+    if (field in refs) {
+      lastBroadcast.set(field, contentFingerprint(refs[field]));
+      continue;
+    }
+    if (!bulkKeys.has(field) || lastBroadcast.get(field) !== null) {
+      updates[field] = value;
+      continue;
+    }
+    // Nobody was listening when this field changed. If the next page arrives
+    // before persistence runs, a matching cache entry can still be used.
+    const json = JSON.stringify(value, serializeValue);
+    if (json === undefined) continue;
+    const fp = jsonFingerprint(json);
+    const cached = persister.matchingBulkRef(field, fp);
+    if (cached) refs[field] = cached;
+    else updates[field] = value;
+    lastBroadcast.set(field, fp);
   }
-  return { updates: JSON.parse(JSON.stringify(view, serializeValue)), refs };
+  return { updates, refs };
 }
 
 /**
@@ -651,33 +670,38 @@ export function serializeValue(key: string, value: unknown): unknown {
  * Broadcast updates from background context
  */
 function broadcastFromBackground(updates: Partial<WalletStore>) {
-  if (context === 'background') {
-    // Serialize data for broadcasting (handle BigInt, Maps, etc.)
-    const serializedUpdates: Record<string, unknown> = {};
-    const changed: string[] = [];
-    for (const [field, value] of Object.entries(updates)) {
-      const json = JSON.stringify(value, serializeValue);
-      if (BULK_FIELD_SET.has(field) && json !== undefined) {
-        const fp = jsonFingerprint(json);
-        // The same content as the cached copy needs no write, and stays named by reference.
-        if (!persister.adoptIfCached(field, fp)) changed.push(field);
-        if (lastBroadcast.get(field) === fp) continue;
-        lastBroadcast.set(field, fp);
-      } else {
-        changed.push(field);
-      }
-      // As JSON.stringify of the whole update would: an undefined field is left out.
-      if (json !== undefined) serializedUpdates[field] = JSON.parse(json);
-    }
+  if (context !== 'background') return;
+  if (!backgroundStoreMessaging.hasConnections()) {
+    const fields = Object.keys(updates);
+    for (const field of fields) if (bulkKeys.has(field)) lastBroadcast.set(field, null);
+    persister.markDirty(fields);
+    return;
+  }
 
-    // Broadcast to all connected browser contexts (immediate)
-    if (Object.keys(serializedUpdates).length > 0) {
-      backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+  const changed: string[] = [];
+  const small: Record<string, unknown> = {};
+  const encoded: string[] = [];
+  for (const [field, value] of Object.entries(updates)) {
+    const key = bulkKeys.get(field);
+    if (!key || value === undefined) {
+      changed.push(field);
+      if (value !== undefined) small[field] = value;
+      continue;
     }
-
-    // Persist only what changed. The persister reads the in-memory store when it
-    // writes, so rapid updates still coalesce into one write per debounce window.
-    if (changed.length > 0) persister.markDirty(changed);
+    const json = JSON.stringify(value, serializeValue);
+    if (json === undefined) {
+      changed.push(field);
+      continue;
+    }
+    const fp = jsonFingerprint(json);
+    if (!persister.adoptIfCached(field, fp)) changed.push(field);
+    if (lastBroadcast.get(field) === fp) continue;
+    lastBroadcast.set(field, fp);
+    encoded.push(key + json);
+  }
+  if (changed.length) persister.markDirty(changed);
+  if (encoded.length || Object.keys(small).length) {
+    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, small, serializeValue, encoded);
   }
 }
 

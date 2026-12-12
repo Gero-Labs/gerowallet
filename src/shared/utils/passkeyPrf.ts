@@ -18,6 +18,10 @@
 
 import { evaluatePrfForWallet } from '@/shared/utils/webauthn-prf';
 import { secretsWalletId } from '@/shared/utils/walletAccount';
+import { trackError } from '@/services/usageCounters/trackError';
+
+/** What `evaluatePrfForWallet` throws when the owner cancelled the prompt (or it was aborted). */
+const PASSKEY_CANCELLED_MESSAGE = 'PassKey authentication was cancelled';
 
 /** What this needs off a wallet record. Structural, so any caller's shape fits. */
 export interface PrfWalletRef {
@@ -34,15 +38,21 @@ export interface PrfWalletRef {
  */
 export async function evaluateWalletPrf(wallet: PrfWalletRef, signal?: AbortSignal): Promise<ArrayBuffer> {
   const walletId = secretsWalletId(wallet);
-  return evaluatePrfForWallet(
-    wallet.webAuthnCredentialId,
-    walletId.toString(),
-    wallet.webAuthnTransports,
-    learned => {
-      void import('@/db/gero-db')
-        .then(({ setWalletWebAuthnTransports }) => setWalletWebAuthnTransports(walletId, learned))
-        .catch(error => console.error('Could not record PassKey transports:', error));
-    },
-    signal,
-  );
+  try {
+    return await evaluatePrfForWallet(
+      wallet.webAuthnCredentialId,
+      walletId.toString(),
+      wallet.webAuthnTransports,
+      learned => {
+        void import('@/db/gero-db')
+          .then(({ setWalletWebAuthnTransports }) => setWalletWebAuthnTransports(walletId, learned))
+          .catch(error => console.error('Could not record PassKey transports:', error));
+      },
+      signal,
+    );
+  } catch (error) {
+    // Counted by code only; the owner cancelling the prompt is their choice, not a failure.
+    if (!(error instanceof Error && error.message === PASSKEY_CANCELLED_MESSAGE)) trackError('passkey_failed');
+    throw error;
+  }
 }

@@ -2,8 +2,9 @@ import { watch } from 'vue';
 import { createVuetify } from 'vuetify';
 import * as directives from 'vuetify/directives';
 import { aliases, mdi } from 'vuetify/iconsets/mdi';
-import { en, de, es } from 'vuetify/locale';
+import { en, de, es, ja } from 'vuetify/locale';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
+import { localeLanguage } from '@/plugins/i18n.config';
 import { accentFor } from '@/config/themes';
 import { currentTheme, type ResolvedTheme } from '@/shared/appearance/appearance';
 
@@ -34,7 +35,8 @@ const vuetify = createVuetify({
   directives,
   // Preserve the wallet's existing responsive layout at the Router/Vuetify cutover.
   display: { mobileBreakpoint: 1264, thresholds: { xs: 0, sm: 600, md: 960, lg: 1280, xl: 1920, xxl: 2560 } },
-  locale: { locale: 'en', fallback: 'en', messages: { en, de, es } },
+  // Keyed by `localeLanguage()`. A language missing here shows Vuetify's own text in English.
+  locale: { locale: 'en', fallback: 'en', messages: { en, de, es, ja } },
   icons: { defaultSet: 'mdi', aliases, sets: { mdi } },
   defaults: {
     VBtn: { variant: 'elevated' },
@@ -124,11 +126,12 @@ export const updateVuetifyTheme = (chain: string, theme: ResolvedTheme = pageThe
   if (vuetify.theme.global.name.value !== theme) void vuetify.theme.change(theme);
 };
 
-// Vuetify translation keys are exact locale names; document language uses the
-// full regional tag for screen readers and browser formatting.
+// Vuetify translation keys are language subtags; document language uses the
+// full regional tag for screen readers, browser formatting and, for Japanese,
+// the font and line-breaking rules in baseline.css.
 watch(() => i18n.locale, (locale: string) => {
   const tag = getLocaleCode(locale);
-  vuetify.locale.current.value = locale === 'us' ? 'en' : locale;
+  vuetify.locale.current.value = localeLanguage(locale);
   if (typeof document !== 'undefined') document.documentElement.lang = tag;
 }, { immediate: true });
 

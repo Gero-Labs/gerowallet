@@ -25,6 +25,10 @@ import { hydrateGeroStore, type GeroStore } from '@/stores/geroStore';
 import { activityTracker } from '@/services/activityTracker.service';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { waitForOptionsStartup } from '@/options/startup';
+import { installImeEnterGuard } from '@/shared/utils/imeEnterGuard';
+
+// Before any component: no Enter handler may see the Enter that confirms an input-method conversion.
+installImeEnterGuard();
 
 async function loadSavedState(): Promise<void> {
   const initialLocale = i18n.locale;

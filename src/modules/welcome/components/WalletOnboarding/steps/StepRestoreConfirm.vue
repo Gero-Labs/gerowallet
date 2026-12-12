@@ -217,6 +217,7 @@ import networks, { NetworkInfo } from '@/utils/networks';
 import type { Wallet } from '@/models/types';
 import type { AccountXpub } from '@/shared/utils/walletAccount';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 interface Props {
   network: NetworkInfo;
@@ -432,6 +433,7 @@ const walletCreationStep = async (): Promise<void> => {
 
     await addChosenAccounts(wallet);
     await performLogin(wallet);
+    trackWalletReady('restore', wallet);
   } catch (error: unknown) {
     // Backstop: gero-db rejects duplicates too, in case a race let one slip past
     // the check above. Prompt rather than reporting an opaque failure.

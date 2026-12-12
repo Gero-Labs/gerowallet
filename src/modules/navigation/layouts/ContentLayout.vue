@@ -164,7 +164,7 @@
                     >
                       <template v-slot:activator="{ props: activatorProps }">
                         <v-btn class="ml-4 toolbar-icon-btn" icon variant="text" v-bind="activatorProps" :aria-label="t('navigation.notifications')">
-                          <v-badge :model-value="bellState.visible" :content="bellState.content" :dot="bellState.dot" :color="bellState.color" text-color="var(--g-on-grad)">
+                          <v-badge :model-value="bellState.visible" :content="bellState.content" :dot="bellState.dot" :color="bellState.color" text-color="var(--g-on-accent)">
                             <v-icon size="20">mdi-bell-outline</v-icon>
                           </v-badge>
                         </v-btn>
