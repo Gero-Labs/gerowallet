@@ -20,7 +20,7 @@
  *
  * The listeners now live in `src/chrome/workerEventGate.ts`, imported first by
  * `background.ts`. This fails a build where any `addEventListener('<event>')`
- * for these events, or any `….onConnect.addListener(…)` or
+ * for these events, or any runtime onConnect, onInstalled or
  * `….runtime.onMessage.addListener(…)`, is not reached before that first await:
  * inside a function, or after it. Other code registers with
  * `addWorkerConnectHandler()` / `addWorkerMessageListener()`.
@@ -37,9 +37,10 @@ export const ON_CONNECT = 'runtime.onConnect';
 
 /** The key for `chrome.runtime.onMessage.addListener(…)` (a port's `onMessage` is not it). */
 export const ON_MESSAGE = 'runtime.onMessage';
+export const ON_INSTALLED = 'runtime.onInstalled';
 
 /** Everything that must be registered in the first evaluation. */
-export const FIRST_EVALUATION_LISTENERS = [...FIRST_EVALUATION_EVENTS, ON_CONNECT, ON_MESSAGE];
+export const FIRST_EVALUATION_LISTENERS = [...FIRST_EVALUATION_EVENTS, ON_CONNECT, ON_MESSAGE, ON_INSTALLED];
 
 /** The shipped background entry, relative to the repository root. */
 export const BACKGROUND_BUNDLE = 'extension/background/index.js';
@@ -79,7 +80,7 @@ const memberName = (node) => (node?.type === 'MemberExpression' ? (node.computed
 /**
  * The event name when `node` is `<anything>.addEventListener('<event>', …)`,
  * ON_CONNECT when it is `<anything>.onConnect.addListener(…)`, ON_MESSAGE when it
- * is `<anything>.runtime.onMessage.addListener(…)`, else undefined.
+ * is `<anything>.runtime.onMessage.addListener(…)`, and ON_INSTALLED for runtime.onInstalled.
  */
 function listenerEvent(node) {
   if (node.type !== 'CallExpression') return undefined;
@@ -87,6 +88,7 @@ function listenerEvent(node) {
   const name = memberName(callee);
   if (name === 'addListener' && memberName(callee.object) === 'onConnect') return ON_CONNECT;
   if (name === 'addListener' && memberName(callee.object) === 'onMessage' && memberName(callee.object.object) === 'runtime') return ON_MESSAGE;
+  if (name === 'addListener' && memberName(callee.object) === 'onInstalled' && memberName(callee.object.object) === 'runtime') return ON_INSTALLED;
   if (name !== 'addEventListener') return undefined;
   const first = node.arguments?.[0];
   return first?.type === 'Literal' && typeof first.value === 'string' ? first.value : undefined;
@@ -138,6 +140,7 @@ export const KNOWN_LATE_LISTENERS = [
 const describe = (event) => {
   if (event === ON_CONNECT) return 'chrome.runtime.onConnect.addListener()';
   if (event === ON_MESSAGE) return 'chrome.runtime.onMessage.addListener()';
+  if (event === ON_INSTALLED) return 'chrome.runtime.onInstalled.addListener()';
   return `addEventListener('${event}')`;
 };
 

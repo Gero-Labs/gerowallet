@@ -8,6 +8,18 @@ function fakeEvent() {
 }
 
 describe('workerEventGate', () => {
+  it('delivers a fresh install received during startup exactly once, then passes updates straight through', async () => {
+    const gate = createWorkerEventGate();
+    const listener = gate.listener('installed');
+    const handler = vi.fn(async () => undefined);
+    listener({ reason: 'install' });
+    gate.setHandler('installed', handler);
+    await Promise.resolve();
+    expect(handler).toHaveBeenCalledExactlyOnceWith({ reason: 'install' });
+    listener({ reason: 'update', previousVersion: '2.8.2' });
+    expect(handler).toHaveBeenNthCalledWith(2, { reason: 'update', previousVersion: '2.8.2' });
+  });
+
   it('holds an event that arrives before its handler, inside waitUntil, and releases it once the handler is installed', async () => {
     const gate = createWorkerEventGate();
     const { extended, event } = fakeEvent();

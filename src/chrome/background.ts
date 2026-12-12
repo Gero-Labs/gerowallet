@@ -1,7 +1,7 @@
 // Keep first: adds the push, onConnect and onMessage listeners before the bundle's first top-level
 // await, or the push, port or request that wakes the worker is lost (workerEventGate.ts;
 // scripts/worker-listener-guard.mjs).
-import { addWorkerConnectHandler, openWorkerGates } from './workerEventGate';
+import { addWorkerConnectHandler, openWorkerGates, setWorkerEventHandler } from './workerEventGate';
 // Then: lands every locale before its reader (see backgroundLocales.ts).
 import './backgroundLocales';
 // Next: wraps fetch before anything can call it (signed-response check).
@@ -474,11 +474,6 @@ async function showNotifyIntroNotification(): Promise<void> {
 }
 
 if (!isBeta) {
-  chrome.runtime.onInstalled.addListener((details) => {
-    if (details.reason !== 'update') return;
-    void showUpdateNotification();
-    void showNotifyIntroNotification();
-  });
   chrome.notifications.onClicked.addListener(function(notificationId) {
     if (notificationId === 'updateNotification') {
       // Perform your action here, for example, open a URL in a new tab
@@ -495,11 +490,15 @@ if (!isBeta) {
 
 // Run lifecycle tasks in beta and release builds. Only a fresh install adopts
 // the browser language through the selector's normal storage path.
-chrome.runtime.onInstalled.addListener((details) => {
+setWorkerEventHandler('installed', async (details: chrome.runtime.InstalledDetails) => {
+  if (!isBeta && details.reason === 'update') {
+    void showUpdateNotification();
+    void showNotifyIntroNotification();
+  }
   void clearRetiredOwnershipPairing(details.reason);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
-  GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
+  await GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
 });
 
 // Shared shapes used throughout the dApp pipeline. Handlers receive `request`

@@ -1158,7 +1158,7 @@ onMounted(async () => {
   await init();
 
   // Set document title
-  document.title = `Gero Dashboard | ${t('wallet.signTransaction')}`;
+  document.title = `${t('navigation.geroDashboard')} | ${t('wallet.signTransaction')}`;
 });
 </script>
 

@@ -12,6 +12,7 @@ const listeners = (target = 'self') => [
   `${target}.addEventListener("pushsubscriptionchange",e=>h(e));`,
   'chrome.runtime.onConnect.addListener(c.listener);',
   'chrome.runtime.onMessage.addListener(m.listener);',
+  'chrome.runtime.onInstalled.addListener(i.listener);',
 ].join('');
 const wasmAwait = 'const w=await __vite__initWasm({},"x.wasm");';
 const tlaIife = (body) => `(function(){self.addEventListener=self.addEventListener})();(async function(){"use strict";${body}})();`;
@@ -29,8 +30,8 @@ describe('analyseWorkerListeners', () => {
 
   it('refuses listeners that come after the first top-level await (the development bug)', () => {
     const { problems } = analyseWorkerListeners(tlaIife(`${wasmAwait}const R=!!chrome.sidePanel;!function installNotifyListeners(){if(self.registration?.pushManager){${listeners()}}}();`));
-    expect(problems.filter((p) => p.includes('after the first top-level await'))).toHaveLength(5);
-    expect(problems.filter((p) => p.startsWith('No '))).toHaveLength(5);
+    expect(problems.filter((p) => p.includes('after the first top-level await'))).toHaveLength(6);
+    expect(problems.filter((p) => p.startsWith('No '))).toHaveLength(6);
   });
 
   it('refuses a listener added inside a function that runs later, even one placed before the await', () => {
@@ -45,13 +46,22 @@ describe('analyseWorkerListeners', () => {
     expect(problems[0]).toMatch(/'notificationclick'.*inside a function/);
   });
 
+  it('requires the install listener before the first await so a new profile gets its locale', () => {
+    const install = 'chrome.runtime.onInstalled.addListener(i.listener);';
+    const rest = listeners().replace(install, '');
+    const missing = analyseWorkerListeners(tlaIife(rest + wasmAwait));
+    expect(missing.problems).toEqual([expect.stringContaining('No chrome.runtime.onInstalled.addListener()')]);
+    const late = analyseWorkerListeners(tlaIife(listeners() + wasmAwait + install));
+    expect(late.problems).toEqual([expect.stringMatching(/onInstalled.*after the first top-level await/)]);
+  });
+
   it('reports a missing event', () => {
-    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);chrome.runtime.onConnect.addListener(c);chrome.runtime.onMessage.addListener(m);${wasmAwait}`));
+    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);chrome.runtime.onConnect.addListener(c);chrome.runtime.onMessage.addListener(m);chrome.runtime.onInstalled.addListener(i);${wasmAwait}`));
     expect(problems).toEqual([expect.stringContaining("No addEventListener('pushsubscriptionchange')")]);
   });
 
   it('reports a missing onConnect listener', () => {
-    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);self.addEventListener("pushsubscriptionchange",h);chrome.runtime.onMessage.addListener(m);${wasmAwait}`));
+    const { problems } = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);self.addEventListener("pushsubscriptionchange",h);chrome.runtime.onMessage.addListener(m);chrome.runtime.onInstalled.addListener(i);${wasmAwait}`));
     expect(problems).toEqual([expect.stringContaining('No chrome.runtime.onConnect.addListener()')]);
   });
 
@@ -76,7 +86,7 @@ describe('analyseWorkerListeners', () => {
   });
 
   it('reports a missing or late runtime.onMessage listener, and never counts the onMessage of a port', () => {
-    const missing = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);self.addEventListener("pushsubscriptionchange",h);chrome.runtime.onConnect.addListener(c);${wasmAwait}function f(p){p.onMessage.addListener(h);e.port.onMessage.addListener(h)}`));
+    const missing = analyseWorkerListeners(tlaIife(`self.addEventListener("push",h);self.addEventListener("notificationclick",h);self.addEventListener("pushsubscriptionchange",h);chrome.runtime.onConnect.addListener(c);chrome.runtime.onInstalled.addListener(i);${wasmAwait}function f(p){p.onMessage.addListener(h);e.port.onMessage.addListener(h)}`));
     expect(missing.problems).toEqual([expect.stringContaining('No chrome.runtime.onMessage.addListener()')]);
     const late = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}class C{listen(){chrome?.runtime&&chrome.runtime.onMessage.addListener((e,r,n)=>!0)}}`));
     expect(late.problems).toEqual([expect.stringMatching(/onMessage.*inside a function/)]);
@@ -92,7 +102,7 @@ describe('analyseWorkerListeners', () => {
   });
 
   it('does not count other chrome events, nor handlers registered through a variable', () => {
-    const { problems } = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}chrome.runtime.onInstalled.addListener(i);function f(){const e=chrome.runtime.onConnect;e.addListener(h);const o=chrome.runtime.onMessage;o.addListener(h)}`));
+    const { problems } = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}chrome.runtime.onStartup.addListener(i);function f(){const e=chrome.runtime.onConnect;e.addListener(h);const o=chrome.runtime.onMessage;o.addListener(h)}`));
     expect(problems).toEqual([]);
   });
 

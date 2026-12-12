@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { installLocaleFor } from './installLocale';
+import { installLocaleFor, startupLocaleFor } from './installLocale';
+
+describe('startupLocaleFor', () => {
+  it('renders the install language even before the worker writes its first snapshot', () => {
+    expect(startupLocaleFor({}, 'ja-JP')).toBe('jp');
+    expect(startupLocaleFor({}, 'ko')).toBe('us');
+  });
+
+  it('respects saved preferences and keeps the old default on existing profiles', () => {
+    const walletStore = { config: { locale: 'es' } };
+    expect(startupLocaleFor({ walletStore, geroStore: { config: { locale: 'us' } } }, 'ja')).toBe('us');
+    expect(startupLocaleFor({ walletStore }, 'ja')).toBe('es');
+    expect(startupLocaleFor({ geroStore: {} }, 'ja')).toBe('us');
+  });
+});
 
 describe('installLocaleFor', () => {
   it('starts a fresh install in the browser language when it is ready', () => {

@@ -2,7 +2,7 @@
  * The worker's wake-up listeners, added in its FIRST evaluation.
  *
  * Chrome wakes a stopped MV3 worker for a push, a notification click, a push
- * subscription change, a page's `chrome.runtime.connect()` or its
+ * subscription change, installation or update, a page's `chrome.runtime.connect()` or its
  * `chrome.runtime.sendMessage()`, and dispatches
  * the event once the script's first evaluation is over. Only listeners added
  * by then receive it.
@@ -22,6 +22,7 @@
  * This module imports nothing and is imported first by `background.ts`, so
  * Rollup emits it ahead of every wasm await. In the worker it adds the
  * listeners at once and holds what arrives early:
+ * - installation details until the locale and update handler is ready;
  * - a push event, inside `waitUntil`, until `notifyBackground.ts` installs its
  *   handler (`setWorkerEventHandler`);
  * - a port, with its messages buffered, until `background.ts` has registered
@@ -44,9 +45,9 @@
 /** How long an early event waits for its handler before it is let go. */
 export const HOLD_LIMIT_MS = 60_000;
 
-// ---------------------------------------------------------------- push events
+// -------------------------------------------------- push and lifecycle events
 
-export type GatedWorkerEvent = 'push' | 'notificationclick' | 'pushsubscriptionchange';
+export type GatedWorkerEvent = 'push' | 'notificationclick' | 'pushsubscriptionchange' | 'installed';
 
 type ExtendableEvent = { waitUntil?: (p: Promise<unknown>) => void };
 
@@ -55,7 +56,7 @@ export type GatedWorkerHandler = (event: never) => Promise<unknown>;
 
 export interface WorkerEventGate {
   /** The listener to add for `type`. */
-  listener(type: GatedWorkerEvent): (event: ExtendableEvent) => void;
+  listener(type: GatedWorkerEvent): (event: ExtendableEvent | chrome.runtime.InstalledDetails) => void;
   /** Installs the real handler and releases the events held for it. */
   setHandler(type: GatedWorkerEvent, handler: GatedWorkerHandler): void;
 }
@@ -87,7 +88,9 @@ export function createWorkerEventGate(holdLimitMs = HOLD_LIMIT_MS): WorkerEventG
         ? ready(event as never)
         : handlerFor(type).then((handler) => handler?.(event as never));
       const settled = work.then(() => undefined, () => undefined);
-      try { event.waitUntil?.(settled); } catch { /* synthetic or no longer extendable */ }
+      if ('waitUntil' in event) {
+        try { event.waitUntil?.(settled); } catch { /* synthetic or no longer extendable */ }
+      }
     },
     setHandler: (type, handler) => {
       handlers.set(type, handler);
@@ -366,4 +369,5 @@ if (isServiceWorker) {
   worker.addEventListener('pushsubscriptionchange', gate.listener('pushsubscriptionchange') as (event: never) => void);
   chrome.runtime.onConnect.addListener(connectGate.listener);
   chrome.runtime.onMessage.addListener(messageGate.listener);
+  chrome.runtime.onInstalled.addListener(gate.listener('installed'));
 }

@@ -21,7 +21,8 @@ import vuetify from '../plugins/vuetify';
 import router from './router';
 import App from './App.vue';
 import { walletStore, hydrateWalletStore } from '@/stores/walletStore';
-import { hydrateGeroStore, type GeroStore } from '@/stores/geroStore';
+import { hydrateGeroStore } from '@/stores/geroStore';
+import { startupLocaleFor, type SavedStartupState } from '@/chrome/installLocale';
 import { activityTracker } from '@/services/activityTracker.service';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { waitForOptionsStartup } from '@/options/startup';
@@ -32,10 +33,13 @@ installImeEnterGuard();
 
 async function loadSavedState(): Promise<void> {
   const initialLocale = i18n.locale;
-  const saved = await chrome.storage.local.get<{ geroStore?: Partial<GeroStore>; walletStore?: { config?: { locale?: string } } }>(['walletStore', 'geroStore']);
-  const locale = saved.geroStore?.config?.locale || saved.walletStore?.config?.locale || 'us';
+  const saved = await chrome.storage.local.get<SavedStartupState>(['walletStore', 'geroStore']);
+  const locale = startupLocaleFor(saved, chrome.i18n?.getUILanguage?.());
   await loadLanguage(locale);
   if (i18n.locale === initialLocale) i18n.locale = locale;
+  watch(() => i18n.locale, () => {
+    document.title = i18n.t('miniGero.windowTitle');
+  }, { immediate: true });
 }
 
 // geroStore hydrates itself (its wallet list from the extension's own copy); this record is read for the locale only.

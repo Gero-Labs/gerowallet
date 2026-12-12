@@ -168,6 +168,6 @@ onMounted(async () => {
   // Opened only as a standalone popup window (routeDappSignPrompt in background.ts).
   controller.value = Messaging.createInternalController();
   request.value = await controller.value.requestData() as SignTxsRequest;
-  document.title = `Gero Dashboard | ${t('signTxs.title')}`;
+  document.title = `${t('navigation.geroDashboard')} | ${t('signTxs.title')}`;
 });
 </script>

@@ -217,7 +217,7 @@ onMounted(async () => {
     console.error('[BitcoinSignMessage] Failed to get request data:', e);
   }
 
-  document.title = 'Gero | Sign Bitcoin Message';
+  document.title = `${t('common.walletBrand')} | ${t('bitcoin.signMessage')}`;
 });
 </script>
 

@@ -45,8 +45,10 @@ const { t } = useTranslation();
 const { chain } = useHelpNavigation();
 const { home, updateOpened } = useHelpTracking();
 type Account = 'gero-x' | 'nexus-x';
-// Brand names, so they are not translated. Only the selected account is requested; the other loads on first toggle.
-const accounts: { source: Account; label: string }[] = [{ source: 'gero-x', label: 'Gero' }, { source: 'nexus-x', label: 'Nexus' }];
+const accounts = computed<{ source: Account; label: string }[]>(() => [
+  { source: 'gero-x', label: t('common.walletBrand') },
+  { source: 'nexus-x', label: 'Nexus' },
+]);
 const account = ref<Account>('gero-x');
 const request = computed(() => ({ source: account.value, chain: chain.value, locale: helpLocale(i18n.locale), limit: 1 }));
 const { page, loading, failed } = useHelpUpdates(request);

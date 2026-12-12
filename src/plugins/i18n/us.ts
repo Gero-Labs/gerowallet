@@ -974,6 +974,7 @@ export default {
   'common.for': 'for',
   'common.from': 'From',
   'common.geroLogo': 'Gero Logo',
+  'common.walletBrand': 'Gero',
   'common.geroText': 'Gero Text',
   'common.hideAll': 'Hide all',
   'common.high': 'HIGH',
@@ -6477,6 +6478,7 @@ export default {
   'welcome.walletExistsOnNetwork': 'It is already set up on {chain} ({network}).',
   'welcome.wouldYouLikeToLogin': 'Would you like to log in to this wallet?',
   'welcome.welcomeMessage': 'Welcome!',
+  'welcome.welcomeWithBrand': 'Welcome to {brand}!',
   'welcome.welcomeTo': 'Welcome to',
   'welcome.yourNew': 'Your New',
   // Google Wallet activation messages
@@ -6989,6 +6991,7 @@ export default {
 
   // Mini-Gero
   'miniGero.welcome': 'Welcome to Gero',
+  'miniGero.windowTitle': 'Gero Mini',
   'miniGero.createOrImport': 'Create or import a wallet to get started',
   'miniGero.selectWallet': 'Select Wallet',
   'miniGero.walletLocked': 'Wallet Locked',
@@ -8358,8 +8361,8 @@ export default {
   'midnight.sponsor.chooseAnother': 'Choose another wallet',
   'midnight.sponsor.noteRemoved': '{name} is gone. Sends will ask until you pick another.',
   'midnight.sponsor.keep': 'Keep',
-  'midnight.sponsor.stopConfirm': 'Stop paying fees for {name}?',
-  'midnight.sponsor.stopNote': '{name} will be asked which wallet pays next time.',
+  'midnight.sponsor.stopConfirm': 'Remove {name} as the fee wallet?',
+  'midnight.sponsor.stopNote': 'The next time you send from this wallet, you can choose which wallet pays the fee.',
   'midnight.sponsor.checkNow': 'check now',
   'midnight.sponsor.payFromAnother': 'Pay from another wallet',
   'midnight.sponsor.cantPayHere': 'cannot pay here',
