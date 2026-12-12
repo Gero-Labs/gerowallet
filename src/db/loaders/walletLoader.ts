@@ -73,7 +73,9 @@ export class AccountLoader extends BaseLoader {
         // at the tip, is not until the next SYNC_CHECK_OK carries an account.
         // An empty answer about the current wallet is information; withholding
         // it only makes the gap silent.
-        WalletStore.setAccount(account);
+        // Dexie returns undefined for a missing row. JSON drops undefined fields,
+        // so send an explicit null to clear the restored account on open pages.
+        WalletStore.setAccount(account ?? null);
       },
       (error) => {
         console.error('Failed to Fetch AccountInfo:', error);

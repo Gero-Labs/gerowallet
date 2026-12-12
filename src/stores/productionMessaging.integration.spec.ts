@@ -179,6 +179,201 @@ describe('Vue3 production store and port synchronization', () => {
   });
 });
 
+/** What the worker sent a page for walletStore: values by field, and the fields named by reference. */
+function walletStoreToPage() {
+  const values: string[] = [];
+  const refs: string[] = [];
+  for (const message of env.wire) {
+    if (message['storeName'] !== 'walletStore') continue;
+    if (message['type'] === 'STORE_UPDATE') values.push(...Object.keys(message['updates'] as object));
+    if (message['type'] === 'STORE_REFS') refs.push(...Object.keys(message['refs'] as object));
+  }
+  return { values, refs };
+}
+
+describe('walletStore bulk fields over the port', () => {
+  it('clears a restored balance on a connected page when the resumed account has no database row', async () => {
+    const before = await loadContext('background');
+    before.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    before.wallet.default.setAccount({
+      id: 1, walletId: 1, active: true, active_epoch: 1, controlled_amount: '5000000',
+      drep_id: '', pool_id: '', reserves_sum: '0', rewards_sum: '0', treasury_sum: '0',
+      withdrawable_amount: '0', withdrawals_sum: '0',
+    });
+    await before.wallet.flushWalletStorePersistence();
+
+    const worker = await loadContext('background');
+    const { AccountLoader } = await import('@/db/loaders/walletLoader');
+    const { default: Dexie } = await import('dexie');
+    const db = new Dexie('resumed-account-spec');
+    db.version(1).stores({ account: 'id, walletId' });
+    const loader = new AccountLoader(async () => db, 1);
+    try {
+      const page = await loadContext('browser');
+      await vi.waitFor(() => expect(page.wallet.walletStore.account?.controlled_amount).toBe('5000000'));
+      worker.wallet.default.resumeRestoredWallet();
+      await loader.load();
+      expect(page.wallet.walletStore.account).toBeNull();
+      expect(worker.wallet.walletStore.account).toBeNull();
+    } finally {
+      loader.unsubscribe();
+      await db.delete();
+    }
+  });
+
+  it('a page that opens on a running worker reads them from the store cache, not the port', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+    worker.wallet.default.setTokens({ asset: { quantity: '10' } });
+    await worker.wallet.flushWalletStorePersistence();
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(walletStoreToPage().refs).toEqual(expect.arrayContaining(['transactions', 'tokens'])));
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+    expect(page.wallet.walletStore.tokens).toEqual({ asset: { quantity: '10' } });
+    expect(page.wallet.walletStore.loggedWallet.id).toBe(1);
+    const { values } = walletStoreToPage();
+    expect(values).toContain('loggedWallet');
+    expect(values).not.toContain('transactions');
+    expect(values).not.toContain('tokens');
+  });
+
+  it('a value not written to the cache yet goes over the port', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'pending-write' }]);
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'pending-write' }]));
+    expect(walletStoreToPage().values).toContain('transactions');
+    expect(walletStoreToPage().refs).not.toContain('transactions');
+  });
+
+  it('a page whose cache cannot give the named copy asks the worker for it', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'cached' }]);
+    await worker.wallet.flushWalletStorePersistence();
+    await worker.cache.deleteStoreCacheScope('1');
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'cached' }]));
+    expect(env.wire).toContainEqual(expect.objectContaining({ type: 'STORE_FETCH', storeName: 'walletStore', fields: expect.arrayContaining(['transactions']) }));
+  });
+
+  it('a bulk field set again with the same content is not sent again; small fields always are', async () => {
+    const worker = await loadContext('background');
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(worker.background.getConnectionCount()).toBe(1));
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    env.wire.length = 0;
+
+    worker.wallet.default.setTokens({ asset: { quantity: '10' } });
+    worker.wallet.default.setTokens({ asset: { quantity: '10' } });
+    worker.wallet.default.setSyncing(false);
+    worker.wallet.default.setSyncing(false);
+    expect(walletStoreToPage().values.filter(field => field === 'tokens')).toHaveLength(1);
+    expect(walletStoreToPage().values.filter(field => field === 'isSyncing')).toHaveLength(2);
+
+    worker.wallet.default.setTokens({ asset: { quantity: '11' } });
+    expect(walletStoreToPage().values.filter(field => field === 'tokens')).toHaveLength(2);
+    expect(page.wallet.walletStore.tokens).toEqual({ asset: { quantity: '11' } });
+  });
+
+  it('a page that opens just after login set the same data again still reads it from the cache', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    await worker.wallet.flushWalletStorePersistence();
+    worker.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    env.wire.length = 0;
+
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(walletStoreToPage().refs).toContain('transactions'));
+    expect(walletStoreToPage().values).not.toContain('transactions');
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]);
+  });
+
+  it('a restarted worker logging the same wallet back in does not resend what it restored', async () => {
+    const before = await loadContext('background');
+    before.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    before.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    before.wallet.default.setTokens({ asset: { quantity: '10' } });
+    await before.wallet.flushWalletStorePersistence();
+
+    const restarted = await loadContext('background');
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]));
+    env.wire.length = 0;
+
+    // Login reads the same history and holdings back from the wallet's database.
+    restarted.wallet.default.resumeRestoredWallet();
+    restarted.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    restarted.wallet.default.setTokens({ asset: { quantity: '10' } });
+    expect(walletStoreToPage().values).toEqual([]);
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]);
+
+    restarted.wallet.default.setTransactions([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+    expect(walletStoreToPage().values).toEqual(['transactions']);
+    expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }, { tx_hash: 'b' }]);
+  });
+
+  it('a resumed Cardano login empties another chain\'s fields read back from chrome.storage.local', async () => {
+    const before = await loadContext('background');
+    before.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    before.wallet.default.setTransactions([{ tx_hash: 'a' }]);
+    await before.wallet.flushWalletStorePersistence();
+    // A content script rewrote the compact record while the worker was down.
+    const record = env.data.get('walletStore') as Record<string, unknown>;
+    env.data.set('walletStore', { ...record, bitcoinBalance: { available: '5', total: '5', locked: '0' } });
+
+    const restarted = await loadContext('background');
+    expect(restarted.wallet.walletStore.bitcoinBalance).toEqual({ available: '5', total: '5', locked: '0' });
+    restarted.wallet.default.resumeRestoredWallet();
+    expect(restarted.wallet.walletStore.bitcoinBalance).toEqual({ available: 0n, total: 0n, locked: 0n });
+    expect(restarted.wallet.walletStore.transactions).toEqual([{ tx_hash: 'a' }]);
+  });
+
+  it('a page that missed a wallet switch never shows the new wallet with the old wallet\'s data', async () => {
+    const worker = await loadContext('background');
+    worker.wallet.default.setLoggedWallet({ id: 1, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'wallet-1' }]);
+    worker.wallet.default.setTokens({ 'asset-1': { quantity: '1' } });
+    await worker.wallet.flushWalletStorePersistence();
+    const page = await loadContext('browser');
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'wallet-1' }]));
+
+    // The page's port drops (the worker restarted, or the page slept) while the worker switches wallet.
+    env.disconnects.forEach(disconnect => disconnect());
+    worker.wallet.default.clearForWalletSwitch();
+    worker.wallet.default.setLoggedWallet({ id: 2, chain: 'Cardano', network: 'Preprod' });
+    worker.wallet.default.setTransactions([{ tx_hash: 'wallet-2' }]);
+    worker.wallet.default.setTokens({ 'asset-2': { quantity: '2' } });
+    await worker.wallet.flushWalletStorePersistence();
+
+    const mixed: string[] = [];
+    watch(
+      () => [page.wallet.walletStore.loggedWallet?.id, page.wallet.walletStore.transactions, page.wallet.walletStore.tokens] as const,
+      ([id, transactions, tokens]) => {
+        if (id !== 2) return;
+        if (JSON.stringify(transactions).includes('wallet-1')) mixed.push('transactions');
+        if (JSON.stringify(tokens).includes('asset-1')) mixed.push('tokens');
+      },
+      { flush: 'sync', deep: true },
+    );
+    env.wire.length = 0;
+    await page.messaging.reconnect();
+    await vi.waitFor(() => expect(page.wallet.walletStore.transactions).toEqual([{ tx_hash: 'wallet-2' }]));
+    expect(page.wallet.walletStore.tokens).toEqual({ 'asset-2': { quantity: '2' } });
+    expect(walletStoreToPage().refs).toEqual(expect.arrayContaining(['transactions', 'tokens']));
+    expect(mixed).toEqual([]);
+  });
+});
+
 function historyFixture() {
   return Array.from({ length: 5000 }, (_, i) => ({
     id: i.toString(16).padStart(64, '0'), tx_timestamp: 1700000000 + i,
