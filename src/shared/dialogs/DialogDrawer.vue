@@ -65,7 +65,7 @@ onBeforeUnmount(() => host?.setOpen(id, false));
   right: var(--g-s-4);
   height: 2px;
   border-radius: var(--g-r-pill);
-  background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2));
+  background: var(--g-grad-ui);
   transform-origin: left center;
   animation: dialog-drawer-accent var(--g-dur-slow) var(--g-ease) var(--g-dur-base) both;
 }

@@ -95,7 +95,7 @@
             </v-avatar>
             <span
               :style="{
-                color: item.change === 0 ? '#A3A3A3' : item.change > 0 ? '#47CD89' : '#F97066',
+                color: item.change === 0 ? 'var(--g-text-flat)' : item.change > 0 ? 'var(--g-success)' : 'var(--g-error)',
                 fontSize: '10px',
               }"
             >
@@ -486,7 +486,7 @@ watch(
 <style scoped>
 .progress-bar {
   border-radius: 10px;
-  background-color: #333741;
+  background-color: var(--g-bar-track);
   display: inline-block;
   margin-right: 10px;
 }
@@ -507,7 +507,7 @@ watch(
 }
 
 .token-description-content {
-  color: #ffffff !important;
+  color: var(--g-text-0) !important;
   font-size: 14px !important;
   line-height: 1.4 !important;
   font-weight: 400 !important;

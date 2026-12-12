@@ -43,7 +43,6 @@
       :label="$t('perpetuals.price')"
       variant="outlined"
       density="compact"
-      theme="dark"
       hide-details
       class="perp-input mb-2"
       suffix="USD"
@@ -58,7 +57,6 @@
       :label="$t('perpetuals.triggerPrice')"
       variant="outlined"
       density="compact"
-      theme="dark"
       hide-details
       class="perp-input mb-2"
       suffix="USD"
@@ -72,7 +70,6 @@
       :label="$t('perpetuals.size')"
       variant="outlined"
       density="compact"
-      theme="dark"
       hide-details
       class="perp-input mb-1"
       :suffix="baseAsset"
@@ -99,7 +96,7 @@
       hide-details
       class="perp-slider mb-2"
       :color="side === 'buy' ? 'success' : 'error'"
-      track-color="rgba(255,255,255,0.1)"
+      track-color="var(--g-tint-10)"
       @update:model-value="onSliderChange"
     />
 
@@ -116,7 +113,6 @@
         :label="$t('perpetuals.takeProfitPrice')"
         variant="outlined"
         density="compact"
-        theme="dark"
         hide-details
         class="perp-input mb-2"
         suffix="USD"
@@ -128,7 +124,6 @@
         :label="$t('perpetuals.stopLossPrice')"
         variant="outlined"
         density="compact"
-        theme="dark"
         hide-details
         class="perp-input"
         suffix="USD"
@@ -233,7 +228,7 @@
           hide-details
           class="perp-slider lev-slider"
           :color="primaryColor"
-          track-color="rgba(255,255,255,0.1)"
+          track-color="var(--g-tint-10)"
         />
         <div class="lev-presets">
           <button

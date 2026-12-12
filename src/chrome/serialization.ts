@@ -233,7 +233,9 @@ export function buildBaseAddress(networkId: Cardano.NetworkId, paymentKeyHash: H
  * returning other users' holdings. `listed` and `listed-other` are the same pair for the
  * Gero NFT market's listing contract: a UTxO at the listing script, under this wallet's
  * stake key or under someone else's. `listed` is only a candidate: whether it really is the
- * user's own listing is decided from its datum (nftMarket/ownListings.ts).
+ * user's own listing is decided from its datum (nftMarket/ownListings.ts). `dapp-staked` and
+ * `dapp-staked-other` are the same pair for an allowlisted dApp staking contract
+ * (dappStakingDeployments.ts): display only, never spendable.
  */
 export type UtxoPartition =
   | 'spendable'
@@ -241,12 +243,14 @@ export type UtxoPartition =
   | 'programmable-other'
   | 'listed'
   | 'listed-other'
+  | 'dapp-staked'
+  | 'dapp-staked-other'
   | 'foreign';
 
 /**
- * Classify a UTxO's address for the CIP-113 and Gero-listing partitions, kept standalone so the
- * security-critical branches are directly testable: a mistake either exposes a locked token or
- * a listed NFT to spending, or makes ordinary funds invisible and unspendable.
+ * Classify a UTxO's address for the CIP-113, Gero-listing and dApp-staking partitions, kept
+ * standalone so the security-critical branches are directly testable: a mistake either exposes a
+ * locked token or a listed NFT to spending, or makes ordinary funds invisible and unspendable.
  *
  * Order matters — the spendable checks run first, including keeping non-base and
  * unparseable addresses spendable, so nothing spendable can be demoted by the
@@ -268,6 +272,14 @@ export type UtxoPartition =
  *        a different reward address that gero-sync never returns for this wallet, and is not
  *        this wallet's to show or to subtract from its balance. Unlike the CIP-113 owner set,
  *        which accepts payment keys too. Empty (the default) recognises no listing as own.
+ * @param dappStakingScriptHashes the payment script hashes of the allowlisted dApp staking
+ *        contracts on this network (dappStakingDeployments.ts, re-validated in networks.ts).
+ *        Checked after the CIP-113 and listed branches, so a hash on either of those lists keeps
+ *        that meaning. Empty (the default) disables the branch.
+ * @param dappStakingOwnerCredentials what counts as "own stake" for the dApp staking branch:
+ *        the wallet's STAKE key credential only, as for listings. A staking UTxO under any other
+ *        stake key is `dapp-staked-other`. This decides the partition only: what is shown is
+ *        decided by the proof token (reduceDappStaked). Empty (the default) recognises none.
  */
 export function classifyUtxoAddress(
   address: string,
@@ -276,13 +288,18 @@ export function classifyUtxoAddress(
   programmableOwnerCredentials: Set<string>,
   listedScriptHashes: Set<string> = new Set<string>(),
   listedOwnerCredentials: Set<string> = new Set<string>(),
+  dappStakingScriptHashes: Set<string> = new Set<string>(),
+  dappStakingOwnerCredentials: Set<string> = new Set<string>(),
 ): UtxoPartition {
   // With CIP-113 or the listing contract configured, walletBg sends an empty `credentials`
   // list so gero-sync stops pre-filtering by payment credential — which makes these fallbacks
   // the only gate, so it fails closed. With the gate shut (a network not allowlisted or without
   // a deployment) the server-side filter stays on and this stays permissive, so an
   // enterprise-address wallet keeps seeing its own non-base UTxOs.
-  const gateActive = programmableBaseScriptHashes.size > 0 || listedScriptHashes.size > 0;
+  const gateActive =
+    programmableBaseScriptHashes.size > 0 ||
+    listedScriptHashes.size > 0 ||
+    dappStakingScriptHashes.size > 0;
 
   let parsed: Cardano.Address | undefined;
   let baseAddr: Cardano.BaseAddress | undefined;
@@ -331,6 +348,21 @@ export function classifyUtxoAddress(
     }
     // The listing script under someone else's stake key — somebody else's listing.
     return 'listed-other';
+  }
+
+  if (
+    paymentCred.type === Cardano.CredentialType.ScriptHash &&
+    dappStakingScriptHashes.has(paymentCred.hash)
+  ) {
+    const stakeCred = baseAddr.getStakeCredential();
+    if (
+      stakeCred?.type === Cardano.CredentialType.KeyHash &&
+      dappStakingOwnerCredentials.has(stakeCred.hash)
+    ) {
+      return 'dapp-staked';
+    }
+    // The staking script under someone else's stake key.
+    return 'dapp-staked-other';
   }
 
   return 'foreign';

@@ -9,8 +9,8 @@
               <div class="d-flex align-center flex-wrap pa-3" style="gap: 12px">
                 <!-- Membership Status -->
                 <div class="d-flex align-center">
-                  <v-avatar size="32" :color="isMember ? 'success' : 'grey darken-1'" class="mr-2">
-                    <v-icon size="small" color="white">{{ isMember ? 'mdi-check' : 'mdi-account-outline' }}</v-icon>
+                  <v-avatar size="32" :color="isMember ? 'success' : 'var(--g-fill-grey)'" class="mr-2">
+                    <v-icon size="small" color="white">{{ isMember ? 'mdi-check' : 'mdi-account-outline' }}</v-icon> <!-- theme-invariant: glyph on a colored avatar fill -->
                   </v-avatar>
                   <div>
                     <div class="text-caption grey--text text--lighten-1" style="line-height: 1.1">{{ $t('governance.status') }}</div>
@@ -374,6 +374,7 @@ import snackbar from '@/plugins/snackbar';
 import { sanitizeRichText } from '@/shared/utils/sanitizeHtml';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 const { t } = useTranslation();
 const { loggedWallet } = toRefs(walletStore);
@@ -533,8 +534,26 @@ const memberGrowthData = computed(() => {
   return { categories, data };
 });
 
+// Highcharts needs concrete neutrals: read them from the tokens on the page
+// (the white lines, labels and the black tooltip they carried in dark).
+// Reading resolvedTheme re-runs the options when the theme flips.
+function token(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+const chartNeutrals = computed(() => {
+  void resolvedTheme.value;
+  return {
+    axisLine: token('--g-tint-08'),
+    label: token('--g-text-a35'),
+    grid: token('--g-tint-04'),
+    tipFill: token('--g-veil-85'),
+    tipText: token('--g-text-0'),
+  };
+});
+
 const chartOptions = computed((): Highcharts.Options => {
   const { categories, data } = memberGrowthData.value;
+  const { axisLine, label, grid, tipFill, tipText } = chartNeutrals.value;
   const max = data.length > 0 ? Math.max(...data) : 10;
   return {
     chart: { type: 'area', backgroundColor: 'transparent', height: 180, style: { fontFamily: 'inherit' }, spacing: [10, 0, 10, 0] },
@@ -542,15 +561,15 @@ const chartOptions = computed((): Highcharts.Options => {
     xAxis: {
       categories,
       gridLineColor: 'transparent',
-      lineColor: 'rgba(255,255,255,0.08)',
+      lineColor: axisLine,
       tickColor: 'transparent',
-      labels: { style: { color: 'rgba(255,255,255,0.35)', fontSize: '9px' }, step: categories.length > 12 ? Math.ceil(categories.length / 12) : 1 },
+      labels: { style: { color: label, fontSize: '9px' }, step: categories.length > 12 ? Math.ceil(categories.length / 12) : 1 },
     },
     yAxis: {
       title: { text: null },
-      gridLineColor: 'rgba(255,255,255,0.04)',
+      gridLineColor: grid,
       lineColor: 'transparent',
-      labels: { style: { color: 'rgba(255,255,255,0.35)', fontSize: '9px' } },
+      labels: { style: { color: label, fontSize: '9px' } },
       min: 0, max: Math.ceil(max * 1.1) || 10,
     },
     legend: { enabled: false },
@@ -564,10 +583,10 @@ const chartOptions = computed((): Highcharts.Options => {
       },
     },
     tooltip: {
-      backgroundColor: 'rgba(0, 0, 0, 0.85)',
+      backgroundColor: tipFill,
       borderColor: 'rgba(0, 199, 243, 0.3)',
       borderRadius: 8,
-      style: { color: 'white', fontSize: '11px' },
+      style: { color: tipText, fontSize: '11px' },
       formatter() { return `<b>${this.x}</b><br/>${String(t('governance.members'))}: <b>${this.y}</b>`; },
     },
     series: [{ type: 'area', name: String(t('governance.members')), data }],

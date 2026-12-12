@@ -33,7 +33,7 @@
            once for every method (not duplicated per-branch below). Network
            badge only appears off mainnet, so the common case stays quiet. -->
       <div v-if="loggedWallet" class="wallet-identity-strip mb-2">
-        <v-icon size="13" color="rgba(255,255,255,0.45)" class="mr-1">mdi-wallet-outline</v-icon>
+        <v-icon size="13" color="var(--g-text-a45)" class="mr-1">mdi-wallet-outline</v-icon>
         <span class="grey--text text-caption">{{ walletDisplayName(loggedWallet, geroStore.wallets) }}</span>
         <span v-if="loggedWallet.network !== Network.MAINNET" class="network-badge ml-2">{{ loggedWallet.network }}</span>
       </div>
@@ -92,7 +92,7 @@
         <ConnectAccountPicker v-model="connectAccountId" :accounts="connectAccounts" :logged-id="connectLoggedId" class="mb-4" />
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="reject()">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="reject()">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="approve(connectApproval())">
             {{ $t('miniGero.approve') }}
           </v-btn>
@@ -160,7 +160,6 @@
               v-model="decodeFailedAck"
               color="error"
               hide-details
-              theme="dark"
               density="compact"
               class="mt-2"
               :label="$t('signTx.decodeFailedAck')"
@@ -179,7 +178,6 @@
               v-model="highRiskAck"
               color="error"
               hide-details
-              theme="dark"
               density="compact"
               class="mt-2"
               :label="$t('signTx.highRiskAck')"
@@ -219,7 +217,7 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signNormal"
@@ -312,7 +310,7 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signNormal"
@@ -371,13 +369,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signDataNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword || signDataDecodeError" @click="signDataNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -388,7 +386,7 @@
         <template v-else-if="isMpcWallet">
           <p v-if="signError" class="error--text text-caption text-center mb-2 mt-3">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!!signDataDecodeError" @click="signDataNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -400,7 +398,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataPrf">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -415,7 +413,7 @@
           </div>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataHw">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -430,7 +428,7 @@
           </div>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataHw">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -445,7 +443,7 @@
           </div>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataKeystone">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -456,7 +454,7 @@
         <template v-else>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -487,7 +485,7 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signBtcPsbtNormal"
@@ -533,13 +531,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signBtcMessageNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword" @click="signBtcMessageNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -549,7 +547,7 @@
           <p class="grey--text text-body-2 text-center mb-2">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" @click="runBtcPrf(signBtcMessagePrf)">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -561,7 +559,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('bitcoin.hardwareMessageSigningNotSupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -599,7 +597,7 @@
         <ConnectAccountPicker v-model="connectAccountId" :accounts="connectAccounts" :logged-id="connectLoggedId" class="mb-4" />
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightConnect">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectMidnightConnect">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="approveMidnightConnect">
             {{ $t('miniGero.approve') }}
           </v-btn>
@@ -639,7 +637,7 @@
         <ConnectAccountPicker v-model="connectAccountId" :accounts="connectAccounts" :logged-id="connectLoggedId" class="mb-4" />
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSolanaConnect">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSolanaConnect">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="approveSolanaConnect">
             {{ $t('miniGero.approve') }}
           </v-btn>
@@ -796,13 +794,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightDataNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -820,7 +818,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -839,7 +837,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -911,13 +909,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightTransferNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -935,7 +933,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -952,7 +950,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -1015,13 +1013,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightBalanceNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -1039,7 +1037,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -1056,7 +1054,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -1132,13 +1130,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightIntentNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -1156,7 +1154,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -1173,7 +1171,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -1203,7 +1201,7 @@
 
         <template v-if="privateBalanceMode === 'syncing'">
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" @click="continueMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceContinue') }}</v-btn>
           </div>
         </template>
@@ -1215,13 +1213,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="unlockMidnightPrivateBalanceNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword" @click="unlockMidnightPrivateBalanceNormal">
               {{ $t('midnight.connector.privateBalanceUnlock') }}
             </v-btn>
@@ -1232,7 +1230,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.privateBalancePassKey') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" @click="unlockMidnightPrivateBalancePrf">
               {{ $t('midnight.connector.privateBalanceUnlock') }}
             </v-btn>
@@ -1242,7 +1240,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightPrivateBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightPrivateBalance">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -1271,7 +1269,7 @@
         </div>
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="cancelMidnightProving">{{ $t('common.cancel') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="cancelMidnightProving">{{ $t('common.cancel') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="retryMidnightProving">{{ $t('midnight.connector.provingServerRetry') }}</v-btn>
         </div>
       </div>
@@ -1312,7 +1310,7 @@
         </div>
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="reject()">{{ $t('walletConnect.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="reject()">{{ $t('walletConnect.reject') }}</v-btn>
           <!-- The consent gate is gone, the CAPABILITY gate stays: an unsupported
                chain means we genuinely cannot honour the session. -->
           <v-btn
@@ -1357,7 +1355,7 @@
       <template v-if="currentRequest.method === 'signTx'">
         <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               v-if="!isPrfWallet"
               class="geroButton" rounded variant="flat" :loading="signing"
@@ -1371,19 +1369,19 @@
           </div>
         </template>
         <div v-else-if="walletType === WalletType.Ledger" class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signTxBlocked" @click="signLedger">
             {{ $t('miniGero.sign') }}
           </v-btn>
         </div>
         <div v-else-if="walletType === WalletType.Trezor" class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signTxBlocked" @click="signTrezor">
             {{ $t('miniGero.sign') }}
           </v-btn>
         </div>
         <div v-else-if="walletType === WalletType.Keystone" class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signTxBlocked" @click="signKeystone">
             {{ $t('miniGero.sign') }}
           </v-btn>
@@ -1410,7 +1408,7 @@
       <!-- CIP-103 batch: software wallets only (see the pane above) -->
       <template v-else-if="currentRequest.method === 'signTxs'">
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
             <v-btn
               v-if="!isPrfWallet"
@@ -1429,7 +1427,7 @@
       <!-- Bitcoin PSBT: Normal/PRF only, matching the pane above -->
       <template v-else-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && !isPrfWallet">
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword || btcPsbtBlocked" @click="signBtcPsbtNormal">
             {{ $t('miniGero.sign') }}
           </v-btn>
@@ -1437,14 +1435,14 @@
       </template>
       <template v-else-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && isPrfWallet">
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="btcPsbtBlocked" @click="runBtcPrf(signBtcPsbtPrf)">
             {{ $t('miniGero.sign') }}
           </v-btn>
         </div>
       </template>
       <div v-else class="action-buttons">
-        <v-btn variant="outlined" rounded theme="dark" block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+        <v-btn variant="outlined" rounded block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
       </div>
     </template>
     <ShieldedProvingConsentDialog
@@ -4430,8 +4428,8 @@ function approveWcSession() {
 }
 
 .queue-strip {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   padding: 6px 10px;
 }
@@ -4509,8 +4507,8 @@ function approveWcSession() {
   width: 48px;
   height: 48px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--g-tint-06);
+  border: 1px solid var(--g-tint-10);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4581,16 +4579,16 @@ function approveWcSession() {
 
 /* Decoded tx details panel */
 .tx-details {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   overflow: hidden;
 }
 
 .tx-details-header {
   padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-02);
+  border-bottom: 1px solid var(--g-tint-06);
   letter-spacing: 0.5px;
   display: flex;
   align-items: center;
@@ -4606,7 +4604,7 @@ function approveWcSession() {
   padding: 2px 6px;
   border-radius: 10px;
   border: 1px solid;
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--g-tint-02);
   text-transform: uppercase;
   letter-spacing: 0.3px;
 }
@@ -4632,7 +4630,7 @@ function approveWcSession() {
 }
 
 .tx-details-divider {
-  border-color: rgba(255, 255, 255, 0.06) !important;
+  border-color: var(--g-tint-06) !important;
 }
 
 .tx-output-row {
@@ -4731,7 +4729,7 @@ function approveWcSession() {
 }
 
 .tx-ttl-footer-value {
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--g-text-a85);
   font-weight: 600;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", "Roboto Mono", monospace;
   font-variant-numeric: tabular-nums;
@@ -4756,8 +4754,8 @@ function approveWcSession() {
 }
 
 .tx-intents {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   padding: 8px 12px;
   display: flex;
@@ -4848,8 +4846,8 @@ function approveWcSession() {
 
 .sign-data-message {
   padding: 12px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   max-height: 40vh;
   overflow-y: auto;

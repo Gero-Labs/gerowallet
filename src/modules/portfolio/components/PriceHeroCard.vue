@@ -46,11 +46,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, toRefs } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, toRefs, watch } from 'vue';
 import { createChart, AreaSeries } from 'lightweight-charts';
 import type { IChartApi, ISeriesApi, AreaData, Time, SolidColor, MouseEventParams } from 'lightweight-charts';
 import { walletStore } from '@/stores/walletStore';
-import { chainAccents, chainKeyFor } from '@/config/themes';
+import { chartPaletteFor } from '@/config/themes';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { formatPrice, formatSignedChange } from '@/shared/utils/format';
 import { PRICE_RANGES, type PricePointsLoader, type PriceRangeKey } from './priceHero';
 
@@ -110,12 +111,18 @@ let requestId = 0;
 // still retrying (zero-size mount) isn't lost.
 let lastPoints: AreaData<Time>[] | null = null;
 
-const chartTheme = computed(() => {
-  const hex = chainAccents[chainKeyFor(loggedWallet.value?.chain)].accent;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return { line: hex, topFill: `rgba(${r}, ${g}, ${b}, 0.3)`, bottomFill: `rgba(${r}, ${g}, ${b}, 0)` };
+// Follows the chain accent and the appearance (light draws ink, not white).
+const chartTheme = computed(() => chartPaletteFor(loggedWallet.value?.chain, resolvedTheme.value));
+
+// A theme flip or chain switch re-colors the drawn chart without a reload.
+watch(chartTheme, (p) => {
+  if (!chart || !series) return;
+  chart.applyOptions({
+    layout: { textColor: p.scaleText },
+    rightPriceScale: { textColor: p.scaleText },
+    crosshair: { vertLine: { color: p.crosshair }, horzLine: { color: p.crosshair } },
+  });
+  series.applyOptions({ lineColor: p.line, topColor: p.topFill, bottomColor: p.bottomFill });
 });
 
 function initChart() {
@@ -134,7 +141,7 @@ function initChart() {
     layout: {
       attributionLogo: false,
       background: { type: 'solid' as const, color: 'transparent' } as SolidColor,
-      textColor: 'rgba(255, 255, 255, 0.35)',
+      textColor: chartTheme.value.scaleText,
       fontFamily: 'Inter Variable, Inter, sans-serif',
     },
     grid: { vertLines: { visible: false }, horzLines: { visible: false } },
@@ -142,13 +149,13 @@ function initChart() {
       visible: true,
       borderVisible: false,
       scaleMargins: { top: 0.15, bottom: 0.05 },
-      textColor: 'rgba(255, 255, 255, 0.35)',
+      textColor: chartTheme.value.scaleText,
     },
     timeScale: { visible: false, fixLeftEdge: true, fixRightEdge: true },
     crosshair: {
       mode: 1,
-      vertLine: { color: 'rgba(255, 255, 255, 0.15)', width: 1, style: 2, labelVisible: false },
-      horzLine: { color: 'rgba(255, 255, 255, 0.15)', width: 1, style: 2, labelVisible: false },
+      vertLine: { color: chartTheme.value.crosshair, width: 1, style: 2, labelVisible: false },
+      horzLine: { color: chartTheme.value.crosshair, width: 1, style: 2, labelVisible: false },
     },
     handleScroll: false,
     handleScale: false,

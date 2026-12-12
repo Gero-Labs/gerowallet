@@ -3,7 +3,7 @@
     <div class="d-flex flex-column py-0">
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.walletName') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.walletName') }}</h3>
           <span class="helper my-0">{{ $t('settings.editWalletName') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -35,7 +35,7 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">
+          <h3 style="color: var(--g-text-0)">
             {{ $t('settings.walletProfilePicture') }}
             <v-icon color="error" size="x-small" class="ml-1" v-if="hasNewProfilePicture">
               mdi-circle
@@ -57,7 +57,7 @@
                 >
                   <v-img v-if="loggedWallet" :src="avatar" />
                   <div class="profile-avatar-overlay">
-                    <v-icon color="white" size="20">mdi-camera</v-icon>
+                    <v-icon color="white" size="20">mdi-camera</v-icon> <!-- theme-invariant: on the black hover veil over the avatar picture -->
                   </div>
                 </v-avatar>
               </NotificationDot>
@@ -69,7 +69,7 @@
       <ProfilePictureDialog ref="profilePicDialog" />
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.currencyPreference') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.currencyPreference') }}</h3>
           <span class="helper">{{ $t('settings.choosePreferredCurrency') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -87,7 +87,7 @@
       </v-row>
       <v-row v-if="explorerOptions.length > 1" no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.blockExplorer') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.blockExplorer') }}</h3>
           <span class="helper">{{ $t('settings.blockExplorerHelper') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -122,7 +122,7 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">
+          <h3 style="color: var(--g-text-0)">
             {{ $t('settings.displayLanguage') }}
             <v-icon color="error" size="x-small" class="ml-1" v-if="hasNewLanguage">
               mdi-circle
@@ -162,7 +162,40 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.region') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.appearance') }}</h3>
+          <span class="helper">{{ $t('settings.appearanceHelper') }}</span>
+        </v-col>
+        <v-col cols="5" style="align-content: center">
+          <div
+            class="appearance-options"
+            role="radiogroup"
+            :aria-label="$t('settings.appearance')"
+            data-test="appearance-options"
+          >
+            <button
+              v-for="(option, index) in APPEARANCE_OPTIONS"
+              :key="option.mode"
+              :ref="(el) => { appearanceButtons[index] = el as HTMLButtonElement | null; }"
+              type="button"
+              role="radio"
+              class="t-body-sm appearance-options__option"
+              :class="{ 'appearance-options__option--on': appearanceMode === option.mode }"
+              :aria-checked="appearanceMode === option.mode ? 'true' : 'false'"
+              :aria-label="$t(option.label)"
+              :tabindex="appearanceMode === option.mode ? 0 : -1"
+              :data-test="`appearance-${option.mode}`"
+              @click="chooseAppearance(option.mode)"
+              @keydown="onAppearanceKeydown($event, index)"
+            >{{ $t(option.label) }}</button>
+          </div>
+          <p v-if="appearanceSaveFailed" class="t-caption appearance-options__error" role="alert" data-test="appearance-error">
+            {{ $t('settings.appearanceSaveFailed') }}
+          </p>
+        </v-col>
+      </v-row>
+      <v-row no-gutters class="py-2">
+        <v-col cols="7" class="text-left">
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.region') }}</h3>
           <span class="helper">{{ $t('settings.regionHelper') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
@@ -171,11 +204,11 @@
       </v-row>
       <v-row no-gutters class="pt-2">
         <v-col cols="7" class="text-left">
-          <h3 style="color: white">{{ $t('settings.welcomeGuide') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.welcomeGuide') }}</h3>
           <span class="helper">{{ $t('settings.welcomeGuideHelper') }}</span>
         </v-col>
         <v-col cols="5" style="align-content: center">
-          <v-btn block variant="outlined" color="grey" @click="showGuide">
+          <v-btn block variant="outlined" color="var(--g-icon-faint)" @click="showGuide">
             <span>{{ $t('settings.showGuide') }}</span>
           </v-btn>
         </v-col>
@@ -206,6 +239,8 @@ import { supportedWallets } from '@/shared/utils/supportedWallet';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinKeyManager';
 import { Blockchain } from '@/models/types';
 import { isFeatureNew, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
+import { appearanceMode } from '@/shared/appearance/useAppearance';
+import type { AppearanceMode } from '@/shared/appearance/appearance';
 
 // Define emits
 const emit = defineEmits(['close']);
@@ -289,6 +324,36 @@ const loc = computed({
     }
   },
 });
+// Appearance: this device's look, saved app-wide in gero-db. The store applies a
+// choice at once and puts the previous one back (and rejects) if the save fails.
+const APPEARANCE_OPTIONS: readonly { mode: AppearanceMode; label: string }[] = [
+  { mode: 'dark', label: 'settings.appearanceDark' },
+  { mode: 'light', label: 'settings.appearanceLight' },
+  { mode: 'system', label: 'settings.appearanceSystem' },
+];
+const appearanceButtons = ref<(HTMLButtonElement | null)[]>([]);
+const appearanceSaveFailed = ref(false);
+
+const chooseAppearance = async (mode: AppearanceMode) => {
+  if (mode === appearanceMode.value) return;
+  try {
+    await geroStoreDefault.setAppearance(mode);
+    appearanceSaveFailed.value = false;
+  } catch {
+    appearanceSaveFailed.value = true;
+  }
+};
+
+// Radio group keys: an arrow moves the choice and the focus to the next option.
+const onAppearanceKeydown = (event: KeyboardEvent, index: number) => {
+  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+  if (!step) return;
+  event.preventDefault();
+  const next = (index + step + APPEARANCE_OPTIONS.length) % APPEARANCE_OPTIONS.length;
+  appearanceButtons.value[next]?.focus();
+  void chooseAppearance(APPEARANCE_OPTIONS[next].mode);
+};
+
 const profilePicDialog = ref<InstanceType<typeof ProfilePictureDialog>>();
 
 // Computed properties
@@ -358,14 +423,45 @@ h2 {
   font-size: 1.125rem;
   font-weight: 600;
   line-height: 1.75rem;
-  color: #f5f5f6;
+  color: var(--g-text-soft);
 }
 
 .helper {
   font-size: 0.875rem;
   font-weight: 400;
   line-height: 1.25rem;
-  color: #94969c;
+  color: var(--g-text-muted);
+}
+
+/* A control, so a solid fill (no glass), as History's view switch. */
+.appearance-options {
+  display: flex;
+  gap: 2px;
+  padding: var(--g-s-1);
+  border-radius: var(--g-r-control);
+  border: 1px solid var(--g-hairline-2);
+  background: var(--g-raised);
+}
+
+.appearance-options__option {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--g-s-1) var(--g-s-2);
+  border: 0;
+  border-radius: var(--g-r-chip);
+  background: transparent;
+  color: var(--g-text-2);
+  cursor: pointer;
+}
+
+.appearance-options__option--on {
+  background: color-mix(in srgb, var(--g-accent) 14%, transparent);
+  color: var(--g-accent);
+}
+
+.appearance-options__error {
+  margin: var(--g-s-1) 0 0;
+  color: var(--g-error);
 }
 
 .col-6 {
@@ -392,7 +488,7 @@ h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.45); /* theme-invariant: hover veil over the avatar picture */
   border-radius: inherit;
   opacity: 0;
   transition: opacity 0.2s;

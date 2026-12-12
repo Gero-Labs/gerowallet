@@ -35,17 +35,17 @@
       <v-layout>
         <v-row no-gutters>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{
+            <v-card-title class="pt-0" style="color: var(--g-text-0)">{{
               pool.block_count?.toLocaleString('en-US')
             }}</v-card-title>
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.lifetimeBlocks') }}</v-card-subtitle>
           </v-col>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{ pool.live_delegators }}</v-card-title>
+            <v-card-title class="pt-0" style="color: var(--g-text-0)">{{ pool.live_delegators }}</v-card-title>
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.liveDelegators') }}</v-card-subtitle>
           </v-col>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white">{{
+            <v-card-title class="pt-0" style="color: var(--g-text-0)">{{
               filters.toCurrency(
                 pool.live_stake,
                 false,
@@ -56,14 +56,14 @@
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.liveStake') }}</v-card-subtitle>
           </v-col>
           <v-col cols="12" md="6" sm="6">
-            <v-card-title class="pt-0" style="color: white"
+            <v-card-title class="pt-0" style="color: var(--g-text-0)"
               >{{ pool.ros?.toLocaleString('en-US', { maximumFractionDigits: 2 }) }}%
             </v-card-title>
             <v-card-subtitle class="text-left pb-2">{{ $t('staking.ros') }}</v-card-subtitle>
           </v-col>
         </v-row>
       </v-layout>
-      <v-card-title class="pt-0 px-0" style="color: white">
+      <v-card-title class="pt-0 px-0" style="color: var(--g-text-0)">
         <v-progress-linear
           rounded
           :color="filters.getColor(pool.live_saturation)"
@@ -247,6 +247,7 @@
 import { ref, toRefs, watch, computed } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { useTransactionSigning } from '@/shared/composables/useTransactionSigning';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
@@ -324,11 +325,14 @@ const {
   active: () => props.isOpen,
   tx: txRef,
   successMessageKey: 'staking.delegationTxSubmitted',
+  onSuccess: () => trackUsage({ type: 'feature_done', subject: 'stake_delegate' }),
   onClose: () => emit('close'),
 });
 
 const formRef = ref<{ validate: () => Promise<{ valid: boolean }>; resetValidation: () => void } | null>(null);
 
+// Counted apart from the reset below, so a dialog mounted already open counts too.
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'stake_delegate' }); }, { immediate: true });
 watch(
   () => props.isOpen,
   val => {

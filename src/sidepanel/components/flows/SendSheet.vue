@@ -57,7 +57,6 @@
                 :placeholder="isMainnet ? $t('wallet.enterRecipientOrHandle') : $t('wallet.enterRecipientAddress')"
                 variant="outlined"
                 density="compact"
-                theme="dark"
                 rows="2"
                 no-resize
                 hide-details="auto"
@@ -148,7 +147,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(adaAmount, 6) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -189,7 +187,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(token.sendAmount, token.decimals ?? 0) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -217,7 +214,6 @@
                     :placeholder="$t('assets.searchAssets')"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details
                     class="mini-input mb-1"
                     prepend-inner-icon="mdi-magnify"
@@ -260,7 +256,6 @@
                       :placeholder="$t('assets.searchAssets')"
                       variant="outlined"
                       density="compact"
-                      theme="dark"
                       hide-details
                       class="mini-input mb-1"
                       prepend-inner-icon="mdi-magnify"
@@ -384,7 +379,6 @@
                   :type="showPassword ? 'text' : 'password'"
                   variant="outlined"
                   density="compact"
-                  theme="dark"
                   hide-details="auto"
                   :error-messages="passwordError"
                   class="mini-input"
@@ -557,6 +551,10 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { trackError } from '@/services/usageCounters/trackError';
+import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import debounce from 'lodash/debounce';
 import BottomSheet from '../BottomSheet.vue';
@@ -1239,6 +1237,7 @@ async function buildTransaction() {
       txBuildError.value = 'Not enough UTxOs. Try reducing the amount slightly.';
     } else {
       txBuildError.value = msg;
+      trackError('send_build_failed');
     }
     console.error('Build tx error:', e);
     return false;
@@ -1359,6 +1358,7 @@ function onPassKeyError(error: Error) {
 }
 
 async function signLedger() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Ledger', i18n.t('wallet.ledgerPreparingTransaction') as string);
     try {
@@ -1376,6 +1376,7 @@ async function signLedger() {
 }
 
 async function signTrezor() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Trezor', i18n.t('wallet.confirmOnTrezor') as string);
     try {
@@ -1394,6 +1395,7 @@ async function signTrezor() {
 }
 
 async function signKeystone() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   if (submitting.value) return;
   const attempt = captureSend();
   if (!attempt) return;
@@ -1461,7 +1463,14 @@ async function submitApproved(attempt: SendApproval, witnessHex: string) {
     if (typeof submittedId !== 'string' || !submittedId.trim()) throw new Error(i18n.t('errors.submitUnconfirmed') as string);
     txId.value = submittedId;
     txSuccess.value = true;
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
+    if (signsOnDevice(attempt.wallet?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     snackbar.fireSuccess(i18n.t('miniGero.txSubmitted') as string);
+  } catch (error) {
+    // Dispatched and failed (a stale approval is not a failure): counted by code, then handled as before.
+    if (!(error instanceof StaleApprovalError)) trackError('send_submit_failed');
+    throw error;
   } finally {
     broadcasting.value = false;
   }
@@ -1567,8 +1576,11 @@ function resetAll() {
 }
 
 // ── Watchers ──
+// Counted apart from the reset below, so a sheet mounted already open counts too.
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
-  if (val) resetAll();
+  if (!val) return;
+  resetAll();
 });
 
 function clearBuiltTransaction() {

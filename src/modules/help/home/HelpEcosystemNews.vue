@@ -69,7 +69,7 @@ function rowAttrs(item: HelpUpdate): Record<string, string> {
   display: flex; align-items: flex-start; gap: var(--g-s-3); padding: 10px var(--g-s-3); border-radius: var(--g-r-control); text-decoration: none;
   transition: background-color var(--g-dur-fast) var(--g-ease);
 }
-a.news-row:hover { background-color: rgba(255, 255, 255, 0.03); }
+a.news-row:hover { background-color: var(--g-tint-03); }
 .news-copy { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
 .news-title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--g-text-1); }
 .news-arrow { flex: none; margin-top: 2px; }

@@ -77,11 +77,11 @@ const navigateToCashback = () => {
   right: 0;
   bottom: 0;
   background:
-    radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.05) 0%, transparent 30%),
+    radial-gradient(circle at 30% 20%, var(--g-tint-05) 0%, transparent 30%),
     radial-gradient(circle at 70% 80%, rgba(0, 199, 243, 0.03) 0%, transparent 40%),
     radial-gradient(circle at 20% 70%, rgba(0, 250, 213, 0.03) 0%, transparent 35%),
-    linear-gradient(45deg, rgba(255, 255, 255, 0.02) 0%, transparent 50%),
-    rgba(0, 0, 0, 0.2);
+    linear-gradient(45deg, var(--g-tint-02) 0%, transparent 50%),
+    var(--g-veil-20);
   z-index: 2;
   pointer-events: none;
 }
@@ -138,7 +138,7 @@ const navigateToCashback = () => {
 
 .cashback-title {
   font-size: 14px;
-  color: white;
+  color: var(--g-text-0);
   font-weight: 500;
 }
 

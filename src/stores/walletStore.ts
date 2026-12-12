@@ -17,6 +17,7 @@ import type { SolanaNft } from '@/chains/solana/solanaNfts';
 import { listedLovelace, reviveOwnListings, type OwnListing } from '@/chrome/nftMarket/ownListings';
 import { VAULT_REMINDER_ALARM } from '@/services/vaultProposals/proposalReminders';
 import type { UnconfirmedFunds } from '@/chrome/utxoProofGate';
+import type { DappStakedHoldings } from '@/chrome/dappStaked';
 
 interface WhitelistedEntry {
   domain: string;
@@ -142,6 +143,16 @@ export interface WalletStore {
    *  address, so `controlled_amount` never included it: displayed and counted like
    *  programmableLockedLovelace, never subtracted. */
   programmableLockedLovelaceOutsideStake: string;
+  /** Holdings staked in a dApp (proof tokens at an allowlisted script under this wallet's stake key),
+   *  keyed by deployment. Display and locked-ADA only: never spendable, and its lovelace is inside the
+   *  provider's `controlled_amount`. Shown positions only; the netting reads dappStakedLockedLovelace. Bulk field. */
+  dappStaked: DappStakedHoldings;
+  /** Lovelace in EVERY dApp-staked UTxO (decimal string): the shown positions, and those not shown
+   *  (no verified pool yet, a receipt held elsewhere, a stray UTxO paid to the script). All of it sits
+   *  at the script under this wallet's stake key, so it is never spendable and is inside the provider's
+   *  `controlled_amount`, which spendableControlledAmount() takes it off. Unshown lovelace is shown
+   *  nowhere. Bulk field, like the holdings. */
+  dappStakedLockedLovelace: string;
   /** The wallet's own Gero NFT market listings. Their UTxOs sit at the listing script under this
    *  wallet's stake key, so the provider returns them as the user's: applyUtxos keeps them out of
    *  `utxos`, which is what coin selection and the CIP-30 handlers read, and this is what is left
@@ -215,6 +226,9 @@ export const emptySolanaState = (): SolanaWalletState => ({ lamports: null, toke
  *
  * So does the lovelace of outputs not yet proven to exist on chain (`unconfirmedFunds`): the
  * provider's total counts them, and they cannot be spent until they are proven.
+ *
+ * And so does the lovelace of every dApp-staked UTxO (`dappStakedLockedLovelace`), shown or not:
+ * it sits at the staking script under this wallet's stake key.
  */
 export function spendableControlledAmount(total: string | number | null | undefined): string {
   if (total == null) return '0';
@@ -222,6 +236,7 @@ export function spendableControlledAmount(total: string | number | null | undefi
     const remaining = BigInt(total)
       - BigInt(walletStore.programmableLockedLovelace || '0')
       - totalListedLockedLovelace()
+      - dappStakedLockedLovelace()
       - totalUnconfirmedLovelace();
     return (remaining > 0n ? remaining : 0n).toString();
   } catch {
@@ -268,6 +283,31 @@ export function totalListedLockedLovelace(): bigint {
   return listedLovelace(walletStore.listedListings ?? []);
 }
 
+/** Lovelace staked in dApps (`dappStaked`). A malformed value counts as zero. */
+export function totalDappStakedLovelace(): bigint {
+  let total = 0n;
+  for (const holding of Object.values(walletStore.dappStaked ?? {})) {
+    try {
+      total += BigInt(holding?.lovelace || '0');
+    } catch {
+      // A malformed stored value reads as nothing staked rather than throwing.
+    }
+  }
+  return total;
+}
+
+/**
+ * Lovelace in every dApp-staked UTxO, shown or not (`dappStakedLockedLovelace`): what comes off the
+ * spendable balance. A malformed value counts as zero.
+ */
+export function dappStakedLockedLovelace(): bigint {
+  try {
+    return BigInt(walletStore.dappStakedLockedLovelace || '0');
+  } catch {
+    return 0n;
+  }
+}
+
 /** Lovelace in outputs still waiting for proof (`unconfirmedFunds`). A malformed value counts as zero. */
 export function totalUnconfirmedLovelace(): bigint {
   try {
@@ -288,7 +328,8 @@ export function hasListedLockedLovelace(): boolean {
  * is spendable-only and a wallet whose ADA is all locked reads exactly '0' there.
  */
 export function hasLockedLovelace(): boolean {
-  return hasProgrammableLockedLovelace() || hasListedLockedLovelace() || totalUnconfirmedLovelace() > 0n;
+  return hasProgrammableLockedLovelace() || hasListedLockedLovelace()
+    || totalDappStakedLovelace() > 0n || totalUnconfirmedLovelace() > 0n;
 }
 
 /** Re-derive `controlled_amount` from the provider total, tolerating repeated application. */
@@ -314,6 +355,8 @@ export const walletStore = reactive<WalletStore>({
   programmableTokens: {},
   programmableLockedLovelace: '0',
   programmableLockedLovelaceOutsideStake: '0',
+  dappStaked: {},
+  dappStakedLockedLovelace: '0',
   listedListings: [],
   unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
   config: {
@@ -353,7 +396,7 @@ const context = getContextType();
  * new contexts read at boot.
  */
 const BULK_FIELDS: (keyof WalletStore)[] = [
-  'transactions', 'utxos', 'tokens', 'collections', 'programmableTokens', 'listedListings', 'rewards', 'keys',
+  'transactions', 'utxos', 'tokens', 'collections', 'programmableTokens', 'dappStaked', 'dappStakedLockedLovelace', 'listedListings', 'rewards', 'keys',
   'solanaTransactions', 'solanaNfts', 'solanaAssets',
 ];
 
@@ -686,6 +729,18 @@ export default {
   },
 
   /**
+   * dApp-staked holdings (display only) and the lovelace of every dApp-staked UTxO, shown or not
+   * (netted from the spendable balance; defaults to the shown sum). Re-derives the account like
+   * setProgrammableTokens.
+   */
+  setDappStaked(dappStaked: DappStakedHoldings, lockedLovelace?: string) {
+    walletStore.dappStaked = dappStaked;
+    walletStore.dappStakedLockedLovelace = lockedLovelace ?? totalDappStakedLovelace().toString();
+    broadcastFromBackground({ dappStaked, dappStakedLockedLovelace: walletStore.dappStakedLockedLovelace });
+    this.setAccount(walletStore.account);
+  },
+
+  /**
    * The wallet's own Gero listings; the lovelace they hold is derived from them
    * (`totalListedLockedLovelace`). Kept out of `utxos` and `tokens` for the same reason as the
    * programmable tokens: only a surface that opts in sees them. A listing's output is immutable,
@@ -864,6 +919,8 @@ export default {
       programmableTokens: {},
       programmableLockedLovelace: '0',
       programmableLockedLovelaceOutsideStake: '0',
+      dappStaked: {},
+      dappStakedLockedLovelace: '0',
       listedListings: [],
       unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
       config: {},
@@ -907,6 +964,8 @@ export default {
       programmableTokens: {},
       programmableLockedLovelace: '0',
       programmableLockedLovelaceOutsideStake: '0',
+      dappStaked: {},
+      dappStakedLockedLovelace: '0',
       listedListings: [],
       unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
       rewards: [],

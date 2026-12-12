@@ -69,6 +69,18 @@
     <!-- The issuer is winding this token down (issue 1780). -->
     <TokenSunsetNotice :sunset="token.sunset" class="mx-4 mb-2" />
 
+    <!-- Part (or all) of this holding is staked in a dApp: what can be sent, what the dApp holds,
+         and where to unstake it. -->
+    <DappStakedBreakdown
+      v-if="stakedBreakdown"
+      :available="stakedBreakdown.available"
+      :parts="stakedBreakdown.parts"
+      :ticker="token.ticker"
+      :hide-amounts="!!walletStore.config?.hideBalances"
+      :ada="token.unit === 'lovelace'"
+      class="mx-4 mb-2"
+    />
+
     <!-- Two-column layout -->
     <div class="panel-columns">
       <!-- ═══ LEFT COLUMN: Chart + Recent Trades ═══ -->
@@ -162,7 +174,7 @@
 
           <div v-if="!candlesLoading && convertedCandles.length === 0" class="chart-no-data d-flex align-center justify-center" :style="{ height: chartHeight }">
             <div class="text-center">
-              <v-icon color="grey" size="32" class="mb-2">mdi-chart-line-variant</v-icon>
+              <v-icon color="var(--g-icon-faint)" size="32" class="mb-2">mdi-chart-line-variant</v-icon>
               <div class="text--secondary text-caption">{{ $t('market.noChartData') }}</div>
             </div>
           </div>
@@ -202,7 +214,7 @@
       <!-- ═══ RIGHT COLUMN: Swap/Depth tabs + Token Info ═══ -->
       <div class="right-col">
         <!-- Right column tabs -->
-        <v-tabs v-model="rightTab" density="compact" bg-color="transparent" height="28" class="detail-sub-tabs mb-3">
+        <v-tabs v-model="rightTab" density="compact" bg-color="transparent" height="28" class="detail-sub-tabs mb-3" @update:model-value="onRightTabChosen">
           <!-- Shown for a programmable token too: rightTab defaults here, and this is
                where the reason the widget is suppressed gets explained. -->
           <v-tab value="swap">{{ $t('market.swap') }}</v-tab>
@@ -383,6 +395,7 @@ import TokenOrdersTab from './TokenOrdersTab.vue';
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
+import DappStakedBreakdown from '@/shared/components/DappStakedBreakdown.vue';
 import { isWoundDown } from '@/shared/utils/tokenSunset';
 import RecentTrades from './RecentTrades.vue';
 import TokenOrderFlow from './TokenOrderFlow.vue';
@@ -407,6 +420,7 @@ import { useTokenOrders } from '@/modules/market/composables/useTokenOrders';
 import { useTokenProfile } from '@/modules/market/composables/useTokenProfile';
 import { useTokenNews } from '@/modules/market/composables/useTokenNews';
 import TokenAboutTab from './TokenAboutTab.vue';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const chainLogo = computed(() =>
   networks.resolveCurrencyImage(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network) || ''
@@ -445,6 +459,16 @@ defineEmits<{
 // Reset per token, or the next token selected inherits this one's failure.
 const imgFailed = ref(false);
 watch(() => props.token?.img, () => { imgFailed.value = false; });
+
+/**
+ * A holdings row staked in a dApp (a token's, or ADA's), split for the breakdown: its available
+ * part (`availableBalance`, the only part a Send can spend) and each dApp's part.
+ */
+const stakedBreakdown = computed<{ available: number; parts: { dappName: string; balance: number }[] } | null>(() => {
+  const tok = props.token;
+  if (!tok.stakedInDapps?.length) return null;
+  return { available: tok.availableBalance ?? 0, parts: tok.stakedInDapps };
+});
 
 // Gero's own Send of a CIP-113 token; closes when another token is selected.
 const showProgrammableSend = ref(false);
@@ -545,6 +569,10 @@ const secondaryPrice = computed(() => {
 
 const selectedTimeframe = ref('1h');
 const rightTab = ref('swap');
+// Swap is the default tab, so only the user choosing it counts as opening the swap.
+function onRightTabChosen(tab: unknown) {
+  if (tab === 'swap') trackUsage({ type: 'feature_open', subject: 'swap' });
+}
 
 const tokenPnl = computed(() => getTokenPnl(props.token.unit));
 const totalPnl = computed(() => {
@@ -911,7 +939,7 @@ watch(selectedCurrency, () => {
   padding: 1px 7px;
   border-radius: var(--g-r-chip);
   background: rgba(232, 199, 137, 0.14);
-  color: rgb(245, 224, 178);
+  color: var(--g-dust-text);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -923,7 +951,7 @@ watch(selectedCurrency, () => {
 }
 
 .dust-reg-status.is-live {
-  color: rgb(245, 224, 178);
+  color: var(--g-dust-text);
 }
 
 .dust-reg-tx {

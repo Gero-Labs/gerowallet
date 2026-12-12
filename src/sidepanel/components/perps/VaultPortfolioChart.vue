@@ -256,7 +256,7 @@ function formatTvl(n: number): string {
 .vpc-skeleton-line {
   height: 8px;
   border-radius: 4px;
-  background: linear-gradient(90deg, rgba(255,255,255,0.05) 25%, rgba(255,255,255,0.1) 50%, rgba(255,255,255,0.05) 75%);
+  background: linear-gradient(90deg, var(--g-tint-05) 25%, var(--g-tint-10) 50%, var(--g-tint-05) 75%);
   background-size: 200% 100%;
   animation: vpc-shimmer 1.4s infinite;
 }

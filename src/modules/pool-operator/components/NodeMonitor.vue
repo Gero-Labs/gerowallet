@@ -166,7 +166,7 @@
             v-model="newNodeName"
             :label="$t('poolOperator.nodeName')"
             placeholder="e.g., Block Producer, Relay EU-1"
-            variant="outlined" density="compact" theme="dark" hide-details
+            variant="outlined" density="compact" hide-details
             class="glass-input mb-3"
           />
 
@@ -189,7 +189,7 @@
 
           <!-- Auto-detect -->
           <v-btn
-            block variant="outlined" theme="dark" size="small" class="mb-3"
+            block variant="outlined" size="small" class="mb-3"
             style="text-transform: none; border-color: var(--g-hairline-2)"
             :loading="autoDetecting"
             @click="autoDetect"
@@ -204,7 +204,7 @@
             v-model="newNodeUrl"
             :label="$t('poolOperator.nodeEndpoint')"
             placeholder="https://your-tunnel.trycloudflare.com"
-            variant="outlined" density="compact" theme="dark" hide-details
+            variant="outlined" density="compact" hide-details
             class="glass-input"
           />
 
@@ -217,7 +217,7 @@
             @click:append-inner="showAuthToken = !showAuthToken"
             autocomplete="off"
             spellcheck="false"
-            variant="outlined" density="compact" theme="dark" persistent-hint
+            variant="outlined" density="compact" persistent-hint
             class="glass-input mt-3"
           />
         </v-card-text>
@@ -500,7 +500,7 @@ watch(() => poolOperatorStore.nodes.length, (len) => {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  background: rgba(0,0,0,0.3);
+  background: var(--g-veil-30);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
   padding: 6px 10px;
@@ -620,7 +620,7 @@ watch(() => poolOperatorStore.nodes.length, (len) => {
 
 .nc-stat {
   padding: 8px 10px;
-  background: rgba(0,0,0,0.15);
+  background: var(--g-recess);
 }
 
 .ncs-label {

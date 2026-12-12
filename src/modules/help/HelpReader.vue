@@ -178,7 +178,7 @@ function goTo(id: string): void {
 </script>
 
 <style lang="scss" scoped>
-$warning-icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l9.5 17h-19z'/%3E%3Cpath d='M12 10v4M12 17.5v.01'/%3E%3C/svg%3E";
+$warning-icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l9.5 17h-19z'/%3E%3Cpath d='M12 10v4M12 17.5v.01'/%3E%3C/svg%3E"; // theme-invariant: mask shape, only its alpha is used
 
 .reader { display: flex; flex-direction: column; gap: var(--g-s-5); }
 .reader-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--g-s-3) var(--g-s-5); }
