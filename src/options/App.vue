@@ -36,7 +36,7 @@
 </template>
 <script setup lang="ts">
 import { ref, computed, toRefs, watch, onMounted } from 'vue'
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import i18n, { updateI18nLocale } from '@/plugins/i18n';
 import assts from '@/utils/assets';
 import { loadingState } from '@/stores/loading';
@@ -44,6 +44,7 @@ import { geroStore } from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import ContentLayout from '@/modules/navigation/layouts/ContentLayout.vue';
+import PopupLayout from '@/modules/navigation/layouts/PopupLayout.vue';
 import HardwareSignPrompt from '@/shared/components/HardwareSignPrompt.vue';
 import NotifyPendingOpen from '@/shared/components/NotifyPendingOpen.vue';
 import { useChainAccent } from '@/shared/composables/useChainAccent';
@@ -53,6 +54,8 @@ import { useGovernanceHydration } from '@/shared/composables/useGovernanceHydrat
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
 import { useNotifyPresent } from '@/shared/composables/useNotifyPresent';
 import { debugLog } from '@/utils/debug';
+import { setUsageSurface } from '@/services/usageCounters/trackUsage';
+import { reportPageOpened } from '@/services/usageCounters/reportPageOpened';
 
 // Answer the worker's NOTIFY_PRESENT when this page is the focused one (B8).
 useNotifyPresent('dashboard');
@@ -93,6 +96,17 @@ const isLoading = computed(() => {
 // gated here too; it now lives inside ContentLayout's <v-app>, where Vuetify's
 // overlay stacking and scroll lock can see it.
 const isDashboardShell = computed(() => route.meta?.['layout'] === ContentLayout);
+
+// Anonymous usage counters. The same layout test: an approval window is a PopupLayout route, any
+// other screen of this entry counts as the dashboard. The app mounts before the first route
+// resolves, so the surface is named once the router is ready.
+const router = useRouter();
+onMounted(() => {
+  void router.isReady().then(() => {
+    setUsageSurface(route.meta?.['layout'] === PopupLayout ? 'popup' : 'dashboard');
+    reportPageOpened();
+  }).catch(() => debugLog('usage counters: router not ready'));
+});
 
 // Check auto-lock immediately when page loads/becomes visible
 onMounted(async () => {

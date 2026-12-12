@@ -170,6 +170,9 @@ export interface FeatureFlags {
   // remote KILL-SWITCH: only an explicit false hides them. UI-only: the worker keeps fetching and
   // verifying, and what it shows from a push is the server operator's to stop.
   isAnnouncementsEnabled: boolean;
+  // Anonymous usage counts. Default ON and a remote KILL-SWITCH: only an explicit false stops every
+  // counter. The user's own switch (gero-db `usageCounters`) is separate and always wins.
+  isUsageCountersEnabled: boolean;
   // Default OFF and ships dark. Kill switch for WRITING the gpw2 secret envelope
   // and for the on-unlock migration to it. Every release since the reader-only one
   // opens gpw2, so turning this off only stops new gpw2 writes. Read by the
@@ -245,6 +248,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isVaultsKeystoneEnabled: false,
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
+      isUsageCountersEnabled: true,
     isKeyEnvelopeV2Enabled: false,
     collateralTrustedDapps: [],
   },
@@ -366,6 +370,9 @@ export const featureFlagsStore = {
     // Announcements ship ON; only an explicit false from the service hides them.
     featureFlagsState.flags.isAnnouncementsEnabled =
       featureFlagService.getFlag<boolean>('isAnnouncementsEnabled', true) !== false;
+    // Usage counters ship ON; only an explicit false from the service stops them.
+    featureFlagsState.flags.isUsageCountersEnabled =
+      featureFlagService.getFlag<boolean>('isUsageCountersEnabled', true) !== false;
     // gpw2 writer + migration ships DARK; writers read this mirror before each write.
     featureFlagsState.flags.isKeyEnvelopeV2Enabled = featureFlagService.getFlag('isKeyEnvelopeV2Enabled', false);
     featureFlagsState.flags.collateralTrustedDapps = featureFlagService.getFlag<string[]>('collateralTrustedDapps', []);
@@ -515,6 +522,10 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isAnnouncementsEnabled', (newValue) => {
       featureFlagsState.flags['isAnnouncementsEnabled'] = newValue !== false;
+    });
+    featureFlagService.onFlagChange('isUsageCountersEnabled', (newValue) => {
+      featureFlagsState.flags['isUsageCountersEnabled'] = newValue !== false;
+      persistFlagsForBackground();
     });
     featureFlagService.onFlagChange('isKeyEnvelopeV2Enabled', (newValue) => {
       featureFlagsState.flags['isKeyEnvelopeV2Enabled'] = newValue === true;
@@ -847,6 +858,9 @@ export const featureFlagsStore = {
   isAnnouncementsEnabled(): boolean {
     return featureFlagsState.flags.isAnnouncementsEnabled;
   },
+  isUsageCountersEnabled(): boolean {
+    return featureFlagsState.flags.isUsageCountersEnabled;
+  },
 
   /**
    * Check if multi-account (accounts #1..N of one device) is enabled.
@@ -954,6 +968,7 @@ export const featureFlagsStore = {
       isVaultsKeystoneEnabled: false,
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,
+      isUsageCountersEnabled: true,
       isKeyEnvelopeV2Enabled: false,
       collateralTrustedDapps: [],
     };
