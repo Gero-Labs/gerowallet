@@ -309,6 +309,7 @@ onMounted(async () => {
    the portfolio hero cards carry); only layout here. */
 /* Both cards fill their column, so the delegation and rewards cards share one height. */
 .stk-card {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -413,12 +414,19 @@ onMounted(async () => {
 /* ── Stat tiles ── */
 .stk-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 12px;
 }
 
+/* Give the balance its own row when three translated tiles no longer fit. */
+@container (max-width: 25rem) {
+  .stk-stats { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .stk-tile:first-child { grid-column: 1 / -1; }
+}
+
 .stk-tile {
+  overflow-wrap: anywhere;
   /* Translucent raised tier over the glass card (nested tiers are tints,
      not opaque fills — matches the portfolio chart's control tracks). */
   background: var(--g-hairline-1);
@@ -532,7 +540,7 @@ onMounted(async () => {
   padding-top: 14px;
 }
 
-.stk-acts .g-btn { flex: 1 1 8rem; }
+.stk-acts .g-btn { flex: 1 1 auto; }
 
 /* ── Rewards history: total + column chart (RewardsChart) ── */
 .stk-rhead {
