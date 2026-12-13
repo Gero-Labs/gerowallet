@@ -37,6 +37,27 @@ describe('the start card', () => {
     expect(mountCard(false).find('[data-test="staking-start-gero"]').exists()).toBe(false);
   });
 
+  it('shows a deposit only for a known unregistered stake key', async () => {
+    const wrapper = mountCard(false);
+    const deposit = () => wrapper.find('[data-test="staking-start-deposit"]').exists();
+    expect(deposit()).toBe(false);
+    Object.assign(walletStore.account!, { active: false });
+    await wrapper.vm.$nextTick();
+    expect(deposit()).toBe(true);
+    Object.assign(walletStore.account!, { drep_id: 'drep_always_abstain' });
+    await wrapper.vm.$nextTick();
+    expect(deposit()).toBe(false);
+  });
+
+  it('identifies the current step and hides dates without a tip', async () => {
+    const wrapper = mountCard(false);
+    expect(wrapper.get('[aria-current="step"]').text()).toContain('staking.timelineDelegate');
+    Object.assign(networkStore, { tip: null });
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('ol').exists()).toBe(false);
+    expect(wrapper.text()).toContain('staking.timelineDesc');
+  });
+
   it('says when the first reward would arrive, from the tip', () => {
     expect(mountCard(false).get('[data-test="staking-start-first-reward"]').text()).toBe('staking.firstRewardInDays {"days":17}');
   });

@@ -1,24 +1,24 @@
 <template>
   <!-- The staking card for a wallet that is not staking yet, so every state has one (it was shown only once delegated). -->
-  <section class="ssc glass-panel" :aria-labelledby="titleId" data-test="staking-start-card">
-    <div class="ssc__col glass-tier">
+  <section class="ssc glass-liquid" :aria-labelledby="titleId" data-test="staking-start-card">
+    <div class="ssc__col">
       <h2 :id="titleId" class="t-label ssc__eyebrow">{{ $t('staking.yourStaking') }}</h2>
       <div class="ssc__head">
-        <p class="t-body-lg ssc__title">{{ $t('staking.notStakingYet') }}</p>
+        <p class="t-heading ssc__title">{{ $t('staking.notStakingYet') }}</p>
         <p class="t-body-sm ssc__text">{{ $t('staking.notStakingYetDesc') }}</p>
       </div>
       <dl class="ssc__tiles">
-        <div class="glass-tier ssc__tile">
+        <div class="ssc__tile">
           <dt class="t-label">{{ $t('staking.wouldStake') }}</dt>
-          <dd class="g-num">{{ balanceText }}</dd>
+          <dd class="g-num t-title">{{ balanceText }}</dd>
         </div>
-        <div class="glass-tier ssc__tile">
+        <div v-if="showDeposit" class="ssc__tile" data-test="staking-start-deposit">
           <dt class="t-label">{{ $t('staking.depositFee') }}</dt>
-          <dd class="g-num">{{ depositText }}</dd>
+          <dd class="g-num t-title">{{ depositText }}</dd>
         </div>
       </dl>
-      <p class="t-caption ssc__note">{{ $t('staking.depositReturned') }}</p>
-      <div class="ssc__actions">
+      <p v-if="showDeposit" class="t-caption ssc__note">{{ $t('staking.depositReturned') }}</p>
+      <div class="ssc__actions glass-actions">
         <GButton v-if="geroPool" tier="primary" :loading="pending" :disabled="pending" data-test="staking-start-gero" @click="emit('stake-gero')">
           {{ $t('staking.stakeWithGero') }}
         </GButton>
@@ -29,12 +29,12 @@
     </div>
 
     <div class="ssc__col glass-tier">
-      <span class="t-label">{{ $t('staking.whenRewardsStart') }}</span>
+      <span class="t-label ssc__clock"><v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon>{{ $t('staking.whenRewardsStart') }}</span>
       <template v-if="timeline">
         <h3 class="t-heading ssc__title" data-test="staking-start-first-reward">{{ $t('staking.firstRewardInDays', { days: timeline.daysToFirstReward }) }}</h3>
         <p class="t-body-sm ssc__text">{{ $t('staking.timelineDesc') }}</p>
         <ol class="ssc__timeline">
-          <li v-for="step in steps" :key="step.key" class="ssc__step" :class="{ 'ssc__step--now': step.now }">
+          <li v-for="step in steps" :key="step.key" class="ssc__step" :aria-current="step.now ? 'step' : undefined" :class="{ 'ssc__step--now': step.now }">
             <span class="ssc__step-k">{{ $t(step.labelKey) }}</span>
             <span class="t-caption">{{ $t('staking.timelineWhen', { epoch: step.epoch, date: step.date }) }}</span>
           </li>
@@ -47,11 +47,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useId } from 'vue';
+import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
+import { getStakeRegistrationState } from '@/shared/utils/stakeRegistration';
+import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { stakingTimeline } from '@/modules/staking/stakingTimeline';
 
 defineOptions({ name: 'StakingStartCard' });
@@ -76,6 +80,8 @@ const balanceText = computed(() => {
   const amount = walletStore.account?.controlled_amount;
   return amount ? filters.toCurrency(amount, false, 2, currency.value, '', true) : '—';
 });
+// Registration can predate a pool choice, for example after vote delegation.
+const showDeposit = computed(() => getStakeRegistrationState(walletStore.account) === false);
 const depositText = computed(() => {
   const deposit = networkStore.epochParams?.stakeKeyDeposit;
   return deposit ? filters.toCurrency(String(deposit), false, 0, currency.value, '', true) : '—';
@@ -95,7 +101,7 @@ const timeline = computed(() => {
   });
 });
 
-const dateText = (ms: number): string => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const dateText = (ms: number): string => new Date(ms).toLocaleDateString(localeTag(i18n.locale), { month: 'short', day: 'numeric' });
 const steps = computed(() => {
   const t = timeline.value;
   if (!t) return [];
@@ -108,24 +114,94 @@ const steps = computed(() => {
 });
 </script>
 
-<style scoped lang="scss">
-.ssc { padding: var(--g-s-3); display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--g-s-4); }
-.ssc__col { padding: var(--g-s-5); display: flex; flex-direction: column; gap: var(--g-s-3); min-width: 0; }
-.ssc__eyebrow, .ssc__title, .ssc__text, .ssc__note { margin: 0; }
-.ssc__head { display: flex; flex-direction: column; gap: var(--g-s-1); }
-.ssc__tiles { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--g-s-3); }
-.ssc__tile { padding: var(--g-s-3) var(--g-s-4); display: flex; flex-direction: column; gap: var(--g-s-1); }
-.ssc__tile dd { margin: 0; font-size: 16px; font-weight: 600; color: var(--g-text-1); }
-.ssc__actions { display: flex; flex-wrap: wrap; gap: var(--g-s-3); }
-.ssc__timeline { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.ssc__step { position: relative; padding: var(--g-s-5) var(--g-s-2) 0 0; display: flex; flex-direction: column; gap: var(--g-s-1); }
-.ssc__step::before { content: ""; position: absolute; top: 6px; left: 0; right: 0; height: 2px; background: var(--g-hairline-2); }
-.ssc__step:last-child::before { right: auto; width: 0; }
-.ssc__step::after { content: ""; position: absolute; top: 0; left: 0; width: 14px; height: 14px; border-radius: var(--g-r-pill); background: var(--g-raised); border: 2px solid var(--g-hairline-3); box-sizing: border-box; }
-.ssc__step--now::after { border-color: var(--g-accent); }
-.ssc__step-k { font-size: 13px; font-weight: 550; color: var(--g-text-1); }
-@media (max-width: 900px) {
-  .ssc { grid-template-columns: minmax(0, 1fr); }
-  .ssc__timeline { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--g-s-3); }
+<style scoped>
+.ssc {
+  --g-inset: var(--g-s-3);
+  padding: var(--g-inset);
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--g-s-3);
+  container-type: inline-size;
+}
+
+.ssc__col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  padding: var(--g-s-5);
+  overflow-wrap: anywhere;
+}
+
+.ssc__col.glass-tier { border-radius: var(--g-r-in, var(--g-r-control)); }
+.ssc__eyebrow, .ssc__title, .ssc__text, .ssc__note, .ssc__tiles { margin: 0; }
+.ssc__title { text-wrap: balance; line-height: 1.25; }
+.ssc__head, .ssc__tile { display: grid; gap: var(--g-s-1); }
+.ssc__tiles, .ssc__actions { display: flex; flex-wrap: wrap; gap: var(--g-s-3); }
+.ssc__tile { flex: 1 1 9rem; min-width: 0; align-content: start; }
+.ssc__tile dd { margin: 0; line-height: 1.25; }
+.ssc__actions { margin-top: auto; }
+
+.ssc__timeline {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  list-style: none;
+  padding: 0;
+  margin: auto 0 0;
+}
+
+.ssc__step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+  padding: var(--g-s-5) var(--g-s-2) 0 0;
+}
+
+.ssc__step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0 auto;
+  height: 2px;
+  background: var(--g-hairline-2);
+}
+
+.ssc__step::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--g-r-pill);
+  background: var(--g-raised);
+  border: 2px solid var(--g-hairline-3);
+  box-sizing: border-box;
+}
+
+.ssc__step--now::after {
+  background: var(--g-accent);
+  border-color: var(--g-surface);
+  box-shadow: 0 0 0 1px var(--g-accent);
+}
+
+.ssc__step .t-caption { text-wrap: balance; }
+.ssc__step-k { font-size: 13px; font-weight: 600; color: var(--g-text-1); }
+.ssc__clock { display: flex; align-items: center; gap: var(--g-s-2); }
+.ssc__clock .v-icon, .ssc__step--now .ssc__step-k { color: var(--g-accent); }
+.ssc .t-label, .ssc__step .t-caption, .ssc__note { color: var(--g-text-2); }
+
+@container (max-width: 850px) {
+  .ssc__col { grid-column: 1 / -1; padding: var(--g-s-3); }
+}
+
+@container (max-width: 540px) {
+  .ssc__tile { display: flex; align-items: baseline; justify-content: space-between; gap: var(--g-s-2); flex-basis: 100%; }
+  .ssc__tile dd { font-size: 18px; text-align: right; }
+  .ssc__timeline { grid-template-columns: 1fr; }
+  .ssc__step { padding: 0 0 var(--g-s-4) var(--g-s-6); }
+  .ssc__step:last-child { padding-bottom: 0; }
+  .ssc__step:not(:last-child)::before { inset: 6px auto 0 6px; width: 2px; height: 100%; }
+  .ssc__step::after { top: 3px; }
+  .ssc__actions .g-btn { flex: 1 1 100%; }
 }
 </style>

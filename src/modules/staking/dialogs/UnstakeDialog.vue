@@ -17,7 +17,7 @@
           <span><strong>{{ $t('staking.voteFirstTitle') }}</strong> {{ $t('staking.voteFirstDesc') }}</span>
         </div>
         <ol class="unstake-steps" :aria-label="$t('staking.stepsLabel')">
-          <li class="unstake-step unstake-step--on"><span class="unstake-step-n">1</span>{{ $t('staking.voteSet') }}</li>
+          <li class="unstake-step unstake-step--on" aria-current="step"><span class="unstake-step-n">1</span>{{ $t('staking.voteSet') }}</li>
           <li class="unstake-step"><span class="unstake-step-n">2</span>{{ $t('staking.unstakeFromPool') }}</li>
         </ol>
       </template>
@@ -49,7 +49,7 @@
         </ul>
       </template>
     </v-card-text>
-    <v-card-actions class="unstake-actions pt-0" v-if="drepBlocked">
+    <v-card-actions class="unstake-actions glass-actions pt-0" v-if="drepBlocked">
       <GButton tier="primary" data-test="unstake-set-vote" @click="goToGovernance()">
         {{ $t('staking.voteSet') }}
       </GButton>
@@ -84,7 +84,7 @@
               @submit="signUnStakeTx"
               @enter="signUnStakeTx"
               @password-field-ref="setPasswordFieldRef"
-              button-style="width: 295px; max-width: 295px"
+              button-style="width: 295px; max-width: 100%"
             />
             <!-- Hide action button for PRF wallets (handled above), show for password/hardware wallets -->
             <v-btn
@@ -146,6 +146,7 @@ import { networkStore } from '@/stores/networkStore';
 import { clearWithdrawableAmount } from '@/shared/utils/autoWithdraw';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useRouter } from 'vue-router';
+import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
 const { t } = useTranslation();
@@ -261,22 +262,22 @@ watch(() => props.isOpen, (val) => {
 });
 </script>
 <style scoped>
-.unstake-body { display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
-.unstake-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-control); background: var(--g-warning-fill); border: 1px solid var(--g-warning-line); font-size: 13px; color: var(--g-text-2); }
+.unstake-body { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
+.unstake-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-in, var(--g-r-control)); background: var(--g-warning-fill); border: 1px solid var(--g-warning-line); font-size: 13px; color: var(--g-text-2); }
 .unstake-note strong { color: var(--g-text-1); font-weight: 600; }
 .unstake-note-icon { color: var(--g-warning); flex: none; }
-.unstake-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--g-s-4); flex-wrap: wrap; font-size: 13px; color: var(--g-text-3); }
+.unstake-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--g-s-4); flex-wrap: wrap; font-size: 13px; color: var(--g-text-2); }
 .unstake-step { display: inline-flex; align-items: center; gap: var(--g-s-2); }
 .unstake-step--on { color: var(--g-text-1); }
 .unstake-step-n { width: 20px; height: 20px; border-radius: var(--g-r-pill); display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; border: 1px solid var(--g-hairline-2); }
-.unstake-step--on .unstake-step-n { background: var(--g-accent); border-color: var(--g-accent); color: var(--g-on-grad); }
-.unstake-receipt { padding: var(--g-s-2) var(--g-s-4); display: flex; flex-direction: column; }
+.unstake-step--on .unstake-step-n { background: var(--g-accent); border-color: var(--g-accent); color: var(--g-on-accent); }
+.unstake-receipt { border-radius: var(--g-r-in, var(--g-r-control)); padding: var(--g-s-2) var(--g-s-4); display: flex; flex-direction: column; }
 .unstake-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--g-s-4); padding: var(--g-s-2) 0; border-bottom: 1px solid var(--g-hairline-1); }
 .unstake-row:last-child { border-bottom: 0; }
 .unstake-k { font-size: 14px; color: var(--g-text-2); }
-.unstake-v { font-size: 14px; color: var(--g-text-1); text-align: right; }
+.unstake-v { min-width: 0; flex-shrink: 0; max-width: 60%; font-size: 14px; color: var(--g-text-1); text-align: right; }
 .unstake-row--total .unstake-k { color: var(--g-text-1); font-weight: 500; }
-.unstake-row--total .unstake-v { font-size: 18px; font-weight: 600; }
+.unstake-row--total .unstake-v { min-width: 0; flex-shrink: 0; max-width: 60%; font-size: 18px; font-weight: 600; }
 .unstake-changes { margin: 0; padding-left: var(--g-s-5); display: flex; flex-direction: column; gap: var(--g-s-1); }
 .unstake-actions { justify-content: flex-end; }
 </style>

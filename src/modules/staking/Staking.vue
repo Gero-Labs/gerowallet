@@ -37,7 +37,7 @@
                   }) }}
                 </v-list-item-subtitle>
               </div>
-              <div class="staking-gero-support ma-0 g-list-action" v-if="geroPoolExists && !delegatingToGero">
+              <div class="staking-gero-support ma-0 g-list-action" v-if="account?.pool_id && geroPoolExists && !delegatingToGero">
                 <v-card-subtitle>
                   <v-btn v-if="isDelegationPending" size="small" class="geroButton" disabled>
                     <v-progress-circular indeterminate size="14" width="2" class="mr-2" />
@@ -52,6 +52,7 @@
             <v-row no-gutters class="staking-filters-row">
               <v-col class="px-1" cols="12" lg="6" md="4" sm="6" xs="12">
                 <v-text-field
+                  ref="poolSearch"
                   v-model="search"
                   clearable
                   variant="outlined"
@@ -394,10 +395,11 @@ const {
 
 // "Choose a pool" on the start card: bring the pool list into view and put the cursor in its search.
 const poolsCard = ref<{ $el?: HTMLElement } | null>(null);
+const poolSearch = ref<{ focus: () => void } | null>(null);
 function focusPools(): void {
-  const el = poolsCard.value?.$el;
-  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  el?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+  poolSearch.value?.focus();
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  poolsCard.value?.$el?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' });
 }
 
 const page = ref<number>(1);

@@ -3,7 +3,7 @@
     <v-row class="align-stretch" no-gutters >
       <!-- ═══ Delegation card ═══ -->
       <v-col cols="12" md="5" class="pa-3 d-flex">
-        <div class="stk-card glass-panel">
+        <div class="stk-card glass-liquid">
           <!-- Header: identity -->
           <div class="stk-head">
             <div class="stk-avatar">
@@ -93,21 +93,18 @@
           </div>
 
           <!-- Actions -->
-          <div class="stk-acts">
-            <v-btn
-              class="geroButton stk-act stk-act--pri"
-              variant="flat"
-              :disabled="!(Number(account?.withdrawable_amount) > 0)"
-              @click="withdraw"
-            >{{ $t('staking.withdraw') }}</v-btn>
-            <v-btn variant="outlined" class="stk-act stk-act--ghost" @click="unstake">{{ $t('staking.unstake') }}</v-btn>
+          <div class="stk-acts glass-actions">
+            <GButton tier="primary" :disabled="!(Number(account?.withdrawable_amount) > 0)" @click="withdraw">
+              {{ $t('staking.withdraw') }}
+            </GButton>
+            <GButton tier="secondary" @click="unstake">{{ $t('staking.unstake') }}</GButton>
           </div>
         </div>
       </v-col>
 
       <!-- ═══ Rewards history ═══ -->
       <v-col cols="12" md="7" class="pa-3 d-flex">
-        <div class="stk-card glass-panel">
+        <div class="stk-card glass-liquid">
           <div class="stk-rhead">
             <div class="stk-label">{{ $t('staking.totalEarned') }}</div>
             <div class="stk-rtotal tnum">{{ filters.toCurrency(String(totalEarnedLovelace), false, 2, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network), '', true) }}</div>
@@ -160,6 +157,8 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import RewardsChart from './RewardsChart.vue';
 import filters from '@/shared/utils/filters';
+import '@/shared/styles/glass-actions.css';
+import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import UnstakeDialog from '@/modules/staking/dialogs/UnstakeDialog.vue';
@@ -307,7 +306,7 @@ onMounted(async () => {
   background: transparent !important;
 }
 
-/* Card boxes: surface comes from the shared .glass-panel material (same panel
+/* Card boxes: surface comes from the shared .glass-liquid material (same panel
    the portfolio hero cards carry); only layout here. */
 /* Both cards fill their column, so the delegation and rewards cards share one height. */
 .stk-card {
@@ -511,41 +510,30 @@ onMounted(async () => {
 }
 
 /* ── Actions ── */
-/* Pinned to the card's bottom edge, level with the rewards card beside it. */
 .stk-vote {
+  border-radius: var(--g-r-in, var(--g-r-control));
+  margin-block: var(--g-s-3);
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
   padding: var(--g-s-3) var(--g-s-4);
 }
-.stk-vote-text { display: flex; flex-direction: column; gap: var(--g-s-1); min-width: 0; }
+.stk-vote-text { display: flex; flex-direction: column; flex: 1 1 12rem; gap: var(--g-s-1); min-width: 0; overflow-wrap: anywhere; }
 .stk-vote-title { font-size: 14px; color: var(--g-text-1); }
-.stk-vote-link { flex: none; font-size: 13px; font-weight: 600; color: var(--g-accent); text-decoration: underline; }
+.stk-vote-link { overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--g-accent); text-decoration: underline; }
+.stk-vote-text .t-caption { color: var(--g-text-2); }
+.stk-vote-link:focus-visible { outline: 2px solid var(--g-accent); outline-offset: var(--g-s-1); }
 .stk-acts {
+  flex-wrap: wrap;
   display: flex;
   gap: 8px;
   margin-top: auto;
   padding-top: 14px;
 }
 
-.stk-act {
-  flex: 1;
-  height: 38px !important;
-  border-radius: var(--g-r-control) !important;
-  font-size: 13px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.stk-act--pri {
-  color: var(--g-on-grad) !important;
-}
-
-.stk-act--ghost {
-  border: 1px solid var(--g-hairline-3) !important;
-  color: var(--g-text-2) !important;
-}
+.stk-acts .g-btn { flex: 1 1 8rem; }
 
 /* ── Rewards history: total + column chart (RewardsChart) ── */
 .stk-rhead {

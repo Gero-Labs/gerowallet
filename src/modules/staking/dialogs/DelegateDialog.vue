@@ -4,7 +4,6 @@
     @close="resetState(); $emit('close')"
     :title="t('staking.delegateYourStake')"
     :loading="loading"
-    :min-height="639"
     :subtitle="t('staking.delegateSubtitle', { currency: networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network) })"
   >
     <v-card-text class="px-0 dlg-body" style="z-index: 1" v-if="pool">
@@ -13,7 +12,7 @@
         <div class="dlg-pool-text">
           <div class="t-heading dlg-pool-name">{{ `[${pool.ticker}] ${pool.name}` }}</div>
           <div v-if="pool.description" class="t-body-sm">{{ pool.description }}</div>
-          <div class="dlg-pool-id g-mono">
+          <div class="dlg-pool-id g-mono flex-wrap">
             {{ filters.truncate(pool.pool_id_bech32) }}<CopyButton class="ml-1" :value="pool.pool_id_bech32" x-small></CopyButton><ExplorerLink type="pool" :id="pool.pool_id_bech32" x-small />
           </div>
         </div>
@@ -25,24 +24,24 @@
       <dl class="dlg-tiles">
         <div class="dlg-tile glass-tier">
           <dt class="t-label">{{ $t('staking.ros') }}</dt>
-          <dd class="g-num">{{ pool.ros?.toLocaleString('en-US', { maximumFractionDigits: 2 }) }}%</dd>
+          <dd class="g-num">{{ pool.ros == null ? '—' : pool.ros.toLocaleString(localeTag(i18n.locale), { maximumFractionDigits: 2 }) + '%' }}</dd>
         </div>
         <div class="dlg-tile glass-tier">
           <dt class="t-label">{{ $t('staking.liveSaturation') }}</dt>
-          <dd class="g-num" :style="{ color: Number(pool.live_saturation) >= 90 ? 'var(--g-warning)' : 'var(--g-success)' }">{{ Math.ceil(Number(pool.live_saturation ?? 0)) }}%</dd>
+          <dd class="g-num" :style="{ color: Number(pool.live_saturation) >= 90 ? 'var(--g-warning)' : 'var(--g-success)' }">{{ pool.live_saturation == null ? '—' : Math.ceil(Number(pool.live_saturation)) + '%' }}</dd>
         </div>
         <div class="dlg-tile glass-tier">
           <dt class="t-label">{{ $t('staking.lifetimeBlocks') }}</dt>
-          <dd class="g-num">{{ pool.block_count?.toLocaleString('en-US') }}</dd>
+          <dd class="g-num">{{ pool.block_count?.toLocaleString(localeTag(i18n.locale)) ?? '—' }}</dd>
         </div>
         <div class="dlg-tile glass-tier">
           <dt class="t-label">{{ $t('staking.liveDelegators') }}</dt>
-          <dd class="g-num">{{ pool.live_delegators?.toLocaleString('en-US') }}</dd>
+          <dd class="g-num">{{ pool.live_delegators?.toLocaleString(localeTag(i18n.locale)) ?? '—' }}</dd>
         </div>
       </dl>
 
       <!-- The vote delegate is a separate choice, made in Governance: shown here only when none is set. -->
-      <div v-if="account && !account.drep_id" class="dlg-note" role="status" data-test="delegate-vote-note">
+      <div v-if="account && !account.drep_id" class="dlg-note glass-tier" role="status" data-test="delegate-vote-note">
         <v-icon size="18" class="dlg-note-icon">mdi-information-outline</v-icon>
         <span>
           <strong>{{ $t('staking.voteSeparateTitle') }}</strong>
@@ -72,7 +71,7 @@
       </div>
 
       <p v-if="account" class="t-caption dlg-caption">
-        {{ $t('staking.epochYieldLine', { amount: filters.toCurrency((Number(account.controlled_amount) * Number(pool.ros ?? 0)) / 100 / 73, false, 2, currency) }) }}
+        <span v-if="pool.ros != null">{{ $t('staking.epochYieldLine', { amount: filters.toCurrency((Number(account.controlled_amount) * Number(pool.ros ?? 0)) / 100 / 73, false, 2, currency) }) }}</span>
         {{ $t('staking.canSwitchPools') }}
       </p>
     </v-card-text>
@@ -155,6 +154,8 @@
 import { ref, toRefs, watch, computed } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { useTransactionSigning } from '@/shared/composables/useTransactionSigning';
+import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
@@ -294,25 +295,25 @@ const fallbackImage = (e: Event): void => {
 };
 </script>
 <style scoped>
-.dlg-body { display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
+.dlg-body { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
 .dlg-pool { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--g-s-4); }
 .dlg-pool-text { display: flex; flex-direction: column; gap: var(--g-s-1); min-width: 0; }
-.dlg-pool-id { display: flex; align-items: center; color: var(--g-text-3); }
+.dlg-pool-id { display: flex; align-items: center; color: var(--g-text-2); }
 .dlg-tiles { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--g-s-3); }
-.dlg-tile { padding: var(--g-s-3) var(--g-s-4); display: flex; flex-direction: column; gap: var(--g-s-1); }
+.dlg-tile { border-radius: var(--g-r-in, var(--g-r-control)); padding: var(--g-s-3) var(--g-s-4); display: flex; flex-direction: column; gap: var(--g-s-1); }
 .dlg-tile dd { margin: 0; font-size: 16px; font-weight: 600; color: var(--g-text-1); }
-.dlg-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-control); border: 1px solid var(--g-hairline-2); font-size: 13px; color: var(--g-text-2); }
+.dlg-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-in, var(--g-r-control)); border: 1px solid var(--g-hairline-2); font-size: 13px; color: var(--g-text-2); }
 .dlg-note strong { color: var(--g-text-1); font-weight: 600; }
 .dlg-note a { color: var(--g-accent); }
 .dlg-note-icon { color: var(--g-info); flex: none; }
-.dlg-receipt { padding: var(--g-s-2) var(--g-s-4); display: flex; flex-direction: column; }
+.dlg-receipt { border-radius: var(--g-r-in, var(--g-r-control)); padding: var(--g-s-2) var(--g-s-4); display: flex; flex-direction: column; }
 .dlg-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--g-s-4); padding: var(--g-s-2) 0; border-bottom: 1px solid var(--g-hairline-1); }
 .dlg-row:last-child { border-bottom: 0; }
 .dlg-k { display: flex; flex-direction: column; gap: var(--g-s-1); font-size: 14px; color: var(--g-text-2); }
-.dlg-k small { font-size: 12px; color: var(--g-text-3); }
-.dlg-v { font-size: 14px; color: var(--g-text-1); text-align: right; }
+.dlg-k small { font-size: 12px; color: var(--g-text-2); }
+.dlg-v { min-width: 0; flex-shrink: 0; max-width: 60%; font-size: 14px; color: var(--g-text-1); text-align: right; }
 .dlg-row--total .dlg-k { color: var(--g-text-1); font-weight: 500; }
-.dlg-row--total .dlg-v { font-size: 18px; font-weight: 600; }
+.dlg-row--total .dlg-v { min-width: 0; flex-shrink: 0; max-width: 60%; font-size: 18px; font-weight: 600; }
 .dlg-caption { margin: 0; }
 @media (max-width: 700px) { .dlg-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
