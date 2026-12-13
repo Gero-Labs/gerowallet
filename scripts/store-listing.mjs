@@ -1,0 +1,43 @@
+// The extension's name and summary, per language. The Chrome Web Store reads both
+// from the package's manifest (as `__MSG_extName__` / `__MSG_extDescription__`), and
+// its listing editor offers a language only when the package has a _locales folder
+// for it. The listing description itself is edited in the Developer Dashboard.
+import fs from 'fs-extra';
+import path from 'node:path';
+
+export const DEFAULT_LOCALE = 'en';
+
+// Chrome's limits: name 75 characters, description 132 (store-listing.spec.mjs).
+const NAME = 'Gero Wallet: Cardano & Midnight';
+
+export const STORE_LISTING = {
+  en: {
+    extName: NAME,
+    extNameBeta: `${NAME} (Beta)`,
+    extDescription: 'Non-custodial Cardano and Midnight wallet. Stake, swap, vote and connect to dApps, with Ledger, Trezor or Keystone.',
+  },
+  de: {
+    extName: NAME,
+    extNameBeta: `${NAME} (Beta)`,
+    extDescription: 'Non-Custodial-Wallet für Cardano und Midnight. Staken, tauschen, abstimmen und dApps verbinden, mit Ledger, Trezor oder Keystone.',
+  },
+  es: {
+    extName: NAME,
+    extNameBeta: `${NAME} (Beta)`,
+    extDescription: 'Billetera sin custodia para Cardano y Midnight. Haz staking, intercambia, vota y conecta dApps, con Ledger, Trezor o Keystone.',
+  },
+};
+
+/** The messages.json Chrome expects for one language. */
+export function localeMessages(locale) {
+  const strings = STORE_LISTING[locale];
+  if (!strings) throw new Error(`No store listing strings for ${locale}`);
+  return Object.fromEntries(Object.entries(strings).map(([key, message]) => [key, { message }]));
+}
+
+/** Writes extension/_locales/<locale>/messages.json for every language. */
+export async function writeLocales(extensionDir) {
+  for (const locale of Object.keys(STORE_LISTING)) {
+    await fs.outputJSON(path.join(extensionDir, '_locales', locale, 'messages.json'), localeMessages(locale), { spaces: 2 });
+  }
+}
