@@ -33,6 +33,12 @@ export const AGENT_READS_PER_MINUTE = 30;
 export const AGENT_PAIRING_UNUSED_TTL_MS = 10 * 60_000;
 
 /** Most pairings kept at once. */
+/** A pairing no assistant used for this long is dropped, like an unused one. */
+export const AGENT_PAIRING_IDLE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+/** `lastUsedAt` is rewritten at most this often, so a busy pairing is not a write per frame. */
+export const AGENT_PAIRING_TOUCH_MS = 60 * 60 * 1000;
+/** A connection must stay up this long before a good answer resets the reconnect backoff. */
+export const AGENT_CONNECTION_STABLE_MS = 60 * 1000;
 export const AGENT_MAX_PAIRINGS = 5;
 
 /** Activity entries kept per pairing, and for how long. */

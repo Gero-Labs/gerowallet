@@ -7,7 +7,7 @@
  * bridge refuses closes the connection; Chrome then ends the helper process, and the next attempt
  * starts a new session.
  */
-import { AGENT_HOST_NAME, AGENT_RECONNECT_MAX_MS, AGENT_RECONNECT_MIN_MS } from './config';
+import { AGENT_CONNECTION_STABLE_MS, AGENT_HOST_NAME, AGENT_RECONNECT_MAX_MS, AGENT_RECONNECT_MIN_MS } from './config';
 import type { AgentBridge } from './bridge';
 import { hello } from './protocol';
 
@@ -25,6 +25,7 @@ export interface AgentPortDeps {
   connect: (host: string) => NativePort;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (handle: unknown) => void;
+  now?: () => number;
   log?: (message: string) => void;
 }
 
@@ -32,6 +33,8 @@ export function createAgentPort(deps: AgentPortDeps) {
   let port: NativePort | null = null;
   let timer: unknown = null;
   let delay = AGENT_RECONNECT_MIN_MS;
+  let openedAt = 0;
+  const now = deps.now ?? (() => Date.now());
   // One refresh at a time: a switch flipped twice never opens two connections.
   let chain: Promise<void> = Promise.resolve();
 
@@ -72,6 +75,7 @@ export function createAgentPort(deps: AgentPortDeps) {
       return;
     }
     port = opened;
+    openedAt = now();
     const session = deps.bridge.openSession();
     opened.onDisconnect.addListener(() => {
       if (port !== opened) return;
@@ -89,8 +93,9 @@ export function createAgentPort(deps: AgentPortDeps) {
           retryLater();
           return;
         }
-        // A good answer resets the backoff.
-        delay = AGENT_RECONNECT_MIN_MS;
+        // A good answer resets the backoff only once the connection has stayed up a while, so a
+        // helper that sends one good frame and then a bad one still backs off.
+        if (now() - openedAt >= AGENT_CONNECTION_STABLE_MS) delay = AGENT_RECONNECT_MIN_MS;
         opened.postMessage(outcome.reply);
       }).catch(() => {
         if (port === opened) {

@@ -5545,7 +5545,7 @@ export default {
   'settings.agentAccess.pairStep': 'Ejecuta esto en tu computadora y pega el código cuando te lo pida:',
   'settings.agentAccess.pairWarning': 'Cualquiera con este código puede leer esta billetera hasta que quites la vinculación. Nunca lo pegues en un chat.',
   'settings.agentAccess.pairingName': 'Asistente {id}',
-  'settings.agentAccess.firstUsed': 'Usado por primera vez el {date}',
+  'settings.agentAccess.lastUsed': 'Último uso: {date}',
   'settings.agentAccess.notUsedYet': 'Aún no se usó',
   'settings.agentAccess.activity': 'Actividad',
   'settings.agentAccess.activityEmpty': 'Aún no hay solicitudes.',

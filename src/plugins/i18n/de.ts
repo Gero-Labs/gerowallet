@@ -6177,7 +6177,7 @@ export default {
   'settings.agentAccess.pairStep': 'Führen Sie dies auf Ihrem Computer aus und fügen Sie den Code ein, wenn danach gefragt wird:',
   'settings.agentAccess.pairWarning': 'Wer diesen Code hat, kann dieses Wallet lesen, bis Sie die Kopplung entfernen. Fügen Sie ihn nie in einen Chat ein.',
   'settings.agentAccess.pairingName': 'Assistent {id}',
-  'settings.agentAccess.firstUsed': 'Zuerst verwendet am {date}',
+  'settings.agentAccess.lastUsed': 'Zuletzt verwendet am {date}',
   'settings.agentAccess.notUsedYet': 'Noch nicht verwendet',
   'settings.agentAccess.activity': 'Aktivität',
   'settings.agentAccess.activityEmpty': 'Noch keine Anfragen.',

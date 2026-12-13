@@ -18,7 +18,7 @@
 import { Blockchain } from '@/models/types';
 import { AGENT_BRIDGE_NETWORKS, AGENT_READS_PER_MINUTE } from './config';
 import type { ActivityLog } from './activity';
-import type { PairingStore } from './pairings';
+import { needsTouch, type PairingStore } from './pairings';
 import {
   type AgentErrorCode,
   type AgentFrame,
@@ -86,6 +86,10 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     const wallet = deps.wallet();
 
     if (method === 'wallet_status') {
+      // Needs no scope on purpose: it is how an assistant learns why the other reads refuse
+      // (locked, another wallet, another network). It names the wallet only to a pairing allowed
+      // to read it, and counts against the same rate window as every read.
+      if (!allowRead(pairingId)) return fail('RATE_LIMITED');
       if (!wallet) return { ok: true, result: { wallet: null } };
       const allowed = pairing.walletIds.includes(wallet.id);
       // A wallet the pairing may not read is named by nothing but its existence.
@@ -134,7 +138,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
         if (!verifyFrameMac(key, 'a2w', frame)) return { close: 'BAD_MAC' };
         if (frame.n <= (lastSeq.get(frame.p) ?? 0)) return { close: 'REPLAY' };
         lastSeq.set(frame.p, frame.n);
-        if (pairing.usedAt === null) await deps.pairings.markUsed(frame.p);
+        if (needsTouch(pairing, deps.now())) await deps.pairings.markUsed(frame.p);
 
         const body = readRequestBody(frame.body);
         let response: AgentResponseBody;

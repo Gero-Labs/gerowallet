@@ -82,7 +82,8 @@ function loggedWallet(): AgentLoggedWallet | null {
       transactions: Array.isArray(walletStore.transactions) ? walletStore.transactions : [],
       paymentKeys: (walletStore.keys?.payment ?? []) as AgentKey[],
       locked: {
-        programmable: bigintOf(walletStore.programmableLockedLovelace) + bigintOf(walletStore.programmableLockedLovelaceOutsideStake),
+        programmable: bigintOf(walletStore.programmableLockedLovelace),
+        programmableOutsideStake: bigintOf(walletStore.programmableLockedLovelaceOutsideStake),
         listed: totalListedLockedLovelace(),
         dappStaked: dappStakedLockedLovelace(),
         unconfirmed: totalUnconfirmedLovelace(),

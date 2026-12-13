@@ -5439,7 +5439,7 @@ export default {
   "settings.agentAccess.pairStep": "コンピューターで次のコマンドを実行し、求められたらコードを貼り付けてください：",
   "settings.agentAccess.pairWarning": "このコードを持つ人は、ペアリングを削除するまでこのウォレットを読み取れます。チャットには絶対に貼り付けないでください。",
   "settings.agentAccess.pairingName": "アシスタント{id}",
-  "settings.agentAccess.firstUsed": "初回使用：{date}",
+  "settings.agentAccess.lastUsed": "最終使用：{date}",
   "settings.agentAccess.notUsedYet": "未使用",
   "settings.agentAccess.activity": "アクティビティ",
   "settings.agentAccess.activityEmpty": "リクエストはまだありません。",

@@ -35,7 +35,12 @@ export interface AgentWalletSnapshot {
   tokens: Record<string, AgentToken>;
   transactions: unknown[];
   paymentKeys: AgentKey[];
-  locked: { programmable: bigint; listed: bigint; dappStaked: bigint; unconfirmed: bigint };
+  /**
+   * Every part but `programmableOutsideStake` is inside the provider's stake total and was taken
+   * off the spendable figure; `programmableOutsideStake` (under one of the wallet's payment keys as
+   * owner) was never part of that total.
+   */
+  locked: { programmable: bigint; programmableOutsideStake: bigint; listed: bigint; dappStaked: bigint; unconfirmed: bigint };
 }
 
 export type ReadOutcome = { ok: true; result: unknown } | { ok: false; code: 'BAD_REQUEST' };
@@ -135,7 +140,8 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
       return {
         ok: true,
         result: {
-          // Spendable: the store has already taken off every locked part below.
+          // Spendable: the store has already taken off every `lockedLovelace` part. The
+          // outside-stake share was never in that total, so it is reported on its own.
           spendableLovelace: amount(wallet.account?.controlled_amount),
           withdrawableRewardsLovelace: amount(wallet.account?.withdrawable_amount),
           lockedLovelace: {
@@ -144,6 +150,7 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
             stakedInDapps: amount(wallet.locked.dappStaked),
             unconfirmed: amount(wallet.locked.unconfirmed),
           },
+          programmableTokensOutsideStakeLovelace: amount(wallet.locked.programmableOutsideStake),
         },
       };
     },

@@ -36,7 +36,7 @@
           <div>
             <div class="t-body">{{ t('settings.agentAccess.pairingName', { id: pairing.id }) }}</div>
             <div class="t-caption">
-              {{ pairing.usedAt ? t('settings.agentAccess.firstUsed', { date: formatDate(pairing.usedAt) }) : t('settings.agentAccess.notUsedYet') }}
+              {{ pairing.lastUsedAt ? t('settings.agentAccess.lastUsed', { date: formatDate(pairing.lastUsedAt) }) : t('settings.agentAccess.notUsedYet') }}
             </div>
           </div>
           <div class="agent-access-pairing-actions">

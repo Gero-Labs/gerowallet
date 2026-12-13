@@ -5612,7 +5612,7 @@ export default {
   'settings.agentAccess.pairStep': 'Run this on your computer and paste the code when it asks:',
   'settings.agentAccess.pairWarning': 'Anyone with this code can read this wallet until you remove the pairing. Never paste it into a chat.',
   'settings.agentAccess.pairingName': 'Assistant {id}',
-  'settings.agentAccess.firstUsed': 'First used {date}',
+  'settings.agentAccess.lastUsed': 'Last used {date}',
   'settings.agentAccess.notUsedYet': 'Not used yet',
   'settings.agentAccess.activity': 'Activity',
   'settings.agentAccess.activityEmpty': 'No requests yet.',

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { Blockchain, Network } from '@/models/types';
 import { createActivityLog } from './activity';
 import { type AgentLoggedWallet, AGENT_METHODS, createAgentBridge } from './bridge';
-import { AGENT_PAIRING_UNUSED_TTL_MS, AGENT_READS_PER_MINUTE } from './config';
+import { AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS, AGENT_READS_PER_MINUTE } from './config';
 import { createPairingStore } from './pairings';
 import { type AgentFrame, deriveMacKey, parsePairingCode, sealFrame, verifyFrameMac } from './protocol';
 import type { AgentWalletSnapshot } from './reads';
@@ -24,7 +24,7 @@ const snapshot: AgentWalletSnapshot = {
     { address: 'addr_test1next2', path: "m/1852'/1815'/0'/0/2", used: false },
     { address: 'addr_test1next1', path: "m/1852'/1815'/0'/0/1", used: false },
   ],
-  locked: { programmable: 1n, listed: 2n, dappStaked: 3n, unconfirmed: 4n },
+  locked: { programmable: 1n, programmableOutsideStake: 5n, listed: 2n, dappStaked: 3n, unconfirmed: 4n },
 };
 
 function walletOf(overrides: Partial<AgentLoggedWallet> = {}): AgentLoggedWallet {
@@ -84,6 +84,7 @@ describe('agent bridge', () => {
         spendableLovelace: '12500000',
         withdrawableRewardsLovelace: '300000',
         lockedLovelace: { programmableTokens: '1', marketListings: '2', stakedInDapps: '3', unconfirmed: '4' },
+        programmableTokensOutsideStakeLovelace: '5',
       },
     });
     expect(await call('list_tokens')).toEqual({
@@ -129,6 +130,22 @@ describe('agent bridge', () => {
     expect(await call('get_staking')).toEqual({ ok: false, code: 'RATE_LIMITED' });
     clock += 60_001;
     expect((await call('get_staking')).ok).toBe(true);
+  });
+
+  it('counts wallet_status against the same window', async () => {
+    for (let i = 0; i < AGENT_READS_PER_MINUTE; i++) expect((await call('wallet_status')).ok).toBe(true);
+    expect(await call('wallet_status')).toEqual({ ok: false, code: 'RATE_LIMITED' });
+  });
+
+  it('drops a used pairing left idle too long, and keeps one in use', async () => {
+    await call('wallet_status');
+    clock += AGENT_PAIRING_IDLE_TTL_MS - AGENT_PAIRING_TOUCH_MS;
+    await call('wallet_status');
+    const touched = (await pairings.list())[0];
+    expect(touched.lastUsedAt).toBe(clock);
+    clock += AGENT_PAIRING_IDLE_TTL_MS + 1;
+    expect(await pairings.list()).toEqual([]);
+    expect(await bridge.handle(sealFrame(key, 'a2w', pairingId, session, seq + 1, { m: 'wallet_status' }))).toEqual({ close: 'UNKNOWN_PAIRING' });
   });
 
   it('closes on a replay, a bad MAC, an unknown pairing or another session', async () => {

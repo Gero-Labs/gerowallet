@@ -6,7 +6,7 @@
  * derived MAC key, never the secret the person copied. Only the worker reads or writes them; pages
  * get `PairingView`s, which carry no key.
  */
-import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
+import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
 import { deriveMacKey, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protocol';
 
 export const PAIRING_PREFIX = 'agentPairing:';
@@ -38,6 +38,8 @@ export interface PairingRecord {
   createdAt: number;
   /** First time an assistant's frame verified; null until then. */
   usedAt: number | null;
+  /** Last time a frame verified, to the hour (`AGENT_PAIRING_TOUCH_MS`); null until first use. */
+  lastUsedAt: number | null;
   /** Wallet ids this pairing may read. */
   walletIds: number[];
   scopes: AgentScopes;
@@ -48,6 +50,7 @@ export interface PairingView {
   id: string;
   createdAt: number;
   usedAt: number | null;
+  lastUsedAt: number | null;
   walletIds: number[];
   scopes: AgentScopes;
 }
@@ -64,7 +67,7 @@ export type CreatePairingResult =
   | { ok: false; code: 'TOO_MANY' | 'NO_WALLET' };
 
 function viewOf(record: PairingRecord): PairingView {
-  return { id: record.id, createdAt: record.createdAt, usedAt: record.usedAt, walletIds: [...record.walletIds], scopes: { ...record.scopes } };
+  return { id: record.id, createdAt: record.createdAt, usedAt: record.usedAt, lastUsedAt: record.lastUsedAt, walletIds: [...record.walletIds], scopes: { ...record.scopes } };
 }
 
 function isRecord(value: unknown): value is PairingRecord {
@@ -74,14 +77,21 @@ function isRecord(value: unknown): value is PairingRecord {
     && typeof r.keyHex === 'string' && /^[0-9a-f]{64}$/.test(r.keyHex)
     && typeof r.createdAt === 'number'
     && (r.usedAt === null || typeof r.usedAt === 'number')
+    && (r.lastUsedAt === null || typeof r.lastUsedAt === 'number')
     && Array.isArray(r.walletIds) && r.walletIds.every(id => Number.isSafeInteger(id))
     && !!r.scopes && typeof r.scopes === 'object'
     && AGENT_SCOPE_KEYS.every(key => typeof (r.scopes as Record<string, unknown>)[key] === 'boolean');
 }
 
-/** A pairing that no assistant used within its window is dropped. */
+/** A pairing no assistant used within its window, or for `AGENT_PAIRING_IDLE_TTL_MS` since, is dropped. */
 function expired(record: PairingRecord, now: number): boolean {
-  return record.usedAt === null && now - record.createdAt > AGENT_PAIRING_UNUSED_TTL_MS;
+  if (record.usedAt === null) return now - record.createdAt > AGENT_PAIRING_UNUSED_TTL_MS;
+  return now - (record.lastUsedAt ?? record.usedAt) > AGENT_PAIRING_IDLE_TTL_MS;
+}
+
+/** Whether a verified frame should rewrite the pairing's use times. */
+export function needsTouch(record: PairingRecord, now: number): boolean {
+  return record.usedAt === null || record.lastUsedAt === null || now - record.lastUsedAt >= AGENT_PAIRING_TOUCH_MS;
 }
 
 export function createPairingStore(kv: AgentKv, deps: { now: () => number; random: (length: number) => Uint8Array }) {
@@ -128,6 +138,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
         keyHex: toHex(deriveMacKey(secret, id)),
         createdAt: deps.now(),
         usedAt: null,
+        lastUsedAt: null,
         walletIds: [walletId],
         scopes: { ...DEFAULT_SCOPES },
       };
@@ -139,8 +150,9 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
 
     async markUsed(id: string): Promise<void> {
       const record = await this.get(id);
-      if (!record || record.usedAt !== null) return;
-      await kv.set(`${PAIRING_PREFIX}${id}`, { ...record, usedAt: deps.now() });
+      const now = deps.now();
+      if (!record || !needsTouch(record, now)) return;
+      await kv.set(`${PAIRING_PREFIX}${id}`, { ...record, usedAt: record.usedAt ?? now, lastUsedAt: now });
     },
 
     async remove(id: string): Promise<void> {
