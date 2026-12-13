@@ -171,6 +171,10 @@ async function refresh(): Promise<void> {
 
 function toggle(on: boolean): Promise<void> {
   return run('toggle', async () => {
+    // Turning it on asks for the permission in the same click, the browser's first call in it
+    // (the browser asks only in answer to the person). Declined: access is still on and the
+    // Allow card below asks again.
+    if (on && status.value?.permission === false) await chrome.permissions.request(NATIVE_MESSAGING);
     await client.setEnabled(on);
     await refresh();
   });
