@@ -2,7 +2,7 @@
   <v-row v-if="visible" no-gutters class="py-2">
     <v-col cols="9" class="text-left">
       <div class="agent-access-title">
-        <h3 style="color: var(--g-text-0)">{{ t('settings.agentAccess.title') }}</h3>
+        <h3 class="agent-access-heading">{{ t('settings.agentAccess.title') }}</h3>
         <span v-if="status?.enabled" class="t-caption">
           {{ status.connected ? t('settings.agentAccess.statusConnected') : t('settings.agentAccess.statusNotConnected') }}
         </span>
@@ -10,7 +10,7 @@
       <span class="helper my-0">{{ t('settings.agentAccess.helper') }}</span>
       <p class="t-caption mb-0 mt-1">{{ t('settings.agentAccess.networksOnly', { networks: networkList }) }}</p>
     </v-col>
-    <v-col cols="3" style="display: flex;">
+    <v-col cols="3" class="agent-access-action">
       <ToggleSwitch
         text-left="OFF"
         text-right="ON"
@@ -18,7 +18,7 @@
         :model-value="status?.enabled === true"
         :disabled="busy !== null || !status"
         :label="t('settings.agentAccess.title')"
-        style="margin: auto"
+        class="agent-access-toggle"
         @update:model-value="toggle($event === true)"
       />
     </v-col>
@@ -245,6 +245,18 @@ onMounted(refresh);
   display: flex;
   align-items: baseline;
   gap: var(--g-s-2);
+}
+
+.agent-access-heading {
+  color: var(--g-text-0);
+}
+
+.agent-access-action {
+  display: flex;
+}
+
+.agent-access-toggle {
+  margin: auto;
 }
 
 .agent-access-body {
