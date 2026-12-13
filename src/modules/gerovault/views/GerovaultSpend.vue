@@ -764,7 +764,7 @@ async function refreshReview(): Promise<void> {
   const next = await reviewBundle(active.bundle, current.context, {
     currentSlot: currentSlot.value,
     knownVaults: current.knownVaults,
-    ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId })),
+    ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId, bodyCbor: active.bundle.bodyCbor })),
   });
   // Kept only while the session still holds the transaction it describes.
   if (session.value?.bundle.txId === active.bundle.txId) review.value = next;

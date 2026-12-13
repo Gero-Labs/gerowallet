@@ -161,8 +161,7 @@ import { confirmNoDustRegistration } from '@/modules/gerovault/dust/dustChain';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
-import { plutusV3CostModel } from '@/modules/gerovault/dust/scriptData';
-import { networkStore } from '@/stores/networkStore';
+import { readDustProtocol } from '@/modules/gerovault/dust/protocol';
 import {
   addSignature,
   assembleTransaction,
@@ -239,7 +238,7 @@ async function refreshReview(): Promise<void> {
   const next = await reviewBundle(active.bundle, current.context, {
     currentSlot: currentSlot.value,
     knownVaults: current.knownVaults,
-    ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId })),
+    ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId, bodyCbor: active.bundle.bodyCbor })),
   });
   // Kept only while the session still holds the transaction it describes.
   if (session.value?.bundle.txId === active.bundle.txId) review.value = next;
@@ -369,9 +368,12 @@ async function submit(): Promise<void> {
     if (!reviewMatches()) return;
     if (review.value?.status !== 'ready') return;
     const sheet = review.value;
+    const protocol = plan.value.plutus ? await readDustProtocol(current.context.network) : null;
+    if (plan.value.plutus && !protocol) throw new VaultSpendError('PARAMS_UNAVAILABLE', 'Current DUST parameters unavailable');
+    if (session.value?.bundle.txId !== active.bundle.txId || !reviewMatches()) return;
     const txCbor = assembleTransaction(active.bundle, current.context, active.collection, {
       review: sheet,
-      ...(sheet.operation ? { plutusV3CostModel: plutusV3CostModel(networkStore.epochParams?.costModels) } : {}),
+      ...(protocol ? { plutusV3CostModel: protocol.plutusV3CostModel } : {}),
     });
     // A registration is checked against the chain once more right before it goes out: a second one
     // for the same credential would make the credential generate nothing.

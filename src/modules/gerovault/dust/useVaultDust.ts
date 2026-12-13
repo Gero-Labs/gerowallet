@@ -5,7 +5,7 @@
  * so the signatures screen shows its sheet. Nothing here signs.
  */
 import { computed, ref, shallowRef, watch, type Ref } from 'vue';
-import type { Cardano } from '@cardano-sdk/core';
+import { Cardano } from '@cardano-sdk/core';
 import type { MidnightDustRegistrationStatusDto } from '@/api/midnight-api';
 import { Blockchain, type Wallet } from '@/models/types';
 import { VAULT_NETWORKS, vaultNetworkOf, type UnsignedTxBundle, type VaultRecord } from '@/modules/gerovault/contracts';
@@ -19,6 +19,7 @@ import { isBitcoinTip, networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import { walletDisplayName } from '@/shared/utils/walletAccount';
 import { buildVaultOperation, type OperationRequest } from './buildOperation';
+import { readDustProtocol } from './protocol';
 import { recordBuiltOperation } from './builtOperations';
 import {
   cnightHeld,
@@ -157,12 +158,18 @@ export function useVaultDust(record: Ref<VaultRecord | undefined>, utxos: Ref<re
     // read must not let a second registration through. Any read error refuses.
     const chain = await freshStakeChainState(ctx);
     if (request.kind === 'dust_register' || request.kind === 'stake_deregister') await confirmNoDustRegistration(ctx);
+    const protocol = collateral ? await readDustProtocol(current.network) : null;
+    if (collateral && !protocol) return spendError('PARAMS_UNAVAILABLE', 'The current Plutus V3 parameters could not be read');
     const built = await buildVaultOperation({
       context: ctx,
       utxos: utxos.value,
       request,
       chain,
-      protocolParameters: params,
+      protocolParameters: protocol ? {
+        ...params,
+        collateralPercentage: protocol.collateralPercentage,
+        costModels: new Map([[Cardano.PlutusLanguageVersion.V3, [...protocol.plutusV3CostModel]]]),
+      } : params,
       currentSlot: currentSlot.value,
       ...(collateral ? { collateral, evaluate: nexusScriptEvaluator(current.network) } : {}),
     });

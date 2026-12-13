@@ -39,6 +39,7 @@ import { knownVaultsOf, reviewBundle } from './review';
 import { accountFirstAddress, signCollateralWithRootKey, signerSupport, signWithRootKey, type SignerWallet } from './signer';
 import { backupSpendContextOf, spendContextOf, type VaultSpendContext } from './vaultSpendContext';
 import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
+import { usesDustPolicy, type DustProtocol } from '@/modules/gerovault/dust/protocol';
 import { witnessPlanOf } from '@/modules/gerovault/dust/operations';
 import { createWitnessFile, verifyOwnWitness } from './witnesses';
 
@@ -132,10 +133,8 @@ export interface SignVaultBundleDeps {
    * no Gero service, so no synced tip either (GV-71). Default: this device's clock.
    */
   clockSlot?(network: VaultNetwork): number | null;
-  /** The worker's own collateral percentage of the protocol, for a DUST operation's collateral bound. */
-  collateralPercentage?(network: VaultNetwork): number | null;
-  /** The worker's own Plutus V3 cost model, for a DUST operation's script data hash. */
-  plutusV3CostModel?(network: VaultNetwork): readonly number[] | null;
+  /** The background reads the current network parameters independently of the page. */
+  dustProtocol?(network: VaultNetwork): Promise<DustProtocol | null>;
   /** Whether this device built `txId` for this wallet (`builtOperations.ts`). */
   builtHere?(walletId: number, txId: string): Promise<boolean>;
   now?(): number;
@@ -177,7 +176,7 @@ function wipeHanded(value: unknown): void {
 export async function checkedSignRequest(
   wallet: SignBundleWallet,
   input: { readonly vaultId?: unknown; readonly bundle?: unknown },
-  deps: Pick<SignVaultBundleDeps, 'getVault' | 'acceptedVaults' | 'currentSlot' | 'clockSlot' | 'now' | 'collateralPercentage' | 'plutusV3CostModel' | 'builtHere'>,
+  deps: Pick<SignVaultBundleDeps, 'getVault' | 'acceptedVaults' | 'currentSlot' | 'clockSlot' | 'now' | 'dustProtocol' | 'builtHere'>,
 ): Promise<{ readonly record: VaultRecord; readonly context: VaultSpendContext; readonly bundle: UnsignedTxBundle; readonly plan: ReturnType<typeof witnessPlanOf>; readonly ownCollateral: boolean }> {
   const vaultId = input.vaultId;
   if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return fail('not-found');
@@ -205,15 +204,14 @@ export async function checkedSignRequest(
   const clock = (network: VaultNetwork) => backupPathSlotAt(network, deps.now?.() ?? Date.now()) ?? null;
   // Everything the sheet checks a DUST operation's collateral and scripts against is this worker's
   // own: its protocol parameters, this wallet's first address, and whether this device built it.
-  const collateralPercentage = deps.collateralPercentage?.(record.network) ?? null;
-  const costModel = deps.plutusV3CostModel?.(record.network) ?? null;
-  const ownFirstAddress = await accountFirstAddress(wallet.publicKey, record.network);
-  const builtHere = deps.builtHere ? await deps.builtHere(wallet.id, bundle.txId).catch(() => false) : false;
+  const plutus = usesDustPolicy(record.network, bundle.bodyCbor);
+  const protocol = plutus ? await deps.dustProtocol?.(record.network) : undefined;
+  const ownFirstAddress = plutus ? await accountFirstAddress(wallet.publicKey, record.network) : undefined;
+  const builtHere = plutus && deps.builtHere ? await deps.builtHere(wallet.id, bundle.txId).catch(() => false) : false;
   const review = await reviewBundle(bundle, context, {
     currentSlot: backupPath ? (deps.clockSlot ?? clock)(record.network) : deps.currentSlot(record.network),
     knownVaults: knownVaultsOf(await deps.acceptedVaults(wallet.id, record.network), record.vaultId),
-    ...(collateralPercentage !== null ? { collateralPercentage } : {}),
-    ...(costModel !== null ? { plutusV3CostModel: costModel } : {}),
+    ...protocol,
     ...(ownFirstAddress ? { ownCollateralAddressHex: ownFirstAddress.hex } : {}),
     builtHere,
   });

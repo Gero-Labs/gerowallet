@@ -145,9 +145,7 @@ import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
 import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
-import { vaultNetworkOf } from '@/modules/gerovault/contracts';
-import { MAX_COLLATERAL_PERCENTAGE } from '@/modules/gerovault/dust/operations';
-import { plutusV3CostModel } from '@/modules/gerovault/dust/scriptData';
+import { readDustProtocol } from '@/modules/gerovault/dust/protocol';
 import { wasBuiltHere } from '@/modules/gerovault/dust/builtOperations';
 import { vaultStore } from '@/db/vaultStore';
 import { keylessVaultStore } from '@/db/keylessVaultStore';
@@ -3232,13 +3230,7 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
       const tip = NetworkStore.state.tip;
       return tip && !isBitcoinTip(tip) ? slotOnNetwork(network, Number(tip.slot), Date.now()) : null;
     },
-    // The worker's own protocol parameters: those of the wallet's network, and only for that network.
-    collateralPercentage: (network) => {
-      if (vaultNetworkOf(walletBg?.network) !== network) return null;
-      const percentage = NetworkStore.state.epochParams?.collateralPercentage;
-      return typeof percentage === 'number' && Number.isSafeInteger(percentage) && percentage > 0 && percentage <= MAX_COLLATERAL_PERCENTAGE ? percentage : null;
-    },
-    plutusV3CostModel: (network) => (vaultNetworkOf(walletBg?.network) === network ? plutusV3CostModel(NetworkStore.state.epochParams?.costModels) ?? null : null),
+    dustProtocol: readDustProtocol,
     builtHere: (walletId, txId) => wasBuiltHere(walletId, txId),
   };
 };
