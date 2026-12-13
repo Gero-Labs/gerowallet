@@ -117,7 +117,7 @@ async function storedLocale(): Promise<string> {
   try {
     const saved = (await chrome.storage.local.get('geroStore')) as Record<string, { config?: { locale?: string } } | undefined>;
     // Normalized once here, so rendering, registration and device recovery all
-    // see the same ready locale ('us' | 'de' | 'es', anything else is 'us').
+    // see the same ready locale (a key of READY_LANGUAGES; anything else is 'us').
     return pushLocale(saved?.['geroStore']?.config?.locale);
   } catch { return 'us'; }
 }

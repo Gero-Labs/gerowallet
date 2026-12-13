@@ -15,7 +15,7 @@
  * Languages that are ready for production use
  * Only these languages will be shown in the language selector
  */
-export const READY_LANGUAGES = ['us', 'de', 'es'] as const;
+export const READY_LANGUAGES = ['us', 'de', 'es', 'jp'] as const;
 
 export type ReadyLanguage = typeof READY_LANGUAGES[number];
 
@@ -29,8 +29,8 @@ export type ReadyLanguage = typeof READY_LANGUAGES[number];
  *
  * A language is listed here BEFORE it is ready: its row does nothing until its
  * key is in READY_LANGUAGES, and then nothing that reads this table falls back
- * to English without a warning. Japanese ('jp') is wired and not ready: it has
- * no catalog yet. `localeWiring.spec.ts` names what a ready language still needs.
+ * to English without a warning. `localeWiring.spec.ts` names what a ready
+ * language still needs.
  */
 export const LOCALE_TAGS: Readonly<Record<string, { tag: string; language: string }>> = {
   us: { tag: 'en-US', language: 'en' },

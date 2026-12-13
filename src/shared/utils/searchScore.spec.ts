@@ -13,6 +13,20 @@ describe('search accent folding', () => {
     expect(scoreMatch('Configuracion', 'configuración')).toBe(100);
   });
 
+  it('keeps the voicing marks of Japanese, which are combining marks to Unicode', () => {
+    expect(foldForSearch('パスワード')).toBe('パスワード');
+    expect(foldForSearch('ガード')).not.toBe(foldForSearch('カード'));
+    expect(scoreMatch('カード', 'ガード')).toBe(0);
+    expect(scoreMatch('送信パスワード', 'パスワード')).toBe(30);
+    expect(scoreMatch('ウォレット名', 'ウォレット')).toBe(80);
+  });
+
+  it('folds the width a Japanese keyboard may type in', () => {
+    expect(foldForSearch('ｳｫﾚｯﾄ')).toBe('ウォレット');
+    expect(foldForSearch('ｶﾞｰﾄﾞ')).toBe('ガード');
+    expect(scoreMatch('ADAを送信', 'ＡＤＡ')).toBe(80);
+  });
+
   it('still ranks the same way for plain ASCII', () => {
     expect(scoreMatch('Staking', 'staking')).toBe(100);
     expect(scoreMatch('Staking rewards', 'stak')).toBe(80);

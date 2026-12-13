@@ -1,7 +1,7 @@
 <template>
   <div class="no-wallet-screen">
     <div class="content">
-      <img :src="geroLogo" alt="Gero" class="mb-4" style="width: 64px; height: 64px;" />
+      <img :src="geroLogo" :alt="$t('common.geroLogo')" class="mb-4" style="width: 64px; height: 64px;" />
       <h2 class="white--text text-h5 mb-2">{{ $t('miniGero.welcome') }}</h2>
       <p class="grey--text text-body-2 text-center mb-6">
         {{ $t('miniGero.createOrImport') }}
