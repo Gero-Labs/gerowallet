@@ -13,10 +13,11 @@
  *
  * Kept free of page-only imports: the background imports this file.
  */
-import { Bip32PrivateKey, Bip32PublicKey, ready } from '@cardano-sdk/crypto';
+import { Cardano } from '@cardano-sdk/core';
+import { Bip32PrivateKey, Bip32PublicKey, Hash28ByteBase16, ready } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { bech32, bech32m } from 'bech32';
-import { CARDANO_COIN_TYPE, CIP146_ACCOUNT, CIP1854_PURPOSE, ROLE, type Role } from '@/shared/gerovault';
+import { CARDANO_COIN_TYPE, CIP146_ACCOUNT, CIP1854_PURPOSE, ROLE, type Role, type VaultNetwork } from '@/shared/gerovault';
 import type { VaultVkeyWitness } from '@/modules/gerovault/contracts';
 import { withDerivedKey } from '@/modules/gerovault/keyWipe';
 import { WalletType, type Wallet } from '@/models/types';
@@ -110,6 +111,34 @@ export async function accountCollateralKeyHash(accountPublicKey: unknown): Promi
     }
     await ready();
     return Bip32PublicKey.fromBytes(Uint8Array.from(bech32.fromWords(words))).derive([0, 0]).toRawKey().hash().hex();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A wallet's first address (payment key `0/0`, stake key `2/0`) from its CIP-1852 account public
+ * key, bech32 and raw hex: the one address its collateral may come from, and the one its
+ * background signs collateral for. Undefined for anything that is not an account public key.
+ */
+export async function accountFirstAddress(accountPublicKey: unknown, network: VaultNetwork): Promise<{ bech32: string; hex: string } | undefined> {
+  if (typeof accountPublicKey !== 'string' || accountPublicKey.length === 0) return undefined;
+  try {
+    let words: number[];
+    try {
+      words = bech32.decode(accountPublicKey, 1023).words;
+    } catch {
+      words = bech32m.decode(accountPublicKey, 1023).words;
+    }
+    await ready();
+    const account = Bip32PublicKey.fromBytes(Uint8Array.from(bech32.fromWords(words)));
+    const credential = (role: number): Cardano.Credential => ({
+      type: Cardano.CredentialType.KeyHash,
+      hash: Hash28ByteBase16(account.derive([role, 0]).toRawKey().hash().hex()),
+    });
+    const id = network === 'mainnet' ? Cardano.NetworkId.Mainnet : Cardano.NetworkId.Testnet;
+    const address = Cardano.BaseAddress.fromCredentials(id, credential(0), credential(2)).toAddress();
+    return { bech32: address.toBech32(), hex: address.toBytes() };
   } catch {
     return undefined;
   }

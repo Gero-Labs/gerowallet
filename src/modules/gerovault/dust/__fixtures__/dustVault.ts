@@ -81,12 +81,18 @@ export async function ownerOfWallet(wallet: CollateralWallet, index: number): Pr
  * A transaction that creates a registration output (the validator's address, its token and the
  * datum with its exact bytes) and returns it as a UTxO. The rest of its outputs are `others`.
  */
-export function registrationFunding(stakeScriptHash: string, dustHex = TEST_DUST_HEX, lovelace = 1_353_340n, seed = 7): FundingTx {
+export function registrationFunding(
+  stakeScriptHash: string,
+  dustHex = TEST_DUST_HEX,
+  lovelace = 1_353_340n,
+  seed = 7,
+  variant: { readonly datumCbor?: string; readonly address?: string } = {},
+): FundingTx {
   const validator = mappingValidatorFor('preprod')!;
   const token = Cardano.AssetId(validator.scriptHash);
-  const datumCbor = encodeScriptMappingDatum(stakeScriptHash, dustHex);
+  const datumCbor = variant.datumCbor ?? encodeScriptMappingDatum(stakeScriptHash, dustHex);
   const output = Serialization.TransactionOutput.fromCore({
-    address: Cardano.PaymentAddress(validator.address),
+    address: Cardano.PaymentAddress(variant.address ?? validator.address),
     value: { coins: lovelace, assets: new Map([[token, 1n]]) },
   });
   output.setDatum(Serialization.Datum.newInlineData(Serialization.PlutusData.fromCbor(HexBlob(datumCbor))));
@@ -144,3 +150,32 @@ export const measuredEvaluator: ScriptEvaluator = async (txCbor: string) => {
 
 /** The protocol's collateral percentage on preprod, as the sheet takes it. */
 export const COLLATERAL_PERCENTAGE = 150;
+
+/** Preprod's Plutus V3 cost model of the fixtures, as a device holds it. */
+export const COST_MODEL_V3: readonly number[] = [...PREPROD_V3_COST_MODEL_EPOCH_327];
+
+/** A UTxO as Nexus's address and credential reads answer it, inline datum as bare CBOR hex. */
+export function nexusRow([input, output]: Cardano.Utxo): Record<string, unknown> {
+  return {
+    txHash: String(input.txId),
+    txIndex: input.index,
+    address: String(output.address),
+    value: String(output.value.coins),
+    assetList: [...(output.value.assets ?? [])].map(([unit, quantity]) => ({ unit: String(unit), quantity: String(quantity) })),
+    ...(output.datum ? { inlineDatum: Serialization.PlutusData.fromCore(output.datum).toCbor() } : {}),
+  };
+}
+
+/** The same datum another wallet might write: definite-length lists instead of this wallet's indefinite ones. */
+export function definiteMappingDatum(stakeScriptHash: string, dustHex = TEST_DUST_HEX): string {
+  return `d87982d87a81581c${stakeScriptHash}5821${dustHex}`;
+}
+
+/** The validator's payment credential under a stake part: a registration another wallet may have made. */
+export function stakedValidatorAddress(stakeHash = 'ef'.repeat(28)): string {
+  return Cardano.BaseAddress.fromCredentials(
+    Cardano.NetworkId.Testnet,
+    { type: Cardano.CredentialType.ScriptHash, hash: mappingValidatorFor('preprod')!.scriptHash as unknown as Cardano.Credential['hash'] },
+    { type: Cardano.CredentialType.KeyHash, hash: stakeHash as unknown as Cardano.Credential['hash'] },
+  ).toAddress().toBech32();
+}

@@ -108,7 +108,7 @@
           :review="review"
           :network="ready.context.network"
           :payment-script-hash="ready.context.paymentScriptHash"
-          :own-collateral-key-hash="ownCollateralKeyHash"
+          :own-collateral-address-hex="ownCollateralAddressHex"
           :collateral-provider="collateralProvider"
           :details="detailsVisible"
         />
@@ -164,12 +164,12 @@ import { errorText, participantName, tokenName, unavailableKey } from '@/modules
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
-import { accountCollateralKeyHash, signerSupport } from '@/modules/gerovault/spend/signer';
+import { accountFirstAddress, signerSupport } from '@/modules/gerovault/spend/signer';
 import { PLAIN_SPEND_PLAN, witnessPlanOf } from '@/modules/gerovault/dust/operations';
+import { deviceSheetOptions } from '@/modules/gerovault/dust/sheetOptions';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
-import { networkStore } from '@/stores/networkStore';
 import { addSignature, signingProgress, verifyWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
@@ -278,11 +278,6 @@ function readForm(): SpendRecipient[] | null {
 const sessionKey = computed(() => (ready.value && walletId.value !== null ? spendSessionKey(walletId.value, ready.value.context.vaultId) : null));
 const session = computed(() => (sessionKey.value ? spendSession(sessionKey.value) ?? null : null));
 const review = ref<SpendReview | null>(null);
-/** The protocol's collateral percentage, which bounds a DUST operation's collateral on the sheet. */
-const collateralOption = (): { collateralPercentage?: number } => {
-  const percentage = networkStore.epochParams?.collateralPercentage;
-  return typeof percentage === 'number' ? { collateralPercentage: percentage } : {};
-};
 /** What the witness set needs beyond payment signatures: read from this device's own sheet. */
 const plan = computed(() => (ready.value && review.value?.status === 'ready' ? witnessPlanOf(review.value.operation, ready.value.context) : PLAIN_SPEND_PLAN));
 /** The owner whose signature file carried the collateral witness: the proposer, by their label. */
@@ -293,10 +288,11 @@ const collateralProvider = computed(() => {
   const index = current.context.owners.indexOf(provider.signer.credential);
   return participantName(provider.signer, t('gerovault.spend.signers.owner', { n: index + 1 }));
 });
-/** This wallet's first address key hash, so the sheet can say a DUST operation's collateral is its own. */
-const ownCollateralKeyHash = ref<string | null>(null);
-watch(() => wallet.value?.publicKey, key => {
-  void accountCollateralKeyHash(key).then(hash => { ownCollateralKeyHash.value = hash ?? null; });
+/** This wallet's first address, raw hex, so the sheet can say a DUST operation's collateral is its own. */
+const ownCollateralAddressHex = ref<string | null>(null);
+watch([() => wallet.value?.publicKey, () => ready.value?.context.network], ([key, network]) => {
+  if (!network) return;
+  void accountFirstAddress(key, network).then(address => { ownCollateralAddressHex.value = address?.hex ?? null; });
 }, { immediate: true });
 const phase = computed<'form' | 'review'>(() => (session.value && review.value ? 'review' : 'form'));
 const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context, plan.value) : null));
@@ -311,7 +307,11 @@ async function refreshReview(): Promise<void> {
     review.value = null;
     return;
   }
-  review.value = await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults, ...collateralOption() });
+  review.value = await reviewBundle(active.bundle, current.context, {
+        currentSlot: currentSlot.value,
+        knownVaults: current.knownVaults,
+        ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId })),
+      });
 }
 
 async function build(): Promise<void> {

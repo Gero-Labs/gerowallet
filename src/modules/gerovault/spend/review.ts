@@ -166,6 +166,12 @@ export interface ReviewOptions {
   readonly knownVaults?: readonly KnownVault[];
   /** The protocol's collateral percentage, for a DUST operation's collateral bound. */
   readonly collateralPercentage?: number;
+  /** The protocol's Plutus V3 cost model, for a DUST operation's script data hash. */
+  readonly plutusV3CostModel?: readonly number[];
+  /** This wallet's own first address, raw hex: its ADA is collateral only for what this device built. */
+  readonly ownCollateralAddressHex?: string;
+  /** Whether this device built this transaction. */
+  readonly builtHere?: boolean;
 }
 
 class TokenSum {
@@ -203,7 +209,12 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
   const isOperation = hasOperationFields(summary);
   let operation: VaultOperation | undefined;
   if (isOperation) {
-    const reading = readOperation(summary, context, options.collateralPercentage !== undefined ? { collateralPercentage: options.collateralPercentage } : {});
+    const reading = readOperation(summary, context, {
+      ...(options.collateralPercentage !== undefined ? { collateralPercentage: options.collateralPercentage } : {}),
+      ...(options.plutusV3CostModel !== undefined ? { plutusV3CostModel: options.plutusV3CostModel } : {}),
+      ...(options.ownCollateralAddressHex !== undefined ? { ownCollateralAddressHex: options.ownCollateralAddressHex } : {}),
+      ...(options.builtHere !== undefined ? { builtHere: options.builtHere } : {}),
+    });
     if (reading.status === 'operation') operation = reading.operation;
     else for (const refusal of reading.refusals) refuse(refusal.code, refusal.path, refusal.detail);
   }

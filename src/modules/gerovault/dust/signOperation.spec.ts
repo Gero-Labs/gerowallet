@@ -15,7 +15,7 @@ import { fundingTransaction, lovelaceOutput, testOwner, testReader, testVaultRec
 import { buildVaultOperation, type OperationRequest } from './buildOperation';
 import { dustAddressOf } from './mappingValidator';
 import { witnessPlanOf } from './operations';
-import { COLLATERAL_PERCENTAGE, OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, measuredEvaluator, ownerOfWallet, type CollateralWallet } from './__fixtures__/dustVault';
+import { COLLATERAL_PERCENTAGE, COST_MODEL_V3, OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, measuredEvaluator, ownerOfWallet, type CollateralWallet } from './__fixtures__/dustVault';
 
 const TIP = 80_000_000;
 const TX_ID = 'c0'.repeat(32);
@@ -93,6 +93,9 @@ function background(who: number) {
     acceptedVaults: vi.fn(async () => [records[who]]),
     currentSlot: () => TIP + 30,
     collateralPercentage: () => COLLATERAL_PERCENTAGE,
+    plutusV3CostModel: () => COST_MODEL_V3,
+    // Owner 0's device proposed the bundles here.
+    builtHere: async () => who === 0,
     now: () => 1_700_000_005_000,
   };
   return { deps, walletRecord, opened: () => opened };
@@ -101,7 +104,7 @@ function background(who: number) {
 describe('signing an operation in the background', () => {
   it('signs a DUST registration with the payment and stake keys, and the proposer\'s collateral', async () => {
     const bundle = await bundleFor({ kind: 'dust_register', dustAddress: dustAddressOf('preprod', TEST_DUST_HEX) });
-    const review = await reviewBundle(bundle, vault, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE });
+    const review = await reviewBundle(bundle, vault, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL_V3 });
     if (review.status !== 'ready') throw new Error('refused');
     const plan = witnessPlanOf(review.operation, vault);
 
@@ -126,6 +129,27 @@ describe('signing an operation in the background', () => {
     proposer.deps.collateralPercentage = () => null;
     await expect(signVaultBundleFlow({ walletId: proposer.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, proposer.deps))
       .rejects.toMatchObject({ code: 'bundle-refused', detail: 'collateral_shape' });
+    expect(proposer.deps.decryptRootKey).not.toHaveBeenCalled();
+  });
+
+  it('never puts up this wallet\'s collateral for a transaction another device built', async () => {
+    const bundle = await bundleFor({ kind: 'dust_register', dustAddress: dustAddressOf('preprod', TEST_DUST_HEX) });
+    const elsewhere = background(0);
+    elsewhere.deps.builtHere = async () => false;
+    await expect(signVaultBundleFlow({ walletId: elsewhere.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, elsewhere.deps))
+      .rejects.toMatchObject({ code: 'bundle-refused', detail: 'collateral_not_built_here' });
+    expect(elsewhere.deps.decryptRootKey).not.toHaveBeenCalled();
+  });
+
+  it('refuses a body whose script data hash is not what the worker\'s own cost model gives', async () => {
+    const bundle = await bundleFor({ kind: 'dust_register', dustAddress: dustAddressOf('preprod', TEST_DUST_HEX) });
+    const proposer = background(0);
+    proposer.deps.plutusV3CostModel = () => COST_MODEL_V3.map((n, i) => (i === 3 ? n + 1 : n));
+    await expect(signVaultBundleFlow({ walletId: proposer.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, proposer.deps))
+      .rejects.toMatchObject({ code: 'bundle-refused', detail: 'script_data_hash_shape' });
+    proposer.deps.plutusV3CostModel = () => null;
+    await expect(signVaultBundleFlow({ walletId: proposer.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, proposer.deps))
+      .rejects.toMatchObject({ code: 'bundle-refused', detail: 'script_data_hash_shape' });
     expect(proposer.deps.decryptRootKey).not.toHaveBeenCalled();
   });
 

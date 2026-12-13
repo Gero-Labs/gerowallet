@@ -27,6 +27,8 @@
  * - `NO_COLLATERAL`: the proposer's wallet has no ADA-only UTxO to put up as collateral.
  * - `SCRIPT_EVALUATION_FAILED`: a DUST operation's scripts failed the chain's evaluator, it could not
  *   be reached, or it measured more than the declared budgets. Nothing is offered for signing.
+ * - `CHAIN_STATE_UNAVAILABLE`: the stake account or the DUST registrations could not be read again
+ *   right before building or submitting; nothing is built or submitted on a stale read.
  */
 export type VaultSpendErrorCode =
   | 'VAULT_INVALID'
@@ -56,7 +58,8 @@ export type VaultSpendErrorCode =
   | 'DUST_NOT_REGISTERED'
   | 'INVALID_DUST_ADDRESS'
   | 'NO_COLLATERAL'
-  | 'SCRIPT_EVALUATION_FAILED';
+  | 'SCRIPT_EVALUATION_FAILED'
+  | 'CHAIN_STATE_UNAVAILABLE';
 
 export class VaultSpendError extends Error {
   readonly code: VaultSpendErrorCode;

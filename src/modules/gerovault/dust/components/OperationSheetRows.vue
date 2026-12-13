@@ -88,13 +88,13 @@ const props = withDefaults(defineProps<{
   operation: VaultOperation;
   /** The fee the transaction pays, from the vault. */
   fee: bigint;
-  /** This wallet's own first address key hash, when known: the collateral is then this wallet's own. */
-  ownCollateralKeyHash?: string | null;
+  /** This wallet's own first address, raw hex, when known: collateral there is this wallet's own. */
+  ownCollateralAddressHex?: string | null;
   /** The name of the owner whose wallet gives the collateral, when a signature file has shown it. */
   collateralProvider?: string | null;
   /** The Details layer is on: the full collateral addresses. */
   details?: boolean;
-}>(), { ownCollateralKeyHash: null, collateralProvider: null, details: false });
+}>(), { ownCollateralAddressHex: null, collateralProvider: null, details: false });
 
 const { t } = useTranslation();
 const ada = (lovelace: bigint) => t('gerovault.spend.ada', { amount: adaText(lovelace) });
@@ -128,10 +128,10 @@ const collateral = computed(() => {
     total: op.collateral.totalCollateral ?? op.collateral.forfeitLovelace,
     returned: back?.value.lovelace ?? 0n,
     returnAddress: back?.address.bech32 ?? null,
-    payer: op.collateral.payer.hash,
+    addressHex: input.output.address.hex,
   };
 });
-const ownCollateral = computed(() => !!collateral.value && !!props.ownCollateralKeyHash && collateral.value.payer === props.ownCollateralKeyHash);
+const ownCollateral = computed(() => !!collateral.value && !!props.ownCollateralAddressHex && collateral.value.addressHex === props.ownCollateralAddressHex);
 /** The proposer reads what they can lose; a co-owner reads that none of the vault's funds are at stake. */
 const collateralText = computed(() => {
   const c = collateral.value;

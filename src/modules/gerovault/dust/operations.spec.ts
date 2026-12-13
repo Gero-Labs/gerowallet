@@ -31,12 +31,14 @@ import {
   type TestOwner,
 } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { buildVaultOperation, DUST_OPERATION_VALIDITY_SLOTS, type BuildOperationInput, type OperationRequest, type ScriptEvaluator } from './buildOperation';
-import { cnightAssetOf, dustAddressOf, mappingValidatorFor } from './mappingValidator';
-import { witnessPlanOf, type WitnessPlan } from './operations';
+import { cnightAssetOf, dustAddressOf, mappingValidatorFor, readMappingDatum } from './mappingValidator';
+import { ledgerMinimumCollateral, readOperation, witnessPlanOf, type WitnessPlan } from './operations';
 import { plutusV3CostModel, scriptDataHashOf } from './scriptData';
 import {
   COLLATERAL_PERCENTAGE,
+  definiteMappingDatum,
   OPERATION_PARAMS,
+  stakedValidatorAddress,
   TEST_DUST_HEX,
   collateralWallet,
   measuredEvaluator,
@@ -93,7 +95,7 @@ async function propose(request: OperationRequest, options: { context?: VaultSpen
 }
 
 async function ready(bundle: UnsignedTxBundle, context: VaultSpendContext = vault): Promise<SpendReviewReady> {
-  const review = await reviewBundle(bundle, context, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE });
+  const review = await reviewBundle(bundle, context, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL });
   if (review.status !== 'ready') throw new Error(`refused: ${JSON.stringify(review.refusals)}`);
   return review;
 }
@@ -220,7 +222,7 @@ describe('registering DUST generation', () => {
     expect(core.collateralReturn?.value.assets?.size ?? 0).toBe(0);
     // Every regular input is the vault's: the vault pays the fee.
     expect(core.inputs.every(input => input.txId === funding.id)).toBe(true);
-    expect((await reviewBundle(await createUnsignedBundle(vault, built, reader.txCbor), vault, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE })).status).toBe('ready');
+    expect((await reviewBundle(await createUnsignedBundle(vault, built, reader.txCbor), vault, { currentSlot: TIP, collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL })).status).toBe('ready');
   });
 
   it('is evaluated before anyone signs, and refused when the scripts fail, the evaluator is gone or a budget is short', async () => {
@@ -368,5 +370,71 @@ describe('an imported vault whose stake credential is its payment script', () =>
     const hashes = await witnessKeyHashes(signed);
     expect(hashes).toHaveLength(3);
     expect(hashes.filter(h => shared.owners.includes(h))).toHaveLength(2);
+  });
+});
+
+describe('finding a credential\'s registrations', () => {
+  it('reads a datum by its structure, in another wallet\'s encoding too', () => {
+    expect(readMappingDatum(definiteMappingDatum(vault.stakeScriptHash))).toEqual({ credential: { kind: 'script', hash: vault.stakeScriptHash }, dustAddressHex: TEST_DUST_HEX });
+    expect(readMappingDatum(`d8799fd8799f581c${vault.stakeScriptHash}ff5821${TEST_DUST_HEX}ff`)?.credential.kind).toBe('key');
+    expect(readMappingDatum('d87980')).toBeNull();
+    expect(readMappingDatum('zz')).toBeNull();
+  });
+
+  it('never builds a second registration over one in another encoding or at another address shape', async () => {
+    const definite = registrationFunding(vault.stakeScriptHash, TEST_DUST_HEX, 1_400_000n, 71, { datumCbor: definiteMappingDatum(vault.stakeScriptHash) });
+    const staked = registrationFunding(vault.stakeScriptHash, TEST_DUST_HEX, 1_400_000n, 72, { address: stakedValidatorAddress() });
+    for (const existing of [definite, staked]) {
+      await expect(propose({ kind: 'dust_register', dustAddress: DUST_ADDRESS }, { chainState: chain({ registrations: existing.utxos }) }))
+        .rejects.toMatchObject({ code: 'DUST_ALREADY_REGISTERED' });
+    }
+  });
+
+  it('removes a registration another wallet wrote, at another address shape', async () => {
+    const staked = registrationFunding(vault.stakeScriptHash, TEST_DUST_HEX, 1_400_000n, 73, {
+      address: stakedValidatorAddress(), datumCbor: definiteMappingDatum(vault.stakeScriptHash),
+    });
+    const { bundle } = await propose({ kind: 'dust_deregister', deregisterStake: false }, { chainState: chain({ registrations: staked.utxos }), extra: [staked] });
+    const review = await ready(bundle);
+    expect(review.operation).toMatchObject({ kind: 'dust_deregister', dustAddress: DUST_ADDRESS, releasedLovelace: 1_400_000n });
+  });
+});
+
+describe('the collateral rules, read directly', () => {
+  it('round the ledger minimum up', () => {
+    expect(ledgerMinimumCollateral(1n, 150)).toBe(2n);
+    expect(ledgerMinimumCollateral(2n, 150)).toBe(3n);
+    expect(ledgerMinimumCollateral(374_884n, 150)).toBe(562_326n);
+  });
+
+  it('refuse collateral at a vault address, which the decoder already refuses first', async () => {
+    const { bundle } = await propose({ kind: 'dust_register', dustAddress: DUST_ADDRESS });
+    const summary = (await ready(bundle)).summary;
+    const collateral = summary.collateral!;
+    const atVault = {
+      ...summary,
+      collateral: {
+        ...collateral,
+        inputs: [{ ...collateral.inputs[0], output: { ...collateral.inputs[0].output, address: { ...collateral.inputs[0].output.address, payment: { kind: 'script' as const, hash: vault.paymentScriptHash } } } }],
+      },
+    };
+    const reading = readOperation(atVault, vault, { collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL });
+    expect(reading.status === 'refused' && reading.refusals.map(r => r.code)).toEqual(['collateral_at_vault']);
+  });
+
+  it('do not believe a collateral percentage above 1000', async () => {
+    const { bundle } = await propose({ kind: 'dust_register', dustAddress: DUST_ADDRESS });
+    const summary = (await ready(bundle)).summary;
+    const reading = readOperation(summary, vault, { collateralPercentage: 1001, plutusV3CostModel: COST_MODEL });
+    expect(reading.status === 'refused' && reading.refusals.map(r => `${r.code}:${r.detail}`)).toEqual(['collateral_shape:parameters_unknown']);
+  });
+});
+
+describe('the cost model', () => {
+  it('is read from the worker\'s map and from a page\'s broadcast copy alike', () => {
+    expect(plutusV3CostModel(OPERATION_PARAMS.costModels)).toEqual(COST_MODEL);
+    expect(plutusV3CostModel(JSON.parse(JSON.stringify({ 2: COST_MODEL })))).toEqual(COST_MODEL);
+    expect(plutusV3CostModel({ 0: [1], 1: [2] })).toBeUndefined();
+    expect(plutusV3CostModel(null)).toBeUndefined();
   });
 });

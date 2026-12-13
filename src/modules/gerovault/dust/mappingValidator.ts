@@ -13,7 +13,7 @@
  * Everything here is fixed: the validator bytes (checked against the hash before use), its
  * address, the redeemers and their execution budgets. Pure, no network: the background imports it.
  */
-import { Cardano } from '@cardano-sdk/core';
+import { Cardano, Serialization } from '@cardano-sdk/core';
 import { blake2b, Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { bech32m } from 'bech32';
@@ -112,6 +112,12 @@ export const BURN_EX_UNITS: Readonly<Cardano.ExUnits> = Object.freeze({ memory: 
 /** Vault inputs one operation may spend; a deregistration spends the registration too. */
 export const MAX_OPERATION_INPUTS = 8;
 
+/**
+ * The most ADA a registration output may lock: its minimum is about 1.35 ADA at today's 4,310
+ * lovelace per byte, and the registrations on preprod hold 1.35, 1.59 or 2 ADA.
+ */
+export const MAX_REGISTRATION_LOVELACE = 2_000_000n;
+
 /** The measured cost of a redeemer at one input, and what each further input adds (see above). */
 export const MEASURED_COST = Object.freeze({
   create: { base: { memory: 80_682, steps: 30_217_720 }, perInput: { memory: 0, steps: 0 } },
@@ -144,6 +150,41 @@ const SCRIPT_DATUM = /^d8799fd87a9f581c([0-9a-f]{56})ff5821([0-9a-f]{66})ff$/;
 export function encodeScriptMappingDatum(scriptHash: string, dustAddressHex: string): string {
   if (!HEX28.test(scriptHash) || !DUST_HEX.test(dustAddressHex)) throw new TypeError('A script hash is 28 bytes and a DUST address 33, lowercase hex');
   return `d8799fd87a9f581c${scriptHash}ff5821${dustAddressHex}ff`;
+}
+
+/**
+ * Any registration datum, read by its structure whatever its encoding (definite or indefinite
+ * lists, the other wallets' choices): `Constr 0 [Constr 0|1 [28 bytes], up to 33 bytes]`. For
+ * finding the registrations a credential has; the output this wallet writes is held to its own
+ * exact encoding instead.
+ */
+export function readMappingDatum(cborHex: string): { readonly credential: { readonly kind: 'key' | 'script'; readonly hash: string }; readonly dustAddressHex: string } | null {
+  let data: Cardano.PlutusData;
+  try {
+    data = Serialization.PlutusData.fromCbor(HexBlob(cborHex)).toCore();
+  } catch {
+    return null;
+  }
+  const constr = (value: Cardano.PlutusData): Cardano.ConstrPlutusData | null =>
+    value && typeof value === 'object' && 'constructor' in value && 'fields' in value ? (value as Cardano.ConstrPlutusData) : null;
+  const outer = constr(data);
+  if (!outer || outer.constructor !== 0n || outer.fields.items.length !== 2) return null;
+  const [wallet, dust] = outer.fields.items;
+  const credential = constr(wallet);
+  if (!credential || (credential.constructor !== 0n && credential.constructor !== 1n) || credential.fields.items.length !== 1) return null;
+  const hash = credential.fields.items[0];
+  if (!(hash instanceof Uint8Array) || hash.length !== 28 || !(dust instanceof Uint8Array) || dust.length > DUST_ADDRESS_BYTES) return null;
+  return { credential: { kind: credential.constructor === 1n ? 'script' : 'key', hash: bytesToHex(hash) }, dustAddressHex: bytesToHex(dust) };
+}
+
+/** Whether an address's payment credential is the mapping validator, whatever its stake part. */
+export function paysValidator(addressBech32: string, validator: Pick<MappingValidator, 'scriptHash'>): boolean {
+  try {
+    const credential = Cardano.Address.fromBech32(addressBech32).getProps().paymentPart;
+    return credential?.type === Cardano.CredentialType.ScriptHash && credential.hash === validator.scriptHash;
+  } catch {
+    return false;
+  }
 }
 
 /** The credential and DUST address of a datum in exactly that encoding, or null. */

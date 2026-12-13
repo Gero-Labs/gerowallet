@@ -59,7 +59,9 @@ export function dustPolicyEventOf(summary: VaultTxSummary, vault: PolicyEventVau
     const registration = registrationOutputOf(summary, validator);
     datum = 'invalidPath' in registration ? undefined : registration.datum;
   } else {
-    datum = spentRegistrationOf(summary, validator)?.datum;
+    const spent = spentRegistrationOf(summary, validator)?.datum;
+    if (spent?.credential.kind !== 'script') return null;
+    datum = { scriptHash: spent.credential.hash, dustAddressHex: spent.dustAddressHex };
   }
   if (!datum || datum.scriptHash !== vault.stakeScriptHash) return null;
   return Object.freeze({
