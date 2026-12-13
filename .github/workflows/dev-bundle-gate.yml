@@ -177,13 +177,14 @@ jobs:
       - name: Background CommonJS interop
         run: npx vitest run scripts/check-background-interop.spec.mjs
 
-      # i18n parity. vue-i18n renders English (or the raw key) for a missing
-      # translation and its warnings are silenced, so a key added to us.ts
-      # without de/es ships unseen. These fail on a missing key, placeholder or
-      # plural drift in any READY_LANGUAGES locale, and on advice-worded
-      # Copilot narration in any language.
-      - name: i18n parity and Copilot no-advice copy
-        run: npx vitest run src/plugins/i18n.parity.spec.ts src/services/copilot/noAdvice.spec.ts src/modules/realfi/i18n.spec.ts
+      # Catch silent English fallback in every ready language, from install
+      # through the page and worker bundles, as well as catalog drift.
+      - name: i18n parity, locale loading and Copilot no-advice copy
+        run: >-
+          npx vitest run --maxWorkers=2
+          src/plugins/i18n.parity.spec.ts src/plugins/localeWiring.spec.ts
+          src/plugins/i18n.runtime.spec.ts src/chrome/installLocale.spec.ts
+          src/services/copilot/noAdvice.spec.ts src/modules/realfi/i18n.spec.ts
 
       # Design ratchet. Unlike tsc/eslint (see the header note) these gates are
       # green today and may only get greener: audit.mjs fails if any style-debt
