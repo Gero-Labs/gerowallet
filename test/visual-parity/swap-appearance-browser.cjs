@@ -81,7 +81,8 @@ async function verify(browser, name, context, width, height) {
       };
     });
     assert.equal(colors.mode, mode);
-    assert.equal(colors.token, mode === 'light' ? 'rgb(15, 26, 36)' : 'rgb(247, 248, 249)');
+    // Light takes the wallet's text token. The dark card keeps its own white labels.
+    assert.equal(colors.token, mode === 'light' ? 'rgb(15, 26, 36)' : 'rgb(255, 255, 255)');
     assert.equal(colors.accent, mode === 'light' ? 'rgb(11, 114, 133)' : 'rgb(51, 199, 221)');
     if (mode === 'light') {
       assert.equal(colors.body, 'rgb(246, 248, 250)');
