@@ -11,6 +11,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { IChartApi, ISeriesApi, Time, SolidColor } from 'lightweight-charts';
 import { CandlestickSeries, LineSeries, HistogramSeries, createChart } from 'lightweight-charts';
+import { candleColorsFor, indicatorColorsFor } from '@/config/themes';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import {
   calculateSMA,
@@ -50,7 +51,10 @@ function chartChrome() {
   const grid = dark ? 'rgba(197, 203, 206, 0.07)' : 'rgba(197, 203, 206, 0.5)';
   const border = dark ? 'rgba(197, 203, 206, 0.2)' : 'rgba(197, 203, 206, 0.8)';
   return {
-    layout: { textColor: dark ? '#D1D4DC' : '#3C4955' },
+    layout: {
+      textColor: dark ? '#D1D4DC' : '#3C4955',
+      panes: { separatorColor: border },
+    },
     grid: { vertLines: { color: grid }, horzLines: { color: grid } },
     rightPriceScale: { borderColor: border },
     timeScale: { borderColor: border },
@@ -185,22 +189,23 @@ async function initChart() {
   initRetryCount = 0;
 
   try {
+    const chrome = chartChrome();
     chart = createChart(chartContainer.value, {
       width: containerWidth,
       height: containerHeight,
       layout: {
         attributionLogo: false,
         background: { type: 'solid' as const, color: 'transparent' } as SolidColor,
-        textColor: chartChrome().layout.textColor,
+        ...chrome.layout,
       },
-      grid: chartChrome().grid,
+      grid: chrome.grid,
       crosshair: { mode: 1 },
       rightPriceScale: {
-        borderColor: chartChrome().rightPriceScale.borderColor,
+        ...chrome.rightPriceScale,
         visible: true,
       },
       timeScale: {
-        borderColor: chartChrome().timeScale.borderColor,
+        ...chrome.timeScale,
         timeVisible: true,
         secondsVisible: false,
         // Room after the newest candle: with none, its time label sat on the price scale's
@@ -211,11 +216,8 @@ async function initChart() {
 
     // Main pane (pane 0): Candlesticks
     candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: '#26FAB0',
-      downColor: '#FF5252',
+      ...candleColorsFor(resolvedTheme.value),
       borderVisible: false,
-      wickUpColor: '#26FAB0',
-      wickDownColor: '#FF5252',
       priceFormat: { type: 'price' as const, precision: 6, minMove: 0.000001 },
     });
 
@@ -269,6 +271,8 @@ function applyIndicators() {
   const closes = display.map(c => c.close);
   const times = display.map(c => c.time);
   const indicators = props.indicators;
+  const { upColor, downColor } = candleColorsFor(resolvedTheme.value);
+  const lines = indicatorColorsFor(resolvedTheme.value);
 
   // Volume (always on main pane, semi-transparent)
   if (indicators.includes('vol')) {
@@ -284,7 +288,7 @@ function applyIndicators() {
     const volData = display.map(c => ({
       time: c.time,
       value: c.volume || 0,
-      color: c.close >= c.open ? 'rgba(38, 250, 176, 0.2)' : 'rgba(255, 82, 82, 0.2)',
+      color: (c.close >= c.open ? upColor : downColor) + '33', // 20% opacity
     }));
     volumeSeries.setData(volData);
   } else if (volumeSeries) {
@@ -296,7 +300,7 @@ function applyIndicators() {
   if (indicators.includes('sma')) {
     if (!smaSeries) {
       smaSeries = chart.addSeries(LineSeries, {
-        color: '#ffc107',
+        color: lines.sma,
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -316,7 +320,7 @@ function applyIndicators() {
   if (indicators.includes('ema')) {
     if (!emaSeries) {
       emaSeries = chart.addSeries(LineSeries, {
-        color: '#ab47bc',
+        color: lines.ema,
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -336,7 +340,7 @@ function applyIndicators() {
   if (indicators.includes('bb')) {
     if (!bbUpperSeries) {
       bbUpperSeries = chart.addSeries(LineSeries, {
-        color: 'rgba(33, 150, 243, 0.5)',
+        color: lines.bands,
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -345,7 +349,7 @@ function applyIndicators() {
     }
     if (!bbLowerSeries) {
       bbLowerSeries = chart.addSeries(LineSeries, {
-        color: 'rgba(33, 150, 243, 0.5)',
+        color: lines.bands,
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -371,7 +375,7 @@ function applyIndicators() {
     const rsiPane = 1;
     if (!rsiSeries) {
       rsiSeries = chart.addSeries(LineSeries, {
-        color: '#e040fb',
+        color: lines.rsi,
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: true,
@@ -419,7 +423,7 @@ function applyIndicators() {
     const macdPane = indicators.includes('rsi') ? 2 : 1;
     if (!macdLineSeries) {
       macdLineSeries = chart.addSeries(LineSeries, {
-        color: '#2196F3',
+        color: lines.macd,
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -427,7 +431,7 @@ function applyIndicators() {
       }, macdPane);
 
       macdSignalSeries = chart.addSeries(LineSeries, {
-        color: '#ff9800',
+        color: lines.signal,
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -452,7 +456,7 @@ function applyIndicators() {
         return {
           time: times[i],
           value: v.histogram,
-          color: v.histogram >= 0 ? 'rgba(38, 250, 176, 0.5)' : 'rgba(255, 82, 82, 0.5)',
+          color: (v.histogram >= 0 ? upColor : downColor) + '80', // 50% opacity
         };
       })
       .filter(Boolean) as { time: Time; value: number; color: string }[];
@@ -478,6 +482,17 @@ watch(() => props.candles, () => {
 watch(resolvedTheme, () => {
   if (!chart) return;
   chart.applyOptions(chartChrome());
+  candleSeries?.applyOptions(candleColorsFor(resolvedTheme.value));
+  const lines = indicatorColorsFor(resolvedTheme.value);
+  smaSeries?.applyOptions({ color: lines.sma });
+  emaSeries?.applyOptions({ color: lines.ema });
+  bbUpperSeries?.applyOptions({ color: lines.bands });
+  bbLowerSeries?.applyOptions({ color: lines.bands });
+  rsiSeries?.applyOptions({ color: lines.rsi });
+  macdLineSeries?.applyOptions({ color: lines.macd });
+  macdSignalSeries?.applyOptions({ color: lines.signal });
+  // Volume and MACD store colors on each data point.
+  if (volumeSeries || macdHistogramSeries) applyIndicators();
   const color = rsiGuideColor();
   rsiUpperLine?.applyOptions({ color });
   rsiLowerLine?.applyOptions({ color });

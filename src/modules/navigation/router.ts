@@ -100,7 +100,8 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/market',
-    redirect: '/?view=all',
+    // PortfolioPage's validViews has no 'all': the Market view is 'market'.
+    redirect: '/?view=market',
   },
   {
     path: '/swap',

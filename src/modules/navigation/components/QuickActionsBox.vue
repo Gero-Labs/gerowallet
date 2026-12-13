@@ -10,17 +10,17 @@
             <v-btn
               :class="['expandable-button', 'buy-button', { 'icon-only': compact }]"
               color="warning"
+              :aria-label="$t('navigation.buySell')"
               height="28"
               @click="openDialog(dialogs.BUY)"
               v-bind="activatorProps"
-
             >
               <v-avatar rounded="0" size="14">
-                <v-img
-                  :src="assets.dollarShieldSvg"
-                  :alt="$t('common.buy')"
-
-                ></v-img>
+                <span
+                  class="qa-icon"
+                  :style="{ '--qa-icon': cssUrl(assets.dollarShieldSvg) }"
+                  aria-hidden="true"
+                ></span>
               </v-avatar>
               <span v-if="!compact" class="button-text">{{ $t('navigation.buySell') }}</span>
             </v-btn>
@@ -35,18 +35,17 @@
             <v-btn
               :class="['expandable-button', 'send-button', { 'icon-only': compact }]"
               color="primary"
+              :aria-label="$t('navigation.send')"
               height="28"
               @click="openDialog(dialogs.SEND)"
               v-bind="activatorProps"
-
             >
               <v-avatar rounded="0" size="14">
-                <v-img
-                  :src="assets.sendSvg"
-                  :alt="$t('common.send')"
-
-                  style="filter: invert(83%) sepia(48%) saturate(3753%) hue-rotate(133deg) brightness(92%) contrast(108%);"
-                ></v-img>
+                <span
+                  class="qa-icon"
+                  :style="{ '--qa-icon': cssUrl(assets.sendSvg) }"
+                  aria-hidden="true"
+                ></span>
               </v-avatar>
               <span v-if="!compact" class="button-text">{{ $t('navigation.send') }}</span>
             </v-btn>
@@ -61,18 +60,17 @@
             <v-btn
               :class="['expandable-button', 'receive-button', { 'icon-only': compact }]"
               color="success"
+              :aria-label="$t('navigation.receive')"
               height="28"
               @click="openDialog(dialogs.RECEIVE)"
               v-bind="activatorProps"
-
             >
               <v-avatar rounded="0" size="14">
-                <v-img
-                  :src="assets.qrCodeSvg"
-                  :alt="$t('common.receive')"
-
-                  style="filter: invert(83%) sepia(16%) saturate(992%) hue-rotate(92deg) brightness(94%) contrast(92%);"
-                ></v-img>
+                <span
+                  class="qa-icon"
+                  :style="{ '--qa-icon': cssUrl(assets.qrCodeSvg) }"
+                  aria-hidden="true"
+                ></span>
               </v-avatar>
               <span v-if="!compact" class="button-text">{{ $t('navigation.receive') }}</span>
             </v-btn>
@@ -87,17 +85,18 @@
             <v-btn
               :class="['expandable-button', 'swap-button', { 'icon-only': compact }]"
               color="error"
+              :aria-label="$t('swap.swap')"
               height="28"
               data-test="quick-action-midnight-swap"
               @click="router.push('/midnight-swap')"
               v-bind="activatorProps"
             >
               <v-avatar rounded="0" size="14">
-                <v-img
-                  :src="assets.swapSvg"
-                  :alt="$t('swap.swap')"
-                  style="filter: invert(62%) sepia(76%) saturate(306%) hue-rotate(314deg) brightness(105%) contrast(98%);"
-                ></v-img>
+                <span
+                  class="qa-icon"
+                  :style="{ '--qa-icon': cssUrl(assets.swapSvg) }"
+                  aria-hidden="true"
+                ></span>
               </v-avatar>
               <span v-if="!compact" class="button-text">{{ $t('swap.swap') }}</span>
             </v-btn>
@@ -111,20 +110,19 @@
             <v-btn
               :class="['expandable-button', 'swap-button', { 'icon-only': compact }]"
               color="error"
+              :aria-label="$t('swap.swap')"
               height="28"
               @click="openDialog(dialogs.SWAP)"
               :disabled="!isSwapEnabledByFeatureFlag"
               :loading="loadingSwap"
               v-bind="activatorProps"
-
             >
               <v-avatar rounded="0" size="14">
-                <v-img
-                  :src="assets.swapSvg"
-                  :alt="$t('swap.swap')"
-
-                  style="filter: invert(62%) sepia(76%) saturate(306%) hue-rotate(314deg) brightness(105%) contrast(98%);"
-                ></v-img>
+                <span
+                  class="qa-icon"
+                  :style="{ '--qa-icon': cssUrl(assets.swapSvg) }"
+                  aria-hidden="true"
+                ></span>
               </v-avatar>
               <span v-if="!compact" class="button-text">{{ $t('swap.swap') }}</span>
               <div v-if="!loadingSwap && !isSwapEnabledByFeatureFlag" class="ribbon top-right" aria-hidden="true">
@@ -141,18 +139,17 @@
             <v-btn
               :class="['expandable-button', 'perpetuals-button', { 'icon-only': compact }]"
               color="info"
+              :aria-label="$t('perpetuals.perpetuals')"
               height="28"
               @click="openDialog(dialogs.PERPETUALS)"
               :disabled="priceStore.connectionStatus !== 'connected'"
               :loading="priceStore.connectionStatus === 'connecting'"
               v-bind="activatorProps"
-
             >
               <span
-                class="qa-mask-icon"
+                class="qa-icon"
                 :style="{ '--qa-icon': cssUrl(assets.barChart) }"
-                role="img"
-                :aria-label="$t('perpetuals.perpetuals')"
+                aria-hidden="true"
               ></span>
               <span v-if="!compact" class="button-text">{{ $t('perpetuals.perpetuals') }}</span>
               <div v-if="priceStore.connectionStatus !== 'connected'" class="ribbon top-right" aria-hidden="true">
@@ -267,6 +264,7 @@ const isPerpetualsDisabled = computed(() => {
   return true;
 })
 </script>
+<style scoped src="../../../shared/styles/quick-actions.css"></style>
 <style scoped>
 .quick-actions-container {
   position: absolute;
@@ -345,6 +343,7 @@ const isPerpetualsDisabled = computed(() => {
 }
 
 .button-text {
+  color: var(--qa-ink);
   font-size: 12px;
   font-weight: 400;
   margin-left: 8px;
@@ -356,90 +355,33 @@ const isPerpetualsDisabled = computed(() => {
   z-index: 10;
 }
 
-.expandable-button .v-avatar {
-  backdrop-filter: none !important;
-  filter: none !important;
-  position: relative;
-  z-index: 10;
-}
-
-.expandable-button .v-img {
-  backdrop-filter: none !important;
-  /* Preserve the Send/Receive/Swap SVG tint filters on Vuetify's image root. */
-}
-
-/* Mask-painted icon: exact token color instead of an approximate CSS filter. */
-.qa-mask-icon {
+/* Keep the original SVG colors and filters on dark glass. Light mode
+   uses the icon as a mask so its strokes match the label exactly. */
+.qa-icon {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
+  background: var(--qa-ink);
   -webkit-mask: var(--qa-icon) no-repeat center / contain;
   mask: var(--qa-icon) no-repeat center / contain;
 }
 
-/* Per-button color: a faint tint over the shared glass bar (rest) that
-   intensifies on hover, plus the colored label. Prefixed with the container so
-   these reach (0,4,0) in scoped CSS and beat Vuetify's filled
-   `.warning`/`.primary`/etc. override-flagged (0,2,0) rules, which are emitted
-   twice and otherwise win on source order. See project_vuetify_css_cascade. */
-.quick-actions-container .buy-button {
-  background: color-mix(in srgb, var(--g-warning) 12%, transparent) !important;
-}
-.quick-actions-container .buy-button:hover {
-  background: color-mix(in srgb, var(--g-warning) 22%, transparent) !important;
-}
-.buy-button .button-text {
-  color: var(--g-warning);
+:root:not([data-theme='light']) .v-avatar .qa-icon {
+  content: var(--qa-icon);
+  object-fit: cover;
+  background: none;
+  mask: none;
+  filter: var(--qa-dark-filter, none);
 }
 
-.quick-actions-container .send-button {
-  /* Send keeps the Gero brand cyan on every chain (it matches the fixed-cyan
-     send icon filter) — deliberately NOT tied to the chain accent, so it
-     doesn't turn purple on Midnight while its icon stays cyan. */
-  --g-send: var(--g-cyan-icon);
-  background: color-mix(in srgb, var(--g-send) 12%, transparent) !important;
+.send-button {
+  --qa-dark-filter: invert(83%) sepia(48%) saturate(3753%) hue-rotate(133deg) brightness(92%) contrast(108%);
 }
-.quick-actions-container .send-button:hover {
-  background: color-mix(in srgb, var(--g-send) 22%, transparent) !important;
+.receive-button {
+  --qa-dark-filter: invert(83%) sepia(16%) saturate(992%) hue-rotate(92deg) brightness(94%) contrast(92%);
 }
-.send-button .button-text {
-  color: var(--g-send);
-}
-
-.quick-actions-container .receive-button {
-  background: color-mix(in srgb, var(--g-success) 12%, transparent) !important;
-}
-.quick-actions-container .receive-button:hover {
-  background: color-mix(in srgb, var(--g-success) 22%, transparent) !important;
-}
-.receive-button .button-text {
-  color: var(--g-success);
-}
-
-.quick-actions-container .swap-button {
-  background: color-mix(in srgb, var(--g-error) 12%, transparent) !important;
-}
-.quick-actions-container .swap-button:hover {
-  background: color-mix(in srgb, var(--g-error) 22%, transparent) !important;
-}
-.swap-button .button-text {
-  color: var(--g-error);
-}
-
-.quick-actions-container .perpetuals-button {
-  background: color-mix(in srgb, var(--g-info) 12%, transparent) !important;
-}
-.quick-actions-container .perpetuals-button:hover {
-  background: color-mix(in srgb, var(--g-info) 22%, transparent) !important;
-}
-.perpetuals-button .button-text {
-  color: var(--g-info);
-}
-
-/* Paint the perps bar-chart glyph with the exact label token so icon and text
-   match (the other icons use approximate CSS-filter tints). */
-.perpetuals-button .qa-mask-icon {
-  background-color: var(--g-info);
+.swap-button {
+  --qa-dark-filter: invert(62%) sepia(76%) saturate(306%) hue-rotate(314deg) brightness(105%) contrast(98%);
 }
 
 /* Right corner ribbon "Off" badge */

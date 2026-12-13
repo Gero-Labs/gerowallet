@@ -35,6 +35,7 @@ describe('usePortfolioData: 202 PENDING', () => {
     vi.resetModules();
     loadForTimeframe.mockReset();
     vi.useFakeTimers();
+    localStorage.clear();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -92,5 +93,84 @@ describe('usePortfolioData: 202 PENDING', () => {
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(loadForTimeframe).toHaveBeenCalledTimes(calls);
     expect(portfolio.historyPending.value).toBe(true);
+  });
+});
+
+// The chart drew only once the server answered. The last series this wallet got for a view is
+// now drawn at once, and a failed refresh keeps what is shown instead of blanking the chart.
+describe('usePortfolioData: last-known series', () => {
+  const DAY = 86_400_000;
+  const NOW = Date.UTC(2026, 11, 11);
+  const daily = (days: number, value = 100): [number, number][] =>
+    Array.from({ length: days }, (_, i) => [NOW - (days - 1 - i) * DAY, value + i] as [number, number]);
+  const answer = (points: [number, number][]) => ({ adaData: points, usdData: points, eurData: points });
+
+  beforeEach(() => {
+    vi.resetModules();
+    loadForTimeframe.mockReset();
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('draws the last series of this wallet and view before the server answers', async () => {
+    const first = await load();
+    loadForTimeframe.mockResolvedValue(answer(daily(3)));
+    await first.portfolio.loadForTimeframe(ADDR, '7d', false);
+    first.scope.stop();
+    vi.resetModules(); // a page opened again: fresh module state, the stored series kept
+
+    const { portfolio } = await load();
+    let reply!: (value: unknown) => void;
+    loadForTimeframe.mockReturnValue(new Promise(resolve => { reply = resolve; }));
+    const loading = portfolio.loadForTimeframe(ADDR, '7d', false);
+
+    expect(portfolio.adaData.value).toEqual(daily(3));
+    expect(portfolio.firstLoadedCurrency.value).toBe('ADA');
+
+    reply(answer(daily(3, 200)));
+    await loading;
+    expect(portfolio.adaData.value).toEqual(daily(3, 200));
+  });
+
+  it('never draws another view\'s or another wallet\'s series', async () => {
+    const first = await load();
+    loadForTimeframe.mockResolvedValue(answer(daily(3)));
+    await first.portfolio.loadForTimeframe(ADDR, '7d', false);
+    first.scope.stop();
+    vi.resetModules(); // a page opened again: fresh module state, the stored series kept
+
+    const { portfolio } = await load();
+    loadForTimeframe.mockReturnValue(new Promise(() => undefined));
+    void portfolio.loadForTimeframe(ADDR, '7d', true);
+    expect(portfolio.adaData.value).toEqual([]);
+    void portfolio.loadForTimeframe('addr1qother', '7d', false);
+    expect(portfolio.adaData.value).toEqual([]);
+  });
+
+  it('keeps what is shown when a refresh fails', async () => {
+    const { portfolio } = await load();
+    loadForTimeframe.mockResolvedValueOnce(answer(daily(3)))
+      .mockResolvedValueOnce({ adaData: [], usdData: [], eurData: [], failed: true });
+
+    await portfolio.loadForTimeframe(ADDR, '7d', false);
+    await portfolio.loadForTimeframe(ADDR, '7d', false);
+
+    expect(portfolio.adaData.value).toEqual(daily(3));
+  });
+
+  it('keeps only the window the view draws, plus the point before it', async () => {
+    const { portfolio } = await load();
+    loadForTimeframe.mockResolvedValue(answer(daily(400)));
+    await portfolio.loadForTimeframe(ADDR, '7d', false);
+
+    const stored = JSON.parse(localStorage.getItem('gero.lastKnown.walletHistory.v1')!);
+    const kept = stored[`${ADDR}|7d|full`].value.ada as [number, number][];
+    expect(kept).toHaveLength(9); // 8 daily points within 7 days of the newest, plus one anchor
+    expect(kept[0]![0]).toBe(NOW - 8 * DAY);
+    expect(kept.at(-1)![0]).toBe(NOW);
   });
 });

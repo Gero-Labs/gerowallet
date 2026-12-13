@@ -1,7 +1,7 @@
 // Keep first: adds the push, onConnect and onMessage listeners before the bundle's first top-level
 // await, or the push, port or request that wakes the worker is lost (workerEventGate.ts;
 // scripts/worker-listener-guard.mjs).
-import { addWorkerConnectHandler, openWorkerGates } from './workerEventGate';
+import { addWorkerConnectHandler, addWorkerInstalledHandler, openWorkerGates } from './workerEventGate';
 // Then: lands every locale before its reader (see backgroundLocales.ts).
 import './backgroundLocales';
 // Next: wraps fetch before anything can call it (signed-response check).
@@ -475,7 +475,7 @@ async function showNotifyIntroNotification(): Promise<void> {
 }
 
 if (!isBeta) {
-  chrome.runtime.onInstalled.addListener((details) => {
+  addWorkerInstalledHandler((details) => {
     if (details.reason !== 'update') return;
     void showUpdateNotification();
     void showNotifyIntroNotification();
@@ -496,8 +496,10 @@ if (!isBeta) {
 
 // Run lifecycle tasks in beta and release builds. Only a fresh install adopts
 // the browser language through the selector's normal storage path.
-chrome.runtime.onInstalled.addListener((details) => {
+addWorkerInstalledHandler((details) => {
   void clearRetiredOwnershipPairing(details.reason);
+  // Older versions persisted a four-hour alarm with no refresh handler.
+  if (details.reason === 'update') void chrome.alarms.clear('refreshStakingPools');
   // Install cohort and installed/updated; nothing is sent until a wallet page opens.
   void usageWorker.noteInstall(details.reason, details.previousVersion);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());

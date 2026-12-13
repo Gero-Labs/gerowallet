@@ -349,8 +349,9 @@ function persistNow(changed: string[]): Promise<void> {
 if (context === 'background') {
   backgroundStoreMessaging.registerSnapshot(
     STORE_NAME,
-    () => JSON.parse(JSON.stringify(geroStore, serializeValue)),
+    () => ({ ...geroStore }),
     walletsHydratedPromise,
+    serializeValue,
   );
 }
 
@@ -367,11 +368,7 @@ if (context === 'background') {
  */
 function broadcastFromBackground(updates: Partial<GeroStore>, immediate = false) {
   if (context === 'background') {
-    // Serialize data for broadcasting
-    const serializedUpdates = JSON.parse(JSON.stringify(updates, serializeValue));
-
-    // Broadcast to all connected browser contexts (immediate)
-    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, updates, serializeValue);
 
     // Not hydrated yet: setWallets() persists everything on its first run.
     if (!walletsHydrated) return;

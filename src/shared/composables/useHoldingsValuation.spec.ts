@@ -11,7 +11,10 @@ vi.mock('@/chrome/serialization', () => ({
 }));
 const market = vi.hoisted(() => ({ tokens: [] as Array<Record<string, unknown>> }));
 vi.mock('@/modules/market/composables/useMarketData', () => ({
-  useMarketData: () => ({ allTokens: { get value() { return market.tokens; } } }),
+  useMarketData: () => ({
+    allTokens: { get value() { return market.tokens; } },
+    getTokenByUnit: (unit: string) => market.tokens.find(t => t['unit'] === unit),
+  }),
 }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ usdToEurRate: { value: 1 } }),
@@ -32,6 +35,7 @@ import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { useHoldingsValuation } from './useHoldingsValuation';
 import { REALFI_ASSETS } from '@/modules/realfi/assets';
 import { tokenRowKey } from '@/shared/utils/tokenRowKey';
+import { writeLastKnown } from '@/shared/utils/lastKnown';
 
 const PROGRAMMABLE_UNIT = '8f85b5bbdee80ace3a9f75140818d8fd0f9d9672802c4006e0bee92654657374313233';
 const SPENDABLE_UNIT = 'aaaabbbbccccddddeeeeffff00001111222233334444555566667777';
@@ -334,6 +338,38 @@ describe('useHoldingsValuation — a token being wound down (issue 1780)', () =>
   });
 });
 
+describe('useHoldingsValuation — market figures the feed may not know', () => {
+  beforeEach(resetStore);
+  const holding = () => useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT);
+
+  it('keeps an unknown 1h/7d/30d change unknown instead of reading it as 0 %', () => {
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', change1h: null, change24h: 1.5, change7d: null, change30d: null }];
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'TOK', quantity: '5' } };
+    expect(holding()).toMatchObject({ change1h: null, change24h: 1.5, change7d: null, change30d: null });
+  });
+
+  it('carries a known change, a real zero included', () => {
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', change1h: 0, change24h: 0, change7d: -3.2, change30d: 12 }];
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'TOK', quantity: '5' } };
+    expect(holding()).toMatchObject({ change1h: 0, change7d: -3.2, change30d: 12 });
+  });
+
+  it('has no change at all for a token the market does not list', () => {
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'Other', quantity: '5' } };
+    expect(holding()).toMatchObject({ change1h: null, change24h: 0, change7d: null, change30d: null });
+  });
+
+  it('reports the policy lock only where the feed knew it', () => {
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'TOK', quantity: '5' } };
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', policyLocked: false, policyLockKnown: true }];
+    expect(holding()).toMatchObject({ policyLocked: false, policyLockKnown: true });
+    market.tokens = [{ unit: SPENDABLE_UNIT, ticker: 'TOK', policyLocked: false, policyLockKnown: false }];
+    expect(holding()?.policyLockKnown).toBe(false);
+    market.tokens = [];
+    expect(holding()?.policyLockKnown).toBe(false);
+  });
+});
+
 // Tokens staked in an allowlisted dApp (FluidTokens) are the user's but sit at the dApp's script:
 // the holding shows available + staked, priced as the token, with the parts kept apart so
 // Send and max read only the available quantity. Staked ADA gets its own row, like the locked
@@ -522,5 +558,40 @@ describe('useHoldingsValuation — dApp-staked holdings', () => {
     const row = rows.find(r => r.unit === FLDT)!;
     expect(row.balance).toBeCloseTo(1190.256298, 6);
     expect(row.stakedInDapps).toBeUndefined();
+  });
+});
+
+// Until the token price list arrives the holdings had no price, so the portfolio value was the
+// ADA balance alone. The wallet's own units now carry their last-known prices until it arrives.
+describe('useHoldingsValuation — last-known prices while the price list loads', () => {
+  const STAKE = 'stake1uxlastknown';
+  beforeEach(() => {
+    resetStore();
+    localStorage.clear();
+    walletStore.loggedWallet = { chain: 'Cardano', network: 'Mainnet', stakeAddress: STAKE };
+    walletStore.tokens = { [SPENDABLE_UNIT]: { unit: SPENDABLE_UNIT, name: 'TOK', quantity: '100' } };
+    writeLastKnown('heldPrices', STAKE, [
+      { unit: SPENDABLE_UNIT, ticker: 'TOK', price: 2, priceAda: 4 },
+      { unit: 'lovelace', price: 0.5, priceAda: 1, isNative: true },
+    ]);
+  });
+
+  it('values the holdings at their last-known prices before the list loads', () => {
+    const { holdings, totals } = useHoldingsValuation();
+    expect(holdings.value.find(r => r.unit === SPENDABLE_UNIT)?.value).toBe(200);
+    expect(totals.value.ada).toBe(400);
+  });
+
+  it('uses the loaded list once it has token rows', () => {
+    market.tokens = [
+      { unit: 'lovelace', price: 0.5, priceAda: 1, isNative: true },
+      { unit: SPENDABLE_UNIT, ticker: 'TOK', price: 3, priceAda: 6 },
+    ];
+    expect(useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT)?.value).toBe(300);
+  });
+
+  it('never uses another wallet\'s prices', () => {
+    walletStore.loggedWallet = { chain: 'Cardano', network: 'Mainnet', stakeAddress: 'stake1uxother' };
+    expect(useHoldingsValuation().holdings.value.find(r => r.unit === SPENDABLE_UNIT)?.value).toBe(0);
   });
 });

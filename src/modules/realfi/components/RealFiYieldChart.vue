@@ -43,7 +43,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import i18n from '@/plugins/i18n';
+import i18n, { getLocaleCode } from '@/plugins/i18n';
 import type { RealFiApyPoint } from '../types';
 
 /**
@@ -104,7 +104,7 @@ function shortDate(iso: string | undefined): string {
   const d = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(d.getTime())
     ? ''
-    : d.toLocaleDateString(i18n.locale, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    : d.toLocaleDateString(getLocaleCode(i18n.locale), { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 const avgLabel = computed(() => pct(props.avgPercent));

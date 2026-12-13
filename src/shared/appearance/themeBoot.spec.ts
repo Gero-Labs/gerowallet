@@ -4,7 +4,7 @@
 // for every stored value, corrupt ones included, and checks every UI HTML entry
 // loads it in <head> before any stylesheet or script.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { APPEARANCE_MIRROR_KEY, parseAppearance, resolveAppearance } from './appearance';
 
@@ -101,7 +101,7 @@ function htmlFiles(dir: string): string[] {
 
 // Every page that renders the wallet UI. The offscreen prover page has no UI.
 const UI_ENTRIES = htmlFiles(resolve(ROOT, 'src'))
-  .map((p) => relative(ROOT, p))
+  .map((p) => relative(ROOT, p).split(sep).join('/'))
   .filter((p) => !p.startsWith('src/offscreen/'));
 
 describe('UI HTML entries load theme-boot.js first', () => {

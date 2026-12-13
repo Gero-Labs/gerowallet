@@ -27,10 +27,14 @@ vi.mock('@/modules/gerovault/assets/vaultAssetMeta', async () => {
     }),
   };
 });
-vi.mock('@/modules/market/composables/useMarketData', async () => {
-  const { ref } = await import('vue');
-  return { useMarketData: () => ({ allTokens: ref([{ unit: 'lovelace', price: 0.5 }, { unit: TOKEN, verified: true, price: 1 }]) }) };
-});
+vi.mock('@/modules/market/composables/useMarketData', () => ({
+  useMarketData: () => ({
+    getTokenByUnit: (unit: string) => [
+      { unit: 'lovelace', price: 0.5 },
+      { unit: TOKEN, verified: true, price: 1 },
+    ].find(token => token.unit === unit),
+  }),
+}));
 vi.mock('@/modules/market/composables/useTopNftCollections', () => ({
   loadTopNftCollections: async () => [{ policyId: 'ff'.repeat(28), name: 'Harbor Keys' }],
 }));

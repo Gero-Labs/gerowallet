@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
 
 // Market data is routed through gero-backend's Nexus proxy
 // (VITE_NEXUS_URL → <backend>/api/nexus), which injects the Nexus API key
@@ -9,6 +9,36 @@ const axiosInstance = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+// gero-backend's Nexus proxy limits each IP (10 reads a second) and answers 429 with
+// Retry-After: 1. Opening the dashboard sends a burst that can pass it, and the read refused is
+// whichever came last, often the token price list. A GET refused that way is asked again once,
+// after the wait the proxy names (capped), spread a little so the retries do not arrive together.
+// Only GETs: a refused POST is its caller's to repeat.
+export const RATE_LIMIT_DEFAULT_WAIT_MS = 1000;
+export const RATE_LIMIT_MAX_WAIT_MS = 5000;
+const RATE_LIMIT_SPREAD_MS = 300;
+
+/** How long to wait before repeating a read the proxy refused with 429. `spread` is 0..1. */
+export function rateLimitWaitMs(retryAfter: unknown, spread: number = Math.random()): number {
+  const seconds = Number(retryAfter);
+  const base = Number.isFinite(seconds) && seconds > 0
+    ? Math.min(seconds * 1000, RATE_LIMIT_MAX_WAIT_MS)
+    : RATE_LIMIT_DEFAULT_WAIT_MS;
+  return Math.round(base + spread * RATE_LIMIT_SPREAD_MS);
+}
+
+type RateLimitedConfig = InternalAxiosRequestConfig & { rateLimitRetried?: boolean };
+
+axiosInstance.interceptors.response.use(undefined, async (err: unknown) => {
+  if (!axios.isAxiosError(err) || err.response?.status !== 429) throw err;
+  const config = err.config as RateLimitedConfig | undefined;
+  if (!config || config.rateLimitRetried || (config.method ?? 'get').toLowerCase() !== 'get') throw err;
+  config.rateLimitRetried = true;
+  const wait = rateLimitWaitMs(err.response.headers?.['retry-after']);
+  await new Promise(resolve => setTimeout(resolve, wait));
+  return axiosInstance.request(config);
 });
 
 export { axiosInstance as marketAxiosInstance };
@@ -37,6 +67,17 @@ export interface TokenPriceResponse {
   txnCount24h: number | null;
   makerCount24h: number | null;
   totalSupply: number | null;
+  /** Display units; left out of the JSON while unknown (the single-token row carries it). */
+  circulatingSupply?: number | null;
+  /** Total supply x price, USD; left out while unknown. */
+  fdv?: number | null;
+  /** How marketCap was derived: 'CIRCULATING', or 'TOTAL_SUPPLY' (then an upper bound equal to fdv). */
+  marketCapBasis?: string | null;
+  /**
+   * When the engine first saw a pool of this token, ISO date-time WITHOUT zone (server UTC).
+   * Not a listing date: tokens listed before the engine's history began show that start.
+   */
+  firstSeen?: string | null;
   marketCap: number | null;
   liquidity: number | null;
   holders: number | null;
@@ -48,6 +89,8 @@ export interface TokenPriceResponse {
   decimals: number | null;
   verified: boolean | null;
   isNew: boolean | null;
+  /** Whether the minting policy can no longer mint; left out of the JSON while unknown. */
+  policyLocked?: boolean | null;
   updatedAt: string;
   /** Category label, e.g. "Stable"; "Wind-down" for a token its issuer is ending (issue 1780). */
   label?: string | null;
@@ -95,20 +138,41 @@ export interface SparklineResponse {
   data: Record<string, number[]>;
 }
 
+/**
+ * Which buys a sale is matched to for the realized P&L (cardano-market-data CostBasisMethod).
+ * The server's default, when none is sent, is AVERAGE.
+ */
+export type CostBasisMethod = 'AVERAGE' | 'FIFO' | 'LIFO' | 'HIFO';
+
 export interface WalletPnlToken {
   unit: string;
   displayName: string;
+  /** Live balance, display units (decimals applied). */
   currentQuantity: number;
   avgCostBasisAda: number | null;
   currentPriceAda: number;
   realizedPnlAda: number;
   unrealizedPnlAda: number;
+  /** realizedPnlAda + unrealizedPnlAda. */
+  totalPnlAda?: number | null;
   unknownCostQuantity?: number | null;
+  /** Total quantity ever bought with a known ADA cost, sold lots included. */
+  swapAcquiredQuantity?: number | null;
+  /** Total quantity ever received without a buy (transfers in, airdrops, rewards), at zero cost. */
+  receivedQuantity?: number | null;
+  /** How much of currentQuantity is held at zero cost; null when every held unit was bought. */
+  zeroCostQuantity?: number | null;
+  totalSoldQuantity?: number | null;
+  totalSoldAda?: number | null;
+  avgSellPriceAda?: number | null;
   costBasisComplete?: boolean;
 }
 
 export interface WalletPnlSummary {
-  stakeAddress: string;
+  /** The wallet; null on a multi-wallet P&L of more than one wallet (see stakeAddresses). */
+  stakeAddress: string | null;
+  /** Every wallet the P&L covers (one entry for a single-wallet P&L). */
+  stakeAddresses?: string[];
   totalPnlAda: number;
   totalRealizedPnlAda: number;
   totalUnrealizedPnlAda: number;
@@ -116,6 +180,72 @@ export interface WalletPnlSummary {
   truncated?: boolean;
   totalTransactions?: number;
   processedTransactions?: number;
+  /** The method the realized P&L was matched with. */
+  costBasisMethod?: CostBasisMethod | null;
+}
+
+/** One token or NFT in {@link WalletHoldings.holdings}. */
+export interface WalletHolding {
+  /** policy id + hex asset name */
+  unit: string;
+  displayName: string;
+  /** Raw on-chain quantity (decimals NOT applied). */
+  rawQuantity: number;
+  decimals: number;
+  /** ADA per whole token; for an NFT the NFT's price. Null when unpriced. */
+  priceAda: number | null;
+  valueAda: number | null;
+  valueUsd: number | null;
+  nft: boolean;
+}
+
+/** A liquidity position the wallet holds through its LP tokens. */
+export interface WalletLpPosition {
+  poolId: string;
+  /** DEX name, e.g. 'MINSWAP_V2'; 'UNKNOWN' when the pool row has none. */
+  dex: string;
+  /** Ticker or decoded name of each side; 'ADA' for lovelace. */
+  tokenAName: string;
+  tokenBName: string;
+  /** LP tokens held, raw units. */
+  lpHeld: number;
+  /** Share of the pool's LP supply, a FRACTION 0..1 (not a percent). */
+  lpShare: number;
+  /** The wallet's share of each reserve, decimals applied (ADA in ADA). */
+  underlyingA: number;
+  underlyingB: number;
+  /** Null for a token/token pool without TVL. */
+  valueAda: number | null;
+}
+
+/** GET /api/wallet/{stake}/holdings (cardano-market-data WalletService.buildHoldings). */
+export interface WalletHoldings {
+  stakeAddress: string;
+  /** ADA, unclaimed staking rewards INCLUDED. */
+  adaBalance: number;
+  /** Unclaimed staking rewards, ADA (already inside adaBalance). */
+  stakingRewards: number;
+  /** adaBalance + tokenValueAda + nftValueAda + lpValueAda. */
+  totalValueAda: number;
+  /** Null while the ADA/USD rate is unknown. */
+  totalValueUsd: number | null;
+  tokenValueAda: number;
+  nftValueAda: number;
+  /** Sum of lpPositions[].valueAda. */
+  lpValueAda: number;
+  tokenCount: number;
+  nftCount: number;
+  holdingCount: number;
+  holdings: WalletHolding[];
+  lpPositions: WalletLpPosition[];
+}
+
+/** Optional filters of the real (on-chain limit order) order book. */
+export interface OrderBookOptions {
+  /** Include crossed orders: bids above the pool's spot price, asks below it. Server default false. */
+  showCrossed?: boolean;
+  /** Include outliers: orders priced above 50x or below 0.02x the spot price. Server default false. */
+  showOutliers?: boolean;
 }
 
 export interface WalletSnapshot {
@@ -165,7 +295,8 @@ function isWalletBackfillPending(body: unknown): body is WalletBackfillPending {
     && (body as { status?: unknown }).status === 'PENDING';
 }
 
-function toWalletAnalyticsResult<T>(status: number, body: unknown): WalletAnalyticsResult<T> {
+/** Maps a 2xx wallet-analytics answer to ready data or pending (202 / PENDING body). */
+export function toWalletAnalyticsResult<T>(status: number, body: unknown): WalletAnalyticsResult<T> {
   if (status === 202 || isWalletBackfillPending(body)) {
     const hint = isWalletBackfillPending(body) ? Number(body.retryAfterSeconds) : Number.NaN;
     return {
@@ -253,7 +384,8 @@ export interface SwapHistory {
   priceAda: number;
   volumeAda: number;
   dex: string;
-  blockTime: string;
+  /** Epoch SECONDS (cardano-market-data SwapHistory.blockTime is a long). */
+  blockTime: number;
 }
 
 // ── API Methods ─────────────────────────────────────────────────────────────────
@@ -312,13 +444,20 @@ export default {
 
   // ── Price Service ───────────────────────────────────────────────────────────
 
-  async getCandles(assetId: string, resolution: string = '1h', from?: string, to?: string, currency?: string): Promise<CandleResponse[]> {
+  /**
+   * `quoteAssetId` (policy id + hex asset name) prices the token in another token instead of ADA;
+   * omitted, the server uses 'lovelace'. Ignored for ADA itself and for usd/eur candles.
+   */
+  async getCandles(assetId: string, resolution: string = '1h', from?: string, to?: string, currency?: string, quoteAssetId?: string): Promise<CandleResponse[]> {
     // ADA uses a dedicated endpoint (the generic one returns [] for lovelace)
     if (assetId === 'lovelace' || assetId === 'ada') {
       const { data } = await axiosInstance.get('/api/prices/ada/candles', { params: { currency, resolution, from, to } });
       return data;
     }
-    const { data } = await axiosInstance.get('/api/prices/historical/candles', { params: { assetId, resolution, from, to, currency } });
+    const params = quoteAssetId === undefined
+      ? { assetId, resolution, from, to, currency }
+      : { assetId, resolution, from, to, currency, quoteAssetId };
+    const { data } = await axiosInstance.get('/api/prices/historical/candles', { params });
     return data;
   },
 
@@ -368,8 +507,9 @@ export default {
   // ── Wallet Service ──────────────────────────────────────────────────────────
 
   /** Pending (202) until the wallet's full history is fetched upstream; see {@link WalletBackfillPending}. */
-  async getWalletPnl(stakeAddress: string): Promise<WalletAnalyticsResult<WalletPnlSummary>> {
-    const { status, data } = await axiosInstance.get(`/api/wallet/${stakeAddress}/pnl`, { timeout: 60000 });
+  async getWalletPnl(stakeAddress: string, method?: CostBasisMethod): Promise<WalletAnalyticsResult<WalletPnlSummary>> {
+    const config = method === undefined ? { timeout: 60000 } : { timeout: 60000, params: { method } };
+    const { status, data } = await axiosInstance.get(`/api/wallet/${stakeAddress}/pnl`, config);
     return toWalletAnalyticsResult<WalletPnlSummary>(status, data);
   },
 
@@ -379,7 +519,7 @@ export default {
     return toWalletAnalyticsResult<WalletSnapshot[]>(status, data);
   },
 
-  async getWalletHoldings(stakeAddress: string): Promise<Record<string, unknown>> {
+  async getWalletHoldings(stakeAddress: string): Promise<WalletHoldings> {
     const { data } = await axiosInstance.get(`/api/wallet/${stakeAddress}/holdings`);
     return data;
   },
@@ -391,8 +531,11 @@ export default {
     return data;
   },
 
-  async getOrderBook(poolId: string, levels: number = 20): Promise<OrderBook> {
-    const { data } = await axiosInstance.get(`/api/dex/orderbook/${poolId}`, { params: { levels } });
+  async getOrderBook(poolId: string, levels: number = 20, options: OrderBookOptions = {}): Promise<OrderBook> {
+    const params: { levels: number } & OrderBookOptions = { levels };
+    if (options.showCrossed !== undefined) params.showCrossed = options.showCrossed;
+    if (options.showOutliers !== undefined) params.showOutliers = options.showOutliers;
+    const { data } = await axiosInstance.get(`/api/dex/orderbook/${poolId}`, { params });
     return data;
   },
 
