@@ -73,7 +73,7 @@
             <div class="leader-epoch-card">
               <div class="le-header">
                 <span class="le-label">{{ $t('poolOperator.currentEpoch') }}</span>
-                <span class="le-epoch" v-if="currentSchedule">{{ $t('poolOperator.epoch') }} {{ currentSchedule.epoch }}</span>
+                <span class="le-epoch" v-if="currentSchedule">{{ $t('gerovault.gov.status.epoch', { n: currentSchedule.epoch }) }}</span>
               </div>
               <div v-if="currentSchedule" class="le-body">
                 <div class="le-stat-row">
@@ -102,7 +102,7 @@
             <div class="leader-epoch-card">
               <div class="le-header">
                 <span class="le-label">{{ $t('poolOperator.nextEpoch') }}</span>
-                <span class="le-epoch" v-if="nextSchedule">{{ $t('poolOperator.epoch') }} {{ nextSchedule.epoch }}</span>
+                <span class="le-epoch" v-if="nextSchedule">{{ $t('gerovault.gov.status.epoch', { n: nextSchedule.epoch }) }}</span>
               </div>
               <div v-if="nextSchedule" class="le-body">
                 <div class="le-stat-row">
@@ -123,7 +123,7 @@
             <span class="hs-value">{{ formatAda(registeredParams?.pledge) }}</span>
             <span class="hs-label">{{ $t('poolOperator.pledge') }}</span>
             <span v-if="poolInfo?.live_pledge != null" class="hs-sub" :class="pledgeMet ? 'hs-ok' : 'hs-err'">
-              {{ $t('poolOperator.live') }}: {{ formatAda(poolInfo.live_pledge) }}
+              {{ $t('common.labelValue', { label: $t('poolOperator.live'), value: formatAda(poolInfo.live_pledge) }) }}
             </span>
           </div>
           <div class="hs-divider" />
@@ -221,7 +221,7 @@
               <span class="kes-row-text">
                 KES {{ bpNode.data.kesPeriod }}
               </span>
-              <span class="kes-badge" :class="kesTextClass">{{ bpNode.data.kesRemaining }} {{ $t('poolOperator.periodsRemaining') }}</span>
+              <span class="kes-badge" :class="kesTextClass">{{ $t('poolOperator.periodsRemainingCount', { count: bpNode.data.kesRemaining }, bpNode.data.kesRemaining) }}</span>
               <span class="kes-days">{{ kesDaysLeft }}</span>
             </div>
             <v-btn
@@ -288,7 +288,7 @@
 
               <!-- Epoch progress (BP only) -->
               <div v-if="node.data && node.connected && node.type === 'bp'" class="nd-epoch">
-                <span class="nd-epoch-label">{{ $t('poolOperator.epoch') }} {{ node.data.epoch }}</span>
+                <span class="nd-epoch-label">{{ $t('gerovault.gov.status.epoch', { n: node.data.epoch }) }}</span>
                 <div class="nd-epoch-track">
                   <div class="nd-epoch-fill" :style="{ width: epochPct(node.data) + '%' }" />
                 </div>
@@ -584,7 +584,7 @@ const statusClass = computed(() => {
 });
 
 const statusText = computed(() => {
-  if (isRetiring.value) return `${t('poolOperator.retiring')} ${t('poolOperator.epoch')} ${retirementEpoch.value}`;
+  if (isRetiring.value) return t('poolOperator.retiringInEpoch', { epoch: retirementEpoch.value });
   if (isRegistered.value) return t('poolOperator.registered');
   return t('poolOperator.notRegistered');
 });

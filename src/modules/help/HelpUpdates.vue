@@ -115,7 +115,7 @@ const pillLabel = (value: string): string | undefined => {
   return state ? t('help.updatesPage.pillLabel', { name: sourceLabel(value), state: t('help.sourceState.' + state) }) : undefined;
 };
 const staleStatus = computed(() => staleStatusFor(visibleSources.value, {
-  name: sourceLabel, date, text: (key, params) => t('help.updatesPage.' + key, params), othersText: count => tc('help.updatesPage.othersFresh', count),
+  name: sourceLabel, date, text: (key, params, others) => (others === undefined ? t('help.updatesPage.' + key, params) : tc('help.updatesPage.' + key, others, params)),
 }));
 
 function select(value: 'all' | UpdatePillSource): void {

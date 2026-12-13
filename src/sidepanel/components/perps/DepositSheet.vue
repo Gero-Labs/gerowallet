@@ -102,7 +102,7 @@
             </v-icon>
             <span class="countdown-text" :class="{ urgent: quoteCountdown < 30 }">
               <template v-if="quoteCountdown > 0">
-                {{ $t('perpetuals.quoteExpires') }} {{ formatCountdown(quoteCountdown) }}
+                {{ $t('perpetuals.quoteExpiresIn', { time: formatCountdown(quoteCountdown) }) }}
               </template>
               <template v-else>
                 {{ $t('perpetuals.deposit.quoteExpired') }}

@@ -9,8 +9,8 @@
       <thead>
         <tr>
           <th style="font-size: 11px">DEX</th>
-          <th class="text-right" style="font-size: 11px">{{ $t('market.price') }} ({{ currencyTicker }})</th>
-          <th class="text-right" style="font-size: 11px">{{ $t('market.price') }} (USD)</th>
+          <th class="text-right" style="font-size: 11px">{{ $t('common.labelParens', { label: $t('market.price'), value: currencyTicker }) }}</th>
+          <th class="text-right" style="font-size: 11px">{{ $t('common.labelParens', { label: $t('market.price'), value: 'USD' }) }}</th>
           <th class="text-right" style="font-size: 11px">TVL</th>
           <th class="text-right" style="font-size: 11px">{{ $t('market.volume24h') }}</th>
         </tr>
