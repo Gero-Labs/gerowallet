@@ -88,6 +88,25 @@ function page(args: unknown, max: number): { limit: number; offset: number } | n
   return { limit, offset };
 }
 
+/**
+ * The history, newest first. Sorted once per array: walletStore's bulk setters replace the array,
+ * never change it in place, so the same array always sorts the same way.
+ */
+const sortedHistory = new WeakMap<readonly unknown[], unknown[]>();
+
+function txTime(tx: unknown): number {
+  return Number((tx as { tx_timestamp?: number } | null)?.tx_timestamp ?? 0);
+}
+
+export function newestFirst(transactions: readonly unknown[]): unknown[] {
+  let sorted = sortedHistory.get(transactions);
+  if (!sorted) {
+    sorted = [...transactions].sort((a, b) => txTime(b) - txTime(a));
+    sortedHistory.set(transactions, sorted);
+  }
+  return sorted;
+}
+
 function noArgs(args: unknown): boolean {
   return args === undefined || args === null || (typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 0);
 }
@@ -183,8 +202,7 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
     run(wallet, args) {
       const p = page(args, AGENT_MAX_TX_PAGE);
       if (!p) return { ok: false, code: 'BAD_REQUEST' };
-      const sorted = [...(wallet.transactions ?? [])].sort((a, b) =>
-        Number((b as { tx_timestamp?: number })?.tx_timestamp ?? 0) - Number((a as { tx_timestamp?: number })?.tx_timestamp ?? 0));
+      const sorted = newestFirst(wallet.transactions ?? []);
       const slice = sorted.slice(p.offset, p.offset + p.limit);
       const next = p.offset + slice.length;
       return {
