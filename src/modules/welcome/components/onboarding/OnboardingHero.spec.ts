@@ -18,8 +18,8 @@ it('introduces GERO with its Japanese reading and a single spoken name only in J
   });
   try {
     expect(wrapper.get('h1 ruby').element.firstChild?.textContent).toBe('GERO');
-    expect(wrapper.get('h1 rt').text()).toBe('ジロ');
-    expect(wrapper.get('h1').attributes('aria-label')).toBe('ジロへようこそ！');
+    expect(wrapper.get('h1 rt').text()).toBe('ジェロ');
+    expect(wrapper.get('h1').attributes('aria-label')).toBe('ジェロへようこそ！');
     expect(wrapper.get('img').attributes('alt')).toBe('');
     i18n.locale = 'us';
     await nextTick();

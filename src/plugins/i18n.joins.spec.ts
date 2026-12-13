@@ -172,7 +172,7 @@ describe('notices and labels use the punctuation of their language', () => {
     expect(en('market.poolTvl', pool)).toBe('DEX · TVL 123 ADA');
     expect(ja('market.poolTvl', pool)).toBe('DEX · TVL：123 ADA');
     expect(en('help.reader.walletVersion', { brand: 'Gero', version: '2.8.2' })).toBe('Gero 2.8.2');
-    expect(ja('help.reader.walletVersion', { brand: 'ジロ', version: '2.8.2' })).toBe('ジロ2.8.2');
+    expect(ja('help.reader.walletVersion', { brand: 'ジェロ', version: '2.8.2' })).toBe('ジェロ2.8.2');
   });
 });
 
