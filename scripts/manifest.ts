@@ -333,7 +333,7 @@ export async function writeManifest() {
   // Chrome displays these before the wallet has loaded its own language setting.
   const labels = {
     en: { name: pkg.displayName || pkg.name, description: pkg.description },
-    ja: { name: 'GERO（ジロ）ダッシュボード', description: 'Web2とWeb3をつなぐマルチチェーン対応の軽量ウォレット' },
+    ja: { name: 'GERO（ジェロ）ダッシュボード', description: 'Web2とWeb3をつなぐマルチチェーン対応の軽量ウォレット' },
   }
   for (const [locale, { name, description }] of Object.entries(labels)) {
     await fs.outputJSON(r(`extension/_locales/${locale}/messages.json`), {

@@ -48,16 +48,16 @@ describe('i18n parity', () => {
 
   it('teaches the Japanese wallet reading and keeps the token and product names distinct', () => {
     const jp = locale('jp');
-    expect(jp['common.walletBrand']).toBe('ジロ');
-    expect(jp['welcome.geroWallet']).toBe('GERO Wallet（ジロウォレット）');
-    expect(jp['miniGero.welcome']).toContain('GERO（ジロ）');
-    expect(jp['navigation.geroDashboard']).toBe('ジロダッシュボード');
-    expect(pushStrings.jp.PUSH_GENERIC_TITLE).toBe('GERO（ジロ）');
-    expect(pushStrings.jp.PUSH_ANNOUNCEMENT_BODY).toContain('ジロウォレット');
+    expect(jp['common.walletBrand']).toBe('ジェロ');
+    expect(jp['welcome.geroWallet']).toBe('GERO Wallet（ジェロウォレット）');
+    expect(jp['miniGero.welcome']).toContain('GERO（ジェロ）');
+    expect(jp['navigation.geroDashboard']).toBe('ジェロダッシュボード');
+    expect(pushStrings.jp.PUSH_GENERIC_TITLE).toBe('GERO（ジェロ）');
+    expect(pushStrings.jp.PUSH_ANNOUNCEMENT_BODY).toContain('ジェロウォレット');
     expect(jp['card.geroHolders']).toContain('$GERO');
     expect(jp['card.getYourGeroCard']).toContain('Gero Card');
     const messages = [...Object.values(jp), ...Object.values(pushStrings.jp)];
-    expect(messages.filter((v) => /ゲロ|Gero ?Wallet|Geroウォレット|Geroダッシュボード/.test(v))).toEqual([]);
+    expect(messages.filter((v) => /ゲロ|ジロ|Gero ?Wallet|Geroウォレット|Geroダッシュボード/.test(v))).toEqual([]);
   });
 
   it('uses no em dash in any ready language or push string', () => {
